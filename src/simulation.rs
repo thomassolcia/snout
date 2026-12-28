@@ -4,6 +4,8 @@
 
 use crate::build::{Builder, EPOCH, Entry};
 use crate::catalog::{Catalog, State};
+#[cfg(windows)]
+use crate::chosen::{Chosen, Selection};
 use crate::fold::{cmp_names, folded};
 use crate::index::VolumeInfo;
 use crate::journal::{
@@ -13,7 +15,9 @@ use crate::journal::{
 use crate::kind::{Kind, extension};
 use crate::mft::fake;
 #[cfg(windows)]
-use crate::protocol::{Ask, MAX_REPLY, Reply, Request, Search, read_message, write_message};
+use crate::protocol::{
+    Ask, MAX_REPLY, Reply, Request, Results, Search, read_message, write_message,
+};
 use crate::scan::Scanner;
 use crate::search::{Hits, Order, Query};
 use crate::server::{Engine, Source};
@@ -833,6 +837,26 @@ impl Disks {
         }
     }
 
+    /// O arquivo por trás de cada caminho: disco, registro e sequência.
+    fn owners(&self) -> HashMap<String, (usize, u32, u16)> {
+        let disks = self.disks.lock().unwrap();
+        let mut out = HashMap::new();
+        for (volume, disk) in disks.iter().enumerate() {
+            let shown = disk.nodes.iter().filter(|(_, n)| n.links[0].0 != HIDDEN);
+            for (record, node) in shown {
+                for (parent, name) in &node.links {
+                    let path = if *record == ROOT {
+                        disk.label.to_owned()
+                    } else {
+                        disk.path(*parent, name)
+                    };
+                    out.insert(path, (volume, *record, node.sequence));
+                }
+            }
+        }
+        out
+    }
+
     fn rows(&self) -> Vec<Row> {
         let mut rows: Vec<Row> = self
             .disks
@@ -878,15 +902,57 @@ impl Source for Disks {
 
 /// Uma janela ligada ao serviço por um canal de verdade.
 #[cfg(windows)]
-struct Window(std::fs::File);
+struct Window {
+    stream: std::fs::File,
+    /// A lista da última resposta.
+    list: u64,
+}
+
+#[cfg(windows)]
+fn refresh() -> Ask {
+    Ask::Refresh(Selection::default())
+}
+
+/// O caminho e o resto, no formato da listagem direta do disco.
+#[cfg(windows)]
+fn plain(r: &crate::protocol::Row) -> Row {
+    let path = String::from_utf8(r.path()).unwrap();
+    let path = path.trim_end_matches('\\').to_owned();
+    (path, r.is_dir, r.size, r.modified)
+}
 
 #[cfg(windows)]
 impl Window {
     fn ask(&mut self, ask: Ask, first: u32, count: u32) -> Reply {
-        let request = Request { ask, first, count };
-        write_message(&mut self.0, &request.encode()).unwrap();
-        let raw = read_message(&mut self.0, MAX_REPLY).unwrap().unwrap();
+        let reply = self.ask_in(self.list, ask, first, count);
+        if let Reply::Results(results) = &reply {
+            self.list = results.list;
+        }
+        reply
+    }
+
+    fn ask_in(&mut self, list: u64, ask: Ask, first: u32, count: u32) -> Reply {
+        let request = Request {
+            ask,
+            list,
+            first,
+            count,
+        };
+        write_message(&mut self.stream, &request.encode()).unwrap();
+        let raw = read_message(&mut self.stream, MAX_REPLY).unwrap().unwrap();
         Reply::decode(&raw).unwrap()
+    }
+
+    /// Os itens escolhidos, em pedaços de três.
+    fn take(&mut self, list: u64, chosen: &Chosen) -> Vec<Row> {
+        let mut out = Vec::new();
+        for first in (0..chosen.len()).step_by(3) {
+            match self.ask_in(list, Ask::Take(chosen.clone()), first, 3) {
+                Reply::Taken(rows) => out.extend(rows.iter().map(plain)),
+                other => panic!("esperava os escolhidos e veio {other:?}"),
+            }
+        }
+        out
     }
 
     fn search(&mut self, text: &str, order: Order, descending: bool) -> Vec<Row> {
@@ -904,18 +970,14 @@ impl Window {
         let mut out = Vec::new();
         let mut reply = self.ask(ask, 0, 7);
         loop {
-            let Reply::Results {
+            let Reply::Results(Results {
                 total, first, rows, ..
-            } = reply
+            }) = reply
             else {
                 panic!("esperava resultados e veio {reply:?}");
             };
             assert_eq!(first as usize, out.len());
-            out.extend(rows.iter().map(|r| {
-                let path = String::from_utf8(r.path()).unwrap();
-                let path = path.trim_end_matches('\\').to_owned();
-                (path, r.is_dir, r.size, r.modified)
-            }));
+            out.extend(rows.iter().map(plain));
             if out.len() == total as usize {
                 return out;
             }
@@ -938,8 +1000,9 @@ fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -
             std::thread::spawn(move || engine.serve(&mut stream));
         }
     });
-    test(engine, &disks, &|| {
-        Window(crate::pipe::connect(&name).unwrap())
+    test(engine, &disks, &|| Window {
+        stream: crate::pipe::connect(&name).unwrap(),
+        list: 0,
     });
     engine.stop();
     engine.run();
@@ -951,13 +1014,13 @@ fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -
 fn janela_ve_o_disco_pelo_servico() {
     with_service(77, |engine, disks, open| {
         let mut window = open();
-        assert_eq!(window.ask(Ask::Refresh, 0, 7), Reply::Busy);
+        assert_eq!(window.ask(refresh(), 0, 7), Reply::Busy);
         engine.tick();
 
-        let mut found = window.all(Ask::Refresh);
+        let mut found = window.all(refresh());
         found.sort();
         assert_eq!(found, disks.rows());
-        assert_eq!(window.ask(Ask::Refresh, 0, 7), Reply::Same);
+        assert_eq!(window.ask(refresh(), 0, 7), Reply::Same);
 
         for order in Order::ALL {
             let up = window.search("a", order, false);
@@ -972,7 +1035,7 @@ fn janela_ve_o_disco_pelo_servico() {
             kind: Some(Kind::Picture),
             ..Default::default()
         });
-        let Reply::Results { total, space, .. } = window.ask(pictures, 0, 7) else {
+        let Reply::Results(Results { total, space, .. }) = window.ask(pictures, 0, 7) else {
             panic!("esperava resultados");
         };
         let rows = disks.rows();
@@ -1012,13 +1075,180 @@ fn mudanca_no_disco_chega_a_janela_parada() {
         disks.change(40);
         // A primeira resposta pode ser "nada mudou" se vier logo depois da busca, que descansa um pouco antes de se repetir.
         let deadline = Instant::now() + Duration::from_secs(20);
-        while window.ask(Ask::Refresh, 0, 7) == Reply::Same {
+        while window.ask(refresh(), 0, 7) == Reply::Same {
             assert!(Instant::now() < deadline, "a mudança nunca chegou");
             std::thread::sleep(Duration::from_millis(5));
         }
         let mut found = window.all(Ask::Rows);
         found.sort();
         assert_eq!(found, disks.rows());
+    });
+}
+
+/// O pior defeito possível aqui seria a escolha passar para outro arquivo sem ninguém ver, e o "Excluir" apagar o errado.
+#[cfg(windows)]
+#[test]
+fn escolha_segue_os_itens_com_o_disco_mudando() {
+    let count = std::env::var("SNOUT_SEMENTES").map_or(6, |n| n.parse().unwrap());
+    std::thread::scope(|s| {
+        for worker in 0..4 {
+            s.spawn(move || (0..count).for_each(|i| follow_choice(1000 + worker * 1000 + i)));
+        }
+    });
+}
+
+#[cfg(windows)]
+fn follow_choice(seed: u64) {
+    with_service(seed, |engine, disks, open| {
+        engine.tick();
+        let mut window = open();
+        let mut dice = Disk::new("E:", seed);
+        let mut moved = 0;
+        for round in 0..60 {
+            let order = Order::ALL[round % Order::ALL.len()];
+            let text = ["", "a", "c:"][round % 3];
+            let context = format!("semente {seed}, rodada {round}, ordem {order:?}, busca {text}");
+            let before = window.search(text, order, round % 2 == 1);
+            let old = window.list;
+            let owners = disks.owners();
+            let mut selection = Selection::default();
+            for at in 0..before.len() as u32 {
+                if dice.random(4) == 0 {
+                    selection.items.push(at);
+                }
+            }
+            if before.is_empty() || selection.items.is_empty() {
+                continue;
+            }
+            selection.focus = Some(dice.random(before.len()) as u32);
+            selection.anchor = Some(dice.random(before.len()) as u32);
+            let chosen: Vec<&Row> = selection
+                .items
+                .ranges()
+                .iter()
+                .flat_map(|r| r.clone())
+                .map(|at| &before[at as usize])
+                .collect();
+            let files: HashSet<_> = chosen.iter().map(|r| owners[&r.0]).collect();
+            let paths: HashSet<_> = chosen.iter().map(|r| r.0.as_str()).collect();
+
+            // Com o disco parado, os escolhidos são os que estão na tela, e o espaço não conta duas vezes o que está dentro de uma pasta escolhida.
+            let Reply::Results(now) = window.ask(Ask::Refresh(selection.clone()), 0, 7) else {
+                panic!("{context}: esperava resultados");
+            };
+            assert_eq!((now.list, &now.selection), (old, &selection), "{context}");
+            let is_inside = |r: &Row| {
+                chosen
+                    .iter()
+                    .any(|o| r.0.starts_with(&format!("{}\\", o.0)))
+            };
+            let space: u64 = chosen.iter().filter(|r| !is_inside(r)).map(|r| r.2).sum();
+            if chosen.len() > 1 {
+                assert_eq!(now.chosen_space, space, "{context}");
+            }
+            assert!(
+                window
+                    .take(old, &selection.items)
+                    .iter()
+                    .eq(chosen.iter().copied())
+            );
+            assert_eq!(
+                window.ask(Ask::Refresh(selection.clone()), 0, 7),
+                Reply::Same
+            );
+
+            let still = disks.rows();
+            disks.change(dice.random(9));
+            if still == disks.rows() {
+                continue;
+            }
+            // A lista descansa um pouco antes de se refazer.
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let results = loop {
+                match window.ask_in(old, Ask::Refresh(selection.clone()), 0, 7) {
+                    Reply::Results(results) if results.list != old => break results,
+                    _ => assert!(Instant::now() < deadline, "{context}: nada chegou"),
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            moved += 1;
+            let owners_now = disks.owners();
+            // Ou é o mesmo arquivo, ou outro que tomou o lugar dele com o mesmo caminho, como faz um editor ao salvar.
+            let is_right =
+                |r: &Row| files.contains(&owners_now[&r.0]) || paths.contains(r.0.as_str());
+
+            // A janela ainda não trocou de lista, e as posições dela continuam valendo.
+            let taken = window.take(old, &selection.items);
+            assert!(taken.iter().all(is_right), "{context}: {taken:?}");
+
+            window.list = results.list;
+            let after = window.all(Ask::Rows);
+            let kept = window.take(results.list, &results.selection.items);
+            let shown = results
+                .selection
+                .items
+                .ranges()
+                .iter()
+                .flat_map(|r| r.clone())
+                .map(|at| &after[at as usize]);
+            assert!(kept.iter().eq(shown), "{context}");
+            assert!(kept.iter().all(is_right), "{context}: {kept:?}");
+            for row in &after {
+                let is_same =
+                    paths.contains(row.0.as_str()) && owners[&row.0] == owners_now[&row.0];
+                assert!(
+                    !is_same || kept.contains(row),
+                    "{context}: {} se perdeu",
+                    row.0
+                );
+            }
+            for (was, is) in [
+                (selection.focus, results.selection.focus),
+                (selection.anchor, results.selection.anchor),
+            ] {
+                let was = &before[was.unwrap() as usize].0;
+                if let Some(is) = is.map(|at| &after[at as usize].0) {
+                    assert!(
+                        is == was || owners_now[is] == owners[was],
+                        "{context}: {was} virou {is}"
+                    );
+                }
+            }
+            // Uma lista que ninguém mais conhece não pode ser confundida com a de agora.
+            let gone = window.ask_in(old + 1_000_000, Ask::Take(selection.items.clone()), 0, 3);
+            assert_eq!(gone, Reply::Gone);
+        }
+        assert!(moved > 20, "a lista só mudou {moved} vezes");
+    });
+}
+
+/// Gravar o índice troca a numeração dos itens, então espera um pouco por quem está escolhendo.
+#[cfg(windows)]
+#[test]
+fn gravacao_do_indice_espera_a_escolha() {
+    with_service(83, |engine, disks, open| {
+        engine.tick();
+        let mut window = open();
+        window.search("", Order::Name, false);
+        let old = window.list;
+        let some = Chosen::from(2..5);
+        let choice = Ask::Refresh(Selection {
+            items: some.clone(),
+            ..Default::default()
+        });
+        window.ask(choice.clone(), 0, 7);
+        disks.change(10);
+        window.ask_in(old, choice, 0, 7);
+        engine.merge_after(engine.pending() - 1);
+        engine.tick();
+        let taken = window.ask_in(old, Ask::Take(some.clone()), 0, 3);
+        assert!(matches!(taken, Reply::Taken(_)), "{taken:?}");
+
+        // Sem nada escolhido, a gravação acontece, e a lista antiga deixa de valer em vez de apontar para outros itens.
+        window.ask(refresh(), 0, 7);
+        engine.tick();
+        let gone = window.ask_in(old, Ask::Take(some), 0, 3);
+        assert_eq!(gone, Reply::Gone);
     });
 }
 
@@ -1084,24 +1314,91 @@ fn leitura_que_falha_nao_se_repete_sem_parar() {
     assert!(!path.exists());
 }
 
+/// Espera a tela chegar ao estado pedido, contando com os avisos da thread do cliente.
+#[cfg(windows)]
+fn wait(
+    client: &crate::client::Client,
+    what: &str,
+    is_ready: impl Fn(&crate::client::View) -> bool,
+) -> Arc<crate::client::View> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let view = client.view();
+        if is_ready(&view) {
+            return view;
+        }
+        assert!(Instant::now() < deadline, "não chegou a {what}: {view:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn escolha_da_tela_vai_e_volta_do_servico() {
+    use crate::client::{Client, Status};
+
+    let disks = Disks::new(84);
+    let path = temp_index();
+    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+    engine.tick();
+    let mut listener = crate::pipe::Listener::new(&name).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| _ = engine.serve(&mut listener.accept().unwrap()));
+        let client = Client::start(name.clone(), || {});
+        let patience = Duration::from_secs(20);
+        let view = wait(&client, "resultado", |v| v.status == Status::Ready);
+        let pick = |ranges| Selection {
+            items: Chosen::new(ranges).unwrap(),
+            ..Default::default()
+        };
+
+        let first = pick(vec![2..5, 9..10]);
+        let revision = client.choose(view.serial, view.list, first.clone());
+        let seen = wait(&client, "escolha", |v| v.revision == revision);
+        assert_eq!((seen.list, &seen.selection), (view.list, &first));
+        let rows = client.take(view.list, &first.items, patience).unwrap();
+        let wanted = [2, 3, 4, 9].map(|at| view.row(at).unwrap().clone());
+        assert_eq!(rows, wanted);
+        assert_eq!(client.take(view.list + 5, &first.items, patience), None);
+
+        // O disco muda e a lista é outra, mas a tela ainda mostra a antiga quando a pessoa escolhe mais um item.
+        disks.change(30);
+        let next = wait(&client, "lista nova", |v| v.list != view.list);
+        let second = pick(vec![2..6, 9..10]);
+        let revision = client.choose(view.serial, view.list, second.clone());
+        let seen = wait(&client, "escolha na lista nova", |v| v.revision == revision);
+        assert!(seen.list >= next.list);
+        client.moved(seen.list, seen.selection.clone());
+        let before = client
+            .take(seen.list, &seen.selection.items, patience)
+            .unwrap();
+        let old = second.items.ranges().iter().flat_map(|r| r.clone());
+        let old: Vec<_> = old.map(|at| view.row(at).unwrap().path()).collect();
+        assert!(!before.is_empty());
+        assert!(
+            before.iter().all(|r| old.contains(&r.path())),
+            "{before:?} de {old:?}"
+        );
+
+        // Outra busca começa sem nada escolhido, e escolher na tela velha não vale para ela.
+        let serial = client.search(Search {
+            text: "a".into(),
+            ..Default::default()
+        });
+        assert_eq!(client.choose(view.serial, seen.list, second), 0);
+        let view = wait(&client, "outra busca", |v| v.serial == serial);
+        assert_eq!((view.revision, &view.selection), (0, &Selection::default()));
+        drop(client);
+    });
+    std::fs::remove_file(path).ok();
+}
+
 #[cfg(windows)]
 #[test]
 fn janela_aguenta_o_servico_cair_e_voltar() {
-    use crate::client::{Client, Status, View};
+    use crate::client::{Client, Status};
     use crate::pipe::Listener;
-
-    /// Espera a tela chegar ao estado pedido, contando com os avisos da thread do cliente.
-    fn wait(client: &Client, what: &str, is_ready: impl Fn(&View) -> bool) -> Arc<View> {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let view = client.view();
-            if is_ready(&view) {
-                return view;
-            }
-            assert!(Instant::now() < deadline, "não chegou a {what}: {view:?}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
 
     let disks = Disks::new(82);
     let path = temp_index();

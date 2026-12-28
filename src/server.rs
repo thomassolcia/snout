@@ -3,19 +3,22 @@
 //! De onde vêm os itens é detalhe de [`Source`]. No serviço são os discos de verdade; nos testes, os simulados.
 
 use crate::catalog::Catalog;
+use crate::chosen::{Chosen, MAX_RANGES, Selection};
 use crate::protocol::{
-    Ask, MAX_REQUEST, MAX_ROWS, Reply, Request, Row, Search, read_message, write_message,
+    Ask, MAX_REQUEST, MAX_ROWS, Reply, Request, Results, Row, Search, read_message, write_message,
 };
 use crate::search::{Hits, Order, Query};
 use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Acima disso as mudanças em memória pesam mais que o custo de gravar um índice novo.
 const MERGE_AT: usize = 20_000;
+/// Gravar o índice troca a numeração dos itens, e com ela se perde o que estiver escolhido nas janelas. Com vários itens escolhidos a gravação espera até este múltiplo.
+const WAIT_FOR_CHOICE: usize = 4;
 /// Intervalo entre as consultas ao diário com alguma janela aberta e sem nenhuma. Cada pedido também consulta, então isto só impede que o atraso se acumule.
 const BUSY_TICK: Duration = Duration::from_secs(1);
 const IDLE_TICK: Duration = Duration::from_secs(15);
@@ -49,6 +52,10 @@ pub struct Engine<S> {
     path: PathBuf,
     state: Mutex<State<S>>,
     clients: AtomicUsize,
+    /// Janelas com mais de um item escolhido.
+    choosing: AtomicUsize,
+    /// Número da próxima lista.
+    lists: AtomicU64,
     stopping: AtomicBool,
     hurry: Mutex<bool>,
     wake: Condvar,
@@ -98,7 +105,11 @@ impl<S: Source> State<S> {
 impl<S: Source> Engine<S> {
     /// Aproveita o índice de `path` se ele existir e servir.
     pub fn new(path: PathBuf, source: S, log: fn(&str)) -> Self {
+        // Começar pela hora faz os números não se repetirem depois que o serviço reinicia, com a janela ainda falando de uma lista antiga.
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         Self {
+            lists: AtomicU64::new(now.map_or(1, |t| t.as_nanos() as u64)),
+            choosing: AtomicUsize::new(0),
             state: Mutex::new(State {
                 catalog: Catalog::open(&path).ok(),
                 source: Some(source),
@@ -117,6 +128,16 @@ impl<S: Source> Engine<S> {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn pending(&self) -> usize {
+        self.lock().catalog.as_ref().map_or(0, Catalog::pending)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn merge_after(&self, changes: usize) {
+        self.lock().merge_at = changes;
+    }
+
     fn lock(&self) -> MutexGuard<'_, State<S>> {
         self.state.lock().unwrap()
     }
@@ -126,7 +147,11 @@ impl<S: Source> Engine<S> {
         let mut state = self.lock();
         state.follow(self.log);
         if let Some(catalog) = &state.catalog {
-            if catalog.pending() > state.merge_at {
+            let patience = match self.choosing.load(Ordering::Relaxed) {
+                0 => 1,
+                _ => WAIT_FOR_CHOICE,
+            };
+            if catalog.pending() > state.merge_at.saturating_mul(patience) {
                 state.merge(&self.path, self.log);
             }
             return;
@@ -222,12 +247,23 @@ impl<S: Source> Engine<S> {
 
     fn converse(&self, stream: &mut (impl Read + Write)) -> io::Result<()> {
         let mut session = Session::default();
-        while let Some(raw) = read_message(stream, MAX_REQUEST)? {
-            let request = Request::decode(&raw)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid request"))?;
-            write_message(stream, &session.answer(self, request).encode())?;
-        }
-        Ok(())
+        let result = loop {
+            let raw = match read_message(stream, MAX_REQUEST) {
+                Ok(Some(raw)) => raw,
+                Ok(None) => break Ok(()),
+                Err(e) => break Err(e),
+            };
+            let Some(request) = Request::decode(&raw) else {
+                let what = io::ErrorKind::InvalidData;
+                break Err(io::Error::new(what, "invalid request"));
+            };
+            let reply = session.answer(self, request).encode();
+            if let Err(e) = write_message(stream, &reply) {
+                break Err(e);
+            }
+        };
+        session.choose(self, Selection::default());
+        result
     }
 }
 
@@ -239,6 +275,7 @@ enum List {
 }
 
 struct Found {
+    number: u64,
     list: List,
     space: u64,
     epoch: u64,
@@ -272,59 +309,237 @@ impl Found {
         }
         items
     }
+
+    /// Os itens escolhidos que ainda são os mesmos, pulando `range.start` deles e parando depois de `range.len()`.
+    fn take(
+        &self,
+        catalog: &Catalog,
+        chosen: &Chosen,
+        range: Range<usize>,
+        descending: bool,
+    ) -> Vec<u32> {
+        let (mut skip, mut left) = (range.start, range.len());
+        let mut out = Vec::new();
+        for piece in chosen.ranges() {
+            let len = piece.len();
+            if skip >= len {
+                skip -= len;
+                continue;
+            }
+            let start = piece.start as usize + skip;
+            let count = (len - skip).min(left);
+            out.extend(self.page(start..start + count, descending));
+            (skip, left) = (0, left - count);
+            if left == 0 {
+                break;
+            }
+        }
+        out.retain(|item| catalog.is_same(*item, self.version));
+        out
+    }
+
+    /// Onde foi parar, na lista `new`, o que estava escolhido nesta. Quem sumiu do disco ou saiu da busca fica de fora.
+    fn follow(
+        &self,
+        catalog: &Catalog,
+        new: &Found,
+        old: &Selection,
+        descending: bool,
+    ) -> Selection {
+        let mut wanted = vec![0u64; catalog.numbers() / 64 + 1];
+        let all = 0..old.items.len() as usize;
+        for item in self.take(catalog, &old.items, all, descending) {
+            let at = catalog.number(item);
+            wanted[at / 64] |= 1 << (at & 63);
+        }
+        let item_at = |at: Option<u32>| {
+            let at = at? as usize;
+            let item = *self.page(at..at + 1, descending).first()?;
+            catalog.is_same(item, self.version).then_some(item)
+        };
+        let (focus, anchor) = (item_at(old.focus), item_at(old.anchor));
+        let mut out = Selection::default();
+        for first in (0..new.len()).step_by(STRETCH) {
+            let items = new.page(first..first + STRETCH, descending);
+            for (at, item) in (first as u32..).zip(items) {
+                let number = catalog.number(item);
+                if wanted[number / 64] >> (number & 63) & 1 == 1 {
+                    out.items.push(at);
+                }
+                if focus == Some(item) {
+                    out.focus = Some(at);
+                }
+                if anchor == Some(item) {
+                    out.anchor = Some(at);
+                }
+            }
+        }
+        if out.items.ranges().len() > MAX_RANGES {
+            return Selection::default();
+        }
+        out
+    }
 }
+
+/// Quantos itens são percorridos de cada vez, para não copiar a lista inteira.
+const STRETCH: usize = 1 << 14;
 
 /// A busca em andamento de uma janela.
 #[derive(Default)]
 struct Session {
     search: Search,
     found: Option<Found>,
+    /// A lista que a janela ainda tem na tela, quando já há uma mais nova. As posições que ela disser são desta.
+    older: Option<Found>,
+    /// O que está escolhido, nas posições de `found`.
+    selection: Selection,
 }
 
 impl Session {
+    /// A lista com este número, se ela ainda estiver guardada.
+    fn held(&self, number: u64) -> Option<&Found> {
+        let lists = [&self.found, &self.older].into_iter().flatten();
+        lists.into_iter().find(|f| f.number == number)
+    }
+
+    fn choose<S: Source>(&mut self, engine: &Engine<S>, selection: Selection) {
+        let (was, is) = (self.selection.items.len() > 1, selection.items.len() > 1);
+        if is && !was {
+            engine.choosing.fetch_add(1, Ordering::Relaxed);
+        } else if was && !is {
+            engine.choosing.fetch_sub(1, Ordering::Relaxed);
+        }
+        self.selection = selection;
+    }
+
     fn answer<S: Source>(&mut self, engine: &Engine<S>, request: Request) -> Reply {
-        let wants_all = match request.ask {
-            Ask::Search(search) => {
-                self.search = search;
-                self.found = None;
-                true
-            }
-            Ask::Rows => true,
-            Ask::Refresh => false,
-        };
+        let descending = self.search.descending;
+        let first = request.first as usize;
+        let count = request.count.min(MAX_ROWS) as usize;
+        let range = first..first.saturating_add(count);
+
         let mut state = engine.lock();
         state.follow(engine.log);
         let epoch = state.epoch;
+        for list in [&mut self.found, &mut self.older] {
+            if state.catalog.is_none() || list.as_ref().is_some_and(|f| f.epoch != epoch) {
+                *list = None;
+            }
+        }
         let Some(catalog) = &state.catalog else {
-            self.found = None;
+            if let Ask::Search(search) = request.ask {
+                self.search = search;
+            }
             engine.hurry();
             return Reply::Busy;
         };
-        let is_current = self.found.as_ref().is_some_and(|f| {
-            f.epoch == epoch && (f.version == catalog.version() || f.at.elapsed() < f.cost * REST)
-        });
-        if is_current && !wants_all {
+
+        let is_refresh = matches!(request.ask, Ask::Refresh(_));
+        let mut selection = Selection::default();
+        match request.ask {
+            Ask::Search(search) => {
+                self.search = search;
+                (self.found, self.older) = (None, None);
+            }
+            Ask::Refresh(given) => selection = given,
+            Ask::Rows => {
+                // Quem rola a lista precisa que as posições continuem as mesmas, mesmo que o disco já tenha mudado.
+                if let Some(found) = self.held(request.list) {
+                    return self.reply(catalog, found, range, &Selection::default(), 0);
+                }
+            }
+            Ask::Take(chosen) => {
+                let Some(found) = self.held(request.list) else {
+                    return Reply::Gone;
+                };
+                let items = found.take(catalog, &chosen, range, descending);
+                return Reply::Taken(items.into_iter().map(|i| row(catalog, i)).collect());
+            }
+        }
+
+        let is_current = self
+            .found
+            .as_ref()
+            .is_some_and(|f| f.version == catalog.version() || f.at.elapsed() < f.cost * REST);
+        let is_shown = |f: &Option<Found>| f.as_ref().is_some_and(|f| f.number == request.list);
+        if is_refresh && is_current && is_shown(&self.found) && selection == self.selection {
             return Reply::Same;
         }
         if !is_current {
-            self.found = Some(self.run(catalog, epoch));
+            let number = engine.lists.fetch_add(1, Ordering::Relaxed);
+            let old = self.found.replace(self.run(catalog, epoch, number));
+            if is_shown(&old) {
+                self.older = old;
+            }
             engine.has_searched.store(true, Ordering::Relaxed);
         }
         let Some(found) = &self.found else {
             return Reply::Busy;
         };
-        let first = request.first as usize;
-        let count = request.count.min(MAX_ROWS) as usize;
-        let items = found.page(first..first.saturating_add(count), self.search.descending);
-        Reply::Results {
-            total: found.len() as u32,
-            space: found.space,
-            first: request.first,
-            rows: items.into_iter().map(|i| row(catalog, i)).collect(),
+        let had_choice = !selection.items.is_empty();
+        if found.number != request.list {
+            selection = match self.held(request.list) {
+                Some(older) => older.follow(catalog, found, &selection, self.search.descending),
+                None => Selection::default(),
+            };
         }
+        let chosen = selection.items.len() as usize;
+        let chosen_space = if chosen < 2 {
+            0
+        } else if chosen == found.len() {
+            found.space
+        } else {
+            let descending = self.search.descending;
+            catalog.space_of(&found.take(catalog, &selection.items, 0..chosen, descending))
+        };
+        let reply = self.reply(catalog, found, range, &selection, chosen_space);
+        // Sem nada escolhido, guardar uma ordenação inteira só por garantia não vale a memória.
+        let is_light = matches!(
+            self.older,
+            Some(Found {
+                list: List::Named(_),
+                ..
+            })
+        );
+        if !is_shown(&self.older) || (!had_choice && !is_light) {
+            self.older = None;
+        }
+        self.choose(engine, selection);
+        reply
     }
 
-    fn run(&self, catalog: &Catalog, epoch: u64) -> Found {
+    fn reply(
+        &self,
+        catalog: &Catalog,
+        found: &Found,
+        range: Range<usize>,
+        selection: &Selection,
+        chosen_space: u64,
+    ) -> Reply {
+        let first = range.start as u32;
+        let show = |item: u32| {
+            let is_other =
+                Catalog::as_recent(item).is_some() && !catalog.is_same(item, found.version);
+            // O lugar já é de outro arquivo, e mostrar o nome dele aqui seria mentira.
+            if is_other {
+                Row::default()
+            } else {
+                row(catalog, item)
+            }
+        };
+        let items = found.page(range, self.search.descending);
+        Reply::Results(Results {
+            list: found.number,
+            total: found.len() as u32,
+            space: found.space,
+            selection: selection.clone(),
+            chosen_space,
+            first,
+            rows: items.into_iter().map(show).collect(),
+        })
+    }
+
+    fn run(&self, catalog: &Catalog, epoch: u64, number: u64) -> Found {
         let start = Instant::now();
         let query = Query::parse(&self.search.text).only(self.search.kind);
         let hits = catalog.search(&query);
@@ -334,6 +549,7 @@ impl Session {
             order => List::Sorted(catalog.sorted(&hits, order)),
         };
         Found {
+            number,
             list,
             space,
             epoch,
