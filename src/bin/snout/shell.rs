@@ -6,8 +6,12 @@ use crate::actions::paths;
 use snout::com::{Object, This, check};
 use snout::pipe::wide;
 use snout::protocol::Row;
+use std::ffi::OsString;
 use std::io;
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Ole::{OleFlushClipboard, OleInitialize};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegCloseKey, RegOpenKeyExW,
@@ -17,9 +21,10 @@ use windows_sys::Win32::UI::Shell::{
     BHID_DataObject, BHID_SFUIObject, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE,
     CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DEFCONTEXTMENU, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
     FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE,
-    ILClone, ILFindLastID, ILFree, ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu,
-    SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHGetDesktopFolder,
-    SHMultiFileProperties, SHOpenFolderAndSelectItems, SHParseDisplayName,
+    FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PICKFOLDERS, ILClone, ILFindLastID, ILFree,
+    ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu, SHCreateItemFromParsingName,
+    SHCreateShellItemArrayFromIDLists, SHGetDesktopFolder, SHMultiFileProperties,
+    SHOpenFolderAndSelectItems, SHParseDisplayName, SIGDN_FILESYSPATH,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     HMENU, MF_BYPOSITION, RemoveMenu, SW_SHOWNORMAL,
@@ -57,6 +62,38 @@ fn item(path: &[u16]) -> io::Result<Object> {
         Object::from(|out| {
             SHCreateItemFromParsingName(path.as_ptr(), std::ptr::null_mut(), &SHELL_ITEM, out)
         })
+    }
+}
+
+/// Pergunta por uma pasta, na janela do próprio Windows. `None` se a pessoa desistiu.
+pub fn pick_folder(owner: HWND) -> io::Result<Option<PathBuf>> {
+    type Show = unsafe extern "system" fn(This, HWND) -> HRESULT;
+    type SetOptions = unsafe extern "system" fn(This, u32) -> HRESULT;
+    type GetResult = unsafe extern "system" fn(This, *mut This) -> HRESULT;
+    type GetName = unsafe extern "system" fn(This, i32, *mut *mut u16) -> HRESULT;
+    const OPEN_DIALOG: GUID = GUID::from_u128(0xdc1c5a9c_e88a_4dde_a5a1_60f82a20aef7);
+    const IFILE_OPEN_DIALOG: GUID = GUID::from_u128(0xd57c7288_d4ad_4768_be02_9d969532d960);
+    const CANCELLED: HRESULT = 0x8007_04C7_u32 as HRESULT;
+    // SAFETY: as posições são as de IFileDialog (Show 3, SetOptions 9, GetResult 20) e IShellItem (GetDisplayName 5) no shobjidl_core.h. O nome devolvido termina em zero e é liberado depois de copiado.
+    unsafe {
+        let dialog = Object::create(&OPEN_DIALOG, &IFILE_OPEN_DIALOG)?;
+        let set_options: SetOptions = dialog.method(9);
+        let how = FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
+        check(set_options(dialog.raw(), how))?;
+        let show: Show = dialog.method(3);
+        match show(dialog.raw(), owner) {
+            CANCELLED => return Ok(None),
+            result => check(result)?,
+        }
+        let get_result: GetResult = dialog.method(20);
+        let item = Object::from(|out| get_result(dialog.raw(), out))?;
+        let get_name: GetName = item.method(5);
+        let mut raw = std::ptr::null_mut();
+        check(get_name(item.raw(), SIGDN_FILESYSPATH, &mut raw))?;
+        let len = (0..).take_while(|i| *raw.add(*i) != 0).count();
+        let path = OsString::from_wide(std::slice::from_raw_parts(raw, len));
+        CoTaskMemFree(raw.cast());
+        Ok(Some(path.into()))
     }
 }
 
