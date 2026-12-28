@@ -3,7 +3,7 @@
 use crate::build::{Builder, Entry, NONE};
 use crate::fold::utf16le_into;
 use crate::index::VolumeInfo;
-use crate::mft::{ROOT, Record, restore_sectors, seconds};
+use crate::mft::{ROOT, Record, is_internal, restore_sectors, seconds};
 
 /// Arquivo com atributos espalhados por mais de um registro. As partes podem chegar em qualquer ordem, então ele só é completado no fim.
 struct Split {
@@ -51,7 +51,8 @@ impl<'b> Scanner<'b> {
     }
 
     pub fn record(&mut self, number: u64, raw: &mut [u8]) {
-        if !restore_sectors(raw) {
+        // Sem a pasta `` no índice, o que está dentro dela fica sem pai e também não entra.
+        if is_internal(number) || !restore_sectors(raw) {
             return;
         }
         let (Ok(number), Some(record)) = (u32::try_from(number), Record::parse(raw)) else {

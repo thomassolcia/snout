@@ -4,6 +4,13 @@
 
 /// Número do registro da pasta raiz do volume.
 pub const ROOT: u64 = 5;
+/// Os primeiros registros são do próprio NTFS: a MFT, o mapa de clusters, a pasta `` e outros.
+const FIRST_COMMON: u64 = 24;
+
+pub fn is_internal(record: u64) -> bool {
+    record < FIRST_COMMON && record != ROOT
+}
+
 /// Uma referência do NTFS guarda o número do registro nos 48 bits de baixo; o resto conta reutilizações.
 pub const RECORD_MASK: u64 = 0xFFFF_FFFF_FFFF;
 /// Nome curto no formato 8.3, criado só por compatibilidade com o DOS.
