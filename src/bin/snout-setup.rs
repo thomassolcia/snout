@@ -29,26 +29,38 @@ mod window {
     pub fn run() -> io::Result<()> {
         let text = text();
         let program = setup::installed_program()?;
-        let (plan, install) = if program.exists() {
-            (text.update_plan, text.update)
+        let [title, plan, install, doing, done] = if program.exists() {
+            [
+                text.update_setup,
+                text.update_plan,
+                text.update,
+                text.updating,
+                text.updated_body,
+            ]
         } else {
-            (text.plan, text.install)
+            [
+                text.setup,
+                text.plan,
+                text.install,
+                text.installing,
+                text.ready_body,
+            ]
         };
         let last = Panel::open()?.guide(
             &Page {
-                title: text.setup,
+                title,
                 body: &format!("{}\n\n{plan}", text.tagline),
                 primary: install,
                 secondary: text.cancel,
             },
-            text.installing,
+            doing,
             || {
                 setup::close_window();
                 setup::elevate(&std::env::current_exe()?, "--apply")
             },
             &Page {
                 title: text.ready,
-                body: text.ready_body,
+                body: done,
                 primary: text.launch,
                 secondary: text.close,
             },
