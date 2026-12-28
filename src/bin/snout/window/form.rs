@@ -9,12 +9,10 @@ use std::cell::{Cell, RefCell};
 use std::io;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, DC_BRUSH, DEFAULT_CHARSET, DeleteObject, GetStockObject, HDC, HFONT,
-    LOGFONTW, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, SelectObject, SetBkColor,
-    SetDCBrushColor, SetTextColor,
+    CreateFontIndirectW, DC_BRUSH, DEFAULT_CHARSET, DeleteObject, GetDC, GetStockObject, HDC,
+    HFONT, LOGFONTW, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, ReleaseDC,
+    SelectObject, SetBkColor, SetDCBrushColor, SetTextColor,
 };
-#[cfg(test)]
-use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::{SS_CENTERIMAGE, SS_NOPREFIX};
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_SELECTED};
@@ -260,6 +258,19 @@ impl Form {
         let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
         // SAFETY: a janela é nossa, e as áreas nulas querem dizer ela toda.
         unsafe { RedrawWindow(self.window, std::ptr::null(), std::ptr::null_mut(), all) };
+    }
+
+    /// A altura da letra do texto, para acertar um campo no meio do contorno dele.
+    pub fn letter_height(&self) -> i32 {
+        // SAFETY: a folha é da nossa janela e volta para o Windows no fim.
+        unsafe {
+            let dc = GetDC(self.window);
+            let old = SelectObject(dc, self.fonts.get()[Letter::Normal as usize]);
+            let tall = paint::height(dc);
+            SelectObject(dc, old);
+            ReleaseDC(self.window, dc);
+            tall
+        }
     }
 
     pub fn write(&self, dc: HDC, area: &RECT, units: &[u16], letter: Letter, color: u32) {

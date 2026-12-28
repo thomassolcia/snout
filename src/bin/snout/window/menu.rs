@@ -39,6 +39,7 @@ pub enum Command {
     ClearHistory,
     AddFavorite,
     RemoveFavorite,
+    Organize,
     /// Abre um favorito, contando do primeiro guardado.
     Favorite(usize),
     Sort(Order),
@@ -220,13 +221,14 @@ const fn history() -> [Entry; history::MOST + 3] {
 
 const FAVORITES: &[Entry] = &favorites();
 
-const fn favorites() -> [Entry; favorites::MOST + 2] {
-    let mut out = [Line; favorites::MOST + 2];
+const fn favorites() -> [Entry; favorites::MOST + 3] {
+    let mut out = [Line; favorites::MOST + 3];
     out[0] = Item(AddFavorite);
     out[1] = Item(RemoveFavorite);
+    out[2] = Item(Organize);
     let mut at = 0;
     while at < favorites::MOST {
-        out[at + 2] = Item(Command::Favorite(at));
+        out[at + 3] = Item(Command::Favorite(at));
         at += 1;
     }
     out
@@ -307,6 +309,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         ClearHistory => t.clear_history,
         AddFavorite => t.add_favorite,
         RemoveFavorite => t.remove_favorite,
+        Organize => t.organize,
         Sort(order) => t.orders[order as usize],
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
@@ -348,6 +351,7 @@ fn shortcut(command: Command) -> &'static str {
         As(Look::Huge) => "Ctrl+Shift+1",
         Search => "Ctrl+F",
         AddFavorite | RemoveFavorite => "Ctrl+D",
+        Organize => "Ctrl+Shift+D",
         Help => "F1",
         Options => "Ctrl+P",
         Exit => "Alt+F4",
@@ -365,24 +369,44 @@ fn is_choice(command: Command) -> bool {
 
 /// Uma busca como linha de menu, onde o `&` marcaria uma letra e uma linha comprida demais sairia da tela.
 fn as_line(search: &str) -> String {
-    const LONGEST: usize = 60;
-    let mut line: String = search.chars().take(LONGEST).collect();
+    let mut line: String = search.chars().take(favorites::LONGEST_NAME).collect();
     if line.len() < search.len() {
         line.push('…');
     }
     line.replace('&', "&&")
 }
 
-/// Um favorito como linha de menu, com o filtro na coluna dos atalhos.
-fn favorite_line(t: &Text, this: &Favorite) -> String {
-    let filter = plain(t.filters[filter_place(this.kind)]);
-    match (this.search.is_empty(), this.kind) {
-        (true, _) => filter,
-        (_, None) => as_line(&this.search),
-        _ => format!("{}\t{filter}", as_line(&this.search)),
-    }
+fn filter_name(t: &Text, kind: Option<Kind>) -> String {
+    plain(t.filters[filter_place(kind)])
 }
 
+/// Como o favorito se chama: o nome que a pessoa deu ou a própria busca. Um que é só o filtro tem o nome dele.
+pub fn favorite_title(t: &Text, this: &Favorite) -> String {
+    let title = [&this.name, &this.search]
+        .into_iter()
+        .find(|s| !s.is_empty());
+    title.map_or_else(|| filter_name(t, this.kind), String::clone)
+}
+
+/// O que o título não diz: a busca, se ele for um nome, e o filtro.
+pub fn favorite_detail(t: &Text, this: &Favorite) -> String {
+    let search = (!this.name.is_empty() && !this.search.is_empty()).then(|| this.search.clone());
+    let is_said = this.name.is_empty() && this.search.is_empty();
+    let filter = this.kind.filter(|_| !is_said);
+    let filter = filter.map(|kind| filter_name(t, Some(kind)));
+    let parts: Vec<String> = search.into_iter().chain(filter).collect();
+    parts.join(" · ")
+}
+
+/// Um favorito como linha de menu, com o filtro na coluna dos atalhos.
+fn favorite_line(t: &Text, this: &Favorite) -> String {
+    let title = as_line(&favorite_title(t, this));
+    let is_filter_only = this.name.is_empty() && this.search.is_empty();
+    match this.kind {
+        Some(kind) if !is_filter_only => format!("{title}\t{}", filter_name(t, Some(kind))),
+        _ => title,
+    }
+}
 fn clear(menu: HMENU) {
     // SAFETY: a chamada recusa um menu que não existe.
     unsafe { while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {} }
@@ -506,7 +530,7 @@ impl App {
         } else {
             AddFavorite
         };
-        self.fill_menu(menu, &[Item(change), Line]);
+        self.fill_menu(menu, &[Item(change), Item(Organize), Line]);
         let all = match favorites::load(SETTINGS) {
             Ok(all) if all.is_empty() => return insert_note(menu, text().no_favorites),
             Ok(all) => all,
@@ -583,6 +607,8 @@ impl App {
             SelectAll | Invert => self.view.borrow().total > 0,
             ClearHistory => !history::load(SETTINGS).is_empty(),
             AddFavorite => self.star.get().is_some(),
+            // Se a lista não pôde ser lida, a tela diz por quê.
+            Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
             // A grade não tem colunas.
             Show(_) => !self.look.get().is_grid(),
             _ => true,
@@ -680,6 +706,7 @@ impl App {
             KeepHistory => self.keeps_history.set(!self.keeps_history.get()),
             ClearHistory => history::clear(SETTINGS),
             AddFavorite | RemoveFavorite => self.toggle_favorite(),
+            Organize => self.organize(),
             Command::Favorite(at) => {
                 let all = favorites::load(SETTINGS).unwrap_or_default();
                 if let Some(this) = all.get(at) {
@@ -914,7 +941,7 @@ mod tests {
             SIZES,
             DATES,
             &HISTORY[history::MOST..],
-            &FAVORITES[..2],
+            &FAVORITES[..3],
             looks(),
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
@@ -952,7 +979,37 @@ mod tests {
             let both = line("a & b", Some(Kind::Picture));
             assert_eq!(both, format!("a && b\t{pictures}"));
             assert_eq!(line("", Some(Kind::Picture)), pictures);
+            assert_eq!(
+                favorite_detail(t, &Favorite::new("", Some(Kind::Picture)).unwrap()),
+                ""
+            );
+            // Com um nome é ele que aparece, e a busca fica para a tela de organizar.
+            let named = |search, kind| Favorite {
+                name: "Férias & cia".into(),
+                ..Favorite::new(search, kind).unwrap()
+            };
+            assert_eq!(favorite_line(t, &named("praia", None)), "Férias && cia");
+            assert_eq!(favorite_detail(t, &named("praia", None)), "praia");
+            let both = named("praia", Some(Kind::Picture));
+            assert_eq!(
+                favorite_line(t, &both),
+                format!("Férias && cia\t{pictures}")
+            );
+            assert_eq!(favorite_detail(t, &both), format!("praia · {pictures}"));
+            let only = named("", Some(Kind::Picture));
+            assert_eq!(
+                favorite_line(t, &only),
+                format!("Férias && cia\t{pictures}")
+            );
+            assert_eq!(favorite_detail(t, &only), pictures);
         }
+    }
+
+    /// O maior nome que o campo aceita aparece inteiro no menu.
+    #[test]
+    fn nome_comprido_nao_e_cortado() {
+        let name = "é".repeat(favorites::LONGEST_NAME);
+        assert_eq!(as_line(&name), name);
     }
 
     #[test]

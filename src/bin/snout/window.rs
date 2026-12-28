@@ -13,11 +13,12 @@ mod form;
 mod grid;
 mod menu;
 mod options;
+mod organize;
 mod rename;
 
 use crate::actions::{self, Action};
 use crate::excluded;
-use crate::favorites::{self, Change, Favorite};
+use crate::favorites::{self, Change, Favorite, Lost};
 use crate::format::Local;
 use crate::history::{self, Trail};
 use crate::picker::Purpose;
@@ -174,6 +175,8 @@ struct App {
     star: Cell<Option<bool>>,
     /// O menu dos favoritos, que também só é preenchido quando abre.
     stars: Cell<HMENU>,
+    /// O último favorito que saiu.
+    lost: RefCell<Option<Lost>>,
     /// As pastas que não aparecem nos resultados.
     without: RefCell<Vec<String>>,
     /// O processo que está perguntando por uma pasta, ou zero, e o que ele respondeu.
@@ -357,6 +360,7 @@ pub fn run() -> io::Result<()> {
             past: Cell::new(std::ptr::null_mut()),
             star: Cell::new(None),
             stars: Cell::new(std::ptr::null_mut()),
+            lost: RefCell::default(),
             without: RefCell::new(excluded::load(SETTINGS).unwrap_or_default()),
             asking: Cell::new(0),
             answer: RefCell::default(),
@@ -1625,7 +1629,8 @@ impl App {
         let Some(this) = self.favorite() else {
             return warn_if(true);
         };
-        match favorites::toggle(SETTINGS, &this) {
+        let change = favorites::toggle(SETTINGS, &this, &mut self.lost.borrow_mut());
+        match change {
             Ok(Change::Added | Change::Removed) => self.check_star(),
             Ok(Change::Full) => {
                 let most = favorites::MOST.to_string();
@@ -1772,6 +1777,13 @@ impl App {
             }
             VK_F if ctrl => self.focus_search(),
             VK_D if ctrl && !shift => self.toggle_favorite(),
+            VK_D if ctrl => {
+                if self.state(Command::Organize).0 {
+                    self.organize();
+                } else {
+                    warn_if(true);
+                }
+            }
             VK_P if ctrl && !shift => self.options(),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {
                 self.walk(message.wParam as VIRTUAL_KEY);
