@@ -2,20 +2,17 @@
 //!
 //! O caminho mais curto seria pedir a imagem ao Explorer, mas ele guarda dentro do programa cada ícone que faz, e não solta mais. Bastava rolar uma pasta de atalhos para a memória da janela ficar seis vezes maior.
 
+use crate::image::{Icon, Image, Picture};
 use snout::com::{Object, This, check};
 use snout::fold::to_utf16;
 use std::io;
-use windows_sys::Win32::Foundation::RECT;
-use windows_sys::Win32::Graphics::Gdi::HDC;
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows_sys::Win32::UI::Shell::{
-    SHDefExtractIconW, SHFILEINFOW, SHGFI_ICON, SHGFI_ICONLOCATION, SHGFI_LARGEICON,
-    SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
+    SHDefExtractIconW, SHFILEINFOW, SHGFI_ICONLOCATION, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DestroyIcon, DrawIconEx, HICON};
 use windows_sys::core::{GUID, HRESULT};
 
 const SHELL_LINK: GUID = GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
@@ -25,84 +22,50 @@ const PERSIST_FILE: GUID = GUID::from_u128(0x0000010b_0000_0000_c000_00000000004
 /// Cada um destes traz o próprio desenho, em vez do ícone do tipo. Os `.url` também trazem, mas buscá-lo carrega metade do Internet Explorer e pode até ir à rede.
 const WITH_OWN_ICON: [&[u8]; 5] = [b"exe", b"lnk", b"ico", b"cur", b"scr"];
 
-pub struct Icon {
-    raw: HICON,
-    side: i32,
-}
-
-// SAFETY: um ícone pertence ao programa inteiro, e só uma thread de cada vez tem este.
-unsafe impl Send for Icon {}
-
-impl Drop for Icon {
-    fn drop(&mut self) {
-        // SAFETY: o ícone é nosso e não é usado depois daqui.
-        unsafe { DestroyIcon(self.raw) };
-    }
-}
-
-impl Icon {
-    fn of(raw: HICON, side: i32) -> Option<Self> {
-        (!raw.is_null()).then_some(Self { raw, side })
-    }
-
-    /// Desenha no pé de `area`.
-    pub fn draw(&self, dc: HDC, area: &RECT) {
-        let (side, none) = (self.side, std::ptr::null_mut());
-        let left = (area.left + area.right - side) / 2;
-        let top = area.bottom - side;
-        // SAFETY: o ícone vive durante a chamada.
-        unsafe { DrawIconEx(dc, left, top, self.raw, side, side, 0, none, DI_NORMAL) };
-    }
-
-    /// O ícone do tipo. `ending` é a extensão, sem o ponto.
-    pub fn of_type(ending: &[u8], is_dir: bool, side: i32) -> Option<Self> {
-        let mut example = to_utf16(b"x");
-        let attributes = if is_dir {
-            FILE_ATTRIBUTE_DIRECTORY
-        } else {
-            if !ending.is_empty() {
-                example.push(b'.' as u16);
-                example.extend(to_utf16(ending));
-            }
-            FILE_ATTRIBUTE_NORMAL
-        };
-        example.push(0);
-        let ask = |what| {
-            let mut info = SHFILEINFOW::default();
-            let size = size_of::<SHFILEINFOW>() as u32;
-            let how = what | SHGFI_USEFILEATTRIBUTES;
-            // SAFETY: o exemplo termina em zero e a estrutura tem o tamanho informado.
-            unsafe { SHGetFileInfoW(example.as_ptr(), attributes, &mut info, size, how) };
-            info
-        };
-        let place = ask(SHGFI_ICONLOCATION);
-        // Alguns programas desenham o ícone na hora em vez de dizer em que arquivo ele está.
-        extract(&place.szDisplayName, place.iIcon, side)
-            .or_else(|| Self::of(ask(SHGFI_ICON | SHGFI_LARGEICON).hIcon, side))
-    }
-
-    pub fn is_own(ending: &[u8]) -> bool {
-        WITH_OWN_ICON.contains(&ending)
-    }
-
-    /// O desenho que o próprio arquivo traz. `path` termina em zero.
-    pub fn of_file(path: &[u16], ending: &[u8], side: i32) -> Option<Self> {
-        if ending == b"lnk" {
-            return of_link(path, side).ok().flatten();
+/// O ícone do tipo. `ending` é a extensão, sem o ponto.
+pub fn of_type(ending: &[u8], is_dir: bool, side: i32) -> Option<Image> {
+    let mut example = to_utf16(b"C:\\x");
+    let attributes = if is_dir {
+        FILE_ATTRIBUTE_DIRECTORY
+    } else {
+        if !ending.is_empty() {
+            example.push(b'.' as u16);
+            example.extend(to_utf16(ending));
         }
-        extract(path, 0, side)
+        FILE_ATTRIBUTE_NORMAL
+    };
+    example.push(0);
+    let mut place = SHFILEINFOW::default();
+    let size = size_of::<SHFILEINFOW>() as u32;
+    let how = SHGFI_ICONLOCATION | SHGFI_USEFILEATTRIBUTES;
+    // SAFETY: o exemplo termina em zero e a estrutura tem o tamanho informado.
+    unsafe { SHGetFileInfoW(example.as_ptr(), attributes, &mut place, size, how) };
+    // Alguns programas, como os da Loja, desenham o ícone na hora em vez de dizer em que arquivo ele está. Esses só o Explorer sabe fazer, e são poucos tipos.
+    extract(&place.szDisplayName, place.iIcon, side)
+        .or_else(|| Picture::icon_of(&example, side).ok().map(Image::Picture))
+}
+
+pub fn is_own(ending: &[u8]) -> bool {
+    WITH_OWN_ICON.contains(&ending)
+}
+
+/// O desenho que o próprio arquivo traz. `path` termina em zero.
+pub fn of_file(path: &[u16], ending: &[u8], side: i32) -> Option<Image> {
+    if ending == b"lnk" {
+        return of_link(path, side).ok().flatten();
     }
+    extract(path, 0, side)
 }
 
 /// Tira de `file` o ícone de número `at`. O nome termina em zero.
-fn extract(file: &[u16], at: i32, side: i32) -> Option<Icon> {
+fn extract(file: &[u16], at: i32, side: i32) -> Option<Image> {
     if file.first().is_none_or(|unit| *unit == 0) || !file.contains(&0) {
         return None;
     }
     let (mut icon, none) = (std::ptr::null_mut(), std::ptr::null_mut());
     // SAFETY: o nome termina em zero e a saída só é preenchida.
     unsafe { SHDefExtractIconW(file.as_ptr(), at, 0, &mut icon, none, side as u32) };
-    Icon::of(icon, side)
+    Icon::of(icon, side).map(Image::Icon)
 }
 
 /// Um caminho com `%SystemRoot%` e parecidos já trocados.
@@ -117,7 +80,7 @@ fn expand(path: &[u16]) -> Vec<u16> {
 }
 
 /// O ícone escolhido para o atalho, ou o do destino dele.
-fn of_link(path: &[u16], side: i32) -> io::Result<Option<Icon>> {
+fn of_link(path: &[u16], side: i32) -> io::Result<Option<Image>> {
     type Load = unsafe extern "system" fn(This, *const u16, u32) -> HRESULT;
     type GetIcon = unsafe extern "system" fn(This, *mut u16, i32, *mut i32) -> HRESULT;
     type GetPath =
@@ -163,25 +126,24 @@ fn of_link(path: &[u16], side: i32) -> io::Result<Option<Icon>> {
         return Ok(None);
     }
     if about.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-        return Ok(Icon::of_type(b"", true, side));
+        return Ok(of_type(b"", true, side));
     }
-    let own = Icon::is_own(ending) && ending != b"lnk" && !is_away(&target);
+    let own = is_own(ending) && ending != b"lnk" && !is_away(&target);
     let icon = own.then(|| extract(&target, 0, side)).flatten();
-    Ok(icon.or_else(|| Icon::of_type(ending, false, side)))
+    Ok(icon.or_else(|| of_type(ending, false, side)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::tests::Com;
     use snout::pipe::wide;
-    use windows_sys::Win32::System::Com::{
-        COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
-    };
 
     #[test]
     fn todo_tipo_tem_um_icone_grande() {
+        let _com = Com::start();
         for (ending, is_dir) in [("", true), ("", false), ("txt", false), ("zzz9", false)] {
-            let icon = Icon::of_type(ending.as_bytes(), is_dir, 64);
+            let icon = of_type(ending.as_bytes(), is_dir, 64);
             assert!(icon.is_some(), "{ending:?} {is_dir}");
         }
     }
@@ -207,8 +169,7 @@ mod tests {
 
     #[test]
     fn atalho_mostra_o_icone_dele_ou_o_do_destino() {
-        // SAFETY: o COM desta thread é desligado no fim, quando nada dele sobra.
-        unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+        let _com = Com::start();
         let folder = std::env::temp_dir().join(format!("snout-atalhos-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let windows = std::env::var("SystemRoot").unwrap();
@@ -227,13 +188,11 @@ mod tests {
         for (at, (target, icon)) in cases.iter().enumerate() {
             let path = here(&format!("{at}.lnk"));
             write_link(&path, target, icon);
-            found.push(Icon::of_file(&wide(&path), b"lnk", 48).is_some());
+            found.push(of_file(&wide(&path), b"lnk", 48).is_some());
         }
         std::fs::write(folder.join("falso.lnk"), "não sou um atalho").unwrap();
-        let fake = Icon::of_file(&wide(&here("falso.lnk")), b"lnk", 48);
+        let fake = of_file(&wide(&here("falso.lnk")), b"lnk", 48);
         std::fs::remove_dir_all(&folder).unwrap();
-        // SAFETY: tudo o que era do COM já foi solto.
-        unsafe { CoUninitialize() };
         assert_eq!(found, [true; 5]);
         assert!(fake.is_none());
     }

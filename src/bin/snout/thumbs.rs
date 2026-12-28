@@ -2,19 +2,13 @@
 //!
 //! Quem as faz é o Windows, que já guarda num cache as que o Explorer mostrou. Aqui ficam só as da tela e algumas vizinhas: cada uma ocupa de 40 a 260 KB, e guardar todas as que já passaram encheria a memória em uma rolagem.
 
-use crate::icons::Icon;
-use snout::com::{Object, This};
+use crate::icons;
+use crate::image::{FROM_CACHE, Image, Picture, THUMBNAIL};
 use snout::kind::extension;
 use snout::memory::give_back;
 use snout::protocol::Row;
 use std::collections::HashMap;
-use std::io;
 use std::sync::{Arc, Condvar, Mutex};
-use windows_sys::Win32::Foundation::{RECT, SIZE};
-use windows_sys::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BITMAP, BLENDFUNCTION, CreateCompatibleDC, DeleteDC,
-    DeleteObject, GetObjectW, HBITMAP, HDC, SelectObject,
-};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     GetFileAttributesW, INVALID_FILE_ATTRIBUTES,
@@ -22,13 +16,6 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
-use windows_sys::Win32::UI::Shell::SHCreateItemFromParsingName;
-use windows_sys::core::{GUID, HRESULT};
-
-const IMAGE_FACTORY: GUID = GUID::from_u128(0xbcc18b79_ba16_442f_80c4_8a59c30c463b);
-/// Os sinais de `IShellItemImageFactory`, do shobjidl_core.h.
-const ONLY_THUMBNAIL: i32 = 0x08;
-const ONLY_FROM_CACHE: i32 = 0x10;
 
 /// Duas dão conta de uma tela sem que duas fotos enormes virem quatro na memória ao mesmo tempo.
 const WORKERS: usize = 2;
@@ -38,107 +25,6 @@ type Key = (Vec<u8>, u32);
 
 fn key(row: &Row) -> Key {
     (row.path(), row.modified)
-}
-
-/// O que aparece no lugar do ícone do tipo.
-pub enum Image {
-    Picture(Picture),
-    Icon(Icon),
-}
-
-impl Image {
-    pub fn draw(&self, dc: HDC, area: &RECT) {
-        match self {
-            Self::Picture(picture) => picture.draw(dc, area),
-            Self::Icon(icon) => icon.draw(dc, area),
-        }
-    }
-}
-
-/// Uma miniatura pronta para desenhar.
-pub struct Picture {
-    bitmap: HBITMAP,
-    wide: i32,
-    tall: i32,
-    has_alpha: bool,
-}
-
-// SAFETY: uma imagem do GDI pertence ao programa inteiro, e só uma thread de cada vez tem esta.
-unsafe impl Send for Picture {}
-
-impl Drop for Picture {
-    fn drop(&mut self) {
-        // SAFETY: a imagem é nossa e não está em nenhuma folha: `draw` devolve a de antes.
-        unsafe { DeleteObject(self.bitmap) };
-    }
-}
-
-impl Picture {
-    fn of(bitmap: HBITMAP) -> Option<Self> {
-        let mut info = BITMAP::default();
-        let size = size_of::<BITMAP>() as i32;
-        // SAFETY: a estrutura tem o tamanho informado e só é preenchida.
-        let read = unsafe { GetObjectW(bitmap, size, (&raw mut info).cast()) };
-        let mut picture = Self {
-            bitmap,
-            wide: info.bmWidth,
-            tall: info.bmHeight.abs(),
-            has_alpha: false,
-        };
-        if read == 0 || picture.wide <= 0 || picture.tall <= 0 {
-            return None;
-        }
-        if info.bmBitsPixel == 32 && !info.bmBits.is_null() {
-            let many = picture.wide as usize * picture.tall as usize;
-            // SAFETY: com 32 bits por ponto as linhas não têm sobra, e o Windows garante os pontos enquanto a imagem existir.
-            let points = unsafe { std::slice::from_raw_parts_mut(info.bmBits.cast::<u32>(), many) };
-            // Há quem deixe a transparência zerada em vez de cheia, e a imagem sumiria se ela fosse levada a sério.
-            picture.has_alpha = points.iter().any(|p| p >> 24 != 0);
-            if picture.has_alpha {
-                discount(points);
-            }
-        }
-        Some(picture)
-    }
-
-    /// Desenha no pé de `area`, para uma imagem deitada não ficar longe do nome.
-    pub fn draw(&self, dc: HDC, area: &RECT) {
-        let left = (area.left + area.right - self.wide) / 2;
-        let top = area.bottom - self.tall;
-        let how = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: if self.has_alpha {
-                AC_SRC_ALPHA as u8
-            } else {
-                0
-            },
-        };
-        // SAFETY: a folha de apoio é criada e desfeita aqui, com a imagem de antes de volta no lugar.
-        unsafe {
-            let from = CreateCompatibleDC(dc);
-            let old = SelectObject(from, self.bitmap);
-            let (wide, tall) = (self.wide, self.tall);
-            AlphaBlend(dc, left, top, wide, tall, from, 0, 0, wide, tall, how);
-            SelectObject(from, old);
-            DeleteDC(from);
-        }
-    }
-}
-
-/// O desenho do Windows espera as cores já multiplicadas pela transparência. Quase toda miniatura vem assim, mas quem as faz são vários programas, e nem todos seguem isso.
-fn discount(points: &mut [u32]) {
-    let channels = |p: u32| [p & 0xFF, p >> 8 & 0xFF, p >> 16 & 0xFF];
-    let is_ready = |p: &u32| channels(*p).iter().all(|c| *c <= p >> 24);
-    if points.iter().all(is_ready) {
-        return;
-    }
-    for point in points {
-        let alpha = *point >> 24;
-        let [blue, green, red] = channels(*point).map(|c| (c * alpha + 127) / 255);
-        *point = alpha << 24 | red << 16 | green << 8 | blue;
-    }
 }
 
 /// O lado da miniatura e o do ícone de quem não tem uma, em pixels deste monitor.
@@ -162,35 +48,18 @@ fn load(row: &Key, sides: Sides) -> Option<Image> {
     // Um arquivo que está só na nuvem não é aberto: rolar a lista não pode baixar uma pasta inteira.
     let is_away = attributes & away != 0;
     let ending = extension(&row.0).to_ascii_lowercase();
-    if Icon::is_own(&ending) {
-        let icon = (!is_away).then(|| Icon::of_file(&path, &ending, sides.icon));
-        return icon.flatten().map(Image::Icon);
+    if icons::is_own(&ending) {
+        let icon = (!is_away).then(|| icons::of_file(&path, &ending, sides.icon));
+        return icon.flatten();
     }
     let how = if is_away {
-        ONLY_THUMBNAIL | ONLY_FROM_CACHE
+        THUMBNAIL | FROM_CACHE
     } else {
-        ONLY_THUMBNAIL
+        THUMBNAIL
     };
-    picture(&path, sides.picture, how).ok().map(Image::Picture)
+    let picture = Picture::of_file(&path, sides.picture, how);
+    picture.ok().map(Image::Picture)
 }
-fn picture(path: &[u16], side: i32, how: i32) -> io::Result<Picture> {
-    type GetImage = unsafe extern "system" fn(This, SIZE, i32, *mut HBITMAP) -> HRESULT;
-    let none = std::ptr::null_mut();
-    let mut bitmap = std::ptr::null_mut();
-    // SAFETY: o caminho termina em zero, e `GetImage` é o único método de IShellItemImageFactory, logo depois dos três de todo objeto. A imagem devolvida é nossa.
-    unsafe {
-        let factory =
-            Object::from(|o| SHCreateItemFromParsingName(path.as_ptr(), none, &IMAGE_FACTORY, o))?;
-        let get: GetImage = factory.method(3);
-        let size = SIZE { cx: side, cy: side };
-        snout::com::check(get(factory.raw(), size, how, &mut bitmap))?;
-    }
-    if bitmap.is_null() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    Picture::of(bitmap).ok_or_else(|| io::ErrorKind::InvalidData.into())
-}
-
 /// O que a janela e as threads dividem.
 #[derive(Default)]
 struct Desk {
@@ -325,12 +194,9 @@ fn work(shared: &Shared, load: impl Fn(&Key) -> Option<Image>, notify: impl Fn()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::tests::{Com, painted};
     use std::path::Path;
     use std::time::{Duration, Instant};
-    use windows_sys::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, GetDC, GetPixel,
-        ReleaseDC,
-    };
 
     const SIDES: Sides = Sides {
         picture: 96,
@@ -343,30 +209,6 @@ mod tests {
             folder: b"C:".to_vec(),
             modified: at,
             ..Default::default()
-        }
-    }
-
-    fn painted(wide: i32, tall: i32, point: u32) -> Picture {
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: wide,
-                biHeight: tall,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let none = std::ptr::null_mut();
-        let mut points = std::ptr::null_mut();
-        // SAFETY: a imagem tem o tamanho pedido, e só os pontos dela são escritos.
-        unsafe {
-            let bitmap = CreateDIBSection(none, &info, DIB_RGB_COLORS, &mut points, none, 0);
-            let many = (wide * tall) as usize;
-            std::slice::from_raw_parts_mut(points.cast::<u32>(), many).fill(point);
-            Picture::of(bitmap).unwrap()
         }
     }
 
@@ -436,38 +278,6 @@ mod tests {
         assert_eq!(thumbs.shared.0.lock().unwrap().wanted, [key(&one)]);
     }
 
-    #[test]
-    fn transparencia_zerada_nao_apaga_a_imagem() {
-        // SAFETY: a folha e a imagem de fundo são criadas e desfeitas aqui.
-        unsafe {
-            let screen = GetDC(std::ptr::null_mut());
-            let dc = CreateCompatibleDC(screen);
-            let paper = painted(20, 20, 0xFF20_2020);
-            let old = SelectObject(dc, paper.bitmap);
-            let area = RECT {
-                left: 0,
-                top: 0,
-                right: 20,
-                bottom: 20,
-            };
-            // Sem transparência nenhuma, só com a cor.
-            painted(10, 10, 0x0000_00FF).draw(dc, &area);
-            assert_eq!(GetPixel(dc, 10, 10), 0xFF_0000);
-            assert_eq!(GetPixel(dc, 2, 2), 0x20_2020);
-            // Meio transparente deixa ver o fundo.
-            painted(10, 10, 0x8000_0080).draw(dc, &area);
-            assert_ne!(GetPixel(dc, 10, 10), 0x80_0000);
-            // A mesma cor sem a transparência já descontada, como vem o ícone de um programa. Somada assim ela passaria de 255 e viraria outra.
-            painted(20, 20, 0xFF20_2020).draw(dc, &area);
-            painted(10, 10, 0x80FF_FFFF).draw(dc, &area);
-            let red = GetPixel(dc, 10, 10) & 0xFF;
-            assert!((0x8C..0x94).contains(&red), "{red:#x}");
-            SelectObject(dc, old);
-            DeleteDC(dc);
-            ReleaseDC(std::ptr::null_mut(), screen);
-        }
-    }
-
     /// Uma imagem de verdade, para a miniatura vir do Windows e não de um dublê.
     fn write_picture(folder: &Path, name: &str, wide: u32, tall: u32) -> Row {
         let mut raw = b"BM".to_vec();
@@ -523,8 +333,20 @@ mod tests {
     /// O Explorer guarda dentro do programa cada ícone que faz para ele, e nunca solta. Uma pasta cheia de atalhos levava a janela de 5 para 30 MB.
     #[test]
     fn icones_de_programas_nao_se_acumulam_na_memoria() {
-        // SAFETY: o COM desta thread é desligado no fim.
-        unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+        // Os outros testes também gastam memória, então a conta é feita num processo à parte.
+        const ALONE: &str = "SNOUT_SOZINHO";
+        if std::env::var_os(ALONE).is_none() {
+            let name = "thumbs::tests::icones_de_programas_nao_se_acumulam_na_memoria";
+            let test = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&test.stdout);
+            assert!(test.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let _com = Com::start();
         let folder = std::env::var("SystemRoot").unwrap() + "\\System32";
         let programs = std::fs::read_dir(&folder).unwrap().filter_map(|f| {
             let name = f.ok()?.file_name().into_string().ok()?;
@@ -544,10 +366,8 @@ mod tests {
         }
         give_back();
         let grown = snout::memory::usage().PrivateUsage.saturating_sub(before);
-        // SAFETY: nada do COM sobra nesta thread.
-        unsafe { CoUninitialize() };
         // Só uns 70 deles trazem um ícone.
         assert!(many > 30, "só {many} com ícone");
-        assert!(grown < 8_000_000, "{grown} bytes a mais");
+        assert!(grown < 4_000_000, "{grown} bytes a mais");
     }
 }

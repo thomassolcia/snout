@@ -4,7 +4,8 @@
 
 use super::{App, MARGIN, client_area, edges, in_units, repaint, send};
 use crate::format::Local;
-use crate::icons::Icon;
+use crate::icons;
+use crate::image::Image;
 use crate::thumbs::{Sides, Thumbs};
 use snout::fold::to_utf16;
 use snout::kind::extension;
@@ -118,10 +119,10 @@ impl Cells {
 
 /// Os ícones grandes, um por tipo. Vivem só enquanto a grade está aberta.
 #[derive(Default)]
-pub struct Icons(HashMap<Vec<u8>, Option<Icon>>);
+pub struct Icons(HashMap<Vec<u8>, Option<Image>>);
 
 impl Icons {
-    fn get(&mut self, row: &Row, side: i32) -> Option<&Icon> {
+    fn get(&mut self, row: &Row, side: i32) -> Option<&Image> {
         let key = if row.is_dir {
             b"\\".to_vec()
         } else {
@@ -130,7 +131,7 @@ impl Icons {
         if self.0.len() >= ICONS && !self.0.contains_key(&key) {
             self.0.clear();
         }
-        let icon = |key: &Vec<u8>| Icon::of_type(key, row.is_dir, side);
+        let icon = |key: &Vec<u8>| icons::of_type(key, row.is_dir, side);
         self.0.entry(key).or_insert_with_key(icon).as_ref()
     }
 }

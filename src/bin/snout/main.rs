@@ -9,6 +9,8 @@ mod format;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]
+mod image;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod shell;
