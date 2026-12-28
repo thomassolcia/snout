@@ -111,7 +111,7 @@ O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz ha
 
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta.
 
-Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho da janela. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
+Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho da janela. A instalação foi conferida à mão em 28/12/2026: instalar, remover sem deixar sobras, derrubar o serviço e ver o Windows religá-lo em 5 segundos, e atualizar com a janela aberta. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
 
 ```powershell
 cargo run --release --bin achei-servico -- indexar C:\indice.achei C D
