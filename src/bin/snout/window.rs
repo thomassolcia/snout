@@ -115,6 +115,8 @@ struct App {
     by_mouse: Cell<bool>,
     /// O item cujo nome está sendo editado.
     renaming: RefCell<Option<(u32, Row)>>,
+    /// O item escolhido acabou de ser renomeado aqui, e a lista com o nome novo ainda não chegou.
+    renamed: Cell<bool>,
     /// Enquanto o menu do botão direito está aberto: os itens dele, o submenu do Windows e o que o Explorer pôs lá.
     menu_rows: RefCell<Option<Rc<[Row]>>>,
     more: Cell<HMENU>,
@@ -303,6 +305,7 @@ pub fn run() -> io::Result<()> {
             is_on_top: Cell::new(false),
             by_mouse: Cell::new(false),
             renaming: RefCell::new(None),
+            renamed: Cell::new(false),
             menu_rows: RefCell::new(None),
             more: Cell::new(std::ptr::null_mut()),
             shell: RefCell::new(None),

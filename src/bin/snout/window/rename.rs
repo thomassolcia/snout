@@ -113,6 +113,7 @@ impl App {
                 String::from_utf16_lossy(std::slice::from_raw_parts(typed, len))
             };
             if let Some(name) = new_name(&to_utf16(&row.name), &typed) {
+                self.renamed.set(true);
                 actions::rename(&row, &name, self.window);
             }
         }
