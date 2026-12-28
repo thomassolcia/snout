@@ -10,7 +10,7 @@ pub struct Text {
     pub busy: &'static str,
     pub nothing: &'static str,
     pub nothing_in: &'static str,
-    /// Um termo de tamanho, de data ou de extensão escrito de um jeito que o Snout não conhece.
+    /// Um termo como `tamanho:` ou `data:` escrito de um jeito que o Snout não conhece.
     pub unclear: &'static str,
 
     /// Arquivo, Editar, Exibir, Pesquisar, Favoritos e Ajuda.
@@ -99,6 +99,7 @@ pub struct Text {
     /// Os tamanhos e as datas prontos do menu: a linha e o que ela escreve no campo. O primeiro tira o que houver.
     pub sizes: [(&'static str, &'static str); 7],
     pub dates: [(&'static str, &'static str); 7],
+    pub repeated: (&'static str, &'static str),
     /// Os tipos na ordem de `Kind`, com o lugar da extensão.
     pub kinds: [&'static str; 9],
 
@@ -307,6 +308,7 @@ static PORTUGUESE: Text = Text {
         ("Este &mês", "data:mês"),
         ("Este &ano", "data:ano"),
     ],
+    repeated: ("&Arquivos repetidos", "repetidos:"),
     kinds: [
         "Pasta",
         "Documento *",
@@ -341,7 +343,7 @@ static PORTUGUESE: Text = Text {
     take: "Tirar",
 
     help_title: "Como buscar",
-    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco\n*.jpg  –  o nome inteiro, com * no lugar do que varia\next:pdf;docx  –  só essas extensões\nfoto|vídeo  –  um ou outro\n!backup  –  tira o que tem isso\ntamanho:>1gb  –  ou <10mb, ou 1mb..5mb\ndata:hoje  –  ou 7dias, ou 06/2024, ou >=15/06/2024\narquivo:  –  deixa as pastas de fora\n\nAlt+↓ mostra as buscas que você já fez, e Ctrl+D põe a atual nos favoritos.",
+    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco\n*.jpg  –  o nome inteiro, com * no lugar do que varia\next:pdf;docx  –  só essas extensões\nfoto|vídeo  –  um ou outro\n!backup  –  tira o que tem isso\ntamanho:>1gb  –  ou <10mb, ou 1mb..5mb\ndata:hoje  –  ou 7dias, ou 06/2024, ou >=15/06/2024\narquivo:  –  deixa as pastas de fora\nrepetidos:  –  os que têm outro com o mesmo nome e tamanho\n\nAlt+↓ mostra as buscas que você já fez, e Ctrl+D põe a atual nos favoritos.",
     about_body: "Encontra qualquer arquivo enquanto você digita.\n\nVersão *\nFeito por Thomas Solcia",
 
     item: "item",
@@ -513,6 +515,7 @@ static ENGLISH: Text = Text {
         ("This &month", "date:month"),
         ("This y&ear", "date:year"),
     ],
+    repeated: ("Dup&licate files", "dupe:name;size"),
     kinds: [
         "Folder",
         "* document",
@@ -547,7 +550,7 @@ static ENGLISH: Text = Text {
     take: "Remove",
 
     help_title: "How to search",
-    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk\n*.jpg  –  the whole name, with * for anything\next:pdf;docx  –  only these extensions\nphoto|video  –  either one\n!backup  –  leaves these out\nsize:>1gb  –  or <10mb, or 1mb..5mb\ndate:today  –  or 7days, or 2024, or >=2024-06-15\nfile:  –  leaves folders out\n\nAlt+↓ shows the searches you have already made, and Ctrl+D adds this one to your favorites.",
+    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk\n*.jpg  –  the whole name, with * for anything\next:pdf;docx  –  only these extensions\nphoto|video  –  either one\n!backup  –  leaves these out\nsize:>1gb  –  or <10mb, or 1mb..5mb\ndate:today  –  or 7days, or 2024, or >=2024-06-15\nfile:  –  leaves folders out\ndupe:name;size  –  files with a twin of the same name and size\n\nAlt+↓ shows the searches you have already made, and Ctrl+D adds this one to your favorites.",
     about_body: "Finds any file as you type.\n\nVersion *\nMade by Thomas Solcia",
 
     item: "item",
@@ -631,7 +634,7 @@ pub fn text() -> &'static Text {
 mod tests {
     use super::*;
     use crate::search::Query;
-    use crate::terms::{What, split};
+    use crate::terms::{Same, What, repeated, split};
 
     /// Um exemplo que o próprio Snout não entendesse seria pior do que exemplo nenhum.
     #[test]
@@ -650,8 +653,9 @@ mod tests {
                     terms.extend(others.map(|value| format!("{name}:{value}")));
                 }
             }
-            assert_eq!(terms.len(), 15, "{terms:?}");
-            let ready = t.sizes.iter().chain(&t.dates).map(|(_, term)| *term);
+            assert_eq!(terms.len(), 16, "{terms:?}");
+            let ready = t.sizes.iter().chain(&t.dates).chain([&t.repeated]);
+            let ready = ready.map(|(_, term)| *term);
             for term in terms.iter().map(String::as_str).chain(ready) {
                 assert_eq!(Query::parse(term).unclear(), None, "{term}");
             }
@@ -662,6 +666,8 @@ mod tests {
                     assert!(read.len() == 1 && read[0].what == Some(what), "{label}");
                 }
             }
+            let read = split(t.repeated.1);
+            assert_eq!(repeated(&read[0].value()), Some(Same::NameAndSize));
         }
     }
 
