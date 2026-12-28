@@ -23,16 +23,18 @@ use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath};
 
-const NAME: &str = "achei";
-const TITLE: &str = "achei (busca de arquivos)";
+const NAME: &str = "snout";
+/// Pasta em Arquivos de Programas e nome que a pessoa vê.
+const FOLDER: &str = "Snout";
+const TITLE: &str = "Snout (file search)";
 const DESCRIPTION: &str =
-    "Mantém o índice dos arquivos em dia e responde às buscas da janela do achei.";
+    "Keeps the file index up to date and answers searches from the Snout window.";
 /// Argumento com que o Windows chama o executável.
-pub const ARGUMENT: &str = "servico";
-const PROGRAMS: [&str; 2] = ["achei.exe", "achei-servico.exe"];
-const DATA: &str = "dados";
-const INDEX: &str = "indice.achei";
-const LOG: &str = "servico.log";
+pub const ARGUMENT: &str = "service";
+const PROGRAMS: [&str; 2] = ["snout.exe", "snout-service.exe"];
+const DATA: &str = "data";
+const INDEX: &str = "index.snout";
+const LOG: &str = "service.log";
 const LOG_LIMIT: u64 = 256 << 10;
 /// Acesso total para o sistema e administradores, e nenhum para os outros.
 const DATA_ACCESS: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
@@ -80,11 +82,11 @@ fn attend(folder: &Path) -> io::Result<()> {
                         .stack_size(256 << 10)
                         .spawn(move || _ = engine.serve(&mut stream));
                     if let Err(e) = client {
-                        log(&format!("não consegui atender uma janela: {e}"));
+                        log(&format!("could not serve a window: {e}"));
                     }
                 }
                 Err(e) => {
-                    log(&format!("o canal falhou: {e}"));
+                    log(&format!("the pipe failed: {e}"));
                     std::thread::sleep(Duration::from_secs(1));
                 }
             }
@@ -158,12 +160,12 @@ unsafe extern "system" fn service_main(_: u32, _: *mut windows_sys::core::PWSTR)
             report(SERVICE_RUNNING, NO_ERROR);
             attend(&folder)
         }
-        None => Err(io::Error::other("não sei onde fica o executável")),
+        None => Err(io::Error::other("could not find the executable path")),
     };
     let code = match result {
         Ok(()) => NO_ERROR,
         Err(e) => {
-            log(&format!("o serviço parou: {e}"));
+            log(&format!("the service stopped: {e}"));
             e.raw_os_error().map_or(1, |e| e as u32)
         }
     };
@@ -249,7 +251,7 @@ impl Handle {
         let start = Instant::now();
         while self.state()? != state {
             if start.elapsed() > PATIENCE {
-                return Err(io::Error::other("o serviço não respondeu a tempo"));
+                return Err(io::Error::other("the service did not respond in time"));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -299,14 +301,14 @@ pub fn install_folder() -> io::Result<PathBuf> {
             OsString::from_wide(std::slice::from_raw_parts(raw, len))
         });
         CoTaskMemFree(raw.cast());
-        path.map(|p| PathBuf::from(p).join(NAME))
-            .ok_or_else(|| io::Error::other("não achei a pasta Arquivos de Programas"))
+        path.map(|p| PathBuf::from(p).join(FOLDER))
+            .ok_or_else(|| io::Error::other("could not find the Program Files folder"))
     }
 }
 
 /// Copia mesmo que o executável antigo esteja aberto: o Windows não deixa trocar o arquivo, mas deixa mudar o nome dele.
 fn replace(from: &Path, to: &Path) -> io::Result<()> {
-    let old = to.with_extension("velho");
+    let old = to.with_extension("old");
     _ = std::fs::remove_file(&old);
     if std::fs::copy(from, to).is_ok() {
         return Ok(());
@@ -345,15 +347,14 @@ pub fn install() -> io::Result<PathBuf> {
     // Comparar o texto não basta: o mesmo lugar pode vir escrito com outra caixa.
     if source.canonicalize()? != folder.canonicalize()? {
         for program in PROGRAMS {
-            replace(&source.join(program), &folder.join(program)).map_err(|e| {
-                io::Error::new(e.kind(), format!("não consegui copiar {program}: {e}"))
-            })?;
+            replace(&source.join(program), &folder.join(program))
+                .map_err(|e| io::Error::new(e.kind(), format!("could not copy {program}: {e}")))?;
         }
     }
     // As aspas importam: sem elas, o Windows tentaria antes um C:\Program.exe.
     let command = format!(
         "\"{}\" {ARGUMENT}",
-        folder.join("achei-servico.exe").display()
+        folder.join("snout-service.exe").display()
     );
     let (command, title) = (wide(&command), wide(TITLE));
     let none = std::ptr::null();
@@ -437,11 +438,11 @@ pub fn uninstall() -> io::Result<()> {
     }
     let folder = install_folder()?;
     let data = folder.join(DATA);
-    let files = [INDEX, "indice.novo", "indice.fusao", LOG]
+    let files = [INDEX, "index.new", "index.merge", LOG]
         .map(|name| data.join(name))
         .into_iter()
         .chain(PROGRAMS.map(|name| folder.join(name)))
-        .chain(PROGRAMS.map(|name| folder.join(name).with_extension("velho")));
+        .chain(PROGRAMS.map(|name| folder.join(name).with_extension("old")));
     for path in files {
         remove(&path, std::fs::remove_file(&path))?;
     }
@@ -455,7 +456,7 @@ fn remove(path: &Path, result: io::Result<()>) -> io::Result<()> {
     match result {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io::Error::new(
             e.kind(),
-            format!("não consegui apagar {}: {e}", path.display()),
+            format!("could not delete {}: {e}", path.display()),
         )),
         _ => Ok(()),
     }
@@ -469,7 +470,7 @@ mod tests {
     fn instala_onde_so_administrador_escreve() {
         let folder = install_folder().unwrap();
         assert!(folder.is_absolute());
-        assert_eq!(folder.file_name().unwrap(), NAME);
+        assert_eq!(folder.file_name().unwrap(), FOLDER);
         let parent = folder.parent().unwrap();
         assert!(parent.is_dir());
         assert!(!parent.starts_with(std::env::var_os("USERPROFILE").unwrap()));
@@ -478,9 +479,9 @@ mod tests {
     #[test]
     fn executavel_em_uso_e_trocado() {
         use std::os::windows::fs::OpenOptionsExt;
-        let folder = std::env::temp_dir().join(format!("achei-teste-troca-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("snout-teste-troca-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let (from, to) = (folder.join("novo.exe"), folder.join("achei.exe"));
+        let (from, to) = (folder.join("novo.exe"), folder.join("snout.exe"));
         std::fs::write(&from, b"novo").unwrap();
         std::fs::write(&to, b"antigo").unwrap();
         // Só leitura e exclusão compartilhadas, como o Windows faz com um programa aberto.
@@ -493,11 +494,11 @@ mod tests {
         assert_eq!(std::fs::read(&to).unwrap(), b"novo");
         drop(open);
         // O programa antigo não pode ser apagado enquanto roda. Quem limpa a sobra é a atualização seguinte.
-        let old = folder.join("achei.velho");
+        let old = folder.join("snout.old");
         std::fs::write(&old, b"sobra").unwrap();
         replace(&from, &to).unwrap();
         assert!(!old.exists());
-        for name in ["novo.exe", "achei.exe", "achei.velho"] {
+        for name in ["novo.exe", "snout.exe", "snout.old"] {
             _ = std::fs::remove_file(folder.join(name));
         }
         std::fs::remove_dir(&folder).unwrap();
@@ -505,9 +506,9 @@ mod tests {
 
     #[test]
     fn copia_que_falha_nao_deixa_a_instalacao_sem_programa() {
-        let folder = std::env::temp_dir().join(format!("achei-teste-falha-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("snout-teste-falha-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let to = folder.join("achei.exe");
+        let to = folder.join("snout.exe");
         std::fs::write(&to, b"antigo").unwrap();
         assert!(replace(&folder.join("nao-existe.exe"), &to).is_err());
         assert_eq!(std::fs::read(&to).unwrap(), b"antigo");

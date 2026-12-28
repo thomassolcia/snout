@@ -10,7 +10,7 @@ use std::io::{self, BufWriter, Write};
 use std::ops::Range;
 use std::path::Path;
 
-const MAGIC: [u8; 8] = *b"ACHEI\0\0\x01";
+const MAGIC: [u8; 8] = *b"SNOUT\0\0\x01";
 /// Quantidade de blocos crus no arquivo, contando a lista de volumes.
 const RAWS: usize = 23;
 
@@ -83,7 +83,7 @@ pub fn write_file(
     raws.push((as_bytes(volumes), 0));
     assert_eq!(raws.len(), RAWS);
 
-    let temp = path.with_extension("novo");
+    let temp = path.with_extension("new");
     let mut out = BufWriter::new(File::create(&temp)?);
     out.write_all(&MAGIC)?;
     out.write_all(as_bytes(&[header.items, header.names, header.folders]))?;
@@ -210,7 +210,7 @@ impl Index {
         let view = Raws { file: map.bytes() }.view().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                "o arquivo de índice é inválido ou antigo",
+                "the index file is invalid or outdated",
             )
         })?;
         // SAFETY: os bytes mapeados não mudam de lugar e só são liberados junto com `Self`.

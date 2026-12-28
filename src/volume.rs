@@ -81,7 +81,7 @@ impl Volume {
         let data = unsafe { &*out.as_ptr().cast::<NTFS_VOLUME_DATA_BUFFER>() };
         let record = data.BytesPerFileRecordSegment as usize;
         if record == 0 || data.BytesPerCluster == 0 {
-            return Err(invalid("o volume não informou o formato da MFT"));
+            return Err(invalid("the volume did not report its MFT format"));
         }
         Ok(Self {
             serial: data.VolumeSerialNumber as u64,
@@ -196,8 +196,8 @@ impl Volume {
     pub fn each_record(&self, mut f: impl FnMut(u64, &mut [u8])) -> io::Result<()> {
         let raw = self
             .record(0)?
-            .ok_or_else(|| invalid("a MFT não tem o registro zero"))?;
-        let first = Record::parse(&raw).ok_or_else(|| invalid("registro zero ilegível"))?;
+            .ok_or_else(|| invalid("the MFT has no record zero"))?;
+        let first = Record::parse(&raw).ok_or_else(|| invalid("record zero is unreadable"))?;
         // Uma MFT muito fragmentada também pode continuar em outros registros.
         let mut pieces = data_runs(&raw);
         for other in self.continuations(0, &first)? {
@@ -288,7 +288,7 @@ impl Volume {
             Err(e) => return Err(e),
         };
         if len < 8 {
-            return Err(invalid("resposta curta do diário"));
+            return Err(invalid("short reply from the journal"));
         }
         let next = i64::from_le_bytes(bytes[..8].try_into().unwrap());
         Ok((next, changes(&bytes[8..len])))
@@ -315,7 +315,7 @@ pub fn index_volumes(path: &Path, letters: &[char]) -> io::Result<()> {
             ..Default::default()
         };
         if !scanner.finish(info) {
-            return Err(explain(invalid("a pasta raiz não apareceu na MFT")));
+            return Err(explain(invalid("the root folder is missing from the MFT")));
         }
     }
     builder.finish(path)
@@ -387,7 +387,7 @@ impl Disks {
 impl Source for Disks {
     fn scan(&mut self, index: &Path) -> io::Result<()> {
         *self = Self::new();
-        let mut problem = io::Error::other("nenhum disco fixo em NTFS");
+        let mut problem = io::Error::other("no fixed NTFS disk");
         self.used.retain(|letter| {
             let ready = Volume::open(*letter).and_then(|disk| disk.ensure_journal());
             match ready {

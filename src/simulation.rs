@@ -448,7 +448,7 @@ impl Disk {
 fn temp_index() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Atomic::Relaxed);
-    std::env::temp_dir().join(format!("achei-teste-{}-{n}.achei", std::process::id()))
+    std::env::temp_dir().join(format!("snout-teste-{}-{n}.snout", std::process::id()))
 }
 
 fn row(catalog: &Catalog, item: u32) -> Row {
@@ -618,8 +618,8 @@ fn run(seed: u64, steps: usize) {
 
 #[test]
 fn catalogo_acompanha_o_disco() {
-    // Para uma varredura longa: ACHEI_SEMENTES=1000 cargo test --release
-    let count = std::env::var("ACHEI_SEMENTES").map_or(12, |n| n.parse().unwrap());
+    // Para uma varredura longa: SNOUT_SEMENTES=1000 cargo test --release
+    let count = std::env::var("SNOUT_SEMENTES").map_or(12, |n| n.parse().unwrap());
     std::thread::scope(|s| {
         for worker in 0..8 {
             s.spawn(move || (0..count).for_each(|i| run(worker * 100_000 + i, 150)));

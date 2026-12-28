@@ -77,7 +77,7 @@ mod everything {
 
     impl Everything {
         pub fn connect() -> io::Result<Self> {
-            let class = wide("achei_comparar");
+            let class = wide("snout_comparar");
             // SAFETY: as cadeias terminam em zero e vivem até o fim das chamadas.
             unsafe {
                 let info = WNDCLASSW {
@@ -212,10 +212,10 @@ mod everything {
 #[cfg(windows)]
 mod compare {
     use super::everything::{Everything, Item};
-    use achei::build::short_time;
-    use achei::catalog::Catalog;
-    use achei::search::{Order, Query};
-    use achei::volume::{Volume, index_volumes};
+    use snout::build::short_time;
+    use snout::catalog::Catalog;
+    use snout::search::{Order, Query};
+    use snout::volume::{Volume, index_volumes};
     use std::collections::{HashMap, HashSet};
     use std::fs;
     use std::io;
@@ -399,9 +399,9 @@ mod compare {
         live(&mut catalog, &disks, index)?;
 
         println!("\n== índice acompanhado contra uma leitura nova do disco");
-        let fresh_path = index.with_extension("novo-disco.achei");
+        let fresh_path = index.with_extension("novo-disco.snout");
         // Criados logo antes da leitura: parte deles ainda não deve estar gravada na MFT.
-        let hurried = index.with_file_name("achei-teste-pressa");
+        let hurried = index.with_file_name("snout-teste-pressa");
         fs::create_dir_all(&hurried)?;
         for i in 0..500 {
             fs::write(hurried.join(format!("apressado-qzxk-{i}.txt")), "x")?;
@@ -568,7 +568,7 @@ mod compare {
     }
 
     fn live(catalog: &mut Catalog, disks: &[Volume], index: &Path) -> io::Result<()> {
-        let base = index.with_file_name("achei-teste-vivo");
+        let base = index.with_file_name("snout-teste-vivo");
         let mut check =
             |title: &str, name: &str, expected: Option<(&Path, u64)>| -> io::Result<()> {
                 let start = Instant::now();

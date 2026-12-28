@@ -30,7 +30,7 @@ impl Map {
         if len == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "arquivo de índice vazio",
+                "empty index file",
             ));
         }
         // SAFETY: o identificador é válido durante as chamadas, e a visão continua válida depois que ele e o mapeamento são fechados.

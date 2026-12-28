@@ -1,4 +1,4 @@
-//! A janela do achei. Ela não lê disco nenhum: pergunta tudo ao serviço, e por isso roda sem administrador.
+//! A janela do Snout. Ela não lê disco nenhum: pergunta tudo ao serviço, e por isso roda sem administrador.
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
@@ -19,5 +19,5 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("o achei só funciona no Windows");
+    eprintln!("o Snout só funciona no Windows");
 }

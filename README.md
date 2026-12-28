@@ -1,14 +1,14 @@
-# achei
+# Snout
 
 Busca instantânea de arquivos no Windows, escrita do zero em Rust. A ideia é ter o que o Everything faz de melhor, que é achar qualquer arquivo enquanto se digita, gastando o mínimo de memória possível e com a minha cara.
 
-![A janela do achei procurando por "relatorio" numa pasta de demonstração](docs/janela.png)
+![A janela do Snout procurando por "relatorio" numa pasta de demonstração](docs/janela.png)
 
 Já existem o motor, o serviço do Windows e a janela. Faltam a personalização visual e o instalador.
 
 ## Como funciona
 
-São dois programas. O `achei-servico.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `achei.exe` é a janela: não lê disco nenhum e não precisa de administrador. Ela abre já com a lista em cerca de 45 ms, ou de 110 a 200 ms na primeira vez, então não fica escondida na bandeja. Fechar encerra o processo.
+São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: não lê disco nenhum e não precisa de administrador. Ela abre já com a lista em cerca de 45 ms, ou de 110 a 200 ms na primeira vez, então não fica escondida na bandeja. Fechar encerra o processo.
 
 ### O índice
 
@@ -42,24 +42,24 @@ A janela usa os controles do próprio Windows, sem navegador embutido nem biblio
 
 Medido em 28/12/2026, com C: e D: em NTFS e cerca de 720 mil itens, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela.
 
-| Memória | achei | Everything |
+| Memória | Snout | Everything |
 |---|---|---|
 | Privada, com a janela aberta | 8,1 MB | 90,4 MB |
 | Privada, com a janela fechada | 3,0 MB | não medi |
 | Conjunto de trabalho, com a janela aberta | 49,5 MB | 132,2 MB |
 
-Do texto digitado até a lista mudar na tela foram de 4 a 8 ms, e 28 ms na primeira busca depois de montar o índice. Uma mudança no disco aparece sozinha em até um segundo. Parado, o achei não gasta processador que dê para medir. A janela tem 201 KB, o serviço 0,7 MB e o índice 15,8 MB.
+Do texto digitado até a lista mudar na tela foram de 4 a 8 ms, e 28 ms na primeira busca depois de montar o índice. Uma mudança no disco aparece sozinha em até um segundo. Parado, o Snout não gasta processador que dê para medir. A janela tem 201 KB, o serviço 0,7 MB e o índice 15,8 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
-| | achei | Everything |
+| | Snout | Everything |
 |---|---|---|
 | Itens | 709.942 | 712.949 |
 | Busca por nome | 2,1 a 2,6 ms | 1,4 a 2,4 ms |
 | Busca por caminho | 5,6 a 6,0 ms | 1,0 a 2,4 ms |
 | Ordenar todos os itens | 52 a 64 ms | listas prontas |
 
-Os 3.007 itens a mais do Everything não existem mais no disco. Na amostra que olhei, quase todos eram temporários de compilação do Rust já apagados. Fora eles, as duas listas são iguais. Nas datas de pasta em que os dois discordavam, o Windows confirmou o achei em 118 de 120.
+Os 3.007 itens a mais do Everything não existem mais no disco. Na amostra que olhei, quase todos eram temporários de compilação do Rust já apagados. Fora eles, as duas listas são iguais. Nas datas de pasta em que os dois discordavam, o Windows confirmou o Snout em 118 de 120.
 
 Durante a leitura completa ou a gravação de um índice novo, a memória do serviço sobe para 75 a 90 MB por cerca de um segundo e volta.
 
@@ -78,10 +78,10 @@ Precisa do Rust estável com as ferramentas de compilação da Microsoft. Para i
 
 ```powershell
 cargo build --release
-cargo run --release --bin achei-servico -- instalar
+cargo run --release --bin snout-service -- install
 ```
 
-Isso copia os dois programas para `C:\Program Files\achei`, registra o serviço e o liga. Rodar de novo atualiza, e o mesmo comando com `remover` desfaz tudo. O registro do serviço fica em `dados\servico.log`, na mesma pasta.
+Isso copia os dois programas para `C:\Program Files\Snout`, registra o serviço e o liga. Rodar de novo atualiza, e o mesmo comando com `uninstall` desfaz tudo. O registro do serviço fica em `data\service.log`, na mesma pasta.
 
 | Tecla | O que faz |
 |---|---|
@@ -99,7 +99,7 @@ cargo run --example pasta -- C:\alguma\pasta
 cargo run
 ```
 
-O motor também funciona pela linha de comando, com `indexar`, `buscar` e `acompanhar`. `cargo run --release --bin achei-servico` mostra como usar cada um.
+O motor também funciona pela linha de comando, com `index`, `search` e `watch`. `cargo run --release --bin snout-service` mostra como usar cada um.
 
 ## Testes
 
@@ -107,15 +107,15 @@ O motor também funciona pela linha de comando, com `indexar`, `buscar` e `acomp
 cargo test
 ```
 
-O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas e as quatro ordens têm de bater com uma conferência direta. `ACHEI_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
+O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas e as quatro ordens têm de bater com uma conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
 
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta.
 
 Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho da janela. A instalação foi conferida à mão em 28/12/2026: instalar, remover sem deixar sobras, derrubar o serviço e ver o Windows religá-lo em 5 segundos, e atualizar com a janela aberta. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
 
 ```powershell
-cargo run --release --bin achei-servico -- indexar C:\indice.achei C D
-cargo run --release --example comparar -- tudo C:\indice.achei
+cargo run --release --bin snout-service -- index C:\index.snout C D
+cargo run --release --example comparar -- tudo C:\index.snout
 ```
 
 Ele confere item por item, cria e apaga arquivos numa pasta de teste ao lado do índice e compara o índice acompanhado com uma leitura nova do disco. Quando os dois programas discordam, quem decide é o próprio Windows.

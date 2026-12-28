@@ -64,7 +64,7 @@ impl<S: Source> State<S> {
         match source.follow(catalog) {
             Ok(true) => self.complaint.clear(),
             Ok(false) => self.catalog = None,
-            Err(e) => self.complain(log, format!("não consegui acompanhar os discos: {e}")),
+            Err(e) => self.complain(log, format!("could not follow the disks: {e}")),
         }
     }
 
@@ -85,7 +85,7 @@ impl<S: Source> State<S> {
             Ok(catalog) => Some(catalog),
             Err(e) => {
                 // O índice anterior continua inteiro, e o que faltar volta pelo diário. Só não vale insistir logo em seguida.
-                log(&format!("não consegui gravar o índice: {e}"));
+                log(&format!("could not write the index: {e}"));
                 self.merge_at = self.merge_at.saturating_mul(2);
                 Catalog::open(path).ok()
             }
@@ -145,7 +145,7 @@ impl<S: Source> Engine<S> {
         match result {
             Ok(catalog) => {
                 (self.log)(&format!(
-                    "índice montado: {} itens em {:.1?}",
+                    "index built: {} items in {:.1?}",
                     catalog.view().items,
                     start.elapsed()
                 ));
@@ -156,7 +156,7 @@ impl<S: Source> Engine<S> {
             }
             Err(e) => {
                 state.failed = Some(Instant::now());
-                state.complain(self.log, format!("não consegui montar o índice: {e}"));
+                state.complain(self.log, format!("could not build the index: {e}"));
             }
         }
     }
@@ -200,7 +200,7 @@ impl<S: Source> Engine<S> {
         let result = if before < MAX_CLIENTS {
             self.converse(stream)
         } else {
-            Err(io::Error::other("janelas demais"))
+            Err(io::Error::other("too many windows"))
         };
         self.clients.fetch_sub(1, Ordering::Relaxed);
         result
@@ -210,7 +210,7 @@ impl<S: Source> Engine<S> {
         let mut session = Session::default();
         while let Some(raw) = read_message(stream, MAX_REQUEST)? {
             let request = Request::decode(&raw)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "pedido inválido"))?;
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid request"))?;
             write_message(stream, &session.answer(self, request).encode())?;
         }
         Ok(())

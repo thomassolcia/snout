@@ -1,7 +1,7 @@
 //! O que dá para fazer com um item achado: abrir, mostrar na pasta e copiar.
 
-use achei::fold::to_utf16;
-use achei::protocol::Row;
+use snout::fold::to_utf16;
+use snout::protocol::Row;
 use std::io;
 use windows_sys::Win32::Foundation::{GlobalFree, HWND};
 use windows_sys::Win32::System::Com::{

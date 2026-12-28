@@ -1,10 +1,10 @@
 [package]
-name = "achei"
+name = "snout"
 version = "0.1.0"
 edition = "2024"
 description = "Busca instantânea de arquivos no Windows, com índice compacto"
 publish = false
-default-run = "achei"
+default-run = "snout"
 
 [dependencies]
 memchr = "2"

@@ -645,7 +645,7 @@ impl Catalog {
                 ..*info
             });
         }
-        let next = path.with_extension("fusao");
+        let next = path.with_extension("merge");
         builder.finish(&next)?;
         let waiting = self.waiting.clone();
         // O Windows não troca um arquivo que ainda está mapeado.

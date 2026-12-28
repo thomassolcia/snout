@@ -1,6 +1,6 @@
 /target
 /.cargo/config.toml
-*.achei
+*.snout
 
 # Saidas da analise do Everything: ajudam a consultar, mas nao fazem parte do codigo.
 /analise.cany

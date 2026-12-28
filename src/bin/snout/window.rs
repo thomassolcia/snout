@@ -4,11 +4,11 @@
 
 use crate::actions::{self, Action};
 use crate::format;
-use achei::client::{Client, Status, View};
-use achei::fold::to_utf16;
-use achei::pipe::wide;
-use achei::protocol::{MAX_TEXT, PIPE, Row, Search};
-use achei::search::Order;
+use snout::client::{Client, Status, View};
+use snout::fold::to_utf16;
+use snout::pipe::wide;
+use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
+use snout::search::Order;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io;
@@ -32,10 +32,10 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-const CLASS: windows_sys::core::PCWSTR = w!("achei_janela");
+const CLASS: windows_sys::core::PCWSTR = w!("snout_janela");
 /// Chegou resultado novo da thread que fala com o serviço.
 const ARRIVED: u32 = WM_APP + 1;
-/// Alguém abriu o achei com ele já aberto.
+/// Alguém abriu o Snout com ele já aberto.
 const CALLED: u32 = WM_APP + 2;
 /// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
 const PATIENCE: Duration = Duration::from_millis(50);
@@ -117,7 +117,7 @@ pub fn run() -> io::Result<()> {
         let window = CreateWindowExW(
             0,
             CLASS,
-            w!("achei"),
+            w!("Snout"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -445,7 +445,7 @@ impl App {
     fn explanation(&self) -> &'static str {
         match self.view.borrow().status {
             Status::Starting => "",
-            Status::Offline => "O serviço do achei não está rodando.",
+            Status::Offline => "O serviço do Snout não está rodando.",
             Status::Busy => "Lendo os discos…",
             Status::Ready => "Nada encontrado.",
         }
