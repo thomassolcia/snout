@@ -52,9 +52,10 @@ fn decode(bytes: &[u8], at: usize) -> (u32, usize) {
     match b0 {
         0xC0..=0xDF if left >= 2 => ((b0 & 0x1F) << 6 | next(1), 2),
         0xE0..=0xEF if left >= 3 => ((b0 & 0x0F) << 12 | next(1) << 6 | next(2), 3),
-        0xF0..=0xF7 if left >= 4 => {
-            ((b0 & 0x07) << 18 | next(1) << 12 | next(2) << 6 | next(3), 4)
-        }
+        0xF0..=0xF7 if left >= 4 => (
+            (b0 & 0x07) << 18 | next(1) << 12 | next(2) << 6 | next(3),
+            4,
+        ),
         _ => (b0, 1),
     }
 }
@@ -208,7 +209,9 @@ mod tests {
 
     #[test]
     fn ordem_combina_com_a_forma_comparavel() {
-        let names = ["Zeta", "ábaco", "abacate", "a.b", "a-b", "É", "eco", "日", "z"];
+        let names = [
+            "Zeta", "ábaco", "abacate", "a.b", "a-b", "É", "eco", "日", "z",
+        ];
         for a in names {
             for b in names {
                 let by_fold = folded(a.as_bytes())
@@ -229,7 +232,10 @@ mod tests {
         };
         let emoji: Vec<u16> = "a🎉é".encode_utf16().collect();
         assert_eq!(encode(&emoji), "a🎉é".as_bytes());
-        assert_eq!(encode(&[0x61, 0xD83C, 0x62]), [0x61, 0xED, 0xA0, 0xBC, 0x62]);
+        assert_eq!(
+            encode(&[0x61, 0xD83C, 0x62]),
+            [0x61, 0xED, 0xA0, 0xBC, 0x62]
+        );
     }
 
     #[test]
@@ -248,9 +254,8 @@ mod tests {
         for code in 0xC0u32..0x180 {
             let source = [code as u16];
             let mut out = [0u16; 8];
-            let n = unsafe {
-                NormalizeString(NormalizationD, source.as_ptr(), 1, out.as_mut_ptr(), 8)
-            };
+            let n =
+                unsafe { NormalizeString(NormalizationD, source.as_ptr(), 1, out.as_mut_ptr(), 8) };
             assert!(n > 0);
             let base = char::from_u32(out[0] as u32).unwrap();
             let expected = base.to_lowercase().next().unwrap() as u32;

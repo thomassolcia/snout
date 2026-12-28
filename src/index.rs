@@ -1,0 +1,266 @@
+//! O índice gravado em disco e mapeado em memória.
+//!
+//! Os itens ficam ordenados por nome, então a posição de um item já diz a ordem alfabética dele e itens de mesmo nome são vizinhos. As pastas têm uma numeração própria, menor, usada para apontar o pai de cada item. Como o arquivo é só mapeado, o Windows pode tirar as páginas da memória quando precisar e ler de novo depois.
+
+use crate::bits::{BitVec, BitVecBuf, Packed, PackedBuf};
+use crate::map::Map;
+use crate::names::{BLOCK, Names};
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
+use std::ops::Range;
+use std::path::Path;
+
+const MAGIC: [u8; 8] = *b"ACHEI\0\0\x01";
+/// Quantidade de blocos crus no arquivo, contando a lista de volumes.
+const RAWS: usize = 23;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VolumeInfo {
+    pub serial: u64,
+    pub journal: u64,
+    /// Ponto do diário a partir do qual as mudanças ainda não estão neste índice.
+    pub next_usn: i64,
+    /// Pasta raiz. Na montagem é a posição do item; no arquivo, o número da pasta.
+    pub root: u32,
+    pub first_record: u32,
+    pub records: u32,
+    pub letter: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Header {
+    pub items: u64,
+    pub names: u64,
+    pub folders: u64,
+}
+
+pub enum Section<'a> {
+    Bytes(&'a [u8]),
+    U32(&'a [u32]),
+    Bits(&'a BitVecBuf),
+    Packed(&'a PackedBuf),
+}
+
+/// Tipos sem ponteiro nem preenchimento, que podem ser lidos direto do arquivo.
+///
+/// # Safety
+/// Qualquer sequência de bytes precisa ser um valor válido do tipo.
+unsafe trait Plain: Copy {}
+unsafe impl Plain for u8 {}
+unsafe impl Plain for u32 {}
+unsafe impl Plain for u64 {}
+unsafe impl Plain for VolumeInfo {}
+
+fn as_bytes<T: Plain>(items: &[T]) -> &[u8] {
+    // SAFETY: `Plain` garante que não há bytes não inicializados.
+    unsafe { std::slice::from_raw_parts(items.as_ptr().cast(), size_of_val(items)) }
+}
+
+/// Grava em um arquivo ao lado e troca no fim, para nunca deixar um índice pela metade.
+pub fn write_file(
+    path: &Path,
+    header: Header,
+    volumes: &[VolumeInfo],
+    sections: &[Section],
+) -> io::Result<()> {
+    let mut raws: Vec<(&[u8], u64)> = Vec::with_capacity(RAWS);
+    for section in sections {
+        match section {
+            Section::Bytes(b) => raws.push((b, 0)),
+            Section::U32(v) => raws.push((as_bytes(v), 0)),
+            Section::Bits(b) => {
+                raws.push((as_bytes(&b.words), 0));
+                raws.push((as_bytes(&b.ranks), 0));
+            }
+            Section::Packed(p) => {
+                raws.push((as_bytes(&p.words), p.width as u64));
+                raws.push((as_bytes(&p.exc_at), 0));
+                raws.push((as_bytes(&p.exc_value), 0));
+            }
+        }
+    }
+    raws.push((as_bytes(volumes), 0));
+    assert_eq!(raws.len(), RAWS);
+
+    let temp = path.with_extension("novo");
+    let mut out = BufWriter::new(File::create(&temp)?);
+    out.write_all(&MAGIC)?;
+    out.write_all(as_bytes(&[header.items, header.names, header.folders]))?;
+    let mut at = 32 + RAWS as u64 * 24;
+    for (bytes, meta) in &raws {
+        out.write_all(as_bytes(&[at, bytes.len() as u64, *meta]))?;
+        at += (bytes.len() as u64).next_multiple_of(8);
+    }
+    for (bytes, _) in &raws {
+        out.write_all(bytes)?;
+        out.write_all(&[0; 8][..bytes.len().next_multiple_of(8) - bytes.len()])?;
+    }
+    out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+    std::fs::rename(temp, path)
+}
+
+#[derive(Clone, Copy)]
+pub struct View<'a> {
+    pub items: usize,
+    pub folders: usize,
+    pub names: Names<'a>,
+    pub name_start: BitVec<'a>,
+    pub folder: BitVec<'a>,
+    pub parent: Packed<'a>,
+    pub size: Packed<'a>,
+    pub modified: Packed<'a>,
+    pub path_order: Packed<'a>,
+    pub record: &'a [u32],
+    pub record_folder: Packed<'a>,
+    pub volumes: &'a [VolumeInfo],
+}
+
+pub struct Index {
+    // O mapa precisa viver tanto quanto a visão. Ela só sai daqui presa ao tempo de vida de `&self`.
+    view: View<'static>,
+    map: Map,
+}
+
+struct Raws<'a> {
+    file: &'a [u8],
+}
+
+impl<'a> Raws<'a> {
+    fn entry(&self, i: usize) -> Option<(usize, usize, u64)> {
+        let at = 32 + i * 24;
+        let word = |k: usize| {
+            Some(u64::from_le_bytes(
+                self.file.get(at + k * 8..at + k * 8 + 8)?.try_into().ok()?,
+            ))
+        };
+        Some((
+            usize::try_from(word(0)?).ok()?,
+            usize::try_from(word(1)?).ok()?,
+            word(2)?,
+        ))
+    }
+
+    fn slice<T: Plain>(&self, i: usize, min: usize) -> Option<&'a [T]> {
+        let (at, len, _) = self.entry(i)?;
+        let bytes = self.file.get(at..at.checked_add(len)?)?;
+        // SAFETY: `Plain` aceita quaisquer bytes, e `align_to` cuida do alinhamento.
+        let (before, items, after) = unsafe { bytes.align_to::<T>() };
+        (before.is_empty() && after.is_empty() && items.len() >= min).then_some(items)
+    }
+
+    fn bits(&self, i: usize, len: usize) -> Option<BitVec<'a>> {
+        let words: &[u64] = self.slice(i, len / 64 + 1)?;
+        Some(BitVec {
+            words,
+            ranks: self.slice(i + 1, words.len().div_ceil(8))?,
+        })
+    }
+
+    fn packed(&self, i: usize, len: usize) -> Option<Packed<'a>> {
+        let width = u32::try_from(self.entry(i)?.2)
+            .ok()
+            .filter(|w| (1..=48).contains(w))?;
+        let words = self.slice(i, len.checked_mul(width as usize)? / 64 + 2)?;
+        let exc_at: &[u32] = self.slice(i + 1, 0)?;
+        Some(Packed {
+            words,
+            width,
+            exc_at,
+            exc_value: self.slice(i + 2, exc_at.len())?,
+        })
+    }
+
+    fn view(&self) -> Option<View<'a>> {
+        if self.file.get(..8)? != MAGIC {
+            return None;
+        }
+        let count = |k: usize| -> Option<usize> {
+            let bytes = self.file.get(8 + k * 8..16 + k * 8)?;
+            let n = u64::from_le_bytes(bytes.try_into().ok()?);
+            // O bit de cima das referências separa itens do índice e itens recentes.
+            (n < 1 << 31).then_some(n as usize)
+        };
+        let (items, names, folders) = (count(0)?, count(1)?, count(2)?);
+        let record: &[u32] = self.slice(18, folders)?;
+        Some(View {
+            items,
+            folders,
+            names: Names {
+                len: names,
+                bytes: self.slice(0, 0)?,
+                blocks: self.slice(1, names.div_ceil(BLOCK))?,
+            },
+            name_start: self.bits(2, items)?,
+            folder: self.bits(4, items)?,
+            parent: self.packed(6, items)?,
+            size: self.packed(9, items)?,
+            modified: self.packed(12, items)?,
+            path_order: self.packed(15, folders)?,
+            record,
+            record_folder: self.packed(19, record.len())?,
+            volumes: self.slice(22, 1)?,
+        })
+    }
+}
+
+impl Index {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let map = Map::open(path)?;
+        let view = Raws { file: map.bytes() }.view().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "o arquivo de índice é inválido ou antigo",
+            )
+        })?;
+        // SAFETY: os bytes mapeados não mudam de lugar e só são liberados junto com `Self`.
+        let view = unsafe { std::mem::transmute::<View<'_>, View<'static>>(view) };
+        Ok(Self { view, map })
+    }
+
+    pub fn view(&self) -> View<'_> {
+        self.view
+    }
+
+    pub fn file_len(&self) -> usize {
+        self.map.bytes().len()
+    }
+}
+
+impl View<'_> {
+    pub fn name_id(&self, item: usize) -> usize {
+        self.name_start.rank(item + 1) - 1
+    }
+
+    pub fn read_name(&self, item: usize, buf: &mut Vec<u8>) {
+        self.names.read(self.name_id(item), buf);
+    }
+
+    pub fn items_named(&self, name: usize) -> Range<usize> {
+        let start = self.name_start.select(name);
+        start..self.name_start.next_one(start + 1, self.items)
+    }
+
+    pub fn folder_number(&self, item: usize) -> Option<usize> {
+        self.folder.get(item).then(|| self.folder.rank(item))
+    }
+
+    pub fn folder_item(&self, folder: usize) -> usize {
+        self.folder.select(folder)
+    }
+
+    pub fn folder_by_record(&self, volume: usize, record: u32) -> Option<usize> {
+        let info = &self.volumes[volume];
+        let first = info.first_record as usize;
+        let records = &self.record[first..first + info.records as usize];
+        let at = records.binary_search(&record).ok()?;
+        Some(self.record_folder.get(first + at) as usize)
+    }
+
+    pub fn child(&self, folder: usize, name: &[u8]) -> Option<usize> {
+        let mut same_name = self.items_named(self.names.find(name)?);
+        same_name.find(|item| {
+            self.parent.get(*item) as usize == folder && self.folder_number(*item) != Some(folder)
+        })
+    }
+}

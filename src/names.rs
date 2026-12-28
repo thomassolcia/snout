@@ -54,7 +54,11 @@ impl<'a> Names<'a> {
         let mut at = self.blocks[block] as usize;
         buf.clear();
         for id in first..(first + BLOCK).min(self.len) {
-            let shared = if id == first { 0 } else { read_len(self.bytes, &mut at) };
+            let shared = if id == first {
+                0
+            } else {
+                read_len(self.bytes, &mut at)
+            };
             let len = read_len(self.bytes, &mut at);
             buf.truncate(shared);
             buf.extend_from_slice(&self.bytes[at..at + len]);
@@ -69,8 +73,8 @@ impl<'a> Names<'a> {
         self.each_in_block(id / BLOCK, buf, |at, _, _| at < id);
     }
 
-    /// Número do nome exatamente igual a `name`.
-    pub fn find(&self, name: &[u8]) -> Option<usize> {
+    /// Quantos nomes vêm antes de `name` ou são iguais a ele.
+    pub fn upper(&self, name: &[u8]) -> usize {
         let (mut lo, mut hi) = (0, self.blocks.len());
         while lo < hi {
             let mid = (lo + hi) / 2;
@@ -80,15 +84,26 @@ impl<'a> Names<'a> {
                 lo = mid + 1;
             }
         }
-        let block = lo.checked_sub(1)?;
-        let mut found = None;
+        let Some(block) = lo.checked_sub(1) else {
+            return 0;
+        };
+        let mut upper = block * BLOCK;
         self.each_in_block(block, &mut Vec::new(), |id, _, raw| {
-            if raw == name {
-                found = Some(id);
+            let before = cmp_names(raw, name) != Ordering::Greater;
+            if before {
+                upper = id + 1;
             }
-            found.is_none()
+            before
         });
-        found
+        upper
+    }
+
+    /// Número do nome exatamente igual a `name`.
+    pub fn find(&self, name: &[u8]) -> Option<usize> {
+        let id = self.upper(name).checked_sub(1)?;
+        let mut raw = Vec::new();
+        self.read(id, &mut raw);
+        (raw == name).then_some(id)
     }
 }
 
@@ -107,7 +122,12 @@ impl NamesBuf {
         if self.len.is_multiple_of(BLOCK) {
             self.blocks.push(self.bytes.len() as u32);
         } else {
-            shared = self.last.iter().zip(name).take_while(|(a, b)| a == b).count();
+            shared = self
+                .last
+                .iter()
+                .zip(name)
+                .take_while(|(a, b)| a == b)
+                .count();
             push_len(&mut self.bytes, shared);
         }
         push_len(&mut self.bytes, name.len() - shared);
@@ -118,7 +138,11 @@ impl NamesBuf {
     }
 
     pub fn view(&self) -> Names<'_> {
-        Names { len: self.len, bytes: &self.bytes, blocks: &self.blocks }
+        Names {
+            len: self.len,
+            bytes: &self.bytes,
+            blocks: &self.blocks,
+        }
     }
 }
 
@@ -130,7 +154,12 @@ mod tests {
         let mut names: Vec<Vec<u8>> = (0..500)
             .map(|i| format!("Arquivo número {:03} — cópia.txt", i * 7 % 500).into_bytes())
             .collect();
-        names.extend([b"a".to_vec(), b"A".to_vec(), "x".repeat(700).into_bytes(), b"zz".to_vec()]);
+        names.extend([
+            b"a".to_vec(),
+            b"A".to_vec(),
+            "x".repeat(700).into_bytes(),
+            b"zz".to_vec(),
+        ]);
         names.sort_by(|a, b| cmp_names(a, b));
         names
     }
@@ -168,11 +197,12 @@ mod tests {
         let buf = build(&sample());
         let mut last: Vec<u8> = Vec::new();
         for block in 0..buf.blocks.len() {
-            buf.view().each_in_block(block, &mut Vec::new(), |_, shared, raw| {
-                assert_eq!(&raw[..shared], &last[..shared]);
-                last = raw.to_vec();
-                true
-            });
+            buf.view()
+                .each_in_block(block, &mut Vec::new(), |_, shared, raw| {
+                    assert_eq!(&raw[..shared], &last[..shared]);
+                    last = raw.to_vec();
+                    true
+                });
         }
     }
 

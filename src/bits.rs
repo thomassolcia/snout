@@ -19,8 +19,8 @@ impl BitVec<'_> {
     pub fn rank(&self, i: usize) -> usize {
         let block = i / RANK_STEP;
         let mut count = self.ranks[block] as usize;
-        for w in block * (RANK_STEP / 64)..i >> 6 {
-            count += self.words[w].count_ones() as usize;
+        for word in &self.words[block * (RANK_STEP / 64)..i >> 6] {
+            count += word.count_ones() as usize;
         }
         if i & 63 != 0 {
             count += (self.words[i >> 6] & ((1 << (i & 63)) - 1)).count_ones() as usize;
@@ -79,6 +79,10 @@ impl BitVecBuf {
                 words[i >> 6] |= 1 << (i & 63);
             }
         }
+        Self::from_words(words)
+    }
+
+    pub fn from_words(words: Vec<u64>) -> Self {
         let mut ranks = Vec::with_capacity(words.len() / 8 + 1);
         let mut count = 0;
         for chunk in words.chunks(RANK_STEP / 64) {
@@ -89,7 +93,10 @@ impl BitVecBuf {
     }
 
     pub fn view(&self) -> BitVec<'_> {
-        BitVec { words: &self.words, ranks: &self.ranks }
+        BitVec {
+            words: &self.words,
+            ranks: &self.ranks,
+        }
     }
 }
 
