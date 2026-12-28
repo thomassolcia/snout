@@ -40,8 +40,9 @@ fn main() {
 
 /// Traz os programas já compilados para dentro do instalador.
 fn pack(out: &Path) {
-    // OUT_DIR é <perfil>/build/<pacote>/out, e os programas ficam em <perfil>.
-    let profile = out.ancestors().nth(3).unwrap();
+    // Os programas ficam na pasta que contém a "build" onde está OUT_DIR. Quantos níveis há entre as duas muda com a versão do Cargo.
+    let build = out.ancestors().find(|p| p.ends_with("build")).unwrap();
+    let profile = build.parent().unwrap();
     for name in ["snout.exe", "snout-service.exe"] {
         let from = profile.join(name);
         println!("cargo::rerun-if-changed={}", from.display());
@@ -50,6 +51,9 @@ fn pack(out: &Path) {
             assert!(
                 std::env::var("PROFILE").unwrap() == "debug",
                 "compile os programas antes do instalador, ou use o empacotar.ps1"
+            );
+            println!(
+                "cargo::warning=instalador sem {name}: serve para ver a janela, e não para instalar"
             );
             Vec::new()
         });
