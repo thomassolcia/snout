@@ -1131,6 +1131,11 @@ fn follow_choice(seed: u64) {
                 .collect();
             let files: HashSet<_> = chosen.iter().map(|r| owners[&r.0]).collect();
             let paths: HashSet<_> = chosen.iter().map(|r| r.0.as_str()).collect();
+            let place = |path: &str, owners: &HashMap<String, (usize, u32, u16)>| {
+                let (folder, name) = path.rsplit_once('\\')?;
+                Some((owners[folder], name.to_owned()))
+            };
+            let places: HashSet<_> = chosen.iter().filter_map(|r| place(&r.0, &owners)).collect();
 
             // Com o disco parado, os escolhidos são os que estão na tela, e o espaço não conta duas vezes o que está dentro de uma pasta escolhida.
             let Reply::Results(now) = window.ask(Ask::Refresh(selection.clone()), 0, 7) else {
@@ -1173,9 +1178,11 @@ fn follow_choice(seed: u64) {
             };
             moved += 1;
             let owners_now = disks.owners();
-            // Ou é o mesmo arquivo, ou outro que tomou o lugar dele com o mesmo caminho, como faz um editor ao salvar.
-            let is_right =
-                |r: &Row| files.contains(&owners_now[&r.0]) || paths.contains(r.0.as_str());
+            // Ou é o mesmo arquivo, ou outro que tomou o lugar dele com o mesmo nome na mesma pasta, como faz um editor ao salvar. A pasta pode ter mudado de lugar nesse meio tempo.
+            let is_right = |r: &Row| {
+                let is_replaced = || place(&r.0, &owners_now).is_some_and(|p| places.contains(&p));
+                files.contains(&owners_now[&r.0]) || paths.contains(r.0.as_str()) || is_replaced()
+            };
 
             // A janela ainda não trocou de lista, e as posições dela continuam valendo.
             let taken = window.take(old, &selection.items);
@@ -1208,8 +1215,9 @@ fn follow_choice(seed: u64) {
             ] {
                 let was = &before[was.unwrap() as usize].0;
                 if let Some(is) = is.map(|at| &after[at as usize].0) {
+                    let is_replaced = place(is, &owners_now) == place(was, &owners);
                     assert!(
-                        is == was || owners_now[is] == owners[was],
+                        is == was || owners_now[is] == owners[was] || is_replaced,
                         "{context}: {was} virou {is}"
                     );
                 }
