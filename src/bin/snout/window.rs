@@ -9,6 +9,7 @@ mod choice;
 mod columns;
 mod filters;
 mod folder;
+mod form;
 mod grid;
 mod menu;
 mod options;
