@@ -1,0 +1,191 @@
+//! O canal entre a janela e o serviço: um pipe com nome, que só existe dentro desta máquina.
+
+use std::fs::File;
+use std::io;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::time::Duration;
+use windows_sys::Win32::Foundation::{
+    ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, INVALID_HANDLE_VALUE,
+    LocalFree,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_WRITE_DATA, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
+};
+use windows_sys::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+};
+
+/// Quem está usando o computador pode conversar, mas não criar outra ponta do canal: com isso um programa comum se passaria pelo serviço. Só o sistema, administradores e quem abriu o canal podem.
+const ACCESS: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12008b;;;IU)";
+const BUFFER: u32 = 64 << 10;
+
+pub fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// Permissões de um objeto novo, a partir do texto em SDDL.
+pub struct Access(PSECURITY_DESCRIPTOR);
+
+// SAFETY: o descritor não muda depois de criado e só é liberado no `Drop`.
+unsafe impl Send for Access {}
+
+impl Access {
+    pub fn new(sddl: &str) -> io::Result<Self> {
+        let mut out: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: o texto termina em zero e `out` recebe um bloco que o `Drop` libera.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide(sddl).as_ptr(),
+                SDDL_REVISION_1,
+                &mut out,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(out))
+    }
+
+    pub fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0,
+            bInheritHandle: 0,
+        }
+    }
+}
+
+impl Drop for Access {
+    fn drop(&mut self) {
+        // SAFETY: o bloco veio do Windows em `new` e não é usado depois daqui.
+        unsafe { LocalFree(self.0) };
+    }
+}
+
+pub struct Listener {
+    name: Vec<u16>,
+    access: Access,
+    /// A próxima ponta já fica pronta antes de a atual ser entregue. Sem nenhuma aberta, o nome do canal ficaria livre para outro programa.
+    next: File,
+}
+
+impl Listener {
+    /// Falha se o canal já existir, seja de outro serviço igual ou de um impostor.
+    pub fn new(name: &str) -> io::Result<Self> {
+        let name = wide(name);
+        let access = Access::new(ACCESS)?;
+        let next = create(&name, &access, FILE_FLAG_FIRST_PIPE_INSTANCE)?;
+        Ok(Self { name, access, next })
+    }
+
+    /// Espera uma janela chegar.
+    pub fn accept(&mut self) -> io::Result<File> {
+        loop {
+            // SAFETY: a ponta é válida, e sem estrutura de sobreposição a chamada espera.
+            let ok = unsafe { ConnectNamedPipe(self.next.as_raw_handle(), std::ptr::null_mut()) };
+            if ok == 0 {
+                let error = io::Error::last_os_error();
+                match error.raw_os_error().map(|e| e as u32) {
+                    Some(ERROR_PIPE_CONNECTED) => {}
+                    // A janela chegou e já foi embora.
+                    Some(ERROR_NO_DATA) => {
+                        // SAFETY: a ponta é válida.
+                        unsafe { DisconnectNamedPipe(self.next.as_raw_handle()) };
+                        continue;
+                    }
+                    _ => return Err(error),
+                }
+            }
+            let next = create(&self.name, &self.access, 0)?;
+            return Ok(std::mem::replace(&mut self.next, next));
+        }
+    }
+}
+
+fn create(name: &[u16], access: &Access, flags: u32) -> io::Result<File> {
+    let attributes = access.attributes();
+    // SAFETY: o nome termina em zero e as permissões vivem durante a chamada.
+    let handle = unsafe {
+        CreateNamedPipeW(
+            name.as_ptr(),
+            PIPE_ACCESS_DUPLEX | flags,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            BUFFER,
+            BUFFER,
+            0,
+            &attributes,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: o identificador acabou de ser criado e ninguém mais é dono dele.
+    Ok(File::from(unsafe { OwnedHandle::from_raw_handle(handle) }))
+}
+
+/// Entra no canal pelo lado da janela.
+pub fn connect(name: &str) -> io::Result<File> {
+    let mut tries = 0;
+    loop {
+        let result = File::options()
+            .access_mode(GENERIC_READ | FILE_WRITE_DATA)
+            // O serviço pode saber quem somos, mas não agir em nosso nome.
+            .security_qos_flags(SECURITY_IDENTIFICATION)
+            .open(name);
+        match result {
+            // Entre atender uma janela e preparar a ponta seguinte passa um instante.
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            other => return other,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn duas_janelas_ao_mesmo_tempo_e_um_dono_so() {
+        let name = format!(r"\\.\pipe\achei-teste-canal-{}", std::process::id());
+        assert!(connect(&name).is_err());
+        let mut listener = Listener::new(&name).unwrap();
+        assert!(
+            Listener::new(&name).is_err(),
+            "outro programa conseguiu abrir o mesmo canal"
+        );
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for _ in 0..2 {
+                    let mut stream = listener.accept().unwrap();
+                    std::thread::spawn(move || {
+                        let mut byte = [0];
+                        while stream.read(&mut byte).unwrap() == 1 {
+                            stream.write_all(&[byte[0] + 1]).unwrap();
+                        }
+                    });
+                }
+            });
+            let mut windows = [connect(&name).unwrap(), connect(&name).unwrap()];
+            for (i, window) in windows.iter_mut().enumerate() {
+                window.write_all(&[i as u8 * 10]).unwrap();
+            }
+            for (i, window) in windows.iter_mut().enumerate() {
+                let mut byte = [0];
+                window.read_exact(&mut byte).unwrap();
+                assert_eq!(byte[0], i as u8 * 10 + 1);
+            }
+        });
+    }
+}

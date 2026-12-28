@@ -9,8 +9,12 @@ pub mod journal;
 pub mod map;
 pub mod mft;
 pub mod names;
+#[cfg(windows)]
+pub mod pipe;
+pub mod protocol;
 pub mod scan;
 pub mod search;
+pub mod server;
 #[cfg(windows)]
 pub mod volume;
 

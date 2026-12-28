@@ -84,6 +84,7 @@ pub struct Catalog {
     by_record: BTreeSet<(u8, u32, u32)>,
     /// Registros que ainda não têm onde ficar: a pasta deles não chegou, ou ainda está dentro deles.
     waiting: BTreeSet<(u8, u32)>,
+    version: u64,
 }
 
 fn bit(words: &[u64], i: u32) -> bool {
@@ -105,6 +106,7 @@ impl Catalog {
             free: Vec::new(),
             by_record: BTreeSet::new(),
             waiting: BTreeSet::new(),
+            version: 0,
         })
     }
 
@@ -119,6 +121,11 @@ impl Catalog {
     /// Mudanças acumuladas em memória. Quando fica grande, vale chamar [`Catalog::merge`].
     pub fn pending(&self) -> usize {
         self.recent.len() + self.changed.len() + self.moved.len()
+    }
+
+    /// Muda sempre que algo na lista muda. Igual ao de antes, uma busca já feita continua valendo.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     fn recent_at(&self, item: u32) -> Option<&Recent> {
@@ -172,6 +179,7 @@ impl Catalog {
         if self.data(item) == (size, modified) {
             return;
         }
+        self.version += 1;
         if item & RECENT != 0 {
             let r = &mut self.recent[(item & !RECENT) as usize];
             (r.size, r.modified) = (size, modified);
@@ -307,6 +315,7 @@ impl Catalog {
         if !self.is_alive(item) {
             return;
         }
+        self.version += 1;
         self.grow(self.parent(item), -(self.data(item).0 as i64));
         if item & RECENT == 0 {
             self.removed[item as usize >> 6] |= 1 << (item & 63);
@@ -325,12 +334,14 @@ impl Catalog {
 
     fn revive(&mut self, item: u32) {
         if !self.is_alive(item) {
+            self.version += 1;
             self.removed[item as usize >> 6] &= !(1 << (item & 63));
             self.grow(self.parent(item), self.data(item).0 as i64);
         }
     }
 
     fn insert(&mut self, new: Recent) -> u32 {
+        self.version += 1;
         let (parent, size) = (new.parent, new.size as i64);
         let key = (new.volume, new.record);
         let at = match self.free.pop() {
@@ -542,6 +553,7 @@ impl Catalog {
                 r.name = name.as_slice().into();
                 r.modified = modified;
                 r.alive = true;
+                self.version += 1;
                 self.by_record.insert((volume, record, item & !RECENT));
                 self.grow(parent, size as i64);
             }
