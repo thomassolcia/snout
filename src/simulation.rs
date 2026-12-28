@@ -209,10 +209,14 @@ impl Disk {
             return;
         }
         let at = self.random(self.nodes[&record].links.len());
-        let (old_parent, old_name) = self.nodes[&record].links[at].clone();
+        self.rename_to(record, at, parent, &name);
+    }
+
+    fn rename_to(&mut self, record: u32, link: usize, parent: u32, name: &str) {
+        let (old_parent, old_name) = self.nodes[&record].links[link].clone();
         self.log(record, old_parent, &old_name, RENAME_OLD_NAME);
-        self.nodes.get_mut(&record).unwrap().links[at] = (parent, name.clone());
-        self.log(record, parent, &name, RENAME_NEW_NAME);
+        self.nodes.get_mut(&record).unwrap().links[link] = (parent, name.to_owned());
+        self.log(record, parent, name, RENAME_NEW_NAME);
     }
 
     /// Salvamento seguro de editores: grava ao lado, tira o original do caminho e põe o novo no lugar.
@@ -837,6 +841,18 @@ impl Disks {
         }
     }
 
+    /// Os arquivos que ganharam ou perderam um hard link e ainda estão no diário por ler.
+    fn linked(&self) -> HashSet<(usize, u32)> {
+        let disks = self.disks.lock().unwrap();
+        let all = disks.iter().enumerate();
+        all.flat_map(|(volume, disk)| {
+            let changes = disk.journal.iter();
+            let links = changes.filter(|c| c.reason == HARD_LINK_CHANGE);
+            links.map(move |c| (volume, c.record))
+        })
+        .collect()
+    }
+
     /// O arquivo por trás de cada caminho: disco, registro e sequência.
     fn owners(&self) -> HashMap<String, (usize, u32, u16)> {
         let disks = self.disks.lock().unwrap();
@@ -941,6 +957,18 @@ impl Window {
         write_message(&mut self.stream, &request.encode()).unwrap();
         let raw = read_message(&mut self.stream, MAX_REPLY).unwrap().unwrap();
         Reply::decode(&raw).unwrap()
+    }
+
+    /// Pergunta até a lista `old` dar lugar a outra, porque ela descansa um pouco antes de se refazer.
+    fn renewed(&mut self, old: u64, selection: &Selection, context: &str) -> Results {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match self.ask_in(old, Ask::Refresh(selection.clone()), 0, 7) {
+                Reply::Results(results) if results.list != old => return results,
+                _ => assert!(Instant::now() < deadline, "{context}: nada chegou"),
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Os itens escolhidos, em pedaços de três.
@@ -1090,15 +1118,19 @@ fn mudanca_no_disco_chega_a_janela_parada() {
 #[test]
 fn escolha_segue_os_itens_com_o_disco_mudando() {
     let count = std::env::var("SNOUT_SEMENTES").map_or(6, |n| n.parse().unwrap());
+    let renamed = AtomicU32::new(0);
     std::thread::scope(|s| {
         for worker in 0..4 {
-            s.spawn(move || (0..count).for_each(|i| follow_choice(1000 + worker * 1000 + i)));
+            let seeds = (0..count).map(move |i| 1000 + worker * 1000 + i);
+            s.spawn(|| seeds.for_each(|seed| follow_choice(seed, &renamed)));
         }
     });
+    let renamed = renamed.into_inner();
+    assert!(renamed > 100, "só {renamed} escolhidos trocaram de nome");
 }
 
 #[cfg(windows)]
-fn follow_choice(seed: u64) {
+fn follow_choice(seed: u64, renamed: &AtomicU32) {
     with_service(seed, |engine, disks, open| {
         engine.tick();
         let mut window = open();
@@ -1167,15 +1199,8 @@ fn follow_choice(seed: u64) {
             if still == disks.rows() {
                 continue;
             }
-            // A lista descansa um pouco antes de se refazer.
-            let deadline = Instant::now() + Duration::from_secs(20);
-            let results = loop {
-                match window.ask_in(old, Ask::Refresh(selection.clone()), 0, 7) {
-                    Reply::Results(results) if results.list != old => break results,
-                    _ => assert!(Instant::now() < deadline, "{context}: nada chegou"),
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            };
+            let linked = disks.linked();
+            let results = window.renewed(old, &selection, &context);
             moved += 1;
             let owners_now = disks.owners();
             // Ou é o mesmo arquivo, ou outro que tomou o lugar dele com o mesmo nome na mesma pasta, como faz um editor ao salvar. A pasta pode ter mudado de lugar nesse meio tempo.
@@ -1209,6 +1234,32 @@ fn follow_choice(seed: u64) {
                     row.0
                 );
             }
+            assert!(kept.len() <= chosen.len(), "{context}: a escolha cresceu");
+            // Trocar de nome ou de pasta não tira ninguém da escolha. Quem ganhou ou perdeu um hard link fica de fora, porque aí não dá para dizer qual nome virou qual. E se outro arquivo já ocupou o nome antigo, é ele que fica.
+            let links =
+                |owners: &HashMap<_, _>, file| owners.values().filter(|o| **o == file).count();
+            for row in &after {
+                let file = owners_now[&row.0];
+                let is_single = links(&owners, file) == 1 && links(&owners_now, file) == 1;
+                if !is_single || linked.contains(&(file.0, file.1)) {
+                    continue;
+                }
+                let was = before.iter().find(|r| owners[&r.0] == file);
+                let Some(was) = was.filter(|r| paths.contains(r.0.as_str())) else {
+                    continue;
+                };
+                let old_place = place(&was.0, &owners);
+                let is_taken = owners_now
+                    .iter()
+                    .any(|(path, o)| *o != file && place(path, &owners_now) == old_place);
+                assert!(
+                    is_taken || kept.contains(row),
+                    "{context}: {} virou {} e se perdeu",
+                    was.0,
+                    row.0
+                );
+                renamed.fetch_add((was.0 != row.0) as u32, Atomic::Relaxed);
+            }
             for (was, is) in [
                 (selection.focus, results.selection.focus),
                 (selection.anchor, results.selection.anchor),
@@ -1229,6 +1280,73 @@ fn follow_choice(seed: u64) {
             assert_eq!(gone, Reply::Gone, "{context}");
         }
         assert!(moved > 20, "a lista só mudou {moved} vezes");
+    });
+}
+
+/// Renomear pelo F2 tirava o item da escolha, porque para o serviço o nome novo era outro item.
+#[cfg(windows)]
+#[test]
+fn renomear_mantem_a_escolha() {
+    with_service(85, |engine, disks, open| {
+        engine.tick();
+        let mut window = open();
+        let ids = {
+            let disks = disks.disks.lock().unwrap();
+            [false, true].map(|is_dir| {
+                let mut nodes = disks[0].nodes.iter();
+                let (record, node) = nodes
+                    .find(|(r, n)| **r != ROOT && n.is_dir == is_dir && n.links.len() == 1)
+                    .unwrap();
+                (0, *record, node.sequence)
+            })
+        };
+        // Na primeira vez os dois ainda estão no arquivo de índice, e nas outras já são itens recentes. Na última eles também trocam de pasta.
+        for (round, name) in ["zz", "0 começo", "meio", "raiz"].into_iter().enumerate() {
+            let before = window.search("", Order::Name, false);
+            let (old, owners) = (window.list, disks.owners());
+            let [file, folder] =
+                ids.map(|id| before.iter().position(|r| owners[&r.0] == id).unwrap() as u32);
+            let mut selection = Selection {
+                focus: Some(file),
+                anchor: Some(folder),
+                ..Default::default()
+            };
+            selection.items.push(file.min(folder));
+            selection.items.push(file.max(folder));
+            window.ask(Ask::Refresh(selection.clone()), 0, 7);
+
+            for (id, extra) in ids.into_iter().zip(["", " pasta"]) {
+                let disk = &mut disks.disks.lock().unwrap()[0];
+                let parent = if round == 3 {
+                    ROOT
+                } else {
+                    disk.nodes[&id.1].links[0].0
+                };
+                disk.rename_to(id.1, 0, parent, &format!("{name}{extra}"));
+            }
+            let results = window.renewed(old, &selection, name);
+            window.list = results.list;
+            let after = window.all(Ask::Rows);
+            let owners = disks.owners();
+            let id_at = |at: u32| owners[&after[at as usize].0];
+            let ranges = results.selection.items.ranges().iter();
+            let kept: HashSet<_> = ranges.flat_map(|r| r.clone()).map(id_at).collect();
+            assert_eq!(kept, HashSet::from(ids), "{name}");
+            assert_eq!(results.selection.focus.map(id_at), Some(ids[0]), "{name}");
+            assert_eq!(results.selection.anchor.map(id_at), Some(ids[1]), "{name}");
+        }
+
+        // Quem deixa de combinar com a busca sai da lista, e da escolha também.
+        window.search("raiz", Order::Name, false);
+        let old = window.list;
+        let selection = Selection {
+            items: Chosen::from(0..2),
+            ..Default::default()
+        };
+        window.ask(Ask::Refresh(selection.clone()), 0, 7);
+        disks.disks.lock().unwrap()[0].rename_to(ids[0].1, 0, ROOT, "outro nome");
+        let results = window.renewed(old, &selection, "fora da busca");
+        assert_eq!((results.total, results.selection.items.len()), (1, 1));
     });
 }
 

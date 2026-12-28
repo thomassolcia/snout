@@ -72,6 +72,16 @@ pub(crate) struct Recent {
     born: u64,
 }
 
+/// Quem um item era antes de trocar de nome ou de pasta. `item` só foi este arquivo da versão `since` até a `until`: antes e depois, a mesma referência pode ter sido de outro.
+struct Before {
+    item: u32,
+    since: u64,
+    until: u64,
+}
+
+/// Registro e sequência de um arquivo → o item que ele era e desde quando.
+type Leaving = HashMap<(u32, u16), (u32, u64)>;
+
 pub struct Catalog {
     index: Index,
     volumes: Vec<VolumeInfo>,
@@ -84,6 +94,9 @@ pub struct Catalog {
     pub(crate) recent: Vec<Recent>,
     free: Vec<u32>,
     by_record: BTreeSet<(u8, u32, u32)>,
+    renamed: HashMap<u32, Before>,
+    /// Itens do arquivo de índice que voltaram depois de apagados, e quando. Quem voltou pode ser outro arquivo com o mesmo nome.
+    revived: HashMap<u32, u64>,
     /// Registros que ainda não têm onde ficar: a pasta deles não chegou, ou ainda está dentro deles.
     waiting: BTreeSet<(u8, u32)>,
     version: u64,
@@ -107,6 +120,8 @@ impl Catalog {
             recent: Vec::new(),
             free: Vec::new(),
             by_record: BTreeSet::new(),
+            renamed: HashMap::new(),
+            revived: HashMap::new(),
             waiting: BTreeSet::new(),
             version: 0,
         })
@@ -150,6 +165,15 @@ impl Catalog {
     /// Se a referência tirada de uma lista feita em `version` ainda é do mesmo item.
     pub fn is_same(&self, item: u32, version: u64) -> bool {
         self.is_alive(item) && self.recent_at(item).is_none_or(|r| r.born <= version)
+    }
+
+    /// Os itens que uma lista feita em `version` conhece por outra referência, porque trocaram de nome ou de pasta depois dela: a de antes e a de agora. Se outro arquivo já ocupou o nome antigo, é ele que vale para [`Catalog::is_same`], e o par não aparece aqui.
+    pub(crate) fn renamed_since(&self, version: u64) -> impl Iterator<Item = (u32, u32)> {
+        self.renamed
+            .iter()
+            .filter(move |(_, b)| b.since <= version && version < b.until)
+            .filter(move |(_, b)| !self.is_same(b.item, version))
+            .map(|(now, b)| (b.item, *now))
     }
 
     /// Posição do item numa numeração única: primeiro os do arquivo de índice, depois os recentes.
@@ -303,6 +327,16 @@ impl Catalog {
         self.is_alive(item).then_some(item)
     }
 
+    /// Se a pasta é a deste registro, mesmo que já esteja marcada como apagada.
+    fn is_record(&self, folder: u32, volume: u8, record: u32) -> bool {
+        if let Some(r) = self.recent_at(folder) {
+            return (r.volume, r.record) == (volume, record);
+        }
+        let v = self.view();
+        let indexed = v.folder_by_record(volume as usize, record);
+        indexed.is_some_and(|f| v.folder_item(f) as u32 == folder)
+    }
+
     /// Arquivo com este nome no arquivo de índice, mesmo que já esteja marcado como apagado.
     ///
     /// A pasta é procurada pelo registro, viva ou não: ela pode ter sido apagada antes de as linhas sobre os arquivos dela serem lidas.
@@ -333,6 +367,7 @@ impl Catalog {
             return;
         }
         self.version += 1;
+        self.renamed.remove(&item);
         self.grow(self.parent(item), -(self.data(item).0 as i64));
         if item & RECENT == 0 {
             self.removed[item as usize >> 6] |= 1 << (item & 63);
@@ -349,12 +384,41 @@ impl Catalog {
         }
     }
 
-    fn revive(&mut self, item: u32) {
-        if !self.is_alive(item) {
-            self.version += 1;
-            self.removed[item as usize >> 6] &= !(1 << (item & 63));
-            self.grow(self.parent(item), self.data(item).0 as i64);
+    /// Devolve `false` se o item não estava apagado.
+    fn revive(&mut self, item: u32) -> bool {
+        if self.is_alive(item) {
+            return false;
         }
+        self.version += 1;
+        self.revived.insert(item, self.version);
+        self.removed[item as usize >> 6] &= !(1 << (item & 63));
+        self.grow(self.parent(item), self.data(item).0 as i64);
+        true
+    }
+
+    /// O item que ainda está com o nome da linha do diário, quando o arquivo já não o tem mais, e desde quando ele é este arquivo.
+    fn leaving(&self, volume: u8, c: &Change, s: &State) -> Option<(u32, u64)> {
+        if s.has(c.parent, &c.name) {
+            return None;
+        }
+        let has_old_name = |item: &u32| {
+            let mut name = Vec::new();
+            self.read_name(*item, &mut name);
+            name == c.name && self.is_record(self.parent(*item), volume, c.parent)
+        };
+        let item = if s.is_dir {
+            self.folder(volume, c.record).filter(has_old_name)
+        } else {
+            let indexed = self.indexed_file(volume, c.parent, &c.name);
+            let mut recents = self.recents(volume, c.record).into_iter();
+            indexed
+                .filter(|i| self.is_alive(*i))
+                .or_else(|| recents.find(has_old_name))
+        }?;
+        let since = self
+            .recent_at(item)
+            .map_or_else(|| self.revived.get(&item).copied().unwrap_or(0), |r| r.born);
+        Some((item, since))
     }
 
     fn insert(&mut self, mut new: Recent) -> u32 {
@@ -389,6 +453,7 @@ impl Catalog {
         for (i, c) in changes.iter().enumerate() {
             last.insert((c.record, c.sequence, c.parent, &c.name), i);
         }
+        let mut leaving = HashMap::new();
         for (i, c) in changes.iter().enumerate() {
             let repeated = last[&(c.record, c.sequence, c.parent, &c.name)] != i;
             if repeated || is_internal(c.record as u64) {
@@ -396,13 +461,18 @@ impl Catalog {
             }
             match state(c.record)?.filter(|s| s.sequence == c.sequence) {
                 Some(s) => {
-                    if !s.is_dir
-                        && !s.has(c.parent, &c.name)
-                        && let Some(item) = self.indexed_file(volume, c.parent, &c.name)
+                    let old = self.leaving(volume, c, &s);
+                    if let Some(old) = old {
+                        leaving.insert((c.record, c.sequence), old);
+                    }
+                    // Arquivo do índice não guarda o registro, então só esta linha sabe que o nome antigo era dele.
+                    if let Some((item, _)) = old
+                        && !s.is_dir
+                        && Self::as_recent(item).is_none()
                     {
                         self.remove(item);
                     }
-                    self.sync(volume, c.record, &s);
+                    self.sync(volume, c.record, &s, &mut leaving);
                 }
                 None => self.forget(volume, c),
             }
@@ -412,7 +482,7 @@ impl Catalog {
             let before = self.waiting.len();
             for (_, record) in self.waiting.clone().range((volume, 0)..=(volume, u32::MAX)) {
                 match state(*record)? {
-                    Some(s) => self.sync(volume, *record, &s),
+                    Some(s) => self.sync(volume, *record, &s, &mut leaving),
                     None => _ = self.waiting.remove(&(volume, *record)),
                 }
             }
@@ -432,12 +502,24 @@ impl Catalog {
         Ok(())
     }
 
-    fn sync(&mut self, volume: u8, record: u32, s: &State) {
+    /// Deixa o registro como ele está no disco. `leaving` tem os itens que perderam o nome neste bloco e ainda não apareceram com outro, por registro e sequência: a pasta para onde um deles foi pode só chegar algumas linhas depois.
+    fn sync(&mut self, volume: u8, record: u32, s: &State, leaving: &mut Leaving) {
+        let mut new = Vec::new();
         let placed = if s.is_dir {
-            self.sync_folder(volume, record, s)
+            self.sync_folder(volume, record, s, &mut new)
         } else {
-            self.sync_file(volume, record, s)
+            self.sync_file(volume, record, s, &mut new)
         };
+        for item in &new {
+            self.renamed.remove(item);
+        }
+        // Saiu um nome e entrou um só: é o mesmo arquivo com outro nome.
+        if let [new] = new[..]
+            && let Some((item, since)) = leaving.remove(&(record, s.sequence))
+        {
+            let until = self.version;
+            self.renamed.insert(new, Before { item, since, until });
+        }
         if placed {
             self.waiting.remove(&(volume, record));
         } else {
@@ -463,7 +545,7 @@ impl Catalog {
     }
 
     /// Devolve `false` se algum dos nomes ficou sem lugar.
-    fn sync_file(&mut self, volume: u8, record: u32, s: &State) -> bool {
+    fn sync_file(&mut self, volume: u8, record: u32, s: &State, new: &mut Vec<u32>) -> bool {
         let modified = short_time(s.modified);
         let mut known = Vec::new();
         for item in self.recents(volume, record) {
@@ -487,14 +569,16 @@ impl Catalog {
             });
             match item {
                 Some(item) => {
-                    self.revive(item);
+                    if self.revive(item) {
+                        new.push(item);
+                    }
                     let delta = s.size as i64 - self.data(item).0 as i64;
                     self.store(item, s.size, modified);
                     self.grow(folder, delta);
                     kept.push(item);
                 }
                 None => {
-                    self.insert(Recent {
+                    let item = self.insert(Recent {
                         name: name.as_slice().into(),
                         parent: folder,
                         size: s.size,
@@ -505,6 +589,7 @@ impl Catalog {
                         alive: true,
                         born: 0,
                     });
+                    new.push(item);
                 }
             }
         }
@@ -515,7 +600,7 @@ impl Catalog {
     }
 
     /// Devolve `false` se a pasta ficou sem lugar.
-    fn sync_folder(&mut self, volume: u8, record: u32, s: &State) -> bool {
+    fn sync_folder(&mut self, volume: u8, record: u32, s: &State, new: &mut Vec<u32>) -> bool {
         let modified = short_time(s.modified);
         let v = self.view();
         let indexed = v.folder_by_record(volume as usize, record);
@@ -553,7 +638,9 @@ impl Catalog {
             let mut old = Vec::new();
             self.read_name(item, &mut old);
             if self.parent(item) == parent && old == *name {
-                self.revive(item);
+                if self.revive(item) {
+                    new.push(item);
+                }
                 self.store(item, self.data(item).0, modified);
                 return true;
             }
@@ -576,6 +663,7 @@ impl Catalog {
                 r.born = self.version;
                 self.by_record.insert((volume, record, item & !RECENT));
                 self.grow(parent, size as i64);
+                new.push(item);
             }
             _ => {
                 if let Some(item) = current {
@@ -595,6 +683,7 @@ impl Catalog {
                 if let Some(folder) = indexed {
                     self.moved.insert(folder as u32, item & !RECENT);
                 }
+                new.push(item);
             }
         }
         true

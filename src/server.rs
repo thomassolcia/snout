@@ -8,6 +8,7 @@ use crate::protocol::{
     Ask, MAX_REQUEST, MAX_ROWS, Reply, Request, Results, Row, Search, read_message, write_message,
 };
 use crate::search::{Hits, Order, Query};
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -310,14 +311,8 @@ impl Found {
         items
     }
 
-    /// Os itens escolhidos que ainda são os mesmos, pulando `range.start` deles e parando depois de `range.len()`.
-    fn take(
-        &self,
-        catalog: &Catalog,
-        chosen: &Chosen,
-        range: Range<usize>,
-        descending: bool,
-    ) -> Vec<u32> {
+    /// Os itens escolhidos, pulando `range.start` deles e parando depois de `range.len()`. Nem todos ainda são o que eram.
+    fn pick(&self, chosen: &Chosen, range: Range<usize>, descending: bool) -> Vec<u32> {
         let (mut skip, mut left) = (range.start, range.len());
         let mut out = Vec::new();
         for piece in chosen.ranges() {
@@ -334,11 +329,23 @@ impl Found {
                 break;
             }
         }
+        out
+    }
+
+    /// O mesmo que [`Found::pick`], só com os itens que não foram apagados nem trocaram de nome.
+    fn take(
+        &self,
+        catalog: &Catalog,
+        chosen: &Chosen,
+        range: Range<usize>,
+        descending: bool,
+    ) -> Vec<u32> {
+        let mut out = self.pick(chosen, range, descending);
         out.retain(|item| catalog.is_same(*item, self.version));
         out
     }
 
-    /// Onde foi parar, na lista `new`, o que estava escolhido nesta. Quem sumiu do disco ou saiu da busca fica de fora.
+    /// Onde foi parar, na lista `new`, o que estava escolhido nesta. Quem trocou de nome continua escolhido, e quem sumiu do disco ou saiu da busca fica de fora.
     fn follow(
         &self,
         catalog: &Catalog,
@@ -346,16 +353,24 @@ impl Found {
         old: &Selection,
         descending: bool,
     ) -> Selection {
+        let renamed: HashMap<u32, u32> = catalog.renamed_since(self.version).collect();
+        let now = |item: u32| {
+            if catalog.is_same(item, self.version) {
+                Some(item)
+            } else {
+                renamed.get(&item).copied()
+            }
+        };
         let mut wanted = vec![0u64; catalog.numbers() / 64 + 1];
         let all = 0..old.items.len() as usize;
-        for item in self.take(catalog, &old.items, all, descending) {
+        let items = self.pick(&old.items, all, descending);
+        for item in items.into_iter().filter_map(now) {
             let at = catalog.number(item);
             wanted[at / 64] |= 1 << (at & 63);
         }
         let item_at = |at: Option<u32>| {
             let at = at? as usize;
-            let item = *self.page(at..at + 1, descending).first()?;
-            catalog.is_same(item, self.version).then_some(item)
+            now(*self.page(at..at + 1, descending).first()?)
         };
         let (focus, anchor) = (item_at(old.focus), item_at(old.anchor));
         let mut out = Selection::default();
