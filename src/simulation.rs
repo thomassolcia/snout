@@ -449,7 +449,10 @@ impl Disk {
 fn temp_index() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Atomic::Relaxed);
-    std::env::temp_dir().join(format!("snout-teste-{}-{n}.snout", std::process::id()))
+    let path = std::env::temp_dir().join(format!("snout-teste-{}-{n}.snout", std::process::id()));
+    // O Windows reaproveita os números de processo, e uma rodada que falhou não apaga o que criou.
+    _ = std::fs::remove_file(&path);
+    path
 }
 
 fn row(catalog: &Catalog, item: u32) -> Row {

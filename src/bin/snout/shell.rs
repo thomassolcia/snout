@@ -217,6 +217,8 @@ mod tests {
         // SAFETY: cada teste roda numa thread própria, que termina com ele.
         unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
         let folder = std::env::temp_dir().join(format!("snout-{name}-{}", std::process::id()));
+        // Pode haver resto de uma rodada que falhou com o mesmo número de processo.
+        _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         folder
     }

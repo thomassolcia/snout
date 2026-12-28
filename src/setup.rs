@@ -400,6 +400,8 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("snout-{name}-{}", std::process::id()));
+        // Pode haver resto de uma rodada que falhou com o mesmo número de processo.
+        _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         folder
     }
