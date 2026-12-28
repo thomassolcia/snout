@@ -12,6 +12,8 @@ pub mod index;
 pub mod journal;
 pub mod kind;
 pub mod map;
+#[cfg(windows)]
+pub mod memory;
 pub mod mft;
 pub mod names;
 #[cfg(windows)]

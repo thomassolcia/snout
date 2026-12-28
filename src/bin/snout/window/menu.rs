@@ -472,6 +472,7 @@ impl App {
             drop(shell);
             // SAFETY: a chamada só descarrega bibliotecas que ninguém mais usa. Zero quer dizer sem esperar.
             unsafe { CoFreeUnusedLibrariesEx(0, 0) };
+            snout::memory::give_back();
         }
     }
 
