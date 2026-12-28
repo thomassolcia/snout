@@ -1,5 +1,6 @@
 //! O que abre quando alguém remove o Snout na lista de aplicativos do Windows.
 
+use snout::hotkey;
 use snout::panel::{Page, Panel};
 use snout::setup;
 use snout::text::text;
@@ -16,8 +17,13 @@ pub fn run() -> io::Result<()> {
         },
         text.removing,
         || {
-            setup::close_window();
-            setup::elevate(&setup::service_beside()?, "uninstall")?;
+            setup::close_all();
+            let removed = setup::elevate(&setup::service_beside()?, "uninstall");
+            if removed.is_err() {
+                // Continua instalado, e a tecla continua valendo.
+                hotkey::start(&setup::installed_program()?);
+                return removed;
+            }
             _ = setup::forget_settings();
             Ok(())
         },

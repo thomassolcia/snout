@@ -26,12 +26,13 @@ use snout::calendar::Calendar;
 use snout::chosen::Selection;
 use snout::client::{Client, Status, View};
 use snout::fold::to_utf16;
+use snout::hotkey;
 use snout::kind::Kind;
 use snout::paint::{self, ICON, Ink, load_icon};
 use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
-use snout::setup::{SETTINGS, WINDOW};
+use snout::setup::{self, CALLED, SETTINGS, WINDOW};
 use snout::terms::{self, What};
 use snout::text::{plain, text};
 use snout::theme::{self, Palette};
@@ -68,8 +69,6 @@ use windows_sys::core::w;
 
 /// Chegou resultado novo da thread que fala com o serviço.
 const ARRIVED: u32 = WM_APP + 1;
-/// Alguém abriu o Snout com ele já aberto.
-const CALLED: u32 = WM_APP + 2;
 /// A escolha mudou, e todos os avisos dessa mudança já passaram.
 const SETTLE: u32 = WM_APP + 3;
 /// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
@@ -221,10 +220,7 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
 pub fn run() -> io::Result<()> {
     // SAFETY: chamadas comuns da interface do Windows, todas na thread principal. Os textos de `w!` são constantes.
     unsafe {
-        let old = FindWindowW(WINDOW, std::ptr::null());
-        if !old.is_null() {
-            SetForegroundWindow(old);
-            PostMessageW(old, CALLED, 0, 0);
+        if setup::show_window() {
             return Ok(());
         }
         theme::follow_in_menus();
@@ -372,6 +368,8 @@ pub fn run() -> io::Result<()> {
         }
         app.arrived();
         SetFocus(edit);
+        // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
+        std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {

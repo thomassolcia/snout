@@ -3,6 +3,7 @@
 //! Tudo aqui pede administrador, menos `elevate`, que é por onde uma janela comum pede ao Windows para rodar o resto.
 
 use crate::com::{self, Object, This};
+use crate::hotkey;
 use crate::pipe::{Access, wide};
 use crate::service::{self, DATA, INDEX, LOG};
 use crate::text::text;
@@ -13,7 +14,7 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, HWND,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW,
@@ -27,11 +28,15 @@ use windows_sys::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_ProgramFiles, FOLDERID_Windows, SEE_MASK_NOASYNC,
     SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, SW_HIDE, WM_CLOSE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, PostMessageW, SW_HIDE, SetForegroundWindow, WM_APP, WM_CLOSE,
+};
 use windows_sys::core::{BOOL, GUID, HRESULT, PCWSTR, w};
 
 /// Classe da janela de busca, por onde ela é achada quando já está aberta.
 pub const WINDOW: PCWSTR = w!("snout_window");
+/// Alguém abriu o Snout com ele já aberto.
+pub const CALLED: u32 = WM_APP + 2;
 /// Pasta em Arquivos de Programas.
 const FOLDER: &str = "Snout";
 const PROGRAMS: [&str; 2] = ["snout.exe", "snout-service.exe"];
@@ -205,6 +210,7 @@ pub fn install_from_here() -> io::Result<PathBuf> {
 /// Desfaz a instalação. Só remove o que ela criou, pelo nome.
 pub fn uninstall() -> io::Result<()> {
     service::unregister().map_err(during("could not remove the service"))?;
+    close_all();
     let folder = install_folder()?;
     let data = folder.join(DATA);
     for name in [INDEX, "index.new", "index.merge", LOG] {
@@ -340,22 +346,46 @@ fn remove_entry(root: HKEY, key: &str) -> io::Result<()> {
 
 /// Apaga o que a janela lembra de quem está rodando isto. Quem se tornou administrador com outra conta tem outra parte do registro, então a janela do desinstalador chama de novo como a pessoa que a abriu.
 pub fn forget_settings() -> io::Result<()> {
+    hotkey::forget();
     remove_entry(HKEY_CURRENT_USER, SETTINGS)
 }
 
-/// Fecha a janela de busca, se houver uma aberta, para não ficar rodando uma versão que já saiu do disco.
-pub fn close_window() {
+fn search_window() -> HWND {
+    // SAFETY: o nome da classe é constante.
+    unsafe { FindWindowW(WINDOW, std::ptr::null()) }
+}
+
+/// Traz para a frente a janela de busca que já está aberta, se houver uma.
+pub fn show_window() -> bool {
+    let window = search_window();
+    if window.is_null() {
+        return false;
+    }
+    // SAFETY: uma janela que já fechou só faz as chamadas não terem efeito.
+    unsafe {
+        SetForegroundWindow(window);
+        PostMessageW(window, CALLED, 0, 0);
+    }
+    true
+}
+
+/// Fecha o que estiver aberto do Snout, para não ficar rodando uma versão que já saiu do disco.
+pub fn close_all() {
+    close(search_window);
+    hotkey::stop();
+}
+
+/// Pede a uma janela para fechar e espera ela sumir.
+pub(crate) fn close(find: fn() -> HWND) {
     let start = Instant::now();
     loop {
-        // SAFETY: o nome da classe é constante, e uma janela que já fechou só faz o aviso se perder.
-        unsafe {
-            let window = FindWindowW(WINDOW, std::ptr::null());
-            if window.is_null() || start.elapsed() > Duration::from_secs(2) {
-                return;
-            }
-            PostMessageW(window, WM_CLOSE, 0, 0);
+        let window = find();
+        if window.is_null() || start.elapsed() > Duration::from_secs(2) {
+            return;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        // SAFETY: uma janela que já fechou só faz o aviso se perder.
+        unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
