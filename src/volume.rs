@@ -23,6 +23,8 @@ use windows_sys::Win32::System::Ioctl::{
 
 const CHUNK: usize = 1 << 20;
 const PAGE: usize = 4096;
+/// Quanto do diário anterior à varredura é relido depois dela.
+const OVERLAP: i64 = 8 << 20;
 
 pub struct Volume {
     file: File,
@@ -36,6 +38,17 @@ pub struct Journal {
     pub id: u64,
     pub first: i64,
     pub next: i64,
+}
+
+impl Journal {
+    /// De onde seguir o diário depois de uma varredura que começa agora.
+    ///
+    /// A varredura lê o disco, e o Windows demora alguns segundos para gravar nele as mudanças da MFT. Um arquivo criado logo antes pode não estar lá, embora o diário já tenha passado por ele. Reler um trecho resolve, porque cada linha é conferida pelo estado atual do arquivo.
+    fn rewind(&self) -> i64 {
+        // Uma linha nunca atravessa duas páginas do diário, então o começo de uma página é sempre um ponto válido.
+        let page = PAGE as i64;
+        ((self.next - OVERLAP) / page * page).max(self.first)
+    }
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -266,7 +279,7 @@ pub fn index_volumes(path: &Path, letters: &[char]) -> io::Result<()> {
         let info = VolumeInfo {
             serial: disk.serial,
             journal: journal.id,
-            next_usn: journal.next,
+            next_usn: journal.rewind(),
             letter: *letter as u32,
             ..Default::default()
         };
