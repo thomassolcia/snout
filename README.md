@@ -74,6 +74,16 @@ A lista muda a cada letra, então guardar todo texto encheria o histórico de pe
 
 Só o texto é guardado, sem o filtro da barra. Ele fica no registro do Windows, em `HKCU\Software\Snout`, na conta de quem buscou e sem criptografia. No mesmo menu dá para limpar tudo ou parar de guardar, e parar não apaga o que já estava lá. Desinstalar apaga o histórico de quem desinstalou.
 
+### Favoritos
+
+![O menu dos favoritos aberto, com a busca atual marcada e a estrela cheia no campo](docs/janela-favoritos.png)
+
+A estrela do campo, Ctrl+D ou o menu Favoritos guardam a busca atual, e o mesmo gesto tira. Estrela cheia quer dizer que ela já está guardada. Diferente do histórico, o filtro da barra vai junto: "praia" em Imagens e "praia" em Tudo são dois favoritos, e dá para guardar só um filtro.
+
+Nada sai dessa lista sozinho. São até 30, e com ela cheia o Snout avisa em vez de esquecer o mais antigo. Se o registro não puder ser lido, ele mostra o erro e não grava por cima.
+
+Eles ficam no mesmo lugar do histórico e também são apagados ao desinstalar.
+
 ### Vários itens de uma vez
 
 ![Três arquivos selecionados na lista, com a soma deles no rodapé](docs/janela-selecao.png)
@@ -110,7 +120,7 @@ Medido em 28/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ry
 
 | Memória | Snout | Everything |
 |---|---|---|
-| Privada, com a janela aberta | 6,5 a 7,3 MB | 90,4 MB |
+| Privada, com a janela aberta | 6,4 a 8,1 MB | 90,4 MB |
 | Privada, com a grade cheia de imagens | 10,7 MB | não medi |
 | Privada, com a janela fechada | 1,7 a 3,3 MB | não medi |
 | Conjunto de trabalho, com a janela aberta | 36 a 52 MB | 132,2 MB |
@@ -119,9 +129,9 @@ O conjunto de trabalho varia porque inclui as páginas do índice que o Windows 
 
 A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e rolando milhares de imagens, ela foi de 4,5 para 13,6 MB no pior momento. De volta à lista, de 1 a 5 MB continuam lá até fechar: são as partes do Windows que leem fotos, vídeos e PDFs.
 
-Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar. O histórico não pesa: ele só é lido na hora de mostrar, e montar a lista cheia mais de mil vezes somou 0,2 MB à janela.
+Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar. O histórico e os favoritos quase não pesam, porque são lidos do registro na hora: abrir mais de mil vezes o menu de um ou do outro, cheio, somou no máximo 0,2 MB à janela.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 522 KB, o serviço 866 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,7 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 535 KB, o serviço 867 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,7 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -148,7 +158,8 @@ Durante a leitura completa ou a gravação de um índice novo, a memória do ser
 - Copiar ou mover para outra pasta é feito colando no Explorer. Ainda não há um "copiar para" na própria janela.
 - Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
 - A busca por data olha só a data de modificação, e por dia. Não há hora, nem data de criação ou de acesso.
-- O histórico não sugere nada enquanto se digita, e só dá para limpar todo de uma vez. Ainda não há favoritos.
+- O histórico não sugere nada enquanto se digita, e só dá para limpar todo de uma vez.
+- Um favorito aparece com o texto da própria busca. Não dá para pôr um nome nele nem mudar a ordem, e a ordenação da lista não vai junto.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
 - Num volume sem diário, o serviço liga um de até 32 MB. Esse caso não foi testado, porque os dois discos daqui já tinham.
 
@@ -166,7 +177,7 @@ O `snout-setup.exe` que sai daí é um arquivo só. Ele copia os programas para 
 
 A janela do instalador roda como a pessoa que a abriu, e só a cópia pede administrador. Assim o Snout que abre no fim não herda o privilégio. Para instalar sem janela, `snout-setup.exe --apply` num terminal de administrador.
 
-Remover apaga o programa, o serviço e o índice. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
+Remover apaga o programa, o serviço, o índice, o histórico e os favoritos. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
 
 ## Como usar
 
@@ -206,6 +217,7 @@ Em inglês são `size:`, `date:` ou `dm:`, `file:` e `folder:`, com `today`, `ye
 | Ctrl com a roda do mouse | passa pelos tamanhos |
 | Ctrl+F | volta para o campo de busca |
 | Alt+↓ | mostra as últimas buscas |
+| Ctrl+D | põe a busca atual nos favoritos, ou tira |
 | Tab | passa pela busca, pelos filtros e pela lista |
 | F1 | mostra a ajuda |
 | Esc | limpa a busca, depois o filtro, e por fim fecha |
@@ -239,9 +251,9 @@ A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comp
 
 O começo dos dias é conferido no fuso deste computador, um a cada três de 1995 a 2038, contra a data que o Windows mostra, porque com horário de verão a meia-noite pode nem existir. E toda data que a lista mostra, em cinco regiões, tem de achar o próprio arquivo quando copiada para a busca.
 
-Os menus, os atalhos, as colunas, as preferências, o histórico e o menu do Explorer têm testes próprios. O do histórico escreve e apaga texto com um relógio falso, para conferir o que conta como busca. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação.
+Os menus, os atalhos, as colunas, as preferências, o histórico, os favoritos e o menu do Explorer têm testes próprios. O do histórico escreve e apaga texto com um relógio falso, para conferir o que conta como busca. O dos favoritos enche a lista, estraga o registro e confere que nada se perdeu. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação.
 
-Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho das janelas. Os menus, os filtros, as buscas por tamanho e data, o histórico, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
+Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho das janelas. Os menus, os filtros, as buscas por tamanho e data, o histórico, os favoritos, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
 
 A instalação foi conferida à mão em 28/12/2026, pela janela e em silêncio: instalar, atualizar com o serviço no ar, remover com a busca aberta sem deixar pasta, atalho nem registro, e derrubar o serviço para ver o Windows religá-lo em 5 segundos. Não foi testado responder "Não" ao pedido de administrador, que o Windows daqui está configurado para não fazer, nem o alto contraste ou um monitor com outra escala. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
 
