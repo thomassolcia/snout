@@ -48,7 +48,7 @@ struct Clause {
 enum Test {
     /// Só importa ser arquivo ou pasta.
     Any,
-    Piece(Finder<'static>),
+    Piece(Box<Finder<'static>>),
     Whole(Pattern),
     Extension(Vec<Pattern>),
     /// A posição em [`Query::paths`].
@@ -261,7 +261,7 @@ impl Query {
             self.paths.push(PathTerm::new(value));
             Test::Path(self.paths.len() - 1)
         } else {
-            Test::Piece(Finder::new(value).into_owned())
+            Test::Piece(Box::new(Finder::new(value).into_owned()))
         }
     }
 
@@ -346,7 +346,8 @@ impl Query {
                 }
                 Test::Whole(pattern) => pattern.places(&fold).unwrap_or_default(),
                 Test::Extension(_) if clause.on_name(&fold) == Some(true) => {
-                    vec![fold.len() - extension(&fold).len()..fold.len()]
+                    let start = fold.len() - extension(&fold).len();
+                    std::iter::once(start..fold.len()).collect()
                 }
                 _ => Vec::new(),
             };
