@@ -24,6 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 pub enum Command {
     Act(Action),
     SelectAll,
+    Invert,
     Only(Option<Kind>),
     Sort(Order),
     Descending(bool),
@@ -75,6 +76,7 @@ const EDIT: &[Entry] = &[
     Item(Act(Action::CopyPath)),
     Line,
     Item(SelectAll),
+    Item(Invert),
 ];
 const VIEW: &[Entry] = &[
     Item(FilterBar),
@@ -190,6 +192,7 @@ fn label(t: &Text, command: Command) -> &'static str {
             Action::Properties => t.properties,
         },
         SelectAll => t.select_all,
+        Invert => t.invert,
         Only(kind) => t.filters[filter_place(kind)],
         Sort(order) => t.orders[order as usize],
         Descending(false) => t.ascending,
@@ -332,7 +335,7 @@ impl App {
                     _ => action.takes_many(),
                 },
             },
-            SelectAll => self.view.borrow().total > 0,
+            SelectAll | Invert => self.view.borrow().total > 0,
             _ => true,
         };
         (can, is_on)
@@ -413,6 +416,7 @@ impl App {
         match command {
             Act(action) => self.act(action),
             SelectAll => self.select_all(),
+            Invert => self.invert_choice(),
             Only(kind) => self.filter(kind),
             Sort(order) => {
                 if order != self.order.get().0 {

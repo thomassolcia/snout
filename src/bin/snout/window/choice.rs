@@ -133,14 +133,17 @@ fn mark(list: HWND, now: &Chosen, wanted: &Selection) {
         set_state(list, usize::MAX, 0, LVIS_SELECTED);
         each(&wanted.items, LVIS_SELECTED);
     };
-    let off = now.without(&wanted.items);
-    if wanted.items.len() == total && total > 0 {
+    let (off, on) = (now.without(&wanted.items), wanted.items.without(&now));
+    let missing = Chosen::from(0..total).without(&wanted.items);
+    if missing.len() < on.len() {
+        // Inverter com um item escolhido deixa quase todos, e marcar um por um travaria a janela.
         set_state(list, usize::MAX, LVIS_SELECTED, LVIS_SELECTED);
+        each(&missing, 0);
     } else if off == now {
         from_nothing();
     } else {
         each(&off, 0);
-        each(&wanted.items.without(&now), LVIS_SELECTED);
+        each(&on, LVIS_SELECTED);
     }
     if count(list, LVM_GETSELECTEDCOUNT) != wanted.items.len() {
         from_nothing();
@@ -272,16 +275,27 @@ impl App {
     }
 
     pub fn select_all(&self) {
+        self.reselect(|all, _| all);
+    }
+
+    pub fn invert_choice(&self) {
+        self.reselect(|all, now| all.without(now));
+    }
+
+    /// Troca a escolha pela que `pick` tirar da lista inteira e do que está escolhido agora.
+    fn reselect(&self, pick: impl FnOnce(Chosen, &Chosen) -> Chosen) {
+        self.settle();
         let total = self.view.borrow().total;
         // Com uma busca a caminho, o que está na tela ainda é da anterior.
         if total == 0 || self.view.borrow().serial != self.serial.get() {
             return;
         }
-        let focus = next(self.list, None, LVNI_FOCUSED);
+        let items = pick(Chosen::from(0..total), &self.selection.borrow().items);
+        let focus = next(self.list, None, LVNI_FOCUSED).or(Some(0));
         self.mark(&Selection {
-            items: Chosen::from(0..total),
-            focus: focus.or(Some(0)),
-            anchor: focus.or(Some(0)),
+            items,
+            focus,
+            anchor: focus,
         });
         self.unsettled.set(true);
         self.settle();
@@ -557,6 +571,9 @@ mod tests {
             for _ in 0..random(5) {
                 let start = random(total);
                 items.set(start..(start + random(20)).min(total), true);
+            }
+            if random(3) == 0 {
+                items = Chosen::from(0..total).without(&items);
             }
             let wanted = Selection {
                 focus: (!items.is_empty()).then(|| random(total)),
