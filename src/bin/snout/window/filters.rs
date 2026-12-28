@@ -12,8 +12,7 @@ use snout::text::{plain, text};
 use windows_sys::Win32::Foundation::{HWND, LRESULT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    BST_CHECKED, BST_UNCHECKED, CDDS_PREERASE, CDDS_PREPAINT, CDIS_HOT, CDIS_SELECTED,
-    CDRF_DODEFAULT, CDRF_SKIPDEFAULT, NMCUSTOMDRAW,
+    BST_CHECKED, BST_UNCHECKED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, NMCUSTOMDRAW,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -178,8 +177,7 @@ impl App {
     }
 
     pub fn draw_filter(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
-        // Quem dispensa o Windows antes de ele limpar o fundo não é perguntado de novo, então o desenho inteiro é feito já no primeiro aviso.
-        if !matches!(draw.dwDrawStage, CDDS_PREERASE | CDDS_PREPAINT) {
+        if !paint::is_time(draw) {
             return CDRF_DODEFAULT as LRESULT;
         }
         let p = self.palette.get();
@@ -189,21 +187,16 @@ impl App {
         let (is_hidden, has_focus) =
             unsafe { (IsWindowVisible(current) == 0, GetFocus() == button) };
         let is_on = button == current || (button == self.filters[COUNT] && is_hidden);
-        let is_hot = draw.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
         let (back, front) = if is_on {
             (p.chosen, p.on_chosen)
-        } else if is_hot {
+        } else if paint::is_hot(draw) {
             (p.hover, p.text)
         } else {
             (p.back, p.muted)
         };
         paint::fill(dc, &area, p.back);
-        self.draw_body(
-            dc,
-            &area,
-            back,
-            has_focus && super::shows_focus(self.window),
-        );
+        let has_focus = has_focus && paint::shows_focus(self.window);
+        self.brush().body(dc, &area, back, has_focus);
         let units = label(button);
         self.with_font(dc, 0, || {
             let mut middle = area;

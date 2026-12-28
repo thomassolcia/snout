@@ -2,7 +2,8 @@
 //!
 //! Quem usa pergunta e espera a resposta, como numa caixa de mensagem. A janela é a mesma do começo ao fim e só troca de conteúdo.
 
-use crate::paint::{self, ICON, load_icon};
+use crate::design::*;
+use crate::paint::{self, Brush, ICON, load_icon};
 use crate::pipe::wide;
 use crate::setup;
 use crate::text::text;
@@ -14,17 +15,15 @@ use windows_sys::Win32::Foundation::{
     ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontIndirectW, DC_BRUSH, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK,
-    DeleteObject, DrawTextW, EndPaint, GetDC, GetStockObject, HDC, HFONT, InvalidateRect,
-    PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, ReleaseDC, SelectObject,
-    SetBkColor, SetDCBrushColor, SetTextColor,
+    BeginPaint, DC_BRUSH, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK, DeleteObject, DrawTextW,
+    EndPaint, GetDC, GetStockObject, HDC, HFONT, InvalidateRect, PAINTSTRUCT, RDW_ALLCHILDREN,
+    RDW_ERASE, RDW_INVALIDATE, RedrawWindow, ReleaseDC, SelectObject, SetBkColor, SetDCBrushColor,
+    SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::SS_NOPREFIX;
-use windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT;
-use windows_sys::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi, SystemParametersInfoForDpi,
-};
+use windows_sys::Win32::UI::Controls::{NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR};
+use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetFocus, SetFocus, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB,
 };
@@ -36,17 +35,15 @@ const STYLE: WINDOW_STYLE = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCH
 const TICK: usize = 1;
 
 /// Medidas em pixels de uma tela a 100%.
-const WIDTH: i32 = 500;
-const HEIGHT: i32 = 288;
-const EDGE: i32 = 28;
-const BADGE: i32 = 80;
-const TEXT_LEFT: i32 = EDGE + BADGE + 24;
-const TITLE_TOP: i32 = 26;
-const BODY_TOP: i32 = 66;
-const BUTTON: i32 = 34;
-const BUTTON_WIDTH: i32 = 104;
-const BAR_TOP: i32 = 78;
-
+const WIDTH: i32 = PANEL_SIZE.0;
+const HEIGHT: i32 = PANEL_SIZE.1;
+const TEXT_LEFT: i32 = EDGE + BADGE + EDGE;
+/// A linha do título é mais alta que a letra, e assim é a letra que se alinha com o alto do ícone.
+const TITLE_TOP: i32 = EDGE - TIGHT;
+const BODY_TOP: i32 = TITLE_TOP + HEAD + TIGHT;
+const BAR_TOP: i32 = BODY_TOP + LARGE;
+/// O que fica abaixo do texto.
+const FOOT: i32 = LARGE + BUTTON + EDGE;
 /// O que a janela mostra. Botão com texto vazio não aparece.
 #[derive(Clone, Copy, Default)]
 pub struct Page<'a> {
@@ -153,7 +150,7 @@ impl Panel {
             }
             let child =
                 |class, style, id| create(class, std::ptr::null(), WS_CHILD | style, window, id);
-            let button = BS_OWNERDRAW as u32 | WS_TABSTOP;
+            let button = BS_PUSHBUTTON as u32 | WS_TABSTOP;
             let state = Box::leak(Box::new(State {
                 window,
                 owner,
@@ -171,7 +168,7 @@ impl Panel {
                 fonts: Cell::new([std::ptr::null_mut(); 2]),
                 badge: Cell::new(std::ptr::null_mut()),
                 small: Cell::new(std::ptr::null_mut()),
-                dpi: Cell::new(GetDpiForWindow(window)),
+                dpi: Cell::new(dpi_of(window)),
             }));
             SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *state) as isize);
             state.palette.get().frame(window);
@@ -270,7 +267,24 @@ impl Drop for Panel {
 
 impl State {
     fn scale(&self, n: i32) -> i32 {
-        n * self.dpi.get() as i32 / 96
+        self.brush().scale(n)
+    }
+
+    fn brush(&self) -> Brush {
+        Brush {
+            palette: self.palette.get(),
+            dpi: self.dpi.get(),
+        }
+    }
+
+    /// O botão em âmbar. Quando há um só, é ele.
+    fn main(&self) -> HWND {
+        let [primary, secondary] = self.buttons;
+        if Self::is_shown(primary) {
+            primary
+        } else {
+            secondary
+        }
     }
 
     fn pump(&self, mut is_over: impl FnMut() -> bool) {
@@ -362,25 +376,11 @@ impl State {
 
     /// Tudo o que depende da escala do monitor.
     fn fit_dpi(&self) {
-        let mut metrics = NONCLIENTMETRICSW {
-            cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: a estrutura tem o tamanho informado, e as fontes e os ícones antigos só são apagados depois de trocados.
+        let dpi = self.dpi.get();
+        // SAFETY: as fontes e os ícones antigos só são apagados depois de trocados.
         unsafe {
-            SystemParametersInfoForDpi(
-                SPI_GETNONCLIENTMETRICS,
-                metrics.cbSize,
-                (&raw mut metrics).cast(),
-                0,
-                self.dpi.get(),
-            );
-            let mut font = metrics.lfMessageFont;
-            font.lfHeight = font.lfHeight * 7 / 6;
-            let normal = CreateFontIndirectW(&font);
-            font.lfHeight = font.lfHeight * 3 / 2;
-            font.lfWeight = 600;
-            let big = CreateFontIndirectW(&font);
+            let normal = letter(dpi, SCREEN_TEXT, false);
+            let big = letter(dpi, HEAD_TEXT, true);
             let old = self.fonts.replace([normal, big]);
             let [primary, secondary] = self.buttons;
             for window in [self.body, primary, secondary] {
@@ -391,7 +391,7 @@ impl State {
                 DeleteObject(font);
             }
             let badge = self.badge.replace(load_icon(self.scale(BADGE)));
-            let side = GetSystemMetricsForDpi(SM_CXSMICON, self.dpi.get());
+            let side = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
             let small = self.small.replace(load_icon(side));
             let shown = self.small.get() as isize;
             send(self.window, WM_SETICON, ICON_SMALL as usize, shown);
@@ -433,13 +433,7 @@ impl State {
         };
         let s = |n| self.scale(n);
         let (left, room) = (s(TEXT_LEFT), s(WIDTH - TEXT_LEFT - EDGE));
-        place(
-            self.title,
-            left,
-            s(TITLE_TOP),
-            room,
-            s(BODY_TOP - TITLE_TOP),
-        );
+        place(self.title, left, s(TITLE_TOP), room, s(HEAD));
         let foot = s(self.tall.get() - EDGE - BUTTON);
         // SAFETY: a chamada só mede o texto de um controle nosso.
         let is_empty = unsafe { GetWindowTextLengthW(self.body) } == 0;
@@ -451,9 +445,9 @@ impl State {
                 let label = paint::label(button);
                 let mut wide = 0;
                 self.with_dc(button, |dc| wide = paint::width(dc, &label));
-                let wide = (wide + s(40)).max(s(BUTTON_WIDTH));
+                let wide = (wide + s(LARGE) * 2).max(s(BUTTON_WIDTH));
                 place(button, right - wide, foot, wide, s(BUTTON));
-                right -= wide + s(8);
+                right -= wide + s(SMALL);
             }
         }
     }
@@ -485,16 +479,12 @@ impl State {
                 left: from,
                 top,
                 right: to,
-                bottom: top + self.scale(4),
+                bottom: top + self.scale(TIGHT),
             };
             paint::fill(dc, &part, color);
         }
     }
 
-    fn draw_button(&self, item: &DRAWITEMSTRUCT) {
-        let is_primary = item.hwndItem == self.buttons[0];
-        paint::button(item, &self.palette.get(), is_primary, self.scale(2));
-    }
     fn paint(&self) {
         let mut info = PAINTSTRUCT::default();
         // SAFETY: a folha vale entre o começo e o fim do desenho.
@@ -534,13 +524,22 @@ impl State {
                 }
             }
             WM_TIMER => {
-                self.step.set(self.step.get() + self.scale(4).max(1));
+                self.step.set(self.step.get() + self.scale(TIGHT).max(1));
                 self.with_dc(self.window, |dc| self.draw_bar(dc));
             }
             WM_ERASEBKGND => return Some(1),
             WM_PAINT => self.paint(),
-            // SAFETY: nesta mensagem `l` aponta para a descrição do botão a desenhar.
-            WM_DRAWITEM => unsafe { self.draw_button(&*(l as *const DRAWITEMSTRUCT)) },
+            // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira. Aqui só os botões mandam este.
+            WM_NOTIFY => unsafe {
+                let header = &*(l as *const NMHDR);
+                if header.code != NM_CUSTOMDRAW {
+                    return None;
+                }
+                let is_main = header.hwndFrom == self.main();
+                let cues = paint::shows_focus(self.window);
+                let draw = &*(l as *const NMCUSTOMDRAW);
+                return Some(self.brush().button(draw, is_main, cues));
+            },
             WM_CTLCOLORSTATIC => {
                 let p = self.palette.get();
                 let is_body = l as HWND == self.body;
@@ -609,16 +608,12 @@ pub fn center(window: HWND, owner: HWND, style: WINDOW_STYLE, size: [i32; 2], dp
 
 /// Altura do texto. Vazio ele não ocupa nada, senão cobriria a barra de andamento, que fica no mesmo lugar.
 fn body_height(is_empty: bool, tall: i32) -> i32 {
-    if is_empty {
-        0
-    } else {
-        tall - EDGE - BUTTON - 8 - BODY_TOP
-    }
+    if is_empty { 0 } else { tall - FOOT - BODY_TOP }
 }
 
 /// A altura da janela para um texto desta altura.
 fn tall_for(body: i32) -> i32 {
-    (BODY_TOP + body + 8 + BUTTON + EDGE).max(HEIGHT)
+    (BODY_TOP + body + FOOT).max(HEIGHT)
 }
 
 /// Vai de 0 a `end` e volta, sem parar.
@@ -662,6 +657,44 @@ mod tests {
         assert_eq!(tall_for(20), HEIGHT);
         for body in [20, 152, 153, 400] {
             assert!(body_height(false, tall_for(body)) >= body, "{body}");
+        }
+    }
+
+    /// O instalador e o desinstalador trocam de página, e uma janela que mudasse de altura no meio pularia na tela.
+    #[test]
+    fn paginas_do_instalador_tem_todas_a_mesma_altura() {
+        for t in crate::text::BOTH {
+            let plans = [t.plan, t.update_plan].map(|plan| format!("{}\n\n{plan}", t.tagline));
+            let pages = [
+                &plans[0],
+                &plans[1],
+                t.ready_body,
+                t.updated_body,
+                t.uninstall_body,
+                t.removed_body,
+            ];
+            for dpi in [96, 144] {
+                for body in pages {
+                    let mut area = RECT {
+                        right: (WIDTH - TEXT_LEFT - EDGE) * dpi / 96,
+                        ..Default::default()
+                    };
+                    let units = wide(body);
+                    // SAFETY: a folha é devolvida aqui, com a letra que tinha, e com DT_CALCRECT o texto só é medido.
+                    unsafe {
+                        let font = letter(dpi as u32, SCREEN_TEXT, false);
+                        let dc = GetDC(std::ptr::null_mut());
+                        let old = SelectObject(dc, font);
+                        let how = DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX;
+                        DrawTextW(dc, units.as_ptr(), -1, &mut area, how);
+                        SelectObject(dc, old);
+                        ReleaseDC(std::ptr::null_mut(), dc);
+                        DeleteObject(font);
+                    }
+                    let tall = area.bottom * 96 / dpi + 1;
+                    assert_eq!(tall_for(tall), HEIGHT, "{dpi}, {tall}: {body}");
+                }
+            }
         }
     }
 

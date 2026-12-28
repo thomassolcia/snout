@@ -1,37 +1,36 @@
-//! A base das telas que abrem por cima da janela de busca: cores, letras, teclado e os controles que elas têm em comum.
+//! A base das telas que abrem por cima da janela de busca: cores, letras, teclado, mouse e os controles que elas têm em comum.
 
-use super::{copy_units, edges, is_down, send, shows_focus};
-use snout::paint::{self, ICON, Ink};
+use super::{is_down, send};
+use snout::design::*;
+use snout::paint::{self, Brush, ICON, Ink};
 use snout::panel;
 use snout::pipe::wide;
 use snout::theme::Palette;
 use std::cell::{Cell, RefCell};
 use std::io;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, DC_BRUSH, DEFAULT_CHARSET, DeleteObject, GetDC, GetStockObject, HDC,
-    HFONT, LOGFONTW, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, ReleaseDC,
+    DC_BRUSH, DeleteObject, GetDC, GetStockObject, HDC, HFONT, InvalidateRect, PtInRect,
+    RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, ReleaseDC, ScreenToClient,
     SelectObject, SetBkColor, SetDCBrushColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::{SS_CENTERIMAGE, SS_NOPREFIX};
-use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_SELECTED};
-use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, SystemParametersInfoForDpi};
+use windows_sys::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, ODS_FOCUS, ODS_SELECTED, WM_MOUSELEAVE,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::{PCWSTR, w};
 
 const STYLE: WINDOW_STYLE = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
 
-/// Medidas em pixels de uma tela a 100%.
-pub const EDGE: i32 = 24;
-pub const TITLE: i32 = 26;
-pub const LINE: i32 = 22;
-pub const BUTTON: i32 = 34;
-pub const BUTTON_WIDTH: i32 = 112;
-pub const GAP: i32 = 8;
-pub const ROW: i32 = 26;
-
+/// Onde começa o texto de cima. A linha é mais alta que a letra, e assim é a letra que fica à distância da borda.
+pub const TOP: i32 = EDGE - TIGHT;
+/// O contorno de uma lista com estas linhas à vista.
+pub const fn list_tall(rows: i32) -> i32 {
+    ROW * rows + TIGHT * 2
+}
 /// Qual das letras usar.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Letter {
@@ -61,6 +60,10 @@ pub struct Form {
     /// As linhas que estão contando um problema, e por isso aparecem na cor do texto em vez de apagadas.
     troubles: RefCell<Vec<HWND>>,
     list: Cell<HWND>,
+    /// A linha da lista que está sob o mouse.
+    hot: Cell<Option<u32>>,
+    /// O botão em âmbar, que é um só.
+    main: Cell<HWND>,
 }
 
 impl Form {
@@ -95,11 +98,13 @@ impl Form {
                 size,
                 palette: Cell::new(Palette::current()),
                 fonts: Cell::new([std::ptr::null_mut(); 3]),
-                dpi: Cell::new(GetDpiForWindow(window)),
+                dpi: Cell::new(dpi_of(window)),
                 is_over: Cell::new(false),
                 titles: RefCell::default(),
                 troubles: RefCell::default(),
                 list: Cell::new(std::ptr::null_mut()),
+                hot: Cell::new(None),
+                main: Cell::new(std::ptr::null_mut()),
             })
         }
     }
@@ -118,8 +123,17 @@ impl Form {
         title
     }
 
+    /// Um botão comum do Windows, que nos chama na hora do desenho. É ele que percebe o mouse.
     pub fn button(&self, words: &str, id: usize) -> HWND {
-        self.child(w!("BUTTON"), words, BS_OWNERDRAW as u32 | WS_TABSTOP, id)
+        self.child(w!("BUTTON"), words, BS_PUSHBUTTON as u32 | WS_TABSTOP, id)
+    }
+
+    /// O botão principal, que é o que se espera que a pessoa aperte para sair da tela. Cada tela tem um.
+    pub fn main_button(&self, words: &str, id: usize) -> HWND {
+        let button = self.button(words, id);
+        let old = self.main.replace(button);
+        debug_assert!(old.is_null(), "dois botões principais na mesma tela");
+        button
     }
 
     /// A lista da tela, que é uma só. O leitor de tela dá a ela o nome do rótulo criado logo antes.
@@ -132,7 +146,18 @@ impl Form {
     }
 
     pub fn scale(&self, n: i32) -> i32 {
-        n * self.dpi.get() as i32 / 96
+        self.brush().scale(n)
+    }
+
+    pub fn brush(&self) -> Brush {
+        Brush {
+            palette: self.palette.get(),
+            dpi: self.dpi.get(),
+        }
+    }
+
+    pub fn font(&self, letter: Letter) -> HFONT {
+        self.fonts.get()[letter as usize]
     }
 
     pub fn close(&self) {
@@ -187,6 +212,36 @@ impl Form {
             _ => return false,
         }
         true
+    }
+
+    /// Acende a linha da lista que está sob o mouse, coisa que este controle do Windows não faz sozinho.
+    fn feel(&self, message: &MSG) {
+        let list = self.list.get();
+        if list.is_null() || message.hwnd != list {
+            return;
+        }
+        let hot = match message.message {
+            WM_MOUSEMOVE | WM_MOUSEWHEEL => row_at(list, message.pt),
+            WM_MOUSELEAVE => None,
+            _ => return,
+        };
+        let old = self.hot.replace(hot);
+        if old == hot {
+            return;
+        }
+        let mut track = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: list,
+            dwHoverTime: 0,
+        };
+        // SAFETY: a lista é nossa, e as estruturas vivem durante as chamadas.
+        unsafe {
+            TrackMouseEvent(&mut track);
+            for row in [old, hot].into_iter().flatten() {
+                InvalidateRect(list, &row_area(list, row), 0);
+            }
+        }
     }
 
     fn next(&self, is_back: bool) {
@@ -265,7 +320,7 @@ impl Form {
         // SAFETY: a folha é da nossa janela e volta para o Windows no fim.
         unsafe {
             let dc = GetDC(self.window);
-            let old = SelectObject(dc, self.fonts.get()[Letter::Normal as usize]);
+            let old = SelectObject(dc, self.font(Letter::Normal));
             let tall = paint::height(dc);
             SelectObject(dc, old);
             ReleaseDC(self.window, dc);
@@ -284,56 +339,64 @@ impl Form {
     pub fn with_letter<T>(&self, dc: HDC, letter: Letter, job: impl FnOnce() -> T) -> T {
         // SAFETY: a letra é nossa e existe enquanto a janela existir. A de antes volta para o lugar.
         unsafe {
-            let old = SelectObject(dc, self.fonts.get()[letter as usize]);
+            let old = SelectObject(dc, self.font(letter));
             let done = job();
             SelectObject(dc, old);
             done
         }
     }
 
+    /// Põe a lista dentro do contorno dela, com folga para não cobrir os cantos redondos.
+    pub fn place_list(&self, area: &RECT) {
+        let inside = paint::inset(area, self.scale(TIGHT));
+        let (wide, tall) = (inside.right - inside.left, inside.bottom - inside.top);
+        // SAFETY: a lista é nossa.
+        unsafe { MoveWindow(self.list.get(), inside.left, inside.top, wide, tall, 0) };
+    }
+
     /// O contorno da lista. Quando ela está vazia e escondida, `empty` aparece no lugar.
     pub fn draw_list_frame(&self, dc: HDC, area: &RECT, empty: Option<&[u16]>) {
-        let p = self.palette.get();
-        paint::fill(dc, area, p.line);
-        let mut inside = paint::inset(area, 1);
-        paint::fill(dc, &inside, p.field);
+        self.brush().frame(dc, area);
         if let Some(words) = empty {
-            inside.left += self.scale(12);
-            inside.bottom = inside.top + self.scale(ROW + 8);
-            self.write(dc, &inside, words, Letter::Normal, p.muted);
+            let top = area.top + self.scale(TIGHT);
+            let line = RECT {
+                left: area.left + self.scale(MARGIN),
+                top,
+                bottom: top + self.scale(ROW),
+                ..*area
+            };
+            let muted = self.palette.get().muted;
+            self.write(dc, &line, words, Letter::Normal, muted);
         }
     }
 
-    /// O fundo de uma linha da lista. Devolve onde escrever e se a linha está escolhida.
+    /// O fundo de uma linha da lista, igual ao da janela de busca. Devolve onde escrever e se a linha está escolhida.
     pub fn draw_row(&self, item: &DRAWITEMSTRUCT) -> (RECT, bool) {
-        let p = self.palette.get();
+        let (brush, dc, mut area) = (self.brush(), item.hDC, item.rcItem);
+        let p = brush.palette;
         let is_chosen = item.itemState & ODS_SELECTED != 0;
-        let mut area = item.rcItem;
-        paint::fill(item.hDC, &area, if is_chosen { p.chosen } else { p.field });
+        let back = if is_chosen {
+            p.chosen
+        } else if self.hot.get() == Some(item.itemID) {
+            p.hover
+        } else {
+            p.back
+        };
+        paint::fill(dc, &area, p.back);
+        let body = RECT {
+            bottom: area.bottom - 1,
+            ..area
+        };
+        let has_focus = item.itemState & ODS_FOCUS != 0 && paint::shows_focus(self.window);
+        brush.body(dc, &body, back, has_focus);
         if is_chosen {
-            let bar = RECT {
-                right: area.left + self.scale(3),
-                ..area
-            };
-            paint::fill(item.hDC, &bar, p.accent);
+            brush.bar(dc, &body);
         }
-        if item.itemState & ODS_FOCUS != 0 {
-            self.draw_focus(item.hDC, &area);
-        }
-        area.left += self.scale(12);
-        area.right -= self.scale(8);
+        // Na mesma linha do texto de um campo, que não tem a folga da lista.
+        area.left += self.scale(MARGIN - TIGHT);
+        area.right -= self.scale(SMALL);
         (area, is_chosen)
     }
-
-    /// O contorno de quem está com o teclado, se a pessoa estiver usando o teclado.
-    pub fn draw_focus(&self, dc: HDC, area: &RECT) {
-        if shows_focus(self.window) {
-            for edge in edges(area, self.scale(1).max(1)) {
-                paint::fill(dc, &edge, self.palette.get().accent);
-            }
-        }
-    }
-
     /// As cores de um controle que o próprio Windows desenha.
     pub fn color(&self, dc: HDC, front: u32, back: u32) -> LRESULT {
         // SAFETY: a folha é a do controle que perguntou, e o pincel é do sistema.
@@ -350,6 +413,27 @@ impl Form {
         let is_strong =
             self.titles.borrow().contains(&line) || self.troubles.borrow().contains(&line);
         self.color(dc, if is_strong { p.text } else { p.muted }, p.back)
+    }
+}
+
+fn row_area(list: HWND, row: u32) -> RECT {
+    let mut area = RECT::default();
+    send(list, LB_GETITEMRECT, row as usize, (&raw mut area) as isize);
+    area
+}
+
+/// A linha que está neste ponto do monitor, se houver uma.
+fn row_at(list: HWND, mut at: POINT) -> Option<u32> {
+    // SAFETY: as chamadas só consultam, e o ponto vive durante elas.
+    unsafe {
+        ScreenToClient(list, &mut at);
+        if PtInRect(&super::client_area(list), at) == 0 {
+            return None;
+        }
+        // Abaixo da última linha a resposta ainda é ela.
+        let packed = (at.y as u16 as u32) << 16 | at.x as u16 as u32;
+        let row = send(list, LB_ITEMFROMPOINT, 0, packed as isize) as u32 & 0xFFFF;
+        (PtInRect(&row_area(list, row), at) != 0).then_some(row)
     }
 }
 
@@ -388,6 +472,8 @@ fn pump<T: Screen>(screen: &T) {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
+            // Depois do controle, que com a roda do mouse troca as linhas de lugar.
+            form.feel(&message);
         }
     }
 }
@@ -400,8 +486,22 @@ fn handle<T: Screen>(screen: &T, message: u32, w: WPARAM, l: LPARAM) -> Option<L
         WM_CLOSE => form.close(),
         WM_ERASEBKGND => return Some(1),
         WM_CTLCOLORSTATIC => return Some(form.color_line(w as HDC, l as HWND)),
-        WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT => {
-            return Some(form.color(w as HDC, p.text, p.field));
+        WM_CTLCOLORLISTBOX => return Some(form.color(w as HDC, p.text, p.back)),
+        WM_CTLCOLOREDIT => return Some(form.color(w as HDC, p.text, p.field)),
+        WM_NOTIFY => {
+            // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira. Aqui só os botões mandam este.
+            unsafe {
+                let header = &*(l as *const NMHDR);
+                if header.code != NM_CUSTOMDRAW {
+                    return None;
+                }
+                let (is_main, cues) = (
+                    header.hwndFrom == form.main.get(),
+                    paint::shows_focus(form.window),
+                );
+                let draw = &*(l as *const NMCUSTOMDRAW);
+                return Some(form.brush().button(draw, is_main, cues));
+            }
         }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             if p != Palette::current() {
@@ -445,34 +545,14 @@ unsafe extern "system" fn procedure<T: Screen>(
     }
 }
 
-/// A letra do texto, um pouco maior que a do Windows, a mesma em negrito e a dos símbolos. Quem pede apaga depois.
+/// A letra do texto, a mesma em negrito e a dos símbolos. Quem pede apaga depois.
 fn fonts(dpi: u32) -> [HFONT; 3] {
-    let mut metrics = NONCLIENTMETRICSW {
-        cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
-        ..Default::default()
-    };
-    let mut symbols = LOGFONTW {
-        lfHeight: -14 * dpi as i32 / 96,
-        lfCharSet: DEFAULT_CHARSET,
-        ..Default::default()
-    };
-    copy_units(&wide("Segoe MDL2 Assets"), &mut symbols.lfFaceName);
-    // SAFETY: a estrutura tem o tamanho informado, e as descrições vivem durante as chamadas.
-    unsafe {
-        let (what, size) = (SPI_GETNONCLIENTMETRICS, metrics.cbSize);
-        SystemParametersInfoForDpi(what, size, (&raw mut metrics).cast(), 0, dpi);
-        let mut font = metrics.lfMessageFont;
-        font.lfHeight = font.lfHeight * 7 / 6;
-        let normal = CreateFontIndirectW(&font);
-        font.lfWeight = 600;
-        [
-            normal,
-            CreateFontIndirectW(&font),
-            CreateFontIndirectW(&symbols),
-        ]
-    }
+    [
+        letter(dpi, SCREEN_TEXT, false),
+        letter(dpi, SCREEN_TEXT, true),
+        symbols(SYMBOL * dpi as i32 / 96),
+    ]
 }
-
 /// Mede os textos como a tela os escreve, porque uma linha que não coubesse seria cortada sem ninguém perceber.
 #[cfg(test)]
 pub struct Ruler {
@@ -508,5 +588,47 @@ impl Drop for Ruler {
                 DeleteObject(font);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+
+    #[test]
+    fn linha_sob_o_mouse_e_achada_e_o_vazio_nao_conta() {
+        const WIDE: i32 = 200;
+        let style = (LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS) as u32 | WS_POPUP | WS_VSCROLL;
+        let list = create(w!("LISTBOX"), "", style, std::ptr::null_mut(), 0);
+        // SAFETY: a lista é deste teste, e nem chega a aparecer.
+        unsafe { MoveWindow(list, 0, 0, WIDE, ROW * 4, 0) };
+        send(list, LB_SETITEMHEIGHT, 0, ROW as isize);
+        let at = |x, y| {
+            let mut point = POINT { x, y };
+            // SAFETY: a chamada só faz a conta no ponto.
+            unsafe { ClientToScreen(list, &mut point) };
+            row_at(list, point)
+        };
+        assert_eq!(at(5, 5), None);
+        for word in ["um", "dois"] {
+            send(list, LB_ADDSTRING, 0, wide(word).as_ptr() as isize);
+        }
+        assert_eq!(
+            [at(5, 0), at(5, ROW - 1), at(5, ROW)],
+            [Some(0), Some(0), Some(1)]
+        );
+        // Abaixo da última linha e fora da lista não há nada para acender.
+        assert_eq!(
+            [at(5, ROW * 2), at(-1, 5), at(5, -1), at(WIDE, 5)],
+            [None; 4]
+        );
+        for _ in 0..20 {
+            send(list, LB_ADDSTRING, 0, wide("mais").as_ptr() as isize);
+        }
+        send(list, LB_SETTOPINDEX, 7, 0);
+        assert_eq!(at(5, ROW + 1), Some(8));
+        // SAFETY: a lista é deste teste.
+        unsafe { DestroyWindow(list) };
     }
 }
