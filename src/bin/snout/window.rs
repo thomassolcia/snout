@@ -998,6 +998,7 @@ impl App {
         let (order, descending) = self.order.get();
         self.serial.set(self.client.search(Search {
             text,
+            kind: None,
             order,
             descending,
         }));

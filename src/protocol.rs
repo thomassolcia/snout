@@ -2,6 +2,7 @@
 //!
 //! A janela pergunta e o serviço responde, uma mensagem de cada vez. Quem guarda a busca em andamento é o serviço: a janela só pede o pedaço da lista que está na tela, então meio milhão de achados não atravessam de um processo para o outro.
 
+use crate::kind::Kind;
 use crate::search::Order;
 use std::io::{self, Read, Write};
 
@@ -17,6 +18,8 @@ pub const MAX_REPLY: usize = 64 << 20;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Search {
     pub text: String,
+    /// Só os itens deste tipo.
+    pub kind: Option<Kind>,
     pub order: Order,
     pub descending: bool,
 }
@@ -25,6 +28,7 @@ impl Default for Search {
     fn default() -> Self {
         Self {
             text: String::new(),
+            kind: None,
             order: Order::Name,
             descending: false,
         }
@@ -81,10 +85,22 @@ pub enum Reply {
     Same,
     Results {
         total: u32,
+        /// Espaço ocupado por tudo o que foi achado, e não só por estas linhas.
+        space: u64,
         first: u32,
         rows: Vec<Row>,
     },
 }
+
+/// A posição de cada ordem é o número dela na mensagem.
+const ORDERS: [Order; 6] = [
+    Order::Name,
+    Order::Path,
+    Order::Size,
+    Order::Modified,
+    Order::Extension,
+    Order::Kind,
+];
 
 struct Reader<'a>(&'a [u8]);
 
@@ -120,13 +136,10 @@ impl Request {
             Ask::Rows => (1, Search::default()),
             Ask::Refresh => (2, Search::default()),
         };
-        let order = match search.order {
-            Order::Name => 0,
-            Order::Path => 1,
-            Order::Size => 2,
-            Order::Modified => 3,
-        };
-        let mut out = vec![kind, order, search.descending as u8, 0];
+        let order = ORDERS.iter().position(|o| *o == search.order).unwrap_or(0);
+        // Zero quer dizer todos os tipos.
+        let only = search.kind.map_or(0, |kind| kind as u8 + 1);
+        let mut out = vec![kind, order as u8, search.descending as u8, only];
         out.extend(self.first.to_le_bytes());
         out.extend(self.count.to_le_bytes());
         out.extend(search.text.as_bytes());
@@ -136,18 +149,16 @@ impl Request {
     /// `None` se a mensagem não fizer sentido. Quem está do outro lado pode ser qualquer programa.
     pub fn decode(raw: &[u8]) -> Option<Self> {
         let mut from = Reader(raw);
-        let (kind, order, descending, _) = (from.u8()?, from.u8()?, from.u8()?, from.u8()?);
+        let (kind, order, descending, only) = (from.u8()?, from.u8()?, from.u8()?, from.u8()?);
         let (first, count) = (from.u32()?, from.u32()?);
         let ask = match kind {
             0 => Ask::Search(Search {
                 text: std::str::from_utf8(from.0).ok()?.to_owned(),
-                order: match order {
-                    0 => Order::Name,
-                    1 => Order::Path,
-                    2 => Order::Size,
-                    3 => Order::Modified,
-                    _ => return None,
+                kind: match only {
+                    0 => None,
+                    n => Some(*Kind::ALL.get(n as usize - 1)?),
                 },
+                order: *ORDERS.get(order as usize)?,
                 descending: descending != 0,
             }),
             1 => Ask::Rows,
@@ -160,13 +171,19 @@ impl Request {
 
 impl Reply {
     pub fn encode(&self) -> Vec<u8> {
-        let (total, first, rows) = match self {
+        let (total, space, first, rows) = match self {
             Self::Busy => return vec![0],
             Self::Same => return vec![1],
-            Self::Results { total, first, rows } => (total, first, rows),
+            Self::Results {
+                total,
+                space,
+                first,
+                rows,
+            } => (total, space, first, rows),
         };
         let mut out = vec![2];
         out.extend(total.to_le_bytes());
+        out.extend(space.to_le_bytes());
         out.extend(first.to_le_bytes());
         out.extend((rows.len() as u32).to_le_bytes());
         for row in rows {
@@ -189,7 +206,8 @@ impl Reply {
             2 => {}
             _ => return None,
         }
-        let (total, first, count) = (from.u32()?, from.u32()?, from.u32()?);
+        let (total, space) = (from.u32()?, from.u64()?);
+        let (first, count) = (from.u32()?, from.u32()?);
         if count > MAX_ROWS {
             return None;
         }
@@ -204,7 +222,12 @@ impl Reply {
                 })
             })
             .collect::<Option<_>>()?;
-        Some(Self::Results { total, first, rows })
+        Some(Self::Results {
+            total,
+            space,
+            first,
+            rows,
+        })
     }
 }
 
@@ -243,22 +266,27 @@ mod tests {
     use super::*;
 
     fn requests() -> Vec<Request> {
-        let search = |text: &str, order, descending| {
+        let search = |text: &str, kind, order, descending| {
             Ask::Search(Search {
                 text: text.into(),
+                kind,
                 order,
                 descending,
             })
         };
+        let kinds = Kind::ALL.map(|kind| search("tipo", Some(kind), Order::Name, false));
         [
-            search("", Order::Name, false),
-            search("relatório 日 \"x y\"", Order::Path, true),
-            search("a", Order::Size, true),
-            search("b", Order::Modified, false),
+            search("", None, Order::Name, false),
+            search("relatório 日 \"x y\"", None, Order::Path, true),
+            search("a", None, Order::Size, true),
+            search("b", None, Order::Modified, false),
+            search("c", None, Order::Extension, false),
+            search("d", None, Order::Kind, true),
             Ask::Rows,
             Ask::Refresh,
         ]
         .into_iter()
+        .chain(kinds)
         .enumerate()
         .map(|(i, ask)| Request {
             ask,
@@ -281,11 +309,13 @@ mod tests {
             Reply::Same,
             Reply::Results {
                 total: 0,
+                space: 0,
                 first: 0,
                 rows: Vec::new(),
             },
             Reply::Results {
                 total: 700_000,
+                space: 12_000_000_000_000,
                 first: 12,
                 rows: vec![
                     row("C:", "", true),

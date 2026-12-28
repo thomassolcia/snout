@@ -8,6 +8,7 @@ pub mod client;
 pub mod fold;
 pub mod index;
 pub mod journal;
+pub mod kind;
 pub mod map;
 pub mod mft;
 pub mod names;

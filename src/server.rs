@@ -226,6 +226,7 @@ enum List {
 
 struct Found {
     list: List,
+    space: u64,
     epoch: u64,
     version: u64,
     at: Instant,
@@ -302,6 +303,7 @@ impl Session {
         let items = found.page(first..first.saturating_add(count), self.search.descending);
         Reply::Results {
             total: found.len() as u32,
+            space: found.space,
             first: request.first,
             rows: items.into_iter().map(|i| row(catalog, i)).collect(),
         }
@@ -309,13 +311,16 @@ impl Session {
 
     fn run(&self, catalog: &Catalog, epoch: u64) -> Found {
         let start = Instant::now();
-        let hits = catalog.search(&Query::parse(&self.search.text));
+        let query = Query::parse(&self.search.text).only(self.search.kind);
+        let hits = catalog.search(&query);
+        let space = catalog.space(&hits);
         let list = match self.search.order {
             Order::Name => List::Named(hits),
             order => List::Sorted(catalog.sorted(&hits, order)),
         };
         Found {
             list,
+            space,
             epoch,
             version: catalog.version(),
             at: Instant::now(),
