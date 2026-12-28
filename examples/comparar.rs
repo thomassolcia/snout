@@ -168,11 +168,11 @@ mod everything {
         }
 
         /// Lista tudo em partes, para o Everything não precisar montar uma resposta gigante.
-        pub fn all(&self) -> io::Result<Vec<Item>> {
+        pub fn list(&self, text: &str) -> io::Result<Vec<Item>> {
             const PART: u32 = 20_000;
             let mut out = Vec::new();
             loop {
-                let bytes = self.ask("", out.len() as u32, PART, FULL_PATH | SIZE | MODIFIED)?;
+                let bytes = self.ask(text, out.len() as u32, PART, FULL_PATH | SIZE | MODIFIED)?;
                 let count = u32_at(&bytes, 4) as usize;
                 for i in 0..count {
                     let flags = u32_at(&bytes, 20 + i * 8);
@@ -216,9 +216,10 @@ mod compare {
     use achei::catalog::Catalog;
     use achei::search::{Order, Query};
     use achei::volume::{Volume, index_volumes};
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::fs;
     use std::io;
+    use std::os::windows::fs::MetadataExt;
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -268,7 +269,7 @@ mod compare {
             println!("{word:>16}: {count:>7} itens, {time:.2} ms");
         }
         let start = Instant::now();
-        let all = other.all()?;
+        let all = other.list("")?;
         println!("listagem de {} itens em {:.2?}", all.len(), start.elapsed());
         for item in all.iter().step_by(all.len() / 5 + 1) {
             println!("  {item:?}");
@@ -346,10 +347,50 @@ mod compare {
             println!("  ordenar {} itens por {order:?}: {time:.1} ms", hits.len());
         }
 
+        println!("\n== o que explica as quantidades diferentes");
+        for word in WORDS {
+            let theirs = other.list(word)?;
+            follow(&mut catalog, &disks)?;
+            let hits = catalog.search(&Query::parse(word));
+            if hits.len() == theirs.len() {
+                continue;
+            }
+            let ours: HashSet<String> = hits
+                .page(0..hits.len())
+                .into_iter()
+                .map(|i| String::from_utf8_lossy(&catalog.path(i)).into_owned())
+                .collect();
+            let theirs: HashSet<&str> = theirs
+                .iter()
+                .map(|i| i.path.trim_end_matches('\\'))
+                .collect();
+            let missing: Vec<&&str> = theirs.iter().filter(|p| !ours.contains(**p)).collect();
+            let extra: Vec<&String> = ours
+                .iter()
+                .filter(|p| !theirs.contains(p.as_str()))
+                .collect();
+            let real: Vec<_> = missing.iter().filter(|p| on_disk(p).is_some()).collect();
+            let ghosts: Vec<_> = extra.iter().filter(|p| on_disk(p).is_none()).collect();
+            println!(
+                "{word:>16}: só deles {} (existem no disco: {}), só nossos {} (não existem: {})",
+                missing.len(),
+                real.len(),
+                extra.len(),
+                ghosts.len()
+            );
+            real.iter()
+                .take(5)
+                .for_each(|p| println!("      falta {p}"));
+            ghosts
+                .iter()
+                .take(5)
+                .for_each(|p| println!("      sobra {p}"));
+        }
+
         println!("\n== itens, tamanhos e datas");
         follow(&mut catalog, &disks)?;
         let before = rows(&catalog);
-        let theirs = other.all()?;
+        let theirs = other.list("")?;
         follow(&mut catalog, &disks)?;
         let after = rows(&catalog);
         compare(&before, &after, theirs);
@@ -359,8 +400,27 @@ mod compare {
 
         println!("\n== índice acompanhado contra uma leitura nova do disco");
         let fresh_path = index.with_extension("novo-disco.achei");
+        // Criados logo antes da leitura: parte deles ainda não deve estar gravada na MFT.
+        let hurried = index.with_file_name("achei-teste-pressa");
+        fs::create_dir_all(&hurried)?;
+        for i in 0..500 {
+            fs::write(hurried.join(format!("apressado-qzxk-{i}.txt")), "x")?;
+        }
+        let start = Instant::now();
         index_volumes(&fresh_path, &letters)?;
+        println!("  leitura completa em {:.2?}", start.elapsed());
         let mut fresh = Catalog::open(&fresh_path)?;
+        let count = |catalog: &Catalog| catalog.search(&Query::parse("apressado-qzxk")).len();
+        let before = count(&fresh);
+        let start = Instant::now();
+        follow(&mut fresh, &disks)?;
+        println!(
+            "  arquivos criados logo antes: {before} de 500 na varredura, {} depois do diário ({:.2?}, {} mudanças)",
+            count(&fresh),
+            start.elapsed(),
+            fresh.pending()
+        );
+        fs::remove_dir_all(&hurried)?;
         follow(&mut catalog, &disks)?;
         follow(&mut fresh, &disks)?;
         // Entre uma linha e outra acima o disco pode mudar, então a conferência usa o mesmo instante nos dois.
@@ -377,11 +437,41 @@ mod compare {
         fs::remove_file(fresh_path)
     }
 
+    /// Tipo, tamanho e data como o Windows informa agora. É o juiz quando os dois índices discordam.
+    fn on_disk(path: &str) -> Option<(bool, u64, u32)> {
+        let path = if path.len() == 2 {
+            format!("{path}\\")
+        } else {
+            path.to_owned()
+        };
+        let data = fs::symlink_metadata(path).ok()?;
+        Some((
+            data.is_dir(),
+            data.file_size(),
+            short_time(data.last_write_time() / 10_000_000),
+        ))
+    }
+
+    fn verdict<T: PartialEq>(title: &str, rows: impl Iterator<Item = (T, T, Option<T>)>) {
+        let (mut ours, mut theirs, mut none, mut gone) = (0, 0, 0, 0);
+        for (our, their, truth) in rows {
+            match truth {
+                None => gone += 1,
+                Some(t) if t == our => ours += 1,
+                Some(t) if t == their => theirs += 1,
+                Some(_) => none += 1,
+            }
+        }
+        println!(
+            "    {title}: nós certos {ours}, Everything certo {theirs}, nenhum {none}, sem acesso {gone}"
+        );
+    }
+
     fn compare(before: &Rows, after: &Rows, theirs: Vec<Item>) {
         let mut only_theirs = Vec::new();
         let mut sizes = Vec::new();
         let mut dates = Vec::new();
-        let mut seen = std::collections::HashSet::with_capacity(theirs.len());
+        let mut seen = HashSet::with_capacity(theirs.len());
         let (mut folders, mut equal) = (0, 0);
         for item in &theirs {
             let path = item.path.trim_end_matches('\\');
@@ -416,7 +506,17 @@ mod compare {
         );
         println!("  idênticos em caminho, tipo, tamanho e data: {equal}");
         sample("só no Everything", &only_theirs);
+        let real: Vec<_> = only_theirs
+            .iter()
+            .filter(|i| on_disk(i.0).is_some())
+            .collect();
+        sample("  desses, os que existem no disco", &real);
         sample("só no nosso", &only_ours);
+        let ghosts: Vec<_> = only_ours
+            .iter()
+            .filter(|i| on_disk(i.0).is_none())
+            .collect();
+        sample("  desses, os que não existem no disco", &ghosts);
         sample("tamanho diferente (nosso, deles)", &sizes);
         println!(
             "    dos quais pastas: {}",
@@ -427,6 +527,19 @@ mod compare {
             "    dos quais pastas: {}",
             dates.iter().filter(|s| s.1).count()
         );
+        let files = sizes.iter().filter(|s| !s.1);
+        verdict(
+            "tamanho de arquivos",
+            files.map(|s| (s.2, s.3, on_disk(s.0).map(|d| d.1))),
+        );
+        let (folders, files): (Vec<_>, Vec<_>) = dates.iter().partition(|d| d.1);
+        let judge = |list: Vec<&(&str, bool, u32, u32)>| {
+            list.into_iter()
+                .map(|d| (d.2, d.3, on_disk(d.0).map(|t| t.2)))
+                .collect::<Vec<_>>()
+        };
+        verdict("data de arquivos", judge(files).into_iter());
+        verdict("data de pastas", judge(folders).into_iter());
     }
 
     fn same(title: &str, a: &Rows, b: &Rows) {
@@ -444,7 +557,13 @@ mod compare {
                 .filter(|p| !a.contains_key(*p))
                 .map(|p| format!("{p}: só no disco")),
         );
-        println!("  {title}: {} itens contra {}", a.len(), b.len());
+        let missing = a.keys().filter(|p| !b.contains_key(*p)).count()
+            + b.keys().filter(|p| !a.contains_key(*p)).count();
+        println!(
+            "  {title}: {} itens contra {}, {missing} só em um dos dois",
+            a.len(),
+            b.len()
+        );
         sample("diferenças", &diff);
     }
 
@@ -527,7 +646,7 @@ mod compare {
             Some((&moved, 5000)),
         )?;
         fs::remove_dir_all(&base)?;
-        check("apagar tudo", "qzx", None)?;
+        check("apagar tudo", "-qzx", None)?;
         Ok(())
     }
 }
