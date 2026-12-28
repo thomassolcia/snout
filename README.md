@@ -78,10 +78,10 @@ Precisa do Rust estável com as ferramentas de compilação da Microsoft. Para i
 
 ```powershell
 cargo build --release
-.\target\release\achei-servico.exe instalar
+cargo run --release --bin achei-servico -- instalar
 ```
 
-Isso copia os dois programas para `C:\Program Files\achei`, registra o serviço e o liga. Rodar de novo atualiza, e `achei-servico.exe remover` desfaz tudo. O registro do serviço fica em `dados\servico.log`, na mesma pasta.
+Isso copia os dois programas para `C:\Program Files\achei`, registra o serviço e o liga. Rodar de novo atualiza, e o mesmo comando com `remover` desfaz tudo. O registro do serviço fica em `dados\servico.log`, na mesma pasta.
 
 | Tecla | O que faz |
 |---|---|
