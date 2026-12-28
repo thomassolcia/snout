@@ -56,6 +56,16 @@ O botão direito traz as ações do dia a dia. Renomear acontece na própria lis
 
 A janela lembra tamanho, posição, colunas, ordem e se estava em lista ou em grade. O filtro não: abrir já escondendo arquivos seria um jeito fácil de achar que alguma coisa sumiu.
 
+### Curingas, extensões, "ou" e "não"
+
+![Contratos, notas e recibos, sem os arquivos do Word](docs/janela-curingas.png)
+
+`*.jpg`, `ext:pdf;docx`, `foto|vídeo` e `!backup` seguem o Everything, para quem vem dele não reaprender nada. O `|` junta antes do espaço: `praia foto|vídeo` pede praia, e mais uma das outras duas. Com `*` ou `?` o termo passa a ser o nome inteiro, porque sem isso `*.jpg` acharia também `praia.jpg.txt`.
+
+O `*` não atravessa pastas. `fotos\*.jpg` acha o que está direto em `fotos`, e `fotos\ *.jpg`, com o espaço, também o que está mais fundo. O `!` só vale no começo da palavra, então `oi!` continua sendo um nome, e entre aspas ele é uma letra como as outras.
+
+Num ponto o Snout é diferente de propósito. Quem escreve `foto|` ou `foto !` ainda está no meio da frase, e até a palavra seguinte chegar a lista continua mostrando `foto`. O Everything mostraria tudo num caso e nada no outro.
+
 ### Tamanho e data
 
 ![A lista só com os arquivos de mais de 50 MB da pasta de demonstração](docs/janela-tamanho.png)
@@ -152,7 +162,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar. O histórico e os favoritos quase não pesam, porque são lidos do registro na hora: abrir mais de mil vezes o menu de um ou do outro, cheio, somou no máximo 0,2 MB à janela.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 661 KB, o serviço 905 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,9 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 681 KB, o serviço 923 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,9 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -174,7 +184,8 @@ Durante a leitura completa ou a gravação de um índice novo, a memória do ser
 - Só discos fixos em NTFS. exFAT, FAT, ReFS, pendrives e rede ficam de fora.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
-- A busca aceita termos separados por espaço, aspas, caminhos com `\`, tamanho e data. Ainda não há curingas, `|`, `!` nem filtros como `ext:`.
+- A busca não tem parênteses para juntar termos, nem expressões regulares, nem um jeito de diferenciar maiúsculas e acentos.
+- `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`. O `**` do Everything, que atravessa pastas, vale aqui o mesmo que um `*`.
 - Renomear e "Abrir com" valem para um item por vez.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
 - "Copiar para" e "Mover para" não valem para um disco inteiro e não têm atalho de teclado próprio.
@@ -214,12 +225,16 @@ No campo de busca:
 | `"nota fiscal"` | o trecho inteiro, com o espaço |
 | `fotos\praia` | olha também a pasta |
 | `d: contrato` | só nesse disco |
+| `*.jpg` | o nome inteiro, com `*` no lugar de qualquer coisa e `?` no de uma letra |
+| `ext:pdf;docx` | só arquivos com uma dessas extensões, e `ext:doc*` para as parecidas |
+| `foto\|vídeo` | um ou outro |
+| `!backup` | tira o que tem isso, e vale com qualquer termo: `!*.tmp`, `!c:\windows\`, `!pasta:` |
 | `tamanho:>1gb` | também `<`, `>=`, `<=`, faixas como `1mb..5mb`, e `b`, `kb`, `mb`, `gb` ou `tb` |
 | `data:hoje` | também `ontem`, `semana`, `mês`, `ano` e `7dias`, que conta com hoje |
 | `data:15/06/2024` | também `06/2024`, `2024`, `2024-06-15`, `15/06`, e com `>`, `<` ou `..` como no tamanho |
 | `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
 
-Em inglês são `size:`, `date:` ou `dm:`, `file:` e `folder:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
+`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:` e `folder:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
 
 | Tecla | O que faz |
 |---|---|
@@ -270,7 +285,7 @@ O motor também funciona pela linha de comando, com `index`, `search` e `watch`.
 cargo test
 ```
 
-O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, os limites de tamanho e data, a soma do rodapé e as seis ordens têm de bater com uma conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
+O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, os limites de tamanho e data, a soma do rodapé e as seis ordens têm de bater com uma conferência direta. Os curingas, o `|`, o `!` e o `ext:` entram em buscas montadas ao acaso, com até três exigências de até três opções cada, e cada termo tem a sua conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
 
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes, e quem só trocou de nome ou de pasta tem de continuar lá. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
 
@@ -289,4 +304,4 @@ cargo run --release --bin snout-service -- index C:\index.snout C D
 cargo run --release --example comparar -- tudo C:\index.snout
 ```
 
-Ele confere item por item, cria e apaga arquivos numa pasta de teste ao lado do índice e compara o índice acompanhado com uma leitura nova do disco. Quando os dois programas discordam, quem decide é o próprio Windows.
+Ele confere item por item, cria e apaga arquivos numa pasta de teste ao lado do índice e compara o índice acompanhado com uma leitura nova do disco. Quando os dois programas discordam, quem decide é o próprio Windows. Com `buscas` no lugar de `tudo` ele confere só as buscas. As 17 com curingas, `ext:`, `|` e `!` que estão na lista acharam os mesmos itens nos dois, fora os que o Everything ainda mostrava e já não existiam no disco.
