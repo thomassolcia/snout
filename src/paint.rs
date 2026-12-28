@@ -157,14 +157,19 @@ fn split(dc: HDC, units: &[u16], room: i32) -> usize {
     if fits >= units.len() {
         return units.len();
     }
-    let is_pause = |unit: &u16| u8::try_from(*unit).is_ok_and(|b| b" -_.,".contains(&b));
-    match units[..fits].iter().rposition(is_pause) {
-        Some(at) if (at + 1) * 2 >= fits => at + 1,
-        _ if fits > 0 && (0xD800..0xDC00).contains(&units[fits - 1]) => fits - 1,
-        _ => fits,
+    // O ponto só serve se não houver outro lugar, porque quase sempre é o da extensão.
+    for pauses in [&b" -_"[..], b".,"] {
+        let is_pause = |unit: &u16| u8::try_from(*unit).is_ok_and(|b| pauses.contains(&b));
+        if let Some(at) = units[..fits].iter().rposition(is_pause) {
+            let cut = at + 1;
+            if cut * 2 >= fits || width(dc, &units[cut..]) <= room {
+                return cut;
+            }
+        }
     }
+    let is_half = fits > 0 && (0xD800..0xDC00).contains(&units[fits - 1]);
+    fits - is_half as usize
 }
-
 /// Escreve um nome no centro de `area`, em até duas linhas.
 pub fn name(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: Ink) {
     let (room, tall) = (area.right - area.left, height(dc));
@@ -336,6 +341,15 @@ mod tests {
                 assert!(cut > 0 && cut < units.len(), "{room}");
                 assert!(width(dc, &units[..cut]) <= room, "{room}");
                 assert_eq!(units[cut - 1], b' ' as u16, "{room}");
+            }
+            // A extensão sozinha embaixo parece outra coisa. O nome quebra antes, se o resto couber.
+            for (name, first) in [
+                ("estrada para a serra.jpg", "estrada para a "),
+                ("praia ao entardecer.jpg", "praia ao "),
+            ] {
+                let units = to_utf16(name.as_bytes());
+                let room = width(dc, &units[..units.len() - 3]) + 1;
+                assert_eq!(split(dc, &units, room), first.len(), "{name}");
             }
             // Sem lugar bom para quebrar, quebra onde der, mas não no meio de um emoji.
             let party = to_utf16("🎉🎉🎉🎉🎉🎉🎉🎉".as_bytes());
