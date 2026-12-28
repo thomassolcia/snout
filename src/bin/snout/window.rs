@@ -14,6 +14,7 @@ mod rename;
 
 use crate::actions::{self, Action};
 use crate::format::Local;
+use crate::history::{self, Trail};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
 use crate::thumbs::Thumbs;
@@ -39,7 +40,7 @@ use std::io;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontIndirectW, DC_BRUSH, DeleteObject, EndPaint, GetDC, GetStockObject, HDC,
@@ -83,6 +84,7 @@ const FIRST: Settings = Settings {
     is_maximized: false,
     place: None,
     look: 0,
+    keeps_history: true,
 };
 
 /// Medidas em pixels de uma tela a 100%.
@@ -153,6 +155,11 @@ struct App {
     /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
     asked: RefCell<String>,
     query: RefCell<Query>,
+    /// O caminho até a busca atual, para saber quais valem guardar.
+    trail: RefCell<Trail>,
+    keeps_history: Cell<bool>,
+    /// O submenu com as buscas guardadas, que só é preenchido quando abre.
+    past: Cell<HMENU>,
     palette: Cell<Palette>,
     /// A lista de ícones do sistema e a posição de cada extensão nela.
     images: Cell<HIMAGELIST>,
@@ -328,6 +335,9 @@ pub fn run() -> io::Result<()> {
             has_blank: Cell::new(false),
             asked: RefCell::default(),
             query: RefCell::default(),
+            trail: RefCell::default(),
+            keeps_history: Cell::new(saved.keeps_history),
+            past: Cell::new(std::ptr::null_mut()),
             palette: Cell::new(Palette::current()),
             images: Cell::new(0),
             icons: RefCell::default(),
@@ -558,8 +568,28 @@ impl App {
             },
             place: Some([area.left, area.top, area.right, area.bottom]),
             look: self.look.get() as u32,
+            keeps_history: self.keeps_history.get(),
         };
         settings.save(SETTINGS);
+        let last = self
+            .trail
+            .borrow_mut()
+            .closed(self.has_results(), Instant::now());
+        self.remember(last);
+    }
+
+    fn remember(&self, search: Option<String>) {
+        if let Some(search) = search
+            && self.keeps_history.get()
+        {
+            history::add(SETTINGS, &search);
+        }
+    }
+
+    /// Se o que está na tela é o resultado do que está no campo, e não está vazio.
+    fn has_results(&self) -> bool {
+        let view = self.view.borrow();
+        view.status == Status::Ready && view.serial == self.serial.get() && view.total > 0
     }
 
     fn keep_on_top(&self, is_on_top: bool) {
@@ -655,6 +685,15 @@ impl App {
         }
     }
 
+    /// A ponta do campo, com a seta que mostra as buscas guardadas.
+    fn past_button(&self) -> RECT {
+        let field = self.field();
+        RECT {
+            left: field.right - (field.bottom - field.top),
+            ..field
+        }
+    }
+
     fn paint(&self) {
         let p = self.palette.get();
         let area = client_area(self.window);
@@ -667,6 +706,10 @@ impl App {
             let under = if is_active { p.accent } else { p.line };
             let thick = if is_active { self.scale(2) } else { 1 };
             paint::field(dc, &self.field(), p.field, p.line, under, p.back, thick);
+            let (button, rows) = (self.past_button(), self.scale(4));
+            let left = (button.left + button.right) / 2 - rows;
+            let middle = (button.top + button.bottom) / 2;
+            paint::arrow(dc, left, middle, rows, true, p.muted);
             let top = area.bottom - self.scale(FOOT) - 1;
             let line = RECT {
                 top,
@@ -1024,7 +1067,7 @@ impl App {
                 self.edit,
                 field.left + margin,
                 field.top + (field.bottom - field.top - tall) / 2,
-                (field.right - field.left - margin * 2).max(0),
+                (self.past_button().left - field.left - margin).max(0),
                 tall,
                 1,
             );
@@ -1111,6 +1154,7 @@ impl App {
                 EN_SETFOCUS | EN_KILLFOCUS => self.repaint_field(),
                 _ => return None,
             },
+            WM_LBUTTONDOWN if is_inside(&self.past_button(), l) => self.past_menu(false),
             WM_ERASEBKGND => return Some(1),
             WM_PAINT => self.paint(),
             WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
@@ -1245,7 +1289,17 @@ impl App {
             let len = GetWindowTextW(self.edit, units.as_mut_ptr(), units.len() as i32);
             String::from_utf16_lossy(&units[..len as usize])
         };
-        if self.asked.replace(text.clone()).is_empty() != text.is_empty() {
+        let old = self.asked.replace(text.clone());
+        if old != text {
+            // O resultado que está na tela ainda é o do texto anterior.
+            let now = Instant::now();
+            let left = self
+                .trail
+                .borrow_mut()
+                .typed(&text, self.has_results(), now);
+            self.remember(left);
+        }
+        if old.is_empty() != text.is_empty() {
             // O campo só redesenha as letras que mudaram, e a dica precisa sumir ou voltar inteira.
             // SAFETY: a janela é nossa, e o retângulo nulo quer dizer ela toda.
             unsafe { InvalidateRect(self.edit, std::ptr::null(), 1) };
@@ -1475,9 +1529,13 @@ impl App {
         if !text.is_empty() {
             text.push(' ');
         }
+        self.write(&text);
+    }
+
+    /// Troca o que está no campo de busca e deixa o cursor no fim. Diferente de trocar o texto do controle, isto pode ser desfeito com Ctrl+Z.
+    fn write(&self, search: &str) {
         self.focus_search();
-        // Diferente de trocar o texto do controle, isto pode ser desfeito com Ctrl+Z.
-        send(self.edit, EM_REPLACESEL, 1, wide(&text).as_ptr() as isize);
+        send(self.edit, EM_REPLACESEL, 1, wide(search).as_ptr() as isize);
     }
 
     fn focus_search(&self) {
@@ -1506,8 +1564,11 @@ impl App {
 
     fn act_on(&self, action: Action, rows: &[Row]) {
         if !action.suits(rows) {
-            warn_if(true);
-        } else if action == Action::Rename {
+            return warn_if(true);
+        }
+        let used = self.trail.borrow_mut().used();
+        self.remember(used);
+        if action == Action::Rename {
             // A edição acontece na linha escolhida, que pode ter mudado enquanto um menu estava aberto.
             let is_here = self.only.borrow().as_ref().is_some_and(|c| c.1 == rows[0]);
             warn_if(!is_here);
@@ -1547,6 +1608,10 @@ impl App {
         }
         if message.message == WM_SYSKEYDOWN && message.wParam == VK_RETURN as usize {
             self.act(Action::Properties);
+            return true;
+        }
+        if message.message == WM_SYSKEYDOWN && message.wParam == VK_DOWN as usize {
+            self.past_menu(true);
             return true;
         }
         if message.message == WM_CHAR && !in_edit && message.wParam > b' ' as usize {
@@ -1617,6 +1682,12 @@ impl App {
         }
         true
     }
+}
+
+/// Se o ponto que veio numa mensagem do mouse está na área.
+fn is_inside(area: &RECT, l: LPARAM) -> bool {
+    let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
+    (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y)
 }
 
 fn client_area(window: HWND) -> RECT {
@@ -1747,6 +1818,21 @@ mod tests {
         };
         let marks = in_units(name.as_bytes(), &[at("çã"), at("🎉"), at("x")]);
         assert_eq!(marks, [1..3, 4..6, 6..7]);
+    }
+
+    #[test]
+    fn clique_na_seta_do_campo_e_reconhecido() {
+        let area = RECT {
+            left: 100,
+            top: 4,
+            right: 138,
+            bottom: 42,
+        };
+        let at = |x: i16, y: i16| ((y as u16 as isize) << 16) | x as u16 as isize;
+        assert!(is_inside(&area, at(100, 4)) && is_inside(&area, at(137, 41)));
+        assert!(!is_inside(&area, at(138, 20)) && !is_inside(&area, at(120, 42)));
+        // Com o mouse preso e fora da janela, as posições são negativas.
+        assert!(!is_inside(&area, at(-120, 20)) && !is_inside(&area, at(120, -20)));
     }
 
     #[test]

@@ -6,12 +6,14 @@ use super::choice::Trouble;
 use super::grid::Look;
 use super::{App, Column, send};
 use crate::actions::Action;
+use crate::history;
 use crate::shell::{self, ShellMenu};
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
 use snout::pipe::wide;
 use snout::protocol::Row;
 use snout::search::Order;
+use snout::setup::SETTINGS;
 use snout::terms::{What, says};
 use snout::text::{Text, text};
 use std::rc::Rc;
@@ -19,7 +21,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::System::Com::CoFreeUnusedLibrariesEx;
 use windows_sys::Win32::UI::Controls::{LVIR_LABEL, LVM_GETITEMRECT};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_SHIFT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +32,10 @@ pub enum Command {
     Only(Option<Kind>),
     /// Um dos tamanhos ou das datas prontos, pela posição na lista de textos.
     Limit(What, usize),
+    /// Repete uma busca guardada, contando da mais nova.
+    Again(usize),
+    KeepHistory,
+    ClearHistory,
     Sort(Order),
     Descending(bool),
     Show(Column),
@@ -55,6 +61,8 @@ pub enum Sub {
     Filter,
     Size,
     Date,
+    /// As buscas guardadas mudam, então este só é preenchido ao abrir.
+    History,
     Columns,
     Looks,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
@@ -113,6 +121,8 @@ const SEARCH: &[Entry] = &[
     Line,
     Sub(Sub::Size),
     Sub(Sub::Date),
+    Line,
+    Sub(Sub::History),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(About)];
 const BAR: [&[Entry]; 5] = [FILE, EDIT, VIEW, SEARCH, HELP];
@@ -180,6 +190,21 @@ const fn limits(what: What) -> [Entry; 8] {
     out
 }
 
+const HISTORY: &[Entry] = &history();
+
+/// Um lugar para cada busca que pode estar guardada, e depois as linhas fixas.
+const fn history() -> [Entry; history::MOST + 3] {
+    let mut out = [Line; history::MOST + 3];
+    let mut at = 0;
+    while at < history::MOST {
+        out[at] = Item(Again(at));
+        at += 1;
+    }
+    out[history::MOST + 1] = Item(KeepHistory);
+    out[history::MOST + 2] = Item(ClearHistory);
+    out
+}
+
 /// Os filtros por tipo, sem o resto do menu Pesquisar.
 fn filters() -> &'static [Entry] {
     &SEARCH[2..][..9]
@@ -191,7 +216,9 @@ fn looks() -> &'static [Entry] {
 }
 
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
-const ALL: &[&[Entry]] = &[FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES];
+const ALL: &[&[Entry]] = &[
+    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY,
+];
 
 fn commands() -> impl Iterator<Item = Command> {
     ALL.iter()
@@ -245,6 +272,10 @@ fn label(t: &Text, command: Command) -> &'static str {
         Invert => t.invert,
         Only(kind) => t.filters[filter_place(kind)],
         Limit(what, at) => limit(t, what, at).0,
+        // O texto destas é a própria busca.
+        Again(_) => "",
+        KeepHistory => t.keep_history,
+        ClearHistory => t.clear_history,
         Sort(order) => t.orders[order as usize],
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
@@ -298,6 +329,16 @@ fn is_choice(command: Command) -> bool {
     )
 }
 
+/// Uma busca como linha de menu, onde o `&` marcaria uma letra e uma linha comprida demais sairia da tela.
+fn as_line(search: &str) -> String {
+    const LONGEST: usize = 60;
+    let mut line: String = search.chars().take(LONGEST).collect();
+    if line.len() < search.len() {
+        line.push('…');
+    }
+    line.replace('&', "&&")
+}
+
 fn insert(menu: HMENU, kind: MENU_ITEM_TYPE, id: u32, sub: HMENU, label: &str) {
     let mut label = wide(label);
     let mut item = MENUITEMINFOW {
@@ -335,6 +376,11 @@ impl App {
     fn popup(&self, entries: &[Entry]) -> HMENU {
         // SAFETY: quem recebe o menu fica dono dele.
         let menu = unsafe { CreatePopupMenu() };
+        self.fill_menu(menu, entries);
+        menu
+    }
+
+    fn fill_menu(&self, menu: HMENU, entries: &[Entry]) {
         let none = std::ptr::null_mut();
         for entry in entries {
             match entry {
@@ -359,10 +405,15 @@ impl App {
                         Sub::Filter => (text().filter, self.popup(filters())),
                         Sub::Size => (text().by_size, self.popup(SIZES)),
                         Sub::Date => (text().by_date, self.popup(DATES)),
+                        Sub::History => {
+                            // Um submenu sem nada dentro o Windows nem abre.
+                            let inside = self.popup(&[Line]);
+                            self.past.set(inside);
+                            (text().history, inside)
+                        }
                         Sub::Columns => (text().show_columns, self.popup(COLUMNS)),
                         Sub::Looks => (text().show_as, self.popup(looks())),
                         Sub::Windows => {
-                            // Um submenu sem nada dentro o Windows nem abre.
                             let inside = self.popup(&[Line]);
                             self.more.set(inside);
                             (text().more, inside)
@@ -372,7 +423,54 @@ impl App {
                 }
             }
         }
-        menu
+    }
+
+    /// Põe no menu as buscas guardadas até agora, da mais nova para a mais velha.
+    fn fill_past(&self, menu: HMENU) {
+        let none = std::ptr::null_mut();
+        // SAFETY: as linhas são deste menu, que é nosso.
+        unsafe { while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {} }
+        let searches = history::load(SETTINGS);
+        for (at, search) in searches.iter().enumerate() {
+            insert(menu, MFT_STRING, number(Again(at)), none, &as_line(search));
+        }
+        if searches.is_empty() {
+            insert(menu, MFT_STRING, 0, none, text().no_history);
+            // SAFETY: a linha é a que acabou de entrar.
+            unsafe { EnableMenuItem(menu, 0, MF_BYPOSITION | MF_GRAYED) };
+        }
+        self.fill_menu(menu, &HISTORY[history::MOST..]);
+    }
+
+    /// As buscas guardadas, logo abaixo do campo.
+    pub fn past_menu(&self, by_key: bool) {
+        let field = self.field();
+        let mut at = POINT {
+            x: field.left,
+            y: field.bottom,
+        };
+        // SAFETY: o menu é criado e destruído aqui, e as mensagens são para a nossa janela.
+        let picked = unsafe {
+            ClientToScreen(self.window, &mut at);
+            let menu = CreatePopupMenu();
+            self.fill_past(menu);
+            if by_key {
+                // Quem abriu pelo teclado espera já estar na primeira linha.
+                PostMessageW(self.window, WM_KEYDOWN, VK_DOWN as usize, 0);
+            }
+            let picked = self.show(menu, at);
+            DestroyMenu(menu);
+            // O clique na seta com o menu aberto só o fecha. Sem isto ele abriria de novo.
+            let mut click = MSG::default();
+            let (kind, look) = (WM_LBUTTONDOWN, PM_NOREMOVE);
+            if PeekMessageW(&mut click, self.window, kind, kind, look) != 0
+                && super::is_inside(&self.past_button(), click.lParam)
+            {
+                PeekMessageW(&mut click, self.window, kind, kind, PM_REMOVE);
+            }
+            picked
+        };
+        self.picked(picked);
     }
 
     /// Se o comando pode ser usado agora e se já está valendo.
@@ -387,6 +485,7 @@ impl App {
             As(look) => self.look.get() == look,
             FilterBar => self.has_filters.get(),
             OnTop => self.is_on_top.get(),
+            KeepHistory => self.keeps_history.get(),
             _ => false,
         };
         let can = match command {
@@ -401,6 +500,7 @@ impl App {
                 },
             },
             SelectAll | Invert => self.view.borrow().total > 0,
+            ClearHistory => !history::load(SETTINGS).is_empty(),
             // A grade não tem colunas.
             Show(_) => !self.look.get().is_grid(),
             _ => true,
@@ -413,6 +513,9 @@ impl App {
         if menu == self.more.get() {
             self.add_shell(menu);
             return;
+        }
+        if menu == self.past.get() {
+            self.fill_past(menu);
         }
         // SAFETY: as chamadas só consultam e mudam o estado das linhas do menu que está abrindo.
         unsafe {
@@ -486,6 +589,13 @@ impl App {
             Invert => self.invert_choice(),
             Only(kind) => self.filter(kind),
             Limit(what, at) => self.limit(what, limit(text(), what, at).1),
+            Again(at) => {
+                if let Some(search) = history::load(SETTINGS).get(at) {
+                    self.write(search);
+                }
+            }
+            KeepHistory => self.keeps_history.set(!self.keeps_history.get()),
+            ClearHistory => history::clear(SETTINGS),
             Sort(order) => {
                 if order != self.order.get().0 {
                     self.set_order(super::next_order(self.order.get(), order));
@@ -526,14 +636,17 @@ impl App {
 
     /// Mostra um menu e devolve o número da linha escolhida, ou zero.
     fn track(&self, entries: &[Entry], at: POINT) -> u32 {
-        // SAFETY: o menu é criado, usado e destruído aqui.
-        unsafe {
-            let menu = self.popup(entries);
-            let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
-            let picked = TrackPopupMenuEx(menu, flags, at.x, at.y, self.window, std::ptr::null());
-            DestroyMenu(menu);
-            picked as u32
-        }
+        let menu = self.popup(entries);
+        let picked = self.show(menu, at);
+        // SAFETY: o menu foi criado aqui e já fechou.
+        unsafe { DestroyMenu(menu) };
+        picked
+    }
+
+    fn show(&self, menu: HMENU, at: POINT) -> u32 {
+        let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+        // SAFETY: o menu e a janela são nossos.
+        unsafe { TrackPopupMenuEx(menu, flags, at.x, at.y, self.window, std::ptr::null()) as u32 }
     }
 
     /// Menu dos itens escolhidos, no lugar do clique ou, pelo teclado, ao lado do item.
@@ -555,6 +668,8 @@ impl App {
         self.more.set(std::ptr::null_mut());
         if picked >= shell::FIRST {
             if let Some(shell) = &shell {
+                let used = self.trail.borrow_mut().used();
+                self.remember(used);
                 super::warn_if(shell.invoke(picked, self.window, at).is_err());
             }
         } else if let Some(Act(action)) = command(picked) {
@@ -664,6 +779,7 @@ mod tests {
             Sub(Sub::Filter) => Some(t.filter),
             Sub(Sub::Size) => Some(t.by_size),
             Sub(Sub::Date) => Some(t.by_date),
+            Sub(Sub::History) => Some(t.history),
             Sub(Sub::Columns) => Some(t.show_columns),
             Sub(Sub::Looks) => Some(t.show_as),
             Sub(Sub::Windows) => Some(t.more),
@@ -704,6 +820,7 @@ mod tests {
             COLUMNS,
             SIZES,
             DATES,
+            &HISTORY[history::MOST..],
             looks(),
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
@@ -721,6 +838,15 @@ mod tests {
                 assert!(seen.insert(letter), "{title} repete a letra");
             }
         }
+    }
+
+    #[test]
+    fn busca_vira_linha_de_menu() {
+        assert_eq!(as_line("foto praia"), "foto praia");
+        assert_eq!(as_line("fotos & vídeos"), "fotos && vídeos");
+        let long = as_line(&"é".repeat(61));
+        assert_eq!(long, format!("{}…", "é".repeat(60)));
+        assert_eq!(as_line(&"é".repeat(60)), "é".repeat(60));
     }
 
     #[test]

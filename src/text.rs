@@ -52,6 +52,10 @@ pub struct Text {
     /// Tudo, e depois os tipos na ordem de `Kind`, menos o último.
     pub filters: [&'static str; 9],
     pub other_filters: &'static str,
+    pub history: &'static str,
+    pub no_history: &'static str,
+    pub keep_history: &'static str,
+    pub clear_history: &'static str,
     pub by_size: &'static str,
     pub by_date: &'static str,
     /// Os tamanhos e as datas prontos do menu: a linha e o que ela escreve no campo. O primeiro tira o que houver.
@@ -173,6 +177,10 @@ static PORTUGUESE: Text = Text {
         "Códi&go",
     ],
     other_filters: "Mais",
+    history: "&Histórico",
+    no_history: "Nenhuma busca ainda",
+    keep_history: "&Guardar as buscas",
+    clear_history: "&Limpar o histórico",
     by_size: "Ta&manho",
     by_date: "Data de m&odificação",
     sizes: [
@@ -206,7 +214,7 @@ static PORTUGUESE: Text = Text {
     ],
 
     help_title: "Como buscar",
-    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco\ntamanho:>1gb  –  ou <10mb, ou 1mb..5mb\ndata:hoje  –  ou 7dias, ou 06/2024, ou >=15/06/2024\narquivo:  –  deixa as pastas de fora",
+    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco\ntamanho:>1gb  –  ou <10mb, ou 1mb..5mb\ndata:hoje  –  ou 7dias, ou 06/2024, ou >=15/06/2024\narquivo:  –  deixa as pastas de fora\n\nAlt+↓ mostra as buscas que você já fez.",
     about_body: "Encontra qualquer arquivo enquanto você digita.\n\nVersão *\nFeito por Thomas Solcia",
 
     item: "item",
@@ -315,6 +323,10 @@ static ENGLISH: Text = Text {
         "&Code",
     ],
     other_filters: "More",
+    history: "&History",
+    no_history: "No searches yet",
+    keep_history: "&Keep searches",
+    clear_history: "&Clear history",
     by_size: "&Size",
     by_date: "Date &modified",
     sizes: [
@@ -348,7 +360,7 @@ static ENGLISH: Text = Text {
     ],
 
     help_title: "How to search",
-    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk\nsize:>1gb  –  or <10mb, or 1mb..5mb\ndate:today  –  or 7days, or 2024, or >=2024-06-15\nfile:  –  leaves folders out",
+    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk\nsize:>1gb  –  or <10mb, or 1mb..5mb\ndate:today  –  or 7days, or 2024, or >=2024-06-15\nfile:  –  leaves folders out\n\nAlt+↓ shows the searches you have already made.",
     about_body: "Finds any file as you type.\n\nVersion *\nMade by Thomas Solcia",
 
     item: "item",
