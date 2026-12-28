@@ -7,3 +7,6 @@
 /ghidra
 /pseudo
 /everything-ghidra.c
+
+# O original da logo tem 6 MB e sai de assets/logo.ps1.
+/assets/snout.psd
