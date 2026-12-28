@@ -545,13 +545,9 @@ impl App {
         }
     }
 
-    /// As buscas guardadas, logo abaixo do campo.
+    /// As buscas guardadas, logo abaixo da seta.
     pub fn past_menu(&self, by_key: bool) {
-        let field = self.field();
-        let mut at = POINT {
-            x: field.left,
-            y: field.bottom,
-        };
+        let (mut at, side) = under(&self.past_button());
         // SAFETY: o menu é criado e destruído aqui, e as mensagens são para a nossa janela.
         let picked = unsafe {
             ClientToScreen(self.window, &mut at);
@@ -561,7 +557,7 @@ impl App {
                 // Quem abriu pelo teclado espera já estar na primeira linha.
                 PostMessageW(self.window, WM_KEYDOWN, VK_DOWN as usize, 0);
             }
-            let picked = self.show(menu, at);
+            let picked = self.show(menu, at, side);
             DestroyMenu(menu);
             // O clique na seta com o menu aberto só o fecha. Sem isto ele abriria de novo.
             let mut click = MSG::default();
@@ -758,14 +754,14 @@ impl App {
     /// Mostra um menu e devolve o número da linha escolhida, ou zero.
     fn track(&self, entries: &[Entry], at: POINT) -> u32 {
         let menu = self.popup(entries);
-        let picked = self.show(menu, at);
+        let picked = self.show(menu, at, TPM_LEFTALIGN);
         // SAFETY: o menu foi criado aqui e já fechou.
         unsafe { DestroyMenu(menu) };
         picked
     }
 
-    fn show(&self, menu: HMENU, at: POINT) -> u32 {
-        let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+    fn show(&self, menu: HMENU, at: POINT, side: u32) -> u32 {
+        let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | side;
         // SAFETY: o menu e a janela são nossos.
         unsafe { TrackPopupMenuEx(menu, flags, at.x, at.y, self.window, std::ptr::null()) as u32 }
     }
@@ -856,6 +852,15 @@ impl App {
         unsafe { ClientToScreen(self.list, &mut place) };
         self.item_menu(Some(place));
     }
+}
+
+/// Onde abre o menu de um botão que fica na ponta direita: embaixo dele, com as duas pontas alinhadas, e não na outra ponta da janela.
+fn under(button: &RECT) -> (POINT, u32) {
+    let corner = POINT {
+        x: button.right,
+        y: button.bottom,
+    };
+    (corner, TPM_RIGHTALIGN)
 }
 
 fn cursor() -> POINT {
@@ -971,6 +976,18 @@ mod tests {
         let long = as_line(&"é".repeat(61));
         assert_eq!(long, format!("{}…", "é".repeat(60)));
         assert_eq!(as_line(&"é".repeat(60)), "é".repeat(60));
+    }
+
+    #[test]
+    fn historico_abre_embaixo_da_seta() {
+        let arrow = RECT {
+            left: 938,
+            top: 4,
+            right: 976,
+            bottom: 42,
+        };
+        let (at, side) = under(&arrow);
+        assert_eq!((at.x, at.y, side), (976, 42, TPM_RIGHTALIGN));
     }
 
     #[test]
