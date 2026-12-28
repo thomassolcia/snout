@@ -135,9 +135,18 @@ impl App {
             *at as usize,
             (&raw mut area) as isize,
         );
-        debug_assert_eq!(self.columns.borrow()[0], Column::Name);
         // A borda e a margem de dentro do campo, para as letras não saírem do lugar ao começar a edição.
         let (aside, above) = (self.scale(4) + 1, 2);
+        if self.look.get().is_grid() {
+            let name = self.name_area(&area);
+            return Some(RECT {
+                left: name.left - 1,
+                top: name.top - above,
+                right: name.right + 1,
+                bottom: name.bottom + above,
+            });
+        }
+        debug_assert_eq!(self.columns.borrow()[0], Column::Name);
         let start = area.left + self.name_start();
         let mut tall = 0;
         self.with_dc(self.list, |dc| {

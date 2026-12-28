@@ -8,6 +8,7 @@ mod bar;
 mod choice;
 mod columns;
 mod filters;
+mod grid;
 mod menu;
 mod rename;
 
@@ -15,7 +16,9 @@ use crate::actions::{self, Action};
 use crate::format::Local;
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
+use crate::thumbs::Thumbs;
 use columns::Column;
+use grid::{Cells, Icons, Look, PICTURED};
 use menu::Command;
 use snout::chosen::Selection;
 use snout::client::{Client, Status, View};
@@ -44,7 +47,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::SystemServices::{SS_CENTERIMAGE, SS_NOPREFIX};
+use windows_sys::Win32::System::SystemServices::{MK_CONTROL, SS_CENTERIMAGE, SS_NOPREFIX};
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForWindow, GetSystemMetricsForDpi, SystemParametersInfoForDpi,
@@ -77,6 +80,7 @@ const FIRST: Settings = Settings {
     is_on_top: false,
     is_maximized: false,
     place: None,
+    look: 0,
 };
 
 /// Medidas em pixels de uma tela a 100%.
@@ -119,6 +123,17 @@ struct App {
     selection: RefCell<Selection>,
     /// O número que o cliente deu a esta escolha. Zero antes da primeira de cada busca.
     revision: Cell<u64>,
+    look: Cell<Look>,
+    /// Zerado enquanto a lista está nos detalhes.
+    cells: Cell<Cells>,
+    /// A imagem vazia que dá ao controle o tamanho de cada item da grade.
+    blank: Cell<HIMAGELIST>,
+    thumbs: RefCell<Option<Thumbs>>,
+    icons_large: RefCell<Icons>,
+    /// Alguém de fora quer saber o texto de um item da grade. Nas contas do próprio controle ele fica vazio, senão a área do item cresceria com o nome.
+    is_telling: Cell<bool>,
+    /// O quanto a roda do mouse já andou com o Ctrl apertado.
+    wheel: Cell<i32>,
     /// Quem está mexendo na escolha é o programa, e não a pessoa.
     applying: Cell<bool>,
     /// A escolha mudou e o serviço ainda não foi avisado.
@@ -293,6 +308,13 @@ pub fn run() -> io::Result<()> {
             shell: RefCell::new(None),
             selection: RefCell::default(),
             revision: Cell::new(0),
+            look: Cell::new(*Look::ALL.get(saved.look as usize).unwrap_or(&Look::Details)),
+            cells: Cell::default(),
+            blank: Cell::new(0),
+            thumbs: RefCell::new(None),
+            icons_large: RefCell::default(),
+            is_telling: Cell::new(false),
+            wheel: Cell::new(0),
             applying: Cell::new(false),
             unsettled: Cell::new(false),
             only: RefCell::new(None),
@@ -314,6 +336,9 @@ pub fn run() -> io::Result<()> {
         app.set_bar();
         app.appear(&saved);
         app.arrange();
+        if app.look.get().is_grid() {
+            app.apply_look();
+        }
         if app.order.get() != (Order::Name, false) {
             // A thread que fala com o serviço começa sozinha pela ordem dos nomes.
             app.search();
@@ -383,6 +408,18 @@ unsafe extern "system" fn list_procedure(
             },
             // O campo em que se edita o nome.
             WM_CTLCOLOREDIT => return app.color_control(w as HDC, l as HWND),
+            WM_MOUSEWHEEL if w as u32 & MK_CONTROL != 0 => {
+                app.zoom((w >> 16) as i16 as i32);
+                return 0;
+            }
+            // Um leitor de tela, ou a edição do nome, que também começa por um relógio depois do segundo clique.
+            LVM_GETITEMTEXTW | LVM_GETITEMTEXTA | LVM_GETITEMW | LVM_GETITEMA | LVM_EDITLABELW
+            | LVM_FINDITEMW | WM_TIMER => {
+                let old = app.is_telling.replace(true);
+                let result = DefSubclassProc(window, message, w, l);
+                app.is_telling.set(old);
+                return result;
+            }
             _ => {}
         }
         DefSubclassProc(window, message, w, l)
@@ -515,6 +552,7 @@ impl App {
                 _ => false,
             },
             place: Some([area.left, area.top, area.right, area.bottom]),
+            look: self.look.get() as u32,
         };
         settings.save(SETTINGS);
     }
@@ -534,6 +572,7 @@ impl App {
     /// Tudo o que depende da escala do monitor.
     fn fit_dpi(&self) {
         self.set_fonts();
+        self.drop_pictures();
         // SAFETY: os ícones e a imagem antigos só são apagados depois de trocados.
         unsafe {
             let (mut wide, mut tall) = (0, 0);
@@ -651,8 +690,7 @@ impl App {
         let total = self.view.borrow().total;
         let mut rest = client_area(self.list);
         if total == 0 {
-            let header = send(self.list, LVM_GETHEADER, 0, 0) as HWND;
-            rest.top = client_area(header).bottom;
+            rest.top = self.empty_top();
         } else {
             let mut last = RECT {
                 left: LVIR_BOUNDS as i32,
@@ -991,6 +1029,7 @@ impl App {
             InvalidateRect(self.window, std::ptr::null(), 0);
         }
         self.fit_columns();
+        self.lay_out();
     }
 
     fn repaint_field(&self) {
@@ -1019,6 +1058,7 @@ impl App {
         match message {
             ARRIVED => self.arrived(),
             SETTLE => self.settle(),
+            PICTURED => self.pictured(),
             CALLED => {
                 // SAFETY: a janela é nossa.
                 unsafe {
@@ -1129,7 +1169,15 @@ impl App {
                 return None;
             }
             match header.code {
-                NM_CUSTOMDRAW => return Some(self.draw_row(&*(l as *const NMCUSTOMDRAW))),
+                NM_CUSTOMDRAW => {
+                    let draw = &*(l as *const NMCUSTOMDRAW);
+                    return Some(if self.look.get().is_grid() {
+                        self.draw_cell(draw)
+                    } else {
+                        self.draw_row(draw)
+                    });
+                }
+                LVN_GETINFOTIPW => self.fill_tip(&mut *(l as *mut NMLVGETINFOTIPW)),
                 LVN_GETDISPINFOW => self.fill(&mut (*(l as *mut NMLVDISPINFOW)).item),
                 LVN_ODCACHEHINT => {
                     let hint = &*(l as *const NMLVCACHEHINT);
@@ -1282,6 +1330,13 @@ impl App {
     /// O texto de uma célula, para quem não olha o desenho: leitores de tela e a dica de nome cortado.
     fn fill(&self, item: &mut LVITEMW) {
         let at = item.iItem.max(0) as u32;
+        if self.look.get().is_grid() && !self.is_telling.get() {
+            if item.mask & LVIF_TEXT != 0 && item.cchTextMax > 0 && !item.pszText.is_null() {
+                // SAFETY: o controle informa o endereço do buffer dele, que tem ao menos um lugar.
+                unsafe { *item.pszText = 0 };
+            }
+            return;
+        }
         if self.view.borrow().row(at).is_none() {
             self.need(item.iItem, item.iItem);
         }
@@ -1365,10 +1420,25 @@ impl App {
             return;
         }
         self.settle();
-        let page = send(self.list, LVM_GETCOUNTPERPAGE, 0, 0).max(1) as u32;
-        let to = next_place(self.current(), key, page, total);
+        let (step, page) = if self.look.get().is_grid() {
+            let cells = self.cells.get();
+            (cells.columns, cells.page(client_area(self.list).bottom))
+        } else {
+            let page = send(self.list, LVM_GETCOUNTPERPAGE, 0, 0).max(1);
+            (1, page as u32)
+        };
+        let to = next_place(self.current(), key, step.max(1), page, total);
         self.select(Some(to));
         send(self.list, LVM_ENSUREVISIBLE, to as usize, 0);
+    }
+
+    /// Ctrl com a roda do mouse troca o tamanho das miniaturas, como no Explorer. Um touchpad manda a volta da roda em pedaços.
+    fn zoom(&self, by: i32) {
+        let turned = self.wheel.get() + by;
+        self.wheel.set(turned % WHEEL_DELTA as i32);
+        if turned.abs() >= WHEEL_DELTA as i32 {
+            self.set_look(self.look.get().next(turned > 0));
+        }
     }
 
     /// Estende a escolha a partir do campo de busca. Daí em diante quem anda é a lista, com o foco nela.
@@ -1484,6 +1554,10 @@ impl App {
             number @ VK_1..=VK_9 if ctrl && !shift => {
                 self.filter(filters::kind_at((number - VK_1) as usize));
             }
+            VK_1 if ctrl && shift => self.set_look(Look::Huge),
+            VK_2 if ctrl && shift => self.set_look(Look::Large),
+            VK_3 if ctrl && shift => self.set_look(Look::Medium),
+            VK_6 if ctrl && shift => self.set_look(Look::Details),
             VK_F1 => self.run(Command::Help),
             VK_F2 => self.act(Action::Rename),
             // No campo de busca, Delete apaga letras, e nunca arquivos.
@@ -1582,16 +1656,23 @@ fn next_order(now: (Order, bool), clicked: Order) -> (Order, bool) {
     }
 }
 
-fn next_place(now: Option<u32>, key: VIRTUAL_KEY, page: u32, total: u32) -> u32 {
+/// `step` é quantos itens há de uma linha à outra: um na lista, uma fileira na grade.
+fn next_place(now: Option<u32>, key: VIRTUAL_KEY, step: u32, page: u32, total: u32) -> u32 {
     let last = total.saturating_sub(1);
     let Some(now) = now else { return 0 };
-    match key {
-        VK_DOWN => now.saturating_add(1),
-        VK_UP => now.saturating_sub(1),
-        VK_NEXT => now.saturating_add(page),
-        _ => now.saturating_sub(page),
+    let by = match key {
+        VK_DOWN | VK_UP => step,
+        _ => page,
+    };
+    let is_down = matches!(key, VK_DOWN | VK_NEXT);
+    // Na primeira e na última fileira não há para onde ir, e pular para a ponta trocaria de coluna.
+    if is_down && now / step == last / step {
+        now.min(last)
+    } else if is_down {
+        now.saturating_add(by).min(last)
+    } else {
+        now.checked_sub(by).unwrap_or(now % step)
     }
-    .min(last)
 }
 
 #[cfg(test)]
@@ -1614,14 +1695,28 @@ mod tests {
 
     #[test]
     fn setas_param_nas_pontas() {
-        assert_eq!(next_place(None, VK_DOWN, 10, 100), 0);
-        assert_eq!(next_place(Some(0), VK_UP, 10, 100), 0);
-        assert_eq!(next_place(Some(0), VK_DOWN, 10, 100), 1);
-        assert_eq!(next_place(Some(95), VK_NEXT, 10, 100), 99);
-        assert_eq!(next_place(Some(5), VK_PRIOR, 10, 100), 0);
-        assert_eq!(next_place(Some(50), VK_DOWN, 10, 3), 2);
+        assert_eq!(next_place(None, VK_DOWN, 1, 10, 100), 0);
+        assert_eq!(next_place(Some(0), VK_UP, 1, 10, 100), 0);
+        assert_eq!(next_place(Some(0), VK_DOWN, 1, 10, 100), 1);
+        assert_eq!(next_place(Some(95), VK_NEXT, 1, 10, 100), 99);
+        assert_eq!(next_place(Some(5), VK_PRIOR, 1, 10, 100), 0);
+        assert_eq!(next_place(Some(50), VK_DOWN, 1, 10, 3), 2);
     }
 
+    /// Quatro colunas e dez itens: a última fileira tem só dois.
+    #[test]
+    fn setas_na_grade_andam_na_mesma_coluna() {
+        let next = |now, key| next_place(Some(now), key, 4, 8, 10);
+        assert_eq!(next(1, VK_DOWN), 5);
+        assert_eq!(next(5, VK_UP), 1);
+        assert_eq!(next(2, VK_UP), 2);
+        assert_eq!(next(9, VK_DOWN), 9);
+        assert_eq!(next(8, VK_NEXT), 8);
+        // Embaixo não há ninguém nesta coluna, e o último é o mais perto.
+        assert_eq!(next(7, VK_DOWN), 9);
+        assert_eq!(next(6, VK_PRIOR), 2);
+        assert_eq!(next(9, VK_PRIOR), 1);
+    }
     #[test]
     fn grifo_em_utf16_conta_letras_e_emoji() {
         let name = "ação🎉x";
