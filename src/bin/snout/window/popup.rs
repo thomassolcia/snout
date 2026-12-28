@@ -23,6 +23,7 @@ use windows_sys::Win32::UI::Controls::{
 use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
 /// Como uma linha mostra que está valendo.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Mark {
@@ -383,6 +384,7 @@ fn hidden(menu: HMENU, inner: &RECT, corner: POINT) -> [bool; 2] {
     let last = unsafe { GetMenuItemCount(menu) } - 1;
     [at(inner.top) > 0, (0..last).contains(&at(inner.bottom - 1))]
 }
+
 fn draw_arrows(dc: HDC, brush: &Brush, strips: [RECT; 2], hidden: [bool; 2]) {
     let p = brush.palette;
     let font = symbols(brush.scale(SYMBOL_SMALL));
@@ -397,6 +399,7 @@ fn draw_arrows(dc: HDC, brush: &Brush, strips: [RECT; 2], hidden: [bool; 2]) {
         DeleteObject(font);
     }
 }
+
 impl App {
     /// Diz ao Windows o tamanho de uma linha nossa.
     pub fn measure_line(&self, item: &mut MEASUREITEMSTRUCT) -> bool {
@@ -499,7 +502,8 @@ impl App {
             });
             let how = DT_RIGHT | DT_NOPREFIX;
             self.with_font(dc, 0, || write(dc, &room, &line.keys, keys, how));
-        } // O que vier depois é do Windows, que desenharia a seta dele por cima da nossa.
+        }
+        // O que vier depois é do Windows, que desenharia a seta dele por cima da nossa.
         // SAFETY: a chamada só diminui onde se pode desenhar nesta folha.
         unsafe { ExcludeClipRect(dc, area.left, area.top, area.right, area.bottom) };
         true
