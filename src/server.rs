@@ -38,7 +38,7 @@ const REST: u32 = 20;
 const SHORT_REST: u32 = 5;
 const LEAST_REST: Duration = Duration::from_secs(1);
 /// Descanso das pastas de rede, em que cada leitura ocupa também o servidor.
-const SHARED_REST: Duration = Duration::from_secs(60);
+pub const SHARED_REST: Duration = Duration::from_secs(45);
 /// Quanto um disco que chegou ou saiu espera por quem está com vários itens escolhidos. É o caso de quem escolhe os arquivos e só então encaixa o pendrive que vai recebê-los.
 const CHOICE_PATIENCE: Duration = Duration::from_secs(120);
 

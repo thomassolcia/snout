@@ -46,6 +46,7 @@ use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
 use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
+use snout::server::SHARED_REST;
 use snout::setup::{self, CALLED, SETTINGS, WINDOW};
 use snout::terms::{self, What};
 use snout::text::{Text, plain, text};
@@ -92,6 +93,8 @@ const SAID_FOR: u32 = 5000;
 /// O relógio das pastas de rede, e de quanto em quanto tempo uma rodada começa.
 const AGAIN: usize = 3;
 const ROUND_AFTER: u32 = 60_000;
+/// Uma leitura leva tempo, e o descanso dela só conta do fim. Se fosse igual ao do relógio, cada rodada chegaria um instante antes da hora e não leria nada.
+const _: () = assert!(SHARED_REST.as_millis() + 5_000 <= ROUND_AFTER as u128);
 
 /// Como a janela aparece para quem nunca a abriu.
 const FIRST: Settings = Settings {
