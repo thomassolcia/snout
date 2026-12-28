@@ -2,11 +2,11 @@
 //!
 //! Ele roda como SYSTEM, porque só assim lê um volume direto. Por isso o executável fica em Arquivos de Programas e o índice numa pasta ao lado, fechada para usuários comuns: quem pudesse trocar um dos dois ganharia o computador, e quem lesse o índice veria os nomes dos arquivos de todo mundo.
 
+use crate::disks::Disks;
 use crate::pipe::{Listener, wide};
 use crate::protocol::PIPE;
 use crate::server::Engine;
 use crate::text::text;
-use crate::volume::Disks;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -60,7 +60,7 @@ fn attend(folder: &Path) -> io::Result<()> {
     _ = LOG_PATH.set(path);
     // O canal vem antes do índice, para a janela saber que o serviço existe e está trabalhando.
     let mut listener = Listener::new(PIPE)?;
-    let engine = ENGINE.get_or_init(|| Engine::new(folder.join(INDEX), Disks::new(), log));
+    let engine = ENGINE.get_or_init(|| Engine::new(folder.join(INDEX), Disks::new(folder), log));
     std::thread::spawn(move || {
         loop {
             match listener.accept() {

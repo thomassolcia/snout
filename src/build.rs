@@ -17,7 +17,7 @@ struct Interner {
     slots: Vec<u32>,
 }
 
-fn hash(name: &[u8]) -> u64 {
+pub fn hash(name: &[u8]) -> u64 {
     let mut h = 0xCBF2_9CE4_8422_2325u64;
     let (chunks, rest) = name.as_chunks();
     for c in chunks {

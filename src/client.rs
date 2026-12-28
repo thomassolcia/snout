@@ -389,7 +389,9 @@ impl Shared {
                 }
                 view
             }
-            Ok(Reply::Taken(_) | Reply::Gone) | Err(_) => empty(Status::Offline),
+            Ok(Reply::Taken(_) | Reply::Gone | Reply::Due(_) | Reply::Done) | Err(_) => {
+                empty(Status::Offline)
+            }
         };
         let is_new = *wish.view != view;
         wish.view = Arc::new(view);

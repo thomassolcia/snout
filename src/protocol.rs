@@ -20,6 +20,11 @@ pub const MAX_WITHOUT: usize = 30;
 pub const MAX_WITHOUT_TEXT: usize = 32 << 10;
 pub const MAX_REQUEST: usize = 20 + 12 + MAX_RANGES * 8;
 const _: () = assert!(2 + MAX_WITHOUT * 4 + MAX_WITHOUT_TEXT + MAX_TEXT < MAX_RANGES * 8);
+/// Pastas de rede de uma pessoa.
+pub const MAX_SHARED: usize = 10;
+/// Quanto da lista de uma delas vai em cada pedido.
+pub const PIECE: usize = 256 << 10;
+const _: () = assert!(4 + (32 << 10) * 3 + PIECE < MAX_RANGES * 8);
 /// Um caminho do Windows tem até 32 mil letras, e a resposta precisa caber mesmo que todas as linhas sejam assim.
 pub const MAX_REPLY: usize = 64 << 20;
 
@@ -58,6 +63,20 @@ pub enum Ask {
     Refresh(Selection),
     /// Os itens escolhidos, em pedaços. Aqui `first` e `count` contam só entre eles.
     Take(Chosen),
+    /// As pastas de rede que esta pessoa quer na busca. As que estavam antes e não vieram agora saem. Com `is_hurried`, alguma coisa acabou de mudar num disco sem diário.
+    Shared {
+        folders: Vec<String>,
+        is_hurried: bool,
+    },
+    /// Um pedaço da lista de uma dessas pastas, que é lida pela janela: o serviço roda em outra conta, que não entra na rede em nome de ninguém.
+    Share {
+        folder: String,
+        bytes: Vec<u8>,
+        is_first: bool,
+        is_last: bool,
+        /// Quanto tempo a leitura levou, em milésimos.
+        cost: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +125,9 @@ pub enum Reply {
     Taken(Vec<Row>),
     /// A lista pedida não existe mais.
     Gone,
+    /// Quais das pastas de rede já está na hora de ler, na ordem em que vieram.
+    Due(Vec<bool>),
+    Done,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -148,13 +170,16 @@ impl<'a> Reader<'a> {
         self.bytes(len).map(<[u8]>::to_vec)
     }
 
-    fn without(&mut self) -> Option<Vec<String>> {
+    fn folder(&mut self) -> Option<String> {
+        String::from_utf8(self.text()?).ok()
+    }
+
+    fn folders(&mut self, most: usize) -> Option<Vec<String>> {
         let count = self.u8()? as usize;
-        if count > MAX_WITHOUT {
+        if count > most {
             return None;
         }
-        let folder = |_| String::from_utf8(self.text()?).ok();
-        let folders: Vec<String> = (0..count).map(folder).collect::<Option<_>>()?;
+        let folders: Vec<String> = (0..count).map(|_| self.folder()).collect::<Option<_>>()?;
         let size: usize = folders.iter().map(String::len).sum();
         (size <= MAX_WITHOUT_TEXT).then_some(folders)
     }
@@ -200,6 +225,13 @@ fn put_text(out: &mut Vec<u8>, text: &[u8]) {
     out.extend(text);
 }
 
+fn put_folders(out: &mut Vec<u8>, folders: &[String]) {
+    out.push(folders.len() as u8);
+    for folder in folders {
+        put_text(out, folder.as_bytes());
+    }
+}
+
 fn put_chosen(out: &mut Vec<u8>, chosen: &Chosen) {
     out.extend((chosen.ranges().len() as u32).to_le_bytes());
     for range in chosen.ranges() {
@@ -238,6 +270,10 @@ impl Request {
             Ask::Rows => vec![1, 0, 0, 0],
             Ask::Refresh(_) => vec![2, 0, 0, 0],
             Ask::Take(_) => vec![3, 0, 0, 0],
+            Ask::Shared { is_hurried, .. } => vec![4, *is_hurried as u8, 0, 0],
+            Ask::Share {
+                is_first, is_last, ..
+            } => vec![5, *is_first as u8, *is_last as u8, 0],
         };
         out.extend(self.list.to_le_bytes());
         out.extend(self.first.to_le_bytes());
@@ -245,15 +281,23 @@ impl Request {
         match &self.ask {
             Ask::Search(search) => {
                 out.push(search.habits.encode());
-                out.push(search.without.len() as u8);
-                for folder in &search.without {
-                    put_text(&mut out, folder.as_bytes());
-                }
+                put_folders(&mut out, &search.without);
                 out.extend(search.text.as_bytes());
             }
             Ask::Rows => {}
             Ask::Refresh(selection) => put_selection(&mut out, selection),
             Ask::Take(chosen) => put_chosen(&mut out, chosen),
+            Ask::Shared { folders, .. } => put_folders(&mut out, folders),
+            Ask::Share {
+                folder,
+                bytes,
+                cost,
+                ..
+            } => {
+                out.extend(cost.to_le_bytes());
+                put_text(&mut out, folder.as_bytes());
+                out.extend(bytes);
+            }
         }
         out
     }
@@ -267,7 +311,7 @@ impl Request {
         let ask = match kind {
             0 => Ask::Search(Search {
                 habits: Habits::decode(from.u8()?)?,
-                without: from.without()?,
+                without: from.folders(MAX_WITHOUT)?,
                 text: match from.0 {
                     text if text.len() > MAX_TEXT => return None,
                     text => std::str::from_utf8(text).ok()?.to_owned(),
@@ -282,6 +326,17 @@ impl Request {
             1 => Ask::Rows,
             2 => Ask::Refresh(from.selection()?),
             3 => Ask::Take(from.chosen()?),
+            4 => Ask::Shared {
+                folders: from.folders(MAX_SHARED)?,
+                is_hurried: order != 0,
+            },
+            5 => Ask::Share {
+                cost: from.u32()?,
+                folder: from.folder()?,
+                bytes: from.0.to_vec(),
+                is_first: order != 0,
+                is_last: descending != 0,
+            },
             _ => return None,
         };
         Some(Self {
@@ -315,6 +370,12 @@ impl Reply {
                 out
             }
             Self::Gone => vec![4],
+            Self::Due(due) => {
+                let mut out = vec![5, due.len() as u8];
+                out.extend(due.iter().map(|is_due| *is_due as u8));
+                out
+            }
+            Self::Done => vec![6],
         }
     }
 
@@ -334,6 +395,11 @@ impl Reply {
             }),
             3 => Self::Taken(from.rows()?),
             4 => Self::Gone,
+            5 => {
+                let count = from.u8()? as usize;
+                Self::Due(from.bytes(count)?.iter().map(|b| *b != 0).collect())
+            }
+            6 => Self::Done,
             _ => return None,
         })
     }
@@ -414,6 +480,21 @@ mod tests {
                 anchor: None,
             }),
             Ask::Take(items),
+            Ask::Shared {
+                folders: vec![r"\\nas\São João".into(), r"Z:\Fotos".into()],
+                is_hurried: true,
+            },
+            Ask::Shared {
+                folders: Vec::new(),
+                is_hurried: false,
+            },
+            Ask::Share {
+                folder: r"\\nas\fotos".into(),
+                bytes: vec![0, 255, 7],
+                is_first: true,
+                is_last: false,
+                cost: 70_000,
+            },
         ]
         .into_iter()
         .chain(kinds)
@@ -458,6 +539,8 @@ mod tests {
             }),
             Reply::Taken(rows),
             Reply::Gone,
+            Reply::Due(vec![true, false]),
+            Reply::Done,
         ]
     }
 

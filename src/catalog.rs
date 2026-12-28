@@ -4,15 +4,16 @@
 //!
 //! Uma mudança do diário nunca é aplicada pelo que ela diz, e sim consultando como o arquivo está agora. Isso dispensa simular renomeações e hard links passo a passo, e repetir uma mudança não faz mal. Se a consulta enxergar um estado mais novo que a mudança, as próximas linhas do diário acertam o que faltar.
 
-use crate::build::{Builder, EPOCH, Entry, NONE, short_time};
+use crate::build::{Builder, EPOCH, Entry, NONE, hash, short_time};
 use crate::fold::folded;
 use crate::index::{Index, View, VolumeInfo};
 use crate::journal::{Change, ENTRY_CHANGE};
+use crate::listing::{self, Listing};
 use crate::mft::{ROOT, Record, is_internal, seconds};
 use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Uma referência com este bit aponta para a lista de itens recentes; sem ele, para o arquivo de índice.
 const RECENT: u32 = 1 << 31;
@@ -307,17 +308,23 @@ impl Catalog {
             .map(|(at, _)| at)
             .collect();
         let find = |path: &String| {
-            let mut parts = path.trim_end_matches('\\').split('\\');
-            let root = self.root_named(parts.next()?)?;
-            parts.try_fold(root, |up, name| self.folder_in(up, name, &recent))
+            let mut parts = listing::parts(path.trim_end_matches('\\'));
+            let disk = parts.next().unwrap_or_default();
+            let names: Vec<&str> = parts.collect();
+            let down = |root: usize| {
+                let mut names = names.iter();
+                names.try_fold(root, |up, name| self.folder_in(up, name, &recent))
+            };
+            self.roots_named(disk).filter_map(down).collect::<Vec<_>>()
         };
-        paths.iter().filter_map(find).collect()
+        paths.iter().flat_map(find).collect()
     }
 
-    fn root_named(&self, disk: &str) -> Option<usize> {
+    /// Duas pastas do mesmo servidor são dois volumes, e a raiz dos dois tem o nome dele.
+    fn roots_named(&self, disk: &str) -> impl Iterator<Item = usize> {
         let v = self.view();
-        let mut roots = v.volumes.iter().map(|r| r.root as usize);
-        roots.find(|root| {
+        let roots = v.volumes.iter().map(|r| r.root as usize);
+        roots.filter(move |root| {
             let mut name = Vec::new();
             v.read_name(v.folder_item(*root), &mut name);
             is_same_name(&name, disk)
@@ -793,52 +800,28 @@ impl Catalog {
 
     /// Grava um índice novo com as mudanças incorporadas e passa a usá-lo.
     pub fn merge(self, path: &Path) -> io::Result<Self> {
-        let v = self.view();
-        let mut records = vec![(0u8, 0u32); v.folders];
-        for (volume, info) in v.volumes.iter().enumerate() {
-            for at in info.first_record..info.first_record + info.records {
-                records[v.record_folder.get(at as usize) as usize] =
-                    (volume as u8, v.record[at as usize]);
-            }
+        let all: Vec<usize> = (0..self.volumes.len()).collect();
+        self.join(&all, None, path)
+    }
+
+    /// O mesmo, só com os volumes `kept` deste catálogo e, depois deles, os de `more`. É assim que um disco entra ou sai sem que os outros precisem ser lidos de novo.
+    pub fn join(self, kept: &[usize], more: Option<&Catalog>, path: &Path) -> io::Result<Self> {
+        let count = kept.len() + more.map_or(0, |more| more.volumes.len());
+        if count > u8::MAX as usize {
+            return Err(io::Error::other("too many disks and folders"));
         }
         let mut builder = Builder::default();
-        let mut place = vec![NONE; v.folders + self.recent.len()];
-        let mut number = 0;
-        self.each_raw_name(0..v.names.blocks.len(), |_, name, items| {
-            for item in items {
-                let is_dir = v.folder.get(item);
-                let (volume, record) = if is_dir { records[number] } else { (0, 0) };
-                if self.is_alive(item as u32) {
-                    let at = self.copy(&mut builder, name, item as u32, volume, record);
-                    if is_dir {
-                        place[number] = at;
-                    }
-                }
-                number += is_dir as usize;
-            }
-        });
-        for (i, r) in self.recent.iter().enumerate().filter(|(_, r)| r.alive) {
-            let at = self.copy(
-                &mut builder,
-                &r.name,
-                Self::recent_ref(i),
-                r.volume,
-                r.record,
-            );
-            place[v.folders + i] = at;
-        }
-        for (at, item) in self.all_items().enumerate() {
-            builder.set_parent(at as u32, place[self.parent_slot(item)]);
-        }
-        for info in &self.volumes {
-            builder.volume(VolumeInfo {
-                root: place[info.root as usize],
-                ..*info
-            });
+        let numbers = self.pour(&mut builder, kept, 0);
+        if let Some(more) = more {
+            let all: Vec<usize> = (0..more.volumes.len()).collect();
+            more.pour(&mut builder, &all, kept.len());
         }
         let next = path.with_extension("merge");
         builder.finish(&next)?;
-        let waiting = self.waiting.clone();
+        let waiting = self.waiting.iter();
+        let waiting = waiting
+            .filter_map(|(volume, record)| Some((numbers[*volume as usize]?, *record)))
+            .collect();
         // O Windows não troca um arquivo que ainda está mapeado.
         drop(self);
         std::fs::rename(&next, path)?;
@@ -848,6 +831,144 @@ impl Catalog {
         })
     }
 
+    /// Copia estes volumes para um índice em montagem, numerados a partir de `first`. Devolve o número novo de cada um.
+    fn pour(&self, builder: &mut Builder, kept: &[usize], first: usize) -> Vec<Option<u8>> {
+        let v = self.view();
+        let mut numbers = vec![None; v.volumes.len()];
+        for (at, volume) in kept.iter().enumerate() {
+            numbers[*volume] = Some((first + at) as u8);
+        }
+        let mut records = vec![(0u8, 0u32); v.folders];
+        for (volume, info) in v.volumes.iter().enumerate() {
+            for at in info.first_record..info.first_record + info.records {
+                records[v.record_folder.get(at as usize) as usize] =
+                    (volume as u8, v.record[at as usize]);
+            }
+        }
+        let is_all = numbers.iter().all(Option::is_some);
+        let is_kept = |item: u32| {
+            let up = || self.parent_slot(item);
+            let volume = |slot: usize| match slot.checked_sub(v.folders) {
+                Some(at) => self.recent[at].volume,
+                None => records[slot].0,
+            };
+            self.is_alive(item) && (is_all || numbers[volume(up()) as usize].is_some())
+        };
+        let start = builder.len();
+        let mut place = vec![NONE; v.folders + self.recent.len()];
+        let mut number = 0;
+        self.each_raw_name(0..v.names.blocks.len(), |_, name, items| {
+            for item in items {
+                let is_dir = v.folder.get(item);
+                let (volume, record) = if is_dir { records[number] } else { (0, 0) };
+                if is_kept(item as u32) {
+                    let volume = numbers[volume as usize].unwrap_or(0);
+                    let at = self.copy(builder, name, item as u32, volume, record);
+                    if is_dir {
+                        place[number] = at;
+                    }
+                }
+                number += is_dir as usize;
+            }
+        });
+        let recents = (0..self.recent.len()).map(|i| (i, Self::recent_ref(i)));
+        for (i, item) in recents.filter(|(_, item)| is_kept(*item)) {
+            let r = &self.recent[i];
+            let volume = numbers[r.volume as usize].unwrap_or(0);
+            place[v.folders + i] = self.copy(builder, &r.name, item, volume, r.record);
+        }
+        for (at, item) in self.all_items().filter(|item| is_kept(*item)).enumerate() {
+            builder.set_parent((start + at) as u32, place[self.parent_slot(item)]);
+        }
+        for volume in kept {
+            let info = self.volumes[*volume];
+            builder.volume(VolumeInfo {
+                root: place[info.root as usize],
+                ..info
+            });
+        }
+        numbers
+    }
+
+    /// Deixa o volume como ele está na lista, que traz tudo o que há nele. Serve para os que não têm diário.
+    ///
+    /// Aqui um arquivo que trocou de nome é um que sumiu e outro que apareceu: sem o registro da MFT não há como saber que é o mesmo.
+    pub fn refresh(&mut self, volume: u8, listing: &Listing) {
+        let root = self.volumes[volume as usize].root;
+        let mut known = self.inside(volume);
+        let mut place: Vec<u32> = Vec::with_capacity(listing.len() as usize);
+        for item in listing.items() {
+            if place.is_empty() {
+                let root = self.slot_ref(root as usize);
+                self.store(root, self.data(root).0, item.modified);
+                place.push(root);
+                continue;
+            }
+            let parent = place[item.parent as usize];
+            let key = (self.slot(parent) as u32, hash(item.name));
+            let old = known.get(&key).copied();
+            let this = match old.filter(|old| self.is_dir(*old) == item.is_dir) {
+                Some(old) => {
+                    known.remove(&key);
+                    let size = self.data(old).0;
+                    if item.is_dir {
+                        self.store(old, size, item.modified);
+                    } else {
+                        self.store(old, item.size, item.modified);
+                        self.grow(parent, item.size as i64 - size as i64);
+                    }
+                    old
+                }
+                None => self.insert(Recent {
+                    name: item.name.into(),
+                    parent,
+                    size: if item.is_dir { 0 } else { item.size },
+                    modified: item.modified,
+                    record: 0,
+                    volume,
+                    is_dir: item.is_dir,
+                    alive: true,
+                    born: 0,
+                }),
+            };
+            place.push(this);
+        }
+        for item in known.into_values() {
+            self.remove(item);
+        }
+    }
+
+    /// Tudo o que há num volume além da raiz, pela pasta e pelo nome. O nome inteiro não é guardado, porque um número de 64 bits já separa os que estão numa pasta.
+    fn inside(&self, volume: u8) -> HashMap<(u32, u64), u32> {
+        let v = self.view();
+        let info = &v.volumes[volume as usize];
+        let mut is_inside = vec![false; v.folders + self.recent.len()];
+        for at in info.first_record..info.first_record + info.records {
+            is_inside[v.record_folder.get(at as usize) as usize] = true;
+        }
+        for (i, r) in self.recent.iter().enumerate() {
+            is_inside[v.folders + i] = r.alive && r.is_dir && r.volume == volume;
+        }
+        let mut out = HashMap::new();
+        let root = v.folder_item(info.root as usize);
+        self.each_raw_name(0..v.names.blocks.len(), |_, name, items| {
+            let mut code = None;
+            for item in items.filter(|item| *item != root) {
+                let slot = self.parent_slot(item as u32);
+                if is_inside[slot] && self.is_alive(item as u32) {
+                    let code = *code.get_or_insert_with(|| hash(name));
+                    out.insert((slot as u32, code), item as u32);
+                }
+            }
+        });
+        for (i, r) in self.recent.iter().enumerate() {
+            if r.alive && r.volume == volume {
+                let slot = self.slot(r.parent) as u32;
+                out.insert((slot, hash(&r.name)), Self::recent_ref(i));
+            }
+        }
+        out
+    }
     fn copy(&self, builder: &mut Builder, name: &[u8], item: u32, volume: u8, record: u32) -> u32 {
         let (size, modified) = self.data(item);
         let is_dir = self.is_dir(item);
@@ -881,5 +1002,37 @@ impl Catalog {
             }
         }
         Ok(true)
+    }
+}
+
+/// Um índice à parte, só com o que acabou de chegar. Serve para ser somado ao outro, e o arquivo dele some junto.
+pub struct Fresh {
+    catalog: Option<Catalog>,
+    path: PathBuf,
+}
+
+impl Fresh {
+    pub fn open(path: PathBuf) -> io::Result<Self> {
+        Ok(Self {
+            catalog: Some(Catalog::open(&path)?),
+            path,
+        })
+    }
+
+    pub fn of(listing: &Listing, path: PathBuf, info: VolumeInfo) -> io::Result<Self> {
+        listing.build(&path, info)?;
+        Self::open(path)
+    }
+
+    pub fn catalog(&self) -> Option<&Catalog> {
+        self.catalog.as_ref()
+    }
+}
+
+impl Drop for Fresh {
+    fn drop(&mut self) {
+        // Nesta ordem, porque o Windows não apaga um arquivo mapeado.
+        self.catalog = None;
+        _ = std::fs::remove_file(&self.path);
     }
 }

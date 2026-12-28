@@ -4,7 +4,7 @@
 
 use crate::build::{Builder, EPOCH, Entry};
 use crate::calendar::{self, Calendar, Day, Habits};
-use crate::catalog::{Catalog, State};
+use crate::catalog::{Catalog, Fresh, State};
 #[cfg(windows)]
 use crate::chosen::{Chosen, Selection};
 use crate::fold::{cmp_names, folded};
@@ -14,17 +14,17 @@ use crate::journal::{
     RENAME_OLD_NAME,
 };
 use crate::kind::{Kind, extension};
+use crate::listing::{self, Listing};
 use crate::mft::fake;
-#[cfg(windows)]
 use crate::protocol::{
     Ask, MAX_REPLY, Reply, Request, Results, Search, read_message, write_message,
 };
 use crate::scan::Scanner;
 use crate::search::{Hits, Order, Query};
-use crate::server::{Engine, Source};
+use crate::server::{Caller, Engine, Source, Turn};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as Atomic};
 use std::sync::{Arc, Mutex};
@@ -406,6 +406,36 @@ impl Disk {
                 .sum();
         }
         rows
+    }
+
+    /// O que uma leitura pasta por pasta traria.
+    fn listing(&self) -> Listing {
+        let mut out = Listing::default();
+        let item = |parent, name, node: &'_ Node| listing::Item {
+            parent,
+            is_dir: node.is_dir,
+            size: node.size,
+            modified: (node.modified - EPOCH) as u32,
+            name,
+        };
+        out.push(item(0, self.label.as_bytes(), &self.nodes[&ROOT]));
+        let mut left = vec![(ROOT, 0)];
+        while let Some((folder, at)) = left.pop() {
+            for (record, node) in self.nodes.iter().filter(|(record, _)| **record != ROOT) {
+                for (_, name) in node.links.iter().filter(|(parent, _)| *parent == folder) {
+                    let this = out.push(item(at, name.as_bytes(), node));
+                    if node.is_dir {
+                        left.push((*record, this));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Um índice só com este disco, lido desse jeito.
+    fn fresh(&self) -> Fresh {
+        Fresh::of(&self.listing(), temp_index(), VolumeInfo::default()).unwrap()
     }
 
     /// Registros como estariam no disco, com hard links extras num registro de continuação.
@@ -1008,6 +1038,74 @@ fn run(seed: u64, steps: usize) {
     std::fs::remove_file(path).unwrap();
 }
 
+/// Um disco com diário e outro sem, que entra e sai do índice enquanto os dois mudam.
+fn run_walked(seed: u64) {
+    let mut disks = vec![Disk::new("C:", seed), Disk::new("E:", seed + 1000)];
+    let path = temp_index();
+    let mut builder = Builder::default();
+    disks[0].scan(&mut builder, 0);
+    disks[0].journal.clear();
+    builder.finish(&path).unwrap();
+    let mut catalog = Catalog::open(&path).unwrap();
+    for step in 0..60 {
+        let context = format!("semente {seed}, passo {step}");
+        // O primeiro disco fica com mudanças em memória, que a troca não pode perder.
+        for disk in &mut disks {
+            for _ in 0..disk.random(12) {
+                disk.step();
+            }
+        }
+        let batch = std::mem::take(&mut disks[0].journal);
+        let state = |r| Ok(disks[0].state(r));
+        catalog.apply(0, &batch, state).unwrap();
+        if step % 20 == 0 {
+            let fresh = disks[1].fresh();
+            catalog = catalog.join(&[0], fresh.catalog(), &path).unwrap();
+            assert_eq!(catalog.pending(), 0);
+        } else {
+            catalog.refresh(1, &disks[1].listing());
+        }
+        if step % 10 == 0 {
+            check(&catalog, &disks, &context);
+        }
+        if step % 20 == 13 {
+            catalog = catalog.merge(&path).unwrap();
+        }
+        // Sem novidade no disco, nada muda para quem está com a lista na tela.
+        let version = catalog.version();
+        catalog.refresh(1, &disks[1].listing());
+        assert_eq!(catalog.version(), version, "{context}");
+        if step % 20 == 19 {
+            catalog = catalog.join(&[0], None, &path).unwrap();
+            check(&catalog, &disks[..1], &format!("{context}, sem o segundo"));
+        }
+    }
+    drop(catalog);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn disco_sem_diario_entra_muda_e_sai() {
+    std::thread::scope(|s| {
+        for seed in 0..8 {
+            s.spawn(move || run_walked(seed * 7919));
+        }
+    });
+}
+
+/// O índice do que está chegando é temporário.
+#[test]
+fn indice_a_parte_some_junto() {
+    let path = temp_index();
+    let list = Disk::new("E:", 1).listing();
+    let fresh = Fresh::of(&list, path.clone(), VolumeInfo::default()).unwrap();
+    let items = fresh.catalog().unwrap().view().items;
+    assert_eq!(items, list.len() as usize);
+    assert!(path.exists());
+    drop(fresh);
+    assert!(!path.exists());
+}
+
 /// Com nomes bastantes para cada thread levar um pedaço, os grupos cortados na divisa também precisam ser vistos.
 #[test]
 fn repetidos_na_divisa_entre_threads() {
@@ -1355,6 +1453,8 @@ struct Disks {
     /// O diário perdeu alguma coisa.
     lost: Arc<AtomicBool>,
     broken: Arc<AtomicBool>,
+    /// Discos que chegam e saem.
+    turns: Arc<Mutex<Vec<Turn>>>,
 }
 
 impl Disks {
@@ -1367,6 +1467,7 @@ impl Disks {
             scans: Arc::default(),
             lost: Arc::default(),
             broken: Arc::default(),
+            turns: Arc::default(),
         }
     }
 
@@ -1443,7 +1544,7 @@ impl Source for Disks {
         builder.finish(index)
     }
 
-    fn follow(&mut self, catalog: &mut Catalog) -> io::Result<bool> {
+    fn follow(&mut self, catalog: &mut Catalog, _: bool) -> io::Result<bool> {
         if self.broken.load(Atomic::Relaxed) {
             return Err(io::Error::other("disco com defeito"));
         }
@@ -1456,6 +1557,203 @@ impl Source for Disks {
         }
         Ok(true)
     }
+
+    fn turn(&mut self, _: &Catalog) -> Option<Turn> {
+        self.turns.lock().unwrap().pop()
+    }
+}
+
+/// Uma conversa inteira de uma pessoa com o serviço, sem o canal: os pedidos já escritos e as respostas que vierem.
+struct Talk {
+    asked: io::Cursor<Vec<u8>>,
+    heard: Vec<u8>,
+    owner: Option<u64>,
+}
+
+impl Read for Talk {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.asked.read(buf)
+    }
+}
+
+impl Write for Talk {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.heard.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Caller for Talk {
+    fn owner(&self) -> Option<u64> {
+        self.owner
+    }
+}
+
+fn talk(engine: &Engine<Disks>, owner: Option<u64>, asks: Vec<Ask>) -> Vec<Reply> {
+    let mut asked = Vec::new();
+    for ask in asks {
+        let request = Request {
+            ask,
+            list: 0,
+            first: 0,
+            count: 200,
+        };
+        write_message(&mut asked, &request.encode()).unwrap();
+    }
+    let mut talk = Talk {
+        asked: io::Cursor::new(asked),
+        heard: Vec::new(),
+        owner,
+    };
+    engine.serve(&mut talk).unwrap();
+    let mut heard = &talk.heard[..];
+    let next = || read_message(&mut heard, MAX_REPLY).unwrap();
+    let replies = std::iter::from_fn(next);
+    replies.map(|raw| Reply::decode(&raw).unwrap()).collect()
+}
+
+/// As pastas de rede são de quem as pôs na busca: foi com a permissão dela que elas foram lidas.
+#[test]
+fn pasta_de_rede_so_aparece_para_quem_a_pos() {
+    let disks = Disks::new(86);
+    let path = temp_index();
+    let start = || Engine::new(path.clone(), disks.clone(), |_| {});
+    let engine = start();
+    let (ana, bia) = (Some(1), Some(2));
+    let folder = r"\\nas\Fotos";
+    let shared = |folders: &[&str]| Ask::Shared {
+        folders: folders.iter().map(|f| f.to_string()).collect(),
+        is_hurried: false,
+    };
+    let list = |names: &[&str]| {
+        let mut out = Listing::default();
+        let mut push = |parent, is_dir, name: &str| {
+            out.push(listing::Item {
+                parent,
+                is_dir,
+                size: if is_dir { 0 } else { 77 },
+                modified: 9,
+                name: name.as_bytes(),
+            })
+        };
+        push(0, true, r"\\nas");
+        push(0, true, "Fotos");
+        for name in names {
+            push(1, false, name);
+        }
+        out
+    };
+    let give = |list: &Listing| {
+        let count = list.bytes().len().div_ceil(20);
+        let pieces = list.bytes().chunks(20).enumerate();
+        let piece = |(at, bytes): (usize, &[u8])| Ask::Share {
+            folder: folder.into(),
+            bytes: bytes.to_vec(),
+            is_first: at == 0,
+            is_last: at + 1 == count,
+            cost: 5,
+        };
+        pieces.map(piece).collect::<Vec<_>>()
+    };
+    let find = |engine: &Engine<Disks>, owner, text: &str, without: &[&str]| {
+        let ask = Ask::Search(Search {
+            text: text.into(),
+            without: without.iter().map(|f| f.to_string()).collect(),
+            ..Default::default()
+        });
+        let Some(Reply::Results(found)) = talk(engine, owner, vec![ask]).pop() else {
+            panic!("esperava resultados");
+        };
+        let rows = found.rows.iter();
+        let rows = rows.map(|r| String::from_utf8(r.path()).unwrap());
+        rows.filter(|path| path.starts_with(r"\\"))
+            .collect::<Vec<_>>()
+    };
+
+    // Sem índice ainda não há onde pôr nada.
+    assert_eq!(talk(&engine, ana, vec![shared(&[folder])]), [Reply::Busy]);
+    engine.tick();
+    let due = |is_due| vec![Reply::Due(vec![is_due])];
+    assert_eq!(talk(&engine, ana, vec![shared(&[folder])]), due(true));
+    let pictures = list(&["praia.jpg", "serra.jpg", "foto.jpg"]);
+    let replies = talk(&engine, ana, give(&pictures));
+    assert!(replies.iter().all(|r| *r == Reply::Done), "{replies:?}");
+    // Acabou de ser lida. As maiúsculas de um caminho não fazem dele outra pasta.
+    let again = shared(&[r"\\NAS\fotos"]);
+    assert_eq!(talk(&engine, ana, vec![again]), due(false));
+
+    let all = [
+        r"\\nas\Fotos\foto.jpg",
+        r"\\nas\Fotos",
+        r"\\nas\",
+        r"\\nas\Fotos\praia.jpg",
+        r"\\nas\Fotos\serra.jpg",
+    ];
+    let mut found = find(&engine, ana, "", &[]);
+    found.sort();
+    let mut wanted = all.map(String::from).to_vec();
+    wanted.sort();
+    assert_eq!(found, wanted);
+    for text in [
+        r"\\nas\fotos\praia",
+        r"nas\fotos\praia",
+        r"\\nas\fotos\pr*.jpg",
+        r"\\nas\*\praia.jpg",
+    ] {
+        assert_eq!(find(&engine, ana, text, &[]), [all[3]], "{text}");
+    }
+    assert_eq!(find(&engine, ana, "", &[r"\\NAS\Fotos\"]), [all[2]]);
+    assert_eq!(find(&engine, ana, "", &[r"\\nas"]), [""; 0]);
+
+    // Nem quem pede com outra conta nem quem não dá para saber quem é.
+    for other in [bia, None] {
+        for text in ["", r"\\nas\", "praia", "repetidos:nome foto.jpg"] {
+            assert_eq!(find(&engine, other, text, &[]), [""; 0], "{text}");
+        }
+    }
+    let refused = talk(&engine, None, vec![shared(&[]), give(&pictures).remove(0)]);
+    assert_eq!(refused, [Reply::Gone, Reply::Gone]);
+    assert_eq!(
+        talk(&engine, bia, vec![shared(&[])]),
+        [Reply::Due(Vec::new())]
+    );
+    assert_eq!(find(&engine, ana, "praia", &[]).len(), 1);
+
+    // Uma lista estragada ou sem começo não tira a que já estava.
+    let broken = vec![Ask::Share {
+        folder: folder.into(),
+        bytes: vec![1, 2, 3],
+        is_first: true,
+        is_last: true,
+        cost: 0,
+    }];
+    assert_eq!(talk(&engine, ana, broken), [Reply::Gone]);
+    let lost = give(&pictures).split_off(1);
+    assert!(talk(&engine, ana, lost).contains(&Reply::Gone));
+    assert_eq!(find(&engine, ana, "praia", &[]).len(), 1);
+
+    // A leitura seguinte só acerta o que mudou, e religar o serviço não perde nada.
+    talk(&engine, ana, give(&list(&["praia.jpg", "nova.jpg"])));
+    assert_eq!(find(&engine, ana, r"\\nas\ .jpg", &[]).len(), 2);
+    engine.stop();
+    engine.run();
+    drop(engine);
+    let engine = start();
+    assert_eq!(find(&engine, ana, "nova", &[]).len(), 1);
+    assert_eq!(find(&engine, bia, "nova", &[]), [""; 0]);
+    assert_eq!(talk(&engine, ana, vec![shared(&[folder])]), due(true));
+    talk(&engine, ana, vec![shared(&[])]);
+    assert_eq!(find(&engine, ana, "", &[]), [""; 0]);
+    let total = talk(&engine, ana, vec![Ask::Search(Search::default())]);
+    let Reply::Results(Results { total, .. }) = total[0] else {
+        panic!("esperava resultados");
+    };
+    assert_eq!(total as usize, disks.rows().len());
+    drop(engine);
+    std::fs::remove_file(path).unwrap();
 }
 
 /// Uma janela ligada ao serviço por um canal de verdade.
@@ -2014,6 +2312,55 @@ fn gravacao_do_indice_espera_a_escolha() {
         engine.tick();
         let gone = window.ask_in(old, Ask::Take(some), 0, 3);
         assert_eq!(gone, Reply::Gone);
+    });
+}
+
+/// Quem escolhe os arquivos e só então encaixa o pendrive não pode perder a escolha.
+#[cfg(windows)]
+#[test]
+fn disco_que_chega_espera_a_escolha() {
+    with_service(87, |engine, disks, open| {
+        engine.tick();
+        let mut window = open();
+        let before = window.search("", Order::Name, false).len();
+        let choice = |items| {
+            Ask::Refresh(Selection {
+                items,
+                ..Default::default()
+            })
+        };
+        window.ask(choice(Chosen::from(2..5)), 0, 7);
+        let stick = Disk::new("E:", 5);
+        let turn = Turn {
+            gone: Vec::new(),
+            new: Some(stick.fresh()),
+        };
+        disks.turns.lock().unwrap().push(turn);
+        engine.tick();
+        let some = Chosen::from(2..5);
+        assert_eq!(window.take(window.list, &some).len(), 3);
+        assert_eq!(open().search("e:", Order::Name, false), []);
+
+        window.ask(choice(Chosen::default()), 0, 7);
+        engine.tick();
+        let mut found = window.search("", Order::Name, false);
+        found.sort();
+        let mut wanted = [disks.rows(), stick.rows()].concat();
+        wanted.sort();
+        assert_eq!(found, wanted);
+        // Os outros seguem em dia sem terem sido lidos de novo.
+        disks.change(20);
+        let turn = Turn {
+            gone: vec![2],
+            new: None,
+        };
+        disks.turns.lock().unwrap().push(turn);
+        engine.tick();
+        let mut found = window.search("", Order::Name, false);
+        found.sort();
+        assert_eq!(found, disks.rows());
+        assert_eq!(disks.scans.load(Atomic::Relaxed), 1);
+        assert!(before < wanted.len());
     });
 }
 

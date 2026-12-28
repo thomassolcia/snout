@@ -28,6 +28,26 @@ pub struct VolumeInfo {
     pub letter: u32,
 }
 
+/// No lugar da letra, marca uma pasta de rede. Nela `serial` diz de quem ela é e `next_usn` qual é a pasta.
+pub const SHARED: u32 = u32::MAX;
+
+impl VolumeInfo {
+    /// A pasta `folder`, que `owner` pediu para ter na busca. Só essa pessoa a enxerga.
+    pub fn shared(owner: u64, folder: u64) -> Self {
+        Self {
+            serial: owner,
+            next_usn: folder as i64,
+            letter: SHARED,
+            ..Self::default()
+        }
+    }
+
+    /// O dono e a pasta, se for uma pasta de rede.
+    pub fn sharing(&self) -> Option<(u64, u64)> {
+        (self.letter == SHARED).then_some((self.serial, self.next_usn as u64))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Header {
     pub items: u64,

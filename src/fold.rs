@@ -174,28 +174,31 @@ pub fn cmp_names(a: &[u8], b: &[u8]) -> Ordering {
 
 /// Converte um nome UTF-16LE do NTFS.
 pub fn utf16le_into(raw: &[u8], out: &mut Vec<u8>) {
-    let unit = |i: usize| {
-        raw.get(i..i + 2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]) as u32)
-    };
-    let mut i = 0;
-    while let Some(first) = unit(i) {
-        i += 2;
+    let units = raw.as_chunks().0.iter();
+    push_units(units.map(|pair| u16::from_le_bytes(*pair)), out);
+}
+
+/// O mesmo com um nome que já veio em unidades de 16 bits.
+pub fn utf16_into(units: &[u16], out: &mut Vec<u8>) {
+    push_units(units.iter().copied(), out);
+}
+
+fn push_units(units: impl Iterator<Item = u16>, out: &mut Vec<u8>) {
+    let mut units = units.map(|unit| unit as u32).peekable();
+    while let Some(first) = units.next() {
         if first < 0x80 {
             out.push(first as u8);
             continue;
         }
         if (0xD800..0xDC00).contains(&first)
-            && let Some(second) = unit(i).filter(|u| (0xDC00..0xE000).contains(u))
+            && let Some(second) = units.next_if(|u| (0xDC00..0xE000).contains(u))
         {
-            i += 2;
             push_code(out, 0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00));
             continue;
         }
         push_code(out, first);
     }
 }
-
 /// O caminho de volta, para entregar um nome ao Windows exatamente como ele está no disco. Não acrescenta o zero do fim.
 pub fn to_utf16(raw: &[u8]) -> Vec<u16> {
     let mut out = Vec::with_capacity(raw.len() + 1);
