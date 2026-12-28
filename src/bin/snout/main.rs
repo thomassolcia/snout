@@ -5,6 +5,8 @@
 #[cfg(windows)]
 mod actions;
 #[cfg(windows)]
+mod favorites;
+#[cfg(windows)]
 mod format;
 #[cfg(windows)]
 mod history;
@@ -12,6 +14,8 @@ mod history;
 mod icons;
 #[cfg(windows)]
 mod image;
+#[cfg(windows)]
+mod lists;
 #[cfg(windows)]
 mod settings;
 #[cfg(windows)]

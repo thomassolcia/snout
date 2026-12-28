@@ -13,8 +13,8 @@ pub struct Text {
     /// Um termo de tamanho ou de data escrito de um jeito que o Snout não conhece.
     pub unclear: &'static str,
 
-    /// Arquivo, Editar, Exibir, Pesquisar e Ajuda.
-    pub bar: [&'static str; 5],
+    /// Arquivo, Editar, Exibir, Pesquisar, Favoritos e Ajuda.
+    pub bar: [&'static str; 6],
     pub open: &'static str,
     pub open_with: &'static str,
     pub reveal: &'static str,
@@ -56,6 +56,11 @@ pub struct Text {
     pub no_history: &'static str,
     pub keep_history: &'static str,
     pub clear_history: &'static str,
+    pub add_favorite: &'static str,
+    pub remove_favorite: &'static str,
+    pub no_favorites: &'static str,
+    pub full_favorites: &'static str,
+    pub full_favorites_body: &'static str,
     pub by_size: &'static str,
     pub by_date: &'static str,
     /// Os tamanhos e as datas prontos do menu: a linha e o que ela escreve no campo. O primeiro tira o que houver.
@@ -121,7 +126,14 @@ static PORTUGUESE: Text = Text {
     nothing_in: "Nada encontrado em *.",
     unclear: "Não entendi “*”. Aperte F1 para ver exemplos.",
 
-    bar: ["&Arquivo", "&Editar", "E&xibir", "&Pesquisar", "Aj&uda"],
+    bar: [
+        "&Arquivo",
+        "&Editar",
+        "E&xibir",
+        "&Pesquisar",
+        "&Favoritos",
+        "Aj&uda",
+    ],
     open: "&Abrir",
     open_with: "A&brir com…",
     reveal: "&Mostrar na pasta",
@@ -181,6 +193,11 @@ static PORTUGUESE: Text = Text {
     no_history: "Nenhuma busca ainda",
     keep_history: "&Guardar as buscas",
     clear_history: "&Limpar o histórico",
+    add_favorite: "&Adicionar aos favoritos",
+    remove_favorite: "&Tirar dos favoritos",
+    no_favorites: "Nenhum favorito ainda",
+    full_favorites: "Já são * favoritos",
+    full_favorites_body: "É o máximo. Abra um que você não usa mais, tire com Ctrl+D e tente de novo.",
     by_size: "Ta&manho",
     by_date: "Data de m&odificação",
     sizes: [
@@ -214,7 +231,7 @@ static PORTUGUESE: Text = Text {
     ],
 
     help_title: "Como buscar",
-    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco\ntamanho:>1gb  –  ou <10mb, ou 1mb..5mb\ndata:hoje  –  ou 7dias, ou 06/2024, ou >=15/06/2024\narquivo:  –  deixa as pastas de fora\n\nAlt+↓ mostra as buscas que você já fez.",
+    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco\ntamanho:>1gb  –  ou <10mb, ou 1mb..5mb\ndata:hoje  –  ou 7dias, ou 06/2024, ou >=15/06/2024\narquivo:  –  deixa as pastas de fora\n\nAlt+↓ mostra as buscas que você já fez, e Ctrl+D põe a atual nos favoritos.",
     about_body: "Encontra qualquer arquivo enquanto você digita.\n\nVersão *\nFeito por Thomas Solcia",
 
     item: "item",
@@ -249,7 +266,7 @@ static PORTUGUESE: Text = Text {
     unknown: "Uma das etapas falhou, e o Windows não disse por quê.",
     retry: "Tentar de novo",
     uninstall: "Remover o Snout?",
-    uninstall_body: "O programa, o serviço e o índice são apagados. Os seus arquivos continuam como estão.",
+    uninstall_body: "O programa, o serviço, o índice, o histórico e os favoritos são apagados. Os seus arquivos continuam como estão.",
     remove: "Remover",
     removing: "Removendo…",
     removed: "Snout removido",
@@ -267,7 +284,7 @@ static ENGLISH: Text = Text {
     nothing_in: "Nothing found in *.",
     unclear: "I don't understand “*”. Press F1 to see examples.",
 
-    bar: ["&File", "&Edit", "&View", "&Search", "&Help"],
+    bar: ["&File", "&Edit", "&View", "&Search", "F&avorites", "&Help"],
     open: "&Open",
     open_with: "Open &with…",
     reveal: "&Show in folder",
@@ -327,6 +344,11 @@ static ENGLISH: Text = Text {
     no_history: "No searches yet",
     keep_history: "&Keep searches",
     clear_history: "&Clear history",
+    add_favorite: "&Add to favorites",
+    remove_favorite: "&Remove from favorites",
+    no_favorites: "No favorites yet",
+    full_favorites: "You already have * favorites",
+    full_favorites_body: "That's the limit. Open one you no longer use, remove it with Ctrl+D and try again.",
     by_size: "&Size",
     by_date: "Date &modified",
     sizes: [
@@ -360,7 +382,7 @@ static ENGLISH: Text = Text {
     ],
 
     help_title: "How to search",
-    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk\nsize:>1gb  –  or <10mb, or 1mb..5mb\ndate:today  –  or 7days, or 2024, or >=2024-06-15\nfile:  –  leaves folders out\n\nAlt+↓ shows the searches you have already made.",
+    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk\nsize:>1gb  –  or <10mb, or 1mb..5mb\ndate:today  –  or 7days, or 2024, or >=2024-06-15\nfile:  –  leaves folders out\n\nAlt+↓ shows the searches you have already made, and Ctrl+D adds this one to your favorites.",
     about_body: "Finds any file as you type.\n\nVersion *\nMade by Thomas Solcia",
 
     item: "item",
@@ -395,7 +417,7 @@ static ENGLISH: Text = Text {
     unknown: "One of the steps failed, and Windows didn't say why.",
     retry: "Try again",
     uninstall: "Remove Snout?",
-    uninstall_body: "The program, its service and the index are deleted. Your files stay as they are.",
+    uninstall_body: "The program, its service, the index, your history and favorites are deleted. Your files stay as they are.",
     remove: "Remove",
     removing: "Removing…",
     removed: "Snout removed",

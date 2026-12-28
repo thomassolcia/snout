@@ -6,6 +6,7 @@ use super::choice::Trouble;
 use super::grid::Look;
 use super::{App, Column, send};
 use crate::actions::Action;
+use crate::favorites::{self, Favorite};
 use crate::history;
 use crate::shell::{self, ShellMenu};
 use snout::kind::Kind;
@@ -15,7 +16,7 @@ use snout::protocol::Row;
 use snout::search::Order;
 use snout::setup::SETTINGS;
 use snout::terms::{What, says};
-use snout::text::{Text, text};
+use snout::text::{Text, plain, text};
 use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
@@ -36,6 +37,10 @@ pub enum Command {
     Again(usize),
     KeepHistory,
     ClearHistory,
+    AddFavorite,
+    RemoveFavorite,
+    /// Abre um favorito, contando do primeiro guardado.
+    Favorite(usize),
     Sort(Order),
     Descending(bool),
     Show(Column),
@@ -125,7 +130,9 @@ const SEARCH: &[Entry] = &[
     Sub(Sub::History),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(About)];
-const BAR: [&[Entry]; 5] = [FILE, EDIT, VIEW, SEARCH, HELP];
+/// Os favoritos mudam, então o menu deles só é preenchido ao abrir. Sem nada dentro o Windows nem o abriria.
+const BAR: [&[Entry]; 6] = [FILE, EDIT, VIEW, SEARCH, &[Line], HELP];
+const FAVORITES_IN_BAR: i32 = 4;
 
 /// O botão direito em cima de um item.
 const ITEM: &[Entry] = &[
@@ -205,6 +212,20 @@ const fn history() -> [Entry; history::MOST + 3] {
     out
 }
 
+const FAVORITES: &[Entry] = &favorites();
+
+const fn favorites() -> [Entry; favorites::MOST + 2] {
+    let mut out = [Line; favorites::MOST + 2];
+    out[0] = Item(AddFavorite);
+    out[1] = Item(RemoveFavorite);
+    let mut at = 0;
+    while at < favorites::MOST {
+        out[at + 2] = Item(Command::Favorite(at));
+        at += 1;
+    }
+    out
+}
+
 /// Os filtros por tipo, sem o resto do menu Pesquisar.
 fn filters() -> &'static [Entry] {
     &SEARCH[2..][..9]
@@ -217,7 +238,7 @@ fn looks() -> &'static [Entry] {
 
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
-    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY,
+    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -273,9 +294,11 @@ fn label(t: &Text, command: Command) -> &'static str {
         Only(kind) => t.filters[filter_place(kind)],
         Limit(what, at) => limit(t, what, at).0,
         // O texto destas é a própria busca.
-        Again(_) => "",
+        Again(_) | Command::Favorite(_) => "",
         KeepHistory => t.keep_history,
         ClearHistory => t.clear_history,
+        AddFavorite => t.add_favorite,
+        RemoveFavorite => t.remove_favorite,
         Sort(order) => t.orders[order as usize],
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
@@ -315,6 +338,7 @@ fn shortcut(command: Command) -> &'static str {
         As(Look::Large) => "Ctrl+Shift+2",
         As(Look::Huge) => "Ctrl+Shift+1",
         Search => "Ctrl+F",
+        AddFavorite | RemoveFavorite => "Ctrl+D",
         Help => "F1",
         Exit => "Alt+F4",
         _ => "",
@@ -337,6 +361,31 @@ fn as_line(search: &str) -> String {
         line.push('…');
     }
     line.replace('&', "&&")
+}
+
+/// Um favorito como linha de menu, com o filtro na coluna dos atalhos.
+fn favorite_line(t: &Text, this: &Favorite) -> String {
+    let filter = plain(t.filters[filter_place(this.kind)]);
+    match (this.search.is_empty(), this.kind) {
+        (true, _) => filter,
+        (_, None) => as_line(&this.search),
+        _ => format!("{}\t{filter}", as_line(&this.search)),
+    }
+}
+
+fn clear(menu: HMENU) {
+    // SAFETY: a chamada recusa um menu que não existe.
+    unsafe { while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {} }
+}
+
+/// Uma linha apagada, no lugar das que o menu teria.
+fn insert_note(menu: HMENU, note: &str) {
+    insert(menu, MFT_STRING, 0, std::ptr::null_mut(), note);
+    // SAFETY: a linha é a que acabou de entrar.
+    unsafe {
+        let last = GetMenuItemCount(menu) - 1;
+        EnableMenuItem(menu, last as u32, MF_BYPOSITION | MF_GRAYED);
+    }
 }
 
 fn insert(menu: HMENU, kind: MENU_ITEM_TYPE, id: u32, sub: HMENU, label: &str) {
@@ -369,6 +418,7 @@ impl App {
             for (title, entries) in text().bar.into_iter().zip(BAR) {
                 insert(bar, MFT_STRING, 0, self.popup(entries), title);
             }
+            self.stars.set(GetSubMenu(bar, FAVORITES_IN_BAR));
             SetMenu(self.window, bar);
         }
     }
@@ -427,19 +477,35 @@ impl App {
 
     /// Põe no menu as buscas guardadas até agora, da mais nova para a mais velha.
     fn fill_past(&self, menu: HMENU) {
+        clear(menu);
         let none = std::ptr::null_mut();
-        // SAFETY: as linhas são deste menu, que é nosso.
-        unsafe { while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {} }
         let searches = history::load(SETTINGS);
         for (at, search) in searches.iter().enumerate() {
             insert(menu, MFT_STRING, number(Again(at)), none, &as_line(search));
         }
         if searches.is_empty() {
-            insert(menu, MFT_STRING, 0, none, text().no_history);
-            // SAFETY: a linha é a que acabou de entrar.
-            unsafe { EnableMenuItem(menu, 0, MF_BYPOSITION | MF_GRAYED) };
+            insert_note(menu, text().no_history);
         }
         self.fill_menu(menu, &HISTORY[history::MOST..]);
+    }
+
+    fn fill_favorites(&self, menu: HMENU) {
+        clear(menu);
+        let change = if self.star.get() == Some(true) {
+            RemoveFavorite
+        } else {
+            AddFavorite
+        };
+        self.fill_menu(menu, &[Item(change), Line]);
+        let all = match favorites::load(SETTINGS) {
+            Ok(all) if all.is_empty() => return insert_note(menu, text().no_favorites),
+            Ok(all) => all,
+            Err(_) => return insert_note(menu, text().failed),
+        };
+        for (at, this) in all.iter().take(favorites::MOST).enumerate() {
+            let (id, line) = (number(Command::Favorite(at)), favorite_line(text(), this));
+            insert(menu, MFT_RADIOCHECK, id, std::ptr::null_mut(), &line);
+        }
     }
 
     /// As buscas guardadas, logo abaixo do campo.
@@ -486,6 +552,11 @@ impl App {
             FilterBar => self.has_filters.get(),
             OnTop => self.is_on_top.get(),
             KeepHistory => self.keeps_history.get(),
+            Command::Favorite(at) if self.star.get() == Some(true) => {
+                let all = favorites::load(SETTINGS).unwrap_or_default();
+                let this = self.favorite();
+                this.is_some_and(|this| all.get(at).is_some_and(|old| old.is_same(&this)))
+            }
             _ => false,
         };
         let can = match command {
@@ -501,6 +572,7 @@ impl App {
             },
             SelectAll | Invert => self.view.borrow().total > 0,
             ClearHistory => !history::load(SETTINGS).is_empty(),
+            AddFavorite => self.star.get().is_some(),
             // A grade não tem colunas.
             Show(_) => !self.look.get().is_grid(),
             _ => true,
@@ -516,6 +588,8 @@ impl App {
         }
         if menu == self.past.get() {
             self.fill_past(menu);
+        } else if menu == self.stars.get() {
+            self.fill_favorites(menu);
         }
         // SAFETY: as chamadas só consultam e mudam o estado das linhas do menu que está abrindo.
         unsafe {
@@ -561,9 +635,8 @@ impl App {
                 Ok(shell) => _ = self.shell.replace(Some(Rc::new(shell))),
                 Err(why) => {
                     // O motivo, em uma linha apagada, no lugar dos comandos.
-                    while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {}
-                    insert(menu, MFT_STRING, 0, std::ptr::null_mut(), why);
-                    EnableMenuItem(menu, 0, MF_BYPOSITION | MF_GRAYED);
+                    clear(menu);
+                    insert_note(menu, why);
                 }
             }
             SetCursor(arrow);
@@ -596,6 +669,13 @@ impl App {
             }
             KeepHistory => self.keeps_history.set(!self.keeps_history.get()),
             ClearHistory => history::clear(SETTINGS),
+            AddFavorite | RemoveFavorite => self.toggle_favorite(),
+            Command::Favorite(at) => {
+                let all = favorites::load(SETTINGS).unwrap_or_default();
+                if let Some(this) = all.get(at) {
+                    self.open_favorite(this);
+                }
+            }
             Sort(order) => {
                 if order != self.order.get().0 {
                     self.set_order(super::next_order(self.order.get(), order));
@@ -821,6 +901,7 @@ mod tests {
             SIZES,
             DATES,
             &HISTORY[history::MOST..],
+            &FAVORITES[..2],
             looks(),
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
@@ -847,6 +928,27 @@ mod tests {
         let long = as_line(&"é".repeat(61));
         assert_eq!(long, format!("{}…", "é".repeat(60)));
         assert_eq!(as_line(&"é".repeat(60)), "é".repeat(60));
+    }
+
+    #[test]
+    fn favorito_mostra_o_filtro_ao_lado() {
+        for t in snout::text::BOTH {
+            let line = |search, kind| favorite_line(t, &Favorite::new(search, kind).unwrap());
+            let pictures = plain(t.filters[filter_place(Some(Kind::Picture))]);
+            assert_eq!(line("a & b", None), "a && b");
+            let both = line("a & b", Some(Kind::Picture));
+            assert_eq!(both, format!("a && b\t{pictures}"));
+            assert_eq!(line("", Some(Kind::Picture)), pictures);
+        }
+    }
+
+    #[test]
+    fn menu_dos_favoritos_esta_onde_a_barra_diz() {
+        assert_eq!(BAR[FAVORITES_IN_BAR as usize], [Line]);
+        for t in snout::text::BOTH {
+            let title = plain(t.bar[FAVORITES_IN_BAR as usize]);
+            assert!(["Favoritos", "Favorites"].contains(&title.as_str()));
+        }
     }
 
     #[test]

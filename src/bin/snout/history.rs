@@ -4,14 +4,10 @@
 //!
 //! Fica no registro, junto das preferências, e só é lido na hora de mostrar ou de acrescentar. Com a janela parada não ocupa memória nenhuma.
 
+use crate::lists;
 use memchr::memmem;
 use snout::fold::folded;
-use snout::pipe::wide;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_MULTI_SZ, RRF_RT_REG_MULTI_SZ, RegDeleteKeyValueW, RegGetValueW,
-    RegSetKeyValueW,
-};
 
 /// Quantas buscas são lembradas. Mais que isso não cabe num menu sem rolar.
 pub const MOST: usize = 20;
@@ -68,10 +64,9 @@ fn is_related(a: &str, b: &str) -> bool {
 
 /// `None` se não vale a pena guardar.
 fn clean(text: &str) -> Option<String> {
-    let text = text.replace(char::is_control, " ");
-    let text = text.trim();
+    let text = lists::tidy(text);
     let is_short = text.encode_utf16().count() <= LONGEST;
-    (!text.is_empty() && is_short).then(|| text.to_owned())
+    (!text.is_empty() && is_short).then_some(text)
 }
 
 /// A lista com `text` na frente, sem repetir o que só muda em maiúsculas ou acentos.
@@ -87,63 +82,27 @@ fn with(mut list: Vec<String>, text: &str) -> Vec<String> {
 
 /// Da mais nova para a mais velha.
 pub fn load(key: &str) -> Vec<String> {
-    let mut units = vec![0u16; MOST * (LONGEST + 1) + 2];
-    let mut size = (units.len() * 2) as u32;
-    // SAFETY: os textos terminam em zero e o buffer tem o tamanho informado. Conteúdo maior que ele dá erro em vez de transbordar.
-    let result = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            wide(key).as_ptr(),
-            wide(NAME).as_ptr(),
-            RRF_RT_REG_MULTI_SZ,
-            std::ptr::null_mut(),
-            units.as_mut_ptr().cast(),
-            &mut size,
-        )
-    };
-    if result != 0 {
-        return Vec::new();
-    }
     // Qualquer programa da pessoa pode ter mexido ali, então o que vem passa pela mesma peneira.
-    let texts = units[..size as usize / 2].split(|unit| *unit == 0);
+    let texts = lists::load(key, NAME).unwrap_or_default();
     texts
-        .filter_map(|text| clean(&String::from_utf16_lossy(text)))
+        .iter()
+        .filter_map(|text| clean(text))
         .take(MOST)
         .collect()
 }
 
 /// Não conseguir guardar uma busca não vale interromper ninguém.
 pub fn add(key: &str, text: &str) {
-    let mut units: Vec<u16> = Vec::new();
-    for text in with(load(key), text) {
-        units.extend(wide(&text));
-    }
-    if units.is_empty() {
-        return;
-    }
-    units.push(0);
-    // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
-    unsafe {
-        RegSetKeyValueW(
-            HKEY_CURRENT_USER,
-            wide(key).as_ptr(),
-            wide(NAME).as_ptr(),
-            REG_MULTI_SZ,
-            units.as_ptr().cast(),
-            units.len() as u32 * 2,
-        );
-    }
+    _ = lists::save(key, NAME, &with(load(key), text));
 }
 
 pub fn clear(key: &str) {
-    // SAFETY: os textos terminam em zero.
-    unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(NAME).as_ptr()) };
+    _ = lists::save(key, NAME, &[]);
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows_sys::Win32::System::Registry::RegDeleteTreeW;
+    use crate::lists::TestKey;
 
     /// Escreve cada texto depois de deixar o anterior na tela por tantos milissegundos, e fecha a janela. Devolve o que foi guardado, na ordem.
     fn kept(steps: &[(&str, u64)]) -> Vec<String> {
@@ -231,32 +190,30 @@ mod tests {
 
     #[test]
     fn historico_vai_e_volta_pelo_registro() {
-        let key = format!(r"Software\snout-teste-historico-{}", std::process::id());
-        assert_eq!(load(&key), [""; 0]);
-        clear(&key);
+        let key = &TestKey::new("historico").0;
+        assert_eq!(load(key), [""; 0]);
+        clear(key);
         for text in [
             "tamanho:>1gb",
             "\"nota fiscal\" ação 🎉",
             r"d:\fotos & vídeos",
         ] {
-            add(&key, text);
+            add(key, text);
         }
         let all = [
             r"d:\fotos & vídeos",
             "\"nota fiscal\" ação 🎉",
             "tamanho:>1gb",
         ];
-        assert_eq!(load(&key), all);
+        assert_eq!(load(key), all);
         // O mais comprido possível, na quantidade máxima, ainda precisa caber na leitura.
         for i in 0..MOST {
-            add(&key, &format!("{i:03}{}", "x".repeat(LONGEST - 3)));
+            add(key, &format!("{i:03}{}", "x".repeat(LONGEST - 3)));
         }
-        let full = load(&key);
+        let full = load(key);
         assert_eq!(full.len(), MOST);
         assert!(full[0].starts_with("019x") && full[MOST - 1].starts_with("000x"));
-        clear(&key);
-        assert_eq!(load(&key), [""; 0]);
-        // SAFETY: o nome termina em zero e a chave é só deste teste.
-        unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&key).as_ptr()) };
+        clear(key);
+        assert_eq!(load(key), [""; 0]);
     }
 }

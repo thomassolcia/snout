@@ -13,6 +13,7 @@ mod menu;
 mod rename;
 
 use crate::actions::{self, Action};
+use crate::favorites::{self, Change, Favorite};
 use crate::format::Local;
 use crate::history::{self, Trail};
 use crate::settings::{self, Settings};
@@ -43,9 +44,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontIndirectW, DC_BRUSH, DeleteObject, EndPaint, GetDC, GetStockObject, HDC,
-    HFONT, InvalidateRect, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow,
-    ReleaseDC, SelectObject, SetBkColor, SetDCBrushColor, SetTextColor,
+    BeginPaint, CreateFontIndirectW, DC_BRUSH, DEFAULT_CHARSET, DeleteObject, EndPaint, GetDC,
+    GetStockObject, HDC, HFONT, InvalidateRect, LOGFONTW, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE,
+    RDW_INVALIDATE, RedrawWindow, ReleaseDC, SelectObject, SetBkColor, SetDCBrushColor,
+    SetTextColor,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
@@ -96,6 +98,9 @@ const UNDER_FIELD: i32 = FIELD_TOP + FIELD + 8;
 const ROW: i32 = 28;
 const FOOT: i32 = 28;
 const PADDING: i32 = 8;
+
+/// A estrela vazia e a cheia, na fonte de símbolos que vem com o Windows.
+const STARS: [u16; 2] = [0xE734, 0xE735];
 
 struct App {
     window: HWND,
@@ -160,6 +165,10 @@ struct App {
     keeps_history: Cell<bool>,
     /// O submenu com as buscas guardadas, que só é preenchido quando abre.
     past: Cell<HMENU>,
+    /// Se a busca atual está nos favoritos. `None` quando não há busca nem filtro.
+    star: Cell<Option<bool>>,
+    /// O menu dos favoritos, que também só é preenchido quando abre.
+    stars: Cell<HMENU>,
     palette: Cell<Palette>,
     /// A lista de ícones do sistema e a posição de cada extensão nela.
     images: Cell<HIMAGELIST>,
@@ -167,7 +176,8 @@ struct App {
     /// Uma imagem vazia. A altura dela é o que dá a altura das linhas, e a largura guarda o lugar do ícone.
     spacer: Cell<HIMAGELIST>,
     badges: Cell<[HICON; 2]>,
-    fonts: Cell<[HFONT; 2]>,
+    /// A do Windows, a mesma um pouco maior e a dos símbolos.
+    fonts: Cell<[HFONT; 3]>,
     dpi: Cell<u32>,
 }
 
@@ -338,12 +348,14 @@ pub fn run() -> io::Result<()> {
             trail: RefCell::default(),
             keeps_history: Cell::new(saved.keeps_history),
             past: Cell::new(std::ptr::null_mut()),
+            star: Cell::new(None),
+            stars: Cell::new(std::ptr::null_mut()),
             palette: Cell::new(Palette::current()),
             images: Cell::new(0),
             icons: RefCell::default(),
             spacer: Cell::new(0),
             badges: Cell::new([std::ptr::null_mut(); 2]),
-            fonts: Cell::new([std::ptr::null_mut(); 2]),
+            fonts: Cell::new([std::ptr::null_mut(); 3]),
             dpi: Cell::new(GetDpiForWindow(window)),
         }));
         app.prepare();
@@ -694,6 +706,16 @@ impl App {
         }
     }
 
+    /// Ao lado dela, a estrela que põe a busca nos favoritos.
+    fn star_button(&self) -> RECT {
+        let past = self.past_button();
+        RECT {
+            left: past.left - self.scale(30),
+            right: past.left,
+            ..past
+        }
+    }
+
     fn paint(&self) {
         let p = self.palette.get();
         let area = client_area(self.window);
@@ -710,6 +732,17 @@ impl App {
             let left = (button.left + button.right) / 2 - rows;
             let middle = (button.top + button.bottom) / 2;
             paint::arrow(dc, left, middle, rows, true, p.muted);
+            if let Some(is_on) = self.star.get() {
+                let ink = Ink {
+                    text: if is_on { p.accent } else { p.muted },
+                    ..Default::default()
+                };
+                self.with_font(dc, 2, || {
+                    let (mut place, star) = (self.star_button(), [STARS[is_on as usize]]);
+                    place.left += (place.right - place.left - paint::width(dc, &star)) / 2;
+                    paint::text(dc, &place, &star, &[], ink);
+                });
+            }
             let top = area.bottom - self.scale(FOOT) - 1;
             let line = RECT {
                 top,
@@ -1036,7 +1069,14 @@ impl App {
             let small = CreateFontIndirectW(&font);
             font.lfHeight = font.lfHeight * 5 / 4;
             let big = CreateFontIndirectW(&font);
-            let old = self.fonts.replace([small, big]);
+            let mut symbols = LOGFONTW {
+                lfHeight: -self.scale(16),
+                lfCharSet: DEFAULT_CHARSET,
+                ..Default::default()
+            };
+            copy_units(&wide("Segoe MDL2 Assets"), &mut symbols.lfFaceName);
+            let symbols = CreateFontIndirectW(&symbols);
+            let old = self.fonts.replace([small, big, symbols]);
             for window in [self.list, self.foot].iter().chain(&self.filters) {
                 send(*window, WM_SETFONT, small as usize, 1);
             }
@@ -1067,7 +1107,7 @@ impl App {
                 self.edit,
                 field.left + margin,
                 field.top + (field.bottom - field.top - tall) / 2,
-                (self.past_button().left - field.left - margin).max(0),
+                (self.star_button().left - field.left - margin).max(0),
                 tall,
                 1,
             );
@@ -1155,6 +1195,9 @@ impl App {
                 _ => return None,
             },
             WM_LBUTTONDOWN if is_inside(&self.past_button(), l) => self.past_menu(false),
+            WM_LBUTTONDOWN if self.star.get().is_some() && is_inside(&self.star_button(), l) => {
+                self.toggle_favorite();
+            }
             WM_ERASEBKGND => return Some(1),
             WM_PAINT => self.paint(),
             WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
@@ -1304,6 +1347,7 @@ impl App {
             // SAFETY: a janela é nossa, e o retângulo nulo quer dizer ela toda.
             unsafe { InvalidateRect(self.edit, std::ptr::null(), 1) };
         }
+        self.check_star();
         let (order, descending) = self.order.get();
         self.serial.set(self.client.search(Search {
             text,
@@ -1538,6 +1582,48 @@ impl App {
         send(self.edit, EM_REPLACESEL, 1, wide(search).as_ptr() as isize);
     }
 
+    /// A busca que está na janela, como ela seria guardada.
+    fn favorite(&self) -> Option<Favorite> {
+        Favorite::new(&self.asked.borrow(), self.kind.get())
+    }
+
+    /// Acerta a estrela com o que está na janela.
+    fn check_star(&self) {
+        let now = self.favorite().map(|this| {
+            let all = favorites::load(SETTINGS).unwrap_or_default();
+            all.iter().any(|old| old.is_same(&this))
+        });
+        if self.star.replace(now) != now {
+            // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+            unsafe { InvalidateRect(self.window, &self.star_button(), 0) };
+        }
+    }
+
+    fn toggle_favorite(&self) {
+        let Some(this) = self.favorite() else {
+            return warn_if(true);
+        };
+        match favorites::toggle(SETTINGS, &this) {
+            Ok(Change::Added | Change::Removed) => self.check_star(),
+            Ok(Change::Full) => {
+                let most = favorites::MOST.to_string();
+                let title = text().full_favorites.replace('*', &most);
+                self.tell(&title, text().full_favorites_body);
+            }
+            Err(error) => self.tell(text().failed, &error.to_string()),
+        }
+    }
+
+    fn open_favorite(&self, this: &Favorite) {
+        let old = self.serial.get();
+        self.mark_filter(this.kind);
+        self.write(&this.search);
+        // Um campo que já estava vazio e continua vazio não avisa que mudou, e aí só o filtro é novo.
+        if self.serial.get() == old {
+            self.search();
+        }
+    }
+
     fn focus_search(&self) {
         // SAFETY: a janela é nossa.
         unsafe { SetFocus(self.edit) };
@@ -1659,6 +1745,7 @@ impl App {
                 self.select_all();
             }
             VK_F if ctrl => self.focus_search(),
+            VK_D if ctrl && !shift => self.toggle_favorite(),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {
                 self.walk(message.wParam as VIRTUAL_KEY);
             }

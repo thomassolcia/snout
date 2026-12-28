@@ -119,8 +119,15 @@ impl App {
 
     /// Troca o tipo mostrado e refaz a busca.
     pub fn filter(&self, kind: Option<Kind>) {
+        if self.mark_filter(kind) {
+            self.search();
+        }
+    }
+
+    /// Troca o tipo sem buscar. Devolve se ele era outro.
+    pub fn mark_filter(&self, kind: Option<Kind>) -> bool {
         if self.kind.replace(kind) == kind {
-            return;
+            return false;
         }
         let current = super::menu::filter_place(kind);
         for (at, button) in self.filters[..COUNT].iter().enumerate() {
@@ -133,7 +140,7 @@ impl App {
         }
         // O botão "Mais" acende quando o escolhido não coube.
         super::repaint(self.filters[COUNT]);
-        self.search();
+        true
     }
 
     pub fn filter_clicked(&self, id: usize) {
