@@ -92,7 +92,10 @@ pub fn runs(list: &[u8]) -> Option<Vec<Run>> {
             at += offset_size;
             Some(u64::try_from(cluster).ok()?)
         };
-        out.push(Run { cluster: start, clusters });
+        out.push(Run {
+            cluster: start,
+            clusters,
+        });
     }
 }
 
@@ -107,6 +110,8 @@ pub struct Link<'a> {
 #[derive(Default, Debug)]
 pub struct Record<'a> {
     pub is_dir: bool,
+    /// Quantas vezes o registro já foi reaproveitado. Separa o arquivo atual de um apagado que tinha o mesmo número.
+    pub sequence: u16,
     /// Registro principal, quando este é só uma continuação.
     pub base: Option<u64>,
     pub modified: Option<u64>,
@@ -156,7 +161,9 @@ impl<'a> Attribute<'a> {
 }
 
 fn attributes(record: &[u8]) -> impl Iterator<Item = Attribute<'_>> {
-    let used = u32_at(record, 0x18).map_or(0, |n| n as usize).min(record.len());
+    let used = u32_at(record, 0x18)
+        .map_or(0, |n| n as usize)
+        .min(record.len());
     let mut at = u16_at(record, 0x14).map_or(used, |n| n as usize);
     std::iter::from_fn(move || {
         let rest = record.get(at..used)?;
@@ -166,7 +173,10 @@ fn attributes(record: &[u8]) -> impl Iterator<Item = Attribute<'_>> {
             return None;
         }
         at += len;
-        Some(Attribute { kind, bytes: rest.get(..len)? })
+        Some(Attribute {
+            kind,
+            bytes: rest.get(..len)?,
+        })
     })
 }
 
@@ -183,6 +193,7 @@ impl<'a> Record<'a> {
         let base = u64_at(record, 0x20)? & RECORD_MASK;
         let mut out = Record {
             is_dir: flags & 2 != 0,
+            sequence: u16_at(record, 0x10)?,
             base: (base != 0).then_some(base),
             ..Default::default()
         };
@@ -271,6 +282,11 @@ pub mod fake {
             bytes[0x16] = if is_dir { 3 } else { 1 };
             bytes[0x20..0x28].copy_from_slice(&base.to_le_bytes());
             Self { bytes }
+        }
+
+        pub fn sequence(mut self, sequence: u16) -> Self {
+            self.bytes[0x10..0x12].copy_from_slice(&sequence.to_le_bytes());
+            self
         }
 
         fn attribute(mut self, kind: u32, on_disk: bool, body: &[u8]) -> Self {
@@ -378,15 +394,24 @@ mod tests {
         assert!(!r.is_dir && r.base.is_none());
         assert_eq!((r.modified, r.size), (Some(1234), Some(77)));
         assert_eq!(r.links.len(), 1);
-        assert_eq!((r.links[0].parent, name(&r.links[0]).as_str()), (40, "Relatório final.txt"));
+        assert_eq!(
+            (r.links[0].parent, name(&r.links[0]).as_str()),
+            (40, "Relatório final.txt")
+        );
     }
 
     #[test]
     fn hard_links_viram_varios_nomes() {
-        let mut raw = Builder::new(false, 0).link(40, "a", 0).link(41, "b", 3).on_disk();
+        let mut raw = Builder::new(false, 0)
+            .link(40, "a", 0)
+            .link(41, "b", 3)
+            .on_disk();
         restore_sectors(&mut raw);
         let r = Record::parse(&raw).unwrap();
-        assert_eq!(r.links.iter().map(|l| l.parent).collect::<Vec<_>>(), [40, 41]);
+        assert_eq!(
+            r.links.iter().map(|l| l.parent).collect::<Vec<_>>(),
+            [40, 41]
+        );
     }
 
     #[test]
@@ -439,13 +464,25 @@ mod tests {
         assert_eq!(
             runs(&list).unwrap(),
             [
-                Run { cluster: Some(256), clusters: 16 },
-                Run { cluster: Some(240), clusters: 8 },
-                Run { cluster: None, clusters: 4 },
+                Run {
+                    cluster: Some(256),
+                    clusters: 16
+                },
+                Run {
+                    cluster: Some(240),
+                    clusters: 8
+                },
+                Run {
+                    cluster: None,
+                    clusters: 4
+                },
             ]
         );
         assert!(runs(&[0x21, 0x10]).is_none());
-        assert!(runs(&[0x11, 0x01, 0xFF, 0x00]).is_none(), "cluster negativo");
+        assert!(
+            runs(&[0x11, 0x01, 0xFF, 0x00]).is_none(),
+            "cluster negativo"
+        );
     }
 
     #[test]
@@ -453,7 +490,9 @@ mod tests {
         let mut raw = Builder::new(false, 0).list(&[90, 90, 91]).on_disk();
         restore_sectors(&mut raw);
         let r = Record::parse(&raw).unwrap();
-        let Some(List::Here(list)) = r.list else { panic!("lista deveria estar no registro") };
+        let Some(List::Here(list)) = r.list else {
+            panic!("lista deveria estar no registro")
+        };
         assert_eq!(listed_records(list), [90, 91]);
     }
 
