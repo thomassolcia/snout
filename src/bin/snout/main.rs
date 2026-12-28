@@ -7,13 +7,17 @@ mod actions;
 #[cfg(windows)]
 mod format;
 #[cfg(windows)]
-mod paint;
+mod uninstall;
 #[cfg(windows)]
 mod window;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    match window::run() {
+    let result = match std::env::args().nth(1).as_deref() {
+        Some("--uninstall") => uninstall::run(),
+        _ => window::run(),
+    };
+    match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => std::process::ExitCode::FAILURE,
     }

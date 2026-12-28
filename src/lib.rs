@@ -12,6 +12,10 @@ pub mod map;
 pub mod mft;
 pub mod names;
 #[cfg(windows)]
+pub mod paint;
+#[cfg(windows)]
+pub mod panel;
+#[cfg(windows)]
 pub mod pipe;
 pub mod protocol;
 pub mod scan;
@@ -19,6 +23,8 @@ pub mod search;
 pub mod server;
 #[cfg(windows)]
 pub mod service;
+#[cfg(windows)]
+pub mod setup;
 #[cfg(windows)]
 pub mod text;
 #[cfg(windows)]

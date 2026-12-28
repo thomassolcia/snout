@@ -24,7 +24,8 @@ fn main() -> std::process::ExitCode {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
-            std::process::ExitCode::FAILURE
+            // O desinstalador lê este código para dizer o que aconteceu. Um ExitCode só vai até 255.
+            std::process::exit(snout::setup::code(&e))
         }
     }
 }
@@ -68,13 +69,13 @@ mod cli {
     }
 
     pub fn install() -> io::Result<()> {
-        let folder = snout::service::install()?;
+        let folder = snout::setup::install_from_here()?;
         println!("installed in {} and running", folder.display());
         Ok(())
     }
 
     pub fn uninstall() -> io::Result<()> {
-        snout::service::uninstall()?;
+        snout::setup::uninstall()?;
         println!("service, programs and index removed");
         Ok(())
     }

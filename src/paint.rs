@@ -1,4 +1,9 @@
-//! O desenho das partes que têm a cara do Snout: a linha da lista, o título das colunas e o campo de busca.
+//! O desenho das partes que têm a cara do Snout: a linha da lista, o título das colunas, o campo de busca e os botões.
+
+#![expect(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "HDC é só o número de uma folha de desenho, e o Windows recusa um que não exista"
+)]
 
 use std::ops::Range;
 use windows_sys::Win32::Foundation::{COLORREF, RECT, SIZE};
@@ -6,8 +11,24 @@ use windows_sys::Win32::Graphics::Gdi::{
     ETO_CLIPPED, ETO_OPAQUE, ExtTextOutW, GetTextExtentExPointW, GetTextMetricsW, HDC, SetBkColor,
     SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::LoadIconWithScaleDown;
+use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 
+/// Número do ícone nos recursos do programa.
+pub const ICON: windows_sys::core::PCWSTR = 1 as _;
 const DOTS: u16 = '…' as u16;
+
+/// O nosso ícone, neste tamanho. Quando não há um desenho exato, o maior seguinte é reduzido com cuidado, coisa que o `LoadImageW` não faz. Quem pede apaga depois.
+pub fn load_icon(side: i32) -> HICON {
+    let mut icon = std::ptr::null_mut();
+    // SAFETY: o ícone vem dos recursos do próprio programa. Se falhar, `icon` continua nulo e nada é desenhado.
+    unsafe {
+        let program = GetModuleHandleW(std::ptr::null());
+        LoadIconWithScaleDown(program, ICON, side, side, &mut icon);
+    }
+    icon
+}
 
 pub fn fill(dc: HDC, area: &RECT, color: COLORREF) {
     // SAFETY: sem texto, a chamada só pinta o retângulo.
@@ -168,6 +189,11 @@ pub fn field(
         },
         under,
     );
+    soften(dc, area, around);
+}
+
+/// Tira o pixel de cada canto, o bastante para um retângulo não parecer cortado a faca.
+pub fn soften(dc: HDC, area: &RECT, around: COLORREF) {
     for (x, y) in [
         (area.left, area.top),
         (area.right - 1, area.top),
@@ -187,7 +213,7 @@ pub fn field(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snout::fold::to_utf16;
+    use crate::fold::to_utf16;
     use windows_sys::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
         ReleaseDC, SelectObject,

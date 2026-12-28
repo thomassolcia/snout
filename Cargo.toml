@@ -6,6 +6,14 @@ description = "Busca instantânea de arquivos no Windows, com índice compacto"
 publish = false
 default-run = "snout"
 
+[features]
+# O instalador só compila depois dos programas que leva dentro. Quem faz tudo na ordem é o empacotar.ps1.
+setup = []
+
+[[bin]]
+name = "snout-setup"
+required-features = ["setup"]
+
 [dependencies]
 memchr = "2"
 

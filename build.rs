@@ -16,19 +16,44 @@ fn main() {
     }
     let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let out = std::env::var("OUT_DIR").unwrap();
+    if std::env::var_os("CARGO_FEATURE_SETUP").is_some() {
+        pack(Path::new(&out));
+    }
     let icon = std::fs::read("assets/snout.ico").expect("falta assets/snout.ico");
     for (program, title, has_window) in [
         ("snout", "Snout", true),
         ("snout-service", "Snout search service", false),
+        ("snout-setup", "Snout Setup", true),
     ] {
         let path = Path::new(&out).join(format!("{program}.res"));
         std::fs::write(&path, resources(&icon, program, title)).unwrap();
         println!("cargo::rustc-link-arg-bin={program}={}", path.display());
+        // Bibliotecas só da pasta do sistema. Sem isso, uma DLL plantada na pasta de downloads entraria no instalador e ganharia administrador junto com ele.
+        println!("cargo::rustc-link-arg-bin={program}=/DEPENDENTLOADFLAG:0x800");
         if has_window {
             // O manifesto pede os controles com o visual atual do Windows e a nitidez certa em cada monitor.
             println!("cargo::rustc-link-arg-bin={program}=/MANIFEST:EMBED");
             println!("cargo::rustc-link-arg-bin={program}=/MANIFESTINPUT:{folder}\\snout.manifest");
         }
+    }
+}
+
+/// Traz os programas já compilados para dentro do instalador.
+fn pack(out: &Path) {
+    // OUT_DIR é <perfil>/build/<pacote>/out, e os programas ficam em <perfil>.
+    let profile = out.ancestors().nth(3).unwrap();
+    for name in ["snout.exe", "snout-service.exe"] {
+        let from = profile.join(name);
+        println!("cargo::rerun-if-changed={}", from.display());
+        let bytes = std::fs::read(&from).unwrap_or_else(|_| {
+            // Na versão de desenvolvimento um instalador vazio basta para conferir o código e ver a janela.
+            assert!(
+                std::env::var("PROFILE").unwrap() == "debug",
+                "compile os programas antes do instalador, ou use o empacotar.ps1"
+            );
+            Vec::new()
+        });
+        std::fs::write(out.join(name), bytes).unwrap();
     }
 }
 

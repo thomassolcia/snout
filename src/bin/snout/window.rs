@@ -6,12 +6,13 @@
 
 use crate::actions::{self, Action};
 use crate::format::Local;
-use crate::paint::{self, Ink};
 use snout::client::{Client, Status, View};
 use snout::fold::to_utf16;
+use snout::paint::{self, ICON, Ink, load_icon};
 use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
+use snout::setup::WINDOW;
 use snout::text::text;
 use snout::theme::{self, Palette};
 use std::cell::{Cell, RefCell};
@@ -44,16 +45,12 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-const CLASS: windows_sys::core::PCWSTR = w!("snout_window");
 /// Chegou resultado novo da thread que fala com o serviço.
 const ARRIVED: u32 = WM_APP + 1;
 /// Alguém abriu o Snout com ele já aberto.
 const CALLED: u32 = WM_APP + 2;
 /// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
 const PATIENCE: Duration = Duration::from_millis(50);
-
-/// Número do ícone nos recursos do programa.
-const ICON: windows_sys::core::PCWSTR = 1 as _;
 
 const COLUMNS: [(i32, Order); 4] = [
     (340, Order::Name),
@@ -121,7 +118,7 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
 pub fn run() -> io::Result<()> {
     // SAFETY: chamadas comuns da interface do Windows, todas na thread principal. Os textos de `w!` são constantes.
     unsafe {
-        let old = FindWindowW(CLASS, std::ptr::null());
+        let old = FindWindowW(WINDOW, std::ptr::null());
         if !old.is_null() {
             SetForegroundWindow(old);
             PostMessageW(old, CALLED, 0, 0);
@@ -142,7 +139,7 @@ pub fn run() -> io::Result<()> {
             hInstance: instance,
             hIcon: LoadIconW(instance, ICON),
             hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-            lpszClassName: CLASS,
+            lpszClassName: WINDOW,
             ..Default::default()
         };
         if RegisterClassExW(&class) == 0 {
@@ -150,7 +147,7 @@ pub fn run() -> io::Result<()> {
         }
         let window = CreateWindowExW(
             0,
-            CLASS,
+            WINDOW,
             w!("Snout"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
@@ -1356,15 +1353,6 @@ fn client_area(window: HWND) -> RECT {
     // SAFETY: a estrutura só é preenchida.
     unsafe { GetClientRect(window, &mut area) };
     area
-}
-
-/// O nosso ícone, desenhado para este tamanho. Quem pede apaga depois.
-fn load_icon(side: i32) -> HICON {
-    // SAFETY: o ícone vem dos recursos do próprio programa.
-    unsafe {
-        let program = GetModuleHandleW(std::ptr::null());
-        LoadImageW(program, ICON, IMAGE_ICON, side, side, 0) as HICON
-    }
 }
 
 /// O NTFS não dá tamanho às pastas, e mostrar zero pareceria que estão vazias.
