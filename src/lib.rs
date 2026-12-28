@@ -16,6 +16,8 @@ pub mod scan;
 pub mod search;
 pub mod server;
 #[cfg(windows)]
+pub mod service;
+#[cfg(windows)]
 pub mod volume;
 
 #[cfg(test)]

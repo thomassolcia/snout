@@ -1,4 +1,7 @@
-//! Linha de comando do motor, enquanto a interface não existe.
+//! O serviço do Windows e a linha de comando do motor.
+
+#[cfg(windows)]
+use achei::service;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -8,6 +11,10 @@ fn main() -> std::process::ExitCode {
         ["indexar", index, ref letters @ ..] if !letters.is_empty() => cli::index(index, letters),
         ["buscar", index, ref words @ ..] => cli::search(index, &words.join(" ")),
         ["acompanhar", index] => cli::watch(index),
+        ["instalar"] => cli::install(),
+        ["remover"] => cli::uninstall(),
+        ["atender", folder] => service::attend_here(std::path::Path::new(folder)),
+        [service::ARGUMENT] => service::run(),
         _ => {
             eprintln!("{}", cli::USAGE);
             return std::process::ExitCode::from(2);
@@ -38,10 +45,13 @@ mod cli {
     use std::time::{Duration, Instant};
 
     pub const USAGE: &str = "uso:
-  achei indexar <índice> <letras...>   lê os volumes e grava o índice (administrador)
-  achei buscar <índice> <termos...>    procura no índice gravado
-  achei acompanhar <índice>            segue as mudanças e responde buscas pela entrada (administrador)
-                                       :ordem nome|caminho|tamanho|data   :memoria   :fundir   :sair";
+  achei-servico instalar                       copia para Arquivos de Programas e liga o serviço (administrador)
+  achei-servico remover                        desfaz a instalação (administrador)
+  achei-servico atender <pasta>                faz o papel do serviço neste terminal (administrador)
+  achei-servico indexar <índice> <letras...>   lê os volumes e grava o índice (administrador)
+  achei-servico buscar <índice> <termos...>    procura no índice gravado
+  achei-servico acompanhar <índice>            segue as mudanças e responde buscas pela entrada (administrador)
+                                               :ordem nome|caminho|tamanho|data   :memoria   :fundir   :sair";
 
     const SHOWN: usize = 20;
     /// Acima disso as mudanças em memória pesam mais que o custo de gravar um índice novo.
@@ -55,6 +65,18 @@ mod cli {
                 "\"{text}\" não é uma letra de unidade"
             ))),
         }
+    }
+
+    pub fn install() -> io::Result<()> {
+        let folder = achei::service::install()?;
+        println!("instalado em {} e ligado", folder.display());
+        Ok(())
+    }
+
+    pub fn uninstall() -> io::Result<()> {
+        achei::service::uninstall()?;
+        println!("serviço, programas e índice removidos");
+        Ok(())
     }
 
     pub fn index(index: &str, letters: &[&str]) -> io::Result<()> {
