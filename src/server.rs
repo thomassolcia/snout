@@ -19,6 +19,8 @@ const MERGE_AT: usize = 20_000;
 /// Intervalo entre as consultas ao diário com alguma janela aberta e sem nenhuma. Cada pedido também consulta, então isto só impede que o atraso se acumule.
 const BUSY_TICK: Duration = Duration::from_secs(1);
 const IDLE_TICK: Duration = Duration::from_secs(15);
+/// Descanso depois de uma leitura completa que falhou.
+const SCAN_REST: Duration = Duration::from_secs(10);
 /// Janelas atendidas ao mesmo tempo.
 const MAX_CLIENTS: usize = 32;
 /// Uma busca só é refeita sozinha depois de passar este múltiplo do tempo que ela custou.
@@ -39,6 +41,7 @@ struct State<S> {
     /// Muda quando o catálogo é trocado por outro, e com isso a numeração dos itens.
     epoch: u64,
     merge_at: usize,
+    failed: Option<Instant>,
     complaint: String,
 }
 
@@ -99,6 +102,7 @@ impl<S: Source> Engine<S> {
                 source: Some(source),
                 epoch: 0,
                 merge_at: MERGE_AT,
+                failed: None,
                 complaint: String::new(),
             }),
             path,
@@ -124,6 +128,9 @@ impl<S: Source> Engine<S> {
             }
             return;
         }
+        if state.failed.is_some_and(|at| at.elapsed() < SCAN_REST) {
+            return;
+        }
         let Some(mut source) = state.source.take() else {
             return;
         };
@@ -144,9 +151,13 @@ impl<S: Source> Engine<S> {
                 ));
                 state.catalog = Some(catalog);
                 state.merge_at = MERGE_AT;
+                state.failed = None;
                 state.complaint.clear();
             }
-            Err(e) => state.complain(self.log, format!("não consegui montar o índice: {e}")),
+            Err(e) => {
+                state.failed = Some(Instant::now());
+                state.complain(self.log, format!("não consegui montar o índice: {e}"));
+            }
         }
     }
 
