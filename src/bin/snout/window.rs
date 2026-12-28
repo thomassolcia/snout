@@ -8,6 +8,7 @@ mod bar;
 mod choice;
 mod columns;
 mod filters;
+mod folder;
 mod grid;
 mod menu;
 mod options;
@@ -18,6 +19,7 @@ use crate::excluded;
 use crate::favorites::{self, Change, Favorite};
 use crate::format::Local;
 use crate::history::{self, Trail};
+use crate::picker::Purpose;
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
 use crate::thumbs::Thumbs;
@@ -42,6 +44,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -172,6 +175,9 @@ struct App {
     stars: Cell<HMENU>,
     /// As pastas que não aparecem nos resultados.
     without: RefCell<Vec<String>>,
+    /// O processo que está perguntando por uma pasta, ou zero, e o que ele respondeu.
+    asking: Cell<u32>,
+    answer: RefCell<Option<PathBuf>>,
     palette: Cell<Palette>,
     /// A lista de ícones do sistema e a posição de cada extensão nela.
     images: Cell<HIMAGELIST>,
@@ -351,6 +357,8 @@ pub fn run() -> io::Result<()> {
             star: Cell::new(None),
             stars: Cell::new(std::ptr::null_mut()),
             without: RefCell::new(excluded::load(SETTINGS).unwrap_or_default()),
+            asking: Cell::new(0),
+            answer: RefCell::default(),
             palette: Cell::new(Palette::current()),
             images: Cell::new(0),
             icons: RefCell::default(),
@@ -1176,6 +1184,7 @@ impl App {
                 // SAFETY: a janela é nossa.
                 unsafe { SetFocus(self.edit) };
             }
+            WM_COPYDATA => return Some(self.folder_sent(w, l) as LRESULT),
             WM_COMMAND if l == 0 => self.picked((w & 0xFFFF) as u32),
             WM_COMMAND if self.is_filter(l as HWND) => {
                 if (w >> 16) as u32 != BN_CLICKED {
@@ -1673,6 +1682,10 @@ impl App {
             if is_here {
                 self.start_rename();
             }
+        } else if action == Action::CopyTo {
+            self.transfer(Purpose::Copy, rows);
+        } else if action == Action::MoveTo {
+            self.transfer(Purpose::Move, rows);
         } else if self.is_sure(action, rows) {
             warn_if(actions::run(action, rows, self.window).is_err());
         }

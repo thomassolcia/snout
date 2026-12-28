@@ -5,12 +5,12 @@
 use super::menu::Command;
 use super::{App, is_down, send, shows_focus};
 use crate::excluded::{self, Added};
+use crate::picker::Purpose;
 use snout::fold::to_utf16;
 use snout::hotkey::{self, Flaw, HotKey};
 use snout::paint::{self, ICON, Ink};
 use snout::panel::{self, explain};
 use snout::pipe::wide;
-use snout::process::Process;
 use snout::setup::SETTINGS;
 use snout::text::{Text, plain, text};
 use snout::theme::Palette;
@@ -24,7 +24,6 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::{SS_CENTERIMAGE, SS_NOPREFIX};
-use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::Controls::{
     CDDS_PREERASE, CDDS_PREPAINT, CDIS_HOT, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT,
     DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, ODS_FOCUS, ODS_SELECTED,
@@ -96,8 +95,6 @@ struct Options<'a> {
     is_trouble: [Cell<bool>; 2],
     folders: RefCell<Vec<String>>,
     is_over: Cell<bool>,
-    /// O seletor de pastas está aberto, e nada aqui responde até ele fechar.
-    is_asking: Cell<bool>,
     palette: Cell<Palette>,
     /// A do texto, a dos títulos e a dos símbolos.
     fonts: Cell<[HFONT; 3]>,
@@ -210,7 +207,6 @@ impl<'a> Options<'a> {
                 is_trouble: Default::default(),
                 folders: RefCell::default(),
                 is_over: Cell::new(false),
-                is_asking: Cell::new(false),
                 palette: Cell::new(app.palette.get()),
                 fonts: Cell::new([std::ptr::null_mut(); 3]),
                 dpi: Cell::new(GetDpiForWindow(window)),
@@ -419,17 +415,13 @@ impl<'a> Options<'a> {
         }
     }
 
-    /// Pergunta por mais uma pasta. Quem pergunta e guarda é outro processo, e esta tela espera ele terminar.
     fn add(&self) {
-        let answer = std::env::current_exe().and_then(|program| {
-            let owner = self.window as isize;
-            Process::start(&program, &format!("{} {owner}", excluded::ARGUMENT))
-        });
-        self.is_asking.set(true);
-        let added = answer.and_then(|child| self.wait(&child));
-        self.is_asking.set(false);
-        match added {
-            Ok(Added::None) => {}
+        let picked = match self.app.ask_folder(self.window, Purpose::LeaveOut, 0, &[]) {
+            Ok(Some(picked)) => picked,
+            Ok(None) => return,
+            Err(error) => return self.tell(1, &explain(&error), true),
+        };
+        match excluded::leave_out(SETTINGS, &picked) {
             Ok(Added::New(at)) => self.show_folders(Some(at)),
             Ok(Added::Old(at)) => {
                 self.show_folders(Some(at));
@@ -441,30 +433,6 @@ impl<'a> Options<'a> {
             }
             Ok(Added::Far) => self.tell(1, text().without_far, true),
             Err(error) => self.tell(1, &explain(&error), true),
-        }
-    }
-
-    /// Espera o seletor sem deixar de atender o Windows: a janela dele pertence a esta, e as duas travariam juntas.
-    fn wait(&self, child: &Process) -> io::Result<Added> {
-        let handle = child.raw();
-        let mut message = MSG::default();
-        loop {
-            if let Some(code) = child.result() {
-                return Added::from_code(code);
-            }
-            // SAFETY: o identificador vale enquanto `child` existir, e a estrutura só é preenchida e repassada.
-            unsafe {
-                MsgWaitForMultipleObjects(1, &handle, 0, INFINITE, QS_ALLINPUT);
-                while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-                    if message.message == WM_QUIT {
-                        // A janela de busca foi fechada por fora, e com ela vai o seletor.
-                        child.end();
-                        PostQuitMessage(0);
-                        return Ok(Added::None);
-                    }
-                    DispatchMessageW(&message);
-                }
-            }
         }
     }
     fn take(&self) {
@@ -754,7 +722,7 @@ impl<'a> Options<'a> {
     fn handle(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match message {
             // O seletor já apaga esta janela quando aparece, mas até lá passa um instante.
-            WM_COMMAND | WM_CLOSE if self.is_asking.get() => {}
+            WM_COMMAND | WM_CLOSE if self.app.is_asking() => {}
             WM_COMMAND => match (w & 0xFFFF, (w >> 16) as u32) {
                 (LIST, LBN_SELCHANGE) => self.folder_picked(),
                 (LIST, _) => return None,

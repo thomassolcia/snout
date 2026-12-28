@@ -94,6 +94,8 @@ const FILE: &[Entry] = &[
 const EDIT: &[Entry] = &[
     Item(Act(Action::Cut)),
     Item(Act(Action::Copy)),
+    Item(Act(Action::CopyTo)),
+    Item(Act(Action::MoveTo)),
     Line,
     Item(Act(Action::CopyName)),
     Item(Act(Action::CopyPath)),
@@ -144,6 +146,8 @@ const ITEM: &[Entry] = &[
     Line,
     Item(Act(Action::Cut)),
     Item(Act(Action::Copy)),
+    Item(Act(Action::CopyTo)),
+    Item(Act(Action::MoveTo)),
     Item(Act(Action::CopyName)),
     Item(Act(Action::CopyPath)),
     Line,
@@ -284,6 +288,8 @@ pub fn label(t: &Text, command: Command) -> &'static str {
             Action::Reveal => t.reveal,
             Action::Cut => t.cut,
             Action::Copy => t.copy,
+            Action::CopyTo => t.copy_to,
+            Action::MoveTo => t.move_to,
             Action::CopyName => t.copy_name,
             Action::CopyPath => t.copy_path,
             Action::Rename => t.rename,
@@ -834,13 +840,15 @@ impl Action {
         !matches!(self, Self::OpenWith | Self::Rename)
     }
 
-    /// Se a ação faz sentido nestes itens. A raiz de um disco não se renomeia nem se apaga por aqui.
+    /// Se a ação faz sentido nestes itens. A raiz de um disco não se renomeia, não se leva para outro lugar nem se apaga por aqui.
     pub fn suits(self, rows: &[Row]) -> bool {
         let suits = |row: &Row| match self {
             // O serviço manda sem nome o item que deixou de existir.
             _ if row.name.is_empty() => false,
             Self::OpenWith => !row.is_dir,
-            Self::Cut | Self::Rename | Self::Delete | Self::Erase => !row.folder.is_empty(),
+            Self::Cut | Self::CopyTo | Self::MoveTo | Self::Rename | Self::Delete | Self::Erase => {
+                !row.folder.is_empty()
+            }
             _ => true,
         };
         match rows {
@@ -985,7 +993,8 @@ mod tests {
             let rows: Vec<Row> = rows.iter().map(|r| Row::clone(r)).collect();
             action.suits(&rows)
         };
-        for action in [Action::Cut, Action::Rename, Action::Delete, Action::Erase] {
+        let risky = [Action::Cut, Action::Rename, Action::Delete, Action::Erase];
+        for action in risky.into_iter().chain([Action::CopyTo, Action::MoveTo]) {
             assert!(!suits(action, &[&root]), "{action:?}");
             assert!(suits(action, &[&file]), "{action:?}");
             // Um disco no meio dos outros vale para todos.
@@ -1000,7 +1009,7 @@ mod tests {
                 "{action:?} é de um por vez"
             );
         }
-        for action in [Action::Open, Action::Copy, Action::Delete] {
+        for action in [Action::Open, Action::Copy, Action::MoveTo, Action::Delete] {
             assert!(suits(action, &[&file, &file]), "{action:?}");
             assert!(!suits(action, &[]), "{action:?}");
             assert!(!suits(action, &[&file, &Row::default()]), "{action:?}");
