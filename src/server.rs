@@ -462,6 +462,10 @@ impl Session {
             .as_ref()
             .is_some_and(|f| f.version == catalog.version() || f.at.elapsed() < f.cost * REST);
         let is_shown = |f: &Option<Found>| f.as_ref().is_some_and(|f| f.number == request.list);
+        // A janela já mostra a lista nova, e uma ordenação inteira pesa.
+        if is_refresh && is_shown(&self.found) {
+            self.older = None;
+        }
         if is_refresh && is_current && is_shown(&self.found) && selection == self.selection {
             return Reply::Same;
         }

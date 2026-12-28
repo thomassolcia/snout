@@ -1222,9 +1222,11 @@ fn follow_choice(seed: u64) {
                     );
                 }
             }
-            // Uma lista que ninguém mais conhece não pode ser confundida com a de agora.
-            let gone = window.ask_in(old + 1_000_000, Ask::Take(selection.items.clone()), 0, 3);
-            assert_eq!(gone, Reply::Gone);
+            // A janela já fala da lista nova, então a antiga sai da memória e não pode ser confundida com ela.
+            let same = window.ask(Ask::Refresh(results.selection.clone()), 0, 7);
+            assert_eq!(same, Reply::Same, "{context}");
+            let gone = window.ask_in(old, Ask::Take(selection.items.clone()), 0, 3);
+            assert_eq!(gone, Reply::Gone, "{context}");
         }
         assert!(moved > 20, "a lista só mudou {moved} vezes");
     });
