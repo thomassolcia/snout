@@ -8,7 +8,7 @@ Já existem o motor, o serviço do Windows e a janela. Faltam a personalização
 
 ## Como funciona
 
-São dois programas. O `achei-servico.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `achei.exe` é a janela: não lê disco nenhum e não precisa de administrador. Ela abre em menos de 50 ms já com a lista, então não fica escondida na bandeja. Fechar encerra o processo.
+São dois programas. O `achei-servico.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `achei.exe` é a janela: não lê disco nenhum e não precisa de administrador. Ela abre já com a lista em cerca de 45 ms, ou de 110 a 200 ms na primeira vez, então não fica escondida na bandeja. Fechar encerra o processo.
 
 ### O índice
 
