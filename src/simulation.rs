@@ -556,6 +556,71 @@ fn check_limits(catalog: &Catalog, expected: &[Row], context: &str) {
     }
 }
 
+/// Algumas pastas do disco, um disco inteiro e coisas que não são pasta nenhuma.
+fn some_folders(expected: &[Row], seed: usize) -> Vec<Vec<String>> {
+    let folders: Vec<&Row> = expected.iter().filter(|r| r.1).collect();
+    let folder = |at: usize| folders[(seed + at * 7) % folders.len()].0.clone();
+    // Um arquivo sem pasta de mesmo nome ao lado, nem com outras maiúsculas: essa seria achada no lugar dele.
+    let is_alone = |r: &&Row| {
+        let is_same = |f: &&Row| f.0.to_lowercase() == r.0.to_lowercase();
+        !r.1 && !folders.iter().any(is_same)
+    };
+    let file = expected.iter().find(is_alone).map(|r| r.0.clone());
+    vec![
+        vec![folder(0)],
+        vec![folder(1), folder(2), folder(3), folder(1)],
+        vec!["D:\\".into(), format!("{}\\", folder(4))],
+        vec!["C:".into(), "D:".into()],
+        ["", "\\", "X:", "C:\\não existe\\a", "C:\\\\a"]
+            .map(str::to_owned)
+            .into_iter()
+            .chain(file)
+            .collect(),
+    ]
+}
+
+fn is_under(path: &str, folder: &str) -> bool {
+    let folder = folder.trim_end_matches('\\');
+    let rest = path.strip_prefix(folder);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+}
+
+fn check_without(catalog: &Catalog, expected: &[Row], context: &str) {
+    for without in some_folders(expected, expected.len() + catalog.pending()) {
+        // Um arquivo ou um caminho que não existe não tiram nada.
+        let is_folder = |path: &&String| {
+            let path = path.trim_end_matches('\\');
+            expected.iter().any(|r| r.1 && r.0 == path)
+        };
+        let folders: Vec<&String> = without.iter().filter(is_folder).collect();
+        for text in ["", "a", "foto", "c:", "\\a\\", "pasta:", "tamanho:>2kb"] {
+            let all = catalog.search(&Query::parse(text));
+            let mut wanted: Vec<Row> = all
+                .page(0..all.len())
+                .into_iter()
+                .map(|i| row(catalog, i))
+                .filter(|r| !folders.iter().any(|folder| is_under(&r.0, folder)))
+                .collect();
+            let some = catalog.search(&Query::parse(text).without(&without));
+            let found: Vec<Row> = some
+                .page(0..some.len())
+                .into_iter()
+                .map(|i| row(catalog, i))
+                .collect();
+            assert_eq!(found, wanted, "{context}, busca {text} sem {without:?}");
+            assert_eq!(catalog.space(&some), space_by_hand(catalog, &some));
+            let mut sorted: Vec<Row> = catalog
+                .sorted(&some, Order::Path)
+                .into_iter()
+                .map(|i| row(catalog, i))
+                .collect();
+            sorted.sort();
+            wanted.sort();
+            assert_eq!(sorted, wanted);
+        }
+    }
+}
+
 /// O espaço dos achados do jeito demorado: sobe pasta por pasta e pula o item se alguma delas também foi achada.
 fn space_by_hand(catalog: &Catalog, hits: &Hits) -> u64 {
     let items = hits.page(0..hits.len());
@@ -602,6 +667,7 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) {
     );
     assert_eq!(found.len(), expected.len(), "{context}: item repetido");
     check_limits(catalog, &expected, context);
+    check_without(catalog, &expected, context);
 
     let queries = [
         "a",
@@ -801,6 +867,7 @@ fn busca_dividida_entre_threads() {
     let catalog = Catalog::open(&path).unwrap();
     assert!(catalog.view().names.blocks.len() > 64 * 8);
     let paths: Vec<Vec<u8>> = paths.iter().map(|p| folded(p.as_bytes())).collect();
+    let all_items = catalog.search(&Query::parse("")).page(0..usize::MAX);
     for text in [
         "",
         "a",
@@ -863,6 +930,20 @@ fn busca_dividida_entre_threads() {
             assert_eq!(some.page(0..some.len()), wanted, "{text} {limits}");
             assert_eq!(catalog.space(&some), space_by_hand(&catalog, &some));
         }
+        // Uma pasta perto da raiz, com bastante coisa dentro, e outra dentro dela.
+        let without = [
+            String::from_utf8(catalog.path(catalog.parent(all_items[all_items.len() / 2])))
+                .unwrap(),
+            String::from_utf8(catalog.path(catalog.parent(all_items[all_items.len() / 3])))
+                .unwrap(),
+        ];
+        let some = catalog.search(&Query::parse(text).without(&without));
+        let kept = hits.page(0..hits.len()).into_iter().filter(|i| {
+            let path = String::from_utf8(catalog.path(*i)).unwrap();
+            !without.iter().any(|folder| is_under(&path, folder))
+        });
+        assert!(kept.eq(some.page(0..some.len())), "{text} sem {without:?}");
+        assert_eq!(catalog.space(&some), space_by_hand(&catalog, &some));
         let by_kind = catalog.sorted(&hits, Order::Kind);
         assert_eq!(by_kind.len(), hits.len());
         assert!(by_kind.is_sorted_by_key(|i| group(&row(&catalog, *i))));
@@ -878,6 +959,115 @@ fn busca_dividida_entre_threads() {
                 .is_le()
         }));
     }
+    drop(catalog);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Maiúsculas não separam duas pastas no Windows, mas acentos sim. Só numa pasta usada pelo Linux podem existir as duas grafias, e aí vale a escrita igual.
+#[test]
+fn pasta_de_fora_e_achada_como_o_windows_acharia() {
+    let entry = |parent, is_dir, record| Entry {
+        parent,
+        is_dir,
+        size: 1,
+        modified: EPOCH + 1,
+        volume: 0,
+        record,
+    };
+    let mut builder = Builder::default();
+    let root = builder.push(b"C:", entry(0, true, ROOT));
+    let mut record = 100;
+    let mut push = |parent, name: &str, is_dir| {
+        record += 1;
+        builder.push(name.as_bytes(), entry(parent, is_dir, record))
+    };
+    for name in [
+        "Ação", "Acao", "AÇÃO 2", "acaO 2", "linux", "LINUX", "Só Uma",
+    ] {
+        let folder = push(root, name, true);
+        push(folder, &format!("dentro de {name}"), false);
+    }
+    // Um arquivo com o nome de uma pasta que não existe.
+    push(root, "nota", false);
+    builder.volume(VolumeInfo {
+        root,
+        ..Default::default()
+    });
+    let path = temp_index();
+    builder.finish(&path).unwrap();
+    let catalog = Catalog::open(&path).unwrap();
+    let all = catalog.search(&Query::parse("")).len();
+    for (folder, gone) in [
+        (r"C:\Ação", Some("Ação")),
+        (r"c:\ação", Some("Ação")),
+        (r"C:\ACAO\", Some("Acao")),
+        (r"C:\ação 2", Some("AÇÃO 2")),
+        (r"C:\ACAO 2", Some("acaO 2")),
+        (r"C:\linux", Some("linux")),
+        (r"C:\LINUX", Some("LINUX")),
+        (r"C:\SÓ UMA", Some("Só Uma")),
+        (r"C:\so uma", None),
+        (r"C:\nota", None),
+        (r"C:\Ação\dentro de Ação", None),
+    ] {
+        let hits = catalog.search(&Query::parse("").without(&[folder.to_owned()]));
+        let left: Vec<Row> = hits
+            .page(0..all)
+            .into_iter()
+            .map(|i| row(&catalog, i))
+            .collect();
+        assert_eq!(
+            left.len(),
+            all - if gone.is_some() { 2 } else { 0 },
+            "{folder}"
+        );
+        if let Some(gone) = gone {
+            assert!(left.iter().all(|r| !is_under(&r.0, &format!(r"C:\{gone}"))));
+        }
+    }
+    drop(catalog);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Quem deixou `C:\projetos` de fora continua sem ver a pasta depois de renomeá-la para `Projetos`.
+#[test]
+fn pasta_de_fora_segue_a_troca_de_maiusculas() {
+    let mut disk = Disk::new("C:", 7);
+    disk.nodes.retain(|record, _| *record == ROOT);
+    disk.journal.clear();
+    let add = |disk: &mut Disk, record: u32, parent: u32, name: &str, is_dir: bool| {
+        let node = Node {
+            sequence: 1,
+            is_dir,
+            size: 10,
+            modified: START,
+            links: vec![(parent, name.to_owned())],
+        };
+        disk.nodes.insert(record, node);
+        disk.log(record, parent, name, FILE_CREATE);
+    };
+    add(&mut disk, 30, ROOT, "projetos", true);
+    add(&mut disk, 31, 30, "dentro.txt", false);
+    add(&mut disk, 32, ROOT, "fora.txt", false);
+    disk.journal.clear();
+    let path = temp_index();
+    let mut builder = Builder::default();
+    disk.scan(&mut builder, 0);
+    builder.finish(&path).unwrap();
+    let mut catalog = Catalog::open(&path).unwrap();
+    let left = |catalog: &Catalog, folder: &str| {
+        let hits = catalog.search(&Query::parse("").without(&[folder.to_owned()]));
+        let items = hits.page(0..hits.len()).into_iter();
+        items.map(|i| row(catalog, i).0).collect::<Vec<_>>()
+    };
+    assert_eq!(left(&catalog, r"C:\projetos"), ["C:", r"C:\fora.txt"]);
+    disk.rename_to(30, 0, ROOT, "Projetos");
+    let batch = std::mem::take(&mut disk.journal);
+    catalog.apply(0, &batch, |r| Ok(disk.state(r))).unwrap();
+    assert_eq!(left(&catalog, r"C:\projetos"), ["C:", r"C:\fora.txt"]);
+    assert_eq!(left(&catalog, r"C:\Projetos"), ["C:", r"C:\fora.txt"]);
+    catalog = catalog.merge(&path).unwrap();
+    assert_eq!(left(&catalog, r"C:\projetos"), ["C:", r"C:\fora.txt"]);
     drop(catalog);
     std::fs::remove_file(path).unwrap();
 }
@@ -1186,6 +1376,17 @@ fn janela_ve_o_disco_pelo_servico() {
             assert_eq!(found, wanted);
             assert_eq!(found.is_empty(), !month_first);
         }
+
+        // Quem deixa pastas de fora é a janela, e a de outra pessoa continua vendo tudo.
+        let mut found = window.all(Ask::Search(Search {
+            without: vec!["c:\\".into()],
+            ..Default::default()
+        }));
+        found.sort();
+        let mut wanted = disks.rows();
+        wanted.retain(|r| r.0.starts_with("D:"));
+        assert_eq!(found, wanted);
+        assert_eq!(open().search("", Order::Name, false).len(), rows.len());
 
         // Uma janela não mexe na busca da outra.
         window.search("a", Order::Modified, false);

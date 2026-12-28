@@ -1355,6 +1355,7 @@ impl App {
             order,
             descending,
             habits: Local::current().habits,
+            without: Vec::new(),
         }));
     }
 

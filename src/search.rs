@@ -27,6 +27,8 @@ pub struct Query {
     /// Em segundos desde 1970.
     modified: Option<Range<u64>>,
     unclear: Option<String>,
+    /// Pastas que não aparecem no resultado, nem o que há dentro delas.
+    without: Vec<String>,
 }
 
 /// Termo de caminho dividido nas barras. Para casar, a última parte precisa ser o começo de um nome, as do meio são pastas inteiras e a primeira é o final de uma pasta. Assim dá para decidir olhando um nome de cada vez, sem montar caminho nenhum.
@@ -128,6 +130,12 @@ impl Query {
 
     pub fn only(mut self, kind: Option<Kind>) -> Self {
         self.kind = kind;
+        self
+    }
+
+    /// Deixa de fora as pastas nestes caminhos. O que não existir não muda nada.
+    pub fn without(mut self, folders: &[String]) -> Self {
+        self.without = folders.to_vec();
         self
     }
 
@@ -319,7 +327,12 @@ impl Groups {
     }
 }
 
-/// `None` quando nenhuma pasta foi achada, e aí nada pode estar dentro de uma.
+/// O que se sabe de cada pasta enquanto [`Catalog::spread`] trabalha.
+const UNKNOWN: u8 = 0;
+const OUT: u8 = 1;
+const IN: u8 = 2;
+
+/// Um sim ou não para cada pasta. `None` quando seria não para todas.
 struct Covered(Option<Vec<bool>>);
 
 impl Covered {
@@ -530,6 +543,8 @@ impl Catalog {
         for (word, removed) in words.iter_mut().zip(&self.removed) {
             *word &= !removed;
         }
+        let out = self.outside(&query.without);
+        self.leave_out(&out, &mut words);
         let in_base = words.iter().map(|w| w.count_ones() as usize).sum();
         let base = BitVecBuf::from_words(words);
 
@@ -543,7 +558,11 @@ impl Catalog {
                 let is_wanted = is_named
                     && query.wants(r.is_dir, &name)
                     && query.fits(|| self.data(Self::recent_ref(*i)));
-                r.alive && is_wanted && {
+                let is_out = || {
+                    let up = self.parent_slot(Self::recent_ref(*i));
+                    out.has(v.folders + i) || out.has(up)
+                };
+                r.alive && is_wanted && !is_out() && {
                     let masks: Vec<u64> = query.paths.iter().map(|p| p.mask(&name)).collect();
                     masks.is_empty() || path_match(&masks, self.parent_slot(Self::recent_ref(*i)))
                 }
@@ -559,6 +578,45 @@ impl Catalog {
             in_base,
             recent,
         }
+    }
+
+    /// As pastas nestes caminhos e tudo o que há dentro delas.
+    fn outside(&self, folders: &[String]) -> Covered {
+        let found = self.folders_at(folders);
+        if found.is_empty() {
+            return Covered(None);
+        }
+        let mut state = vec![UNKNOWN; self.view().folders + self.recent.len()];
+        found.into_iter().for_each(|slot| state[slot] = IN);
+        self.spread(state)
+    }
+
+    /// Apaga de um mapa de achados os que estão nestas pastas.
+    fn leave_out(&self, out: &Covered, words: &mut [u64]) {
+        let Covered(Some(inside)) = out else {
+            return;
+        };
+        let v = self.view();
+        let size = words.len().div_ceil(threads()).max(256);
+        std::thread::scope(|s| {
+            for (part, words) in words.chunks_mut(size).enumerate() {
+                s.spawn(move || {
+                    for (i, word) in words.iter_mut().enumerate() {
+                        let mut left = *word;
+                        while left != 0 {
+                            let bit = left.isolate_lowest_one();
+                            let item = (part * size + i) * 64 + left.trailing_zeros() as usize;
+                            let is_out = inside[self.parent_slot(item as u32)]
+                                || (v.folder.get(item) && inside[v.folder.rank(item)]);
+                            if is_out {
+                                *word ^= bit;
+                            }
+                            left ^= bit;
+                        }
+                    }
+                });
+            }
+        });
     }
 
     /// Quantos itens do arquivo de índice vêm antes deste nome.
@@ -759,21 +817,38 @@ impl Catalog {
 
     /// As pastas achadas e tudo o que há dentro delas, na numeração única de pastas.
     fn covered(&self, hits: &Hits) -> Covered {
-        const UNKNOWN: u8 = 0;
-        const OUT: u8 = 1;
-        const IN: u8 = 2;
         let v = self.view();
         let base = hits.base.view();
-        let slots = v.folders + self.recent.len();
-        let mut state = vec![UNKNOWN; slots];
-        let mut up = Vec::with_capacity(slots);
+        let mut state = vec![UNKNOWN; v.folders + self.recent.len()];
         let mut any = false;
         let mut item = v.folder.next_one(0, v.items);
-        while item < v.items {
+        for state in &mut state[..v.folders] {
             if base.get(item) {
-                state[up.len()] = IN;
+                *state = IN;
                 any = true;
             }
+            item = v.folder.next_one(item + 1, v.items);
+        }
+        for at in hits.recent.iter().filter_map(|r| Self::as_recent(r.1)) {
+            if self.recent[at].is_dir {
+                state[v.folders + at] = IN;
+                any = true;
+            }
+        }
+        if any {
+            self.spread(state)
+        } else {
+            Covered(None)
+        }
+    }
+
+    /// Leva o `IN` de cada pasta para as que estão dentro dela.
+    fn spread(&self, mut state: Vec<u8>) -> Covered {
+        let v = self.view();
+        let slots = state.len();
+        let mut up = Vec::with_capacity(slots);
+        let mut item = v.folder.next_one(0, v.items);
+        while item < v.items {
             up.push(self.parent_slot(item as u32) as u32);
             item = v.folder.next_one(item + 1, v.items);
         }
@@ -784,15 +859,6 @@ impl Catalog {
             } else {
                 (v.folders + i) as u32
             });
-        }
-        for at in hits.recent.iter().filter_map(|r| Self::as_recent(r.1)) {
-            if self.recent[at].is_dir {
-                state[v.folders + at] = IN;
-                any = true;
-            }
-        }
-        if !any {
-            return Covered(None);
         }
         let mut climb = Vec::new();
         for start in 0..slots {
