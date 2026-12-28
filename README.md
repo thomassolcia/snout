@@ -58,7 +58,7 @@ A janela lembra tamanho, posição, colunas, ordem e se estava em lista ou em gr
 
 A seleção funciona como no Explorer: Ctrl e Shift com o clique ou com as setas, um retângulo arrastado, Ctrl+A e inverter seleção. O rodapé passa a mostrar quantos itens estão selecionados e quanto ocupam, e copiar, recortar, excluir, propriedades e o menu do Windows valem para todos, mesmo em pastas diferentes.
 
-A lista muda sozinha quando o disco muda, e a seleção não pode escorregar para o vizinho. A janela guarda só as posições, em trechos, então selecionar setecentos mil itens pesa quase o mesmo que selecionar um. Quem sabe qual arquivo está em cada posição é o serviço, e é ele que leva a seleção de uma lista para a seguinte. Um arquivo apagado sai da seleção em vez de dar o lugar a outro.
+A lista muda sozinha quando o disco muda, e a seleção não pode escorregar para o vizinho. A janela guarda só as posições, em trechos, então selecionar setecentos mil itens pesa quase o mesmo que selecionar um. Quem sabe qual arquivo está em cada posição é o serviço, e é ele que leva a seleção de uma lista para a seguinte. Um arquivo renomeado ou movido no mesmo disco continua selecionado, e um apagado sai da seleção em vez de dar o lugar a outro.
 
 Mandar mais de um item para a Lixeira pergunta antes, com os nomes e o tamanho, e abrir muitos de uma vez também. Cada ação aceita até 50 mil itens, e o menu do Windows até mil, porque ele examina um por um.
 
@@ -99,7 +99,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, filtrar por tipo leva cerca de 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 479 KB, o serviço 830 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,6 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, filtrar por tipo leva cerca de 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 479 KB, o serviço 842 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,6 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -122,7 +122,7 @@ Durante a leitura completa ou a gravação de um índice novo, a memória do ser
 - A busca aceita termos separados por espaço, aspas e caminhos com `\`. Ainda não há curingas, `|`, `!` nem filtros como `ext:`.
 - Renomear e "Abrir com" valem para um item por vez.
 - Copiar ou mover para outra pasta é feito colando no Explorer. Ainda não há um "copiar para" na própria janela.
-- Renomear tira o item da seleção, porque para o serviço o nome novo é outro item.
+- Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
 - Ainda não há histórico, favoritos nem busca por tamanho ou data.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
 - Num volume sem diário, o serviço liga um de até 32 MB. Esse caso não foi testado, porque os dois discos daqui já tinham.
@@ -192,7 +192,7 @@ cargo test
 
 O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, a soma do rodapé e as seis ordens têm de bater com uma conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
 
-O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
+O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes, e quem só trocou de nome ou de pasta tem de continuar lá. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
 
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 
