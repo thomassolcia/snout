@@ -59,9 +59,9 @@ pub struct Form {
     titles: RefCell<Vec<HWND>>,
     /// As linhas que estão contando um problema, e por isso aparecem na cor do texto em vez de apagadas.
     troubles: RefCell<Vec<HWND>>,
-    list: Cell<HWND>,
-    /// A linha da lista que está sob o mouse.
-    hot: Cell<Option<u32>>,
+    lists: RefCell<Vec<HWND>>,
+    /// A linha que está sob o mouse, e em qual lista.
+    hot: Cell<Option<(HWND, u32)>>,
     /// O botão em âmbar, que é um só.
     main: Cell<HWND>,
 }
@@ -102,7 +102,7 @@ impl Form {
                 is_over: Cell::new(false),
                 titles: RefCell::default(),
                 troubles: RefCell::default(),
-                list: Cell::new(std::ptr::null_mut()),
+                lists: RefCell::default(),
                 hot: Cell::new(None),
                 main: Cell::new(std::ptr::null_mut()),
             })
@@ -136,12 +136,12 @@ impl Form {
         button
     }
 
-    /// A lista da tela, que é uma só. O leitor de tela dá a ela o nome do rótulo criado logo antes.
+    /// Uma lista. O leitor de tela dá a ela o nome do rótulo criado logo antes.
     pub fn list(&self, id: usize) -> HWND {
         let style = LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT;
         let style = style as u32 | WS_TABSTOP | WS_VSCROLL;
         let list = self.child(w!("LISTBOX"), "", style, id);
-        self.list.set(list);
+        self.lists.borrow_mut().push(list);
         list
     }
 
@@ -206,7 +206,7 @@ impl Form {
         match message.wParam as VIRTUAL_KEY {
             VK_ESCAPE => self.close(),
             VK_TAB => self.next(is_down(VK_SHIFT)),
-            VK_RETURN if message.hwnd != self.list.get() => {
+            VK_RETURN if !self.is_list(message.hwnd) => {
                 send(message.hwnd, BM_CLICK, 0, 0);
             }
             _ => return false,
@@ -214,10 +214,14 @@ impl Form {
         true
     }
 
+    fn is_list(&self, window: HWND) -> bool {
+        self.lists.borrow().contains(&window)
+    }
+
     /// Acende a linha da lista que está sob o mouse, coisa que este controle do Windows não faz sozinho.
     fn feel(&self, message: &MSG) {
-        let list = self.list.get();
-        if list.is_null() || message.hwnd != list {
+        let list = message.hwnd;
+        if !self.is_list(list) {
             return;
         }
         let hot = match message.message {
@@ -225,6 +229,7 @@ impl Form {
             WM_MOUSELEAVE => None,
             _ => return,
         };
+        let hot = hot.map(|row| (list, row));
         let old = self.hot.replace(hot);
         if old == hot {
             return;
@@ -238,7 +243,7 @@ impl Form {
         // SAFETY: a lista é nossa, e as estruturas vivem durante as chamadas.
         unsafe {
             TrackMouseEvent(&mut track);
-            for row in [old, hot].into_iter().flatten() {
+            for (list, row) in [old, hot].into_iter().flatten() {
                 InvalidateRect(list, &row_area(list, row), 0);
             }
         }
@@ -296,12 +301,9 @@ impl Form {
                 DeleteObject(font);
             }
         }
-        send(
-            self.list.get(),
-            LB_SETITEMHEIGHT,
-            0,
-            self.scale(ROW) as isize,
-        );
+        for list in self.lists.borrow().iter() {
+            send(*list, LB_SETITEMHEIGHT, 0, self.scale(ROW) as isize);
+        }
     }
 
     /// Veste a janela com as cores do tema em uso.
@@ -309,7 +311,9 @@ impl Form {
         let p = Palette::current();
         self.palette.set(p);
         p.frame(self.window);
-        p.control(self.list.get());
+        for list in self.lists.borrow().iter() {
+            p.control(*list);
+        }
         let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
         // SAFETY: a janela é nossa, e as áreas nulas querem dizer ela toda.
         unsafe { RedrawWindow(self.window, std::ptr::null(), std::ptr::null_mut(), all) };
@@ -346,15 +350,15 @@ impl Form {
         }
     }
 
-    /// Põe a lista dentro do contorno dela, com folga para não cobrir os cantos redondos.
-    pub fn place_list(&self, area: &RECT) {
+    /// Põe uma lista dentro do contorno dela, com folga para não cobrir os cantos redondos.
+    pub fn place_list(&self, list: HWND, area: &RECT) {
         let inside = paint::inset(area, self.scale(TIGHT));
         let (wide, tall) = (inside.right - inside.left, inside.bottom - inside.top);
         // SAFETY: a lista é nossa.
-        unsafe { MoveWindow(self.list.get(), inside.left, inside.top, wide, tall, 0) };
+        unsafe { MoveWindow(list, inside.left, inside.top, wide, tall, 0) };
     }
 
-    /// O contorno da lista. Quando ela está vazia e escondida, `empty` aparece no lugar.
+    /// O contorno de uma lista. Quando ela está vazia e escondida, `empty` aparece no lugar.
     pub fn draw_list_frame(&self, dc: HDC, area: &RECT, empty: Option<&[u16]>) {
         self.brush().frame(dc, area);
         if let Some(words) = empty {
@@ -377,7 +381,7 @@ impl Form {
         let is_chosen = item.itemState & ODS_SELECTED != 0;
         let back = if is_chosen {
             p.chosen
-        } else if self.hot.get() == Some(item.itemID) {
+        } else if self.hot.get() == Some((item.hwndItem, item.itemID)) {
             p.hover
         } else {
             p.back

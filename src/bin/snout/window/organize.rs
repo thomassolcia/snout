@@ -350,7 +350,7 @@ impl Screen for Organizer<'_> {
         line(self.news, NEWS_TOP, ROOM, LINE);
         line(self.name_title, NAME_TOP, LIST_WIDTH, TITLE);
         line(self.name_note, NOTE_TOP, LIST_WIDTH, LINE);
-        self.form.place_list(&self.list_area());
+        self.form.place_list(self.list, &self.list_area());
         let side = s(WIDTH - EDGE - BUTTON_WIDTH);
         let button = |window, top| place(window, side, s(top), s(BUTTON_WIDTH), s(BUTTON));
         for (window, at) in [(self.up, 0), (self.down, 1), (self.take, 2)] {

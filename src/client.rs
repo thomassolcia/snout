@@ -3,16 +3,17 @@
 //! Assim a janela nunca trava esperando, nem com o serviço parado ou lendo os discos. Se a pessoa digita mais rápido do que as respostas chegam, só a última busca é enviada.
 
 use crate::chosen::{Chosen, Selection};
+use crate::listing::Listing;
 use crate::pipe::connect;
 use crate::protocol::{
-    Ask, MAX_REPLY, MAX_ROWS, MAX_TEXT, Reply, Request, Results, Row, Search, read_message,
+    Ask, MAX_REPLY, MAX_ROWS, MAX_TEXT, PIECE, Reply, Request, Results, Row, Search, read_message,
     write_message,
 };
 use std::fs::File;
 use std::io;
 use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Intervalo entre as perguntas "mudou alguma coisa?", e entre tentativas com o serviço fora do ar ou ainda lendo os discos.
 const REFRESH: Duration = Duration::from_secs(1);
@@ -457,6 +458,60 @@ pub fn each_piece(
         request.first += MAX_ROWS;
     }
     Ok(())
+}
+
+/// Acerta com o serviço as pastas de rede desta pessoa e lê as que já estão na hora. O serviço não alcança essas pastas, porque a permissão de entrar nelas é da conta de quem está usando o computador.
+///
+/// Uma que não abriu, com o servidor desligado por exemplo, fica como estava na última leitura. O erro dela volta no fim, depois de todas as outras.
+pub fn share(stream: &mut File, folders: &[String], is_hurried: bool) -> io::Result<()> {
+    let mut ask = |ask| {
+        let request = Request {
+            ask,
+            list: 0,
+            first: 0,
+            count: 0,
+        };
+        for _ in 0..TRIES {
+            match talk(stream, &request)? {
+                Reply::Busy => std::thread::sleep(RETRY),
+                reply => return Ok(reply),
+            }
+        }
+        Err(io::Error::from(io::ErrorKind::TimedOut))
+    };
+    let all = Ask::Shared {
+        folders: folders.to_vec(),
+        is_hurried,
+    };
+    let Reply::Due(due) = ask(all)? else {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    };
+    let mut problem = Ok(());
+    for (folder, _) in folders.iter().zip(due).filter(|(_, is_due)| *is_due) {
+        let start = Instant::now();
+        let listing = match Listing::read(folder) {
+            Ok(listing) => listing,
+            Err(e) => {
+                problem = Err(e);
+                continue;
+            }
+        };
+        let cost = start.elapsed().as_millis() as u32;
+        let count = listing.bytes().len().div_ceil(PIECE);
+        for (at, bytes) in listing.bytes().chunks(PIECE).enumerate() {
+            let piece = Ask::Share {
+                folder: folder.clone(),
+                bytes: bytes.to_vec(),
+                is_first: at == 0,
+                is_last: at + 1 == count,
+                cost,
+            };
+            if ask(piece)? != Reply::Done {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        }
+    }
+    problem
 }
 
 fn talk(stream: &mut File, request: &Request) -> io::Result<Reply> {

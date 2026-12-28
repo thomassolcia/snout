@@ -5,8 +5,8 @@
 use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::menu::Command;
 use super::{App, is_down, send};
-use crate::excluded::{self, Added};
 use crate::picker::Purpose;
+use crate::{excluded, network};
 use snout::design::*;
 use snout::fold::to_utf16;
 use snout::hotkey::{self, Flaw, HotKey};
@@ -17,6 +17,7 @@ use snout::setup::SETTINGS;
 use snout::text::{Text, plain, text};
 use std::cell::RefCell;
 use std::io;
+use std::path::Path;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows_sys::Win32::UI::Controls::{
@@ -32,18 +33,21 @@ const ROOM: i32 = WIDTH - EDGE * 2;
 const KEY_TOP: i32 = TOP;
 const FIELD_TOP: i32 = KEY_TOP + TITLE + LINE + TIGHT;
 const KEY_NEWS: i32 = FIELD_TOP + BUTTON + TIGHT;
-const FOLDERS_TOP: i32 = KEY_NEWS + LINE + LARGE;
-const LIST_TOP: i32 = FOLDERS_TOP + TITLE + LINE + TIGHT;
-const LIST_TALL: i32 = list_tall(4);
-const FOLDERS_NEWS: i32 = LIST_TOP + LIST_TALL + TIGHT;
-const RULE_TOP: i32 = FOLDERS_NEWS + LINE + SMALL;
-const BOXES_TOP: i32 = RULE_TOP + MARGIN;
+/// As duas partes com uma lista de pastas são iguais por dentro.
+const OUT_TOP: i32 = KEY_NEWS + LINE + LARGE;
+const NETWORK_TOP: i32 = OUT_TOP + LISTS_NEWS + LINE + LARGE;
+const LIST_TOP: i32 = TITLE + LINE + TIGHT;
+const LIST_TALL: i32 = list_tall(3);
+const LISTS_NEWS: i32 = LIST_TOP + LIST_TALL + TIGHT;
+const RULE_TOP: i32 = NETWORK_TOP + LISTS_NEWS + LINE;
+const BOXES_TOP: i32 = RULE_TOP + SMALL;
 const HEIGHT: i32 = BOXES_TOP + ROW * BOXES.len() as i32 + EDGE;
 
-/// Os botões ao lado da lista não passam dela, e o de fechar, ao lado das caixas de marcar, não chega na linha acima delas.
+/// Os botões ao lado de uma lista não passam dela, e o de fechar, ao lado das caixas de marcar, não chega na linha acima delas. A tela inteira cabe num monitor de 1080 linhas a 150%, com a barra de tarefas e o título.
 const _: () = {
     assert!(BUTTON * 2 + SMALL <= LIST_TALL);
     assert!(HEIGHT - EDGE - BUTTON >= BOXES_TOP);
+    assert!(HEIGHT * 3 / 2 <= 1080 - 120);
 };
 /// O que cada caixa de marcar liga e desliga, que é o mesmo que a linha do menu faz.
 const BOXES: [Command; 3] = [Command::KeepHistory, Command::FilterBar, Command::OnTop];
@@ -51,31 +55,141 @@ const BOXES: [Command; 3] = [Command::KeepHistory, Command::FilterBar, Command::
 /// Número de cada controle nos avisos do Windows.
 const KEY: usize = 1;
 const FORGET: usize = 2;
-const LIST: usize = 3;
-const ADD: usize = 4;
-const TAKE: usize = 5;
-const CLOSE: usize = 6;
-const FIRST_BOX: usize = 7;
+const CLOSE: usize = 3;
+/// A lista, o botão de pôr e o de tirar, primeiro da parte de cima.
+const LISTS: [[usize; 3]; 2] = [[4, 5, 6], [7, 8, 9]];
+const FIRST_BOX: usize = 10;
 
-struct Options<'a> {
-    app: &'a App,
-    form: Form,
-    /// Os dois títulos e a explicação de cada um.
-    titles: [HWND; 2],
-    notes: [HWND; 2],
-    /// O campo que recebe a combinação e o botão que a tira.
-    key: HWND,
-    forget: HWND,
+/// Cada lista de pastas, na ordem em que aparecem.
+#[derive(Clone, Copy, PartialEq)]
+enum Which {
+    Out,
+    Network,
+}
+
+impl Which {
+    const ALL: [Self; 2] = [Self::Out, Self::Network];
+
+    fn title(self, t: &Text) -> &'static str {
+        match self {
+            Self::Out => t.without_title,
+            Self::Network => t.network_title,
+        }
+    }
+
+    fn note(self, t: &Text) -> &'static str {
+        match self {
+            Self::Out => t.without_note,
+            Self::Network => t.network_note,
+        }
+    }
+
+    fn none(self, t: &Text) -> &'static str {
+        match self {
+            Self::Out => t.without_none,
+            Self::Network => t.network_none,
+        }
+    }
+
+    fn load(self) -> io::Result<Vec<String>> {
+        match self {
+            Self::Out => excluded::load(SETTINGS),
+            Self::Network => network::load(SETTINGS),
+        }
+    }
+
+    fn remove(self, folder: &str) -> io::Result<()> {
+        match self {
+            Self::Out => excluded::remove(SETTINGS, folder),
+            Self::Network => network::remove(SETTINGS, folder),
+        }
+    }
+
+    /// Põe a pasta na lista. Devolve a posição dela, se estiver lá, e o que dizer.
+    fn put(self, folder: &Path, t: &Text) -> io::Result<(Option<usize>, String, bool)> {
+        let full = |most: usize| t.without_full.replace('*', &most.to_string());
+        let (at, line, is_trouble) = match self {
+            Self::Out => match excluded::leave_out(SETTINGS, folder)? {
+                excluded::Added::New(at) => (Some(at), String::new(), false),
+                excluded::Added::Old(at) => (Some(at), t.without_old.to_owned(), false),
+                excluded::Added::Full => (None, full(excluded::MOST), true),
+                excluded::Added::Far => (None, t.without_far.to_owned(), true),
+            },
+            Self::Network => match network::include(SETTINGS, folder)? {
+                network::Added::New(at) => (Some(at), t.network_new.to_owned(), false),
+                network::Added::Old(at) => (Some(at), t.network_old.to_owned(), false),
+                network::Added::Full => (None, full(network::MOST), true),
+                network::Added::Near => (None, t.network_near.to_owned(), true),
+            },
+        };
+        Ok((at, line, is_trouble))
+    }
+}
+
+/// Uma lista de pastas e o que há em volta dela.
+struct Folders {
+    which: Which,
+    top: i32,
+    title: HWND,
+    note: HWND,
     list: HWND,
     add: HWND,
     take: HWND,
-    /// O que aconteceu com a última mudança, uma linha para a combinação e outra para as pastas.
-    news: [HWND; 2],
-    boxes: [HWND; BOXES.len()],
-    close: HWND,
-    folders: RefCell<Vec<String>>,
+    /// O que aconteceu com a última mudança.
+    news: HWND,
+    all: RefCell<Vec<String>>,
 }
 
+impl Folders {
+    // A ordem de criação é a do Tab, e o leitor de tela dá à lista o nome do rótulo que vem antes dela.
+    fn new(form: &Form, which: Which, t: &Text) -> Self {
+        let [list, add, take] = LISTS[which as usize];
+        let (note, title) = (form.line(which.note(t)), form.title(which.title(t)));
+        Self {
+            which,
+            top: [OUT_TOP, NETWORK_TOP][which as usize],
+            title,
+            note,
+            list: form.list(list),
+            add: form.button(t.add, add),
+            take: form.button(t.take, take),
+            news: form.line(""),
+            all: RefCell::default(),
+        }
+    }
+
+    fn picked(&self) -> Option<usize> {
+        let at = send(self.list, LB_GETCURSEL, 0, 0);
+        usize::try_from(at)
+            .ok()
+            .filter(|at| *at < self.all.borrow().len())
+    }
+
+    /// O contorno da lista, que também guarda o lugar dela quando está vazia.
+    fn area(&self, form: &Form) -> RECT {
+        let s = |n| form.scale(n);
+        RECT {
+            left: s(EDGE),
+            top: s(self.top + LIST_TOP),
+            right: s(WIDTH - EDGE - BUTTON_WIDTH - SMALL),
+            bottom: s(self.top + LIST_TOP + LIST_TALL),
+        }
+    }
+}
+struct Options<'a> {
+    app: &'a App,
+    form: Form,
+    key_title: HWND,
+    key_note: HWND,
+    /// O campo que recebe a combinação e o botão que a tira.
+    key: HWND,
+    forget: HWND,
+    /// O que aconteceu com a combinação.
+    key_news: HWND,
+    folders: [Folders; 2],
+    boxes: [HWND; BOXES.len()],
+    close: HWND,
+}
 /// Por que a combinação não serve, para mostrar abaixo do campo.
 fn reason(t: &Text, flaw: &Flaw, name: &str) -> String {
     match flaw {
@@ -106,6 +220,14 @@ impl App {
             self.search();
         }
     }
+
+    /// Passa a acompanhar estas pastas de rede. As que saíram somem da busca na mesma rodada.
+    fn share(&self, folders: &[String]) {
+        if self.rounds.change(folders) {
+            self.watch_network(false);
+            self.rounds.start(false);
+        }
+    }
 }
 
 impl<'a> Options<'a> {
@@ -117,33 +239,29 @@ impl<'a> Options<'a> {
             app.window,
             [WIDTH, HEIGHT],
         )?;
-        // A ordem de criação é a do Tab, e o leitor de tela dá à lista o nome do rótulo que vem antes dela.
         let (key_title, key_note) = (form.title(t.key_title), form.line(t.key_note));
         let (key, forget) = (form.button("", KEY), form.button(t.take, FORGET));
-        let key_news = form.line("");
-        let (list_note, list_title) = (form.line(t.without_note), form.title(t.without_title));
         let options = Options {
             app,
-            titles: [key_title, list_title],
-            notes: [key_note, list_note],
+            key_title,
+            key_note,
             key,
             forget,
-            list: form.list(LIST),
-            add: form.button(t.add, ADD),
-            take: form.button(t.take, TAKE),
-            news: [key_news, form.line("")],
+            key_news: form.line(""),
+            folders: Which::ALL.map(|which| Folders::new(&form, which, t)),
             boxes: std::array::from_fn(|at| {
                 let style = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
                 let label = plain(super::menu::label(t, BOXES[at]));
                 form.child(w!("BUTTON"), &label, style, FIRST_BOX + at)
             }),
             close: form.main_button(t.close, CLOSE),
-            folders: RefCell::default(),
             form,
         };
         Form::prepare(&options);
         options.show_key();
-        options.show_folders(None);
+        for folders in &options.folders {
+            options.show_folders(folders, None);
+        }
         for (at, command) in BOXES.into_iter().enumerate() {
             options.show_box(at, command);
         }
@@ -191,7 +309,7 @@ impl<'a> Options<'a> {
             Ok(()) => self.change_key(Some(chosen)),
             Err(flaw) => {
                 let name = chosen.name(text().space_bar);
-                self.tell(0, &reason(text(), &flaw, &name), true);
+                self.tell_key(&reason(text(), &flaw, &name), true);
             }
         }
     }
@@ -199,7 +317,7 @@ impl<'a> Options<'a> {
     fn change_key(&self, chosen: Option<HotKey>) {
         match hotkey::change(chosen) {
             Ok(()) => self.show_key(),
-            Err(error) => self.tell(0, &explain(&error), true),
+            Err(error) => self.tell_key(&explain(&error), true),
         }
     }
 
@@ -218,95 +336,83 @@ impl<'a> Options<'a> {
     fn show_key(&self) {
         self.write_key();
         let Some(now) = hotkey::load(SETTINGS) else {
-            return self.tell(0, text().key_hint, false);
+            return self.tell_key(text().key_hint, false);
         };
         let name = now.name(text().space_bar);
         if hotkey::is_waiting() {
-            self.tell(0, &text().key_ready.replace('*', &name), false);
+            self.tell_key(&text().key_ready.replace('*', &name), false);
         } else {
-            self.tell(0, &reason(text(), &Flaw::Taken, &name), true);
+            self.tell_key(&reason(text(), &Flaw::Taken, &name), true);
         }
     }
 
-    /// Conta o que aconteceu, na linha da combinação ou na das pastas.
-    fn tell(&self, which: usize, line: &str, is_trouble: bool) {
-        self.form.tell(self.news[which], line, is_trouble);
+    fn tell_key(&self, line: &str, is_trouble: bool) {
+        self.form.tell(self.key_news, line, is_trouble);
     }
 
     /// Mostra as pastas guardadas, com esta escolhida.
-    fn show_folders(&self, chosen: Option<usize>) {
-        let (folders, trouble) = match excluded::load(SETTINGS) {
-            Ok(folders) => (folders, String::new()),
+    fn show_folders(&self, folders: &Folders, chosen: Option<usize>) {
+        let (all, trouble) = match folders.which.load() {
+            Ok(all) => (all, String::new()),
             Err(error) => (Vec::new(), explain(&error)),
         };
-        self.tell(1, &trouble, !trouble.is_empty());
-        send(self.list, LB_RESETCONTENT, 0, 0);
-        for folder in &folders {
-            send(self.list, LB_ADDSTRING, 0, wide(folder).as_ptr() as isize);
+        self.form.tell(folders.news, &trouble, !trouble.is_empty());
+        let list = folders.list;
+        send(list, LB_RESETCONTENT, 0, 0);
+        for folder in &all {
+            send(list, LB_ADDSTRING, 0, wide(folder).as_ptr() as isize);
         }
-        if let Some(at) = chosen.filter(|_| !folders.is_empty()) {
-            send(self.list, LB_SETCURSEL, at.min(folders.len() - 1), 0);
+        if let Some(at) = chosen.filter(|_| !all.is_empty()) {
+            send(list, LB_SETCURSEL, at.min(all.len() - 1), 0);
         }
-        let how = if folders.is_empty() {
-            SW_HIDE
-        } else {
-            SW_SHOWNA
-        };
+        let how = if all.is_empty() { SW_HIDE } else { SW_SHOWNA };
         // SAFETY: a lista é nossa.
-        unsafe { ShowWindow(self.list, how) };
-        self.app.leave_out(&folders);
-        self.folders.replace(folders);
-        self.folder_picked();
+        unsafe { ShowWindow(list, how) };
+        match folders.which {
+            Which::Out => self.app.leave_out(&all),
+            // Uma lista que não deu para ler não quer dizer que as pastas saíram.
+            Which::Network if trouble.is_empty() => self.app.share(&all),
+            Which::Network => {}
+        }
+        folders.all.replace(all);
+        self.folder_picked(folders);
         super::repaint(self.form.window);
     }
 
-    fn picked_folder(&self) -> Option<usize> {
-        let at = send(self.list, LB_GETCURSEL, 0, 0);
-        usize::try_from(at)
-            .ok()
-            .filter(|at| *at < self.folders.borrow().len())
+    fn folder_picked(&self, folders: &Folders) {
+        let is_any = folders.picked().is_some();
+        self.form.enable(folders.take, is_any, folders.add);
     }
 
-    fn folder_picked(&self) {
-        let is_any = self.picked_folder().is_some();
-        self.form.enable(self.take, is_any, self.add);
-    }
-
-    fn add(&self) {
-        let picked = match self
-            .app
-            .ask_folder(self.form.window, Purpose::LeaveOut, 0, &[])
-        {
+    fn add(&self, folders: &Folders) {
+        let owner = self.form.window;
+        let picked = match self.app.ask_folder(owner, Purpose::Folder, 0, &[]) {
             Ok(Some(picked)) => picked,
             Ok(None) => return,
-            Err(error) => return self.tell(1, &explain(&error), true),
+            Err(error) => return self.form.tell(folders.news, &explain(&error), true),
         };
-        match excluded::leave_out(SETTINGS, &picked) {
-            Ok(Added::New(at)) => self.show_folders(Some(at)),
-            Ok(Added::Old(at)) => {
-                self.show_folders(Some(at));
-                self.tell(1, text().without_old, false);
+        let (line, is_trouble) = match folders.which.put(&picked, text()) {
+            Ok((at, line, is_trouble)) => {
+                if at.is_some() {
+                    self.show_folders(folders, at);
+                }
+                (line, is_trouble)
             }
-            Ok(Added::Full) => {
-                let most = excluded::MOST.to_string();
-                self.tell(1, &text().without_full.replace('*', &most), true);
-            }
-            Ok(Added::Far) => self.tell(1, text().without_far, true),
-            Err(error) => self.tell(1, &explain(&error), true),
-        }
+            Err(error) => (explain(&error), true),
+        };
+        self.form.tell(folders.news, &line, is_trouble);
     }
 
-    fn take(&self) {
-        let Some(at) = self.picked_folder() else {
+    fn take(&self, folders: &Folders) {
+        let Some(at) = folders.picked() else {
             return;
         };
-        let folder = self.folders.borrow()[at].clone();
-        match excluded::remove(SETTINGS, &folder) {
-            Ok(()) => self.show_folders(Some(at)),
-            Err(error) => self.tell(1, &explain(&error), true),
+        let folder = folders.all.borrow()[at].clone();
+        match folders.which.remove(&folder) {
+            Ok(()) => self.show_folders(folders, Some(at)),
+            Err(error) => self.form.tell(folders.news, &explain(&error), true),
         }
     }
-
     fn show_box(&self, at: usize, command: Command) {
         let is_on = self.app.state(command).1;
         send(self.boxes[at], BM_SETCHECK, is_on as usize, 0);
@@ -321,9 +427,17 @@ impl<'a> Options<'a> {
                 unsafe { SetFocus(self.key) };
                 self.change_key(None);
             }
-            ADD => self.add(),
-            TAKE => self.take(),
             CLOSE => self.form.close(),
+            _ if id < FIRST_BOX => {
+                for folders in &self.folders {
+                    let [_, add, take] = LISTS[folders.which as usize];
+                    if id == add {
+                        self.add(folders);
+                    } else if id == take {
+                        self.take(folders);
+                    }
+                }
+            }
             _ => {
                 let at = id - FIRST_BOX;
                 if let Some(command) = BOXES.get(at) {
@@ -334,27 +448,19 @@ impl<'a> Options<'a> {
         }
     }
 
-    /// O contorno da lista, que também guarda o lugar dela quando está vazia.
-    fn list_area(&self) -> RECT {
-        let s = |n| self.form.scale(n);
-        RECT {
-            left: s(EDGE),
-            top: s(LIST_TOP),
-            right: s(WIDTH - EDGE - BUTTON_WIDTH - SMALL),
-            bottom: s(LIST_TOP + LIST_TALL),
-        }
-    }
     fn paint(&self) {
         let (p, s) = (self.form.palette.get(), |n| self.form.scale(n));
-        let is_empty = self.folders.borrow().is_empty();
-        let none = to_utf16(text().without_none.as_bytes());
         let mut job = PAINTSTRUCT::default();
         // SAFETY: a folha vale entre as duas chamadas.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, p.back);
-            let empty = is_empty.then_some(&none[..]);
-            self.form.draw_list_frame(dc, &self.list_area(), empty);
+            for folders in &self.folders {
+                let none = to_utf16(folders.which.none(text()).as_bytes());
+                let empty = folders.all.borrow().is_empty().then_some(&none[..]);
+                self.form
+                    .draw_list_frame(dc, &folders.area(&self.form), empty);
+            }
             let rule = RECT {
                 left: s(EDGE),
                 top: s(RULE_TOP),
@@ -387,7 +493,11 @@ impl<'a> Options<'a> {
     }
     fn draw_folder(&self, item: &DRAWITEMSTRUCT) {
         let p = self.form.palette.get();
-        if let Some(folder) = self.folders.borrow().get(item.itemID as usize) {
+        let mut lists = self.folders.iter();
+        let Some(folders) = lists.find(|folders| folders.list == item.hwndItem) else {
+            return;
+        };
+        if let Some(folder) = folders.all.borrow().get(item.itemID as usize) {
             let (area, is_chosen) = self.form.draw_row(item);
             let color = if is_chosen { p.on_chosen } else { p.text };
             let units = to_utf16(folder.as_bytes());
@@ -445,19 +555,23 @@ impl Screen for Options<'_> {
         };
         let side = s(WIDTH - EDGE - BUTTON_WIDTH);
         let button = |window, top| place(window, side, top, s(BUTTON_WIDTH), s(BUTTON));
-        for (at, top) in [KEY_TOP, FOLDERS_TOP].into_iter().enumerate() {
-            place(self.titles[at], s(EDGE), s(top), s(ROOM), s(TITLE));
-            place(self.notes[at], s(EDGE), s(top + TITLE), s(ROOM), s(LINE));
-        }
-        for (at, top) in [KEY_NEWS, FOLDERS_NEWS].into_iter().enumerate() {
-            place(self.news[at], s(EDGE), s(top), s(ROOM), s(LINE));
-        }
+        let line = |window, top, tall| place(window, s(EDGE), s(top), s(ROOM), s(tall));
+        line(self.key_title, KEY_TOP, TITLE);
+        line(self.key_note, KEY_TOP + TITLE, LINE);
+        line(self.key_news, KEY_NEWS, LINE);
         let wide = side - s(EDGE + SMALL);
         place(self.key, s(EDGE), s(FIELD_TOP), wide, s(BUTTON));
         button(self.forget, s(FIELD_TOP));
-        self.form.place_list(&self.list_area());
-        button(self.add, s(LIST_TOP));
-        button(self.take, s(LIST_TOP + BUTTON + SMALL));
+        for folders in &self.folders {
+            let top = folders.top;
+            line(folders.title, top, TITLE);
+            line(folders.note, top + TITLE, LINE);
+            line(folders.news, top + LISTS_NEWS, LINE);
+            self.form
+                .place_list(folders.list, &folders.area(&self.form));
+            button(folders.add, s(top + LIST_TOP));
+            button(folders.take, s(top + LIST_TOP + BUTTON + SMALL));
+        }
         for (at, window) in self.boxes.into_iter().enumerate() {
             // Um pouco para fora, porque o contorno do foco passa em volta da caixa, e é a caixa que se alinha com o resto.
             let (left, top) = (s(EDGE - TIGHT), s(BOXES_TOP + ROW * at as i32));
@@ -471,11 +585,12 @@ impl Screen for Options<'_> {
             return true;
         }
         let is_take = message.message == WM_KEYDOWN && key == VK_DELETE;
-        if is_take && message.hwnd == self.list {
-            self.take();
-            return true;
+        let mut lists = self.folders.iter();
+        let list = lists.find(|folders| is_take && folders.list == message.hwnd);
+        if let Some(folders) = list {
+            self.take(folders);
         }
-        false
+        list.is_some()
     }
 
     fn handle(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
@@ -483,8 +598,14 @@ impl Screen for Options<'_> {
             // O seletor já apaga esta janela quando aparece, mas até lá passa um instante.
             WM_COMMAND | WM_CLOSE if self.app.is_asking() => {}
             WM_COMMAND => match (w & 0xFFFF, (w >> 16) as u32) {
-                (LIST, LBN_SELCHANGE) => self.folder_picked(),
-                (LIST, _) => return None,
+                (id, code) if LISTS.iter().any(|list| list[0] == id) => {
+                    if code != LBN_SELCHANGE {
+                        return None;
+                    }
+                    for folders in self.folders.iter().filter(|f| f.list == l as HWND) {
+                        self.folder_picked(folders);
+                    }
+                }
                 (id, BN_CLICKED) => self.clicked(id),
                 _ => return None,
             },
@@ -537,13 +658,26 @@ mod tests {
         let fits = |line: &str, room| ruler.fits(line, Letter::Normal, room);
         for t in BOTH {
             let name = LONGEST.name(t.space_bar);
-            for title in [t.key_title, t.without_title] {
+            for title in [t.key_title, t.without_title, t.network_title] {
                 ruler.fits(title, Letter::Strong, ROOM);
             }
-            for line in [t.key_note, t.key_hint, t.without_note, t.without_old] {
+            let lines = [
+                t.key_note,
+                t.key_hint,
+                t.without_note,
+                t.without_old,
+                t.without_far,
+                t.network_note,
+                t.network_new,
+                t.network_old,
+                t.network_near,
+            ];
+            for line in lines {
                 fits(line, ROOM);
             }
-            fits(t.without_far, ROOM);
+            for line in [t.without_none, t.network_none] {
+                fits(line, ROOM - BUTTON_WIDTH - SMALL - MARGIN * 2);
+            }
             fits(&t.without_full.replace('*', "30"), ROOM);
             fits(&t.key_ready.replace('*', &name), ROOM);
             for flaw in [Flaw::Key, Flaw::Few, Flaw::Types("ß".into()), Flaw::Taken] {

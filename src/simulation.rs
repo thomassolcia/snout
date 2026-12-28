@@ -2315,6 +2315,50 @@ fn gravacao_do_indice_espera_a_escolha() {
     });
 }
 
+/// A janela lê a pasta com a permissão de quem a abriu e manda a lista pelo canal de verdade.
+#[cfg(windows)]
+#[test]
+fn pasta_de_rede_vai_da_janela_para_o_servico() {
+    use crate::client::share;
+    let name = format!("snout-rede-{}", std::process::id());
+    let base = std::env::temp_dir().join(&name);
+    std::fs::create_dir_all(base.join("dentro")).unwrap();
+    // Nomes bastantes para a lista não caber num pedaço só.
+    let many = 3000;
+    let long = "x".repeat(100);
+    for i in 0..many {
+        std::fs::write(base.join(format!("dentro\\{i} {long}.tmp")), b"oi").unwrap();
+    }
+    let folders = [base.to_str().unwrap().to_owned()];
+    with_service(88, |engine, disks, open| {
+        engine.tick();
+        let mut stream = open().stream;
+        share(&mut stream, &folders, false).unwrap();
+        let mut window = open();
+        let inside = format!("{name}\\dentro\\ .tmp tamanho:2");
+        assert_eq!(window.search(&inside, Order::Name, false).len(), many);
+        // O que mudou aparece na rodada seguinte, sem repetir o resto.
+        std::fs::remove_file(base.join(format!("dentro\\7 {long}.tmp"))).unwrap();
+        let start = Instant::now();
+        while window.search(&inside, Order::Name, false).len() == many {
+            share(&mut stream, &folders, true).unwrap();
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(window.search(&inside, Order::Name, false).len(), many - 1);
+
+        // Uma que não abre fica como estava, e as outras seguem.
+        let lost = [folders[0].clone(), r"C:\snout não existe".to_owned()];
+        assert!(share(&mut stream, &lost, false).is_err());
+        assert_eq!(window.search(&inside, Order::Name, false).len(), many - 1);
+        share(&mut stream, &[], false).unwrap();
+        let mut found = window.search("", Order::Name, false);
+        found.sort();
+        assert_eq!(found, disks.rows());
+    });
+    std::fs::remove_dir_all(base).unwrap();
+}
+
 /// Quem escolhe os arquivos e só então encaixa o pendrive não pode perder a escolha.
 #[cfg(windows)]
 #[test]

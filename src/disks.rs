@@ -190,7 +190,8 @@ pub struct Disks {
     /// Discos cujo diário já não cobre o que falta. O índice antigo deles vale até o novo ficar pronto.
     stale: Vec<Disk>,
     refused: Vec<(Disk, Instant)>,
-    is_hurried: bool,
+    /// Discos sem diário em que a janela pode ter acabado de mexer.
+    hurried: Vec<Disk>,
 }
 
 impl Disks {
@@ -209,7 +210,7 @@ impl Disks {
             walked: Vec::new(),
             stale: Vec::new(),
             refused: Vec::new(),
-            is_hurried: false,
+            hurried: Vec::new(),
         }
     }
 
@@ -222,6 +223,7 @@ impl Disks {
         self.here = look(letters, &self.here);
         let here = &self.here;
         self.stale.retain(|disk| here.contains(disk));
+        self.hurried.retain(|disk| here.contains(disk));
         self.walked.retain(|walked| here.contains(&walked.disk));
         // Um disco que saiu e voltou merece outra chance.
         self.refused
@@ -277,14 +279,14 @@ impl Disks {
         if let Some(disk) = missing {
             return Some((*disk, true));
         }
-        if !is_watched && !self.is_hurried {
+        if !is_watched && self.hurried.is_empty() {
             return None;
         }
         let is_due = |disk: &&Disk| {
             let mut walked = self.walked.iter();
             let last = walked.find(|walked| walked.disk == **disk);
             last.is_none_or(|last| {
-                let has_reason = self.is_hurried || disk.free() != last.free;
+                let has_reason = self.hurried.contains(disk) || disk.free() != last.free;
                 last.read.is_old(WALK_REST, has_reason)
             })
         };
@@ -293,11 +295,11 @@ impl Disks {
             .filter(|disk| !is_refused(disk))
             .find(is_due)
             .copied();
-        self.is_hurried &= old.is_none() && self.here.iter().any(|disk| disk.way == Way::Walk);
         old.map(|disk| (disk, false))
     }
 
     fn start(&mut self, disk: Disk, is_new: bool) -> io::Result<()> {
+        self.hurried.retain(|other| *other != disk);
         let path = self.apart.clone();
         let read = move || {
             if is_new {
@@ -390,7 +392,8 @@ impl Source for Disks {
     }
 
     fn hurry(&mut self) {
-        self.is_hurried = true;
+        let walked = self.here.iter().filter(|disk| disk.way == Way::Walk);
+        self.hurried = walked.copied().collect();
     }
 }
 

@@ -2,7 +2,7 @@
 //!
 //! O índice é um só para o computador inteiro, então isto não muda o índice: a lista vai junto com cada busca, e só vale para quem a fez.
 
-use crate::lists;
+use crate::{lists, network};
 use snout::protocol::{MAX_WITHOUT, MAX_WITHOUT_TEXT};
 use std::io;
 use std::path::Path;
@@ -18,7 +18,7 @@ pub enum Added {
     Old(usize),
     /// Não cabe mais nenhuma, e nada mudou.
     Full,
-    /// Não fica num disco deste computador, então já não aparecia.
+    /// Fica na rede e não está entre as pastas de rede da busca, então já não aparecia.
     Far,
 }
 
@@ -38,7 +38,17 @@ fn size(folders: &[String]) -> usize {
 
 /// Deixa de fora uma pasta que a pessoa escolheu.
 pub fn leave_out(key: &str, folder: &Path) -> io::Result<Added> {
-    real_path(folder)?.map_or(Ok(Added::Far), |real| add(key, &real))
+    if let Some(real) = real_path(folder)? {
+        return add(key, &real);
+    }
+    // As pastas de rede ficam no índice com o caminho pelo qual entraram na busca.
+    let folder = folder.to_str().unwrap_or_default();
+    let shared = network::load(key)?;
+    if shared.iter().any(|shared| is_under(folder, shared)) {
+        add(key, folder)
+    } else {
+        Ok(Added::Far)
+    }
 }
 
 fn add(key: &str, folder: &str) -> io::Result<Added> {
@@ -61,7 +71,7 @@ pub fn remove(key: &str, folder: &str) -> io::Result<()> {
 }
 
 /// Se `folder` é esta outra pasta ou está dentro dela.
-fn is_under(folder: &str, other: &str) -> bool {
+pub fn is_under(folder: &str, other: &str) -> bool {
     let (folder, other) = (folder.to_lowercase(), other.to_lowercase());
     let rest = folder.strip_prefix(other.trim_end_matches('\\'));
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))

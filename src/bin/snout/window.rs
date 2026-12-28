@@ -24,7 +24,8 @@ use crate::excluded;
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::format::Local;
 use crate::history::{self, Trail};
-use crate::picker::{EXPORTED, LINKED, Purpose};
+use crate::network::{self, Rounds};
+use crate::picker::{CHANGED, EXPORTED, LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
 use crate::thumbs::Thumbs;
@@ -88,6 +89,9 @@ const PATIENCE: Duration = Duration::from_millis(50);
 /// O relógio que devolve o rodapé à contagem dos itens, e quanto um aviso fica nele, em milissegundos.
 const QUIET: usize = 1;
 const SAID_FOR: u32 = 5000;
+/// O relógio das pastas de rede, e de quanto em quanto tempo uma rodada começa.
+const AGAIN: usize = 3;
+const ROUND_AFTER: u32 = 60_000;
 
 /// Como a janela aparece para quem nunca a abriu.
 const FIRST: Settings = Settings {
@@ -189,6 +193,9 @@ struct App {
     lost: RefCell<Option<Lost>>,
     /// As pastas que não aparecem nos resultados.
     without: RefCell<Vec<String>>,
+    /// As pastas de rede, e se elas estão sendo relidas de tempos em tempos.
+    rounds: Rounds,
+    is_watching: Cell<bool>,
     /// O processo que está perguntando por uma pasta, ou zero, e o que ele respondeu.
     asking: Cell<u32>,
     answer: RefCell<Option<PathBuf>>,
@@ -366,6 +373,8 @@ pub fn run() -> io::Result<()> {
             stars: Cell::new(std::ptr::null_mut()),
             lost: RefCell::default(),
             without: RefCell::new(excluded::load(SETTINGS).unwrap_or_default()),
+            rounds: Rounds::new(PIPE, network::load(SETTINGS).unwrap_or_default()),
+            is_watching: Cell::new(false),
             asking: Cell::new(0),
             answer: RefCell::default(),
             palette: Cell::new(Palette::current()),
@@ -392,6 +401,9 @@ pub fn run() -> io::Result<()> {
             app.search();
         }
         app.arrived();
+        // Mesmo sem nenhuma pasta, porque o serviço pode ter guardado uma que saiu da lista com ele parado.
+        app.rounds.start(false);
+        app.watch_network(false);
         SetFocus(edit);
         // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
         std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
@@ -1261,7 +1273,10 @@ impl App {
             PREVIEWED => self.previewed(),
             PICTURED => self.pictured(),
             LINKED if w > 0 => self.say(linked(text(), Local::current(), w)),
-            EXPORTED if l != 0 => self.say(exported(text(), Local::current(), w)),
+            EXPORTED if l != 0 => {
+                self.say(exported(text(), Local::current(), w));
+                self.rounds.start(true);
+            }
             EXPORTED => {
                 self.stop_saying();
                 self.note();
@@ -1271,6 +1286,8 @@ impl App {
                 self.note();
             }
             WM_TIMER if w == LATE => self.pane_is_late(),
+            WM_TIMER if w == AGAIN => self.rounds.start(false),
+            CHANGED => self.rounds.start(true),
             CALLED => {
                 // SAFETY: a janela é nossa.
                 unsafe {
@@ -1289,6 +1306,7 @@ impl App {
             WM_SIZE => {
                 let is_hidden = w as u32 == SIZE_MINIMIZED;
                 self.client.pause(is_hidden);
+                self.watch_network(is_hidden);
                 if !is_hidden {
                     self.arrange();
                 }
@@ -1579,6 +1597,25 @@ impl App {
         }
         self.note();
         self.follow_pane();
+    }
+
+    /// Liga ou desliga o relógio das pastas de rede. Com a janela minimizada ninguém vai ver o que mudou nelas.
+    fn watch_network(&self, is_hidden: bool) {
+        let is_on = !is_hidden && self.rounds.has_folders();
+        if self.is_watching.replace(is_on) == is_on {
+            return;
+        }
+        // SAFETY: a janela é nossa.
+        unsafe {
+            if is_on {
+                SetTimer(self.window, AGAIN, ROUND_AFTER, None);
+            } else {
+                KillTimer(self.window, AGAIN);
+            }
+        }
+        if is_on {
+            self.rounds.start(false);
+        }
     }
 
     /// Põe um aviso no rodapé por alguns segundos, ou até a pessoa buscar ou escolher outra coisa.
