@@ -1,38 +1,50 @@
 //! A janela: um campo de busca, a lista e uma linha de situação, todos controles do próprio Windows.
 //!
 //! A lista é virtual. O controle só sabe quantas linhas existem e pergunta o texto das que estão na tela, então a janela guarda no máximo algumas centenas delas, seja qual for o tamanho do resultado.
+//!
+//! Os controles cuidam do teclado, da rolagem e dos leitores de tela. O desenho é nosso, porque o deles não tem tema escuro nem sabe grifar um pedaço do nome.
 
 use crate::actions::{self, Action};
-use crate::format;
+use crate::format::Local;
+use crate::paint::{self, Ink};
 use snout::client::{Client, Status, View};
 use snout::fold::to_utf16;
 use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
-use snout::search::Order;
+use snout::search::{Order, Query};
+use snout::text::text;
+use snout::theme::{self, Palette};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, CreateFontIndirectW, DeleteObject, HFONT, InvalidateRect,
+    BeginPaint, CreateFontIndirectW, DC_BRUSH, DeleteObject, EndPaint, GetDC, GetStockObject, HDC,
+    HFONT, InvalidateRect, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow,
+    ReleaseDC, SelectObject, SetBkColor, SetDCBrushColor, SetTextColor,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::SystemServices::{SS_CENTERIMAGE, SS_NOPREFIX};
 use windows_sys::Win32::UI::Controls::*;
-use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, SystemParametersInfoForDpi};
+use windows_sys::Win32::UI::HiDpi::{
+    GetDpiForWindow, GetSystemMetricsForDpi, SystemParametersInfoForDpi,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{
-    SHACF_AUTOAPPEND_FORCE_OFF, SHACF_AUTOSUGGEST_FORCE_OFF, SHAutoComplete, SHFILEINFOW,
-    SHGFI_SMALLICON, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
+    DefSubclassProc, SHACF_AUTOAPPEND_FORCE_OFF, SHACF_AUTOSUGGEST_FORCE_OFF, SHAutoComplete,
+    SHFILEINFOW, SHGFI_SMALLICON, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
+    SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-const CLASS: windows_sys::core::PCWSTR = w!("snout_janela");
+const CLASS: windows_sys::core::PCWSTR = w!("snout_window");
 /// Chegou resultado novo da thread que fala com o serviço.
 const ARRIVED: u32 = WM_APP + 1;
 /// Alguém abriu o Snout com ele já aberto.
@@ -40,25 +52,39 @@ const CALLED: u32 = WM_APP + 2;
 /// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
 const PATIENCE: Duration = Duration::from_millis(50);
 
-const COLUMNS: [(&str, i32, Order); 4] = [
-    ("Nome", 330, Order::Name),
-    ("Pasta", 430, Order::Path),
-    ("Tamanho", 90, Order::Size),
-    ("Modificado", 130, Order::Modified),
+/// Número do ícone nos recursos do programa.
+const ICON: windows_sys::core::PCWSTR = 1 as _;
+
+const COLUMNS: [(i32, Order); 4] = [
+    (340, Order::Name),
+    (430, Order::Path),
+    (96, Order::Size),
+    (150, Order::Modified),
 ];
+/// A coluna que cresce e encolhe com a janela.
+const FOLDER: usize = 1;
 
 const MENU: [(&str, Action); 4] = [
-    ("Abrir\tEnter", Action::Open),
-    ("Mostrar na pasta\tCtrl+Enter", Action::Reveal),
-    ("Copiar\tCtrl+C", Action::Copy),
-    ("Copiar caminho\tCtrl+Shift+C", Action::CopyPath),
+    ("Enter", Action::Open),
+    ("Ctrl+Enter", Action::Reveal),
+    ("Ctrl+C", Action::Copy),
+    ("Ctrl+Shift+C", Action::CopyPath),
 ];
+
+/// Medidas em pixels de uma tela a 100%.
+const MARGIN: i32 = 12;
+const FIELD_TOP: i32 = 4;
+const FIELD: i32 = 38;
+const LIST_TOP: i32 = FIELD_TOP + FIELD + 8;
+const ROW: i32 = 28;
+const FOOT: i32 = 28;
+const PADDING: i32 = 8;
 
 struct App {
     window: HWND,
     edit: HWND,
     list: HWND,
-    bar: HWND,
+    foot: HWND,
     client: Client,
     view: RefCell<Arc<View>>,
     /// Número da busca mais recente. Enquanto o resultado dela não chega, a lista mostra a anterior.
@@ -68,8 +94,16 @@ struct App {
     chosen: RefCell<Option<(u32, Row)>>,
     /// Alguém já escolheu um item nesta busca. Se ele sumir do disco, Enter não pode cair no primeiro da lista.
     picked: Cell<bool>,
-    /// Posição na lista de ícones do sistema, por extensão.
+    /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
+    asked: RefCell<String>,
+    query: RefCell<Query>,
+    palette: Cell<Palette>,
+    /// A lista de ícones do sistema e a posição de cada extensão nela.
+    images: Cell<HIMAGELIST>,
     icons: RefCell<HashMap<Vec<u8>, i32>>,
+    /// Uma imagem vazia. A altura dela é o que dá a altura das linhas, e a largura guarda o lugar do ícone.
+    spacer: Cell<HIMAGELIST>,
+    badges: Cell<[HICON; 2]>,
     fonts: Cell<[HFONT; 2]>,
     dpi: Cell<u32>,
 }
@@ -93,11 +127,12 @@ pub fn run() -> io::Result<()> {
             PostMessageW(old, CALLED, 0, 0);
             return Ok(());
         }
+        theme::follow_in_menus();
         // A lista de ícones do sistema precisa do COM.
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
         let controls = INITCOMMONCONTROLSEX {
             dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES,
+            dwICC: ICC_LISTVIEW_CLASSES,
         };
         InitCommonControlsEx(&controls);
         let instance = GetModuleHandleW(std::ptr::null());
@@ -105,9 +140,8 @@ pub fn run() -> io::Result<()> {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(procedure),
             hInstance: instance,
-            hIcon: LoadIconW(std::ptr::null_mut(), IDI_APPLICATION),
+            hIcon: LoadIconW(instance, ICON),
             hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-            hbrBackground: (COLOR_WINDOW + 1) as usize as _,
             lpszClassName: CLASS,
             ..Default::default()
         };
@@ -147,11 +181,9 @@ pub fn run() -> io::Result<()> {
                 std::ptr::null(),
             )
         };
-        let edit = child(
-            w!("EDIT"),
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
-            1,
-        );
+        // Um rótulo sem tamanho: ninguém vê, mas é dele que o leitor de tela tira o nome do campo.
+        SetWindowTextW(child(w!("STATIC"), 0, 4), wide(text().hint).as_ptr());
+        let edit = child(w!("EDIT"), WS_TABSTOP | ES_AUTOHSCROLL as u32, 1);
         let list = child(
             WC_LISTVIEWW,
             WS_TABSTOP
@@ -162,8 +194,8 @@ pub fn run() -> io::Result<()> {
                 | LVS_SHAREIMAGELISTS,
             2,
         );
-        let bar = child(STATUSCLASSNAMEW, SBARS_SIZEGRIP, 3);
-        if edit.is_null() || list.is_null() || bar.is_null() {
+        let foot = child(w!("STATIC"), SS_NOPREFIX | SS_CENTERIMAGE, 3);
+        if edit.is_null() || list.is_null() || foot.is_null() {
             return Err(io::Error::last_os_error());
         }
         let target = window as isize;
@@ -171,7 +203,7 @@ pub fn run() -> io::Result<()> {
             window,
             edit,
             list,
-            bar,
+            foot,
             client: Client::start(PIPE.to_owned(), move || {
                 PostMessageW(target as HWND, ARRIVED, 0, 0);
             }),
@@ -180,7 +212,13 @@ pub fn run() -> io::Result<()> {
             order: Cell::new((Order::Name, false)),
             chosen: RefCell::new(None),
             picked: Cell::new(false),
+            asked: RefCell::default(),
+            query: RefCell::default(),
+            palette: Cell::new(Palette::current()),
+            images: Cell::new(0),
             icons: RefCell::default(),
+            spacer: Cell::new(0),
+            badges: Cell::new([std::ptr::null_mut(); 2]),
             fonts: Cell::new([std::ptr::null_mut(); 2]),
             dpi: Cell::new(GetDpiForWindow(window)),
         }));
@@ -229,6 +267,48 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
     }
 }
 
+/// Fica na frente da lista para desenhar o título das colunas, que só avisa a ela.
+unsafe extern "system" fn list_procedure(
+    window: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _: usize,
+    app: usize,
+) -> LRESULT {
+    // SAFETY: `app` é o endereço de um `App` que nunca é liberado, e o aviso é do tipo que o código dele diz.
+    unsafe {
+        let app = &*(app as *const App);
+        if message == WM_NOTIFY && (*(l as *const NMHDR)).code == NM_CUSTOMDRAW {
+            return app.draw_header(&*(l as *const NMCUSTOMDRAW));
+        }
+        DefSubclassProc(window, message, w, l)
+    }
+}
+
+/// O campo de busca do Windows tem um texto de dica próprio, mas num cinza fixo que some no tema escuro.
+unsafe extern "system" fn edit_procedure(
+    window: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _: usize,
+    app: usize,
+) -> LRESULT {
+    // SAFETY: `app` é o endereço de um `App` que nunca é liberado.
+    unsafe {
+        let app = &*(app as *const App);
+        let result = DefSubclassProc(window, message, w, l);
+        if message == WM_PAINT && app.asked.borrow().is_empty() {
+            // Sem esconder o cursor, a dica seria escrita por cima dele.
+            HideCaret(window);
+            app.with_dc(window, |dc| app.draw_hint(dc));
+            ShowCaret(window);
+        }
+        result
+    }
+}
+
 impl App {
     fn scale(&self, n: i32) -> i32 {
         n * self.dpi.get() as i32 / 96
@@ -242,20 +322,29 @@ impl App {
             style as usize,
             style as isize,
         );
-        // SAFETY: os textos são constantes e as janelas são nossas.
+        // SAFETY: as janelas são nossas, e o `App` nunca é liberado.
         unsafe {
-            SetWindowTheme(self.list, w!("Explorer"), std::ptr::null());
+            SetWindowSubclass(
+                self.list,
+                Some(list_procedure),
+                1,
+                self as *const _ as usize,
+            );
+            SetWindowSubclass(
+                self.edit,
+                Some(edit_procedure),
+                1,
+                self as *const _ as usize,
+            );
             // Desliga as sugestões, mas de quebra faz o Ctrl+Backspace apagar uma palavra em vez de escrever um quadradinho.
             SHAutoComplete(
                 self.edit,
                 SHACF_AUTOSUGGEST_FORCE_OFF | SHACF_AUTOAPPEND_FORCE_OFF,
             );
         }
-        let hint = wide("Buscar arquivos e pastas");
-        send(self.edit, EM_SETCUEBANNER, 1, hint.as_ptr() as isize);
         send(self.edit, EM_SETLIMITTEXT, MAX_TEXT / 4, 0);
-        for (i, (title, width, order)) in COLUMNS.iter().enumerate() {
-            let mut title = wide(title);
+        for (i, (width, order)) in COLUMNS.iter().enumerate() {
+            let mut title = wide(text().columns[i]);
             let column = LVCOLUMNW {
                 mask: LVCF_TEXT | LVCF_WIDTH | LVCF_FMT,
                 fmt: if *order == Order::Size {
@@ -275,7 +364,6 @@ impl App {
             );
         }
         self.mark_order();
-        self.set_fonts();
         let mut info = SHFILEINFOW::default();
         // SAFETY: com SHGFI_USEFILEATTRIBUTES o caminho é só um exemplo, e a estrutura tem o tamanho informado. A lista de ícones é do sistema e não é liberada.
         let images = unsafe {
@@ -287,12 +375,406 @@ impl App {
                 SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
             )
         };
-        send(
-            self.list,
-            LVM_SETIMAGELIST,
-            LVSIL_SMALL as usize,
-            images as isize,
-        );
+        self.images.set(images as HIMAGELIST);
+        self.fit_dpi();
+        self.dress();
+    }
+
+    /// Tudo o que depende da escala do monitor.
+    fn fit_dpi(&self) {
+        self.set_fonts();
+        // SAFETY: os ícones e a imagem antigos só são apagados depois de trocados.
+        unsafe {
+            let (mut wide, mut tall) = (0, 0);
+            ImageList_GetIconSize(self.images.get(), &mut wide, &mut tall);
+            let height = self.scale(ROW).max(tall + 2);
+            let spacer = ImageList_Create(wide + self.scale(PADDING), height, ILC_COLOR32, 1, 0);
+            let kind = LVSIL_SMALL as usize;
+            send(self.list, LVM_SETIMAGELIST, kind, spacer);
+            let old = self.spacer.replace(spacer);
+            if old != 0 {
+                ImageList_Destroy(old);
+            }
+            let badge = |metric| {
+                let side = GetSystemMetricsForDpi(metric, self.dpi.get());
+                load_icon(side)
+            };
+            let badges = [badge(SM_CXSMICON), badge(SM_CXICON)];
+            for (which, icon) in [ICON_SMALL, ICON_BIG].into_iter().zip(badges) {
+                send(self.window, WM_SETICON, which as usize, icon as isize);
+            }
+            for icon in self.badges.replace(badges) {
+                DestroyIcon(icon);
+            }
+        }
+    }
+
+    /// Veste a janela com as cores do tema em uso.
+    fn dress(&self) {
+        let palette = Palette::current();
+        self.palette.set(palette);
+        palette.frame(self.window);
+        palette.control(self.list);
+        palette.control(send(self.list, LVM_GETTOOLTIPS, 0, 0) as HWND);
+        for (message, color) in [
+            (LVM_SETBKCOLOR, palette.back),
+            (LVM_SETTEXTBKCOLOR, palette.back),
+            (LVM_SETTEXTCOLOR, palette.text),
+        ] {
+            send(self.list, message, 0, color as isize);
+        }
+        let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
+        // SAFETY: a janela é nossa, e as áreas nulas querem dizer ela toda.
+        unsafe { RedrawWindow(self.window, std::ptr::null(), std::ptr::null_mut(), all) };
+    }
+
+    fn with_dc(&self, window: HWND, draw: impl FnOnce(HDC)) {
+        // SAFETY: a folha é devolvida na mesma chamada.
+        unsafe {
+            let dc = GetDC(window);
+            draw(dc);
+            ReleaseDC(window, dc);
+        }
+    }
+
+    /// Desenha com uma das nossas letras e deixa a anterior de volta no lugar.
+    fn with_font(&self, dc: HDC, which: usize, draw: impl FnOnce()) {
+        // SAFETY: a letra é nossa e está em uso enquanto a janela existir.
+        unsafe {
+            let old = SelectObject(dc, self.fonts.get()[which]);
+            draw();
+            SelectObject(dc, old);
+        }
+    }
+
+    fn field(&self) -> RECT {
+        let area = client_area(self.window);
+        RECT {
+            left: self.scale(MARGIN),
+            top: self.scale(FIELD_TOP),
+            right: area.right - self.scale(MARGIN),
+            bottom: self.scale(FIELD_TOP + FIELD),
+        }
+    }
+
+    fn paint(&self) {
+        let p = self.palette.get();
+        let area = client_area(self.window);
+        let mut job = PAINTSTRUCT::default();
+        // SAFETY: a folha vale entre as duas chamadas.
+        unsafe {
+            let dc = BeginPaint(self.window, &mut job);
+            paint::fill(dc, &area, p.back);
+            let is_active = GetFocus() == self.edit;
+            let under = if is_active { p.accent } else { p.line };
+            let thick = if is_active { self.scale(2) } else { 1 };
+            paint::field(dc, &self.field(), p.field, p.line, under, p.back, thick);
+            let top = area.bottom - self.scale(FOOT) - 1;
+            let line = RECT {
+                top,
+                bottom: top + 1,
+                ..area
+            };
+            paint::fill(dc, &line, p.line);
+            EndPaint(self.window, &job);
+        }
+    }
+
+    fn draw_hint(&self, dc: HDC) {
+        let p = self.palette.get();
+        let ink = Ink {
+            text: p.muted,
+            ..Default::default()
+        };
+        let units = to_utf16(text().hint.as_bytes());
+        self.with_font(dc, 1, || {
+            paint::text(dc, &client_area(self.edit), &units, &[], ink);
+        });
+    }
+
+    /// A área abaixo da última linha. O tema do Windows risca as colunas até o fim dela.
+    fn draw_rest(&self, dc: HDC) {
+        let total = self.view.borrow().total;
+        let mut rest = client_area(self.list);
+        if total == 0 {
+            let header = send(self.list, LVM_GETHEADER, 0, 0) as HWND;
+            rest.top = client_area(header).bottom;
+        } else {
+            let mut last = RECT {
+                left: LVIR_BOUNDS as i32,
+                ..Default::default()
+            };
+            let at = total as usize - 1;
+            send(self.list, LVM_GETITEMRECT, at, (&raw mut last) as isize);
+            rest.top = last.bottom;
+        }
+        if rest.top < rest.bottom {
+            paint::fill(dc, &rest, self.palette.get().back);
+        }
+        if total == 0 {
+            self.draw_empty(dc);
+        }
+    }
+
+    /// O focinho e o motivo de a lista estar vazia.
+    fn draw_empty(&self, dc: HDC) {
+        let why = self.explanation();
+        if why.is_empty() {
+            return;
+        }
+        let area = client_area(self.list);
+        let side = self.scale(64);
+        let units = to_utf16(why.as_bytes());
+        let ink = Ink {
+            text: self.palette.get().muted,
+            ..Default::default()
+        };
+        self.with_font(dc, 1, || {
+            let (wide, tall) = (paint::width(dc, &units), paint::height(dc));
+            let gap = self.scale(16);
+            let top = ((area.bottom - side - gap - tall) * 2 / 5).max(self.scale(40));
+            let left = ((area.right - wide) / 2).max(self.scale(MARGIN));
+            let line = RECT {
+                left,
+                top: top + side + gap,
+                right: area.right - self.scale(MARGIN),
+                bottom: top + side + gap + tall,
+            };
+            paint::text(dc, &line, &units, &[], ink);
+            // SAFETY: o ícone é criado, usado e apagado aqui.
+            unsafe {
+                let icon = load_icon(side);
+                let left = (area.right - side) / 2;
+                DrawIconEx(
+                    dc,
+                    left,
+                    top,
+                    icon,
+                    side,
+                    side,
+                    0,
+                    std::ptr::null_mut(),
+                    DI_NORMAL,
+                );
+                DestroyIcon(icon);
+            }
+        });
+    }
+
+    fn draw_header(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
+        let p = self.palette.get();
+        let (dc, mut area) = (draw.hdc, draw.rc);
+        match draw.dwDrawStage {
+            CDDS_PREPAINT => return (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as LRESULT,
+            CDDS_POSTPAINT => {
+                // O que sobra à direita da última coluna.
+                let header = draw.hdr.hwndFrom;
+                let mut last = RECT::default();
+                send(
+                    header,
+                    HDM_GETITEMRECT,
+                    COLUMNS.len() - 1,
+                    (&raw mut last) as isize,
+                );
+                let all = client_area(header);
+                let rest = RECT {
+                    left: last.right,
+                    ..all
+                };
+                paint::fill(dc, &rest, p.back);
+                let line = RECT {
+                    top: all.bottom - 1,
+                    ..all
+                };
+                paint::fill(dc, &line, p.line);
+                return 0;
+            }
+            CDDS_ITEMPREPAINT => {}
+            _ => return CDRF_DODEFAULT as LRESULT,
+        }
+        let column = draw.dwItemSpec;
+        paint::fill(dc, &area, p.back);
+        let edge = RECT {
+            left: area.right - 1,
+            top: area.top + self.scale(6),
+            right: area.right,
+            bottom: area.bottom - self.scale(6),
+        };
+        paint::fill(dc, &edge, p.line);
+        let (current, descending) = self.order.get();
+        let is_current = COLUMNS.get(column).is_some_and(|c| c.1 == current);
+        let is_hot = draw.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
+        let ink = Ink {
+            text: if is_hot || is_current {
+                p.text
+            } else {
+                p.muted
+            },
+            ..Default::default()
+        };
+        let units = to_utf16(text().columns.get(column).unwrap_or(&"").as_bytes());
+        area.left += self.scale(if column == 0 { MARGIN } else { PADDING });
+        area.right -= self.scale(PADDING);
+        self.with_font(dc, 0, || {
+            let wide = paint::width(dc, &units);
+            let (rows, gap) = (self.scale(4), self.scale(6));
+            let arrow = rows * 2 + gap;
+            if COLUMNS.get(column).is_some_and(|c| c.1 == Order::Size) {
+                area.left = area.left.max(area.right - wide);
+                if is_current {
+                    let (left, middle) = (area.left - arrow, (area.top + area.bottom) / 2);
+                    paint::arrow(dc, left, middle, rows, descending, p.accent);
+                }
+            } else if is_current {
+                let left = area.left + wide + gap;
+                if left + rows * 2 <= area.right {
+                    let middle = (area.top + area.bottom) / 2;
+                    paint::arrow(dc, left, middle, rows, descending, p.accent);
+                }
+            }
+            paint::text(dc, &area, &units, &[], ink);
+        });
+        CDRF_SKIPDEFAULT as LRESULT
+    }
+
+    fn draw_row(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
+        match draw.dwDrawStage {
+            CDDS_PREPAINT => return (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as LRESULT,
+            CDDS_POSTPAINT => {
+                self.draw_rest(draw.hdc);
+                return 0;
+            }
+            CDDS_ITEMPREPAINT => {}
+            _ => return CDRF_DODEFAULT as LRESULT,
+        }
+        let (dc, at) = (draw.hdc, draw.dwItemSpec);
+        let mut area = RECT {
+            left: LVIR_BOUNDS as i32,
+            ..Default::default()
+        };
+        send(self.list, LVM_GETITEMRECT, at, (&raw mut area) as isize);
+        let p = self.palette.get();
+        // O estado que vem no aviso diz que toda linha está escolhida quando a lista perde o foco.
+        let state = send(self.list, LVM_GETITEMSTATE, at, LVIS_SELECTED as isize);
+        let is_chosen = state as u32 & LVIS_SELECTED != 0;
+        let back = if is_chosen {
+            p.chosen
+        } else if draw.uItemState & CDIS_HOT != 0 {
+            p.hover
+        } else {
+            p.back
+        };
+        let (front, muted) = if is_chosen {
+            (p.on_chosen, p.muted_on_chosen)
+        } else {
+            (p.text, p.muted)
+        };
+        let row = RECT {
+            left: 0,
+            right: client_area(self.list).right,
+            ..area
+        };
+        paint::fill(dc, &row, back);
+        if is_chosen {
+            let bar = RECT {
+                right: self.scale(3),
+                ..row
+            };
+            paint::fill(dc, &bar, p.accent);
+        }
+        if self.view.borrow().row(at as u32).is_none() {
+            self.need(at as i32, at as i32);
+        }
+        let view = self.view.borrow();
+        let Some(item) = view.row(at as u32) else {
+            return CDRF_SKIPDEFAULT as LRESULT;
+        };
+        let local = Local::current();
+        let ink = |text| Ink {
+            text,
+            mark: p.mark,
+            on_mark: p.on_mark,
+        };
+        let [in_folder, in_name] = self.query.borrow().marks(&item.folder, &item.name);
+        self.with_font(dc, 0, || {
+            let mut left = area.left;
+            for column in 0..COLUMNS.len() {
+                let wide = send(self.list, LVM_GETCOLUMNWIDTH, column, 0) as i32;
+                let mut cell = RECT {
+                    left: left + self.scale(PADDING),
+                    right: left + wide - self.scale(PADDING),
+                    ..area
+                };
+                left += wide;
+                match column {
+                    0 => {
+                        cell.left = area.left + self.scale(MARGIN);
+                        self.draw_icon(dc, &mut cell, item);
+                        paint::text(
+                            dc,
+                            &cell,
+                            &to_utf16(&item.name),
+                            &in_units(&item.name, &in_name),
+                            ink(front),
+                        );
+                    }
+                    FOLDER => paint::text(
+                        dc,
+                        &cell,
+                        &to_utf16(&item.folder),
+                        &in_units(&item.folder, &in_folder),
+                        ink(muted),
+                    ),
+                    2 => {
+                        let units = to_utf16(size_of_row(local, item).as_bytes());
+                        cell.left = cell.left.max(cell.right - paint::width(dc, &units));
+                        paint::text(dc, &cell, &units, &[], ink(muted));
+                    }
+                    _ => {
+                        let units = to_utf16(local.date(item.modified).as_bytes());
+                        paint::text(dc, &cell, &units, &[], ink(muted));
+                    }
+                }
+            }
+        });
+        CDRF_SKIPDEFAULT as LRESULT
+    }
+
+    /// Desenha o ícone e empurra o começo do texto para depois dele.
+    fn draw_icon(&self, dc: HDC, cell: &mut RECT, row: &Row) {
+        let images = self.images.get();
+        let (mut wide, mut tall) = (0, 0);
+        let icon = self.icon(row);
+        // SAFETY: a lista de ícones é do sistema e vale enquanto o programa existir.
+        unsafe {
+            ImageList_GetIconSize(images, &mut wide, &mut tall);
+            if cell.left + wide <= cell.right {
+                let top = cell.top + (cell.bottom - cell.top - tall) / 2;
+                ImageList_Draw(images, icon, dc, cell.left, top, ILD_TRANSPARENT);
+            }
+        }
+        cell.left += wide + self.scale(PADDING);
+    }
+
+    /// A pasta fica com a largura que as outras colunas deixarem.
+    fn fit_columns(&self) {
+        // SAFETY: as chamadas só consultam a janela e o sistema.
+        let bar = unsafe {
+            if GetWindowLongW(self.list, GWL_STYLE) as u32 & WS_VSCROLL != 0 {
+                0
+            } else {
+                GetSystemMetricsForDpi(SM_CXVSCROLL, self.dpi.get())
+            }
+        };
+        let others: i32 = (0..COLUMNS.len())
+            .filter(|i| *i != FOLDER)
+            .map(|i| send(self.list, LVM_GETCOLUMNWIDTH, i, 0) as i32)
+            .sum();
+        let room = client_area(self.list).right - bar - others;
+        let width = room.max(self.scale(160)) as isize;
+        if send(self.list, LVM_GETCOLUMNWIDTH, FOLDER, 0) != width {
+            send(self.list, LVM_SETCOLUMNWIDTH, FOLDER, width);
+        }
     }
 
     /// Usa a letra que a pessoa escolheu no Windows, um pouco maior no campo de busca.
@@ -315,7 +797,7 @@ impl App {
             font.lfHeight = font.lfHeight * 5 / 4;
             let big = CreateFontIndirectW(&font);
             let old = self.fonts.replace([small, big]);
-            for (window, font) in [(self.list, small), (self.bar, small), (self.edit, big)] {
+            for (window, font) in [(self.list, small), (self.foot, small), (self.edit, big)] {
                 send(window, WM_SETFONT, font as usize, 1);
             }
             for font in old.into_iter().filter(|f| !f.is_null()) {
@@ -325,18 +807,51 @@ impl App {
     }
 
     fn arrange(&self) {
-        let mut area = RECT::default();
-        let mut bar = RECT::default();
-        send(self.bar, WM_SIZE, 0, 0);
-        // SAFETY: as janelas são nossas e as estruturas só são preenchidas.
+        let (area, field) = (client_area(self.window), self.field());
+        let (margin, foot) = (self.scale(MARGIN), self.scale(FOOT));
+        let mut tall = 0;
+        self.with_dc(self.edit, |dc| {
+            self.with_font(dc, 1, || tall = paint::height(dc));
+        });
+        let top = self.scale(LIST_TOP);
+        let list = (area.bottom - foot - 1 - top).max(0);
+        // SAFETY: as janelas são nossas.
         unsafe {
-            GetClientRect(self.window, &mut area);
-            GetWindowRect(self.bar, &mut bar);
-            let (gap, tall) = (self.scale(8), self.scale(28));
-            let top = tall + gap * 2;
-            let bottom = area.bottom - (bar.bottom - bar.top);
-            MoveWindow(self.edit, gap, gap, area.right - gap * 2, tall, 1);
-            MoveWindow(self.list, 0, top, area.right, (bottom - top).max(0), 1);
+            MoveWindow(
+                self.edit,
+                field.left + margin,
+                field.top + (field.bottom - field.top - tall) / 2,
+                (field.right - field.left - margin * 2).max(0),
+                tall,
+                1,
+            );
+            MoveWindow(self.list, 0, top, area.right, list, 1);
+            let wide = area.right - margin * 2;
+            MoveWindow(self.foot, margin, area.bottom - foot, wide, foot, 1);
+            InvalidateRect(self.window, std::ptr::null(), 0);
+        }
+        self.fit_columns();
+    }
+
+    fn repaint_field(&self) {
+        // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+        unsafe { InvalidateRect(self.window, &self.field(), 0) };
+    }
+
+    /// Cores dos controles que o próprio Windows desenha: o texto da busca e o rodapé.
+    fn color_control(&self, dc: HDC, control: HWND) -> LRESULT {
+        let p = self.palette.get();
+        let (front, back) = if control == self.edit {
+            (p.text, p.field)
+        } else {
+            (p.muted, p.back)
+        };
+        // SAFETY: a folha é a do controle que está perguntando, e o pincel é do sistema.
+        unsafe {
+            SetTextColor(dc, front);
+            SetBkColor(dc, back);
+            SetDCBrushColor(dc, back);
+            GetStockObject(DC_BRUSH) as LRESULT
         }
     }
 
@@ -364,7 +879,31 @@ impl App {
                 // SAFETY: a janela é nossa.
                 unsafe { SetFocus(self.edit) };
             }
-            WM_COMMAND if l == self.edit as isize && (w >> 16) as u32 == EN_CHANGE => self.search(),
+            WM_COMMAND if l == self.edit as isize => match (w >> 16) as u32 {
+                EN_CHANGE => self.search(),
+                EN_SETFOCUS | EN_KILLFOCUS => self.repaint_field(),
+                _ => return None,
+            },
+            WM_ERASEBKGND => return Some(1),
+            WM_PAINT => self.paint(),
+            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+                return Some(self.color_control(w as HDC, l as HWND));
+            }
+            WM_GETMINMAXINFO => {
+                // SAFETY: nesta mensagem `l` aponta para a estrutura que o Windows vai ler.
+                let info = unsafe { &mut *(l as *mut MINMAXINFO) };
+                info.ptMinTrackSize = POINT {
+                    x: self.scale(560),
+                    y: self.scale(320),
+                };
+            }
+            WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+                if self.palette.get() != Palette::current() {
+                    theme::follow_in_menus();
+                    self.dress();
+                }
+                return None;
+            }
             WM_DPICHANGED => {
                 let old = self.dpi.replace((w & 0xFFFF) as u32) as i32;
                 for i in 0..COLUMNS.len() {
@@ -372,7 +911,7 @@ impl App {
                     let width = width * self.dpi.get() as i32 / old.max(1);
                     send(self.list, LVM_SETCOLUMNWIDTH, i, width as isize);
                 }
-                self.set_fonts();
+                self.fit_dpi();
                 // SAFETY: nesta mensagem `l` aponta para o retângulo sugerido pelo Windows.
                 unsafe {
                     let to = *(l as *const RECT);
@@ -405,6 +944,7 @@ impl App {
                 return None;
             }
             match header.code {
+                NM_CUSTOMDRAW => return Some(self.draw_row(&*(l as *const NMCUSTOMDRAW))),
                 LVN_GETDISPINFOW => self.fill(&mut (*(l as *mut NMLVDISPINFOW)).item),
                 LVN_ODCACHEHINT => {
                     let hint = &*(l as *const NMLVCACHEHINT);
@@ -429,12 +969,7 @@ impl App {
                         self.menu(None);
                     }
                 }
-                LVN_GETEMPTYMARKUP => {
-                    let empty = &mut *(l as *mut NMLVEMPTYMARKUP);
-                    empty.dwFlags = EMF_CENTERED;
-                    copy_text(self.explanation(), &mut empty.szMarkup);
-                    return Some(1);
-                }
+
                 _ => return None,
             }
         }
@@ -445,9 +980,9 @@ impl App {
     fn explanation(&self) -> &'static str {
         match self.view.borrow().status {
             Status::Starting => "",
-            Status::Offline => "O serviço do Snout não está rodando.",
-            Status::Busy => "Lendo os discos…",
-            Status::Ready => "Nada encontrado.",
+            Status::Offline => text().offline,
+            Status::Busy => text().busy,
+            Status::Ready => text().nothing,
         }
     }
 
@@ -458,6 +993,11 @@ impl App {
             let len = GetWindowTextW(self.edit, units.as_mut_ptr(), units.len() as i32);
             String::from_utf16_lossy(&units[..len as usize])
         };
+        if self.asked.replace(text.clone()).is_empty() != text.is_empty() {
+            // O campo só redesenha as letras que mudaram, e a dica precisa sumir ou voltar inteira.
+            // SAFETY: a janela é nossa, e o retângulo nulo quer dizer ela toda.
+            unsafe { InvalidateRect(self.edit, std::ptr::null(), 1) };
+        }
         let (order, descending) = self.order.get();
         self.serial.set(self.client.search(Search {
             text,
@@ -470,6 +1010,9 @@ impl App {
         let view = self.client.view();
         let old = self.view.replace(view.clone());
         let is_new = old.serial != view.serial;
+        if is_new && view.serial == self.serial.get() {
+            self.query.replace(Query::parse(&self.asked.borrow()));
+        }
         if is_new || old.total != view.total || old.status != view.status {
             let keep = if is_new {
                 0
@@ -501,12 +1044,18 @@ impl App {
         }
         // SAFETY: a janela é nossa, e o retângulo nulo quer dizer ela toda.
         unsafe { InvalidateRect(self.list, std::ptr::null(), 0) };
-        let text = match view.status {
-            Status::Ready if view.total == 1 => "1 item".to_owned(),
-            Status::Ready => format!("{} itens", format::count(view.total as u64)),
-            _ => self.explanation().to_owned(),
-        };
-        send(self.bar, SB_SETTEXTW, 0, wide(&text).as_ptr() as isize);
+        if is_new || old.total != view.total || old.status != view.status {
+            let now = match view.status {
+                Status::Ready if view.total == 1 => format!("1 {}", text().item),
+                Status::Ready => {
+                    let count = Local::current().count(view.total as u64);
+                    format!("{count} {}", text().items)
+                }
+                _ => self.explanation().to_owned(),
+            };
+            // SAFETY: a janela é nossa e o texto termina em zero.
+            unsafe { SetWindowTextW(self.foot, wide(&now).as_ptr()) };
+        }
     }
 
     fn need(&self, from: i32, to: i32) {
@@ -518,6 +1067,7 @@ impl App {
         }
     }
 
+    /// O texto de uma célula, para quem não olha o desenho: leitores de tela e a dica de nome cortado.
     fn fill(&self, item: &mut LVITEMW) {
         let at = item.iItem.max(0) as u32;
         if self.view.borrow().row(at).is_none() {
@@ -529,20 +1079,15 @@ impl App {
             // SAFETY: o controle informa o endereço e o tamanho do buffer dele.
             let out =
                 unsafe { std::slice::from_raw_parts_mut(item.pszText, item.cchTextMax as usize) };
-            let text = |bytes: &[u8]| to_utf16(bytes);
+            let local = Local::current();
             let units = match (row, item.iSubItem) {
-                (Some(row), 0) => text(&row.name),
-                (Some(row), 1) => text(&row.folder),
-                (Some(row), 2) => text(format::size(row.size).as_bytes()),
-                (Some(row), 3) => text(format::date(row.modified).as_bytes()),
+                (Some(row), 0) => to_utf16(&row.name),
+                (Some(row), 1) => to_utf16(&row.folder),
+                (Some(row), 2) => to_utf16(size_of_row(local, row).as_bytes()),
+                (Some(row), 3) => to_utf16(local.date(row.modified).as_bytes()),
                 _ => Vec::new(),
             };
             copy_units(&units, out);
-        }
-        if item.mask & LVIF_IMAGE != 0
-            && let Some(row) = row
-        {
-            item.iImage = self.icon(row);
         }
     }
 
@@ -642,7 +1187,7 @@ impl App {
     }
 
     fn reorder(&self, column: usize) {
-        let Some((_, _, order)) = COLUMNS.get(column) else {
+        let Some((_, order)) = COLUMNS.get(column) else {
             return;
         };
         self.order.set(next_order(self.order.get(), *order));
@@ -654,7 +1199,7 @@ impl App {
     fn mark_order(&self) {
         let header = send(self.list, LVM_GETHEADER, 0, 0) as HWND;
         let (current, descending) = self.order.get();
-        for (i, (_, _, order)) in COLUMNS.iter().enumerate() {
+        for (i, (_, order)) in COLUMNS.iter().enumerate() {
             let mut item = HDITEMW {
                 mask: HDI_FORMAT,
                 ..Default::default()
@@ -708,11 +1253,13 @@ impl App {
                 None => _ = GetCursorPos(&mut at),
             }
             let menu = CreatePopupMenu();
-            for (i, (text, _)) in MENU.iter().enumerate() {
+            let names = [text().open, text().reveal, text().copy, text().copy_path];
+            for (i, (name, (key, _))) in names.iter().zip(&MENU).enumerate() {
                 if i == 2 {
                     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
                 }
-                AppendMenuW(menu, MF_STRING, i + 1, wide(text).as_ptr());
+                let line = wide(&format!("{name}\t{key}"));
+                AppendMenuW(menu, MF_STRING, i + 1, line.as_ptr());
             }
             SetMenuDefaultItem(menu, 1, 0);
             let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
@@ -804,8 +1351,35 @@ impl App {
     }
 }
 
-fn copy_text(text: &str, out: &mut [u16]) {
-    copy_units(&to_utf16(text.as_bytes()), out);
+fn client_area(window: HWND) -> RECT {
+    let mut area = RECT::default();
+    // SAFETY: a estrutura só é preenchida.
+    unsafe { GetClientRect(window, &mut area) };
+    area
+}
+
+/// O nosso ícone, desenhado para este tamanho. Quem pede apaga depois.
+fn load_icon(side: i32) -> HICON {
+    // SAFETY: o ícone vem dos recursos do próprio programa.
+    unsafe {
+        let program = GetModuleHandleW(std::ptr::null());
+        LoadImageW(program, ICON, IMAGE_ICON, side, side, 0) as HICON
+    }
+}
+
+/// O NTFS não dá tamanho às pastas, e mostrar zero pareceria que estão vazias.
+fn size_of_row(local: &Local, row: &Row) -> String {
+    if row.is_dir {
+        String::new()
+    } else {
+        local.size(row.size)
+    }
+}
+
+/// Passa os trechos de bytes do nome para as posições em UTF-16, que é como o texto é desenhado.
+fn in_units(name: &[u8], marks: &[Range<usize>]) -> Vec<Range<usize>> {
+    let place = |at: usize| to_utf16(&name[..at]).len();
+    marks.iter().map(|m| place(m.start)..place(m.end)).collect()
 }
 
 /// Copia o que couber e termina em zero, sem deixar metade de um emoji no fim.
@@ -868,6 +1442,31 @@ mod tests {
         assert_eq!(next_place(Some(95), VK_NEXT, 10, 100), 99);
         assert_eq!(next_place(Some(5), VK_PRIOR, 10, 100), 0);
         assert_eq!(next_place(Some(50), VK_DOWN, 10, 3), 2);
+    }
+
+    #[test]
+    fn grifo_em_utf16_conta_letras_e_emoji() {
+        let name = "ação🎉x";
+        let at = |part: &str| {
+            let start = name.find(part).unwrap();
+            start..start + part.len()
+        };
+        let marks = in_units(name.as_bytes(), &[at("çã"), at("🎉"), at("x")]);
+        assert_eq!(marks, [1..3, 4..6, 6..7]);
+    }
+
+    #[test]
+    fn pasta_nao_mostra_tamanho() {
+        let mut row = Row {
+            is_dir: true,
+            size: 0,
+            modified: 0,
+            name: Vec::new(),
+            folder: Vec::new(),
+        };
+        assert_eq!(size_of_row(Local::current(), &row), "");
+        row.is_dir = false;
+        assert_eq!(size_of_row(Local::current(), &row), "0 B");
     }
 
     #[test]

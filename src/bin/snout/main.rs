@@ -7,6 +7,8 @@ mod actions;
 #[cfg(windows)]
 mod format;
 #[cfg(windows)]
+mod paint;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]

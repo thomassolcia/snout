@@ -20,6 +20,10 @@ pub mod server;
 #[cfg(windows)]
 pub mod service;
 #[cfg(windows)]
+pub mod text;
+#[cfg(windows)]
+pub mod theme;
+#[cfg(windows)]
 pub mod volume;
 
 #[cfg(test)]

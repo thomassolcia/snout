@@ -117,6 +117,25 @@ pub fn folded(raw: &[u8]) -> Vec<u8> {
     out
 }
 
+/// A forma comparável e, para cada byte dela, onde começa no original a letra que o gerou. O último lugar é o fim do original.
+pub fn folded_with_places(raw: &[u8]) -> (Vec<u8>, Vec<usize>) {
+    let (mut out, mut places) = (
+        Vec::with_capacity(raw.len()),
+        Vec::with_capacity(raw.len() + 1),
+    );
+    let mut i = 0;
+    while i < raw.len() {
+        let (code, len) = decode(raw, i);
+        if let Some(code) = fold_code(code) {
+            push_code(&mut out, code);
+            places.resize(out.len(), i);
+        }
+        i += len;
+    }
+    places.push(raw.len());
+    (out, places)
+}
+
 struct Folded<'a> {
     raw: &'a [u8],
     at: usize,
@@ -266,6 +285,18 @@ mod tests {
         let mut lone = Vec::new();
         utf16le_into(&[0x61, 0, 0x3C, 0xD8, 0x62, 0], &mut lone);
         assert_eq!(to_utf16(&lone), [0x61, 0xD83C, 0x62]);
+    }
+
+    #[test]
+    fn lugares_apontam_para_a_letra_original() {
+        for text in ["", "abc", "Ação 日本 🎉.TXT", "cafe\u{301} x"] {
+            let (fold, places) = folded_with_places(text.as_bytes());
+            assert_eq!(fold, folded(text.as_bytes()));
+            assert_eq!(places.len(), fold.len() + 1);
+            assert!(places.iter().all(|p| text.is_char_boundary(*p)), "{text}");
+        }
+        // O acento solto não tem letra na forma comparável, então fica junto da anterior.
+        assert_eq!(folded_with_places("e\u{301}x".as_bytes()).1, [0, 3, 4]);
     }
 
     #[test]
