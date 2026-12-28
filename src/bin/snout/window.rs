@@ -14,7 +14,7 @@ mod rename;
 use crate::actions::{self, Action};
 use crate::format::Local;
 use crate::settings::{self, Settings};
-use crate::shell::ShellMenu;
+use crate::shell::{self, ShellMenu};
 use columns::Column;
 use menu::Command;
 use snout::chosen::Selection;
@@ -42,7 +42,6 @@ use windows_sys::Win32::Graphics::Gdi::{
     ReleaseDC, SelectObject, SetBkColor, SetDCBrushColor, SetTextColor,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
-use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::{SS_CENTERIMAGE, SS_NOPREFIX};
@@ -193,8 +192,8 @@ pub fn run() -> io::Result<()> {
             return Ok(());
         }
         theme::follow_in_menus();
-        // A lista de ícones do sistema precisa do COM.
-        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        // Também vale para a lista de ícones do sistema.
+        shell::start();
         let controls = INITCOMMONCONTROLSEX {
             dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
             dwICC: ICC_LISTVIEW_CLASSES,
@@ -332,6 +331,7 @@ pub fn run() -> io::Result<()> {
             }
         }
     }
+    shell::stop();
     actions::finish();
     Ok(())
 }

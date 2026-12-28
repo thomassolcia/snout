@@ -8,6 +8,7 @@ use snout::pipe::wide;
 use snout::protocol::Row;
 use std::io;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::Ole::{OleFlushClipboard, OleInitialize};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegCloseKey, RegOpenKeyExW,
 };
@@ -34,6 +35,19 @@ const FILE_OPERATION: GUID = GUID::from_u128(0x3ad05575_8857_4850_9277_11b85bdb8
 const IFILE_OPERATION: GUID = GUID::from_u128(0x947aab5f_0a5c_4c13_b4d6_4bf7836fc9f8);
 /// A pessoa desistiu numa das perguntas do Explorer.
 const GAVE_UP: HRESULT = 0x8027_0000_u32 as HRESULT;
+
+/// Prepara a thread da janela para conversar com o Explorer.
+pub fn start() {
+    // Só o COM não basta: sem o OLE, copiar e recortar pelo menu do Explorer não fazem nada.
+    // SAFETY: a chamada não recebe nada, e a thread da janela dura até o fim do programa.
+    unsafe { OleInitialize(std::ptr::null()) };
+}
+
+/// O Explorer só entrega o que foi copiado pelo menu dele na hora de colar, e aí esta janela pode já ter fechado. Aqui a cópia passa a ser do Windows.
+pub fn stop() {
+    // SAFETY: a chamada não recebe nada, e não faz nada se a cópia for de outro programa.
+    unsafe { OleFlushClipboard() };
+}
 
 /// `path` termina em zero.
 fn item(path: &[u16]) -> io::Result<Object> {
@@ -340,16 +354,17 @@ pub fn rename(window: HWND, path: &[u16], name: &[u16]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snout::pipe::wide;
     use std::path::{Path, PathBuf};
-    use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    use windows_sys::Win32::System::Ole::{RegisterDragDrop, RevokeDragDrop};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetMenuStringW, MF_SEPARATOR,
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow,
+        GetMenuItemCount, GetMenuStringW, MF_SEPARATOR,
     };
+    use windows_sys::core::w;
 
     fn scratch(name: &str) -> PathBuf {
-        // SAFETY: cada teste roda numa thread própria, que termina com ele.
-        unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+        // Cada teste roda numa thread própria, que termina com ele.
+        start();
         let folder = std::env::temp_dir().join(format!("snout-{name}-{}", std::process::id()));
         // Pode haver resto de uma rodada que falhou com o mesmo número de processo.
         _ = std::fs::remove_dir_all(&folder);
@@ -402,6 +417,45 @@ mod tests {
         assert!(chosen.iter().all(|p| !p.exists()));
         assert!(stays.exists() && folder.join("b").exists());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// O "Copiar" e o "Recortar" do menu do Explorer não faziam nada, sem erro nenhum, porque a área de transferência dele depende do OLE. Arrastar e soltar depende da mesma coisa, e testar por aí não apaga o que a pessoa tinha copiado.
+    #[test]
+    fn a_thread_da_janela_serve_para_a_area_de_transferencia_do_explorer() {
+        const DROP_TARGET: GUID = GUID::from_u128(0x00000122_0000_0000_c000_000000000046);
+        let folder = scratch("ole");
+        let target = bind(
+            &item(&units(&folder)).unwrap(),
+            &BHID_SFUIObject,
+            &DROP_TARGET,
+        );
+        let target = target.unwrap();
+        let none = std::ptr::null_mut();
+        // SAFETY: a janela é criada, usada e destruída aqui.
+        let result = unsafe {
+            let class = w!("STATIC");
+            let name = std::ptr::null();
+            let window = CreateWindowExW(
+                0,
+                class,
+                name,
+                0,
+                0,
+                0,
+                9,
+                9,
+                none,
+                none,
+                none,
+                std::ptr::null(),
+            );
+            let result = RegisterDragDrop(window, target.raw());
+            RevokeDragDrop(window);
+            DestroyWindow(window);
+            result
+        };
+        check(result).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
     }
 
     #[test]
