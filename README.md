@@ -84,13 +84,14 @@ A logo é um focinho de gato montado no PhotoCraft por um script, o `assets/logo
 
 ## Resultado
 
-Medido em 28/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela. Na tabela, os números do Snout são da versão atual, com 740 mil itens, e os do Everything são de algumas horas antes, com 725 mil.
+Medido em 28/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela. Na tabela, os números do Snout são da versão atual, com 750 mil itens, e os do Everything são de algumas horas antes, com 725 mil.
 
 | Memória | Snout | Everything |
 |---|---|---|
-| Privada, com a janela aberta | 6,7 MB | 90,4 MB |
+| Privada, com a janela aberta | 6,5 MB | 90,4 MB |
+| Privada, com a grade cheia de imagens | 10,7 MB | não medi |
 | Privada, com a janela fechada | 1,7 a 2,1 MB | não medi |
-| Conjunto de trabalho, com a janela aberta | 38 a 50 MB | 132,2 MB |
+| Conjunto de trabalho, com a janela aberta | 36 a 52 MB | 132,2 MB |
 
 O conjunto de trabalho varia porque inclui as páginas do índice que o Windows deixou na memória, e ele as retira quando precisa.
 
@@ -98,7 +99,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, filtrar por tipo leva cerca de 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 568 KB, o serviço 1 MB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 2 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, filtrar por tipo leva cerca de 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 606 KB, o serviço 1 MB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 2 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
