@@ -323,6 +323,9 @@ pub fn parallel_sort<T: Copy + Send + Sync>(
     cmp: impl Fn(&T, &T) -> std::cmp::Ordering + Sync,
 ) {
     let size = items.len().div_ceil(threads()).max(4096);
+    if items.len() <= size {
+        return items.sort_unstable_by(cmp);
+    }
     std::thread::scope(|s| {
         for chunk in items.chunks_mut(size) {
             s.spawn(|| chunk.sort_unstable_by(&cmp));

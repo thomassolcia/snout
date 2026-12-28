@@ -207,6 +207,9 @@ impl Catalog {
     fn in_parallel<T: Send>(&self, f: impl Fn(Range<usize>) -> T + Sync) -> Vec<T> {
         let blocks = self.view().names.blocks.len();
         let size = blocks.div_ceil(threads()).max(64);
+        if blocks <= size {
+            return vec![f(0..blocks)];
+        }
         std::thread::scope(|s| {
             let f = &f;
             let workers: Vec<_> = (0..blocks)
