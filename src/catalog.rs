@@ -6,8 +6,8 @@
 
 use crate::build::{Builder, EPOCH, Entry, NONE, short_time};
 use crate::index::{Index, View, VolumeInfo};
-use crate::journal::Change;
-use crate::mft::{ROOT, Record, seconds};
+use crate::journal::{Change, ENTRY_CHANGE};
+use crate::mft::{ROOT, Record, is_internal, seconds};
 use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::ops::Range;
@@ -169,6 +169,9 @@ impl Catalog {
     }
 
     fn store(&mut self, item: u32, size: u64, modified: u32) {
+        if self.data(item) == (size, modified) {
+            return;
+        }
         if item & RECENT != 0 {
             let r = &mut self.recent[(item & !RECENT) as usize];
             (r.size, r.modified) = (size, modified);
@@ -358,7 +361,8 @@ impl Catalog {
             last.insert((c.record, c.sequence, c.parent, &c.name), i);
         }
         for (i, c) in changes.iter().enumerate() {
-            if last[&(c.record, c.sequence, c.parent, &c.name)] != i {
+            let repeated = last[&(c.record, c.sequence, c.parent, &c.name)] != i;
+            if repeated || is_internal(c.record as u64) {
                 continue;
             }
             match state(c.record)?.filter(|s| s.sequence == c.sequence) {
@@ -384,9 +388,19 @@ impl Catalog {
                 }
             }
             if self.waiting.len() == before {
-                return Ok(());
+                break;
             }
         }
+        // Criar, renomear ou apagar muda a data da pasta, e o diário não traz linha nenhuma sobre ela.
+        let entries = changes.iter().filter(|c| c.reason & ENTRY_CHANGE != 0);
+        for parent in entries.map(|c| c.parent).collect::<BTreeSet<_>>() {
+            if let Some(folder) = self.folder(volume, parent)
+                && let Some(s) = state(parent)?
+            {
+                self.store(folder, self.data(folder).0, short_time(s.modified));
+            }
+        }
+        Ok(())
     }
 
     fn sync(&mut self, volume: u8, record: u32, s: &State) {
@@ -486,9 +500,6 @@ impl Catalog {
         let Some((parent, name)) = s.links.first() else {
             return true;
         };
-        let Some(parent) = self.folder(volume, *parent) else {
-            return false;
-        };
         let recents = self.recents(volume, record);
         for item in recents
             .iter()
@@ -499,6 +510,15 @@ impl Catalog {
             self.remove(item);
         }
         let current = recents.into_iter().find(|i| self.is_dir(*i)).or(place);
+        let Some(parent) = self.folder(volume, *parent) else {
+            // Quase sempre é uma pasta apagada com alguém ainda usando, que o NTFS guarda numa área interna. Se for só o destino que ainda não chegou, ela volta logo; mas uma pasta que só existe entre os recentes não reencontraria o que tem dentro.
+            let is_needed = indexed.is_none()
+                && current.is_some_and(|f| self.recent.iter().any(|r| r.alive && r.parent == f));
+            if let Some(item) = current.filter(|_| !is_needed) {
+                self.remove(item);
+            }
+            return false;
+        };
         if let Some(item) = current {
             let mut old = Vec::new();
             self.read_name(item, &mut old);

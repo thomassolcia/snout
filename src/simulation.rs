@@ -2,11 +2,14 @@
 //!
 //! O disco muda ao acaso (com sementes fixas) e o catálogo acompanha em pedaços, quase sempre consultando um estado mais novo que a linha do diário em mãos, como acontece no Windows. O resultado é comparado com uma listagem direta do disco.
 
-use crate::build::{Builder, EPOCH};
+use crate::build::{Builder, EPOCH, Entry};
 use crate::catalog::{Catalog, State};
 use crate::fold::{cmp_names, folded};
 use crate::index::VolumeInfo;
-use crate::journal::{Change, FILE_CREATE};
+use crate::journal::{
+    Change, DATA_EXTEND, FILE_CREATE, FILE_DELETE, HARD_LINK_CHANGE, RENAME_NEW_NAME,
+    RENAME_OLD_NAME,
+};
 use crate::mft::fake;
 use crate::scan::Scanner;
 use crate::search::{Order, Query};
@@ -16,6 +19,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering as Atomic};
 
 const ROOT: u32 = 5;
+/// Pasta interna do NTFS para onde vai o que foi apagado com alguém ainda usando.
+const HIDDEN: u32 = 11;
 const NAMES: &[&str] = &[
     "a",
     "b",
@@ -87,13 +92,21 @@ impl Disk {
         ((self.seed >> 33) % limit as u64) as usize
     }
 
-    fn log(&mut self, record: u32, parent: u32, name: &str) {
+    /// Criar, renomear ou apagar muda a data da pasta, mas o diário não traz linha nenhuma sobre ela.
+    fn log(&mut self, record: u32, parent: u32, name: &str, reason: u32) {
+        if reason != DATA_EXTEND {
+            self.clock += 1;
+            let clock = self.clock;
+            if let Some(folder) = self.nodes.get_mut(&parent) {
+                folder.modified = clock;
+            }
+        }
         let node = &self.nodes[&record];
         self.journal.push(Change {
             record,
             sequence: node.sequence,
             parent,
-            reason: FILE_CREATE,
+            reason,
             is_dir: node.is_dir,
             name: name.as_bytes().to_vec(),
         });
@@ -103,7 +116,7 @@ impl Disk {
         let all: Vec<u32> = self
             .nodes
             .iter()
-            .filter(|(r, n)| n.is_dir == is_dir && (is_dir || **r != ROOT))
+            .filter(|(_, n)| n.is_dir == is_dir && n.links[0].0 != HIDDEN)
             .map(|(r, _)| *r)
             .collect();
         if all.is_empty() {
@@ -146,7 +159,7 @@ impl Disk {
                 links,
             },
         );
-        self.log(record, parent, &name);
+        self.log(record, parent, &name, FILE_CREATE);
     }
 
     fn write(&mut self) {
@@ -159,7 +172,7 @@ impl Disk {
         let node = self.nodes.get_mut(&record).unwrap();
         (node.size, node.modified) = (size, clock);
         let (parent, name) = node.links[0].clone();
-        self.log(record, parent, &name);
+        self.log(record, parent, &name, DATA_EXTEND);
     }
 
     fn is_inside(&self, mut folder: u32, of: u32) -> bool {
@@ -185,9 +198,9 @@ impl Disk {
         }
         let at = self.random(self.nodes[&record].links.len());
         let (old_parent, old_name) = self.nodes[&record].links[at].clone();
-        self.log(record, old_parent, &old_name);
+        self.log(record, old_parent, &old_name, RENAME_OLD_NAME);
         self.nodes.get_mut(&record).unwrap().links[at] = (parent, name.clone());
-        self.log(record, parent, &name);
+        self.log(record, parent, &name, RENAME_NEW_NAME);
     }
 
     /// Salvamento seguro de editores: grava ao lado, tira o original do caminho e põe o novo no lugar.
@@ -205,9 +218,9 @@ impl Disk {
         }
         self.unlink(old, 0);
         let (temp_parent, temp) = self.nodes[&new].links[0].clone();
-        self.log(new, temp_parent, &temp);
+        self.log(new, temp_parent, &temp, RENAME_OLD_NAME);
         self.nodes.get_mut(&new).unwrap().links[0] = (parent, name.clone());
-        self.log(new, parent, &name);
+        self.log(new, parent, &name, RENAME_NEW_NAME);
     }
 
     fn hard_link(&mut self) {
@@ -222,12 +235,22 @@ impl Disk {
             .unwrap()
             .links
             .push((parent, name.clone()));
-        self.log(record, parent, &name);
+        self.log(record, parent, &name, HARD_LINK_CHANGE);
     }
 
     fn unlink(&mut self, record: u32, link: usize) {
         let (parent, name) = self.nodes[&record].links[link].clone();
-        self.log(record, parent, &name);
+        let is_last = self.nodes[&record].links.len() == 1;
+        self.log(
+            record,
+            parent,
+            &name,
+            if is_last {
+                FILE_DELETE
+            } else {
+                HARD_LINK_CHANGE
+            },
+        );
         let node = self.nodes.get_mut(&record).unwrap();
         node.links.remove(link);
         if node.links.is_empty() {
@@ -264,13 +287,46 @@ impl Disk {
         self.unlink(folder, 0);
     }
 
+    /// Apagar com o arquivo ainda aberto: ele sai da pasta na hora, mas o registro só some depois.
+    fn delete_in_use(&mut self) {
+        let is_dir = self.random(2) == 0;
+        let Some(record) = self.pick(is_dir).filter(|r| *r != ROOT) else {
+            return;
+        };
+        let has_children = self
+            .nodes
+            .values()
+            .any(|n| n.links.iter().any(|l| l.0 == record));
+        if has_children || self.nodes[&record].links.len() > 1 {
+            return;
+        }
+        let (parent, name) = self.nodes[&record].links[0].clone();
+        self.log(record, parent, &name, RENAME_OLD_NAME);
+        let hidden = format!("{record:08X}");
+        self.nodes.get_mut(&record).unwrap().links[0] = (HIDDEN, hidden.clone());
+        self.log(record, HIDDEN, &hidden, RENAME_NEW_NAME);
+    }
+
+    fn close(&mut self) {
+        let hidden = self
+            .nodes
+            .iter()
+            .find(|(_, n)| n.links[0].0 == HIDDEN)
+            .map(|(r, _)| *r);
+        if let Some(record) = hidden {
+            self.unlink(record, 0);
+        }
+    }
+
     fn step(&mut self) {
-        match self.random(10) {
+        match self.random(12) {
             0..3 => self.create(),
             3 => self.write(),
             4..6 => self.rename(),
             6 => self.safe_save(),
             7 => self.hard_link(),
+            8 => self.delete_in_use(),
+            9 => self.close(),
             _ => self.delete(),
         }
     }
@@ -301,7 +357,7 @@ impl Disk {
 
     fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
-        for (record, node) in &self.nodes {
+        for (record, node) in self.nodes.iter().filter(|(_, n)| n.links[0].0 != HIDDEN) {
             for (parent, name) in &node.links {
                 let path = if *record == ROOT {
                     self.label.to_owned()
@@ -330,6 +386,21 @@ impl Disk {
     /// Registros como estariam no disco, com hard links extras num registro de continuação.
     fn scan(&self, builder: &mut Builder, volume: u8) {
         let mut scanner = Scanner::new(builder, volume, self.label, 100);
+        // Os arquivos internos do NTFS estão na MFT como os outros e não podem aparecer.
+        for (record, name, is_dir) in [
+            (0, "$MFT", false),
+            (6, "$Bitmap", false),
+            (HIDDEN, "$Extend", true),
+        ] {
+            let raw = fake::Builder::new(is_dir, 0)
+                .modified(9)
+                .link(ROOT as u64, name, 3);
+            scanner.record(record as u64, &mut raw.on_disk());
+        }
+        let raw = fake::Builder::new(true, 0)
+            .modified(9)
+            .link(HIDDEN as u64, "$RmMetadata", 3);
+        scanner.record(90_000, &mut raw.on_disk());
         for (record, node) in &self.nodes {
             let mut main = fake::Builder::new(node.is_dir, 0)
                 .sequence(node.sequence)
@@ -498,7 +569,7 @@ fn run(seed: u64, steps: usize) {
     for (volume, disk) in disks.iter_mut().enumerate() {
         disk.scan(&mut builder, volume as u8);
         // Parte do que já foi lido na varredura volta pelo diário, como quando o disco muda durante a leitura.
-        disk.journal.drain(..30);
+        disk.journal.drain(..30.min(disk.journal.len()));
     }
     builder.finish(&path).unwrap();
     let mut catalog = Catalog::open(&path).unwrap();
@@ -547,6 +618,91 @@ fn catalogo_acompanha_o_disco() {
             s.spawn(move || (0..count).for_each(|i| run(worker * 100_000 + i, 150)));
         }
     });
+}
+
+/// Os discos simulados são pequenos e cabem em uma thread só. Aqui o índice é grande o bastante para a busca ser dividida.
+#[test]
+fn busca_dividida_entre_threads() {
+    let entry = |parent, is_dir, record| Entry {
+        parent,
+        is_dir,
+        size: record as u64 * 7919 % 100_000,
+        modified: EPOCH + record as u64 * 104_729 % 50_000,
+        volume: 0,
+        record,
+    };
+    let mut builder = Builder::default();
+    let mut paths = vec!["C:".to_owned()];
+    let root = builder.push(b"C:", entry(0, true, ROOT));
+    for i in 1..30_000u32 {
+        let is_dir = i % 9 == 1;
+        // O pai é sempre uma pasta já criada: a raiz ou uma das posições 1, 10, 19...
+        let parent = if i < 20 {
+            0
+        } else {
+            (i * 31 % (i / 9)) / 4 * 9 + 1
+        };
+        let name = format!(
+            "{} {}{}",
+            NAMES[i as usize % NAMES.len()],
+            i % 7001,
+            ["", "ção", ".JPG"][i as usize % 3]
+        );
+        builder.push(name.as_bytes(), entry(parent, is_dir, i + 100));
+        paths.push(format!("{}\\{name}", paths[parent as usize]));
+    }
+    builder.volume(VolumeInfo {
+        root,
+        ..Default::default()
+    });
+    let path = temp_index();
+    builder.finish(&path).unwrap();
+    let catalog = Catalog::open(&path).unwrap();
+    assert!(catalog.view().names.blocks.len() > 64 * 8);
+    let paths: Vec<Vec<u8>> = paths.iter().map(|p| folded(p.as_bytes())).collect();
+    for text in [
+        "",
+        "a",
+        "FOTO 12",
+        "cao",
+        "zzz",
+        "c:",
+        "foto\\",
+        "\\a 1",
+        "ab 5\\x y",
+        "é 12\\ 7",
+    ] {
+        let hits = catalog.search(&Query::parse(text));
+        let terms: Vec<Vec<u8>> = match text {
+            "ab 5\\x y" => vec![b"ab".to_vec(), b"5\\x".to_vec(), b"y".to_vec()],
+            _ => text.split(' ').map(|t| folded(t.as_bytes())).collect(),
+        };
+        let expected = paths.iter().filter(|path| {
+            let name = path.rsplit(|b| *b == b'\\').next().unwrap();
+            terms.iter().filter(|t| !t.is_empty()).all(|t| {
+                let place = if t.contains(&b'\\') || t.contains(&b':') {
+                    path
+                } else {
+                    name
+                };
+                place.windows(t.len()).any(|w| w == &t[..])
+            })
+        });
+        assert_eq!(hits.len(), expected.count(), "{text}");
+        let by_size = catalog.sorted(&hits, Order::Size);
+        assert!(by_size.is_sorted_by_key(|i| catalog.data(*i).0));
+        let by_path = catalog.sorted(&hits, Order::Path);
+        assert!(by_path.is_sorted_by(|a, b| {
+            let (a, b) = (catalog.path(*a), catalog.path(*b));
+            let (a, b) = (String::from_utf8(a).unwrap(), String::from_utf8(b).unwrap());
+            let ((a, x), (b, y)) = (split(&a), split(&b));
+            cmp_folders(&a, &b)
+                .then_with(|| cmp_names(x.as_bytes(), y.as_bytes()))
+                .is_le()
+        }));
+    }
+    drop(catalog);
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]

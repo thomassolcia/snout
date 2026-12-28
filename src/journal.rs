@@ -25,6 +25,10 @@ pub const RELEVANT: u32 = DATA_OVERWRITE
     | BASIC_INFO_CHANGE
     | HARD_LINK_CHANGE;
 
+/// Motivos que mudam o conteúdo da pasta em que o arquivo está.
+pub const ENTRY_CHANGE: u32 =
+    FILE_CREATE | FILE_DELETE | RENAME_OLD_NAME | RENAME_NEW_NAME | HARD_LINK_CHANGE;
+
 const ATTRIBUTE_DIRECTORY: u32 = 0x10;
 
 #[derive(Clone, Debug, PartialEq)]
