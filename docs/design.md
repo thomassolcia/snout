@@ -17,8 +17,8 @@ O grifo do trecho encontrado é o caso mais delicado, porque se repete em todas 
 | `text`, `muted` | `#ECE9E3`, `#A59F94` | `#26231E`, `#6B6458` | o que se lê primeiro, e o resto |
 | `line` | `#38352F` | `#E2DCCF` | contornos e divisões |
 | `accent` | `#F2B33D` | `#B57808` | foco e escolha |
-| `hover` | `#2A2824` | `#F3EDE1` | sob o mouse |
-| `chosen` | `#35322C` | `#F0E8D8` | escolhido, ou botão aceso |
+| `hover` | `#282622` | `#F5F0E6` | sob o mouse, no meio do caminho entre o fundo e o escolhido |
+| `chosen` | `#35322C` | `#EEE5D3` | escolhido, ou botão aceso |
 | `mark`, `on_mark` | `#4D3D1E`, `#FFD98C` | `#FFE7B8`, `#5E3D00` | trecho encontrado |
 | `select`, `on_select` | `#5A4722`, `#FFFFFF` | `#FFE1A6`, `#26231E` | texto marcado num campo |
 

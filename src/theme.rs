@@ -66,7 +66,7 @@ pub const DARK: Palette = Palette {
     on_mark: rgb(0xFFD98C),
     select: rgb(0x5A4722),
     on_select: rgb(0xFFFFFF),
-    hover: rgb(0x2A2824),
+    hover: rgb(0x282622),
     chosen: rgb(0x35322C),
     on_chosen: rgb(0xECE9E3),
     muted_on_chosen: rgb(0xB5AFA4),
@@ -88,8 +88,8 @@ pub const LIGHT: Palette = Palette {
     on_mark: rgb(0x5E3D00),
     select: rgb(0xFFE1A6),
     on_select: rgb(0x26231E),
-    hover: rgb(0xF3EDE1),
-    chosen: rgb(0xF0E8D8),
+    hover: rgb(0xF5F0E6),
+    chosen: rgb(0xEEE5D3),
     on_chosen: rgb(0x26231E),
     muted_on_chosen: rgb(0x655E52),
 };
@@ -279,10 +279,20 @@ mod tests {
                 let got = contrast(front, back);
                 assert!(got >= 4.5, "{what}, escuro={}: {got:.2}", p.is_dark);
             }
+            let gap = |a: COLORREF, b: COLORREF| {
+                let part = |shift: u32| (a >> shift & 0xFF).abs_diff(b >> shift & 0xFF);
+                part(0).max(part(8)).max(part(16))
+            };
+            // O que está sob o mouse não pode passar por escolhido, nem sumir no fundo.
+            let steps = (gap(p.back, p.hover), gap(p.hover, p.chosen));
+            assert!(
+                steps.0.min(steps.1) >= 12,
+                "escuro={}: {steps:?}",
+                p.is_dark
+            );
             // Fraco, mas não a ponto de sumir na linha comum, na escolhida ou na do mouse.
             for back in [p.back, p.chosen, p.hover] {
-                let part = |shift: u32| (p.mark >> shift & 0xFF).abs_diff(back >> shift & 0xFF);
-                let gap = part(0).max(part(8)).max(part(16));
+                let gap = gap(p.mark, back);
                 assert!(gap >= 20, "grifo, escuro={}: {gap}", p.is_dark);
             }
             let line = contrast(p.accent, p.field);
