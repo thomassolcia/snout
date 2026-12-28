@@ -8,33 +8,116 @@ use crate::calendar::{Calendar, Habits};
 use crate::catalog::Catalog;
 use crate::fold::{cmp_names, fold_into, folded, folded_with_places};
 use crate::kind::{Kind, extension};
+use crate::pattern::Pattern;
 use crate::terms::{self, What};
 use memchr::memmem::Finder;
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// Termos separados por espaço, todos obrigatórios. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome. Os que falam de tamanho, de data e de ser arquivo ou pasta estão em [`terms`].
+/// O que a pessoa escreveu. Cada termo separado por espaço é uma exigência, e um `|` põe mais de uma opção dentro da mesma: `praia foto|vídeo` pede praia, e mais foto ou vídeo. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome. Os que falam de tamanho, de data, de extensão e de ser arquivo ou pasta estão em [`terms`].
 #[derive(Default)]
 pub struct Query {
-    names: Vec<Finder<'static>>,
+    /// Todas precisam ser atendidas, cada uma por pelo menos um dos termos dela.
+    needs: Vec<Vec<Clause>>,
     paths: Vec<PathTerm>,
     /// Só os itens deste tipo.
     kind: Option<Kind>,
-    no_files: bool,
-    no_folders: bool,
-    /// Em bytes.
-    size: Option<Range<u64>>,
-    /// Em segundos desde 1970.
-    modified: Option<Range<u64>>,
     unclear: Option<String>,
     /// Pastas que não aparecem no resultado, nem o que há dentro delas.
     without: Vec<String>,
 }
 
-/// Termo de caminho dividido nas barras. Para casar, a última parte precisa ser o começo de um nome, as do meio são pastas inteiras e a primeira é o final de uma pasta. Assim dá para decidir olhando um nome de cada vez, sem montar caminho nenhum.
+/// Arquivo, pasta ou os dois, um bit para cada.
+type Sides = u8;
+const FILE: Sides = 1;
+const FOLDER: Sides = 2;
+const BOTH: Sides = FILE | FOLDER;
+
+fn side(is_dir: bool) -> Sides {
+    if is_dir { FOLDER } else { FILE }
+}
+
+/// Um termo pronto para ser conferido.
+struct Clause {
+    /// Vale para o que não atende ao resto.
+    is_not: bool,
+    sides: Sides,
+    test: Test,
+}
+
+enum Test {
+    /// Só importa ser arquivo ou pasta.
+    Any,
+    Piece(Finder<'static>),
+    Whole(Pattern),
+    Extension(Vec<Pattern>),
+    /// A posição em [`Query::paths`].
+    Path(usize),
+    /// Em bytes.
+    Size(Range<u64>),
+    /// Em segundos desde 1970.
+    Modified(Range<u64>),
+}
+
+impl Clause {
+    /// O que o nome já responde. `None` quando depende do resto do item.
+    fn on_name(&self, name: &[u8]) -> Option<bool> {
+        match &self.test {
+            Test::Any => Some(true),
+            Test::Piece(finder) => Some(finder.find(name).is_some()),
+            Test::Whole(pattern) => Some(pattern.matches(name)),
+            Test::Extension(list) => {
+                let extension = extension(name);
+                Some(list.iter().any(|e| e.matches(extension)))
+            }
+            Test::Path(_) | Test::Size(_) | Test::Modified(_) => None,
+        }
+    }
+
+    /// Em que lados um item com este nome atende com certeza, e em quais ainda depende dele.
+    fn glance(&self, name: &[u8]) -> (Sides, Sides) {
+        let (yes, maybe) = match self.on_name(name) {
+            Some(true) => (self.sides, 0),
+            Some(false) => (0, 0),
+            None => (0, self.sides),
+        };
+        if self.is_not {
+            (BOTH & !(yes | maybe), maybe)
+        } else {
+            (yes, maybe)
+        }
+    }
+
+    fn holds(&self, item: &Item<impl Fn(usize) -> bool, impl Fn() -> (u64, u32)>) -> bool {
+        let fits = self.sides & side(item.is_dir) != 0
+            && self.on_name(item.name).unwrap_or_else(|| match &self.test {
+                Test::Path(at) => (item.has_path)(*at),
+                Test::Size(limits) => limits.contains(&(item.data)().0),
+                Test::Modified(limits) => limits.contains(&((item.data)().1 as u64)),
+                _ => false,
+            });
+        fits != self.is_not
+    }
+}
+
+/// Um item sendo conferido. O que custa mais para saber só é perguntado se fizer falta.
+struct Item<'a, P, D> {
+    name: &'a [u8],
+    is_dir: bool,
+    /// Se o termo nesta posição de [`Query::paths`] aparece no caminho dele.
+    has_path: P,
+    /// Tamanho e data.
+    data: D,
+}
+
+/// Termo de caminho dividido nas barras. Para casar, a última parte precisa ser o começo de um nome, as do meio são pastas inteiras e a primeira é o final de uma pasta. Com um `*` ou um `?` no termo, todas as partes são nomes inteiros. Assim dá para decidir olhando um nome de cada vez, sem montar caminho nenhum.
 struct PathTerm {
     parts: Vec<Vec<u8>>,
     single: Option<Finder<'static>>,
+    /// As partes, quando o termo tem `*` ou `?`.
+    whole: Option<Vec<Pattern>>,
+    /// Casar com uma pasta vale para tudo o que há dentro dela.
+    goes_in: bool,
 }
 
 /// O nome casa com a última parte do termo.
@@ -46,32 +129,80 @@ const KNOWN: u64 = 1 << 61;
 const MAX_PARTS: usize = 60;
 
 impl PathTerm {
-    fn new(term: &[u8]) -> Self {
-        let parts: Vec<Vec<u8>> = term.split(|b| *b == b'\\').map(<[u8]>::to_vec).collect();
-        let single = (parts.len() == 1).then(|| Finder::new(term).into_owned());
-        Self { parts, single }
+    fn new(term: &str) -> Self {
+        let is_whole = Pattern::is_in(term);
+        // `\src\*` é o mesmo que `src\*`, porque a primeira parte já precisa ser uma pasta inteira.
+        let term = if is_whole {
+            term.trim_start_matches('\\')
+        } else {
+            term
+        };
+        let parts: Vec<&str> = term.split('\\').collect();
+        let ends_open = parts.len() > 1 && parts.last().is_some_and(|last| last.is_empty());
+        let whole = is_whole.then(|| {
+            let any = |part: &&str| Pattern::new(if part.is_empty() { "*" } else { part });
+            parts.iter().map(any).collect()
+        });
+        Self {
+            single: (parts.len() == 1 && !is_whole).then(|| Finder::new(term).into_owned()),
+            whole,
+            goes_in: !is_whole || ends_open,
+            parts: parts.iter().map(|part| part.as_bytes().to_vec()).collect(),
+        }
     }
 
     fn mask(&self, name: &[u8]) -> u64 {
         if let Some(finder) = &self.single {
             return if finder.find(name).is_some() { LAST } else { 0 };
         }
-        let Some((last, rest)) = self.parts.split_last() else {
+        let last = self.parts.len() - 1;
+        if last > MAX_PARTS {
             return 0;
+        }
+        let has = |i: usize| match &self.whole {
+            Some(whole) => whole[i].matches(name),
+            None if i == last => name.starts_with(&self.parts[i]),
+            None if i == 0 => name.ends_with(&self.parts[i]),
+            None => name == &self.parts[i][..],
         };
-        if rest.len() > MAX_PARTS {
-            return 0;
+        let mask = if has(last) { LAST } else { 0 };
+        (0..last).fold(mask, |mask, i| mask | (has(i) as u64) << i)
+    }
+
+    /// Onde o termo aparece num caminho em forma comparável.
+    fn places(&self, path: &[u8]) -> Vec<Range<usize>> {
+        let Some(whole) = &self.whole else {
+            // Pelas regras do termo de caminho, casar é o mesmo que aparecer em algum lugar do caminho completo.
+            let term = self.parts.join(&b'\\');
+            let hits = Finder::new(&term).find_iter(path).collect::<Vec<_>>();
+            return hits.into_iter().map(|at| at..at + term.len()).collect();
+        };
+        let mut start = 0;
+        let names: Vec<(usize, &[u8])> = path
+            .split(|b| *b == b'\\')
+            .map(|name| {
+                let this = (start, name);
+                start += name.len() + 1;
+                this
+            })
+            .collect();
+        let windows = names.windows(whole.len());
+        let first = if self.goes_in {
+            0
+        } else {
+            windows.len().saturating_sub(1)
+        };
+        let mut out = Vec::new();
+        for window in windows.skip(first) {
+            let found = window.iter().zip(whole).map(|((start, name), part)| {
+                let places = part.places(name)?.into_iter();
+                Some(places.map(move |p| start + p.start..start + p.end))
+            });
+            if let Some(found) = found.collect::<Option<Vec<_>>>() {
+                out.extend(found.into_iter().flatten());
+            }
         }
-        let mut mask = if name.starts_with(last) { LAST } else { 0 };
-        for (i, part) in rest.iter().enumerate() {
-            let hit = if i == 0 {
-                name.ends_with(part)
-            } else {
-                name == &part[..]
-            };
-            mask |= (hit as u64) << i;
-        }
-        mask
+        out
     }
 }
 
@@ -83,48 +214,54 @@ impl Query {
     pub fn read(text: &str, calendar: &Calendar) -> Self {
         let mut query = Self::default();
         for term in terms::split(text) {
+            if !term.is_or {
+                query.needs.push(Vec::new());
+            }
             let value = term.value();
-            let limits = match term.what {
-                None => {
-                    query.require(&value);
-                    continue;
+            let test = match term.what {
+                None | Some(What::Files | What::Folders) => Some(Some(query.test(&value))),
+                Some(What::Extension) => {
+                    terms::extensions(&value).map(|list| list.map(Test::Extension))
                 }
-                Some(What::Files) => {
-                    query.no_folders = true;
-                    query.require(&value);
-                    continue;
-                }
-                Some(What::Folders) => {
-                    query.no_files = true;
-                    query.require(&value);
-                    continue;
-                }
-                Some(What::Size) => terms::sizes(&value).map(|l| (&mut query.size, l)),
+                Some(What::Size) => terms::sizes(&value).map(|limits| limits.map(Test::Size)),
                 Some(What::Modified) => {
-                    terms::dates(&value, calendar).map(|l| (&mut query.modified, l))
+                    terms::dates(&value, calendar).map(|limits| limits.map(Test::Modified))
                 }
             };
-            match limits {
-                Some((old, Some(new))) => {
-                    *old = Some(match old.take() {
-                        Some(old) => old.start.max(new.start)..old.end.min(new.end),
-                        None => new,
-                    });
-                }
+            let clause = |test| Clause {
+                is_not: term.is_not,
+                sides: match term.what {
+                    Some(What::Files | What::Extension) => FILE,
+                    Some(What::Folders) => FOLDER,
+                    _ => BOTH,
+                },
+                test,
+            };
+            match test {
                 // Ainda sem o valor, o termo não muda nada.
-                Some((_, None)) => {}
+                Some(test) => {
+                    let need = query.needs.last_mut();
+                    need.unwrap().extend(test.map(clause));
+                }
                 None => _ = query.unclear.get_or_insert(term.text),
             }
         }
+        query.needs.retain(|need| !need.is_empty());
         query
     }
 
-    fn require(&mut self, term: &str) {
-        let term = term.as_bytes();
-        if term.contains(&b'\\') || term.contains(&b':') {
-            self.paths.push(PathTerm::new(term));
-        } else if !term.is_empty() {
-            self.names.push(Finder::new(term).into_owned());
+    /// O que um pedaço de nome ou de caminho pede.
+    fn test(&mut self, value: &str) -> Test {
+        let is_path = value.contains(':') || value.trim_start_matches('\\').contains('\\');
+        if value.is_empty() {
+            Test::Any
+        } else if Pattern::is_in(value) && !is_path {
+            Test::Whole(Pattern::new(value.trim_start_matches('\\')))
+        } else if is_path || value.contains('\\') {
+            self.paths.push(PathTerm::new(value));
+            Test::Path(self.paths.len() - 1)
+        } else {
+            Test::Piece(Finder::new(value).into_owned())
         }
     }
 
@@ -139,58 +276,88 @@ impl Query {
         self
     }
 
-    /// O termo de tamanho ou de data que não deu para entender, como foi escrito. Com ele a busca não acha nada, em vez de fingir que ele não está ali.
+    /// O termo de tamanho, de data ou de extensão que não deu para entender, como foi escrito. Com ele a busca não acha nada, em vez de fingir que ele não está ali.
     pub fn unclear(&self) -> Option<&str> {
         self.unclear.as_deref()
     }
 
     /// A resposta pode mudar com a virada do dia, mesmo que o disco fique parado.
     pub fn has_date(&self) -> bool {
-        self.modified.is_some()
+        let mut clauses = self.needs.iter().flatten();
+        clauses.any(|c| matches!(c.test, Test::Modified(_)))
     }
 
     fn is_empty(&self) -> bool {
-        self.names.is_empty()
-            && self.paths.is_empty()
-            && self.kind.is_none()
-            && !self.no_files
-            && !self.no_folders
-            && self.size.is_none()
-            && self.modified.is_none()
-            && self.unclear.is_none()
+        self.needs.is_empty() && self.kind.is_none() && self.unclear.is_none()
     }
 
-    fn wants(&self, is_dir: bool, name: &[u8]) -> bool {
-        let is_out = if is_dir {
-            self.no_folders
-        } else {
-            self.no_files
-        };
-        let is_kind = |kind| kind == Kind::of(is_dir, extension(name));
-        !is_out && self.unclear.is_none() && self.kind.is_none_or(is_kind)
-    }
-
-    /// Se o tamanho e a data do item estão nos limites pedidos.
-    fn fits(&self, data: impl FnOnce() -> (u64, u32)) -> bool {
-        if self.size.is_none() && self.modified.is_none() {
-            return true;
+    /// Em que lados um item com este nome ainda pode servir, e em quais já serve com certeza.
+    fn glance(&self, name: &[u8]) -> (Sides, Sides) {
+        if self.unclear.is_some() {
+            return (0, 0);
         }
-        let (size, modified) = data();
-        let is_in = |limits: &Option<Range<u64>>, value| {
-            limits.as_ref().is_none_or(|limits| limits.contains(&value))
-        };
-        is_in(&self.size, size) && is_in(&self.modified, modified as u64)
+        let (mut could, mut sure) = (BOTH, BOTH);
+        for need in &self.needs {
+            let (mut yes, mut maybe) = (0, 0);
+            for clause in need {
+                let more = clause.glance(name);
+                yes |= more.0;
+                maybe |= more.1;
+            }
+            could &= yes | maybe;
+            sure &= yes;
+            if could == 0 {
+                return (0, 0);
+            }
+        }
+        // O tipo sai do nome, e nele a única dúvida é se o item é uma pasta.
+        if let Some(kind) = self.kind {
+            let is_kind = |is_dir| kind == Kind::of(is_dir, extension(name));
+            for is_dir in [false, true] {
+                if !is_kind(is_dir) {
+                    could &= !side(is_dir);
+                }
+            }
+        }
+        (could, sure & could)
     }
+
+    fn holds(&self, item: &Item<impl Fn(usize) -> bool, impl Fn() -> (u64, u32)>) -> bool {
+        let mut needs = self.needs.iter();
+        needs.all(|need| need.iter().any(|clause| clause.holds(item)))
+    }
+
+    fn accepts(&self, item: &Item<impl Fn(usize) -> bool, impl Fn() -> (u64, u32)>) -> bool {
+        let (could, sure) = self.glance(item.name);
+        let side = side(item.is_dir);
+        sure & side != 0 || (could & side != 0 && self.holds(item))
+    }
+
     /// Os trechos que os termos acharam em um item, para a janela grifar: primeiro os da pasta, depois os do nome. São posições em bytes, em ordem e sem sobreposição.
     pub fn marks(&self, folder: &[u8], name: &[u8]) -> [Vec<Range<usize>>; 2] {
         let mut found = [Vec::new(), Vec::new()];
-        if !self.names.is_empty() {
-            let (fold, places) = folded_with_places(name);
-            for finder in &self.names {
-                found[1].extend(occurrences(finder, &fold, &places));
-            }
+        let shown = || self.needs.iter().flatten().filter(|c| !c.is_not);
+        let (fold, places) = folded_with_places(name);
+        for clause in shown() {
+            let hits = match &clause.test {
+                Test::Piece(finder) => {
+                    let len = finder.needle().len();
+                    finder.find_iter(&fold).map(|at| at..at + len).collect()
+                }
+                Test::Whole(pattern) => pattern.places(&fold).unwrap_or_default(),
+                Test::Extension(_) if clause.on_name(&fold) == Some(true) => {
+                    vec![fold.len() - extension(&fold).len()..fold.len()]
+                }
+                _ => Vec::new(),
+            };
+            found[1].extend(hits.into_iter().map(|h| places[h.start]..places[h.end]));
         }
-        if !self.paths.is_empty() {
+        let paths = shown().filter_map(|c| match c.test {
+            Test::Path(at) => Some(&self.paths[at]),
+            _ => None,
+        });
+        let paths: Vec<&PathTerm> = paths.collect();
+        if !paths.is_empty() {
             let mut path = folder.to_vec();
             if !path.is_empty() {
                 path.push(b'\\');
@@ -198,24 +365,15 @@ impl Query {
             let start = path.len();
             path.extend(name);
             let (fold, places) = folded_with_places(&path);
-            // Pelas regras do termo de caminho, casar é o mesmo que aparecer em algum lugar do caminho completo.
-            for term in self.paths.iter().map(|p| p.parts.join(&b'\\')) {
-                for hit in occurrences(&Finder::new(&term), &fold, &places) {
-                    found[0].push(hit.start..hit.end.min(folder.len()));
-                    found[1].push(hit.start.max(start) - start..hit.end.max(start) - start);
-                }
+            for hit in paths.iter().flat_map(|p| p.places(&fold)) {
+                let hit = places[hit.start]..places[hit.end];
+                found[0].push(hit.start..hit.end.min(folder.len()));
+                found[1].push(hit.start.max(start) - start..hit.end.max(start) - start);
             }
         }
         found.map(tidy)
     }
 }
-
-fn occurrences(finder: &Finder, fold: &[u8], places: &[usize]) -> Vec<Range<usize>> {
-    let len = finder.needle().len();
-    let hits = finder.find_iter(fold);
-    hits.map(|at| places[at]..places[at + len]).collect()
-}
-
 /// Põe em ordem, junta os que se encostam e descarta os vazios.
 fn tidy(mut marks: Vec<Range<usize>>) -> Vec<Range<usize>> {
     marks.retain(|m| m.start < m.end);
@@ -258,13 +416,15 @@ impl Marks {
     }
 
     /// Um item com esta máscara, dentro desta pasta, casa com o termo.
-    fn matches(&self, term: usize, parts: usize, mask: u64, parent: usize) -> bool {
-        self.terms[term][parent] & INSIDE != 0
+    fn matches(&self, term: usize, path: &PathTerm, mask: u64, parent: usize) -> bool {
+        let parts = path.parts.len();
+        (path.goes_in && self.terms[term][parent] & INSIDE != 0)
             || (mask & LAST != 0 && (parts == 1 || self.chain(term, parent, parts - 2)))
     }
 
-    /// Espalha para as pastas de dentro o que já casou nas de cima.
-    fn spread(&mut self, term: usize, parts: usize) {
+    /// Marca as pastas em que o termo casou e, se ele vale para o que há dentro, espalha para as de baixo.
+    fn spread(&mut self, term: usize, path: &PathTerm) {
+        let parts = path.parts.len();
         let mut climb = Vec::new();
         for start in 0..self.up.len() {
             let mut slot = start;
@@ -280,7 +440,7 @@ impl Marks {
             while let Some(slot) = climb.pop() {
                 let mask = self.terms[term][slot];
                 let up = self.up[slot] as usize;
-                inside = inside
+                inside = (path.goes_in && inside)
                     || (mask & LAST != 0
                         && (parts == 1 || (up != slot && self.chain(term, up, parts - 2))));
                 self.terms[term][slot] |= KNOWN | if inside { INSIDE } else { 0 };
@@ -288,7 +448,6 @@ impl Marks {
         }
     }
 }
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Order {
     Name,
@@ -470,7 +629,7 @@ impl Catalog {
             }
         }
         for (term, path) in query.paths.iter().enumerate() {
-            out.spread(term, path.parts.len());
+            out.spread(term, path);
         }
         out
     }
@@ -485,9 +644,8 @@ impl Catalog {
             }
         }
         let marks = self.marks(query);
-        let path_match = |masks: &[u64], parent: usize| {
-            let mut terms = query.paths.iter().zip(masks).enumerate();
-            terms.all(|(t, (path, mask))| marks.matches(t, path.parts.len(), *mask, parent))
+        let path_match = |at: usize, mask: u64, item: u32| {
+            marks.matches(at, &query.paths[at], mask, self.parent_slot(item))
         };
         let pieces = if query.is_empty() {
             Vec::new()
@@ -498,25 +656,27 @@ impl Catalog {
                 let mut masks = Vec::new();
                 self.each_name(blocks, |name, items| {
                     let first = *first.get_or_insert(items.start / 64);
-                    if !query.names.iter().all(|f| f.find(name).is_some()) {
-                        return;
-                    }
-                    // O tipo sai do nome, e nele a única dúvida é se o item é uma pasta.
-                    let as_folder = query.wants(true, name);
-                    let as_file = query.wants(false, name);
-                    if !as_folder && !as_file {
+                    let (could, sure) = query.glance(name);
+                    if could == 0 {
                         return;
                     }
                     masks.clear();
-                    masks.extend(query.paths.iter().map(|p| p.mask(name)));
+                    if could != sure {
+                        masks.extend(query.paths.iter().map(|p| p.mask(name)));
+                    }
                     for item in items {
-                        if as_folder != as_file && v.folder.get(item) != as_folder {
+                        let is_dir = v.folder.get(item);
+                        if could & side(is_dir) == 0 {
                             continue;
                         }
-                        if !query.fits(|| self.data(item as u32)) {
-                            continue;
-                        }
-                        if masks.is_empty() || path_match(&masks, self.parent_slot(item as u32)) {
+                        let is_in = sure & side(is_dir) != 0
+                            || query.holds(&Item {
+                                name,
+                                is_dir,
+                                has_path: |at| path_match(at, masks[at], item as u32),
+                                data: || self.data(item as u32),
+                            });
+                        if is_in {
                             let word = item / 64 - first;
                             if found.len() <= word {
                                 found.resize(word + 1, 0);
@@ -533,11 +693,21 @@ impl Catalog {
                 *word |= more;
             }
         }
-        // A raiz é pasta de si mesma e por isso passa como se fosse um item dentro dela. Para ela vale só o próprio nome.
-        for root in v.volumes.iter().map(|r| r.root as usize) {
-            if marks.terms.iter().any(|masks| masks[root] & INSIDE == 0) {
+        // A raiz é pasta de si mesma, e acima ela foi vista como um item dentro dela. Num termo de caminho vale só o próprio nome.
+        if !query.paths.is_empty() {
+            let mut name = Vec::new();
+            for root in v.volumes.iter().map(|r| r.root as usize) {
                 let item = v.folder_item(root);
+                name.clear();
+                self.read_name(item as u32, &mut name);
+                let is_in = query.accepts(&Item {
+                    name: &folded(&name),
+                    is_dir: true,
+                    has_path: |at: usize| marks.terms[at][root] & INSIDE != 0,
+                    data: || self.data(item as u32),
+                });
                 words[item / 64] &= !(1 << (item & 63));
+                words[item / 64] |= (is_in as u64) << (item & 63);
             }
         }
         for (word, removed) in words.iter_mut().zip(&self.removed) {
@@ -554,18 +724,17 @@ impl Catalog {
             .enumerate()
             .filter(|(i, r)| {
                 let name = folded(&r.name);
-                let is_named = query.names.iter().all(|f| f.find(&name).is_some());
-                let is_wanted = is_named
-                    && query.wants(r.is_dir, &name)
-                    && query.fits(|| self.data(Self::recent_ref(*i)));
-                let is_out = || {
-                    let up = self.parent_slot(Self::recent_ref(*i));
-                    out.has(v.folders + i) || out.has(up)
+                let item = Self::recent_ref(*i);
+                let is_wanted = || {
+                    query.accepts(&Item {
+                        name: &name,
+                        is_dir: r.is_dir,
+                        has_path: |at| path_match(at, query.paths[at].mask(&name), item),
+                        data: || self.data(item),
+                    })
                 };
-                r.alive && is_wanted && !is_out() && {
-                    let masks: Vec<u64> = query.paths.iter().map(|p| p.mask(&name)).collect();
-                    masks.is_empty() || path_match(&masks, self.parent_slot(Self::recent_ref(*i)))
-                }
+                let is_out = || out.has(v.folders + i) || out.has(self.parent_slot(item));
+                r.alive && is_wanted() && !is_out()
             })
             .map(|(i, r)| (self.place(&r.name) as u32, Self::recent_ref(i)))
             .collect();
@@ -998,12 +1167,38 @@ mod tests {
     }
 
     #[test]
+    fn grifo_de_curingas_e_so_do_que_foi_escrito() {
+        let (folder, name) = (r"C:\Fotos\Praia 2024", "Pôr do sol.JPG");
+        assert_eq!(marked("*.jpg", folder, name), " | .JPG");
+        assert_eq!(marked("por*sol*", folder, name), " | Pôr+sol");
+        assert_eq!(marked("sol*", folder, name), " | ");
+        assert_eq!(marked("ext:png;jp*", folder, name), " | JPG");
+        assert_eq!(
+            marked(r"fotos\praia*\*.jpg", folder, name),
+            "Fotos+Praia | .JPG"
+        );
+        assert_eq!(marked(r"\praia*\", folder, name), "Praia | ");
+        // `*` não atravessa pastas, e `tos` não é uma pasta inteira.
+        assert_eq!(marked(r"fotos\*.jpg", folder, name), " | ");
+        assert_eq!(marked(r"tos\praia*\*.jpg", folder, name), " | ");
+    }
+
+    #[test]
+    fn grifo_mostra_as_opcoes_e_esconde_o_que_foi_negado() {
+        let (folder, name) = (r"C:\Fotos", "praia e sol.jpg");
+        assert_eq!(marked("sol|praia|neve", folder, name), " | praia+sol");
+        assert_eq!(marked(r"!neve !c:\praia praia", folder, name), " | praia");
+        assert_eq!(marked("!sol|jpg", folder, name), " | jpg");
+    }
+
+    #[test]
     fn termo_que_nao_deu_para_entender_e_lembrado() {
         let unclear = |text: &str| Query::parse(text).unclear().map(str::to_owned);
         assert_eq!(
             unclear("a Data:Amanhã tamanho:x"),
             Some("Data:Amanhã".into())
         );
+        assert_eq!(unclear("a|!ext:tar.gz"), Some("ext:tar.gz".into()));
         for text in [
             "",
             "a",
@@ -1012,6 +1207,11 @@ mod tests {
             "c:",
             "\"data:x\"",
             "tamanho:>1gb",
+            "ext:",
+            "ext:jpg;.png",
+            "!",
+            "a | !tamanho:",
+            "\"ext:a.b\"",
         ] {
             assert_eq!(unclear(text), None, "{text}");
         }
