@@ -11,6 +11,7 @@ mod filters;
 mod folder;
 mod form;
 mod grid;
+mod hint;
 mod menu;
 mod options;
 mod organize;
@@ -27,6 +28,7 @@ use crate::shell::{self, ShellMenu};
 use crate::thumbs::Thumbs;
 use columns::Column;
 use grid::{Cells, Icons, Look, PICTURED};
+use hint::Hint;
 use menu::Command;
 use snout::calendar::Calendar;
 use snout::chosen::Selection;
@@ -170,6 +172,7 @@ struct App {
     has_blank: Cell<bool>,
     /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
     asked: RefCell<String>,
+    hint: Hint,
     query: RefCell<Query>,
     /// O caminho até a busca atual, para saber quais valem guardar.
     trail: RefCell<Trail>,
@@ -360,6 +363,7 @@ pub fn run() -> io::Result<()> {
             is_saying: Cell::default(),
             has_blank: Cell::new(false),
             asked: RefCell::default(),
+            hint: Hint::new(),
             query: RefCell::default(),
             trail: RefCell::default(),
             keeps_history: Cell::new(saved.keeps_history),
@@ -475,35 +479,12 @@ unsafe extern "system" fn list_procedure(
     }
 }
 
-/// O campo de busca do Windows tem um texto de dica próprio, mas num cinza fixo que some no tema escuro.
-unsafe extern "system" fn edit_procedure(
-    window: HWND,
-    message: u32,
-    w: WPARAM,
-    l: LPARAM,
-    _: usize,
-    app: usize,
-) -> LRESULT {
-    // SAFETY: `app` é o endereço de um `App` que nunca é liberado.
-    unsafe {
-        let app = &*(app as *const App);
-        let result = DefSubclassProc(window, message, w, l);
-        if message == WM_PAINT && app.asked.borrow().is_empty() {
-            // Sem esconder o cursor, a dica seria escrita por cima dele.
-            HideCaret(window);
-            app.with_dc(window, |dc| app.draw_hint(dc));
-            ShowCaret(window);
-        }
-        result
-    }
-}
-
 impl App {
     fn scale(&self, n: i32) -> i32 {
         n * self.dpi.get() as i32 / 96
     }
 
-    fn prepare(&self) {
+    fn prepare(&'static self) {
         let style = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP;
         send(
             self.list,
@@ -519,12 +500,7 @@ impl App {
                 1,
                 self as *const _ as usize,
             );
-            SetWindowSubclass(
-                self.edit,
-                Some(edit_procedure),
-                1,
-                self as *const _ as usize,
-            );
+            self.hint.follow(self.edit);
             // Desliga as sugestões, mas de quebra faz o Ctrl+Backspace apagar uma palavra em vez de escrever um quadradinho.
             SHAutoComplete(
                 self.edit,
@@ -672,6 +648,9 @@ impl App {
     fn dress(&self) {
         let palette = Palette::current();
         self.palette.set(palette);
+        let font = self.fonts.get()[1];
+        self.hint
+            .dress(self.edit, font, palette.muted, palette.field);
         palette.frame(self.window);
         palette.control(self.list);
         palette.control(send(self.list, LVM_GETTOOLTIPS, 0, 0) as HWND);
@@ -774,18 +753,6 @@ impl App {
             paint::fill(dc, &line, p.line);
             EndPaint(self.window, &job);
         }
-    }
-
-    fn draw_hint(&self, dc: HDC) {
-        let p = self.palette.get();
-        let ink = Ink {
-            text: p.muted,
-            ..Default::default()
-        };
-        let units = to_utf16(text().hint.as_bytes());
-        self.with_font(dc, 1, || {
-            paint::text(dc, &client_area(self.edit), &units, &[], ink);
-        });
     }
 
     /// A área abaixo da última linha. O tema do Windows risca as colunas até o fim dela.
@@ -1103,6 +1070,8 @@ impl App {
                 send(*window, WM_SETFONT, small as usize, 1);
             }
             send(self.edit, WM_SETFONT, big as usize, 1);
+            let p = self.palette.get();
+            self.hint.dress(self.edit, big, p.muted, p.field);
             for font in old.into_iter().filter(|f| !f.is_null()) {
                 DeleteObject(font);
             }
@@ -1155,6 +1124,9 @@ impl App {
         } else {
             (p.text, p.field)
         };
+        if control == self.edit {
+            self.hint.covered();
+        }
         // SAFETY: a folha é a do controle que está perguntando, e o pincel é do sistema.
         unsafe {
             SetTextColor(dc, front);
