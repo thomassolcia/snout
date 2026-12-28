@@ -1,13 +1,15 @@
-//! A pergunta por uma pasta e, se for o caso, a cópia ou a mudança para ela, num processo que existe só para isso. Os atalhos na área de trabalho também saem daqui, sem pergunta nenhuma.
+//! A pergunta por uma pasta e, se for o caso, a cópia ou a mudança para ela, num processo que existe só para isso. Os atalhos na área de trabalho também saem daqui, sem pergunta nenhuma, e a lista que vai para um arquivo, com a pergunta de onde guardar.
 //!
 //! O seletor e a cópia carregam partes do Explorer que não saem mais da memória, e na janela de busca elas ocupariam mais do que ela inteira. Um atalho só já custava 1,5 MB. Assim também dá para fechar o Snout no meio de uma cópia grande.
 
 use crate::actions::bytes_of;
 use crate::excluded;
+use crate::export::{self, List};
 use crate::format::Local;
-use crate::shell::{self, Question, Transfer};
-use snout::panel::{Page, Panel};
+use crate::shell::{self, NewFile, Question, Transfer};
+use snout::panel::{Page, Panel, explain};
 use snout::pipe::wide;
+use snout::protocol::PIPE;
 use snout::text::{Text, text};
 use snout::theme;
 use std::ffi::OsString;
@@ -29,8 +31,13 @@ const MARK: usize = u32::from_le_bytes(*b"snot") as usize;
 /// O Windows lembra a última pasta usada com cada número destes. Copiar e mover dividem a mesma.
 const DESTINATIONS: GUID = GUID::from_u128(0x6f0b8c52_3d1e_4a97_9c44_51a7e2d08b36);
 
+/// A pasta das listas exportadas não tem a ver com a das cópias.
+const LISTS: GUID = GUID::from_u128(0x1c0d8a37_92fb_4e5e_8b61_7f3a9d2c4e18);
+
 /// Os atalhos ficaram prontos. A mensagem leva quantos são.
 pub const LINKED: u32 = WM_APP + 5;
+/// A exportação terminou. A mensagem leva quantos itens foram e, depois, se deu certo.
+pub const EXPORTED: u32 = WM_APP + 6;
 
 /// Para que o processo é aberto.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,11 +47,19 @@ pub enum Purpose {
     Move,
     /// Não pergunta nada: a pasta é a área de trabalho.
     Link,
+    /// Guarda a lista num arquivo.
+    Export,
 }
 
 impl Purpose {
     /// Na ordem em que são declarados, que é o número de cada um na linha de comando.
-    const ALL: [Self; 4] = [Self::LeaveOut, Self::Copy, Self::Move, Self::Link];
+    const ALL: [Self; 5] = [
+        Self::LeaveOut,
+        Self::Copy,
+        Self::Move,
+        Self::Link,
+        Self::Export,
+    ];
 }
 
 /// O pedido que a janela faz ao processo.
@@ -76,17 +91,27 @@ impl Request {
     }
 
     fn question(&self, t: &Text) -> Question {
-        let (title, button) = match self.purpose {
+        let (title, button, memory) = match self.purpose {
             Purpose::LeaveOut | Purpose::Link => return Question::default(),
-            Purpose::Copy => (t.copy_into, t.copy_here),
-            Purpose::Move => (t.move_into, t.move_here),
+            Purpose::Copy => (t.copy_into, Some(t.copy_here), DESTINATIONS),
+            Purpose::Move => (t.move_into, Some(t.move_here), DESTINATIONS),
+            Purpose::Export => (t.export_title, None, LISTS),
         };
+        let file = (self.purpose == Purpose::Export).then(|| NewFile {
+            name: wide(&format!("{}.csv", t.export_name)),
+            extension: wide("csv"),
+            types: vec![
+                [wide(t.export_sheet), wide("*.csv")],
+                [wide(t.export_paths), wide("*.txt")],
+            ],
+        });
         let items = if self.count == 1 { t.item } else { t.items };
         let count = Local::current().count(self.count as u64);
         Question {
             title: Some(wide(&title.replace('*', &format!("{count} {items}")))),
-            button: Some(wide(button)),
-            memory: Some(DESTINATIONS),
+            button: button.map(wide),
+            memory: Some(memory),
+            file,
         }
     }
 }
@@ -109,19 +134,24 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
     if request.purpose != Purpose::LeaveOut {
         io::stdin().read_to_end(&mut bytes)?;
     }
-    let paths = unpack(&bytes);
     shell::start();
     if request.purpose == Purpose::Link {
-        return link(&paths, request.reply);
+        return link(&unpack(&bytes), request.reply);
     }
     theme::follow_in_menus();
     let gave_up = || io::Error::from_raw_os_error(ERROR_CANCELLED as i32);
     let question = request.question(text());
-    let folder = shell::pick_folder(request.owner, &question)?.ok_or_else(gave_up)?;
+    let folder = shell::pick(request.owner, &question)?.ok_or_else(gave_up)?;
     let is_move = match request.purpose {
         Purpose::LeaveOut => return answer(request.reply, &folder),
+        Purpose::Export => {
+            let list = List::unpack(&bytes).ok_or(io::ErrorKind::InvalidInput)?;
+            answer(request.reply, &folder)?;
+            return export(&request, &folder, &list);
+        }
         purpose => purpose == Purpose::Move,
     };
+    let paths = unpack(&bytes);
     // O índice guarda o caminho real, e a pessoa pode ter chegado à pasta por um atalho.
     let real = excluded::real_path(&folder).ok().flatten();
     let real = real.unwrap_or_else(|| folder.to_string_lossy().into_owned());
@@ -145,6 +175,27 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
             unsafe { MessageBeep(MB_ICONWARNING) };
         }
     }
+    Ok(())
+}
+
+/// Escreve o arquivo e conta à janela como foi. Ela já voltou a responder, porque a lista inteira do computador leva alguns segundos.
+fn export(request: &Request, path: &Path, list: &List) -> io::Result<()> {
+    let result = export::save(path, list, PIPE);
+    let count = *result.as_ref().unwrap_or(&0);
+    // SAFETY: a chamada só manda dois números, que uma janela que já fechou não recebe.
+    unsafe { PostMessageW(request.reply, EXPORTED, count, result.is_ok() as isize) };
+    let Err(trouble) = result else { return Ok(()) };
+    let why = match trouble {
+        export::Trouble::Service => text().export_lost.to_owned(),
+        export::Trouble::File(error) => explain(&error),
+    };
+    let page = Page {
+        title: text().export_failed,
+        body: &why,
+        secondary: text().close,
+        ..Page::default()
+    };
+    Panel::open_over(request.owner)?.ask(&page);
     Ok(())
 }
 
@@ -241,7 +292,7 @@ mod tests {
             assert_eq!(words.next().as_deref(), Some(ARGUMENT));
             assert_eq!(Request::read(words), Some(sent));
         }
-        for wrong in ["", "1 2 3", "4 1 1 1", "-1 1 1 1", "copy 1 1 1", "1 -1 1 1"] {
+        for wrong in ["", "1 2 3", "5 1 1 1", "-1 1 1 1", "copy 1 1 1", "1 -1 1 1"] {
             let words = wrong.split(' ').map(str::to_owned);
             assert_eq!(Request::read(words), None, "{wrong}");
         }
@@ -260,7 +311,12 @@ mod tests {
             assert!(title(Purpose::Copy, 1).contains(&format!("1 {}", t.item)));
             assert!(title(Purpose::Move, 7).contains(&format!("7 {}", t.items)));
             assert_ne!(title(Purpose::Copy, 7), title(Purpose::Move, 7));
+            assert!(title(Purpose::Export, 7).contains(&format!("7 {}", t.items)));
             assert!(request(Purpose::LeaveOut, 0).question(t).title.is_none());
+            // Só a exportação pergunta por um arquivo, e o nome sugerido já traz a extensão.
+            assert!(request(Purpose::Copy, 1).question(t).file.is_none());
+            let file = request(Purpose::Export, 1).question(t).file.unwrap();
+            assert!(file.name.ends_with(&wide(".csv")) && file.types.len() == 2);
         }
     }
 

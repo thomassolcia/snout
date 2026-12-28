@@ -23,11 +23,12 @@ use crate::excluded;
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::format::Local;
 use crate::history::{self, Trail};
-use crate::picker::{LINKED, Purpose};
+use crate::picker::{EXPORTED, LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
 use crate::thumbs::Thumbs;
 use columns::Column;
+pub use columns::kind_name;
 use field::Field;
 use grid::{Cells, Icons, Look, PICTURED};
 use menu::Command;
@@ -1233,6 +1234,11 @@ impl App {
             SETTLE => self.settle(),
             PICTURED => self.pictured(),
             LINKED if w > 0 => self.say(linked(text(), Local::current(), w)),
+            EXPORTED if l != 0 => self.say(exported(text(), Local::current(), w)),
+            EXPORTED => {
+                self.stop_saying();
+                self.note();
+            }
             WM_TIMER if w == QUIET => {
                 self.stop_saying();
                 self.note();
@@ -1539,10 +1545,16 @@ impl App {
 
     /// Põe um aviso no rodapé por alguns segundos, ou até a pessoa buscar ou escolher outra coisa.
     fn say(&self, line: String) {
-        self.write_foot(line);
-        self.is_saying.set(true);
+        self.hold(line);
         // SAFETY: a janela é nossa. Com um aviso ainda na tela, a contagem recomeça.
         unsafe { SetTimer(self.window, QUIET, SAID_FOR, None) };
+    }
+
+    /// O mesmo, sem prazo: quem começou uma coisa demorada avisa quando ela acabar.
+    fn hold(&self, line: String) {
+        self.stop_saying();
+        self.write_foot(line);
+        self.is_saying.set(true);
     }
 
     fn stop_saying(&self) {
@@ -1920,6 +1932,7 @@ impl App {
                 }
             }
             VK_P if ctrl && !shift => self.options(),
+            VK_S if ctrl && !shift => self.export(),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {
                 self.walk(message.wParam as VIRTUAL_KEY);
             }
@@ -2045,6 +2058,15 @@ fn linked(t: &Text, local: &Local, count: usize) -> String {
         t.linked.to_owned()
     } else {
         t.linked_many.replace('*', &local.count(count as u64))
+    }
+}
+
+/// O que o rodapé diz quando a lista está no arquivo.
+fn exported(t: &Text, local: &Local, count: usize) -> String {
+    if count == 1 {
+        t.exported.to_owned()
+    } else {
+        t.exported_many.replace('*', &local.count(count as u64))
     }
 }
 

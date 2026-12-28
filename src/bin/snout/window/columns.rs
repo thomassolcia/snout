@@ -69,7 +69,7 @@ impl Column {
 }
 
 /// Como `Imagem JPG`, com a extensão no lugar em que cada idioma a põe.
-fn kind_name(row: &Row) -> String {
+pub fn kind_name(row: &Row) -> String {
     let extension = if row.is_dir {
         &[]
     } else {

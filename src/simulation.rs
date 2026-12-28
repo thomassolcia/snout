@@ -1254,6 +1254,13 @@ impl Disks {
         }
     }
 
+    /// Enche os discos, para as listas passarem de um pedaço.
+    fn fill(&self) {
+        for disk in self.disks.lock().unwrap().iter_mut() {
+            (0..400).for_each(|_| disk.create());
+        }
+    }
+
     fn change(&self, steps: usize) {
         for disk in self.disks.lock().unwrap().iter_mut() {
             (0..steps).for_each(|_| disk.step());
@@ -1541,6 +1548,69 @@ fn janela_ve_o_disco_pelo_servico() {
             found.sort();
             assert_eq!(found, disks.rows());
         }
+    });
+}
+
+/// Quem exporta passa pela lista inteira, na ordem da tela, sem repetir nem pular ninguém.
+#[cfg(windows)]
+#[test]
+fn lista_inteira_sai_em_pedacos() {
+    use crate::client::each_piece;
+
+    with_service(79, |engine, disks, open| {
+        engine.tick();
+        disks.fill();
+        let rows = disks.rows().len();
+        assert!(rows > 2 * crate::protocol::MAX_ROWS as usize, "{rows}");
+        for (text, order, descending) in [
+            ("", Order::Name, false),
+            ("", Order::Size, true),
+            ("a", Order::Path, false),
+            ("nada disso existe", Order::Name, false),
+        ] {
+            let search = Search {
+                text: text.into(),
+                order,
+                descending,
+                ..Default::default()
+            };
+            let mut found = Vec::new();
+            each_piece(&mut open().stream, search, |rows| {
+                found.extend(rows.iter().map(plain));
+                true
+            })
+            .unwrap();
+            assert_eq!(found, open().search(text, order, descending), "{text}");
+        }
+        let mut pieces = 0;
+        let stop = |_: &[crate::protocol::Row]| {
+            pieces += 1;
+            false
+        };
+        each_piece(&mut open().stream, Search::default(), stop).unwrap();
+        assert_eq!(pieces, 1);
+    });
+}
+
+/// Com a numeração trocada no meio do caminho, continuar poria no arquivo itens que não são os da lista.
+#[cfg(windows)]
+#[test]
+fn lista_que_deixa_de_existir_no_meio_e_um_erro() {
+    use crate::client::each_piece;
+
+    with_service(80, |engine, disks, open| {
+        engine.tick();
+        disks.fill();
+        let mut pieces = 0;
+        let result = each_piece(&mut open().stream, Search::default(), |_| {
+            pieces += 1;
+            engine.merge_after(0);
+            disks.change(1);
+            engine.tick();
+            true
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(pieces, 1);
     });
 }
 

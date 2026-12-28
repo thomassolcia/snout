@@ -93,6 +93,7 @@ pub mod sign {
     pub const COPY: u16 = 0xE8C8;
     pub const COPY_TO: u16 = 0xF413;
     pub const MOVE_TO: u16 = 0xE8DE;
+    pub const EXPORT: u16 = 0xEDE1;
     pub const SELECT_ALL: u16 = 0xE8B3;
     pub const OPTIONS: u16 = 0xE713;
     pub const EXIT: u16 = 0xF3B1;

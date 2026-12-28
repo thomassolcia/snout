@@ -1,7 +1,8 @@
-//! O que a janela deixa para o processo de `picker`: tudo o que precisa de uma pasta escolhida pela pessoa, e os atalhos na área de trabalho.
+//! O que a janela deixa para o processo de `picker`: tudo o que precisa de uma pasta escolhida pela pessoa, os atalhos na área de trabalho e a lista que vai para um arquivo.
 
 use super::App;
 use crate::actions;
+use crate::export::List;
 use crate::picker::{self, Purpose, Request};
 use snout::panel::explain;
 use snout::process::Process;
@@ -18,13 +19,13 @@ impl App {
         self.asking.get() != 0
     }
 
-    /// Pergunta por uma pasta por cima de `owner` e volta assim que a pessoa escolhe ou desiste. Se for para levar itens, quem perguntou continua com eles sozinho.
+    /// Pergunta por uma pasta, ou por um arquivo novo, por cima de `owner` e volta assim que a pessoa escolhe ou desiste. Quem perguntou continua sozinho com o que houver em `data`.
     pub fn ask_folder(
         &self,
         owner: HWND,
         purpose: Purpose,
         count: usize,
-        paths: &[Vec<u16>],
+        data: &[u8],
     ) -> io::Result<Option<PathBuf>> {
         // O seletor apaga a janela quando aparece, mas até lá passa um instante, e o mesmo comando pode vir de novo.
         if self.is_asking() {
@@ -38,7 +39,7 @@ impl App {
         };
         self.answer.take();
         let program = std::env::current_exe()?;
-        let child = Process::feed(&program, &request.arguments(), &picker::pack(paths))?;
+        let child = Process::feed(&program, &request.arguments(), data)?;
         self.asking.set(child.id);
         let result = self.wait(&child);
         self.asking.set(0);
@@ -117,8 +118,38 @@ impl App {
         } else {
             actions::paths(rows)
         };
+        let paths = picker::pack(&paths);
         if let Err(error) = self.ask_folder(self.window, purpose, rows.len(), &paths) {
             self.tell(text().failed, &explain(&error));
+        }
+    }
+
+    /// Guarda num arquivo os itens escolhidos, se forem mais de um, ou a lista inteira. Um só costuma ser o resto de um clique, e o título da pergunta diz quantos vão.
+    pub fn export(&self) {
+        // Com uma busca a caminho, o que está na tela ainda é da anterior.
+        if self.view.borrow().serial != self.serial.get() {
+            return;
+        }
+        self.settle();
+        let (total, many) = (
+            self.view.borrow().total,
+            self.selection.borrow().items.len(),
+        );
+        if total == 0 {
+            return super::warn_if(true);
+        }
+        let (count, list) = if many > 1 && many < total {
+            match self.chosen_rows() {
+                Ok(rows) => (rows.len(), List::These(rows)),
+                Err(trouble) => return self.explain(trouble),
+            }
+        } else {
+            (total as usize, List::Whole(self.client.asked()))
+        };
+        match self.ask_folder(self.window, Purpose::Export, count, &list.pack()) {
+            Ok(None) => {}
+            Ok(Some(_)) => self.hold(text().exporting.to_owned()),
+            Err(error) => self.tell(text().export_failed, &explain(&error)),
         }
     }
 }

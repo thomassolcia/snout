@@ -17,6 +17,8 @@ use std::time::Duration;
 /// Intervalo entre as perguntas "mudou alguma coisa?", e entre tentativas com o serviço fora do ar ou ainda lendo os discos.
 const REFRESH: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_millis(300);
+/// Quantas vezes quem quer a lista inteira pergunta de novo com o serviço ainda lendo os discos.
+const TRIES: u32 = 100;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Status {
@@ -157,6 +159,11 @@ impl Client {
 
     pub fn view(&self) -> Arc<View> {
         self.0.wish.lock().unwrap().view.clone()
+    }
+
+    /// A última busca pedida, para quem vai repeti-la por conta própria.
+    pub fn asked(&self) -> Search {
+        self.0.wish.lock().unwrap().search.clone()
     }
 
     /// Troca a busca e volta para o começo da lista. Devolve o número dela.
@@ -409,6 +416,45 @@ fn collect(stream: &mut File, list: u64, chosen: Chosen) -> io::Result<Option<Ve
         request.first += MAX_ROWS;
     }
     Ok(Some(out))
+}
+
+/// Passa por todos os achados de uma busca, um pedaço de cada vez, sem juntar a lista na memória. `see` devolve se é para continuar. Se a lista deixar de existir no meio do caminho vem um erro, e só resta começar de novo.
+pub fn each_piece(
+    stream: &mut File,
+    search: Search,
+    mut see: impl FnMut(&[Row]) -> bool,
+) -> io::Result<()> {
+    let mut request = Request {
+        ask: Ask::Search(search),
+        list: 0,
+        first: 0,
+        count: 0,
+    };
+    let mut tries = 0;
+    let total = loop {
+        match talk(stream, &request)? {
+            Reply::Results(results) => {
+                request.list = results.list;
+                break results.total;
+            }
+            Reply::Busy if tries < TRIES => {
+                tries += 1;
+                std::thread::sleep(RETRY);
+            }
+            _ => return Err(io::ErrorKind::TimedOut.into()),
+        }
+    };
+    request.ask = Ask::Take(Chosen::from(0..total));
+    request.count = MAX_ROWS;
+    while request.first < total {
+        match talk(stream, &request)? {
+            Reply::Taken(rows) if see(&rows) => {}
+            Reply::Taken(_) => break,
+            _ => return Err(io::ErrorKind::Interrupted.into()),
+        }
+        request.first += MAX_ROWS;
+    }
+    Ok(())
 }
 
 fn talk(stream: &mut File, request: &Request) -> io::Result<Reply> {
