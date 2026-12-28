@@ -55,9 +55,9 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontIndirectW, DC_BRUSH, DEFAULT_CHARSET, DeleteObject, EndPaint, GetDC,
-    GetStockObject, HDC, HFONT, InvalidateRect, LOGFONTW, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE,
-    RDW_INVALIDATE, RedrawWindow, ReleaseDC, SelectObject, SetBkColor, SetDCBrushColor,
-    SetTextColor,
+    GetStockObject, HDC, HFONT, InvalidateRect, LOGFONTW, MapWindowPoints, PAINTSTRUCT,
+    RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, ReleaseDC, ScreenToClient,
+    SelectObject, SetBkColor, SetDCBrushColor, SetTextColor,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
@@ -717,6 +717,25 @@ impl App {
         }
     }
 
+    /// O que há no lugar do clique.
+    fn spot(&self, l: LPARAM) -> Spot {
+        let star = self.star.get().map(|_| self.star_button());
+        spot(&self.field(), &self.past_button(), star.as_ref(), l)
+    }
+
+    /// O controle do texto é mais baixo que o campo desenhado. Quem clica na borda dele também quer escrever.
+    fn click_text(&self, w: WPARAM, l: LPARAM) {
+        let mut at = [unpacked(l)];
+        let area = client_area(self.edit);
+        // SAFETY: as janelas são nossas, e o ponto vive durante a chamada.
+        unsafe { MapWindowPoints(self.window, self.edit, at.as_mut_ptr(), 1) };
+        let at = POINT {
+            x: at[0].x.clamp(0, (area.right - 1).max(0)),
+            y: at[0].y.clamp(0, (area.bottom - 1).max(0)),
+        };
+        send(self.edit, WM_LBUTTONDOWN, w, packed(at));
+    }
+
     fn paint(&self) {
         let p = self.palette.get();
         let area = client_area(self.window);
@@ -1199,9 +1218,25 @@ impl App {
                 EN_SETFOCUS | EN_KILLFOCUS => self.repaint_field(),
                 _ => return None,
             },
-            WM_LBUTTONDOWN if is_inside(&self.past_button(), l) => self.past_menu(false),
-            WM_LBUTTONDOWN if self.star.get().is_some() && is_inside(&self.star_button(), l) => {
-                self.toggle_favorite();
+            WM_LBUTTONDOWN => match self.spot(l) {
+                Spot::Past => self.past_menu(false),
+                Spot::Star => self.toggle_favorite(),
+                Spot::Text => self.click_text(w, l),
+                Spot::Outside => return None,
+            },
+            // As outras janelas perguntam a esta antes de escolher o seu cursor, e o delas já está certo.
+            WM_SETCURSOR if w as HWND == self.window && l as u32 & 0xFFFF == HTCLIENT => {
+                let mut at = POINT::default();
+                // SAFETY: a estrutura só é preenchida, e o cursor é do sistema.
+                unsafe {
+                    GetCursorPos(&mut at);
+                    ScreenToClient(self.window, &mut at);
+                    if self.spot(packed(at)) != Spot::Text {
+                        return None;
+                    }
+                    SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_IBEAM));
+                }
+                return Some(1);
             }
             WM_ERASEBKGND => return Some(1),
             WM_PAINT => self.paint(),
@@ -1821,9 +1856,43 @@ impl App {
     }
 }
 
+/// O ponto que veio numa mensagem do mouse.
+fn unpacked(l: LPARAM) -> POINT {
+    POINT {
+        x: l as i16 as i32,
+        y: (l >> 16) as i16 as i32,
+    }
+}
+
+fn packed(at: POINT) -> LPARAM {
+    (at.y as u16 as isize) << 16 | at.x as u16 as isize
+}
+
+/// As partes do campo de busca.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Spot {
+    Past,
+    Star,
+    Text,
+    Outside,
+}
+
+/// Sem estrela à mostra, o lugar dela faz parte do texto.
+fn spot(field: &RECT, past: &RECT, star: Option<&RECT>, l: LPARAM) -> Spot {
+    if !is_inside(field, l) {
+        Spot::Outside
+    } else if is_inside(past, l) {
+        Spot::Past
+    } else if star.is_some_and(|star| is_inside(star, l)) {
+        Spot::Star
+    } else {
+        Spot::Text
+    }
+}
+
 /// Se o ponto que veio numa mensagem do mouse está na área.
 fn is_inside(area: &RECT, l: LPARAM) -> bool {
-    let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
+    let POINT { x, y } = unpacked(l);
     (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y)
 }
 
@@ -1984,6 +2053,28 @@ mod tests {
         assert!(!is_inside(&area, at(138, 20)) && !is_inside(&area, at(120, 42)));
         // Com o mouse preso e fora da janela, as posições são negativas.
         assert!(!is_inside(&area, at(-120, 20)) && !is_inside(&area, at(120, -20)));
+    }
+
+    #[test]
+    fn campo_inteiro_serve_para_escrever_menos_a_seta_e_a_estrela() {
+        let part = |left, right| RECT {
+            left,
+            top: 4,
+            right,
+            bottom: 42,
+        };
+        let (field, past, star) = (part(12, 976), part(938, 976), part(908, 938));
+        let at = |x, y| packed(POINT { x, y });
+        let on = |l| spot(&field, &past, Some(&star), l);
+        assert_eq!(on(at(500, 5)), Spot::Text);
+        assert_eq!(on(at(13, 41)), Spot::Text);
+        assert_eq!(on(at(920, 20)), Spot::Star);
+        assert_eq!(on(at(940, 20)), Spot::Past);
+        assert_eq!(on(at(500, 42)), Spot::Outside);
+        assert_eq!(on(at(-3, 20)), Spot::Outside);
+        assert_eq!(spot(&field, &past, None, at(920, 20)), Spot::Text);
+        let POINT { x, y } = unpacked(at(-120, 20));
+        assert_eq!((x, y), (-120, 20));
     }
 
     #[test]
