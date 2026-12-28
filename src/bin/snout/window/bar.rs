@@ -3,7 +3,9 @@
 //! O Windows não tem barra de menus escura para programas comuns. O teclado e os leitores de tela continuam com ele, e só o desenho é nosso, por três avisos que ele manda e não documenta. Se um dia sumirem, a barra volta a ser a clara de sempre e nada mais muda.
 
 use super::App;
-use snout::{paint, theme::Palette};
+use snout::design::ROUND_SMALL;
+use snout::paint::{self, Round};
+use snout::theme::Palette;
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     DT_CENTER, DT_HIDEPREFIX, DT_SINGLELINE, DT_VCENTER, DrawTextW, GetWindowDC, HDC,
@@ -95,7 +97,18 @@ impl App {
             let (state, dc) = (title.item.itemState, title.bar.dc);
             let (back, front) = colors(&p, state);
             let mut area = title.item.rcItem;
-            paint::fill(dc, &area, back);
+            paint::fill(dc, &area, p.back);
+            if back != p.back {
+                Round {
+                    back,
+                    line: back,
+                    edge: 0,
+                    around: p.back,
+                    radius: self.scale(ROUND_SMALL),
+                    under: None,
+                }
+                .draw(dc, &paint::inset(&area, 1));
+            }
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(dc, front);
             // O risco embaixo da letra só aparece para quem apertou Alt.

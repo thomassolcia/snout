@@ -557,7 +557,11 @@ impl App {
                 // Quem abriu pelo teclado espera já estar na primeira linha.
                 PostMessageW(self.window, WM_KEYDOWN, VK_DOWN as usize, 0);
             }
+            self.is_past_open.set(true);
+            self.repaint_field();
             let picked = self.show(menu, at, side);
+            self.is_past_open.set(false);
+            self.feel_again();
             DestroyMenu(menu);
             // O clique na seta com o menu aberto só o fecha. Sem isto ele abriria de novo.
             let mut click = MSG::default();

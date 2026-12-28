@@ -10,8 +10,9 @@ use crate::theme::Palette;
 use std::ops::Range;
 use windows_sys::Win32::Foundation::{COLORREF, HWND, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    ETO_CLIPPED, ETO_OPAQUE, ExtTextOutW, GetTextExtentExPointW, GetTextMetricsW, HDC, SetBkColor,
-    SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
+    BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, ETO_CLIPPED, ETO_OPAQUE, ExtTextOutW,
+    GetTextExtentExPointW, GetTextMetricsW, HDC, SetBkColor, SetBkMode, SetDIBitsToDevice,
+    SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
@@ -101,6 +102,8 @@ fn shorten(dc: HDC, units: &[u16], room: i32) -> (Vec<u16>, usize) {
 #[derive(Clone, Copy, Default)]
 pub struct Ink {
     pub text: COLORREF,
+    /// O que há atrás do texto, para arredondar o grifo.
+    pub back: COLORREF,
     pub mark: COLORREF,
     pub on_mark: COLORREF,
 }
@@ -143,12 +146,18 @@ pub fn text(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: In
             right: (area.left + width(dc, &shown[..end])).min(area.right),
             bottom: (top + tall).min(area.bottom),
         };
-        // SAFETY: as chamadas só mudam as cores.
-        unsafe {
-            SetTextColor(dc, ink.on_mark);
-            SetBkColor(dc, ink.mark);
+        Round {
+            back: ink.mark,
+            line: ink.mark,
+            edge: 0,
+            around: ink.back,
+            radius: tall / 5,
+            under: None,
         }
-        write(ETO_CLIPPED | ETO_OPAQUE, &clip);
+        .draw(dc, &clip);
+        // SAFETY: a chamada só muda a cor.
+        unsafe { SetTextColor(dc, ink.on_mark) };
+        write(ETO_CLIPPED, &clip);
     }
 }
 
@@ -199,19 +208,121 @@ pub fn name(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: In
     }
 }
 
-/// A seta de ordenação, uma pilha de linhas cada vez mais largas.
-pub fn arrow(dc: HDC, left: i32, middle: i32, rows: i32, is_down: bool, color: COLORREF) {
-    for row in 0..rows {
-        let half = if is_down { rows - 1 - row } else { row };
-        let top = middle - rows / 2 + row;
-        let line = RECT {
-            left: left + rows - 1 - half,
-            top,
-            right: left + rows + half,
-            bottom: top + 1,
-        };
-        fill(dc, &line, color);
+/// O maior canto que desenhamos: o de 6 num monitor a 500%.
+const ROUNDEST: usize = 32;
+
+/// Um retângulo de cantos redondos. O GDI só faz esses cantos serrilhados, então os quatro são calculados ponto a ponto.
+#[derive(Clone, Copy)]
+pub struct Round {
+    pub back: COLORREF,
+    pub line: COLORREF,
+    /// A grossura do contorno.
+    pub edge: i32,
+    pub around: COLORREF,
+    pub radius: i32,
+    /// A cor e a grossura do traço de baixo.
+    pub under: Option<(COLORREF, i32)>,
+}
+
+/// `much` vai de 0, só a primeira, a 1, só a segunda.
+fn mix(a: COLORREF, b: COLORREF, much: f32) -> COLORREF {
+    let part = |shift: u32| {
+        let (a, b) = ((a >> shift & 0xFF) as f32, (b >> shift & 0xFF) as f32);
+        ((a + (b - a) * much).round() as u32) << shift
+    };
+    part(0) | part(8) | part(16)
+}
+
+impl Round {
+    pub fn draw(&self, dc: HDC, area: &RECT) {
+        let (wide, tall) = (area.right - area.left, area.bottom - area.top);
+        if wide <= 0 || tall <= 0 {
+            return;
+        }
+        fill(dc, area, self.line);
+        if self.back != self.line {
+            fill(dc, &inset(area, self.edge), self.back);
+        }
+        if let Some((color, thick)) = self.under {
+            let top = area.bottom - thick;
+            fill(dc, &RECT { top, ..*area }, color);
+        }
+        let side = self.radius.min(wide / 2).min(tall / 2).min(ROUNDEST as i32);
+        if side <= 0 {
+            return;
+        }
+        for is_right in [false, true] {
+            for is_low in [false, true] {
+                self.corner(dc, area, side, is_right, is_low);
+            }
+        }
     }
+
+    fn corner(&self, dc: HDC, area: &RECT, side: i32, is_right: bool, is_low: bool) {
+        let mut dots = [0_u32; ROUNDEST * ROUNDEST];
+        for (at, dot) in dots[..(side * side) as usize].iter_mut().enumerate() {
+            let (x, y) = (at as i32 % side, at as i32 / side);
+            // Contados a partir da ponta do retângulo, qualquer que seja ela.
+            let x = if is_right { side - 1 - x } else { x };
+            let y = if is_low { side - 1 - y } else { y };
+            let part = |n: i32| side as f32 - n as f32 - 0.5;
+            let far = part(x).hypot(part(y));
+            let reach = |radius: i32| (radius as f32 - far + 0.5).clamp(0.0, 1.0);
+            let body = match self.under {
+                Some((color, thick)) if is_low && y < thick => color,
+                _ => mix(self.line, self.back, reach(side - self.edge)),
+            };
+            // A imagem guarda o azul primeiro, e a cor do Windows, o vermelho.
+            *dot = mix(self.around, body, reach(side)).swap_bytes() >> 8;
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: side,
+                biHeight: -side,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let left = if is_right {
+            area.right - side
+        } else {
+            area.left
+        };
+        let top = if is_low { area.bottom - side } else { area.top };
+        let (wide, rows) = (side as u32, side as u32);
+        // SAFETY: a imagem tem o tamanho que a estrutura descreve, e as duas vivem durante a chamada.
+        unsafe {
+            let dots = dots.as_ptr().cast();
+            SetDIBitsToDevice(
+                dc,
+                left,
+                top,
+                wide,
+                rows,
+                0,
+                0,
+                0,
+                rows,
+                dots,
+                &info,
+                DIB_RGB_COLORS,
+            );
+        }
+    }
+}
+
+/// Um símbolo no meio de `area`, com a letra que já estiver escolhida.
+pub fn symbol(dc: HDC, area: &RECT, symbol: u16, color: COLORREF) {
+    let ink = Ink {
+        text: color,
+        ..Ink::default()
+    };
+    let mut place = *area;
+    place.left += (area.right - area.left - width(dc, &[symbol])) / 2;
+    text(dc, &place, &[symbol], &[], ink);
 }
 
 /// O fundo do campo de busca, com os cantos amaciados e a linha de baixo na cor de destaque.
@@ -249,7 +360,7 @@ pub fn button(item: &DRAWITEMSTRUCT, p: &Palette, is_primary: bool, thick: i32) 
     let is_pressed = item.itemState & ODS_SELECTED != 0;
     let (back, mut front, line) = match (is_primary, is_pressed) {
         (true, false) => (p.button, p.on_button, p.button),
-        (true, true) => (p.mark, p.on_mark, p.accent),
+        (true, true) => (p.pressed, p.on_button, p.pressed),
         (false, false) => (p.field, p.text, p.line),
         (false, true) => (p.chosen, p.on_chosen, p.line),
     };
@@ -344,6 +455,7 @@ mod tests {
 
     const INK: Ink = Ink {
         text: 0xFFFFFF,
+        back: 0,
         mark: 0x0000FF,
         on_mark: 0x00FF00,
     };
@@ -372,11 +484,81 @@ mod tests {
             let units = to_utf16(b"abcdef");
             text(dc, &area(400), &units, std::slice::from_ref(&(2..4)), INK);
             let (start, end) = (width(dc, &units[..2]), width(dc, &units[..4]));
-            let top = (40 - height(dc)) / 2;
+            // Abaixo do canto redondo, e ainda acima das letras.
+            let top = (40 - height(dc)) / 2 + height(dc) / 5;
             // SAFETY: a chamada só lê um pixel da folha.
             let at = |x| unsafe { GetPixel(dc, x, top) };
             assert_eq!((at(start - 1), at(start)), (0, INK.mark));
             assert_eq!((at(end - 1), at(end)), (INK.mark, 0));
+        });
+    }
+
+    #[test]
+    fn canto_redondo_mostra_o_que_ha_em_volta_e_nao_sai_do_lugar() {
+        const SHAPE: Round = Round {
+            back: 0x203040,
+            line: 0x506070,
+            edge: 1,
+            around: 0x0A0B0C,
+            radius: 6,
+            under: Some((0x3DB3F2, 2)),
+        };
+        on_paper(|dc| {
+            let place = RECT {
+                left: 10,
+                top: 5,
+                right: 60,
+                bottom: 35,
+            };
+            fill(dc, &area(400), SHAPE.around);
+            SHAPE.draw(dc, &place);
+            // SAFETY: a chamada só lê um pixel da folha.
+            let at = |x, y| unsafe { GetPixel(dc, x, y) };
+            for (x, y) in [(10, 5), (59, 5), (10, 34), (59, 34)] {
+                assert_eq!(at(x, y), SHAPE.around, "ponta {x}, {y}");
+            }
+            assert_eq!((at(35, 5), at(10, 20)), (SHAPE.line, SHAPE.line));
+            assert_eq!((at(35, 20), at(16, 11)), (SHAPE.back, SHAPE.back));
+            assert_eq!((at(35, 33), at(35, 32)), (0x3DB3F2, SHAPE.back));
+            // Um lado é o espelho do outro, e nada passa da área.
+            for y in 0..40 {
+                for x in 0..25 {
+                    assert_eq!(at(10 + x, y), at(59 - x, y), "{x}, {y}");
+                }
+                assert_eq!((at(9, y), at(60, y)), (SHAPE.around, SHAPE.around));
+            }
+            // O meio do canto não é nem a cor de dentro nem a de fora: é isso que tira o serrilhado.
+            let edge: Vec<_> = (10..16).map(|x| at(x, 5)).collect();
+            assert!(edge.iter().any(|c| *c != SHAPE.around && *c != SHAPE.line));
+        });
+    }
+
+    #[test]
+    fn canto_nao_passa_da_metade_de_uma_area_pequena() {
+        on_paper(|dc| {
+            let shape = Round {
+                back: 0xFFFFFF,
+                line: 0xFFFFFF,
+                edge: 0,
+                around: 0,
+                radius: 50,
+                under: None,
+            };
+            for (wide, tall) in [(0, 10), (1, 10), (3, 16), (10, 1), (100, 40)] {
+                let place = RECT {
+                    left: 5,
+                    top: 0,
+                    right: 5 + wide,
+                    bottom: tall,
+                };
+                fill(dc, &area(400), 0);
+                shape.draw(dc, &place);
+                // SAFETY: a chamada só lê um pixel da folha.
+                let at = |x, y| unsafe { GetPixel(dc, x, y) };
+                assert_eq!((at(4, tall / 2), at(5 + wide, tall / 2)), (0, 0));
+                let is_drawn = at(5 + wide / 2, tall / 2) == 0xFFFFFF;
+                assert_eq!(is_drawn, wide > 0, "{wide}x{tall}");
+            }
         });
     }
 
@@ -417,7 +599,8 @@ mod tests {
             let (_, keep) = shorten(dc, &units, 60);
             text(dc, &area(60), &units, std::slice::from_ref(&(1..26)), INK);
             let end = width(dc, &units[..keep]);
-            let top = (40 - height(dc)) / 2;
+            // Abaixo do canto redondo, e ainda acima das letras.
+            let top = (40 - height(dc)) / 2 + height(dc) / 5;
             // SAFETY: a chamada só lê um pixel da folha.
             let at = |x| unsafe { GetPixel(dc, x, top) };
             assert_eq!((at(end - 1), at(end)), (INK.mark, 0));

@@ -2,11 +2,12 @@
 //!
 //! É a mesma lista, em outro modo do controle do Windows, e por isso o teclado, a seleção, a rolagem e os leitores de tela continuam valendo. O controle acha que cada item é uma imagem vazia do tamanho da célula, e o desenho por cima é nosso.
 
-use super::{App, MARGIN, client_area, edges, in_units, repaint, send};
+use super::{App, client_area, in_units, repaint, send};
 use crate::format::Local;
 use crate::icons;
 use crate::image::Image;
 use crate::thumbs::{Sides, Thumbs};
+use snout::design::{BAR, MARGIN, SMALL, TIGHT, TIP};
 use snout::fold::to_utf16;
 use snout::kind::extension;
 use snout::paint::{self, Ink};
@@ -25,9 +26,9 @@ pub const PICTURED: u32 = WM_APP + 4;
 
 /// O que o controle soma à imagem, além de uma linha de texto, para dar a altura de um item.
 const EXTRA: i32 = 7;
-/// Folga em volta do que há na célula, e entre uma célula e outra, a 100%.
-const INSIDE: i32 = 8;
-const BETWEEN: i32 = 4;
+/// Folga em volta do que há na célula, e entre uma célula e outra.
+const INSIDE: i32 = SMALL;
+const BETWEEN: i32 = TIGHT;
 /// Quantos ícones de tipo ficam guardados.
 const ICONS: usize = 64;
 
@@ -186,7 +187,7 @@ impl App {
         send(self.list, LVM_SETEXTENDEDLISTVIEWSTYLE, tips as usize, set);
         // Só com uma largura máxima a dica aceita mais de uma linha. Nos detalhes ela fica por cima do nome, e quebrar o tiraria do lugar.
         let wide = if is_grid {
-            self.scale(420) as isize
+            self.scale(TIP) as isize
         } else {
             -1
         };
@@ -376,23 +377,20 @@ impl App {
             right: cell.right - self.scale(BETWEEN),
             ..cell
         };
-        if back != p.back {
-            paint::fill(dc, &body, back);
-            paint::soften(dc, &body, p.back);
-        }
+        // SAFETY: a chamada só consulta.
+        let has_focus = state & LVIS_FOCUSED != 0
+            && unsafe { GetFocus() } == self.list
+            && self.selection.borrow().items.only() != Some(at as u32);
+        self.draw_body(dc, &body, back, has_focus);
         if is_chosen {
+            let aside = (body.right - body.left) / 3;
             let bar = RECT {
-                top: body.bottom - self.scale(3),
+                left: body.left + aside,
+                right: body.right - aside,
+                top: body.bottom - self.scale(BAR),
                 ..body
             };
             paint::fill(dc, &bar, p.accent);
-        }
-        // SAFETY: a chamada só consulta.
-        let has_focus = state & LVIS_FOCUSED != 0 && unsafe { GetFocus() } == self.list;
-        if has_focus && self.selection.borrow().items.only() != Some(at as u32) {
-            for edge in edges(&body, self.scale(1).max(1)) {
-                paint::fill(dc, &edge, p.accent);
-            }
         }
         if self.view.borrow().row(at as u32).is_none() {
             self.need(at as i32, at as i32);
@@ -411,6 +409,7 @@ impl App {
         self.draw_picture(dc, &place, row);
         let ink = Ink {
             text: front,
+            back,
             mark: p.mark,
             on_mark: p.on_mark,
         };

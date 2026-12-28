@@ -32,9 +32,13 @@ pub struct Palette {
     /// Botão principal e o texto dele.
     pub button: COLORREF,
     pub on_button: COLORREF,
-    /// Grifo do trecho buscado.
+    pub pressed: COLORREF,
+    /// Grifo do trecho buscado. É mais fraco que o destaque porque aparece em todas as linhas.
     pub mark: COLORREF,
     pub on_mark: COLORREF,
+    /// Texto marcado num campo.
+    pub select: COLORREF,
+    pub on_select: COLORREF,
     pub hover: COLORREF,
     pub chosen: COLORREF,
     pub on_chosen: COLORREF,
@@ -57,9 +61,12 @@ pub const DARK: Palette = Palette {
     accent: rgb(0xF2B33D),
     button: rgb(0xF2B33D),
     on_button: rgb(0x1B1A18),
-    mark: rgb(0xF2B33D),
-    on_mark: rgb(0x1B1A18),
-    hover: rgb(0x252320),
+    pressed: rgb(0xD6991F),
+    mark: rgb(0x4D3D1E),
+    on_mark: rgb(0xFFD98C),
+    select: rgb(0x5A4722),
+    on_select: rgb(0xFFFFFF),
+    hover: rgb(0x2A2824),
     chosen: rgb(0x35322C),
     on_chosen: rgb(0xECE9E3),
     muted_on_chosen: rgb(0xB5AFA4),
@@ -76,9 +83,12 @@ pub const LIGHT: Palette = Palette {
     accent: rgb(0xB57808),
     button: rgb(0xF2B33D),
     on_button: rgb(0x1B1A18),
-    mark: rgb(0xFFD27A),
-    on_mark: rgb(0x26231E),
-    hover: rgb(0xF5F0E6),
+    pressed: rgb(0xD6991F),
+    mark: rgb(0xFFE7B8),
+    on_mark: rgb(0x5E3D00),
+    select: rgb(0xFFE1A6),
+    on_select: rgb(0x26231E),
+    hover: rgb(0xF3EDE1),
     chosen: rgb(0xF0E8D8),
     on_chosen: rgb(0x26231E),
     muted_on_chosen: rgb(0x655E52),
@@ -129,6 +139,9 @@ fn system() -> Palette {
         accent: chosen,
         button: chosen,
         on_button: on_chosen,
+        pressed: chosen,
+        select: chosen,
+        on_select: on_chosen,
         mark: back,
         on_mark: color(COLOR_HOTLIGHT),
         hover: back,
@@ -259,10 +272,18 @@ mod tests {
                 ("secundário sob o mouse", p.muted, p.hover),
                 ("secundário escolhido", p.muted_on_chosen, p.chosen),
                 ("grifo", p.on_mark, p.mark),
+                ("marcado no campo", p.on_select, p.select),
                 ("botão", p.on_button, p.button),
+                ("botão apertado", p.on_button, p.pressed),
             ] {
                 let got = contrast(front, back);
                 assert!(got >= 4.5, "{what}, escuro={}: {got:.2}", p.is_dark);
+            }
+            // Fraco, mas não a ponto de sumir na linha comum, na escolhida ou na do mouse.
+            for back in [p.back, p.chosen, p.hover] {
+                let part = |shift: u32| (p.mark >> shift & 0xFF).abs_diff(back >> shift & 0xFF);
+                let gap = part(0).max(part(8)).max(part(16));
+                assert!(gap >= 20, "grifo, escuro={}: {gap}", p.is_dark);
             }
             let line = contrast(p.accent, p.field);
             assert!(line >= 3.0, "destaque, escuro={}: {line:.2}", p.is_dark);
