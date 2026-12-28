@@ -476,15 +476,6 @@ fn cmp_folders(a: &[&str], b: &[&str]) -> Ordering {
         .unwrap_or(a.len().cmp(&b.len()))
 }
 
-const ORDERS: [Order; 6] = [
-    Order::Name,
-    Order::Path,
-    Order::Size,
-    Order::Modified,
-    Order::Extension,
-    Order::Kind,
-];
-
 /// O espaço dos achados do jeito demorado: sobe pasta por pasta e pula o item se alguma delas também foi achada.
 fn space_by_hand(catalog: &Catalog, hits: &Hits) -> u64 {
     let items = hits.page(0..hits.len());
@@ -594,7 +585,7 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) {
             );
             assert_eq!(catalog.space(&hits), space_by_hand(catalog, &hits));
         }
-        for order in ORDERS {
+        for order in Order::ALL {
             let rows: Vec<Row> = catalog
                 .sorted(&hits, order)
                 .into_iter()
@@ -965,7 +956,7 @@ fn janela_ve_o_disco_pelo_servico() {
         assert_eq!(found, disks.rows());
         assert_eq!(window.ask(Ask::Refresh, 0, 7), Reply::Same);
 
-        for order in ORDERS {
+        for order in Order::ALL {
             let up = window.search("a", order, false);
             let mut down = window.search("a", order, true);
             down.reverse();

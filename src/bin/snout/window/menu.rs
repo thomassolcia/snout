@@ -1,0 +1,620 @@
+//! Os menus: o que há em cada um, os atalhos e o que cada comando faz.
+//!
+//! A barra de cima, o botão direito e o título das colunas usam as mesmas listas, então um comando novo entra num lugar só.
+
+use super::{App, Column, send};
+use crate::actions::{Action, with_zero};
+use crate::shell::{self, ShellMenu};
+use snout::kind::Kind;
+use snout::panel::{Page, Panel};
+use snout::pipe::wide;
+use snout::protocol::Row;
+use snout::search::Order;
+use snout::text::{Text, text};
+use std::rc::Rc;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::System::Com::CoFreeUnusedLibrariesEx;
+use windows_sys::Win32::UI::Controls::{LVIR_LABEL, LVM_GETITEMRECT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    Act(Action),
+    Only(Option<Kind>),
+    Sort(Order),
+    Descending(bool),
+    Show(Column),
+    FilterBar,
+    OnTop,
+    Search,
+    Help,
+    About,
+    Exit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Entry {
+    Item(Command),
+    Line,
+    Sub(Sub),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sub {
+    Sort,
+    Filter,
+    Columns,
+    /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
+    Windows,
+}
+
+use Command::*;
+use Entry::*;
+
+const FILE: &[Entry] = &[
+    Item(Act(Action::Open)),
+    Item(Act(Action::OpenWith)),
+    Item(Act(Action::Reveal)),
+    Line,
+    Item(Act(Action::Rename)),
+    Item(Act(Action::Delete)),
+    Item(Act(Action::Erase)),
+    Item(Act(Action::Properties)),
+    Line,
+    Item(Exit),
+];
+const EDIT: &[Entry] = &[
+    Item(Act(Action::Cut)),
+    Item(Act(Action::Copy)),
+    Line,
+    Item(Act(Action::CopyName)),
+    Item(Act(Action::CopyPath)),
+];
+const VIEW: &[Entry] = &[
+    Item(FilterBar),
+    Sub(Sub::Columns),
+    Sub(Sub::Sort),
+    Line,
+    Item(OnTop),
+];
+const SEARCH: &[Entry] = &[
+    Item(Search),
+    Line,
+    Item(Only(None)),
+    Item(Only(Some(Kind::Folder))),
+    Item(Only(Some(Kind::Document))),
+    Item(Only(Some(Kind::Picture))),
+    Item(Only(Some(Kind::Video))),
+    Item(Only(Some(Kind::Audio))),
+    Item(Only(Some(Kind::Archive))),
+    Item(Only(Some(Kind::Program))),
+    Item(Only(Some(Kind::Code))),
+];
+const HELP: &[Entry] = &[Item(Help), Item(About)];
+const BAR: [&[Entry]; 5] = [FILE, EDIT, VIEW, SEARCH, HELP];
+
+/// O botão direito em cima de um item.
+const ITEM: &[Entry] = &[
+    Item(Act(Action::Open)),
+    Item(Act(Action::Reveal)),
+    Item(Act(Action::OpenWith)),
+    Line,
+    Item(Act(Action::Cut)),
+    Item(Act(Action::Copy)),
+    Item(Act(Action::CopyName)),
+    Item(Act(Action::CopyPath)),
+    Line,
+    Item(Act(Action::Rename)),
+    Item(Act(Action::Delete)),
+    Item(Act(Action::Properties)),
+    Line,
+    Sub(Sub::Windows),
+    Sub(Sub::Sort),
+];
+/// O botão direito na área vazia.
+const BACKGROUND: &[Entry] = &[Sub(Sub::Sort), Sub(Sub::Filter), Sub(Sub::Columns)];
+
+const SORT: &[Entry] = &[
+    Item(Sort(Order::Name)),
+    Item(Sort(Order::Path)),
+    Item(Sort(Order::Kind)),
+    Item(Sort(Order::Extension)),
+    Item(Sort(Order::Size)),
+    Item(Sort(Order::Modified)),
+    Line,
+    Item(Descending(false)),
+    Item(Descending(true)),
+];
+/// O nome fica sempre: sem ele a lista não diz nada.
+const COLUMNS: &[Entry] = &[
+    Item(Show(Column::Folder)),
+    Item(Show(Column::Kind)),
+    Item(Show(Column::Size)),
+    Item(Show(Column::Modified)),
+];
+
+/// Os filtros, sem a primeira linha e o risco do menu Pesquisar.
+fn filters() -> &'static [Entry] {
+    &SEARCH[2..]
+}
+
+/// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
+const ALL: &[&[Entry]] = &[FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS];
+
+fn commands() -> impl Iterator<Item = Command> {
+    ALL.iter()
+        .copied()
+        .flatten()
+        .filter_map(|entry| match entry {
+            Item(command) => Some(*command),
+            _ => None,
+        })
+}
+
+fn number(command: Command) -> u32 {
+    let place = commands().position(|c| c == command);
+    place.map_or(0, |at| at as u32 + 1)
+}
+
+fn command(number: u32) -> Option<Command> {
+    commands().nth(number.checked_sub(1)? as usize)
+}
+
+/// A posição de cada filtro nos textos e na barra: primeiro "Tudo", depois os tipos.
+pub fn filter_place(kind: Option<Kind>) -> usize {
+    kind.map_or(0, |kind| kind as usize + 1)
+}
+
+fn label(t: &Text, command: Command) -> &'static str {
+    match command {
+        Act(action) => match action {
+            Action::Open => t.open,
+            Action::OpenWith => t.open_with,
+            Action::Reveal => t.reveal,
+            Action::Cut => t.cut,
+            Action::Copy => t.copy,
+            Action::CopyName => t.copy_name,
+            Action::CopyPath => t.copy_path,
+            Action::Rename => t.rename,
+            Action::Delete => t.delete,
+            Action::Erase => t.erase,
+            Action::Properties => t.properties,
+        },
+        Only(kind) => t.filters[filter_place(kind)],
+        Sort(order) => t.orders[order as usize],
+        Descending(false) => t.ascending,
+        Descending(true) => t.descending,
+        Show(column) => t.columns[column as usize],
+        FilterBar => t.filter_bar,
+        OnTop => t.on_top,
+        Search => t.go_search,
+        Help => t.help,
+        About => t.about,
+        Exit => t.exit,
+    }
+}
+
+fn shortcut(command: Command) -> &'static str {
+    match command {
+        Act(Action::Open) => "Enter",
+        Act(Action::Reveal) => "Ctrl+Enter",
+        Act(Action::Cut) => "Ctrl+X",
+        Act(Action::Copy) => "Ctrl+C",
+        Act(Action::CopyPath) => "Ctrl+Shift+C",
+        Act(Action::Rename) => "F2",
+        Act(Action::Delete) => "Del",
+        Act(Action::Erase) => "Shift+Del",
+        Act(Action::Properties) => "Alt+Enter",
+        Only(kind) => {
+            const KEYS: [&str; 9] = [
+                "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8",
+                "Ctrl+9",
+            ];
+            KEYS[filter_place(kind)]
+        }
+        Search => "Ctrl+F",
+        Help => "F1",
+        Exit => "Alt+F4",
+        _ => "",
+    }
+}
+
+/// Os comandos que valem um por vez, e por isso ganham uma bolinha em vez de um visto.
+fn is_choice(command: Command) -> bool {
+    matches!(command, Only(_) | Sort(_) | Descending(_))
+}
+
+fn insert(menu: HMENU, kind: MENU_ITEM_TYPE, id: u32, sub: HMENU, label: &str) {
+    let mut label = wide(label);
+    let mut item = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_FTYPE | MIIM_ID | MIIM_STRING,
+        fType: kind,
+        wID: id,
+        dwTypeData: label.as_mut_ptr(),
+        ..Default::default()
+    };
+    if !sub.is_null() {
+        item.fMask |= MIIM_SUBMENU;
+        item.hSubMenu = sub;
+    }
+    if kind == MFT_SEPARATOR {
+        item.fMask = MIIM_FTYPE;
+    }
+    // SAFETY: o menu é nosso e o texto vive durante a chamada. O submenu passa a ser dele.
+    unsafe { InsertMenuItemW(menu, u32::MAX, 1, &item) };
+}
+
+impl App {
+    /// Monta a barra de cima, que fica na janela até o fim.
+    pub fn set_bar(&self) {
+        // SAFETY: os menus passam a ser da janela, que os destrói junto com ela.
+        unsafe {
+            let bar = CreateMenu();
+            for (title, entries) in text().bar.into_iter().zip(BAR) {
+                insert(bar, MFT_STRING, 0, self.popup(entries), title);
+            }
+            SetMenu(self.window, bar);
+        }
+    }
+
+    fn popup(&self, entries: &[Entry]) -> HMENU {
+        // SAFETY: quem recebe o menu fica dono dele.
+        let menu = unsafe { CreatePopupMenu() };
+        let none = std::ptr::null_mut();
+        for entry in entries {
+            match entry {
+                Line => insert(menu, MFT_SEPARATOR, 0, none, ""),
+                Item(command) => {
+                    let keys = shortcut(*command);
+                    let line = if keys.is_empty() {
+                        label(text(), *command).to_owned()
+                    } else {
+                        format!("{}\t{keys}", label(text(), *command))
+                    };
+                    let kind = if is_choice(*command) {
+                        MFT_RADIOCHECK
+                    } else {
+                        MFT_STRING
+                    };
+                    insert(menu, kind, number(*command), none, &line);
+                }
+                Sub(sub) => {
+                    let (title, inside) = match sub {
+                        Sub::Sort => (text().sort, self.popup(SORT)),
+                        Sub::Filter => (text().filter, self.popup(filters())),
+                        Sub::Columns => (text().show_columns, self.popup(COLUMNS)),
+                        Sub::Windows => {
+                            // Um submenu sem nada dentro o Windows nem abre.
+                            let inside = self.popup(&[Line]);
+                            self.more.set(inside);
+                            (text().more, inside)
+                        }
+                    };
+                    insert(menu, MFT_STRING, 0, inside, title);
+                }
+            }
+        }
+        menu
+    }
+
+    /// Se o comando pode ser usado agora e se já está valendo.
+    fn state(&self, command: Command) -> (bool, bool) {
+        let (order, is_descending) = self.order.get();
+        let is_on = match command {
+            Only(kind) => self.kind.get() == kind,
+            Sort(this) => this == order,
+            Descending(this) => this == is_descending,
+            Show(column) => self.columns.borrow().contains(&column),
+            FilterBar => self.has_filters.get(),
+            OnTop => self.is_on_top.get(),
+            _ => false,
+        };
+        let can = match command {
+            Act(action) => {
+                let chosen = self.chosen.borrow();
+                let row = self.menu_row.borrow();
+                let row = row.as_ref().or(chosen.as_ref().map(|c| &c.1));
+                row.is_some_and(|row| action.suits(row))
+            }
+            _ => true,
+        };
+        (can, is_on)
+    }
+
+    /// Acerta os vistos e o que está apagado logo antes de um menu aparecer.
+    pub fn menu_opening(&self, menu: HMENU) {
+        if menu == self.more.get() {
+            self.add_shell(menu);
+            return;
+        }
+        // SAFETY: as chamadas só consultam e mudam o estado das linhas do menu que está abrindo.
+        unsafe {
+            for at in 0..GetMenuItemCount(menu).max(0) as u32 {
+                let Some(command) = command(GetMenuItemID(menu, at as i32)) else {
+                    continue;
+                };
+                let (can, is_on) = self.state(command);
+                let item = MENUITEMINFOW {
+                    cbSize: size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_STATE,
+                    fState: if can { MFS_ENABLED } else { MFS_DISABLED }
+                        | if is_on { MFS_CHECKED } else { MFS_UNCHECKED }
+                        | if command == Act(Action::Open) {
+                            MFS_DEFAULT
+                        } else {
+                            0
+                        },
+                    ..Default::default()
+                };
+                SetMenuItemInfoW(menu, at, 1, &item);
+            }
+        }
+    }
+
+    /// Enche o submenu com o que o Explorer mostraria para o item em que o menu foi aberto.
+    fn add_shell(&self, menu: HMENU) {
+        if self.shell.borrow().is_some() {
+            return;
+        }
+        let path = self
+            .menu_row
+            .borrow()
+            .as_ref()
+            .map(|r| with_zero(&r.path()));
+        let Some(path) = path else { return };
+        // SAFETY: as chamadas só trocam o cursor e consultam o teclado. A linha removida é o risco que guardava o lugar.
+        unsafe {
+            let arrow = SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_WAIT));
+            let all = super::is_down(VK_SHIFT);
+            let shell = ShellMenu::of(&path);
+            let filled = shell.and_then(|shell| shell.replace(menu, all).map(|()| shell));
+            if let Ok(shell) = filled {
+                self.shell.replace(Some(Rc::new(shell)));
+            } else {
+                // O motivo, em uma linha apagada, no lugar dos comandos.
+                while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {}
+                insert(menu, MFT_STRING, 0, std::ptr::null_mut(), text().gone);
+                EnableMenuItem(menu, 0, MF_BYPOSITION | MF_GRAYED);
+            }
+            SetCursor(arrow);
+        }
+    }
+
+    /// As mensagens que são assunto do menu do Explorer, enquanto ele estiver aberto.
+    pub fn shell_message(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        let shell = self.shell.borrow().clone()?;
+        shell.handle(message, w, l)
+    }
+
+    pub fn picked(&self, number: u32) {
+        if let Some(command) = command(number) {
+            self.run(command);
+        }
+    }
+
+    pub fn run(&self, command: Command) {
+        match command {
+            Act(action) => self.act(action),
+            Only(kind) => self.filter(kind),
+            Sort(order) => {
+                if order != self.order.get().0 {
+                    self.set_order(super::next_order(self.order.get(), order));
+                }
+            }
+            Descending(is_descending) => self.set_order((self.order.get().0, is_descending)),
+            Show(column) => self.toggle_column(column),
+            FilterBar => {
+                self.has_filters.set(!self.has_filters.get());
+                self.arrange();
+            }
+            OnTop => self.keep_on_top(!self.is_on_top.get()),
+            Search => self.focus_search(),
+            Help => self.tell(text().help_title, text().help_body),
+            About => {
+                let version = env!("CARGO_PKG_VERSION");
+                self.tell("Snout", &text().about_body.replace('*', version));
+            }
+            Exit => {
+                // SAFETY: a janela é nossa.
+                unsafe { PostMessageW(self.window, WM_CLOSE, 0, 0) };
+            }
+        }
+    }
+
+    fn tell(&self, title: &str, body: &str) {
+        let page = Page {
+            title,
+            body,
+            secondary: text().close,
+            ..Page::default()
+        };
+        if let Ok(panel) = Panel::open_over(self.window) {
+            panel.ask(&page);
+        }
+    }
+
+    /// Mostra um menu e devolve o número da linha escolhida, ou zero.
+    fn track(&self, entries: &[Entry], at: POINT) -> u32 {
+        // SAFETY: o menu é criado, usado e destruído aqui.
+        unsafe {
+            let menu = self.popup(entries);
+            let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+            let picked = TrackPopupMenuEx(menu, flags, at.x, at.y, self.window, std::ptr::null());
+            DestroyMenu(menu);
+            picked as u32
+        }
+    }
+
+    /// Menu do item escolhido, no lugar do clique ou, pelo teclado, ao lado do item.
+    pub fn item_menu(&self, place: Option<POINT>) {
+        // A lista continua se atualizando com o menu aberto. O que vale é o item em que ele foi aberto.
+        let chosen = self.chosen.borrow().clone();
+        let Some((_, row)) = chosen else { return };
+        let at = place.unwrap_or_else(cursor);
+        self.menu_row.replace(Some(row.clone()));
+        let picked = self.track(ITEM, at);
+        self.menu_row.replace(None);
+        let shell = self.shell.replace(None);
+        self.more.set(std::ptr::null_mut());
+        if picked >= shell::FIRST {
+            if let Some(shell) = &shell {
+                super::warn_if(shell.invoke(picked, self.window, at).is_err());
+            }
+        } else if let Some(Act(action)) = command(picked) {
+            self.act_on(action, &row);
+        } else {
+            self.picked(picked);
+        }
+        if shell.is_some() {
+            drop(shell);
+            // SAFETY: a chamada só descarrega bibliotecas que ninguém mais usa. Zero quer dizer sem esperar.
+            unsafe { CoFreeUnusedLibrariesEx(0, 0) };
+        }
+    }
+
+    pub fn background_menu(&self) {
+        let picked = self.track(BACKGROUND, cursor());
+        self.picked(picked);
+    }
+
+    pub fn column_menu(&self) {
+        let picked = self.track(COLUMNS, cursor());
+        self.picked(picked);
+    }
+
+    /// Todos os filtros, para quando não cabem na barra.
+    pub fn filter_menu(&self, below: HWND) {
+        let area = super::client_area(below);
+        let mut at = POINT {
+            x: area.left,
+            y: area.bottom,
+        };
+        // SAFETY: a janela é nossa e o ponto só é convertido.
+        unsafe { ClientToScreen(below, &mut at) };
+        let picked = self.track(filters(), at);
+        self.picked(picked);
+    }
+
+    pub fn menu_by_key(&self) {
+        let Some(at) = self.selected() else {
+            return self.background_menu();
+        };
+        let mut area = RECT {
+            left: LVIR_LABEL as i32,
+            ..Default::default()
+        };
+        send(
+            self.list,
+            LVM_GETITEMRECT,
+            at as usize,
+            (&raw mut area) as isize,
+        );
+        let mut place = POINT {
+            x: area.left,
+            y: area.bottom,
+        };
+        // SAFETY: a janela é nossa e o ponto só é convertido.
+        unsafe { ClientToScreen(self.list, &mut place) };
+        self.item_menu(Some(place));
+    }
+}
+
+fn cursor() -> POINT {
+    let mut at = POINT::default();
+    // SAFETY: a estrutura só é preenchida.
+    unsafe { GetCursorPos(&mut at) };
+    at
+}
+
+impl Action {
+    /// Se a ação faz sentido neste item. A raiz de um disco não se renomeia nem se apaga por aqui.
+    pub fn suits(self, row: &Row) -> bool {
+        match self {
+            Self::OpenWith => !row.is_dir,
+            Self::Cut | Self::Rename | Self::Delete | Self::Erase => !row.folder.is_empty(),
+            _ => true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn titles(t: &Text, entries: &[Entry]) -> Vec<&'static str> {
+        let title = |entry: &Entry| match entry {
+            Line => None,
+            Item(command) => Some(label(t, *command)),
+            Sub(Sub::Sort) => Some(t.sort),
+            Sub(Sub::Filter) => Some(t.filter),
+            Sub(Sub::Columns) => Some(t.show_columns),
+            Sub(Sub::Windows) => Some(t.more),
+        };
+        entries.iter().filter_map(title).collect()
+    }
+
+    #[test]
+    fn cada_comando_tem_um_numero_so_seu() {
+        let all: Vec<Command> = commands().collect();
+        for (at, this) in all.iter().enumerate() {
+            assert_eq!(number(*this), at as u32 + 1, "{this:?} aparece duas vezes");
+            assert_eq!(command(at as u32 + 1), Some(*this));
+        }
+        assert_eq!(command(0), None);
+        assert_eq!(command(all.len() as u32 + 1), None);
+        assert!((all.len() as u32) < shell::FIRST);
+        // O botão direito não pode ter um comando que a barra não conhece.
+        for entry in ITEM.iter().chain(BACKGROUND) {
+            if let Item(command) = entry {
+                assert_ne!(number(*command), 0, "{command:?}");
+            }
+        }
+    }
+
+    /// Duas linhas com a mesma letra fazem o teclado só andar entre elas, em vez de escolher.
+    #[test]
+    fn letras_dos_menus_nao_se_repetem() {
+        let lists = [
+            FILE, EDIT, VIEW, SEARCH, HELP, ITEM, BACKGROUND, SORT, COLUMNS,
+        ];
+        let menus = snout::text::BOTH.into_iter().flat_map(|t| {
+            let bar = std::iter::once(t.bar.to_vec());
+            bar.chain(lists.map(|list| titles(t, list)))
+        });
+        for menu in menus {
+            let mut seen = HashSet::new();
+            for title in menu {
+                let letter = title
+                    .split_once('&')
+                    .and_then(|(_, rest)| rest.chars().next())
+                    .unwrap_or_else(|| panic!("{title} não tem letra"));
+                let letter = letter.to_lowercase().to_string();
+                assert!(seen.insert(letter), "{title} repete a letra");
+            }
+        }
+    }
+
+    #[test]
+    fn raiz_do_disco_nao_se_apaga_nem_se_renomeia() {
+        let root = Row {
+            is_dir: true,
+            name: b"C:".to_vec(),
+            ..Default::default()
+        };
+        let file = Row {
+            name: b"a.txt".to_vec(),
+            folder: b"C:".to_vec(),
+            ..Default::default()
+        };
+        for action in [Action::Cut, Action::Rename, Action::Delete, Action::Erase] {
+            assert!(!action.suits(&root), "{action:?}");
+            assert!(action.suits(&file), "{action:?}");
+        }
+        assert!(Action::Properties.suits(&root));
+        assert!(Action::OpenWith.suits(&file) && !Action::OpenWith.suits(&root));
+    }
+}

@@ -3,16 +3,54 @@
 use std::sync::OnceLock;
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 
+/// Nos menus, o `&` vem antes da letra que escolhe a linha pelo teclado. O `*` guarda o lugar de um pedaço que muda.
 pub struct Text {
     pub hint: &'static str,
-    pub columns: [&'static str; 4],
-    pub open: &'static str,
-    pub reveal: &'static str,
-    pub copy: &'static str,
-    pub copy_path: &'static str,
     pub offline: &'static str,
     pub busy: &'static str,
     pub nothing: &'static str,
+    pub nothing_in: &'static str,
+
+    /// Arquivo, Editar, Exibir, Pesquisar e Ajuda.
+    pub bar: [&'static str; 5],
+    pub open: &'static str,
+    pub open_with: &'static str,
+    pub reveal: &'static str,
+    pub cut: &'static str,
+    pub copy: &'static str,
+    pub copy_name: &'static str,
+    pub copy_path: &'static str,
+    pub rename: &'static str,
+    pub delete: &'static str,
+    pub erase: &'static str,
+    pub properties: &'static str,
+    pub more: &'static str,
+    pub gone: &'static str,
+    pub exit: &'static str,
+    pub filter_bar: &'static str,
+    pub on_top: &'static str,
+    pub go_search: &'static str,
+    pub help: &'static str,
+    pub about: &'static str,
+    pub filter: &'static str,
+    pub show_columns: &'static str,
+    pub sort: &'static str,
+    /// Nome, pasta, tamanho, data, extensão e tipo.
+    pub orders: [&'static str; 6],
+    pub ascending: &'static str,
+    pub descending: &'static str,
+    /// Nome, pasta, tipo, tamanho e data.
+    pub columns: [&'static str; 5],
+    /// Tudo, e depois os tipos na ordem de `Kind`, menos o último.
+    pub filters: [&'static str; 9],
+    pub other_filters: &'static str,
+    /// Os tipos na ordem de `Kind`, com o lugar da extensão.
+    pub kinds: [&'static str; 9],
+
+    pub help_title: &'static str,
+    pub help_body: &'static str,
+    pub about_body: &'static str,
+
     pub item: &'static str,
     pub items: &'static str,
 
@@ -48,14 +86,73 @@ pub struct Text {
 
 static PORTUGUESE: Text = Text {
     hint: "Buscar arquivos e pastas",
-    columns: ["Nome", "Pasta", "Tamanho", "Modificado"],
-    open: "Abrir",
-    reveal: "Mostrar na pasta",
-    copy: "Copiar",
-    copy_path: "Copiar caminho",
     offline: "O serviço do Snout não está rodando.",
     busy: "Lendo os discos…",
     nothing: "Nada encontrado.",
+    nothing_in: "Nada encontrado em *.",
+
+    bar: ["&Arquivo", "&Editar", "E&xibir", "&Pesquisar", "Aj&uda"],
+    open: "&Abrir",
+    open_with: "A&brir com…",
+    reveal: "&Mostrar na pasta",
+    cut: "&Recortar",
+    copy: "&Copiar",
+    copy_name: "Copiar &nome",
+    copy_path: "Copiar camin&ho",
+    rename: "R&enomear",
+    delete: "E&xcluir",
+    erase: "Excluir de &vez",
+    properties: "&Propriedades",
+    more: "Mais opções do &Windows",
+    gone: "O item não está mais no lugar",
+    exit: "&Sair",
+    filter_bar: "Barra de &filtros",
+    on_top: "&Sempre à frente",
+    go_search: "Ir para o campo de &busca",
+    help: "&Como buscar",
+    about: "&Sobre o Snout",
+    filter: "&Filtrar",
+    show_columns: "&Colunas",
+    sort: "&Ordenar por",
+    orders: [
+        "&Nome",
+        "&Pasta",
+        "T&amanho",
+        "&Data de modificação",
+        "&Extensão",
+        "&Tipo",
+    ],
+    ascending: "&Crescente",
+    descending: "Dec&rescente",
+    columns: ["&Nome", "&Pasta", "&Tipo", "T&amanho", "&Modificado"],
+    filters: [
+        "&Tudo",
+        "&Pastas",
+        "&Documentos",
+        "&Imagens",
+        "&Vídeos",
+        "Á&udio",
+        "&Compactados",
+        "P&rogramas",
+        "Códi&go",
+    ],
+    other_filters: "Mais",
+    kinds: [
+        "Pasta",
+        "Documento *",
+        "Imagem *",
+        "Vídeo *",
+        "Áudio *",
+        "Compactado *",
+        "Programa *",
+        "Código *",
+        "Arquivo *",
+    ],
+
+    help_title: "Como buscar",
+    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco",
+    about_body: "Encontra qualquer arquivo enquanto você digita.\n\nVersão *\nFeito por Thomas Solcia",
+
     item: "item",
     items: "itens",
 
@@ -90,14 +187,73 @@ static PORTUGUESE: Text = Text {
 
 static ENGLISH: Text = Text {
     hint: "Search files and folders",
-    columns: ["Name", "Folder", "Size", "Modified"],
-    open: "Open",
-    reveal: "Show in folder",
-    copy: "Copy",
-    copy_path: "Copy path",
     offline: "The Snout service is not running.",
     busy: "Reading your disks…",
     nothing: "Nothing found.",
+    nothing_in: "Nothing found in *.",
+
+    bar: ["&File", "&Edit", "&View", "&Search", "&Help"],
+    open: "&Open",
+    open_with: "Open &with…",
+    reveal: "&Show in folder",
+    cut: "Cu&t",
+    copy: "&Copy",
+    copy_name: "Copy &name",
+    copy_path: "Copy &path",
+    rename: "Rena&me",
+    delete: "&Delete",
+    erase: "Delete for &good",
+    properties: "P&roperties",
+    more: "More W&indows options",
+    gone: "This item is no longer there",
+    exit: "E&xit",
+    filter_bar: "&Filter bar",
+    on_top: "&Always on top",
+    go_search: "Go to the search &box",
+    help: "How to &search",
+    about: "&About Snout",
+    filter: "&Filter",
+    show_columns: "&Columns",
+    sort: "Sort &by",
+    orders: [
+        "&Name",
+        "&Folder",
+        "&Size",
+        "Date &modified",
+        "&Extension",
+        "&Type",
+    ],
+    ascending: "&Ascending",
+    descending: "&Descending",
+    columns: ["&Name", "&Folder", "&Type", "&Size", "&Modified"],
+    filters: [
+        "&All",
+        "&Folders",
+        "&Documents",
+        "&Pictures",
+        "&Videos",
+        "A&udio",
+        "A&rchives",
+        "Pro&grams",
+        "&Code",
+    ],
+    other_filters: "More",
+    kinds: [
+        "Folder",
+        "* document",
+        "* picture",
+        "* video",
+        "* audio",
+        "* archive",
+        "* program",
+        "* code",
+        "* file",
+    ],
+
+    help_title: "How to search",
+    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk",
+    about_body: "Finds any file as you type.\n\nVersion *\nMade by Thomas Solcia",
+
     item: "item",
     items: "items",
 
@@ -130,6 +286,14 @@ static ENGLISH: Text = Text {
     service_body: "Keeps the file index up to date and answers searches from the Snout window.",
 };
 
+/// O texto sem a marca da letra de atalho, para usar fora dos menus.
+pub fn plain(label: &str) -> String {
+    label.replace('&', "")
+}
+
+/// Os dois idiomas, para os testes conferirem um e outro.
+pub const BOTH: [&Text; 2] = [&PORTUGUESE, &ENGLISH];
+
 fn pick(language: u16) -> &'static Text {
     /// Os dez primeiros bits são o idioma. O resto diz de que país.
     const PORTUGUESE_ID: u16 = 0x16;
@@ -159,10 +323,10 @@ mod tests {
     #[test]
     fn portugues_de_qualquer_pais_e_ingles_para_o_resto() {
         for (language, open) in [
-            (0x0416, "Abrir"),
-            (0x0816, "Abrir"),
-            (0x0409, "Open"),
-            (0x0C0A, "Open"),
+            (0x0416, "&Abrir"),
+            (0x0816, "&Abrir"),
+            (0x0409, "&Open"),
+            (0x0C0A, "&Open"),
         ] {
             assert_eq!(pick(language).open, open, "{language:#06x}");
         }

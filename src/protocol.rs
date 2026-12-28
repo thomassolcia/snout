@@ -93,15 +93,6 @@ pub enum Reply {
 }
 
 /// A posição de cada ordem é o número dela na mensagem.
-const ORDERS: [Order; 6] = [
-    Order::Name,
-    Order::Path,
-    Order::Size,
-    Order::Modified,
-    Order::Extension,
-    Order::Kind,
-];
-
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -136,10 +127,9 @@ impl Request {
             Ask::Rows => (1, Search::default()),
             Ask::Refresh => (2, Search::default()),
         };
-        let order = ORDERS.iter().position(|o| *o == search.order).unwrap_or(0);
         // Zero quer dizer todos os tipos.
         let only = search.kind.map_or(0, |kind| kind as u8 + 1);
-        let mut out = vec![kind, order as u8, search.descending as u8, only];
+        let mut out = vec![kind, search.order as u8, search.descending as u8, only];
         out.extend(self.first.to_le_bytes());
         out.extend(self.count.to_le_bytes());
         out.extend(search.text.as_bytes());
@@ -158,7 +148,7 @@ impl Request {
                     0 => None,
                     n => Some(*Kind::ALL.get(n as usize - 1)?),
                 },
-                order: *ORDERS.get(order as usize)?,
+                order: *Order::ALL.get(order as usize)?,
                 descending: descending != 0,
             }),
             1 => Ask::Rows,

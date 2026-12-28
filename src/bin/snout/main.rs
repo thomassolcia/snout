@@ -7,6 +7,10 @@ mod actions;
 #[cfg(windows)]
 mod format;
 #[cfg(windows)]
+mod settings;
+#[cfg(windows)]
+mod shell;
+#[cfg(windows)]
 mod uninstall;
 #[cfg(windows)]
 mod window;

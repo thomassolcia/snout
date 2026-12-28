@@ -221,6 +221,18 @@ pub enum Order {
     Kind,
 }
 
+impl Order {
+    /// Cada uma na posição do seu número, que é o que vai pelo canal e fica guardado no registro.
+    pub const ALL: [Self; 6] = [
+        Self::Name,
+        Self::Path,
+        Self::Size,
+        Self::Modified,
+        Self::Extension,
+        Self::Kind,
+    ];
+}
+
 /// Um grupo para cada item: os do arquivo de índice pela posição, os recentes pelo lugar na lista deles.
 struct Groups {
     count: usize,
