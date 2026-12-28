@@ -30,6 +30,7 @@ use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
 use snout::setup::{SETTINGS, WINDOW};
+use snout::terms::{self, What};
 use snout::text::{plain, text};
 use snout::theme::{self, Palette};
 use std::cell::{Cell, RefCell};
@@ -1466,6 +1467,17 @@ impl App {
             self.mark_order();
             self.search();
         }
+    }
+
+    /// Troca o que o campo diz sobre o tamanho ou a data, e deixa o cursor pronto para continuar a busca.
+    fn limit(&self, what: What, term: &str) {
+        let mut text = terms::replaced(&self.asked.borrow(), what, term);
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        self.focus_search();
+        // Diferente de trocar o texto do controle, isto pode ser desfeito com Ctrl+Z.
+        send(self.edit, EM_REPLACESEL, 1, wide(&text).as_ptr() as isize);
     }
 
     fn focus_search(&self) {

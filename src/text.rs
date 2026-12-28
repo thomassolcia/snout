@@ -52,6 +52,11 @@ pub struct Text {
     /// Tudo, e depois os tipos na ordem de `Kind`, menos o último.
     pub filters: [&'static str; 9],
     pub other_filters: &'static str,
+    pub by_size: &'static str,
+    pub by_date: &'static str,
+    /// Os tamanhos e as datas prontos do menu: a linha e o que ela escreve no campo. O primeiro tira o que houver.
+    pub sizes: [(&'static str, &'static str); 7],
+    pub dates: [(&'static str, &'static str); 7],
     /// Os tipos na ordem de `Kind`, com o lugar da extensão.
     pub kinds: [&'static str; 9],
 
@@ -168,6 +173,26 @@ static PORTUGUESE: Text = Text {
         "Códi&go",
     ],
     other_filters: "Mais",
+    by_size: "Ta&manho",
+    by_date: "Data de m&odificação",
+    sizes: [
+        ("&Qualquer tamanho", ""),
+        ("&Vazio", "tamanho:0"),
+        ("&Menos de 1 MB", "tamanho:<1mb"),
+        ("Mais de &10 MB", "tamanho:>10mb"),
+        ("Mais de 1&00 MB", "tamanho:>100mb"),
+        ("Mais de 1 &GB", "tamanho:>1gb"),
+        ("Mais de 10 G&B", "tamanho:>10gb"),
+    ],
+    dates: [
+        ("&Qualquer data", ""),
+        ("&Hoje", "data:hoje"),
+        ("&Ontem", "data:ontem"),
+        ("Últimos &7 dias", "data:7dias"),
+        ("Últimos &30 dias", "data:30dias"),
+        ("Este &mês", "data:mês"),
+        ("Este &ano", "data:ano"),
+    ],
     kinds: [
         "Pasta",
         "Documento *",
@@ -290,6 +315,26 @@ static ENGLISH: Text = Text {
         "&Code",
     ],
     other_filters: "More",
+    by_size: "&Size",
+    by_date: "Date &modified",
+    sizes: [
+        ("&Any size", ""),
+        ("&Empty", "size:0"),
+        ("Less than 1 &MB", "size:<1mb"),
+        ("More than &10 MB", "size:>10mb"),
+        ("More than 1&00 MB", "size:>100mb"),
+        ("More than 1 &GB", "size:>1gb"),
+        ("More than 10 G&B", "size:>10gb"),
+    ],
+    dates: [
+        ("&Any date", ""),
+        ("&Today", "date:today"),
+        ("&Yesterday", "date:yesterday"),
+        ("Last &7 days", "date:7days"),
+        ("Last &30 days", "date:30days"),
+        ("This &month", "date:month"),
+        ("This y&ear", "date:year"),
+    ],
     kinds: [
         "Folder",
         "* document",
@@ -382,10 +427,11 @@ pub fn text() -> &'static Text {
 mod tests {
     use super::*;
     use crate::search::Query;
+    use crate::terms::{What, split};
 
     /// Um exemplo que o próprio Snout não entendesse seria pior do que exemplo nenhum.
     #[test]
-    fn exemplos_da_ajuda_sao_entendidos() {
+    fn exemplos_e_linhas_do_menu_sao_entendidos() {
         for t in BOTH {
             let mut terms: Vec<String> = Vec::new();
             for line in t.help_body.lines() {
@@ -401,8 +447,16 @@ mod tests {
                 }
             }
             assert_eq!(terms.len(), 11, "{terms:?}");
-            for term in &terms {
+            let ready = t.sizes.iter().chain(&t.dates).map(|(_, term)| *term);
+            for term in terms.iter().map(String::as_str).chain(ready) {
                 assert_eq!(Query::parse(term).unclear(), None, "{term}");
+            }
+            for (list, what) in [(t.sizes, What::Size), (t.dates, What::Modified)] {
+                assert_eq!(list[0].1, "");
+                for (label, term) in &list[1..] {
+                    let read = split(term);
+                    assert!(read.len() == 1 && read[0].what == Some(what), "{label}");
+                }
             }
         }
     }
