@@ -391,13 +391,9 @@ impl State {
             s(BODY_TOP - TITLE_TOP),
         );
         let foot = s(HEIGHT - EDGE - BUTTON);
-        place(
-            self.body,
-            left,
-            s(BODY_TOP),
-            room,
-            foot - s(BODY_TOP) - s(8),
-        );
+        // SAFETY: a chamada só mede o texto de um controle nosso.
+        let is_empty = unsafe { GetWindowTextLengthW(self.body) } == 0;
+        place(self.body, left, s(BODY_TOP), room, s(body_height(is_empty)));
         let mut right = s(WIDTH - EDGE);
         for button in self.buttons.into_iter().rev() {
             if Self::is_shown(button) {
@@ -555,6 +551,15 @@ impl State {
     }
 }
 
+/// Altura do texto. Vazio ele não ocupa nada, senão cobriria a barra de andamento, que fica no mesmo lugar.
+fn body_height(is_empty: bool) -> i32 {
+    if is_empty {
+        0
+    } else {
+        HEIGHT - EDGE - BUTTON - 8 - BODY_TOP
+    }
+}
+
 fn inset(area: &RECT, by: i32) -> RECT {
     RECT {
         left: area.left + by,
@@ -599,6 +604,12 @@ mod tests {
         let shown = explain(&error);
         assert!(!shown.is_empty() && !shown.contains("os error"), "{shown}");
         assert_eq!(explain(&io::Error::other("sem número")), "sem número");
+    }
+
+    #[test]
+    fn texto_vazio_nao_cobre_a_barra() {
+        assert!(BODY_TOP + body_height(true) <= BAR_TOP);
+        assert!(BODY_TOP + body_height(false) > BAR_TOP);
     }
 
     #[test]
