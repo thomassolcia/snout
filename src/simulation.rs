@@ -3,6 +3,7 @@
 //! O disco muda ao acaso (com sementes fixas) e o catálogo acompanha em pedaços, quase sempre consultando um estado mais novo que a linha do diário em mãos, como acontece no Windows. O resultado é comparado com uma listagem direta do disco.
 
 use crate::build::{Builder, EPOCH, Entry};
+use crate::calendar::{self, Calendar, Day, Habits};
 use crate::catalog::{Catalog, State};
 #[cfg(windows)]
 use crate::chosen::{Chosen, Selection};
@@ -31,6 +32,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const ROOT: u32 = 5;
+/// 31/12/2023. Cada mudança no disco anda quase três horas, para a busca por data ter dias e meses diferentes.
+const START: u64 = EPOCH + 1_704_000_000;
+const TICK: u64 = 10_007;
 /// Pasta interna do NTFS para onde vai o que foi apagado com alguém ainda usando.
 const HIDDEN: u32 = 11;
 const NAMES: &[&str] = &[
@@ -88,7 +92,7 @@ impl Disk {
             sequences: HashMap::new(),
             journal: Vec::new(),
             seed: seed * 2 + 1,
-            clock: EPOCH + 1000,
+            clock: START,
         };
         for _ in 0..60 {
             disk.create();
@@ -107,7 +111,7 @@ impl Disk {
     /// Criar, renomear ou apagar muda a data da pasta, mas o diário não traz linha nenhuma sobre ela.
     fn log(&mut self, record: u32, parent: u32, name: &str, reason: u32) {
         if reason != DATA_EXTEND {
-            self.clock += 1;
+            self.clock += TICK;
             let clock = self.clock;
             if let Some(folder) = self.nodes.get_mut(&parent) {
                 folder.modified = clock;
@@ -159,7 +163,7 @@ impl Disk {
         let sequence = *sequence;
         let is_dir = self.random(3) == 0;
         let size = if is_dir { 0 } else { self.random(5000) as u64 };
-        self.clock += 1;
+        self.clock += TICK;
         let links = vec![(parent, name.clone())];
         self.nodes.insert(
             record,
@@ -179,7 +183,7 @@ impl Disk {
             return;
         };
         let size = [0, 10, 70_000, 9_000_000_000][self.random(4)];
-        self.clock += 1;
+        self.clock += TICK;
         let clock = self.clock;
         let node = self.nodes.get_mut(&record).unwrap();
         (node.size, node.modified) = (size, clock);
@@ -487,6 +491,71 @@ fn cmp_folders(a: &[&str], b: &[&str]) -> Ordering {
         .unwrap_or(a.len().cmp(&b.len()))
 }
 
+/// Quinta-feira, 01/02/2024, num fuso sem diferença nenhuma.
+fn thursday() -> Calendar {
+    let today = calendar::day(2024, 2, 1).unwrap();
+    Calendar::fixed(today, Habits::default(), |t| (t / 86_400) as Day)
+}
+
+fn check_limits(catalog: &Catalog, expected: &[Row], context: &str) {
+    let day = |r: &Row| calendar::date((r.3 / 86_400) as Day);
+    let has = |r: &Row, term: &str| {
+        let name = folded(split(&r.0).1.as_bytes());
+        name.windows(term.len()).any(|w| w == term.as_bytes())
+    };
+    type Rule<'a> = &'a dyn Fn(&Row) -> bool;
+    let queries: [(&str, Rule); 16] = [
+        ("tamanho:>2kb", &|r| r.2 > 2048),
+        ("a size:1kb..3kb", &|r| {
+            has(r, "a") && (1024..=3072).contains(&r.2)
+        }),
+        ("tamanho:0", &|r| r.2 == 0),
+        ("tamanho:>=1kb tamanho:<4000", &|r| {
+            (1024..4000).contains(&r.2)
+        }),
+        ("tamanho:", &|_| true),
+        ("arquivo:", &|r| !r.1),
+        ("pasta:", &|r| r.1),
+        ("arquivo:foto tamanho:<=3000", &|r| {
+            !r.1 && has(r, "foto") && r.2 <= 3000
+        }),
+        ("pasta: tamanho:>5000", &|r| r.1 && r.2 > 5000),
+        ("pasta:c:\\a", &|r| {
+            r.1 && folded(r.0.as_bytes()).starts_with(b"c:\\a")
+        }),
+        ("data:01/2024", &|r| (day(r).0, day(r).1) == (2024, 1)),
+        ("dm:>=2024-01-10 e", &|r| {
+            day(r) >= (2024, 1, 10) && has(r, "e")
+        }),
+        ("d: data:<05/01/2024", &|r| {
+            r.0.starts_with("D:") && day(r) < (2024, 1, 5)
+        }),
+        ("data:semana", &|r| {
+            ((2024, 1, 29)..(2024, 2, 5)).contains(&day(r))
+        }),
+        ("data:hoje tamanho:<1kb", &|r| {
+            day(r) == (2024, 2, 1) && r.2 < 1024
+        }),
+        ("a tamanho:grande", &|_| false),
+    ];
+    for (text, rule) in queries {
+        for kind in [None, Some(Kind::Folder), Some(Kind::Picture)] {
+            let hits = catalog.search(&Query::read(text, &thursday()).only(kind));
+            let items = hits.page(0..hits.len()).into_iter();
+            let mut found: Vec<Row> = items.map(|i| row(catalog, i)).collect();
+            found.sort();
+            let is_kind = |r: &Row| kind.is_none_or(|kind| group(r).0 == kind);
+            let wanted = expected.iter().filter(|r| is_kind(r) && rule(r));
+            assert!(found.iter().eq(wanted), "{context}, busca {text}, {kind:?}");
+            assert_eq!(
+                catalog.space(&hits),
+                space_by_hand(catalog, &hits),
+                "{text}"
+            );
+        }
+    }
+}
+
 /// O espaço dos achados do jeito demorado: sobe pasta por pasta e pula o item se alguma delas também foi achada.
 fn space_by_hand(catalog: &Catalog, hits: &Hits) -> u64 {
     let items = hits.page(0..hits.len());
@@ -532,6 +601,7 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) {
         "{context}: a mais {extra:?}, faltando {missing:?}"
     );
     assert_eq!(found.len(), expected.len(), "{context}: item repetido");
+    check_limits(catalog, &expected, context);
 
     let queries = [
         "a",
@@ -770,6 +840,27 @@ fn busca_dividida_entre_threads() {
             let all = hits.page(0..hits.len()).into_iter();
             let wanted = all.filter(|i| group(&row(&catalog, *i)).0 == kind);
             assert!(wanted.eq(some.page(0..some.len())), "{text}, {kind:?}");
+            assert_eq!(catalog.space(&some), space_by_hand(&catalog, &some));
+        }
+        for (limits, rule) in [
+            (
+                "tamanho:>50000",
+                (|size, _| size > 50_000) as fn(u64, u32) -> bool,
+            ),
+            ("size:10kb..20kb", |size, _| {
+                (10_240..=20_480).contains(&size)
+            }),
+            ("data:1970 tamanho:0..90000", |size, time| {
+                time > 0 && size <= 90_000
+            }),
+        ] {
+            let query = Query::read(&format!("{text} {limits}"), &thursday());
+            let some = catalog.search(&query);
+            let all = hits.page(0..hits.len()).into_iter();
+            let wanted: Vec<u32> = all
+                .filter(|i| rule(catalog.data(*i).0, catalog.data(*i).1))
+                .collect();
+            assert_eq!(some.page(0..some.len()), wanted, "{text} {limits}");
             assert_eq!(catalog.space(&some), space_by_hand(&catalog, &some));
         }
         let by_kind = catalog.sorted(&hits, Order::Kind);
@@ -1074,6 +1165,27 @@ fn janela_ve_o_disco_pelo_servico() {
             .collect();
         assert!(total > 0);
         assert_eq!((total as usize, space), (wanted.len(), wanted.iter().sum()));
+
+        // O dia e o mês são lidos do jeito de quem escreveu, e não do serviço.
+        for month_first in [false, true] {
+            let habits = Habits {
+                month_first,
+                ..Default::default()
+            };
+            let mut found = window.all(Ask::Search(Search {
+                text: "data:01/04/2024 tamanho:>=0".into(),
+                habits,
+                ..Default::default()
+            }));
+            found.sort();
+            let (day, month) = if month_first { (4, 1) } else { (1, 4) };
+            let day = calendar::day(2024, month, day).unwrap();
+            let limits = Calendar::now(habits).seconds(day..day + 1);
+            let mut wanted = disks.rows();
+            wanted.retain(|r| limits.contains(&(r.3 as u64)));
+            assert_eq!(found, wanted);
+            assert_eq!(found.is_empty(), !month_first);
+        }
 
         // Uma janela não mexe na busca da outra.
         window.search("a", Order::Modified, false);

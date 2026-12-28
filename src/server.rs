@@ -2,6 +2,7 @@
 //!
 //! De onde vêm os itens é detalhe de [`Source`]. No serviço são os discos de verdade; nos testes, os simulados.
 
+use crate::calendar::{self, Calendar, Day};
 use crate::catalog::Catalog;
 use crate::chosen::{Chosen, MAX_RANGES, Selection};
 use crate::protocol::{
@@ -283,9 +284,17 @@ struct Found {
     version: u64,
     at: Instant,
     cost: Duration,
+    /// O dia em que a busca foi feita, se ela fala de datas. No dia seguinte "hoje" já é outra coisa.
+    day: Option<Day>,
 }
 
 impl Found {
+    /// Se ainda vale, com o disco nesta versão. Uma busca pesada descansa um pouco antes de se repetir.
+    fn is_current(&self, version: u64, today: Day) -> bool {
+        self.day.is_none_or(|day| day == today)
+            && (self.version == version || self.at.elapsed() < self.cost * REST)
+    }
+
     fn len(&self) -> usize {
         match &self.list {
             List::Named(hits) => hits.len(),
@@ -475,7 +484,7 @@ impl Session {
         let is_current = self
             .found
             .as_ref()
-            .is_some_and(|f| f.version == catalog.version() || f.at.elapsed() < f.cost * REST);
+            .is_some_and(|f| f.is_current(catalog.version(), calendar::today()));
         let is_shown = |f: &Option<Found>| f.as_ref().is_some_and(|f| f.number == request.list);
         // A janela já mostra a lista nova, e uma ordenação inteira pesa.
         if is_refresh && is_shown(&self.found) {
@@ -560,7 +569,8 @@ impl Session {
 
     fn run(&self, catalog: &Catalog, epoch: u64, number: u64) -> Found {
         let start = Instant::now();
-        let query = Query::parse(&self.search.text).only(self.search.kind);
+        let calendar = Calendar::now(self.search.habits);
+        let query = Query::read(&self.search.text, &calendar).only(self.search.kind);
         let hits = catalog.search(&query);
         let space = catalog.space(&hits);
         let list = match self.search.order {
@@ -575,6 +585,7 @@ impl Session {
             version: catalog.version(),
             at: Instant::now(),
             cost: start.elapsed(),
+            day: query.has_date().then_some(calendar.today),
         }
     }
 }
@@ -594,5 +605,29 @@ fn row(catalog: &Catalog, item: u32) -> Row {
         } else {
             catalog.path(parent)
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busca_por_data_nao_atravessa_a_meia_noite() {
+        let found = |day| Found {
+            number: 1,
+            list: List::Sorted(Vec::new()),
+            space: 0,
+            epoch: 0,
+            version: 7,
+            at: Instant::now(),
+            cost: Duration::ZERO,
+            day,
+        };
+        assert!(found(Some(100)).is_current(7, 100));
+        assert!(!found(Some(100)).is_current(7, 101));
+        assert!(!found(Some(100)).is_current(8, 100));
+        // Sem data na busca, só o disco importa.
+        assert!(found(None).is_current(7, 101));
     }
 }

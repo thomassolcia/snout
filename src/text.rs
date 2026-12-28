@@ -10,6 +10,8 @@ pub struct Text {
     pub busy: &'static str,
     pub nothing: &'static str,
     pub nothing_in: &'static str,
+    /// Um termo de tamanho ou de data escrito de um jeito que o Snout não conhece.
+    pub unclear: &'static str,
 
     /// Arquivo, Editar, Exibir, Pesquisar e Ajuda.
     pub bar: [&'static str; 5],
@@ -108,6 +110,7 @@ static PORTUGUESE: Text = Text {
     busy: "Lendo os discos…",
     nothing: "Nada encontrado.",
     nothing_in: "Nada encontrado em *.",
+    unclear: "Não entendi “*”. Aperte F1 para ver exemplos.",
 
     bar: ["&Arquivo", "&Editar", "E&xibir", "&Pesquisar", "Aj&uda"],
     open: "&Abrir",
@@ -178,7 +181,7 @@ static PORTUGUESE: Text = Text {
     ],
 
     help_title: "Como buscar",
-    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco",
+    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco\ntamanho:>1gb  –  ou <10mb, ou 1mb..5mb\ndata:hoje  –  ou 7dias, ou 06/2024, ou >=15/06/2024\narquivo:  –  deixa as pastas de fora",
     about_body: "Encontra qualquer arquivo enquanto você digita.\n\nVersão *\nFeito por Thomas Solcia",
 
     item: "item",
@@ -229,6 +232,7 @@ static ENGLISH: Text = Text {
     busy: "Reading your disks…",
     nothing: "Nothing found.",
     nothing_in: "Nothing found in *.",
+    unclear: "I don't understand “*”. Press F1 to see examples.",
 
     bar: ["&File", "&Edit", "&View", "&Search", "&Help"],
     open: "&Open",
@@ -299,7 +303,7 @@ static ENGLISH: Text = Text {
     ],
 
     help_title: "How to search",
-    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk",
+    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk\nsize:>1gb  –  or <10mb, or 1mb..5mb\ndate:today  –  or 7days, or 2024, or >=2024-06-15\nfile:  –  leaves folders out",
     about_body: "Finds any file as you type.\n\nVersion *\nMade by Thomas Solcia",
 
     item: "item",
@@ -377,6 +381,31 @@ pub fn text() -> &'static Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::Query;
+
+    /// Um exemplo que o próprio Snout não entendesse seria pior do que exemplo nenhum.
+    #[test]
+    fn exemplos_da_ajuda_sao_entendidos() {
+        for t in BOTH {
+            let mut terms: Vec<String> = Vec::new();
+            for line in t.help_body.lines() {
+                let Some((first, others)) = line.split_once("  –  ") else {
+                    continue;
+                };
+                terms.push(first.to_owned());
+                if let Some((name, _)) = first.split_once(':')
+                    && [", ou ", ", or "].iter().any(|or| others.contains(or))
+                {
+                    let others = others.split(", ").map(|o| &o[3..]);
+                    terms.extend(others.map(|value| format!("{name}:{value}")));
+                }
+            }
+            assert_eq!(terms.len(), 11, "{terms:?}");
+            for term in &terms {
+                assert_eq!(Query::parse(term).unclear(), None, "{term}");
+            }
+        }
+    }
 
     #[test]
     fn portugues_de_qualquer_pais_e_ingles_para_o_resto() {
