@@ -1,0 +1,662 @@
+//! O índice em uso: a parte pronta, mapeada do disco, mais o que mudou depois dela.
+//!
+//! O arquivo de índice nunca é alterado. Item apagado ganha uma marca, tamanho e data novos ficam numa tabela à parte e item novo entra numa lista pequena. De vez em quando [`Catalog::merge`] grava tudo num índice novo e a lista volta a ficar vazia.
+//!
+//! Uma mudança do diário nunca é aplicada pelo que ela diz, e sim consultando como o arquivo está agora. Isso dispensa simular renomeações e hard links passo a passo, e repetir uma mudança não faz mal. Se a consulta enxergar um estado mais novo que a mudança, as próximas linhas do diário acertam o que faltar.
+
+use crate::build::{Builder, EPOCH, Entry, NONE, short_time};
+use crate::index::{Index, View, VolumeInfo};
+use crate::journal::Change;
+use crate::mft::{ROOT, Record, seconds};
+use std::collections::{BTreeSet, HashMap};
+use std::io;
+use std::ops::Range;
+use std::path::Path;
+
+/// Uma referência com este bit aponta para a lista de itens recentes; sem ele, para o arquivo de índice.
+const RECENT: u32 = 1 << 31;
+
+/// Como um arquivo está no disco neste momento.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    pub sequence: u16,
+    pub is_dir: bool,
+    pub size: u64,
+    /// Segundos desde 1601.
+    pub modified: u64,
+    /// Registro da pasta e nome. Hard links têm mais de um.
+    pub links: Vec<(u32, Vec<u8>)>,
+}
+
+impl State {
+    /// Junta o registro principal com os que o continuam.
+    pub fn read(main: &Record, others: &[Vec<u8>]) -> Self {
+        let mut out = Self {
+            sequence: main.sequence,
+            is_dir: main.is_dir,
+            size: main.size.unwrap_or(0),
+            modified: seconds(main.modified.unwrap_or(0)),
+            links: Vec::new(),
+        };
+        out.add_links(main);
+        for other in others.iter().filter_map(|raw| Record::parse(raw)) {
+            out.size = other.size.unwrap_or(out.size);
+            out.add_links(&other);
+        }
+        out
+    }
+
+    fn add_links(&mut self, record: &Record) {
+        for link in &record.links {
+            let mut name = Vec::new();
+            crate::fold::utf16le_into(link.name, &mut name);
+            self.links.push((link.parent as u32, name));
+        }
+    }
+
+    fn has(&self, parent: u32, name: &[u8]) -> bool {
+        self.links.iter().any(|(p, n)| *p == parent && n == name)
+    }
+}
+
+pub(crate) struct Recent {
+    pub name: Box<[u8]>,
+    parent: u32,
+    size: u64,
+    modified: u32,
+    record: u32,
+    volume: u8,
+    pub is_dir: bool,
+    pub alive: bool,
+}
+
+pub struct Catalog {
+    index: Index,
+    volumes: Vec<VolumeInfo>,
+    pub(crate) removed: Vec<u64>,
+    /// Itens do arquivo de índice cujo tamanho e data atuais estão em `changed`.
+    touched: Vec<u64>,
+    changed: HashMap<u32, (u64, u32)>,
+    /// Número da pasta no arquivo de índice → posição dela entre os recentes.
+    moved: HashMap<u32, u32>,
+    pub(crate) recent: Vec<Recent>,
+    free: Vec<u32>,
+    by_record: BTreeSet<(u8, u32, u32)>,
+    /// Registros que ainda não têm onde ficar: a pasta deles não chegou, ou ainda está dentro deles.
+    waiting: BTreeSet<(u8, u32)>,
+}
+
+fn bit(words: &[u64], i: u32) -> bool {
+    words[i as usize >> 6] >> (i & 63) & 1 == 1
+}
+
+impl Catalog {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let index = Index::open(path)?;
+        let words = index.view().items / 64 + 1;
+        Ok(Self {
+            volumes: index.view().volumes.to_vec(),
+            index,
+            removed: vec![0; words],
+            touched: vec![0; words],
+            changed: HashMap::new(),
+            moved: HashMap::new(),
+            recent: Vec::new(),
+            free: Vec::new(),
+            by_record: BTreeSet::new(),
+            waiting: BTreeSet::new(),
+        })
+    }
+
+    pub fn view(&self) -> View<'_> {
+        self.index.view()
+    }
+
+    pub fn volumes(&self) -> &[VolumeInfo] {
+        &self.volumes
+    }
+
+    /// Mudanças acumuladas em memória. Quando fica grande, vale chamar [`Catalog::merge`].
+    pub fn pending(&self) -> usize {
+        self.recent.len() + self.changed.len() + self.moved.len()
+    }
+
+    fn recent_at(&self, item: u32) -> Option<&Recent> {
+        (item & RECENT != 0).then(|| &self.recent[(item & !RECENT) as usize])
+    }
+
+    pub(crate) fn recent_ref(at: usize) -> u32 {
+        at as u32 | RECENT
+    }
+
+    pub(crate) fn as_recent(item: u32) -> Option<usize> {
+        (item & RECENT != 0).then_some((item & !RECENT) as usize)
+    }
+
+    fn is_alive(&self, item: u32) -> bool {
+        self.recent_at(item)
+            .map_or_else(|| !bit(&self.removed, item), |r| r.alive)
+    }
+
+    pub fn is_dir(&self, item: u32) -> bool {
+        self.recent_at(item)
+            .map_or_else(|| self.view().folder.get(item as usize), |r| r.is_dir)
+    }
+
+    pub fn read_name(&self, item: u32, buf: &mut Vec<u8>) {
+        match self.recent_at(item) {
+            Some(r) => {
+                buf.clear();
+                buf.extend_from_slice(&r.name);
+            }
+            None => self.view().read_name(item as usize, buf),
+        }
+    }
+
+    /// Tamanho em bytes e data de modificação em segundos desde 1970.
+    pub fn data(&self, item: u32) -> (u64, u32) {
+        if let Some(r) = self.recent_at(item) {
+            return (r.size, r.modified);
+        }
+        if bit(&self.touched, item) {
+            return self.changed[&item];
+        }
+        let v = self.view();
+        (
+            v.size.get(item as usize),
+            v.modified.get(item as usize) as u32,
+        )
+    }
+
+    fn store(&mut self, item: u32, size: u64, modified: u32) {
+        if item & RECENT != 0 {
+            let r = &mut self.recent[(item & !RECENT) as usize];
+            (r.size, r.modified) = (size, modified);
+        } else {
+            self.touched[item as usize >> 6] |= 1 << (item & 63);
+            self.changed.insert(item, (size, modified));
+        }
+    }
+
+    /// Posição de uma pasta numa numeração única: primeiro as do arquivo de índice, depois os recentes.
+    fn slot(&self, folder: u32) -> usize {
+        let v = self.view();
+        if folder & RECENT != 0 {
+            return v.folders + (folder & !RECENT) as usize;
+        }
+        self.settle(v.folder.rank(folder as usize))
+    }
+
+    fn settle(&self, number: usize) -> usize {
+        if self.moved.is_empty() {
+            return number;
+        }
+        self.moved
+            .get(&(number as u32))
+            .map_or(number, |at| self.view().folders + *at as usize)
+    }
+
+    /// Pasta em que o item está, na numeração de [`Catalog::slot`]. A raiz está em si mesma.
+    pub(crate) fn parent_slot(&self, item: u32) -> usize {
+        match self.recent_at(item) {
+            Some(r) => self.slot(r.parent),
+            None => self.settle(self.view().parent.get(item as usize) as usize),
+        }
+    }
+
+    fn slot_ref(&self, slot: usize) -> u32 {
+        let v = self.view();
+        match slot.checked_sub(v.folders) {
+            Some(at) => Self::recent_ref(at),
+            None => v.folder_item(slot) as u32,
+        }
+    }
+
+    pub fn parent(&self, item: u32) -> u32 {
+        self.slot_ref(self.parent_slot(item))
+    }
+
+    /// Caminho completo, como `C:\Pasta\arquivo.txt`.
+    pub fn path(&self, mut item: u32) -> Vec<u8> {
+        let mut parts = Vec::new();
+        loop {
+            let mut name = Vec::new();
+            self.read_name(item, &mut name);
+            parts.push(name);
+            let up = self.parent(item);
+            if up == item {
+                break;
+            }
+            item = up;
+        }
+        parts.reverse();
+        parts.join(&b'\\')
+    }
+
+    /// Percorre os nomes do arquivo de índice em ordem, com os itens que têm cada um.
+    pub(crate) fn each_raw_name(
+        &self,
+        blocks: Range<usize>,
+        mut f: impl FnMut(usize, &[u8], Range<usize>),
+    ) {
+        let v = self.view();
+        if blocks.is_empty() {
+            return;
+        }
+        let mut buf = Vec::new();
+        let mut start = v.name_start.select(blocks.start * crate::names::BLOCK);
+        for block in blocks {
+            v.names.each_in_block(block, &mut buf, |_, shared, name| {
+                let end = v.name_start.next_one(start + 1, v.items);
+                f(shared, name, start..end);
+                start = end;
+                true
+            });
+        }
+    }
+
+    fn recents(&self, volume: u8, record: u32) -> Vec<u32> {
+        self.by_record
+            .range((volume, record, 0)..=(volume, record, u32::MAX))
+            .map(|r| r.2 | RECENT)
+            .collect()
+    }
+
+    fn folder(&self, volume: u8, record: u32) -> Option<u32> {
+        if let Some(item) = self
+            .recents(volume, record)
+            .into_iter()
+            .find(|r| self.is_dir(*r))
+        {
+            return Some(item);
+        }
+        let v = self.view();
+        let item = v.folder_item(v.folder_by_record(volume as usize, record)?) as u32;
+        self.is_alive(item).then_some(item)
+    }
+
+    /// Arquivo com este nome no arquivo de índice, mesmo que já esteja marcado como apagado.
+    ///
+    /// A pasta é procurada pelo registro, viva ou não: ela pode ter sido apagada antes de as linhas sobre os arquivos dela serem lidas.
+    fn indexed_file(&self, volume: u8, folder: u32, name: &[u8]) -> Option<u32> {
+        let v = self.view();
+        let item = v.child(v.folder_by_record(volume as usize, folder)?, name)?;
+        (!v.folder.get(item)).then_some(item as u32)
+    }
+
+    /// Soma `delta` no tamanho da pasta e de todas acima dela. Pasta apagada segura a conta: o tamanho dela não está nas de cima.
+    fn grow(&mut self, mut folder: u32, delta: i64) {
+        if delta == 0 {
+            return;
+        }
+        loop {
+            let (size, modified) = self.data(folder);
+            self.store(folder, size.saturating_add_signed(delta), modified);
+            let up = self.parent(folder);
+            if up == folder || !self.is_alive(folder) {
+                return;
+            }
+            folder = up;
+        }
+    }
+
+    fn remove(&mut self, item: u32) {
+        if !self.is_alive(item) {
+            return;
+        }
+        self.grow(self.parent(item), -(self.data(item).0 as i64));
+        if item & RECENT == 0 {
+            self.removed[item as usize >> 6] |= 1 << (item & 63);
+            return;
+        }
+        let at = item & !RECENT;
+        let r = &mut self.recent[at as usize];
+        r.alive = false;
+        r.name = Box::default();
+        self.by_record.remove(&(r.volume, r.record, at));
+        // O lugar de uma pasta não é reaproveitado, porque algum item atrasado ainda pode apontar para ela.
+        if !r.is_dir {
+            self.free.push(at);
+        }
+    }
+
+    fn revive(&mut self, item: u32) {
+        if !self.is_alive(item) {
+            self.removed[item as usize >> 6] &= !(1 << (item & 63));
+            self.grow(self.parent(item), self.data(item).0 as i64);
+        }
+    }
+
+    fn insert(&mut self, new: Recent) -> u32 {
+        let (parent, size) = (new.parent, new.size as i64);
+        let key = (new.volume, new.record);
+        let at = match self.free.pop() {
+            Some(at) => {
+                self.recent[at as usize] = new;
+                at
+            }
+            None => {
+                self.recent.push(new);
+                self.recent.len() as u32 - 1
+            }
+        };
+        self.by_record.insert((key.0, key.1, at));
+        self.grow(parent, size);
+        at | RECENT
+    }
+
+    /// Aplica um bloco de mudanças. `state` diz como um registro está agora, ou `None` se estiver livre.
+    pub fn apply(
+        &mut self,
+        volume: u8,
+        changes: &[Change],
+        mut state: impl FnMut(u32) -> io::Result<Option<State>>,
+    ) -> io::Result<()> {
+        // Gravar um arquivo gera várias linhas iguais. Só a última conta, porque todas levam ao mesmo estado.
+        let mut last = HashMap::new();
+        for (i, c) in changes.iter().enumerate() {
+            last.insert((c.record, c.sequence, c.parent, &c.name), i);
+        }
+        for (i, c) in changes.iter().enumerate() {
+            if last[&(c.record, c.sequence, c.parent, &c.name)] != i {
+                continue;
+            }
+            match state(c.record)?.filter(|s| s.sequence == c.sequence) {
+                Some(s) => {
+                    if !s.is_dir
+                        && !s.has(c.parent, &c.name)
+                        && let Some(item) = self.indexed_file(volume, c.parent, &c.name)
+                    {
+                        self.remove(item);
+                    }
+                    self.sync(volume, c.record, &s);
+                }
+                None => self.forget(volume, c),
+            }
+        }
+        // O estado lido pode estar à frente do que já foi aplicado, e aí a pasta de destino ainda não existe aqui. Cada item colocado pode abrir lugar para outro.
+        loop {
+            let before = self.waiting.len();
+            for (_, record) in self.waiting.clone().range((volume, 0)..=(volume, u32::MAX)) {
+                match state(*record)? {
+                    Some(s) => self.sync(volume, *record, &s),
+                    None => _ = self.waiting.remove(&(volume, *record)),
+                }
+            }
+            if self.waiting.len() == before {
+                return Ok(());
+            }
+        }
+    }
+
+    fn sync(&mut self, volume: u8, record: u32, s: &State) {
+        let placed = if s.is_dir {
+            self.sync_folder(volume, record, s)
+        } else {
+            self.sync_file(volume, record, s)
+        };
+        if placed {
+            self.waiting.remove(&(volume, record));
+        } else {
+            self.waiting.insert((volume, record));
+        }
+    }
+
+    fn forget(&mut self, volume: u8, c: &Change) {
+        self.waiting.remove(&(volume, c.record));
+        for item in self.recents(volume, c.record) {
+            self.remove(item);
+        }
+        let item = if c.is_dir {
+            let v = self.view();
+            v.folder_by_record(volume as usize, c.record)
+                .map(|f| v.folder_item(f) as u32)
+        } else {
+            self.indexed_file(volume, c.parent, &c.name)
+        };
+        if let Some(item) = item {
+            self.remove(item);
+        }
+    }
+
+    /// Devolve `false` se algum dos nomes ficou sem lugar.
+    fn sync_file(&mut self, volume: u8, record: u32, s: &State) -> bool {
+        let modified = short_time(s.modified);
+        let mut known = Vec::new();
+        for item in self.recents(volume, record) {
+            if self.is_dir(item) {
+                self.remove(item);
+            } else {
+                known.push(item);
+            }
+        }
+        let mut placed = true;
+        let mut kept = Vec::new();
+        for (parent, name) in &s.links {
+            let Some(folder) = self.folder(volume, *parent) else {
+                placed = false;
+                continue;
+            };
+            let item = self.indexed_file(volume, *parent, name).or_else(|| {
+                known.iter().copied().find(|i| {
+                    self.parent(*i) == folder && *self.recent[(i & !RECENT) as usize].name == **name
+                })
+            });
+            match item {
+                Some(item) => {
+                    self.revive(item);
+                    let delta = s.size as i64 - self.data(item).0 as i64;
+                    self.store(item, s.size, modified);
+                    self.grow(folder, delta);
+                    kept.push(item);
+                }
+                None => {
+                    self.insert(Recent {
+                        name: name.as_slice().into(),
+                        parent: folder,
+                        size: s.size,
+                        modified,
+                        record,
+                        volume,
+                        is_dir: false,
+                        alive: true,
+                    });
+                }
+            }
+        }
+        for item in known.into_iter().filter(|i| !kept.contains(i)) {
+            self.remove(item);
+        }
+        placed
+    }
+
+    /// Devolve `false` se a pasta ficou sem lugar.
+    fn sync_folder(&mut self, volume: u8, record: u32, s: &State) -> bool {
+        let modified = short_time(s.modified);
+        let v = self.view();
+        let indexed = v.folder_by_record(volume as usize, record);
+        // Uma pasta nova pode ter o registro de outra já apagada. Ela ocupa o mesmo lugar, para herdar também o que ainda falta tirar de lá.
+        let place = indexed.map(|f| self.slot_ref(self.settle(f)));
+        if record as u64 == ROOT {
+            if let Some(root) = place {
+                self.store(root, self.data(root).0, modified);
+            }
+            return true;
+        }
+        let Some((parent, name)) = s.links.first() else {
+            return true;
+        };
+        let Some(parent) = self.folder(volume, *parent) else {
+            return false;
+        };
+        let recents = self.recents(volume, record);
+        for item in recents
+            .iter()
+            .filter(|i| !self.is_dir(**i))
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.remove(item);
+        }
+        let current = recents.into_iter().find(|i| self.is_dir(*i)).or(place);
+        if let Some(item) = current {
+            let mut old = Vec::new();
+            self.read_name(item, &mut old);
+            if self.parent(item) == parent && old == *name {
+                self.revive(item);
+                self.store(item, self.data(item).0, modified);
+                return true;
+            }
+            if self.is_inside(parent, item) {
+                return false;
+            }
+        }
+        let size = current.map_or(0, |item| self.data(item).0);
+        match current {
+            Some(item) if item & RECENT != 0 => {
+                if self.is_alive(item) {
+                    self.grow(self.parent(item), -(size as i64));
+                }
+                let r = &mut self.recent[(item & !RECENT) as usize];
+                r.parent = parent;
+                r.name = name.as_slice().into();
+                r.modified = modified;
+                r.alive = true;
+                self.by_record.insert((volume, record, item & !RECENT));
+                self.grow(parent, size as i64);
+            }
+            _ => {
+                if let Some(item) = current {
+                    self.remove(item);
+                }
+                let item = self.insert(Recent {
+                    name: name.as_slice().into(),
+                    parent,
+                    size,
+                    modified,
+                    record,
+                    volume,
+                    is_dir: true,
+                    alive: true,
+                });
+                if let Some(folder) = indexed {
+                    self.moved.insert(folder as u32, item & !RECENT);
+                }
+            }
+        }
+        true
+    }
+
+    fn is_inside(&self, mut folder: u32, of: u32) -> bool {
+        loop {
+            if folder == of {
+                return true;
+            }
+            let up = self.parent(folder);
+            if up == folder {
+                return false;
+            }
+            folder = up;
+        }
+    }
+
+    /// Referências de todos os itens vivos: primeiro os do arquivo de índice, em ordem de nome.
+    fn all_items(&self) -> impl Iterator<Item = u32> {
+        let recents = (0..self.recent.len()).map(Self::recent_ref);
+        (0..self.view().items as u32)
+            .chain(recents)
+            .filter(|i| self.is_alive(*i))
+    }
+
+    /// Grava um índice novo com as mudanças incorporadas e passa a usá-lo.
+    pub fn merge(self, path: &Path) -> io::Result<Self> {
+        let v = self.view();
+        let mut records = vec![(0u8, 0u32); v.folders];
+        for (volume, info) in v.volumes.iter().enumerate() {
+            for at in info.first_record..info.first_record + info.records {
+                records[v.record_folder.get(at as usize) as usize] =
+                    (volume as u8, v.record[at as usize]);
+            }
+        }
+        let mut builder = Builder::default();
+        let mut place = vec![NONE; v.folders + self.recent.len()];
+        let mut number = 0;
+        self.each_raw_name(0..v.names.blocks.len(), |_, name, items| {
+            for item in items {
+                let is_dir = v.folder.get(item);
+                let (volume, record) = if is_dir { records[number] } else { (0, 0) };
+                if self.is_alive(item as u32) {
+                    let at = self.copy(&mut builder, name, item as u32, volume, record);
+                    if is_dir {
+                        place[number] = at;
+                    }
+                }
+                number += is_dir as usize;
+            }
+        });
+        for (i, r) in self.recent.iter().enumerate().filter(|(_, r)| r.alive) {
+            let at = self.copy(
+                &mut builder,
+                &r.name,
+                Self::recent_ref(i),
+                r.volume,
+                r.record,
+            );
+            place[v.folders + i] = at;
+        }
+        for (at, item) in self.all_items().enumerate() {
+            builder.set_parent(at as u32, place[self.parent_slot(item)]);
+        }
+        for info in &self.volumes {
+            builder.volume(VolumeInfo {
+                root: place[info.root as usize],
+                ..*info
+            });
+        }
+        let next = path.with_extension("fusao");
+        builder.finish(&next)?;
+        let waiting = self.waiting.clone();
+        // O Windows não troca um arquivo que ainda está mapeado.
+        drop(self);
+        std::fs::rename(&next, path)?;
+        Ok(Self {
+            waiting,
+            ..Self::open(path)?
+        })
+    }
+
+    fn copy(&self, builder: &mut Builder, name: &[u8], item: u32, volume: u8, record: u32) -> u32 {
+        let (size, modified) = self.data(item);
+        let is_dir = self.is_dir(item);
+        let entry = Entry {
+            parent: NONE,
+            is_dir,
+            size: if is_dir { 0 } else { size },
+            modified: modified as u64 + EPOCH,
+            volume,
+            record,
+        };
+        builder.push(name, entry)
+    }
+
+    /// Traz as mudanças do volume até agora. Devolve `false` se o diário foi recriado ou já descartou parte do que faltava, caso em que só uma leitura completa resolve.
+    #[cfg(windows)]
+    pub fn follow(&mut self, volume: usize, disk: &crate::volume::Volume) -> io::Result<bool> {
+        let journal = disk.journal()?;
+        let info = self.volumes[volume];
+        if info.journal != journal.id || info.next_usn < journal.first || info.serial != disk.serial
+        {
+            return Ok(false);
+        }
+        while self.volumes[volume].next_usn < journal.next {
+            let from = self.volumes[volume].next_usn;
+            let (next, changes) = disk.changes(journal.id, from, crate::journal::RELEVANT)?;
+            self.apply(volume as u8, &changes, |record| disk.state(record))?;
+            self.volumes[volume].next_usn = next;
+            if next == from {
+                break;
+            }
+        }
+        Ok(true)
+    }
+}
