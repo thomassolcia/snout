@@ -66,6 +66,8 @@ struct App {
     order: Cell<(Order, bool)>,
     /// O item escolhido, e não só a posição: a lista muda sozinha, e abrir o que passou a ocupar o lugar seria um desastre.
     chosen: RefCell<Option<(u32, Row)>>,
+    /// Alguém já escolheu um item nesta busca. Se ele sumir do disco, Enter não pode cair no primeiro da lista.
+    picked: Cell<bool>,
     /// Posição na lista de ícones do sistema, por extensão.
     icons: RefCell<HashMap<Vec<u8>, i32>>,
     fonts: Cell<[HFONT; 2]>,
@@ -177,6 +179,7 @@ pub fn run() -> io::Result<()> {
             serial: Cell::new(1),
             order: Cell::new((Order::Name, false)),
             chosen: RefCell::new(None),
+            picked: Cell::new(false),
             icons: RefCell::default(),
             fonts: Cell::new([std::ptr::null_mut(); 2]),
             dpi: Cell::new(GetDpiForWindow(window)),
@@ -482,6 +485,7 @@ impl App {
         }
         if is_new {
             self.select(None);
+            self.picked.set(false);
             if view.total > 0 {
                 send(self.list, LVM_ENSUREVISIBLE, 0, 0);
             }
@@ -596,6 +600,7 @@ impl App {
             self.need(at as i32, at as i32);
         }
         let row = self.view.borrow().row(at).cloned();
+        self.picked.set(true);
         self.chosen.replace(row.map(|row| (at, row)));
     }
 
@@ -674,12 +679,17 @@ impl App {
         if self.view.borrow().serial != self.serial.get() {
             return;
         }
-        if self.chosen.borrow().is_none() && self.view.borrow().total > 0 {
+        if !self.picked.get() && self.view.borrow().total > 0 {
             self.select(Some(0));
         }
         let chosen = self.chosen.borrow().clone();
-        let Some((_, row)) = chosen else { return };
-        if actions::run(action, &row, self.window).is_err() {
+        if let Some((_, row)) = chosen {
+            self.perform(action, &row);
+        }
+    }
+
+    fn perform(&self, action: Action, row: &Row) {
+        if actions::run(action, row, self.window).is_err() {
             // SAFETY: a chamada só toca um som.
             unsafe { MessageBeep(MB_ICONWARNING) };
         }
@@ -687,6 +697,9 @@ impl App {
 
     /// Menu do item escolhido, no lugar do clique ou, pelo teclado, ao lado do item.
     fn menu(&self, place: Option<POINT>) {
+        // A lista continua se atualizando com o menu aberto. O que vale é o item em que ele foi aberto.
+        let chosen = self.chosen.borrow().clone();
+        let Some((_, row)) = chosen else { return };
         // SAFETY: o menu é criado, usado e destruído aqui, e os textos vivem durante as chamadas.
         unsafe {
             let mut at = POINT::default();
@@ -706,7 +719,7 @@ impl App {
             let picked = TrackPopupMenuEx(menu, flags, at.x, at.y, self.window, std::ptr::null());
             DestroyMenu(menu);
             if let Some((_, action)) = (picked as usize).checked_sub(1).and_then(|i| MENU.get(i)) {
-                self.act(*action);
+                self.perform(*action, &row);
             }
         }
     }
