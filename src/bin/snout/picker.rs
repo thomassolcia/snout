@@ -1,6 +1,6 @@
-//! A pergunta por uma pasta e, se for o caso, a cópia ou a mudança para ela, num processo que existe só para isso.
+//! A pergunta por uma pasta e, se for o caso, a cópia ou a mudança para ela, num processo que existe só para isso. Os atalhos na área de trabalho também saem daqui, sem pergunta nenhuma.
 //!
-//! O seletor e a cópia carregam partes do Explorer que não saem mais da memória, e na janela de busca elas ocupariam mais do que ela inteira. Assim também dá para fechar o Snout no meio de uma cópia grande.
+//! O seletor e a cópia carregam partes do Explorer que não saem mais da memória, e na janela de busca elas ocupariam mais do que ela inteira. Um atalho só já custava 1,5 MB. Assim também dá para fechar o Snout no meio de uma cópia grande.
 
 use crate::actions::bytes_of;
 use crate::excluded;
@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
-use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, SendMessageW, WM_COPYDATA};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    MB_ICONWARNING, PostMessageW, SendMessageW, WM_APP, WM_COPYDATA,
+};
 use windows_sys::core::GUID;
 
 /// O que faz o programa perguntar por uma pasta em vez de abrir a janela.
@@ -27,12 +29,22 @@ const MARK: usize = u32::from_le_bytes(*b"snot") as usize;
 /// O Windows lembra a última pasta usada com cada número destes. Copiar e mover dividem a mesma.
 const DESTINATIONS: GUID = GUID::from_u128(0x6f0b8c52_3d1e_4a97_9c44_51a7e2d08b36);
 
-/// Para que a pasta vai servir.
+/// Os atalhos ficaram prontos. A mensagem leva quantos são.
+pub const LINKED: u32 = WM_APP + 5;
+
+/// Para que o processo é aberto.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Purpose {
     LeaveOut,
     Copy,
     Move,
+    /// Não pergunta nada: a pasta é a área de trabalho.
+    Link,
+}
+
+impl Purpose {
+    /// Na ordem em que são declarados, que é o número de cada um na linha de comando.
+    const ALL: [Self; 4] = [Self::LeaveOut, Self::Copy, Self::Move, Self::Link];
 }
 
 /// O pedido que a janela faz ao processo.
@@ -55,9 +67,8 @@ impl Request {
 
     fn read(mut words: impl Iterator<Item = String>) -> Option<Self> {
         let mut next = || words.next()?.parse::<isize>().ok();
-        let all = [Purpose::LeaveOut, Purpose::Copy, Purpose::Move];
         Some(Self {
-            purpose: *all.get(usize::try_from(next()?).ok()?)?,
+            purpose: *Purpose::ALL.get(usize::try_from(next()?).ok()?)?,
             count: usize::try_from(next()?).ok()?,
             reply: next()? as HWND,
             owner: next()? as HWND,
@@ -66,7 +77,7 @@ impl Request {
 
     fn question(&self, t: &Text) -> Question {
         let (title, button) = match self.purpose {
-            Purpose::LeaveOut => return Question::default(),
+            Purpose::LeaveOut | Purpose::Link => return Question::default(),
             Purpose::Copy => (t.copy_into, t.copy_here),
             Purpose::Move => (t.move_into, t.move_here),
         };
@@ -100,6 +111,9 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
     }
     let paths = unpack(&bytes);
     shell::start();
+    if request.purpose == Purpose::Link {
+        return link(&paths, request.reply);
+    }
     theme::follow_in_menus();
     let gave_up = || io::Error::from_raw_os_error(ERROR_CANCELLED as i32);
     let question = request.question(text());
@@ -132,6 +146,22 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Põe os atalhos na área de trabalho e conta à janela quantos foram. Eles costumam nascer escondidos atrás dela.
+fn link(paths: &[Vec<u16>], reply: HWND) -> io::Result<()> {
+    let result = shell::desktop().and_then(|to| {
+        let to: Vec<u16> = to.as_os_str().encode_wide().chain([0]).collect();
+        shell::link(paths, &to)
+    });
+    // SAFETY: as chamadas só tocam um som ou mandam um número, que uma janela que já fechou não recebe.
+    unsafe {
+        match result {
+            Ok(count) => _ = PostMessageW(reply, LINKED, count, 0),
+            Err(_) => _ = MessageBeep(MB_ICONWARNING),
+        }
+    }
+    result.map(|_| ())
 }
 
 /// O que fazer com os itens. Mover para onde eles já estão não é nada, e copiar para lá precisa de outro nome.
@@ -204,14 +234,14 @@ mod tests {
 
     #[test]
     fn pedido_passa_de_um_processo_ao_outro() {
-        for purpose in [Purpose::LeaveOut, Purpose::Copy, Purpose::Move] {
+        for purpose in Purpose::ALL {
             let sent = request(purpose, 50_000);
             let line = sent.arguments();
             let mut words = line.split(' ').map(str::to_owned);
             assert_eq!(words.next().as_deref(), Some(ARGUMENT));
             assert_eq!(Request::read(words), Some(sent));
         }
-        for wrong in ["", "1 2 3", "3 1 1 1", "-1 1 1 1", "copy 1 1 1", "1 -1 1 1"] {
+        for wrong in ["", "1 2 3", "4 1 1 1", "-1 1 1 1", "copy 1 1 1", "1 -1 1 1"] {
             let words = wrong.split(' ').map(str::to_owned);
             assert_eq!(Request::read(words), None, "{wrong}");
         }

@@ -21,6 +21,8 @@ const MOST: u32 = 50_000;
 /// Até quantos programas e pastas se abrem sem perguntar.
 const OPEN_FREELY: usize = 15;
 const REVEAL_FREELY: usize = 10;
+/// Até quantos atalhos vão para a área de trabalho sem perguntar.
+const LINK_FREELY: usize = 15;
 /// Quantos nomes aparecem na pergunta antes de excluir.
 const NAMES: usize = 5;
 /// Quanto esperar pelos itens escolhidos.
@@ -175,6 +177,11 @@ fn doubt(action: Action, rows: &[Row]) -> Option<(String, String, String)> {
                 (title(t.reveal_many, folders), body, plain(t.open))
             })
         }
+        Action::Link if rows.len() > LINK_FREELY => Some((
+            title(t.link_many, rows.len()),
+            t.link_many_body.to_owned(),
+            t.link_go.to_owned(),
+        )),
         // Um só vai direto, como no Explorer. Com vários, parte deles pode nem estar na tela.
         Action::Delete if rows.len() > 1 => {
             let mut names: Vec<String> = rows.iter().take(NAMES).map(short_name).collect();
@@ -233,6 +240,7 @@ impl App {
             return;
         }
         self.renamed.set(false);
+        self.stop_saying();
         let selection = read(self.list, &self.selection.borrow().items);
         if selection.items.ranges().len() > MAX_RANGES {
             super::warn_if(true);
@@ -637,6 +645,8 @@ pub mod tests {
         assert_eq!(doubt(Action::Delete, &few[..1]), None);
         assert!(doubt(Action::Open, &many).unwrap().0.contains("16"));
         assert!(doubt(Action::Reveal, &many).unwrap().0.contains("16"));
+        assert_eq!(doubt(Action::Link, &many[..15]), None);
+        assert!(doubt(Action::Link, &many).unwrap().0.contains("16"));
 
         let (title, body, _) = doubt(Action::Delete, &few).unwrap();
         assert!(title.contains('3'), "{title}");

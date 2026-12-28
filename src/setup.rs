@@ -99,7 +99,7 @@ fn units(path: &Path) -> Vec<u16> {
 }
 
 /// Pergunta ao Windows em vez de ler a variável de ambiente, que um programa sem privilégio consegue trocar.
-fn known_folder(id: &GUID) -> io::Result<PathBuf> {
+pub fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     let mut raw = std::ptr::null_mut();
     // SAFETY: em caso de sucesso `raw` aponta para um texto terminado em zero, liberado logo depois de copiado.
     unsafe {

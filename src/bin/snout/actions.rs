@@ -1,4 +1,4 @@
-//! O que dá para fazer com um item achado: abrir, mostrar na pasta, copiar, renomear, excluir.
+//! O que dá para fazer com um item achado: abrir, mostrar na pasta, copiar, renomear, excluir, criar atalho.
 
 use crate::shell::{self, Bin};
 use snout::fold::to_utf16;
@@ -37,6 +37,8 @@ pub enum Action {
     MoveTo,
     CopyName,
     CopyPath,
+    /// Um atalho na área de trabalho.
+    Link,
     Rename,
     Delete,
     /// Excluir sem passar pela Lixeira.
@@ -45,11 +47,17 @@ pub enum Action {
 }
 
 impl Action {
-    /// Se vale para o primeiro da lista quando ninguém escolheu nada. O que mexe no arquivo só vale para um item escolhido de propósito.
+    /// Se vale para o primeiro da lista quando ninguém escolheu nada. O que mexe no arquivo ou cria outro só vale para um item escolhido de propósito.
     pub fn may_guess(self) -> bool {
         !matches!(
             self,
-            Self::Cut | Self::CopyTo | Self::MoveTo | Self::Rename | Self::Delete | Self::Erase
+            Self::Cut
+                | Self::CopyTo
+                | Self::MoveTo
+                | Self::Link
+                | Self::Rename
+                | Self::Delete
+                | Self::Erase
         )
     }
 }
@@ -116,8 +124,10 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
             change(window, move |window| shell::delete(window, &paths, bin));
             Ok(())
         }
-        // Precisam do nome novo, que vem da edição na lista, ou da pasta que a pessoa escolher.
-        Action::Rename | Action::CopyTo | Action::MoveTo => Err(io::ErrorKind::InvalidInput.into()),
+        // Precisam do nome novo, que vem da edição na lista, ou do processo de `picker`.
+        Action::Rename | Action::CopyTo | Action::MoveTo | Action::Link => {
+            Err(io::ErrorKind::InvalidInput.into())
+        }
     }
 }
 
@@ -312,7 +322,8 @@ mod tests {
             assert!(action.may_guess(), "{action:?}");
         }
         let risky = [Action::Cut, Action::Rename, Action::Delete, Action::Erase];
-        for action in risky.into_iter().chain([Action::CopyTo, Action::MoveTo]) {
+        let others = [Action::CopyTo, Action::MoveTo, Action::Link];
+        for action in risky.into_iter().chain(others) {
             assert!(!action.may_guess(), "{action:?}");
         }
     }
