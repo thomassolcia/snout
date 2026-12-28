@@ -306,11 +306,11 @@ pub fn install_folder() -> io::Result<PathBuf> {
 
 /// Copia mesmo que o executável antigo esteja aberto: o Windows não deixa trocar o arquivo, mas deixa mudar o nome dele.
 fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    let old = to.with_extension("velho");
+    _ = std::fs::remove_file(&old);
     if std::fs::copy(from, to).is_ok() {
         return Ok(());
     }
-    let old = to.with_extension("velho");
-    _ = std::fs::remove_file(&old);
     std::fs::rename(to, &old)?;
     if let Err(e) = std::fs::copy(from, to) {
         std::fs::rename(&old, to)?;
@@ -492,7 +492,11 @@ mod tests {
         replace(&from, &to).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"novo");
         drop(open);
+        // O programa antigo não pode ser apagado enquanto roda. Quem limpa a sobra é a atualização seguinte.
+        let old = folder.join("achei.velho");
+        std::fs::write(&old, b"sobra").unwrap();
         replace(&from, &to).unwrap();
+        assert!(!old.exists());
         for name in ["novo.exe", "achei.exe", "achei.velho"] {
             _ = std::fs::remove_file(folder.join(name));
         }
