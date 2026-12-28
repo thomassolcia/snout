@@ -17,7 +17,9 @@ pub fn run() -> io::Result<()> {
         text.removing,
         || {
             setup::close_window();
-            setup::elevate(&setup::service_beside()?, "uninstall")
+            setup::elevate(&setup::service_beside()?, "uninstall")?;
+            _ = setup::forget_settings();
+            Ok(())
         },
         &Page {
             title: text.removed,

@@ -5,6 +5,8 @@ pub mod build;
 pub mod catalog;
 #[cfg(windows)]
 pub mod client;
+#[cfg(windows)]
+pub mod com;
 pub mod fold;
 pub mod index;
 pub mod journal;

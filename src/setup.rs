@@ -2,10 +2,11 @@
 //!
 //! Tudo aqui pede administrador, menos `elevate`, que é por onde uma janela comum pede ao Windows para rodar o resto.
 
+use crate::com::{self, Object, This};
 use crate::pipe::{Access, wide};
 use crate::service::{self, DATA, INDEX, LOG};
 use crate::text::text;
-use std::ffi::{OsString, c_void};
+use std::ffi::OsString;
 use std::fmt::Display;
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -17,11 +18,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW,
 };
-use windows_sys::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-};
+use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, RegDeleteTreeW, RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, RegDeleteTreeW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{
@@ -38,6 +37,8 @@ const FOLDER: &str = "Snout";
 const PROGRAMS: [&str; 2] = ["snout.exe", "snout-service.exe"];
 /// Onde o Windows guarda a lista de aplicativos instalados.
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Snout";
+/// Onde a janela guarda o que lembra, na parte do registro de quem usa.
+pub const SETTINGS: &str = r"Software\Snout";
 /// Acesso total para o sistema e administradores, e nenhum para os outros.
 const DATA_ACCESS: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
@@ -80,14 +81,6 @@ fn check(ok: BOOL) -> io::Result<()> {
     }
 }
 
-fn check_com(result: HRESULT) -> io::Result<()> {
-    if result < 0 {
-        Err(io::Error::from_raw_os_error(result))
-    } else {
-        Ok(())
-    }
-}
-
 fn check_registry(result: u32) -> io::Result<()> {
     if result == 0 {
         Ok(())
@@ -106,7 +99,7 @@ fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     // SAFETY: em caso de sucesso `raw` aponta para um texto terminado em zero, liberado logo depois de copiado.
     unsafe {
         let result = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut raw);
-        let path = check_com(result).map(|()| {
+        let path = com::check(result).map(|()| {
             let len = (0..).take_while(|i| *raw.add(*i) != 0).count();
             PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(raw, len)))
         });
@@ -229,6 +222,7 @@ pub fn uninstall() -> io::Result<()> {
     }
     let shortcut = shortcut()?;
     remove(&shortcut, std::fs::remove_file(&shortcut))?;
+    _ = forget_settings();
     // Por último, para a pessoa ainda ter por onde tentar de novo se algo acima falhar.
     remove_entry(HKEY_LOCAL_MACHINE, ENTRY)
         .map_err(during("could not take Snout off the list of apps"))
@@ -266,57 +260,23 @@ fn discard(path: &Path, aside: &Path) -> io::Result<()> {
     remove(path, result)
 }
 
-/// Um objeto COM. O `windows-sys` traz as funções soltas do Windows, mas não estas interfaces, então os métodos são chamados pela posição na tabela.
-struct Object(*mut c_void);
-
-impl Object {
-    /// # Safety
-    /// `index` e `F` precisam ser a posição e a assinatura do método nesta interface.
-    unsafe fn method<F: Copy>(&self, index: usize) -> F {
-        // SAFETY: todo objeto COM começa pelo endereço da tabela de métodos.
-        unsafe { self.0.cast::<*const F>().read().add(index).read() }
-    }
-}
-
-impl Drop for Object {
-    fn drop(&mut self) {
-        // SAFETY: `Release` é o terceiro método de toda interface, e o objeto não é usado depois daqui.
-        unsafe {
-            let release: unsafe extern "system" fn(*mut c_void) -> u32 = self.method(2);
-            release(self.0);
-        }
-    }
-}
-
 fn create_shortcut(link: &Path, target: &Path) -> io::Result<()> {
-    type Set = unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT;
-    type Query = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
-    type Save = unsafe extern "system" fn(*mut c_void, PCWSTR, BOOL) -> HRESULT;
+    type Set = unsafe extern "system" fn(This, PCWSTR) -> HRESULT;
+    type Save = unsafe extern "system" fn(This, PCWSTR, BOOL) -> HRESULT;
     const SHELL_LINK: GUID = GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
     const ISHELL_LINK: GUID = GUID::from_u128(0x000214f9_0000_0000_c000_000000000046);
     const IPERSIST_FILE: GUID = GUID::from_u128(0x0000010b_0000_0000_c000_000000000046);
     // SAFETY: as posições são as de IShellLinkW (SetDescription 7, SetPath 20) e IPersistFile (Save 6) no shobjidl_core.h e no objidl.h. Os textos terminam em zero e vivem durante as chamadas.
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
-        let mut raw = std::ptr::null_mut();
-        check_com(CoCreateInstance(
-            &SHELL_LINK,
-            std::ptr::null_mut(),
-            CLSCTX_INPROC_SERVER,
-            &ISHELL_LINK,
-            &mut raw,
-        ))?;
-        let shell = Object(raw);
+        let shell = Object::create(&SHELL_LINK, &ISHELL_LINK)?;
         let set_description: Set = shell.method(7);
-        check_com(set_description(shell.0, wide(text().tagline).as_ptr()))?;
+        com::check(set_description(shell.raw(), wide(text().tagline).as_ptr()))?;
         let set_path: Set = shell.method(20);
-        check_com(set_path(shell.0, units(target).as_ptr()))?;
-        let query: Query = shell.method(0);
-        let mut raw = std::ptr::null_mut();
-        check_com(query(shell.0, &IPERSIST_FILE, &mut raw))?;
-        let file = Object(raw);
+        com::check(set_path(shell.raw(), units(target).as_ptr()))?;
+        let file = shell.query(&IPERSIST_FILE)?;
         let save: Save = file.method(6);
-        check_com(save(file.0, units(link).as_ptr(), 1))
+        com::check(save(file.raw(), units(link).as_ptr(), 1))
     }
 }
 
@@ -378,6 +338,11 @@ fn remove_entry(root: HKEY, key: &str) -> io::Result<()> {
     }
 }
 
+/// Apaga o que a janela lembra de quem está rodando isto. Quem se tornou administrador com outra conta tem outra parte do registro, então a janela do desinstalador chama de novo como a pessoa que a abriu.
+pub fn forget_settings() -> io::Result<()> {
+    remove_entry(HKEY_CURRENT_USER, SETTINGS)
+}
+
 /// Fecha a janela de busca, se houver uma aberta, para não ficar rodando uma versão que já saiu do disco.
 pub fn close_window() {
     let start = Instant::now();
@@ -431,9 +396,7 @@ pub fn was_refused(error: &io::Error) -> bool {
 mod tests {
     use super::*;
     use std::process::{Child, Command, Stdio};
-    use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, RRF_RT_ANY, RRF_RT_REG_SZ, RegGetValueW,
-    };
+    use windows_sys::Win32::System::Registry::{RRF_RT_ANY, RRF_RT_REG_SZ, RegGetValueW};
 
     fn scratch(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("snout-{name}-{}", std::process::id()));
