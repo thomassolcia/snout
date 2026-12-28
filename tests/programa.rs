@@ -199,3 +199,31 @@ fn programas_tem_ficha_com_nome_e_versao() {
         assert_eq!(read(path, "ProductVersion"), env!("CARGO_PKG_VERSION"));
     }
 }
+
+/// A página de um PDF é desenhada por um processo à parte, que recebe o caminho pela entrada e devolve a imagem pela saída.
+#[test]
+fn programa_desenha_a_pagina_de_um_pdf_e_termina() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let run = |path: &str, words: [&str; 4]| {
+        let mut child = Command::new(PROGRAMS[0].0)
+            .args(words)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let units: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        child.stdin.take().unwrap().write_all(&units).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let sample = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/duas-paginas.pdf").replace('/', "\\");
+    let done = run(&sample, ["--page", "1", "80", "80"]);
+    assert!(done.status.success());
+    // A posição, o total e então um BMP de 40 por 80.
+    let number = |at: usize| u32::from_le_bytes(done.stdout[at..at + 4].try_into().unwrap());
+    assert_eq!((number(0), number(4)), (1, 2));
+    assert_eq!(&done.stdout[8..10], b"BM");
+    assert_eq!((number(26), number(30) as i32), (40, 80));
+    let gone = run(r"C:\não existe.pdf", ["--page", "0", "80", "80"]);
+    assert!(!gone.status.success() && gone.stdout.is_empty());
+}

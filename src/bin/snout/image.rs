@@ -62,6 +62,44 @@ impl Image {
             Self::Icon(icon) => icon.draw(dc, area),
         }
     }
+
+    /// Desenha no meio de `area`. Uma imagem maior do que ela é encolhida, e uma menor fica do tamanho que tem.
+    pub fn draw_inside(&self, dc: HDC, area: &RECT) {
+        let (wide, tall) = match self {
+            Self::Picture(picture) => (picture.wide, picture.tall),
+            Self::Icon(icon) => (icon.side, icon.side),
+        };
+        let (wide, tall) = fit(
+            (wide, tall),
+            (area.right - area.left, area.bottom - area.top),
+        );
+        let left = (area.left + area.right - wide) / 2;
+        let top = (area.top + area.bottom - tall) / 2;
+        match self {
+            Self::Picture(picture) => picture.stretch(dc, left, top, wide, tall),
+            Self::Icon(icon) => icon.draw(
+                dc,
+                &RECT {
+                    bottom: top + tall,
+                    ..*area
+                },
+            ),
+        }
+    }
+}
+
+/// O tamanho de uma imagem para ela caber em `room` sem crescer nem mudar de proporção.
+fn fit((wide, tall): (i32, i32), room: (i32, i32)) -> (i32, i32) {
+    let much = (room.0 as f32 / wide as f32).min(room.1 as f32 / tall as f32);
+    if much >= 1.0 {
+        return (wide, tall);
+    }
+    let side = |n: i32| (n as f32 * much).round().max(1.0) as i32;
+    (side(wide), side(tall))
+}
+
+pub fn square(side: i32) -> SIZE {
+    SIZE { cx: side, cy: side }
 }
 
 /// Uma miniatura pronta para desenhar.
@@ -110,14 +148,14 @@ impl Picture {
         Some(picture)
     }
 
-    /// A miniatura ou o ícone de um arquivo, feito pelo Explorer. O caminho termina em zero.
-    pub fn of_file(path: &[u16], side: i32, how: i32) -> io::Result<Self> {
+    /// A miniatura ou o ícone de um arquivo, feito pelo Explorer, do tamanho que couber em `room`. O caminho termina em zero.
+    pub fn of_file(path: &[u16], room: SIZE, how: i32) -> io::Result<Self> {
         let none = std::ptr::null_mut();
         // SAFETY: o caminho termina em zero, e o objeto devolvido é nosso.
         let factory = unsafe {
             Object::from(|o| SHCreateItemFromParsingName(path.as_ptr(), none, &IMAGE_FACTORY, o))
         };
-        Self::ask(&factory?, side, how)
+        Self::ask(&factory?, room, how)
     }
 
     /// O ícone que o Explorer daria a um arquivo com este nome, que não precisa existir.
@@ -132,17 +170,16 @@ impl Picture {
             ILFree(place);
             factory
         };
-        Self::ask(&factory?, side, ICON)
+        Self::ask(&factory?, square(side), ICON)
     }
 
-    fn ask(factory: &Object, side: i32, how: i32) -> io::Result<Self> {
+    fn ask(factory: &Object, room: SIZE, how: i32) -> io::Result<Self> {
         type GetImage = unsafe extern "system" fn(This, SIZE, i32, *mut HBITMAP) -> HRESULT;
         let mut bitmap = std::ptr::null_mut();
-        let size = SIZE { cx: side, cy: side };
         // SAFETY: `GetImage` é o único método de IShellItemImageFactory, logo depois dos três de todo objeto. A imagem devolvida é nossa.
         unsafe {
             let get: GetImage = factory.method(3);
-            check(get(factory.raw(), size, how, &mut bitmap))?;
+            check(get(factory.raw(), room, how, &mut bitmap))?;
         }
         if bitmap.is_null() {
             return Err(io::ErrorKind::NotFound.into());
@@ -154,6 +191,10 @@ impl Picture {
     fn draw(&self, dc: HDC, area: &RECT) {
         let left = (area.left + area.right - self.wide) / 2;
         let top = area.bottom - self.tall;
+        self.stretch(dc, left, top, self.wide, self.tall);
+    }
+
+    fn stretch(&self, dc: HDC, left: i32, top: i32, to_wide: i32, to_tall: i32) {
         let how = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
@@ -169,7 +210,7 @@ impl Picture {
             let from = CreateCompatibleDC(dc);
             let old = SelectObject(from, self.bitmap);
             let (wide, tall) = (self.wide, self.tall);
-            AlphaBlend(dc, left, top, wide, tall, from, 0, 0, wide, tall, how);
+            AlphaBlend(dc, left, top, to_wide, to_tall, from, 0, 0, wide, tall, how);
             SelectObject(from, old);
             DeleteDC(from);
         }
@@ -216,6 +257,49 @@ pub mod tests {
         fn drop(&mut self) {
             // SAFETY: tudo o que era do COM já foi solto.
             unsafe { CoUninitialize() };
+        }
+    }
+
+    impl Picture {
+        /// A cor do ponto do meio, com o azul na frente.
+        pub fn middle(&self) -> u32 {
+            // SAFETY: a folha é criada e desfeita aqui.
+            unsafe {
+                let dc = CreateCompatibleDC(std::ptr::null_mut());
+                let old = SelectObject(dc, self.bitmap);
+                let color = GetPixel(dc, self.wide / 2, self.tall / 2);
+                SelectObject(dc, old);
+                DeleteDC(dc);
+                color
+            }
+        }
+    }
+
+    #[test]
+    fn imagem_grande_encolhe_e_pequena_fica_como_esta() {
+        assert_eq!(fit((400, 200), (100, 100)), (100, 50));
+        assert_eq!(fit((200, 400), (100, 100)), (50, 100));
+        assert_eq!(fit((16, 16), (100, 100)), (16, 16));
+        // Uma imagem muito comprida não some.
+        assert_eq!(fit((5000, 2), (100, 100)), (100, 1));
+        let sheet = painted(100, 100, 0xFF00_0000);
+        // SAFETY: a folha é criada e desfeita aqui.
+        unsafe {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            let old = SelectObject(dc, sheet.bitmap);
+            let area = RECT {
+                left: 20,
+                top: 20,
+                right: 80,
+                bottom: 80,
+            };
+            let picture = Image::Picture(painted(600, 300, 0xFF00_00FF));
+            picture.draw_inside(dc, &area);
+            let blue = [(50, 50), (21, 50), (50, 36)].map(|(x, y)| GetPixel(dc, x, y));
+            let black = [(50, 30), (10, 50), (50, 70)].map(|(x, y)| GetPixel(dc, x, y));
+            SelectObject(dc, old);
+            DeleteDC(dc);
+            assert_eq!((blue, black), ([0xFF_0000; 3], [0; 3]));
         }
     }
 

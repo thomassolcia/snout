@@ -16,6 +16,7 @@ mod menu;
 mod options;
 mod organize;
 mod popup;
+mod preview;
 mod rename;
 
 use crate::actions::{self, Action};
@@ -32,6 +33,7 @@ pub use columns::kind_name;
 use field::Field;
 use grid::{Cells, Icons, Look, PICTURED};
 use menu::Command;
+use preview::{LATE, PREVIEWED, Pane};
 use snout::calendar::Calendar;
 use snout::chosen::Selection;
 use snout::client::{Client, Status, View};
@@ -57,10 +59,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, DC_BRUSH, DeleteObject, EndPaint, GetDC, GetStockObject, HBRUSH, HDC, HFONT,
-    InvalidateRect, MapWindowPoints, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
-    RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetDCBrushColor,
-    SetTextColor,
+    BeginPaint, DC_BRUSH, DeleteObject, EndPaint, ExcludeClipRect, GetDC, GetStockObject, HBRUSH,
+    HDC, HFONT, InvalidateRect, MapWindowPoints, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE,
+    RDW_INVALIDATE, RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor,
+    SetDCBrushColor, SetTextColor,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
@@ -99,6 +101,8 @@ const FIRST: Settings = Settings {
     place: None,
     look: 0,
     keeps_history: true,
+    has_preview: false,
+    preview: PANE,
 };
 
 /// Onde começa a barra de filtros, e onde começa a lista com ela à mostra.
@@ -122,6 +126,7 @@ struct App {
     /// Largura de cada coluna numa tela a 100%, também das que não estão aparecendo.
     widths: Cell<[i32; settings::COLUMNS]>,
     has_filters: Cell<bool>,
+    pane: Pane,
     is_on_top: Cell<bool>,
     /// A mensagem que está sendo atendida veio do mouse.
     by_mouse: Cell<bool>,
@@ -324,6 +329,7 @@ pub fn run() -> io::Result<()> {
             columns: RefCell::new(columns::chosen_columns(saved.shown)),
             widths: Cell::new(saved.widths),
             has_filters: Cell::new(saved.has_filters),
+            pane: Pane::new(saved.has_preview, saved.preview),
             is_on_top: Cell::new(false),
             by_mouse: Cell::new(false),
             renaming: RefCell::new(None),
@@ -577,6 +583,8 @@ impl App {
             place: Some([area.left, area.top, area.right, area.bottom]),
             look: self.look.get() as u32,
             keeps_history: self.keeps_history.get(),
+            has_preview: self.pane.is_on(),
+            preview: self.pane.width(),
         };
         settings.save(SETTINGS);
         let last = self
@@ -649,6 +657,7 @@ impl App {
         self.dress_fields();
         palette.frame(self.window);
         palette.control(self.list);
+        palette.control(self.pane.text_window());
         palette.control(send(self.list, LVM_GETTOOLTIPS, 0, 0) as HWND);
         for (message, color) in [
             (LVM_SETBKCOLOR, palette.back),
@@ -829,6 +838,10 @@ impl App {
         // SAFETY: a folha vale entre as duas chamadas.
         unsafe {
             let dc = BeginPaint(self.window, &mut job);
+            self.draw_pane(dc);
+            if let Some(pane) = self.pane_area() {
+                ExcludeClipRect(dc, pane.left, pane.top, pane.right, pane.bottom);
+            }
             paint::fill(dc, &area, p.back);
             let has_focus = GetFocus() == self.edit;
             self.brush().field(dc, &self.field(), has_focus, false);
@@ -1160,6 +1173,7 @@ impl App {
             send(*window, WM_SETFONT, small as usize, 1);
         }
         send(self.edit, WM_SETFONT, big as usize, 1);
+        self.set_pane_font();
         field::flatten(self.edit);
         self.dress_fields();
         for font in old.into_iter().filter(|f| !f.is_null()) {
@@ -1167,6 +1181,16 @@ impl App {
             unsafe { DeleteObject(font) };
         }
     }
+
+    /// Onde a lista começa, abaixo do campo e dos filtros.
+    fn list_top(&self) -> i32 {
+        self.scale(if self.has_filters.get() {
+            UNDER_FILTERS
+        } else {
+            UNDER_FIELD
+        })
+    }
+
     fn arrange(&self) {
         let (area, field) = (client_area(self.window), self.field());
         let (margin, foot) = (self.scale(MARGIN), self.scale(ROW));
@@ -1175,11 +1199,8 @@ impl App {
             self.with_font(dc, 1, || tall = paint::height(dc));
         });
         self.place_filters(self.scale(UNDER_FIELD));
-        let top = if self.has_filters.get() {
-            self.scale(UNDER_FILTERS)
-        } else {
-            self.scale(UNDER_FIELD)
-        };
+        let top = self.list_top();
+        let right = self.pane_area().map_or(area.right, |pane| pane.left);
         let list = (area.bottom - foot - 1 - top).max(0);
         let left = self.lens().right + self.scale(SMALL);
         // SAFETY: as janelas são nossas.
@@ -1192,13 +1213,15 @@ impl App {
                 tall,
                 1,
             );
-            MoveWindow(self.list, 0, top, area.right, list, 1);
+            MoveWindow(self.list, 0, top, right, list, 1);
             let wide = area.right - margin * 2;
             MoveWindow(self.foot, margin, area.bottom - foot, wide, foot, 1);
             InvalidateRect(self.window, std::ptr::null(), 0);
         }
+        self.place_text();
         self.fit_columns();
         self.lay_out();
+        self.follow_pane();
     }
 
     fn repaint_field(&self) {
@@ -1209,14 +1232,17 @@ impl App {
     /// Cores dos controles que o próprio Windows desenha: o texto da busca e o rodapé.
     fn color_control(&self, dc: HDC, control: HWND) -> LRESULT {
         let p = self.palette.get();
+        let is_pane = control == self.pane.text_window();
         let (front, back) = if control == self.foot {
             (p.muted, p.back)
+        } else if is_pane {
+            (p.text, p.back)
         } else {
             (p.text, p.field)
         };
         if control == self.edit {
             self.typing.covered();
-        } else if control != self.foot {
+        } else if control != self.foot && !is_pane {
             self.naming.covered();
         }
         // SAFETY: a folha é a do controle que está perguntando, e o pincel é do sistema.
@@ -1232,6 +1258,7 @@ impl App {
         match message {
             ARRIVED => self.arrived(),
             SETTLE => self.settle(),
+            PREVIEWED => self.previewed(),
             PICTURED => self.pictured(),
             LINKED if w > 0 => self.say(linked(text(), Local::current(), w)),
             EXPORTED if l != 0 => self.say(exported(text(), Local::current(), w)),
@@ -1243,6 +1270,7 @@ impl App {
                 self.stop_saying();
                 self.note();
             }
+            WM_TIMER if w == LATE => self.pane_is_late(),
             CALLED => {
                 // SAFETY: a janela é nossa.
                 unsafe {
@@ -1306,6 +1334,11 @@ impl App {
                 EN_SETFOCUS | EN_KILLFOCUS => self.repaint_field(),
                 _ => return None,
             },
+            WM_LBUTTONDOWN if self.is_on_grip(l) => self.start_pull(l),
+            WM_MOUSEMOVE if self.pane.is_pulling() => self.pull(l),
+            WM_LBUTTONUP if self.pane.is_pulling() => self.end_pull(),
+            WM_CAPTURECHANGED => self.pulled(),
+            WM_MOUSEWHEEL if self.turn_page(w, l) => {}
             WM_LBUTTONDOWN => match self.spot(l) {
                 Spot::Past => self.past_menu(false),
                 Spot::Star => self.toggle_favorite(),
@@ -1324,10 +1357,14 @@ impl App {
                 unsafe {
                     GetCursorPos(&mut at);
                     ScreenToClient(self.window, &mut at);
-                    if self.spot(packed(at)) != Spot::Text {
+                    let cursor = if self.is_on_grip(packed(at)) {
+                        IDC_SIZEWE
+                    } else if self.spot(packed(at)) == Spot::Text {
+                        IDC_IBEAM
+                    } else {
                         return None;
-                    }
-                    SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_IBEAM));
+                    };
+                    SetCursor(LoadCursorW(std::ptr::null_mut(), cursor));
                 }
                 return Some(1);
             }
@@ -1541,6 +1578,7 @@ impl App {
             repaint(self.list);
         }
         self.note();
+        self.follow_pane();
     }
 
     /// Põe um aviso no rodapé por alguns segundos, ou até a pessoa buscar ou escolher outra coisa.
@@ -1844,11 +1882,12 @@ impl App {
         }
     }
 
-    /// O Tab passa pelo campo de busca, pela barra de filtros e pela lista. Dentro da barra andam as setas.
+    /// O Tab passa pelo campo de busca, pela barra de filtros, pela lista e pelo texto do painel. Dentro da barra andam as setas.
     fn next_stop(&self, from: HWND, is_back: bool) {
         let mut stops = vec![self.edit];
         stops.extend(self.filter_stop());
         stops.push(self.list);
+        stops.extend(self.pane.text());
         let is_here = |w: &HWND| *w == from || (self.is_filter(*w) && self.is_filter(from));
         let at = stops.iter().position(is_here).unwrap_or(0);
         let step = if is_back { stops.len() - 1 } else { 1 };
@@ -1863,10 +1902,31 @@ impl App {
         range & 0xFFFF != range >> 16
     }
 
+    /// No texto do painel o Windows cuida das setas e do que está marcado. Os atalhos dos itens ficam de fora, para um Delete ali não apagar o arquivo.
+    fn pane_key(&self, message: &MSG) -> bool {
+        if message.message != WM_KEYDOWN || is_down(VK_MENU) {
+            return false;
+        }
+        let (ctrl, shift) = (is_down(VK_CONTROL), is_down(VK_SHIFT));
+        match message.wParam as VIRTUAL_KEY {
+            VK_TAB => self.next_stop(message.hwnd, shift),
+            // SAFETY: a janela é nossa.
+            VK_ESCAPE => _ = unsafe { SetFocus(self.list) },
+            VK_A if ctrl => self.select_pane_text(),
+            VK_F if ctrl => self.focus_search(),
+            VK_P if ctrl && shift => self.toggle_pane(),
+            _ => return false,
+        }
+        true
+    }
+
     /// Atalhos que valem em qualquer lugar da janela. Devolve se a tecla já foi atendida.
     fn key(&self, message: &MSG) -> bool {
         let in_edit = message.hwnd == self.edit;
         let in_filter = self.is_filter(message.hwnd);
+        if message.hwnd == self.pane.text_window() {
+            return self.pane_key(message);
+        }
         if !in_edit && !in_filter && message.hwnd != self.list {
             return false;
         }
@@ -1932,6 +1992,7 @@ impl App {
                 }
             }
             VK_P if ctrl && !shift => self.options(),
+            VK_P if ctrl => self.toggle_pane(),
             VK_S if ctrl && !shift => self.export(),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {
                 self.walk(message.wParam as VIRTUAL_KEY);

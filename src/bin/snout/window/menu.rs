@@ -50,6 +50,7 @@ pub enum Command {
     Show(Column),
     As(Look),
     FilterBar,
+    Preview,
     OnTop,
     Search,
     Help,
@@ -116,6 +117,7 @@ const VIEW: &[Entry] = &[
     Item(As(Look::Large)),
     Item(As(Look::Huge)),
     Line,
+    Item(Preview),
     Item(FilterBar),
     Sub(Sub::Columns),
     Sub(Sub::Sort),
@@ -328,6 +330,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Show(column) => t.columns[column as usize],
         As(look) => t.looks[look as usize],
         FilterBar => t.filter_bar,
+        Preview => t.preview,
         OnTop => t.on_top,
         Search => t.go_search,
         Help => t.help,
@@ -362,6 +365,7 @@ fn shortcut(command: Command) -> &'static str {
         As(Look::Medium) => "Ctrl+Shift+3",
         As(Look::Large) => "Ctrl+Shift+2",
         As(Look::Huge) => "Ctrl+Shift+1",
+        Preview => "Ctrl+Shift+P",
         Search => "Ctrl+F",
         AddFavorite | RemoveFavorite => "Ctrl+D",
         Organize => "Ctrl+Shift+D",
@@ -377,7 +381,7 @@ fn shortcut(command: Command) -> &'static str {
 fn mark(command: Command) -> Mark {
     match command {
         Only(_) | Limit(..) | Sort(_) | Descending(_) | As(_) | Command::Favorite(_) => Mark::Dot,
-        Show(_) | Repeated | FilterBar | OnTop | KeepHistory => Mark::Check,
+        Show(_) | Repeated | FilterBar | Preview | OnTop | KeepHistory => Mark::Check,
         _ => Mark::Never,
     }
 }
@@ -426,6 +430,7 @@ fn symbol(command: Command) -> u16 {
         As(Look::Large) => sign::LARGE,
         As(Look::Huge) => sign::HUGE,
         FilterBar => sign::FILTER,
+        Preview => sign::PANE,
         OnTop => sign::PIN,
         Search => LENS,
         Help => sign::HELP,
@@ -697,6 +702,7 @@ impl App {
             Show(column) => self.columns.borrow().contains(&column),
             As(look) => self.look.get() == look,
             FilterBar => self.has_filters.get(),
+            Preview => self.pane.is_on(),
             OnTop => self.is_on_top.get(),
             KeepHistory => self.keeps_history.get(),
             Command::Favorite(at) if self.star.get() == Some(true) => {
@@ -844,6 +850,7 @@ impl App {
                 self.has_filters.set(!self.has_filters.get());
                 self.arrange();
             }
+            Preview => self.toggle_pane(),
             OnTop => self.keep_on_top(!self.is_on_top.get()),
             Search => self.focus_search(),
             Help => self.tell(text().help_title, text().help_body),
