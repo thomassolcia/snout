@@ -11,7 +11,7 @@ use std::io::{self, Write};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, ERROR_CALL_NOT_IMPLEMENTED, ERROR_SERVICE_ALREADY_RUNNING,
@@ -41,6 +41,8 @@ const PATIENCE: Duration = Duration::from_secs(30);
 static ENGINE: OnceLock<Engine<Disks>> = OnceLock::new();
 static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
 static STATUS: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+/// Pediram para parar. Fica anotado aqui porque o pedido pode chegar antes de o motor existir.
+static STOPPING: AtomicBool = AtomicBool::new(false);
 
 /// Acrescenta uma linha ao registro. Sem onde escrever, a linha se perde: não há a quem reclamar.
 fn log(text: &str) {
@@ -88,6 +90,9 @@ fn attend(folder: &Path) -> io::Result<()> {
             }
         }
     });
+    if STOPPING.load(Ordering::SeqCst) {
+        engine.stop();
+    }
     engine.run();
     Ok(())
 }
@@ -125,6 +130,7 @@ unsafe extern "system" fn control(
     match code {
         SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
             report(SERVICE_STOP_PENDING, NO_ERROR);
+            STOPPING.store(true, Ordering::SeqCst);
             if let Some(engine) = ENGINE.get() {
                 engine.stop();
             }
@@ -306,7 +312,10 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     let old = to.with_extension("velho");
     _ = std::fs::remove_file(&old);
     std::fs::rename(to, &old)?;
-    std::fs::copy(from, to)?;
+    if let Err(e) = std::fs::copy(from, to) {
+        std::fs::rename(&old, to)?;
+        return Err(e);
+    }
     _ = std::fs::remove_file(&old);
     Ok(())
 }
@@ -333,7 +342,8 @@ pub fn install() -> io::Result<PathBuf> {
     create_data_folder(&folder.join(DATA))?;
     let exe = std::env::current_exe()?;
     let source = exe.parent().unwrap_or(Path::new("."));
-    if source != folder {
+    // Comparar o texto não basta: o mesmo lugar pode vir escrito com outra caixa.
+    if source.canonicalize()? != folder.canonicalize()? {
         for program in PROGRAMS {
             replace(&source.join(program), &folder.join(program)).map_err(|e| {
                 io::Error::new(e.kind(), format!("não consegui copiar {program}: {e}"))
@@ -402,6 +412,11 @@ pub fn install() -> io::Result<PathBuf> {
         ..Default::default()
     };
     service.configure(SERVICE_CONFIG_FAILURE_ACTIONS, &failure)?;
+    // Por padrão o Windows só religa um serviço que caiu, e não um que parou avisando de um erro.
+    let always = SERVICE_FAILURE_ACTIONS_FLAG {
+        fFailureActionsOnNonCrashFailures: 1,
+    };
+    service.configure(SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, &always)?;
     // De tudo que o SYSTEM pode, o serviço só precisa abrir o volume. O resto dos privilégios é retirado do processo.
     let mut privileges = wide("SeChangeNotifyPrivilege\0");
     let privileges = SERVICE_REQUIRED_PRIVILEGES_INFOW {
@@ -481,6 +496,18 @@ mod tests {
         for name in ["novo.exe", "achei.exe", "achei.velho"] {
             _ = std::fs::remove_file(folder.join(name));
         }
+        std::fs::remove_dir(&folder).unwrap();
+    }
+
+    #[test]
+    fn copia_que_falha_nao_deixa_a_instalacao_sem_programa() {
+        let folder = std::env::temp_dir().join(format!("achei-teste-falha-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let to = folder.join("achei.exe");
+        std::fs::write(&to, b"antigo").unwrap();
+        assert!(replace(&folder.join("nao-existe.exe"), &to).is_err());
+        assert_eq!(std::fs::read(&to).unwrap(), b"antigo");
+        std::fs::remove_file(&to).unwrap();
         std::fs::remove_dir(&folder).unwrap();
     }
 
