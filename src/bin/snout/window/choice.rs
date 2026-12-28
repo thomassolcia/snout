@@ -1,0 +1,613 @@
+//! A escolha de itens na lista.
+//!
+//! Quem cuida do mouse e do teclado é o controle do Windows. Aqui ficam o que está escolhido, em trechos de posições, e a troca dessas posições quando o disco muda e a lista é outra. Nenhuma linha é guardada além da que está sozinha: os itens inteiros são pedidos ao serviço na hora de usar.
+
+use super::{App, PATIENCE, send};
+use crate::actions::{Action, by_folder, outermost};
+use crate::format::Local;
+use snout::chosen::{Chosen, MAX_RANGES, Selection};
+use snout::client::{Status, View};
+use snout::panel::{Choice, Page, Panel};
+use snout::protocol::Row;
+use snout::text::{plain, text};
+use std::ops::Range;
+use std::time::Duration;
+use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::UI::Controls::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+/// Mais itens que isto de uma vez só não é trabalho para uma janela de busca, e os nomes deles encheriam a memória.
+const MOST: u32 = 50_000;
+/// Até quantos programas e pastas se abrem sem perguntar.
+const OPEN_FREELY: usize = 15;
+const REVEAL_FREELY: usize = 10;
+/// Quantos nomes aparecem na pergunta antes de excluir.
+const NAMES: usize = 5;
+/// Quanto esperar pelos itens escolhidos.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// Por que não dá para usar o que está escolhido.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Trouble {
+    TooMany,
+    Gone,
+}
+
+/// Uma mudança na escolha, como o controle a conta.
+struct Change {
+    range: Range<u32>,
+    new: u32,
+    old: u32,
+}
+
+/// # Safety
+/// `l` precisa ser o endereço que veio em um WM_NOTIFY da lista.
+unsafe fn told(list: HWND, l: LPARAM) -> Option<Change> {
+    // SAFETY: o código do aviso diz qual é a estrutura inteira.
+    unsafe {
+        match (*(l as *const NMHDR)).code {
+            LVN_ITEMCHANGED => {
+                let change = &*(l as *const NMLISTVIEW);
+                let range = match u32::try_from(change.iItem) {
+                    Ok(at) => at..at + 1,
+                    // Menos um quer dizer todos.
+                    Err(_) => 0..count(list, LVM_GETITEMCOUNT),
+                };
+                Some(Change {
+                    range,
+                    new: change.uNewState,
+                    old: change.uOldState,
+                })
+            }
+            LVN_ODSTATECHANGED => {
+                let change = &*(l as *const NMLVODSTATECHANGE);
+                Some(Change {
+                    range: change.iFrom.max(0) as u32..change.iTo.max(-1) as u32 + 1,
+                    new: change.uNewState,
+                    old: change.uOldState,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+fn count(list: HWND, message: u32) -> u32 {
+    send(list, message, 0, 0).max(0) as u32
+}
+
+fn next(list: HWND, after: Option<u32>, what: u32) -> Option<u32> {
+    let after = after.map_or(usize::MAX, |at| at as usize);
+    u32::try_from(send(list, LVM_GETNEXTITEM, after, what as isize)).ok()
+}
+
+/// O que está escolhido no controle. `known` é o que os avisos dele contaram, e só é conferido pela quantidade: perguntar item por item com a lista toda escolhida demoraria.
+fn read(list: HWND, known: &Chosen) -> Selection {
+    let (many, total) = (
+        count(list, LVM_GETSELECTEDCOUNT),
+        count(list, LVM_GETITEMCOUNT),
+    );
+    let items = if many == 0 {
+        return Selection::default();
+    } else if many == total {
+        Chosen::from(0..total)
+    } else if known.len() == many {
+        known.clone()
+    } else {
+        let mut items = Chosen::default();
+        let mut at = None;
+        while let Some(found) = next(list, at, LVNI_SELECTED) {
+            items.push(found);
+            at = Some(found);
+        }
+        items
+    };
+    Selection {
+        items,
+        focus: next(list, None, LVNI_FOCUSED),
+        anchor: u32::try_from(send(list, LVM_GETSELECTIONMARK, 0, 0)).ok(),
+    }
+}
+
+fn set_state(list: HWND, at: usize, state: u32, mask: u32) {
+    let item = LVITEMW {
+        state,
+        stateMask: mask,
+        ..Default::default()
+    };
+    send(list, LVM_SETITEMSTATE, at, (&raw const item) as isize);
+}
+
+/// Deixa no controle a escolha `wanted`, mexendo só no que difere de `now`.
+fn mark(list: HWND, now: &Chosen, wanted: &Selection) {
+    let total = count(list, LVM_GETITEMCOUNT);
+    let mut now = now.clone();
+    now.set(total..u32::MAX, false);
+    let each = |items: &Chosen, state| {
+        for at in items.ranges().iter().flat_map(|r| r.clone()) {
+            set_state(list, at as usize, state, LVIS_SELECTED);
+        }
+    };
+    let from_nothing = || {
+        // Posição -1 vale para todos os itens.
+        set_state(list, usize::MAX, 0, LVIS_SELECTED);
+        each(&wanted.items, LVIS_SELECTED);
+    };
+    let off = now.without(&wanted.items);
+    if wanted.items.len() == total && total > 0 {
+        set_state(list, usize::MAX, LVIS_SELECTED, LVIS_SELECTED);
+    } else if off == now {
+        from_nothing();
+    } else {
+        each(&off, 0);
+        each(&wanted.items.without(&now), LVIS_SELECTED);
+    }
+    if count(list, LVM_GETSELECTEDCOUNT) != wanted.items.len() {
+        from_nothing();
+    }
+    let first = wanted.items.ranges().first().map(|r| r.start);
+    let focus = wanted.focus.or(first);
+    match focus {
+        Some(at) => set_state(list, at as usize, LVIS_FOCUSED, LVIS_FOCUSED),
+        None => set_state(list, usize::MAX, 0, LVIS_FOCUSED),
+    }
+    let anchor = wanted.anchor.or(focus).map_or(-1, |at| at as isize);
+    send(list, LVM_SETSELECTIONMARK, 0, anchor);
+}
+
+/// O que perguntar antes de mexer em muita coisa de uma vez: título, explicação e botão.
+fn doubt(action: Action, rows: &[Row]) -> Option<(String, String, String)> {
+    let (t, local) = (text(), Local::current());
+    let title = |title: &str, many: usize| title.replace('*', &local.count(many as u64));
+    match action {
+        Action::Open if rows.len() > OPEN_FREELY => Some((
+            title(t.open_many, rows.len()),
+            t.open_many_body.to_owned(),
+            plain(t.open),
+        )),
+        Action::Reveal => {
+            let folders = by_folder(rows).len();
+            (folders > REVEAL_FREELY).then(|| {
+                let body = t.reveal_many_body.to_owned();
+                (title(t.reveal_many, folders), body, plain(t.open))
+            })
+        }
+        // Um só vai direto, como no Explorer. Com vários, parte deles pode nem estar na tela.
+        Action::Delete if rows.len() > 1 => {
+            let mut names: Vec<String> = rows.iter().take(NAMES).map(short_name).collect();
+            if rows.len() > NAMES {
+                names.push(title(t.and_more, rows.len() - NAMES));
+            }
+            let space = outermost(rows).iter().map(|r| r.size).sum();
+            let body = t
+                .delete_many_body
+                .replace('*', &local.size(space))
+                .replace('#', &names.join("\n"));
+            Some((title(t.delete_many, rows.len()), body, plain(t.delete)))
+        }
+        _ => None,
+    }
+}
+
+fn short_name(row: &Row) -> String {
+    const LONG: usize = 48;
+    let name = String::from_utf8_lossy(&row.name);
+    if name.chars().count() <= LONG {
+        return name.into_owned();
+    }
+    let start: String = name.chars().take(LONG - 1).collect();
+    format!("{start}…")
+}
+
+impl App {
+    /// Um aviso da lista sobre o que está escolhido.
+    ///
+    /// # Safety
+    /// `l` precisa ser o endereço que veio em um WM_NOTIFY da lista.
+    pub unsafe fn choice_changed(&self, l: LPARAM) {
+        if self.applying.get() {
+            return;
+        }
+        // SAFETY: a garantia é de quem chama.
+        let Some(change) = (unsafe { told(self.list, l) }) else {
+            return;
+        };
+        let changed = change.new ^ change.old;
+        if changed & LVIS_SELECTED != 0 {
+            let is_on = change.new & LVIS_SELECTED != 0;
+            self.selection.borrow_mut().items.set(change.range, is_on);
+        }
+        // Um clique com Shift chega em vários avisos, e o serviço só precisa saber do resultado.
+        if changed & (LVIS_SELECTED | LVIS_FOCUSED) != 0 && !self.unsettled.replace(true) {
+            // SAFETY: a janela é nossa.
+            unsafe { PostMessageW(self.window, super::SETTLE, 0, 0) };
+        }
+    }
+
+    /// Fecha a conta do que a pessoa acabou de escolher e avisa o serviço.
+    pub fn settle(&self) {
+        if !self.unsettled.replace(false) {
+            return;
+        }
+        let selection = read(self.list, &self.selection.borrow().items);
+        if selection.items.ranges().len() > MAX_RANGES {
+            super::warn_if(true);
+            return self.select(None);
+        }
+        let only = selection.items.only();
+        if let Some(at) = only
+            && self.view.borrow().row(at).is_none()
+        {
+            self.need(at as i32, at as i32);
+        }
+        let view = self.view.borrow().clone();
+        self.only
+            .replace(only.and_then(|at| Some((at, view.row(at)?.clone()))));
+        self.selection.replace(selection.clone());
+        if !selection.items.is_empty() {
+            self.picked.set(true);
+        } else if self.revision.get() == 0 {
+            return;
+        }
+        self.revision
+            .set(self.client.choose(view.serial, view.list, selection));
+    }
+
+    fn mark(&self, wanted: &Selection) {
+        self.applying.set(true);
+        mark(self.list, &self.selection.borrow().items, wanted);
+        self.applying.set(false);
+        self.selection.replace(wanted.clone());
+    }
+
+    /// Escolhe um item, ou nenhum.
+    pub fn select(&self, at: Option<u32>) {
+        self.mark(&Selection {
+            items: at.map_or(Chosen::default(), |at| Chosen::from(at..at + 1)),
+            focus: at,
+            anchor: at,
+        });
+        self.unsettled.set(true);
+        self.settle();
+    }
+
+    pub fn select_all(&self) {
+        let total = self.view.borrow().total;
+        // Com uma busca a caminho, o que está na tela ainda é da anterior.
+        if total == 0 || self.view.borrow().serial != self.serial.get() {
+            return;
+        }
+        let focus = next(self.list, None, LVNI_FOCUSED);
+        self.mark(&Selection {
+            items: Chosen::from(0..total),
+            focus: focus.or(Some(0)),
+            anchor: focus.or(Some(0)),
+        });
+        self.unsettled.set(true);
+        self.settle();
+    }
+
+    /// Outra busca começa sem nada escolhido.
+    pub fn forget_choice(&self) {
+        self.mark(&Selection::default());
+        self.only.replace(None);
+        self.revision.set(0);
+        self.unsettled.set(false);
+        self.picked.set(false);
+    }
+
+    /// Se a lista nova chegou antes de o serviço saber da última escolha. Trocar agora perderia o que a pessoa marcou, e a resposta certa já está a caminho.
+    pub fn is_early(&self, view: &View) -> bool {
+        view.status == Status::Ready
+            && view.list != self.view.borrow().list
+            && view.revision != self.revision.get()
+            && !self.selection.borrow().items.is_empty()
+    }
+
+    /// A lista é outra: põe a escolha nas posições novas.
+    pub fn follow_choice(&self, view: &View) {
+        let is_ready = view.status == Status::Ready;
+        let is_told = is_ready && view.revision == self.revision.get();
+        let wanted = if is_told {
+            view.selection.clone()
+        } else {
+            Selection::default()
+        };
+        if is_ready && wanted.items.is_empty() {
+            // O serviço reiniciou, ou o arquivo foi trocado por outro com o mesmo nome, como faz um editor ao salvar.
+            let lost = self.only.borrow().clone();
+            if let Some(now) = lost.and_then(|(at, row)| view.find(at, &row)) {
+                return self.select(Some(now));
+            }
+        }
+        self.mark(&wanted);
+        if is_ready {
+            let only = wanted.items.only();
+            self.only
+                .replace(only.and_then(|at| Some((at, view.row(at)?.clone()))));
+            self.client.moved(view.list, wanted);
+        }
+    }
+
+    /// Os itens escolhidos, inteiros. Os que sumiram do disco ficam de fora.
+    pub fn chosen_rows(&self) -> Result<Vec<Row>, Trouble> {
+        let items = self.selection.borrow().items.clone();
+        if let Some((at, row)) = &*self.only.borrow()
+            && items.only() == Some(*at)
+        {
+            return Ok(vec![row.clone()]);
+        }
+        if items.len() > MOST {
+            return Err(Trouble::TooMany);
+        }
+        let list = self.view.borrow().list;
+        // Quase sempre a resposta vem antes de dar tempo de ver o cursor mudar.
+        if let Some(rows) = self.client.take(list, &items, PATIENCE) {
+            return if rows.is_empty() {
+                Err(Trouble::Gone)
+            } else {
+                Ok(rows)
+            };
+        }
+        // SAFETY: as chamadas só trocam o cursor.
+        let rows = unsafe {
+            let arrow = SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_WAIT));
+            let rows = self.client.take(list, &items, WAIT);
+            SetCursor(arrow);
+            rows
+        };
+        rows.filter(|r| !r.is_empty()).ok_or(Trouble::Gone)
+    }
+
+    pub fn explain(&self, trouble: Trouble) {
+        match trouble {
+            Trouble::Gone => super::warn_if(true),
+            Trouble::TooMany => {
+                let most = Local::current().count(MOST as u64);
+                self.tell(text().too_many, &text().too_many_body.replace('*', &most));
+            }
+        }
+    }
+
+    /// Pergunta antes, se for muita coisa. Devolve se é para seguir.
+    pub fn is_sure(&self, action: Action, rows: &[Row]) -> bool {
+        let Some((title, body, go)) = doubt(action, rows) else {
+            return true;
+        };
+        let page = Page {
+            title: &title,
+            body: &body,
+            primary: &go,
+            secondary: text().cancel,
+        };
+        let panel = Panel::open_over(self.window);
+        panel.is_ok_and(|panel| panel.ask(&page) == Choice::Primary)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use windows_sys::Win32::Foundation::{LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    use windows_sys::core::w;
+
+    const TOTAL: u32 = 60;
+
+    thread_local! {
+        static TOLD: RefCell<Chosen> = RefCell::default();
+    }
+
+    unsafe extern "system" fn parent(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        // SAFETY: os avisos vêm da lista criada pelo teste.
+        unsafe {
+            if message == WM_NOTIFY
+                && let Some(change) = told((*(l as *const NMHDR)).hwndFrom, l)
+                && (change.new ^ change.old) & LVIS_SELECTED != 0
+            {
+                let is_on = change.new & LVIS_SELECTED != 0;
+                TOLD.with_borrow_mut(|items| items.set(change.range, is_on));
+            }
+            DefWindowProcW(window, message, w, l)
+        }
+    }
+
+    /// Uma lista de verdade, numa janela que ninguém vê.
+    fn list() -> HWND {
+        // SAFETY: chamadas comuns da interface do Windows, todas na thread do teste.
+        unsafe {
+            let controls = INITCOMMONCONTROLSEX {
+                dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+                dwICC: ICC_LISTVIEW_CLASSES,
+            };
+            InitCommonControlsEx(&controls);
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(parent),
+                lpszClassName: w!("SnoutTesteDaEscolha"),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            let none = std::ptr::null_mut();
+            let make = |class, style, over| {
+                let (wide, tall) = (400, 300);
+                let name = std::ptr::null();
+                let instance = std::ptr::null_mut();
+                CreateWindowExW(
+                    0,
+                    class,
+                    name,
+                    style,
+                    0,
+                    0,
+                    wide,
+                    tall,
+                    over,
+                    none,
+                    instance,
+                    std::ptr::null(),
+                )
+            };
+            let over = make(class.lpszClassName, WS_OVERLAPPED, none);
+            let style = WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS;
+            let list = make(WC_LISTVIEWW, style, over);
+            assert!(!list.is_null());
+            let full = LVS_EX_FULLROWSELECT as usize;
+            send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, full, full as isize);
+            let column = LVCOLUMNW {
+                mask: LVCF_WIDTH,
+                cx: 300,
+                ..Default::default()
+            };
+            send(list, LVM_INSERTCOLUMNW, 0, (&raw const column) as isize);
+            send(list, LVM_SETITEMCOUNT, TOTAL as usize, 0);
+            list
+        }
+    }
+
+    fn shown(list: HWND) -> Vec<u32> {
+        let is_on = |at: &u32| {
+            send(list, LVM_GETITEMSTATE, *at as usize, LVIS_SELECTED as isize) as u32
+                & LVIS_SELECTED
+                != 0
+        };
+        (0..count(list, LVM_GETITEMCOUNT)).filter(is_on).collect()
+    }
+
+    fn flat(items: &Chosen) -> Vec<u32> {
+        items.ranges().iter().flat_map(|r| r.clone()).collect()
+    }
+
+    fn dice(mut seed: u64) -> impl FnMut(u32) -> u32 {
+        move |limit| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((seed >> 33) % limit as u64) as u32
+        }
+    }
+
+    fn hold(ctrl: bool, shift: bool) {
+        let mut keys = [0; 256];
+        for (key, is_held) in [(VK_CONTROL, ctrl), (VK_SHIFT, shift)] {
+            keys[key as usize] = if is_held { 0x80 } else { 0 };
+        }
+        // SAFETY: a tabela tem os 256 lugares, e só vale para a thread do teste.
+        unsafe { SetKeyboardState(keys.as_ptr()) };
+    }
+
+    /// Tudo depende de os avisos do controle contarem a história inteira, então aqui ele é usado com teclas e cliques de verdade.
+    #[test]
+    fn avisos_da_lista_dizem_o_que_esta_escolhido() {
+        let list = list();
+        let mut random = dice(5);
+        let mut most = 0;
+        for turn in 0..4000 {
+            let (ctrl, shift) = (random(2) == 0, random(2) == 0);
+            hold(ctrl, shift);
+            let what = random(7);
+            match what {
+                0..4 => {
+                    let keys = [VK_DOWN, VK_UP, VK_NEXT, VK_PRIOR, VK_HOME, VK_END, VK_SPACE];
+                    let key = keys[random(7) as usize];
+                    send(list, WM_KEYDOWN, key as usize, 0);
+                }
+                4..6 => {
+                    let place = (30 + random(240) as isize) << 16 | 20;
+                    let held = if ctrl { 8 } else { 0 } | if shift { 4 } else { 0 };
+                    // O controle espera o botão subir antes de devolver a chamada.
+                    // SAFETY: a janela é do teste.
+                    unsafe { PostMessageW(list, WM_LBUTTONUP, held, place) };
+                    send(list, WM_LBUTTONDOWN, held | 1, place);
+                }
+                _ => set_state(list, usize::MAX, random(2) * LVIS_SELECTED, LVIS_SELECTED),
+            }
+            // SAFETY: a mensagem só é preenchida e usada aqui.
+            unsafe {
+                let mut message = MSG::default();
+                while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&message);
+                }
+            }
+            let context = format!("passo {turn}, tipo {what}, ctrl {ctrl}, shift {shift}");
+            let real = shown(list);
+            most = most.max(if real.len() < TOTAL as usize {
+                real.len()
+            } else {
+                0
+            });
+            TOLD.with_borrow(|told| assert_eq!(flat(told), real, "{context}"));
+            assert_eq!(
+                flat(&read(list, &Chosen::default()).items),
+                real,
+                "{context}"
+            );
+        }
+        assert!(most > 10, "o teste só chegou a escolher {most} itens");
+        hold(false, false);
+    }
+
+    #[test]
+    fn escolha_vai_para_o_controle_do_jeito_que_foi_pedida() {
+        let list = list();
+        let mut random = dice(9);
+        let mut now = Chosen::default();
+        for _ in 0..300 {
+            let total = 1 + random(TOTAL);
+            send(list, LVM_SETITEMCOUNT, total as usize, 0);
+            let mut items = Chosen::default();
+            for _ in 0..random(5) {
+                let start = random(total);
+                items.set(start..(start + random(20)).min(total), true);
+            }
+            let wanted = Selection {
+                focus: (!items.is_empty()).then(|| random(total)),
+                anchor: (!items.is_empty()).then(|| random(total)),
+                items,
+            };
+            mark(list, &now, &wanted);
+            assert_eq!(shown(list), flat(&wanted.items));
+            assert_eq!(read(list, &wanted.items), wanted);
+            now = wanted.items;
+        }
+    }
+
+    fn file(folder: &str, name: &str, size: u64) -> Row {
+        Row {
+            name: name.into(),
+            folder: folder.into(),
+            size,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn so_pergunta_quando_e_muita_coisa() {
+        let few: Vec<Row> = (0..3)
+            .map(|i| file(r"C:\a", &format!("{i}.txt"), 512))
+            .collect();
+        let many: Vec<Row> = (0..16).map(|i| file(&format!(r"C:\{i}"), "x", 1)).collect();
+        assert_eq!(doubt(Action::Open, &few), None);
+        assert_eq!(doubt(Action::Reveal, &few), None);
+        assert_eq!(doubt(Action::Copy, &many), None);
+        // Quem apaga de vez já ouve a pergunta do Explorer.
+        assert_eq!(doubt(Action::Erase, &many), None);
+        assert_eq!(doubt(Action::Delete, &few[..1]), None);
+        assert!(doubt(Action::Open, &many).unwrap().0.contains("16"));
+        assert!(doubt(Action::Reveal, &many).unwrap().0.contains("16"));
+
+        let (title, body, _) = doubt(Action::Delete, &few).unwrap();
+        assert!(title.contains('3'), "{title}");
+        assert!(body.contains("0.txt\n1.txt\n2.txt"), "{body}");
+        assert!(body.contains(&Local::current().size(1536)), "{body}");
+        let (_, body, _) = doubt(Action::Delete, &many).unwrap();
+        assert!(body.contains(&text().and_more.replace('*', "11")), "{body}");
+        assert!(!body.contains(['*', '#']), "{body}");
+    }
+
+    #[test]
+    fn nome_comprido_e_cortado_na_pergunta() {
+        assert_eq!(short_name(&file("", "ação.txt", 0)), "ação.txt");
+        let long = short_name(&file("", &"é".repeat(100), 0));
+        assert_eq!(long.chars().count(), 48);
+        assert!(long.ends_with('…'));
+    }
+}

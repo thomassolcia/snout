@@ -2,8 +2,9 @@
 //!
 //! A barra de cima, o botão direito e o título das colunas usam as mesmas listas, então um comando novo entra num lugar só.
 
+use super::choice::Trouble;
 use super::{App, Column, send};
-use crate::actions::{Action, with_zero};
+use crate::actions::Action;
 use crate::shell::{self, ShellMenu};
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
@@ -22,6 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     Act(Action),
+    SelectAll,
     Only(Option<Kind>),
     Sort(Order),
     Descending(bool),
@@ -71,6 +73,8 @@ const EDIT: &[Entry] = &[
     Line,
     Item(Act(Action::CopyName)),
     Item(Act(Action::CopyPath)),
+    Line,
+    Item(SelectAll),
 ];
 const VIEW: &[Entry] = &[
     Item(FilterBar),
@@ -127,6 +131,9 @@ const SORT: &[Entry] = &[
     Item(Descending(false)),
     Item(Descending(true)),
 ];
+/// O Explorer olha arquivo por arquivo antes de montar o menu dele, e com mais que isto a janela ficaria parada.
+const MOST_IN_SHELL: usize = 1000;
+
 /// O nome fica sempre: sem ele a lista não diz nada.
 const COLUMNS: &[Entry] = &[
     Item(Show(Column::Folder)),
@@ -182,6 +189,7 @@ fn label(t: &Text, command: Command) -> &'static str {
             Action::Erase => t.erase,
             Action::Properties => t.properties,
         },
+        SelectAll => t.select_all,
         Only(kind) => t.filters[filter_place(kind)],
         Sort(order) => t.orders[order as usize],
         Descending(false) => t.ascending,
@@ -207,6 +215,7 @@ fn shortcut(command: Command) -> &'static str {
         Act(Action::Delete) => "Del",
         Act(Action::Erase) => "Shift+Del",
         Act(Action::Properties) => "Alt+Enter",
+        SelectAll => "Ctrl+A",
         Only(kind) => {
             const KEYS: [&str; 9] = [
                 "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8",
@@ -313,12 +322,17 @@ impl App {
             _ => false,
         };
         let can = match command {
-            Act(action) => {
-                let chosen = self.chosen.borrow();
-                let row = self.menu_row.borrow();
-                let row = row.as_ref().or(chosen.as_ref().map(|c| &c.1));
-                row.is_some_and(|row| action.suits(row))
-            }
+            Act(action) => match (&*self.menu_rows.borrow(), &*self.only.borrow()) {
+                (Some(rows), _) => action.suits(rows),
+                (None, Some((_, row))) => action.suits(std::slice::from_ref(row)),
+                // Quais são eles só se sabe perguntando ao serviço, e isso fica para quando alguém escolher o comando.
+                (None, None) => match self.selection.borrow().items.len() {
+                    0 => false,
+                    1 => true,
+                    _ => action.takes_many(),
+                },
+            },
+            SelectAll => self.view.borrow().total > 0,
             _ => true,
         };
         (can, is_on)
@@ -354,30 +368,30 @@ impl App {
         }
     }
 
-    /// Enche o submenu com o que o Explorer mostraria para o item em que o menu foi aberto.
+    /// Enche o submenu com o que o Explorer mostraria para os itens em que o menu foi aberto.
     fn add_shell(&self, menu: HMENU) {
         if self.shell.borrow().is_some() {
             return;
         }
-        let path = self
-            .menu_row
-            .borrow()
-            .as_ref()
-            .map(|r| with_zero(&r.path()));
-        let Some(path) = path else { return };
+        let rows = self.menu_rows.borrow().clone();
         // SAFETY: as chamadas só trocam o cursor e consultam o teclado. A linha removida é o risco que guardava o lugar.
         unsafe {
             let arrow = SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_WAIT));
             let all = super::is_down(VK_SHIFT);
-            let shell = ShellMenu::of(&path);
-            let filled = shell.and_then(|shell| shell.replace(menu, all).map(|()| shell));
-            if let Ok(shell) = filled {
-                self.shell.replace(Some(Rc::new(shell)));
-            } else {
-                // O motivo, em uma linha apagada, no lugar dos comandos.
-                while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {}
-                insert(menu, MFT_STRING, 0, std::ptr::null_mut(), text().gone);
-                EnableMenuItem(menu, 0, MF_BYPOSITION | MF_GRAYED);
+            let filled = match rows {
+                Some(rows) if rows.len() <= MOST_IN_SHELL => ShellMenu::of(&rows)
+                    .and_then(|shell| shell.replace(menu, all).map(|()| shell))
+                    .map_err(|_| text().gone),
+                _ => Err(text().too_many_here),
+            };
+            match filled {
+                Ok(shell) => _ = self.shell.replace(Some(Rc::new(shell))),
+                Err(why) => {
+                    // O motivo, em uma linha apagada, no lugar dos comandos.
+                    while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {}
+                    insert(menu, MFT_STRING, 0, std::ptr::null_mut(), why);
+                    EnableMenuItem(menu, 0, MF_BYPOSITION | MF_GRAYED);
+                }
             }
             SetCursor(arrow);
         }
@@ -398,6 +412,7 @@ impl App {
     pub fn run(&self, command: Command) {
         match command {
             Act(action) => self.act(action),
+            SelectAll => self.select_all(),
             Only(kind) => self.filter(kind),
             Sort(order) => {
                 if order != self.order.get().0 {
@@ -424,7 +439,7 @@ impl App {
         }
     }
 
-    fn tell(&self, title: &str, body: &str) {
+    pub fn tell(&self, title: &str, body: &str) {
         let page = Page {
             title,
             body,
@@ -448,15 +463,21 @@ impl App {
         }
     }
 
-    /// Menu do item escolhido, no lugar do clique ou, pelo teclado, ao lado do item.
+    /// Menu dos itens escolhidos, no lugar do clique ou, pelo teclado, ao lado do item.
     pub fn item_menu(&self, place: Option<POINT>) {
-        // A lista continua se atualizando com o menu aberto. O que vale é o item em que ele foi aberto.
-        let chosen = self.chosen.borrow().clone();
-        let Some((_, row)) = chosen else { return };
+        self.settle();
+        if self.selection.borrow().items.is_empty() {
+            return;
+        }
+        // A lista continua se atualizando com o menu aberto. O que vale são os itens em que ele foi aberto.
+        let rows: Result<Rc<[Row]>, Trouble> = self.chosen_rows().map(Rc::from);
+        if rows == Err(Trouble::Gone) {
+            return super::warn_if(true);
+        }
         let at = place.unwrap_or_else(cursor);
-        self.menu_row.replace(Some(row.clone()));
+        self.menu_rows.replace(rows.clone().ok());
         let picked = self.track(ITEM, at);
-        self.menu_row.replace(None);
+        self.menu_rows.replace(None);
         let shell = self.shell.replace(None);
         self.more.set(std::ptr::null_mut());
         if picked >= shell::FIRST {
@@ -464,7 +485,10 @@ impl App {
                 super::warn_if(shell.invoke(picked, self.window, at).is_err());
             }
         } else if let Some(Act(action)) = command(picked) {
-            self.act_on(action, &row);
+            match &rows {
+                Ok(rows) => self.act_on(action, rows),
+                Err(trouble) => self.explain(*trouble),
+            }
         } else {
             self.picked(picked);
         }
@@ -500,7 +524,8 @@ impl App {
     }
 
     pub fn menu_by_key(&self) {
-        let Some(at) = self.selected() else {
+        self.settle();
+        let Some(at) = self.current() else {
             return self.background_menu();
         };
         let mut area = RECT {
@@ -513,9 +538,10 @@ impl App {
             at as usize,
             (&raw mut area) as isize,
         );
+        // O item pode ter rolado para fora da tela.
         let mut place = POINT {
             x: area.left,
-            y: area.bottom,
+            y: area.bottom.clamp(0, super::client_area(self.list).bottom),
         };
         // SAFETY: a janela é nossa e o ponto só é convertido.
         unsafe { ClientToScreen(self.list, &mut place) };
@@ -531,12 +557,23 @@ fn cursor() -> POINT {
 }
 
 impl Action {
-    /// Se a ação faz sentido neste item. A raiz de um disco não se renomeia nem se apaga por aqui.
-    pub fn suits(self, row: &Row) -> bool {
-        match self {
+    pub fn takes_many(self) -> bool {
+        !matches!(self, Self::OpenWith | Self::Rename)
+    }
+
+    /// Se a ação faz sentido nestes itens. A raiz de um disco não se renomeia nem se apaga por aqui.
+    pub fn suits(self, rows: &[Row]) -> bool {
+        let suits = |row: &Row| match self {
+            // O serviço manda sem nome o item que deixou de existir.
+            _ if row.name.is_empty() => false,
             Self::OpenWith => !row.is_dir,
             Self::Cut | Self::Rename | Self::Delete | Self::Erase => !row.folder.is_empty(),
             _ => true,
+        };
+        match rows {
+            [] => false,
+            [row] => suits(row),
+            rows => self.takes_many() && rows.iter().all(suits),
         }
     }
 }
@@ -611,11 +648,29 @@ mod tests {
             folder: b"C:".to_vec(),
             ..Default::default()
         };
+        let suits = |action: Action, rows: &[&Row]| {
+            let rows: Vec<Row> = rows.iter().map(|r| Row::clone(r)).collect();
+            action.suits(&rows)
+        };
         for action in [Action::Cut, Action::Rename, Action::Delete, Action::Erase] {
-            assert!(!action.suits(&root), "{action:?}");
-            assert!(action.suits(&file), "{action:?}");
+            assert!(!suits(action, &[&root]), "{action:?}");
+            assert!(suits(action, &[&file]), "{action:?}");
+            // Um disco no meio dos outros vale para todos.
+            assert!(!suits(action, &[&file, &root]), "{action:?}");
         }
-        assert!(Action::Properties.suits(&root));
-        assert!(Action::OpenWith.suits(&file) && !Action::OpenWith.suits(&root));
+        assert!(suits(Action::Properties, &[&root]));
+        assert!(suits(Action::OpenWith, &[&file]) && !suits(Action::OpenWith, &[&root]));
+
+        for action in [Action::OpenWith, Action::Rename] {
+            assert!(
+                !suits(action, &[&file, &file]),
+                "{action:?} é de um por vez"
+            );
+        }
+        for action in [Action::Open, Action::Copy, Action::Delete] {
+            assert!(suits(action, &[&file, &file]), "{action:?}");
+            assert!(!suits(action, &[]), "{action:?}");
+            assert!(!suits(action, &[&file, &Row::default()]), "{action:?}");
+        }
     }
 }

@@ -5,6 +5,7 @@
 //! Os controles cuidam do teclado, da rolagem e dos leitores de tela. O desenho é nosso, porque o deles não tem tema escuro nem sabe grifar um pedaço do nome.
 
 mod bar;
+mod choice;
 mod columns;
 mod filters;
 mod menu;
@@ -16,6 +17,7 @@ use crate::settings::{self, Settings};
 use crate::shell::ShellMenu;
 use columns::Column;
 use menu::Command;
+use snout::chosen::Selection;
 use snout::client::{Client, Status, View};
 use snout::fold::to_utf16;
 use snout::kind::Kind;
@@ -61,6 +63,8 @@ use windows_sys::core::w;
 const ARRIVED: u32 = WM_APP + 1;
 /// Alguém abriu o Snout com ele já aberto.
 const CALLED: u32 = WM_APP + 2;
+/// A escolha mudou, e todos os avisos dessa mudança já passaram.
+const SETTLE: u32 = WM_APP + 3;
 /// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
 const PATIENCE: Duration = Duration::from_millis(50);
 
@@ -108,14 +112,26 @@ struct App {
     by_mouse: Cell<bool>,
     /// O item cujo nome está sendo editado.
     renaming: RefCell<Option<(u32, Row)>>,
-    /// Enquanto o menu do botão direito está aberto: o item dele, o submenu do Windows e o que o Explorer pôs lá.
-    menu_row: RefCell<Option<Row>>,
+    /// Enquanto o menu do botão direito está aberto: os itens dele, o submenu do Windows e o que o Explorer pôs lá.
+    menu_rows: RefCell<Option<Rc<[Row]>>>,
     more: Cell<HMENU>,
     shell: RefCell<Option<Rc<ShellMenu>>>,
-    /// O item escolhido, e não só a posição: a lista muda sozinha, e abrir o que passou a ocupar o lugar seria um desastre.
-    chosen: RefCell<Option<(u32, Row)>>,
+    /// O que está escolhido, nas posições da lista que está na tela.
+    selection: RefCell<Selection>,
+    /// O número que o cliente deu a esta escolha. Zero antes da primeira de cada busca.
+    revision: Cell<u64>,
+    /// Quem está mexendo na escolha é o programa, e não a pessoa.
+    applying: Cell<bool>,
+    /// A escolha mudou e o serviço ainda não foi avisado.
+    unsettled: Cell<bool>,
+    /// O item, quando há um só, e não apenas a posição: a lista muda sozinha, e abrir o que passou a ocupar o lugar seria um desastre.
+    only: RefCell<Option<(u32, Row)>>,
     /// Alguém já escolheu um item nesta busca. Se ele sumir do disco, Enter não pode cair no primeiro da lista.
     picked: Cell<bool>,
+    /// O que está escrito no rodapé.
+    noted: RefCell<String>,
+    /// Alguma linha foi desenhada em branco porque ainda não tinha chegado.
+    has_blank: Cell<bool>,
     /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
     asked: RefCell<String>,
     query: RefCell<Query>,
@@ -238,7 +254,6 @@ pub fn run() -> io::Result<()> {
             WS_TABSTOP
                 | LVS_REPORT
                 | LVS_OWNERDATA
-                | LVS_SINGLESEL
                 | LVS_SHOWSELALWAYS
                 | LVS_EDITLABELS
                 | LVS_SHAREIMAGELISTS,
@@ -274,11 +289,17 @@ pub fn run() -> io::Result<()> {
             is_on_top: Cell::new(false),
             by_mouse: Cell::new(false),
             renaming: RefCell::new(None),
-            menu_row: RefCell::new(None),
+            menu_rows: RefCell::new(None),
             more: Cell::new(std::ptr::null_mut()),
             shell: RefCell::new(None),
-            chosen: RefCell::new(None),
+            selection: RefCell::default(),
+            revision: Cell::new(0),
+            applying: Cell::new(false),
+            unsettled: Cell::new(false),
+            only: RefCell::new(None),
             picked: Cell::new(false),
+            noted: RefCell::default(),
+            has_blank: Cell::new(false),
             asked: RefCell::default(),
             query: RefCell::default(),
             palette: Cell::new(Palette::current()),
@@ -794,8 +815,9 @@ impl App {
         send(self.list, LVM_GETITEMRECT, at, (&raw mut area) as isize);
         let p = self.palette.get();
         // O estado que vem no aviso diz que toda linha está escolhida quando a lista perde o foco.
-        let state = send(self.list, LVM_GETITEMSTATE, at, LVIS_SELECTED as isize);
-        let is_chosen = state as u32 & LVIS_SELECTED != 0;
+        let mask = LVIS_SELECTED | LVIS_FOCUSED;
+        let state = send(self.list, LVM_GETITEMSTATE, at, mask as isize) as u32;
+        let is_chosen = state & LVIS_SELECTED != 0;
         let back = if is_chosen {
             p.chosen
         } else if draw.uItemState & CDIS_HOT != 0 {
@@ -821,11 +843,20 @@ impl App {
             };
             paint::fill(dc, &bar, p.accent);
         }
+        // Com um item só, a cor da linha já diz onde o teclado está. Com vários, ou com Ctrl e setas, não.
+        // SAFETY: a chamada só consulta.
+        let has_focus = state & LVIS_FOCUSED != 0 && unsafe { GetFocus() } == self.list;
+        if has_focus && self.selection.borrow().items.only() != Some(at as u32) {
+            for edge in edges(&row, self.scale(1).max(1)) {
+                paint::fill(dc, &edge, p.accent);
+            }
+        }
         if self.view.borrow().row(at as u32).is_none() {
             self.need(at as i32, at as i32);
         }
         let view = self.view.borrow();
         let Some(item) = view.row(at as u32) else {
+            self.has_blank.set(true);
             return CDRF_SKIPDEFAULT as LRESULT;
         };
         let ink = |text| Ink {
@@ -987,6 +1018,7 @@ impl App {
     fn handle(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match message {
             ARRIVED => self.arrived(),
+            SETTLE => self.settle(),
             CALLED => {
                 // SAFETY: a janela é nossa.
                 unsafe {
@@ -1103,14 +1135,7 @@ impl App {
                     let hint = &*(l as *const NMLVCACHEHINT);
                     self.need(hint.iFrom, hint.iTo);
                 }
-                LVN_ITEMCHANGED => {
-                    let change = &*(l as *const NMLISTVIEW);
-                    if change.uNewState & LVIS_SELECTED != 0 && change.iItem >= 0 {
-                        self.choose(change.iItem as u32);
-                    } else if self.selected().is_none() {
-                        self.chosen.replace(None);
-                    }
-                }
+                LVN_ITEMCHANGED | LVN_ODSTATECHANGED => self.choice_changed(l),
                 LVN_COLUMNCLICK => {
                     let at = (*(l as *const NMLISTVIEW)).iSubItem as usize;
                     let column = self.columns.borrow().get(at).copied();
@@ -1183,9 +1208,13 @@ impl App {
         if self.renaming.borrow().is_some() {
             return;
         }
+        self.settle();
         let view = self.client.view();
+        let is_new = self.view.borrow().serial != view.serial;
+        if !is_new && self.is_early(&view) {
+            return;
+        }
         let old = self.view.replace(view.clone());
-        let is_new = old.serial != view.serial;
         if is_new && view.serial == self.serial.get() {
             self.query.replace(Query::parse(&self.asked.borrow()));
         }
@@ -1195,47 +1224,57 @@ impl App {
             } else {
                 LVSICF_NOSCROLL | LVSICF_NOINVALIDATEALL
             };
+            // Diminuir a lista solta o que estava escolhido no fim dela, e isso não é a pessoa mudando de ideia.
+            self.applying.set(true);
             send(
                 self.list,
                 LVM_SETITEMCOUNT,
                 view.total as usize,
                 keep as isize,
             );
+            self.applying.set(false);
         }
         if is_new {
-            self.select(None);
-            self.picked.set(false);
+            self.forget_choice();
             if view.total > 0 {
                 send(self.list, LVM_ENSUREVISIBLE, 0, 0);
             }
-        } else {
-            let chosen = self.chosen.borrow().clone();
-            if let Some((at, row)) = chosen {
-                let now = view.find(at, &row);
-                // Fora do pedaço que chegou não dá para saber onde o item foi parar, e só a rolagem para longe causa isso.
-                if now != Some(at) && (now.is_some() || view.row(at).is_some()) {
-                    self.select(now);
-                }
-            }
+        } else if old.list != view.list {
+            self.follow_choice(&view);
         }
-        // SAFETY: a janela é nossa, e o retângulo nulo quer dizer ela toda.
-        unsafe { InvalidateRect(self.list, std::ptr::null(), 0) };
-        let has_changed = old.total != view.total || old.space != view.space;
-        if is_new || has_changed || old.status != view.status {
-            let now = match view.status {
-                Status::Ready => summary(Local::current(), view.total, view.space),
-                _ => self.explanation(),
-            };
+        // Cada clique também traz uma resposta, e ela não muda nenhuma linha.
+        let is_same = !is_new && old.list == view.list && old.rows == view.rows;
+        if self.has_blank.replace(false) || !is_same || old.status != view.status {
+            repaint(self.list);
+        }
+        self.note();
+    }
+
+    /// Acerta o rodapé.
+    fn note(&self) {
+        let view = self.view.borrow();
+        let many = self.selection.borrow().items.len();
+        let now = match view.status {
+            // O espaço dos escolhidos vem do serviço, logo depois do clique.
+            Status::Ready if many > 1 && view.revision != self.revision.get() => return,
+            Status::Ready if many > 1 => {
+                summary_of_chosen(Local::current(), many, view.total, view.chosen_space)
+            }
+            Status::Ready => summary(Local::current(), view.total, view.space),
+            _ => self.explanation(),
+        };
+        if *self.noted.borrow() != now {
             // SAFETY: a janela é nossa e o texto termina em zero.
             unsafe { SetWindowTextW(self.foot, wide(&now).as_ptr()) };
+            self.noted.replace(now);
         }
     }
 
     fn need(&self, from: i32, to: i32) {
         let (from, to) = (from.max(0) as u32, to.max(0) as u32 + 1);
         let view = self.client.rows(from..to, PATIENCE);
-        // Um resultado de outra busca muda o tamanho da lista, e isso é assunto do aviso que já está a caminho.
-        if view.serial == self.view.borrow().serial && view.total == self.view.borrow().total {
+        // Outra lista tem outro tamanho e outras posições, e isso é assunto do aviso que já está a caminho.
+        if view.serial == self.view.borrow().serial && view.list == self.view.borrow().list {
             self.view.replace(view);
         }
     }
@@ -1312,38 +1351,11 @@ impl App {
         u32::try_from(at).ok()
     }
 
-    fn choose(&self, at: u32) {
-        if self.view.borrow().row(at).is_none() {
-            self.need(at as i32, at as i32);
-        }
-        let row = self.view.borrow().row(at).cloned();
-        self.picked.set(true);
-        self.chosen.replace(row.map(|row| (at, row)));
-    }
-
-    fn select(&self, at: Option<u32>) {
-        let mask = LVIS_SELECTED | LVIS_FOCUSED;
-        let mut item = LVITEMW {
-            stateMask: mask,
-            ..Default::default()
-        };
-        // Posição -1 vale para todos os itens.
-        send(
-            self.list,
-            LVM_SETITEMSTATE,
-            usize::MAX,
-            (&raw const item) as isize,
-        );
-        self.chosen.replace(None);
-        if let Some(at) = at {
-            item.state = mask;
-            send(
-                self.list,
-                LVM_SETITEMSTATE,
-                at as usize,
-                (&raw const item) as isize,
-            );
-        }
+    /// De onde as setas partem: o último item em que se mexeu, se ele estiver escolhido.
+    fn current(&self) -> Option<u32> {
+        let selection = self.selection.borrow();
+        let focus = selection.focus.filter(|at| selection.items.has(*at));
+        focus.or_else(|| self.selected())
     }
 
     /// Anda na lista sem tirar o cursor do campo de busca.
@@ -1352,10 +1364,22 @@ impl App {
         if total == 0 {
             return;
         }
+        self.settle();
         let page = send(self.list, LVM_GETCOUNTPERPAGE, 0, 0).max(1) as u32;
-        let to = next_place(self.selected(), key, page, total);
+        let to = next_place(self.current(), key, page, total);
         self.select(Some(to));
         send(self.list, LVM_ENSUREVISIBLE, to as usize, 0);
+    }
+
+    /// Estende a escolha a partir do campo de busca. Daí em diante quem anda é a lista, com o foco nela.
+    fn stretch(&self, message: &MSG) {
+        self.settle();
+        if self.selection.borrow().items.is_empty() {
+            return self.walk(message.wParam as VIRTUAL_KEY);
+        }
+        // SAFETY: a janela é nossa.
+        unsafe { SetFocus(self.list) };
+        send(self.list, WM_KEYDOWN, message.wParam, message.lParam);
     }
 
     fn set_order(&self, order: (Order, bool)) {
@@ -1376,27 +1400,31 @@ impl App {
         if self.view.borrow().serial != self.serial.get() {
             return;
         }
+        self.settle();
         if action.may_guess() && !self.picked.get() && self.view.borrow().total > 0 {
             self.select(Some(0));
         }
-        let chosen = self.chosen.borrow().clone();
-        if let Some((_, row)) = chosen {
-            self.act_on(action, &row);
+        if self.selection.borrow().items.is_empty() {
+            return;
+        }
+        match self.chosen_rows() {
+            Ok(rows) => self.act_on(action, &rows),
+            Err(trouble) => self.explain(trouble),
         }
     }
 
-    fn act_on(&self, action: Action, row: &Row) {
-        if !action.suits(row) {
+    fn act_on(&self, action: Action, rows: &[Row]) {
+        if !action.suits(rows) {
             warn_if(true);
         } else if action == Action::Rename {
             // A edição acontece na linha escolhida, que pode ter mudado enquanto um menu estava aberto.
-            let is_here = self.chosen.borrow().as_ref().is_some_and(|c| c.1 == *row);
+            let is_here = self.only.borrow().as_ref().is_some_and(|c| c.1 == rows[0]);
             warn_if(!is_here);
             if is_here {
                 self.start_rename();
             }
-        } else {
-            warn_if(actions::run(action, row, self.window).is_err());
+        } else if self.is_sure(action, rows) {
+            warn_if(actions::run(action, rows, self.window).is_err());
         }
     }
 
@@ -1466,10 +1494,15 @@ impl App {
             VK_RETURN => self.act(Action::Open),
             VK_C if ctrl && shift => self.act(Action::CopyPath),
             VK_C if ctrl && !(in_edit && self.has_selected_text()) => self.act(Action::Copy),
+            // Com o campo vazio não há letra para marcar.
+            VK_A if ctrl && !shift && (!in_edit || self.asked.borrow().is_empty()) => {
+                self.select_all();
+            }
             VK_F if ctrl => self.focus_search(),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {
                 self.walk(message.wParam as VIRTUAL_KEY);
             }
+            VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl => self.stretch(message),
             VK_APPS => self.menu_by_key(),
             VK_TAB => self.next_stop(message.hwnd, shift),
             VK_ESCAPE => {
@@ -1510,6 +1543,15 @@ fn summary(local: &Local, total: u32, space: u64) -> String {
         return format!("{count} {items}");
     }
     format!("{count} {items} · {}", local.size(space))
+}
+
+/// A linha de baixo com vários itens escolhidos.
+fn summary_of_chosen(local: &Local, many: u32, total: u32, space: u64) -> String {
+    let line = text()
+        .chosen
+        .replace('*', &local.count(many as u64))
+        .replace('#', &local.count(total as u64));
+    format!("{line} · {}", local.size(space))
 }
 
 /// Passa os trechos de bytes do nome para as posições em UTF-16, que é como o texto é desenhado.
@@ -1598,6 +1640,12 @@ mod tests {
         assert_eq!(summary(local, 0, 0), format!("0 {many}"));
         assert_eq!(summary(local, 1, 512), format!("1 {one} · 512 B"));
         assert_eq!(summary(local, 20, 0), format!("20 {many} · 0 B"));
+        let line = summary_of_chosen(local, 3, 61, 512);
+        assert!(
+            line.starts_with('3') && line.ends_with(" · 512 B"),
+            "{line}"
+        );
+        assert!(line.contains("61") && !line.contains(['*', '#']), "{line}");
     }
 
     #[test]
