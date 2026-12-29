@@ -1977,7 +1977,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
     ];
     // Na ordem da tela, as linhas do disco que cada exemplo acha. Uma pasta tem o tamanho do que há dentro dela, e as duas últimas são os próprios discos.
     const DISKS: [&str; 2] = ["C:", "D:"];
-    let expected: [&[usize]; 19] = [
+    let expected: [&[usize]; 20] = [
         &[1, 3],
         &[0, 1, 3, 4, 5],
         &[0, 5],
@@ -1997,6 +1997,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         &[7, 8, 9],
         &[3],
         &[3],
+        &[5],
     ];
     let english = [
         ("fotos", "photos"),
@@ -2027,10 +2028,20 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         for (at, (path, size, day)) in disk.into_iter().enumerate() {
             let path = said(path);
             let (folder, name) = path.rsplit_once('\\').unwrap();
+            // Uma cópia feita hoje de uma imagem antiga: o Windows mantém a data de modificação e muda a de criação.
+            let born = if name.starts_with("backup") {
+                today
+            } else {
+                day
+            };
+            let data = Data {
+                created: born as u32 * 86_400 + 1,
+                ..about(size, day as u32 * 86_400 + 1)
+            };
             let entry = Entry {
                 parent: folders[folder],
                 is_dir: size == 0,
-                data: about(size, day as u32 * 86_400 + 1),
+                data,
                 volume: path.starts_with("D:") as u8,
                 record: 100 + at as u32,
             };
