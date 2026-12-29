@@ -10,6 +10,8 @@ pub mod client;
 #[cfg(windows)]
 pub mod com;
 #[cfg(windows)]
+pub mod content;
+#[cfg(windows)]
 pub mod design;
 #[cfg(windows)]
 pub mod disks;
@@ -49,6 +51,7 @@ pub mod text;
 pub mod theme;
 #[cfg(windows)]
 pub mod volume;
+pub mod zip;
 
 #[cfg(test)]
 mod simulation;
