@@ -17,6 +17,23 @@ pub enum What {
     Folders,
     Extension,
     Repeated,
+    /// Quantas letras o nome tem.
+    Length,
+    /// Quantas pastas há acima do item.
+    Depth,
+    /// Só o que está direto numa pasta.
+    Inside,
+    /// Pastas que têm dentro o que o valor acha.
+    Child,
+    ChildCount,
+    ChildFiles,
+    ChildFolders,
+    /// Quantos dos achados aparecem.
+    Count,
+    /// O que a coluna Tipo diz.
+    Type,
+    /// Um nome entre vários.
+    List,
     /// Uma palavra seguida de `:` que não é nenhuma das conhecidas. Nome nenhum tem isso, então só pode ser um engano.
     Unknown,
 }
@@ -24,21 +41,94 @@ pub enum What {
 impl What {
     /// O valor é um número ou uma data, e o `<` e o `>` antes dele são comparações.
     pub(crate) fn compares(self) -> bool {
-        matches!(self, Self::Size | Self::Modified)
+        matches!(
+            self,
+            Self::Size
+                | Self::Modified
+                | Self::Length
+                | Self::Depth
+                | Self::ChildCount
+                | Self::ChildFiles
+                | Self::ChildFolders
+        )
     }
 }
 
-/// No que dois arquivos precisam ser iguais para um ser a repetição do outro.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Same {
-    Name,
-    NameAndSize,
+/// No que dois arquivos precisam ser iguais para um ser a repetição do outro, um bit para cada coisa.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Same(u8);
+
+impl Same {
+    pub const NAME: Self = Self(1);
+    pub const SIZE: Self = Self(2);
+    /// O nome sem a extensão.
+    pub const PART: Self = Self(4);
+    pub const EXTENSION: Self = Self(8);
+    pub const MODIFIED: Self = Self(16);
+
+    const NAMES: [(&str, Self); 17] = [
+        ("nome", Self::NAME),
+        ("tamanho", Self::SIZE),
+        ("parte", Self::PART),
+        ("ext", Self::EXTENSION),
+        ("data", Self::MODIFIED),
+        ("name", Self::NAME),
+        ("size", Self::SIZE),
+        ("namepart", Self::PART),
+        ("stem", Self::PART),
+        ("nomesemextensao", Self::PART),
+        ("extension", Self::EXTENSION),
+        ("extensao", Self::EXTENSION),
+        ("dm", Self::MODIFIED),
+        ("date", Self::MODIFIED),
+        ("datemodified", Self::MODIFIED),
+        ("modificacao", Self::MODIFIED),
+        ("modificado", Self::MODIFIED),
+    ];
+
+    pub fn has(self, one: Self) -> bool {
+        self.0 & one.0 != 0
+    }
+
+    pub fn with(self, more: Self) -> Self {
+        Self(self.0 | more.0)
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        Self::NAMES.iter().find(|n| n.0 == name).map(|n| n.1)
+    }
+
+    /// O que já diz uma palavra como `sizedupe` ou `dupesize`.
+    fn implied(word: &str) -> Option<Self> {
+        let rest = word.strip_suffix("dupe").or(word.strip_prefix("dupe"));
+        Self::named(rest?)
+    }
+
+    /// O que a palavra `word` pede com este valor. `None` se ele não fizer sentido.
+    pub(crate) fn read(word: &str, value: &str) -> Option<Self> {
+        let known = |name: &str| Self::named(&name.replace('-', ""));
+        let parts = value.split([';', ',']).filter(|part| !part.is_empty());
+        let asked = parts
+            .map(known)
+            .try_fold(Self::default(), |all, one| Some(all.with(one?)))?;
+        if let Some(implied) = Self::implied(word) {
+            return (asked == Self::default()).then_some(implied);
+        }
+        Some(match asked {
+            Self(0) if word == "dupe" => Self::NAME,
+            Self(0) => Self::NAME.with(Self::SIZE),
+            asked => asked,
+        })
+    }
+
+    /// Sempre igual para o mesmo pedido, seja como for que ele tenha sido escrito.
+    pub(crate) fn plain(self) -> String {
+        let names = Self::NAMES[..5].iter().filter(|n| self.has(n.1));
+        names.map(|n| n.0).collect::<Vec<_>>().join(";")
+    }
 }
 
-/// A palavra do Everything, que sozinha olha só o nome. Quem já a usa espera por isso.
-pub(crate) const DUPE: &str = "dupe:";
-
-const NAMES: [(&str, What); 11] = [
+const NAMES: [(&str, What); 52] = [
     ("tamanho", What::Size),
     ("size", What::Size),
     ("data", What::Modified),
@@ -50,7 +140,54 @@ const NAMES: [(&str, What); 11] = [
     ("repetidos", What::Repeated),
     ("repeated", What::Repeated),
     ("dupe", What::Repeated),
+    ("len", What::Length),
+    ("length", What::Length),
+    ("namelen", What::Length),
+    ("namelength", What::Length),
+    ("filenamelen", What::Length),
+    ("filenamelength", What::Length),
+    ("comprimento", What::Length),
+    ("depth", What::Depth),
+    ("parents", What::Depth),
+    ("parentcount", What::Depth),
+    ("profundidade", What::Depth),
+    ("nivel", What::Depth),
+    ("parent", What::Inside),
+    ("infolder", What::Inside),
+    ("nosubfolders", What::Inside),
+    ("napasta", What::Inside),
+    ("dentro", What::Inside),
+    ("semsubpastas", What::Inside),
+    ("child", What::Child),
+    ("childname", What::Child),
+    ("filho", What::Child),
+    ("contem", What::Child),
+    ("childcount", What::ChildCount),
+    ("quantositens", What::ChildCount),
+    ("itens", What::ChildCount),
+    ("childfilecount", What::ChildFiles),
+    ("quantosarquivos", What::ChildFiles),
+    ("childfoldercount", What::ChildFolders),
+    ("quantaspastas", What::ChildFolders),
+    ("count", What::Count),
+    ("maxcount", What::Count),
+    ("maximo", What::Count),
+    ("limite", What::Count),
+    ("type", What::Type),
+    ("tipo", What::Type),
+    ("filelist", What::List),
+    ("lista", What::List),
+    ("nomes", What::List),
+    ("datemodified", What::Modified),
+    ("modificado", What::Modified),
+    ("modificacao", What::Modified),
 ];
+
+fn known(name: &str) -> Option<What> {
+    let known = NAMES.iter().find(|n| n.0 == name).map(|n| n.1);
+    known.or_else(|| Same::implied(name).map(|_| What::Repeated))
+}
+
 const UNITS: [(&str, u64); 10] = [
     ("", 1),
     ("b", 1),
@@ -85,7 +222,7 @@ pub(crate) fn head(text: &str, how: How) -> Head {
             Some(Twist::Files) => Some(What::Files),
             Some(Twist::Folders) => Some(What::Folders),
             Some(_) => head.what,
-            None => NAMES.iter().find(|n| n.0 == name).map(|n| n.1).or_else(|| {
+            None => known(&name).or_else(|| {
                 // Uma letra só é um disco.
                 let is_word = name.len() > 1 && name.chars().all(char::is_alphanumeric);
                 (is_word && head.len == 0).then_some(What::Unknown)
@@ -113,37 +250,6 @@ fn name_at(text: &str) -> Option<(String, usize)> {
 pub(crate) fn is_unit(text: &str) -> bool {
     text.len() == 2 && UNITS.iter().any(|u| u.0 == text)
 }
-/// `nome` ou nada, que quer dizer nome e tamanho, para o menu reconhecer o termo escrito de qualquer jeito. O que não for nenhum dos dois fica como está.
-pub(crate) fn one_way(value: &str, is_dupe: bool) -> String {
-    let parts = value.split([';', ',']).filter(|part| !part.is_empty());
-    let (mut name, mut size) = (false, false);
-    for part in parts {
-        match part {
-            "nome" | "name" => name = true,
-            "tamanho" | "size" => size = true,
-            _ => return value.to_owned(),
-        }
-    }
-    let way = match (name, size) {
-        (true, false) => NAME,
-        (false, false) if is_dupe => NAME,
-        (false, true) => value,
-        _ => "",
-    };
-    way.to_owned()
-}
-
-const NAME: &str = "nome";
-
-/// O que [`phrase::Term::value`] diz de um termo de repetidos. Só pelo tamanho não vale: quase todo arquivo pequeno tem outro do mesmo tamanho.
-pub fn repeated(value: &str) -> Option<Same> {
-    match value {
-        "" => Some(Same::NameAndSize),
-        NAME => Some(Same::Name),
-        _ => None,
-    }
-}
-
 /// Se maiúsculas e acentos não mudam o que este texto acha.
 pub fn ignores_case(text: &str) -> bool {
     let pieces = phrase::read(text);
@@ -158,9 +264,13 @@ pub fn ignores_case(text: &str) -> bool {
 pub fn says(text: &str, what: What, term: &str) -> bool {
     let values = |text: &str| -> Vec<Option<String>> {
         let pieces = phrase::read(text);
+        let is_within = within_child(&pieces);
         let is_or = |at: usize| pieces.get(at).is_some_and(Piece::is_or);
         let (mut depth, mut out) = (0, Vec::new());
         for (at, piece) in pieces.iter().enumerate() {
+            if is_within[at] {
+                continue;
+            }
             match piece {
                 Piece::Open(_) => depth += 1,
                 Piece::Close(_) => depth -= 1,
@@ -175,6 +285,23 @@ pub fn says(text: &str, what: What, term: &str) -> bool {
         out
     };
     values(text) == values(term)
+}
+
+/// Os pedaços que estão num `contém:<…>`. Eles falam do que há nas pastas, e não do que está na lista.
+fn within_child(pieces: &[Piece]) -> Vec<bool> {
+    let mut depth = 0;
+    let each = pieces.iter().map(|piece| {
+        match piece {
+            Piece::Open(open) if depth > 0 || open.child.is_some() => depth += 1,
+            Piece::Close(_) if depth > 0 => {
+                depth -= 1;
+                return true;
+            }
+            _ => {}
+        }
+        depth > 0
+    });
+    each.collect()
 }
 
 /// O mesmo texto com `term` no lugar do que ele dizia sobre `what`. Vazio só tira.
@@ -213,10 +340,12 @@ fn angled(text: &str, what: What) -> String {
     let mut out = text.to_owned();
     // Os grupos abertos: onde começam e se já apareceu o termo.
     let mut open: Vec<(usize, bool)> = Vec::new();
-    for piece in phrase::read(text) {
-        match &piece {
+    let pieces = phrase::read(text);
+    let is_within = within_child(&pieces);
+    for (piece, is_within) in pieces.iter().zip(is_within) {
+        match piece {
             Piece::Open(_) => open.push((piece.place().end - 1, false)),
-            Piece::Term(term) if term.what == Some(what) => {
+            Piece::Term(term) if term.what == Some(what) && !is_within => {
                 open.iter_mut().for_each(|group| group.1 = true);
             }
             Piece::Close(end) => {
@@ -236,11 +365,15 @@ fn angled(text: &str, what: What) -> String {
 fn place_of(text: &str, what: What) -> Option<Range<usize>> {
     let is_link = |c: char| c == '|' || c.is_whitespace();
     let pieces = phrase::read(text);
+    let is_within = within_child(&pieces);
     let is_empty_group = |at: usize| {
-        matches!(pieces[at], Piece::Open(_)) && matches!(pieces[at + 1], Piece::Close(_))
+        !is_within[at]
+            && matches!(pieces[at], Piece::Open(_))
+            && matches!(pieces[at + 1], Piece::Close(_))
     };
     let (at, len) = pieces.iter().enumerate().find_map(|(at, piece)| {
-        let is_wanted = matches!(piece, Piece::Term(term) if term.what == Some(what));
+        let is_wanted =
+            !is_within[at] && matches!(piece, Piece::Term(term) if term.what == Some(what));
         (is_wanted.then_some((at, 1))).or_else(|| is_empty_group(at).then_some((at, 2)))
     })?;
     let (mut start, mut end) = (pieces[at].place().start, pieces[at + len - 1].place().end);
@@ -267,6 +400,49 @@ fn drop_loose_end(text: &mut String) {
     }
 }
 
+/// Os valores que um termo aceita, em faixas que não contam o próprio fim.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Limits(Vec<Range<u64>>);
+
+impl Limits {
+    pub fn has(&self, value: u64) -> bool {
+        self.0.iter().any(|range| range.contains(&value))
+    }
+}
+
+/// Lê uma lista de valores separados por `;`, em que basta um servir, e um `!` ou `!=` antes de cada um para valer o contrário. Abaixo de `least` nada serve. As respostas são as de [`between`].
+fn limits(
+    value: &str,
+    least: u64,
+    point: impl Fn(&str) -> Option<Point>,
+) -> Option<Option<Limits>> {
+    let mut out = Vec::new();
+    for part in value.split(';') {
+        let rest = part.strip_prefix("!=").or_else(|| part.strip_prefix('!'));
+        let Some(range) = between(rest.unwrap_or(part), &point)? else {
+            continue;
+        };
+        if rest.is_some() {
+            out.extend([least..range.start, range.end..u64::MAX]);
+        } else {
+            out.push(range.start.max(least)..range.end);
+        }
+    }
+    Some((!out.is_empty()).then_some(Limits(out)))
+}
+
+/// Um número inteiro, como em `comprimento:>200`. As respostas são as de [`sizes`].
+pub fn counts(value: &str) -> Option<Option<Limits>> {
+    limits(value, 0, |text| {
+        let (value, _) = number(text).filter(|n| n.1 == 0)?;
+        let exact = value..value.saturating_add(1);
+        Some(Point {
+            shown: exact.clone(),
+            exact,
+        })
+    })
+}
+
 /// Um valor escrito, como `10mb` ou `06/2024`.
 struct Point {
     /// Para comparar com `>` e `<` e para as pontas de uma faixa.
@@ -291,7 +467,7 @@ fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Option<
     }
     let rest = value.trim_start_matches(['>', '<', '=']);
     let sign = &value[..value.len() - rest.len()];
-    if !["", "=", ">", ">=", "<", "<="].contains(&sign) {
+    if !["", "=", "==", ">", ">=", "<", "<="].contains(&sign) {
         return None;
     }
     if rest.is_empty() {
@@ -303,7 +479,7 @@ fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Option<
         ">=" => exact.start..u64::MAX,
         "<" => 0..exact.start,
         "<=" => 0..exact.end,
-        "=" => exact,
+        "=" | "==" => exact,
         _ => shown,
     }))
 }
@@ -329,7 +505,26 @@ fn number(text: &str) -> Option<(u64, u32)> {
     Some((groups.concat().parse().ok()?, decimals))
 }
 
+/// As faixas de tamanho do Explorer e do Everything, cada uma até o seu limite e a partir do anterior.
+const SIZES: [(&str, &str, u64); 7] = [
+    ("vazio", "empty", 0),
+    ("minusculo", "tiny", 10 << 10),
+    ("pequeno", "small", 100 << 10),
+    ("medio", "medium", 1 << 20),
+    ("grande", "large", 16 << 20),
+    ("enorme", "huge", 128 << 20),
+    ("gigantesco", "gigantic", u64::MAX - 1),
+];
+
 fn size(text: &str) -> Option<Point> {
+    if let Some(at) = SIZES.iter().position(|s| s.0 == text || s.1 == text) {
+        let start = at.checked_sub(1).map_or(0, |before| SIZES[before].2 + 1);
+        let exact = start..SIZES[at].2 + 1;
+        return Some(Point {
+            shown: exact.clone(),
+            exact,
+        });
+    }
     let at = text.find(|c: char| c.is_alphabetic());
     let (digits, unit) = text.split_at(at.unwrap_or(text.len()));
     let unit = UNITS.iter().find(|u| u.0 == unit)?.1 as u128;
@@ -428,21 +623,19 @@ pub fn extensions(value: &str) -> Option<Option<Vec<Pattern>>> {
 }
 
 /// Os limites de tamanho, em bytes. `None` se não deu para entender, e `Some(None)` se ainda falta o valor.
-pub fn sizes(value: &str) -> Option<Option<Range<u64>>> {
-    between(value, size)
+pub fn sizes(value: &str) -> Option<Option<Limits>> {
+    limits(value, 0, size)
 }
 
 /// Os limites de data, em segundos desde 1970. Zero fica sempre de fora, porque quer dizer que o disco não tem a data.
-pub fn dates(value: &str, calendar: &Calendar) -> Option<Option<Range<u64>>> {
-    let point = |text: &str| {
+pub fn dates(value: &str, calendar: &Calendar) -> Option<Option<Limits>> {
+    limits(value, 1, |text: &str| {
         let exact = calendar.seconds(days(text, calendar)?);
         Some(Point {
             shown: exact.clone(),
             exact,
         })
-    };
-    let limits = between(value, point)?;
-    Some(limits.map(|l| l.start.max(1)..l.end))
+    })
 }
 
 #[cfg(test)]
@@ -450,6 +643,7 @@ mod tests {
     use super::*;
     use crate::calendar::Habits;
     use crate::phrase::terms as split;
+    use crate::search::Query;
 
     const KB: u64 = 1 << 10;
     const MB: u64 = 1 << 20;
@@ -485,8 +679,15 @@ mod tests {
             (">1.", 2..MAX),
         ];
         for (text, wanted) in cases {
-            assert_eq!(sizes(text), Some(Some(wanted)), "{text}");
+            assert_eq!(sizes(text), Some(Some(Limits(vec![wanted]))), "{text}");
         }
+        let two = |a, b| Some(Some(Limits(vec![a, b])));
+        assert_eq!(sizes("!=0"), two(0..0, 1..MAX));
+        assert_eq!(sizes("!1mb..2mb"), two(0..MB, 2 * MB + 1..MAX));
+        assert_eq!(sizes("0;>=1gb"), two(0..1, GB..MAX));
+        assert_eq!(sizes("vazio;medium"), two(0..1, 100 * KB + 1..MB + 1));
+        let above = 128 * MB + 1..MAX;
+        assert_eq!(sizes(">enorme"), Some(Some(Limits(vec![above]))));
         for text in ["", ">", "<=", ".."] {
             assert_eq!(sizes(text), Some(None), "{text}");
         }
@@ -559,11 +760,14 @@ mod tests {
         ];
         for (text, wanted) in cases {
             let found = dates(text, &calendar(false));
-            assert_eq!(found, Some(Some(wanted)), "{text}");
+            assert_eq!(found, Some(Some(Limits(vec![wanted]))), "{text}");
         }
         // Antes de 1970 o índice não tem data nenhuma.
-        let old = dates("1960", &calendar(false)).flatten();
-        assert!(old.unwrap().is_empty());
+        let old = dates("1960", &calendar(false)).flatten().unwrap();
+        assert!(old.0[0].is_empty());
+        // Um arquivo sem data também não é "de outro dia".
+        let other = dates("!hoje", &calendar(false)).flatten().unwrap();
+        assert!(!other.has(0) && other.has(1) && !other.has(at(2026, 12, 28)));
         for text in ["", ">=", ".."] {
             assert_eq!(dates(text, &calendar(false)), Some(None), "{text}");
         }
@@ -591,7 +795,7 @@ mod tests {
     fn dia_e_mes_seguem_a_regiao() {
         let first = |text, month_first| {
             let found = dates(text, &calendar(month_first));
-            found.unwrap().unwrap().start
+            found.unwrap().unwrap().0[0].start
         };
         assert_eq!(first("06/07/2024", false), at(2024, 7, 6));
         assert_eq!(first("06/07/2024", true), at(2024, 6, 7));
@@ -699,13 +903,61 @@ mod tests {
         }
     }
 
+    /// A referência cita cada palavra que a busca aceita, e tudo o que ela mostra é entendido.
+    #[test]
+    fn referencia_esta_em_dia() {
+        let page = include_str!("../docs/busca.md").replace("\\|", "|");
+        let codes: Vec<&str> = page.split('`').skip(1).step_by(2).collect();
+        let known = NAMES.iter().map(|n| n.0).chain(crate::how::names());
+        for name in known {
+            let is_cited = |code: &&str| name_at(code).is_some_and(|(cited, _)| cited == name);
+            assert!(codes.iter().any(is_cited), "{name}");
+        }
+        for line in page.lines().filter(|line| line.starts_with("| `")) {
+            let mut examples = line
+                .split(" | ")
+                .next()
+                .unwrap()
+                .split('`')
+                .skip(1)
+                .step_by(2);
+            assert!(examples.clone().count() > 0, "{line}");
+            let wrong = examples.find(|text| Query::parse(text).unclear().is_some());
+            assert_eq!(wrong, None);
+        }
+    }
+
+    #[test]
+    fn contagens_escritas_de_varios_jeitos() {
+        for (text, has, has_not) in [
+            ("5", &[5][..], &[4, 6][..]),
+            (">5", &[6, 1 << 40], &[5]),
+            ("<=2", &[0, 2], &[3]),
+            ("2..4", &[2, 4], &[1, 5]),
+            ("!=0", &[1, 9], &[0]),
+            ("!2..4", &[1, 5], &[2, 4]),
+            ("1;>=7", &[1, 7, 8], &[0, 2, 6]),
+            ("1;", &[1], &[0, 2]),
+        ] {
+            let limits = counts(text).unwrap().unwrap();
+            assert!(has.iter().all(|n| limits.has(*n)), "{text}");
+            assert!(!has_not.iter().any(|n| limits.has(*n)), "{text}");
+        }
+        for text in ["", ">", "!", ";"] {
+            assert_eq!(counts(text), Some(None), "{text}");
+        }
+        for text in ["a", "1kb", "1;a", "-1", "!!1"] {
+            assert_eq!(counts(text), None, "{text}");
+        }
+    }
+
     #[test]
     fn repetidos_escritos_de_varios_jeitos() {
         let read = |text: &str| {
             let terms = split(text);
             assert_eq!(terms.len(), 1, "{text}");
             assert_eq!(terms[0].what, Some(What::Repeated), "{text}");
-            repeated(&terms[0].value())
+            terms[0].same()
         };
         for text in [
             "repetidos:",
@@ -715,12 +967,25 @@ mod tests {
             "dupe:name;size",
             "dupe:SIZE,name",
         ] {
-            assert_eq!(read(text), Some(Same::NameAndSize), "{text}");
+            assert_eq!(read(text), Some(Same::NAME.with(Same::SIZE)), "{text}");
         }
         for text in ["dupe:", "dupe:name", "repetidos:nome", "repetidos:nome;"] {
-            assert_eq!(read(text), Some(Same::Name), "{text}");
+            assert_eq!(read(text), Some(Same::NAME), "{text}");
         }
-        for text in ["repetidos:foto", "dupe:size", "repetidos:data;nome"] {
+        for text in [
+            "sizedupe:",
+            "size-dupe:",
+            "dupe-size:",
+            "dupe:size",
+            "repetidos:tamanho",
+        ] {
+            assert_eq!(read(text), Some(Same::SIZE), "{text}");
+        }
+        assert_eq!(read("namepartdupe:"), Some(Same::PART));
+        let both = Same::NAME.with(Same::MODIFIED);
+        assert_eq!(read("repetidos:data;nome"), Some(both));
+        assert_eq!(read("dupe:name;dm"), Some(both));
+        for text in ["repetidos:foto", "dupe:size;foto", "sizedupe:name"] {
             assert_eq!(read(text), None, "{text}");
         }
         // O nome procurado vem depois do espaço, sem se juntar a ele.
@@ -756,6 +1021,10 @@ mod tests {
             assert!(!size(text, "tamanho:0") && !size(text, ""), "{text}");
         }
         assert!(size("<a|b> tamanho:0", "tamanho:0"));
+        // O que se pede de dentro das pastas não limita a lista.
+        for text in ["contém:tamanho:0", "child:<a size:0>"] {
+            assert!(size(text, "") && !size(text, "tamanho:0"), "{text}");
+        }
     }
 
     #[test]
@@ -799,6 +1068,9 @@ mod tests {
         assert_eq!(size("x|<a b", "size:2"), "x|<a b> size:2");
         assert_eq!(size("x|(a|<b c |", "size:2"), "x|(a|<b c>) size:2");
         assert_eq!(size("a <", "size:2"), "a size:2");
+        assert_eq!(size("child:<a size:1", "size:2"), "child:<a size:1> size:2");
+        assert_eq!(size("child:size:1 size:3", "size:2"), "child:size:1 size:2");
+        assert_eq!(size("child:<> size:3", ""), "child:<>");
         assert_eq!(size("foto (1", "size:2"), "foto (1 size:2");
     }
 }

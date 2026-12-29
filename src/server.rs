@@ -849,11 +849,31 @@ impl Session {
             .without(&self.search.without)
             .hiding(self.not_mine(catalog));
         let hits = catalog.search(&query);
-        let space = catalog.space(&hits);
-        let list = match self.search.order {
-            Order::Name => List::Named(hits),
-            order => List::Sorted(catalog.sorted(&hits, order)),
+        let (len, most) = (hits.len(), query.most().unwrap_or(usize::MAX));
+        // Os que ficam são os primeiros que a pessoa veria, e na ordem inversa eles estão no fim.
+        let kept = if self.search.descending {
+            len.saturating_sub(most)..len
+        } else {
+            0..len.min(most)
         };
+        let is_cut = kept.len() < len;
+        let mut space = if is_cut { 0 } else { catalog.space(&hits) };
+        let list = match self.search.order {
+            Order::Name if !is_cut => List::Named(hits),
+            Order::Name => List::Sorted(hits.page(kept)),
+            order => {
+                let mut items = catalog.sorted(&hits, order);
+                if is_cut {
+                    items = items[kept].to_vec();
+                }
+                List::Sorted(items)
+            }
+        };
+        if let List::Sorted(items) = &list
+            && is_cut
+        {
+            space = catalog.space_of(items);
+        }
         Found {
             number,
             list,

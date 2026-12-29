@@ -685,7 +685,7 @@ fn raw(row: &Row) -> &str {
 /// Buscas montadas ao acaso com `|`, `!`, grupos, curingas e extensões, contra a conferência direta de cada termo.
 fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
     type Rule = fn(&Row, &[&str], &str) -> bool;
-    let terms: [(&str, Rule); 63] = [
+    let terms: [(&str, Rule); 83] = [
         ("a", |_, _, name| name.contains('a')),
         ("É", |_, _, name| name.contains('e')),
         ("\"x y\"", |_, _, name| name.contains("x y")),
@@ -783,6 +783,40 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
         ("b**", |_, path, _| {
             path.iter().any(|part| part.starts_with('b'))
         }),
+        ("comprimento:1", |r, _, _| units(r) == 1),
+        ("len:5..8", |r, _, _| (5..=8).contains(&units(r))),
+        ("arquivo:len:!=5", |r, _, _| !r.1 && units(r) != 5),
+        ("raiz:", |_, path, _| path.len() == 1),
+        ("root:d:", |_, path, _| path == ["d:"]),
+        ("depth:0", |_, path, _| path.len() == 1),
+        ("profundidade:2", |_, path, _| path.len() == 3),
+        ("parents:>2", |_, path, _| path.len() > 3),
+        ("imagem:", |r, _, _| group(r).0 == Kind::Picture),
+        ("pic:foto", |r, _, name| {
+            group(r).0 == Kind::Picture && name.contains("foto")
+        }),
+        ("doc:tamanho:>2kb", |r, _, _| {
+            group(r).0 == Kind::Document && r.2 > 2048
+        }),
+        ("dentro:c:", |_, path, _| path.len() == 2 && path[0] == "c:"),
+        ("parent:c:\\a\\", |_, path, _| {
+            path.len() == 3 && path[..2] == ["c:", "a"]
+        }),
+        ("pasta:nosubfolders:b", |r, path, _| {
+            r.1 && path.len() > 1 && path[path.len() - 2] == "b"
+        }),
+        ("tipo:\"imagem jpg\"", |r, _, name| {
+            !r.1 && name.ends_with(".jpg")
+        }),
+        ("tipo:folder", |r, _, _| r.1),
+        ("type:*PDF", |r, _, name| !r.1 && name.ends_with(".pdf")),
+        ("nomes:\"a|foto*|É\"", |_, _, name| {
+            name == "a" || name == "e" || name.starts_with("foto")
+        }),
+        ("tamanho:!=0", |r, _, _| r.2 != 0),
+        ("tamanho:0;medio", |r, _, _| {
+            r.2 == 0 || (100 * 1024 < r.2 && r.2 <= 1024 * 1024)
+        }),
     ];
     let rows: Vec<(&Row, String)> = expected
         .iter()
@@ -827,6 +861,68 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
             space_by_hand(catalog, &hits),
             "{text}"
         );
+    }
+}
+
+/// Quantas letras de 16 bits o nome tem.
+fn units(row: &Row) -> usize {
+    raw(row).encode_utf16().count()
+}
+
+/// O que se pede das pastas pelo que há nelas, contra uma volta pelos vizinhos de cada uma.
+fn check_inside(catalog: &Catalog, expected: &[Row], context: &str) {
+    let mut inside: HashMap<&str, Vec<&Row>> = HashMap::new();
+    for row in expected {
+        if let Some((folder, _)) = row.0.rsplit_once('\\') {
+            inside.entry(folder).or_default().push(row);
+        }
+    }
+    let has = |name: &str, r: &Row| folded(raw(r).as_bytes()).starts_with(name.as_bytes());
+    let count = |r: &Row, is_it: &dyn Fn(&Row) -> bool| {
+        let all = inside.get(r.0.as_str()).into_iter().flatten();
+        all.filter(|r| is_it(r)).count()
+    };
+    let any = |r: &Row, is_it: &dyn Fn(&Row) -> bool| r.1 && count(r, is_it) > 0;
+    type Rule<'a> = &'a dyn Fn(&Row) -> bool;
+    let queries: [(&str, Rule); 17] = [
+        ("vazia:", &|r| r.1 && count(r, &|_| true) == 0),
+        ("!empty:", &|r| !(r.1 && count(r, &|_| true) == 0)),
+        ("quantositens:0", &|r| r.1 && count(r, &|_| true) == 0),
+        ("childcount:>2", &|r| r.1 && count(r, &|_| true) > 2),
+        ("!childcount:>2", &|r| !r.1 || count(r, &|_| true) <= 2),
+        ("childfilecount:1", &|r| r.1 && count(r, &|r| !r.1) == 1),
+        ("quantaspastas:1..2", &|r| {
+            r.1 && (1..=2).contains(&count(r, &|r| r.1))
+        }),
+        ("contém:foto*", &|r| any(r, &|r| has("foto", r))),
+        ("!child:foto*", &|r| !any(r, &|r| has("foto", r))),
+        ("child:!pasta:", &|r| any(r, &|r| !r.1)),
+        ("child:<foto*|b* pasta:>", &|r| {
+            any(r, &|r| r.1 && (has("foto", r) || has("b", r)))
+        }),
+        ("child:tamanho:>4000 !raiz:", &|r| {
+            r.0.len() > 2 && any(r, &|r| r.2 > 4000)
+        }),
+        ("raiz:child:arquivo:", &|r| {
+            r.0.len() == 2 && any(r, &|r| !r.1)
+        }),
+        ("child:child:arquivo:", &|r| any(r, &|r| any(r, &|r| !r.1))),
+        ("arquivo:child:a", &|_| false),
+        ("child: ", &|_| true),
+        ("vazia:|child:vazia:", &|r| {
+            let is_empty = |r: &Row| r.1 && count(r, &|_| true) == 0;
+            is_empty(r) || any(r, &is_empty)
+        }),
+    ];
+    for (text, rule) in queries {
+        let query = Query::read(text, &thursday());
+        assert_eq!(query.unclear(), None, "{text}");
+        let hits = catalog.search(&query);
+        let items = hits.page(0..hits.len()).into_iter();
+        let mut found: Vec<Row> = items.map(|i| row(catalog, i)).collect();
+        found.sort();
+        let wanted = expected.iter().filter(|r| rule(r));
+        assert!(found.iter().eq(wanted), "{context}, busca {text}");
     }
 }
 
@@ -1019,6 +1115,56 @@ fn check_repeated(catalog: &Catalog, expected: &[Row], context: &str) -> usize {
     count
 }
 
+/// Os arquivos iguais em cada coisa que se pode comparar, com nomes iguais ou não.
+fn check_alike(catalog: &Catalog, context: &str) {
+    type Key = (Vec<u8>, Vec<u8>, u64, u32);
+    let part = |r: &Row| {
+        let (name, extension) = (folded(raw(r).as_bytes()), group(r).1);
+        let end = if extension.is_empty() {
+            0
+        } else {
+            extension.len() + 1
+        };
+        name[..name.len() - end].to_vec()
+    };
+    let name = |r: &Row| folded(raw(r).as_bytes());
+    let none = Vec::new;
+    type Way<'a> = (&'a str, &'a dyn Fn(&Row) -> Key);
+    let ways: [Way; 8] = [
+        ("dupe:size", &|r| (none(), none(), r.2, 0)),
+        ("sizedupe:", &|r| (none(), none(), r.2, 0)),
+        ("namepartdupe:", &|r| (part(r), none(), 0, 0)),
+        ("repetidos:ext", &|r| (none(), group(r).1, 0, 0)),
+        ("dmdupe:", &|r| (none(), none(), 0, r.3)),
+        ("dupe:name;dm", &|r| (name(r), none(), 0, r.3)),
+        ("repetidos:tamanho;ext", &|r| (none(), group(r).1, r.2, 0)),
+        ("repetidos:parte;tamanho;data", &|r| {
+            (part(r), none(), r.2, r.3)
+        }),
+    ];
+    for (text, key) in ways {
+        for rest in ["", "a", "!ext:jpg"] {
+            let search = |text: &str| {
+                let hits = catalog.search(&Query::read(text, &thursday()));
+                let items = hits.page(0..hits.len()).into_iter();
+                items.map(|i| row(catalog, i)).collect::<Vec<Row>>()
+            };
+            let mut among = search(rest);
+            among.retain(|r| !r.1);
+            let mut count: HashMap<Key, usize> = HashMap::new();
+            among
+                .iter()
+                .for_each(|r| *count.entry(key(r)).or_default() += 1);
+            among.retain(|r| count[&key(r)] > 1);
+            assert_eq!(
+                search(&format!("{rest} {text}")),
+                among,
+                "{context}, {text} {rest}"
+            );
+        }
+    }
+}
+
 /// Confere tudo e devolve quantos grupos de repetidos havia.
 fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
     let mut expected: Vec<Row> = disks.iter().flat_map(Disk::rows).collect();
@@ -1039,8 +1185,10 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
     assert_eq!(found.len(), expected.len(), "{context}: item repetido");
     check_limits(catalog, &expected, context);
     check_mixed(catalog, &expected, context);
+    check_inside(catalog, &expected, context);
     check_manners(catalog, &expected, context);
     check_without(catalog, &expected, context);
+    check_alike(catalog, context);
     let repeated = check_repeated(catalog, &expected, context);
 
     let queries = [
@@ -1301,6 +1449,11 @@ fn repetidos_na_divisa_entre_threads() {
     assert_eq!(count("repetidos:nome"), names * 3);
     assert_eq!(count("repetidos:"), names * 2);
     assert_eq!(count("arquivo: !repetidos:"), names * 2);
+    // Só o maior de todos não tem par.
+    assert_eq!(count("dupe:size"), names * 4 - 1);
+    assert_eq!(count("dupe:name;ext;size"), names * 2);
+    assert_eq!(count("namepartdupe:"), names * 3);
+    assert_eq!(count("raiz:childfilecount:>9999"), 1);
     drop(catalog);
     std::fs::remove_file(path).unwrap();
 }
@@ -1313,7 +1466,8 @@ fn expressao_cansada_nao_acha_nada() {
     let path = temp_index();
     builder.finish(&path).unwrap();
     let catalog = Catalog::open(&path).unwrap();
-    for text in ["regex:a", "!regex:a", r"!regex:a\\", "foto|regex:x"] {
+    let texts = ["regex:a", "!regex:a", r"!regex:a\\", "foto|regex:x"];
+    for text in texts.into_iter().chain(["child:regex:.", "!child:regex:a"]) {
         let query = Query::parse(text);
         assert!(!catalog.search(&query).is_empty(), "{text}");
         query.tire();
@@ -2186,6 +2340,12 @@ fn janela_ve_o_disco_pelo_servico() {
             down.reverse();
             assert_eq!(up, down, "ordem {order:?}");
             assert!(up.len() > 7, "a busca precisa passar de uma página");
+            // Um limite fica com os primeiros da tela, seja qual for a direção.
+            for (is_descending, all) in [(false, up), (true, down.into_iter().rev().collect())] {
+                let few = window.search("a maximo:9 count:8", order, is_descending);
+                assert_eq!(few, all[..8], "ordem {order:?}");
+                assert_eq!(window.search("a count:9999", order, is_descending), all);
+            }
         }
 
         // O tipo e o espaço ocupado atravessam o canal.

@@ -4,7 +4,7 @@
 
 use crate::fold::folded;
 use crate::how::How;
-use crate::terms::{self, What};
+use crate::terms::{self, Same, What};
 use std::ops::Range;
 
 /// Grupos dentro de grupos. Ninguém chega perto disso escrevendo, e sem um limite um texto feito só de `<` esgotaria a pilha.
@@ -23,7 +23,9 @@ pub enum Piece {
 pub struct Open {
     pub is_not: bool,
     pub is_or: bool,
-    /// Do `!` até o `<`.
+    /// Ele diz o que uma pasta precisa ter dentro, e o que mais se pede dela.
+    pub child: Option<How>,
+    /// Do `!` até o `<`, ou até os dois-pontos de um `contém:`.
     place: Range<usize>,
 }
 
@@ -72,14 +74,18 @@ impl Term {
     /// O mesmo, já em minúsculas e sem acento.
     pub fn value(&self) -> String {
         let value = simple(self.raw());
-        match self.what {
-            Some(What::Repeated) => {
-                let is_dupe = simple(&self.text[..self.start]).ends_with(terms::DUPE);
-                terms::one_way(&value, is_dupe)
-            }
-            _ => value,
-        }
+        // Para o menu reconhecer o que ele mesmo escreve, seja como for que a pessoa o tenha escrito.
+        self.same().map_or(value, Same::plain)
     }
+
+    /// No que os repetidos deste termo são iguais. `None` se ele não fala disso, ou se não deu para entender.
+    pub fn same(&self) -> Option<Same> {
+        let is_repeated = self.what == Some(What::Repeated);
+        let words = simple(&self.text[..self.start]).replace('-', "");
+        let word = words.trim_end_matches(':').rsplit(':').next()?;
+        is_repeated.then(|| Same::read(word, &simple(self.raw())))?
+    }
+
     /// Se a palavra seguinte ainda faz parte deste termo, como em `tamanho:> 1 gb`.
     fn goes_on(&self, next: &str) -> bool {
         let is_open = self.text.ends_with([':', '>', '<', '=']) || self.text.ends_with("..");
@@ -88,7 +94,10 @@ impl Term {
                 let ends_in_number = self.text.ends_with(|c: char| c.is_ascii_digit());
                 is_open || (ends_in_number && terms::is_unit(&simple(next)))
             }
-            Some(What::Modified) => is_open,
+            Some(what) if what.compares() => is_open,
+            Some(What::Inside | What::Count | What::Type | What::List) => {
+                self.text.len() == self.start
+            }
             Some(What::Extension) => self.text.ends_with([':', ';', ',']),
             Some(What::Repeated) => self.text.ends_with([';', ',']),
             _ => false,
@@ -153,7 +162,7 @@ pub(crate) fn missing_ends(text: &str) -> String {
         .filter_map(|bracket| match bracket {
             Bracket::Angle => Some('>'),
             Bracket::Round => Some(')'),
-            Bracket::Letter => None,
+            Bracket::Letter | Bracket::Child => None,
         });
     ends.collect()
 }
@@ -164,6 +173,8 @@ enum Bracket {
     Round,
     /// Um parêntese que é parte de um nome. Lembrar dele faz o seu par também ser.
     Letter,
+    /// Um `contém:`, que acaba sozinho depois do primeiro termo ou do primeiro grupo.
+    Child,
 }
 
 #[derive(Default)]
@@ -202,6 +213,7 @@ impl Reader<'_> {
             match letter {
                 _ if letter.is_whitespace() => self.at += letter.len_utf8(),
                 '|' => {
+                    self.end_children();
                     self.at += 1;
                     self.forget_signs();
                     let last = self.out.last();
@@ -214,9 +226,25 @@ impl Reader<'_> {
                 }
                 '<' | '(' if self.starts_group() => self.enter(self.how()),
                 '>' if self.open.contains(&Bracket::Angle) => self.leave(Bracket::Angle),
-                ')' if self.open.last() == Some(&Bracket::Round) => self.leave(Bracket::Round),
+                ')' if self.is_in_round() => self.leave(Bracket::Round),
                 _ => self.term(),
             }
+        }
+    }
+
+    /// Se um `)` aqui fecha um grupo.
+    fn is_in_round(&self) -> bool {
+        let mut open = self.open.iter().rev();
+        open.find(|bracket| **bracket != Bracket::Child) == Some(&Bracket::Round)
+    }
+
+    /// Fecha os `contém:` que já têm o que pedir, ou que já não vão ter.
+    fn end_children(&mut self) {
+        let last = |open: &[Bracket]| open.iter().rposition(|b| *b != Bracket::Letter);
+        while let Some(at) = last(&self.open).filter(|at| self.open[*at] == Bracket::Child) {
+            self.open.truncate(at);
+            self.ways.pop();
+            self.out.push(Piece::Close(self.at..self.at));
         }
     }
 
@@ -247,6 +275,7 @@ impl Reader<'_> {
         self.out.push(Piece::Open(Open {
             is_not: self.is_not,
             is_or: self.is_or,
+            child: None,
             place: start..self.at,
         }));
         self.open.push(if is_angle {
@@ -260,7 +289,7 @@ impl Reader<'_> {
     fn leave(&mut self, bracket: Bracket) {
         while let Some(last) = self.open.pop().filter(|last| *last != bracket) {
             // Um parêntese que não fechou acaba junto com o grupo de fora.
-            if last == Bracket::Round {
+            if last != Bracket::Letter {
                 self.out.push(Piece::Close(self.at..self.at));
                 self.ways.pop();
             }
@@ -268,6 +297,7 @@ impl Reader<'_> {
         self.ways.pop();
         self.out.push(Piece::Close(self.at..self.at + 1));
         self.at += 1;
+        self.end_children();
         self.forget_signs();
     }
 
@@ -308,6 +338,17 @@ impl Reader<'_> {
         let head = terms::head(&self.text[self.at..], self.how());
         let words = &self.text[self.at..self.at + head.len];
         self.at += head.len;
+        if head.what == Some(What::Child) && self.ways.len() < MAX_DEPTH {
+            self.ways.push(head.how.inside());
+            self.open.push(Bracket::Child);
+            self.out.push(Piece::Open(Open {
+                is_not: self.is_not,
+                is_or: self.is_or,
+                child: Some(head.how),
+                place: start..self.at,
+            }));
+            return self.forget_signs();
+        }
         let is_whole_group = matches!(head.what, None | Some(What::Files | What::Folders));
         if head.len > 0 && is_whole_group && !head.how.regex && self.starts_group() {
             // As palavras antes de um grupo valem para tudo o que há nele.
@@ -344,6 +385,7 @@ impl Reader<'_> {
         if !term.text.is_empty() {
             self.out.push(Piece::Term(term));
         }
+        self.end_children();
     }
 
     /// Lê até onde a palavra acaba. A primeira letra é sempre dela.
@@ -355,7 +397,7 @@ impl Reader<'_> {
         while let Some(letter) = self.next() {
             // Em `tamanho:>1gb` ele compara, e não fecha grupo nenhum.
             let is_sign = term.what.is_some_and(What::compares)
-                && term.text.ends_with([':', '<', '>', '=', '!']);
+                && term.text.ends_with([':', '<', '>', '=', '!', ';']);
             match letter {
                 '"' => {
                     let rest = &self.text[self.at + 1..];
@@ -371,7 +413,7 @@ impl Reader<'_> {
                 '<' | '>' if is_sign => {}
                 '<' => break,
                 '>' if self.open.contains(&Bracket::Angle) => break,
-                ')' if self.open.last() == Some(&Bracket::Round) => break,
+                ')' if self.is_in_round() => break,
                 _ if letter.is_whitespace() => break,
                 _ => {}
             }
@@ -395,7 +437,7 @@ impl Reader<'_> {
                 _ if letter.is_whitespace() && !is_quoted => break,
                 '(' if is_sign => round += 1,
                 ')' if is_sign && round > 0 => round -= 1,
-                ')' if is_sign && self.open.last() == Some(&Bracket::Round) => break,
+                ')' if is_sign && self.is_in_round() => break,
                 '<' if is_sign => angle += 1,
                 '>' if is_sign && angle > 0 => angle -= 1,
                 '>' if is_sign && self.open.contains(&Bracket::Angle) => break,
@@ -421,7 +463,10 @@ mod tests {
             };
             match piece {
                 Piece::Term(t) => format!("{}{}", sign(t.is_or, t.is_not), t.text),
-                Piece::Open(o) => format!("{}<", sign(o.is_or, o.is_not)),
+                Piece::Open(o) => {
+                    let child = if o.child.is_some() { "contém:" } else { "" };
+                    format!("{}{child}<", sign(o.is_or, o.is_not))
+                }
                 Piece::Close(_) => ">".to_owned(),
             }
         };
@@ -584,6 +629,44 @@ mod tests {
 
     /// Qualquer texto termina de ser lido, com cada grupo fechado uma vez e cada pedaço no seu lugar.
     #[test]
+    fn contem_leva_o_primeiro_termo_ou_grupo() {
+        for (text, wanted) in [
+            ("contém:a b", "contém:< a > b"),
+            ("child: a b", "contém:< a > b"),
+            ("child:<a b> c", "contém:< < a b > > c"),
+            ("child:!<a|b>|c", "contém:< !< a | b > > | c"),
+            ("a|!child:!\"x y\"z", "a | !contém:< !x yz >"),
+            ("child:child:a b", "contém:< contém:< a > > b"),
+            ("child:tamanho:<1gb b", "contém:< tamanho:<1gb > b"),
+            ("child:arquivo:<a b> c", "contém:< < a b > > c"),
+            ("child:(a|b) c", "contém:< < a | b > > c"),
+            ("child:foto (1) b", "contém:< foto > (1) b"),
+            ("child:(1 b", "contém:< (1 > b"),
+            ("<child:a>|b", "< contém:< a > > | b"),
+            ("(child:a|b)|c", "< contém:< a > | b > | c"),
+            // Ainda sem o que pedir.
+            ("child:", "contém:< >"),
+            ("child:|a", "contém:< > | a"),
+            ("<child:> a", "< contém:< > > a"),
+            ("(child:|b)|c", "< contém:< > | b > | c"),
+        ] {
+            assert_eq!(plain(text), wanted, "{text}");
+        }
+        let read = read("case:raiz:contém:a b");
+        let Piece::Open(open) = &read[0] else {
+            panic!("{read:?}");
+        };
+        let how = open.child.unwrap();
+        assert!(how.is_root && how.case);
+        assert_eq!(open.place, 0.."case:raiz:contém:".len());
+        let hows = read.iter().filter_map(|piece| match piece {
+            Piece::Term(term) => Some((term.how.is_root, term.how.case)),
+            _ => None,
+        });
+        assert_eq!(hows.collect::<Vec<_>>(), [(false, true), (false, false)]);
+    }
+
+    #[test]
     fn todo_texto_tem_leitura() {
         let letters = ['a', ' ', '|', '!', '<', '>', '(', ')', '"', ':', 'é'];
         let mut texts = vec![String::new()];
@@ -596,6 +679,8 @@ mod tests {
         texts.push("<".repeat(5000));
         texts.push("(".repeat(5000) + "|");
         texts.push("tamanho:".to_owned() + &"<".repeat(5000));
+        texts.push("child:".repeat(5000));
+        texts.push("child:<".repeat(5000));
         for text in texts {
             let (mut depth, mut end) = (0, 0);
             for piece in read(&text) {

@@ -824,7 +824,7 @@ mod tests {
     use super::*;
     use crate::phrase::terms as split;
     use crate::search::Query;
-    use crate::terms::{Same, What, repeated};
+    use crate::terms::{Same, What};
 
     /// Um exemplo que o próprio Snout não entendesse seria pior do que exemplo nenhum.
     #[test]
@@ -872,7 +872,7 @@ mod tests {
                 }
             }
             let read = split(t.repeated.1);
-            assert_eq!(repeated(&read[0].value()), Some(Same::NameAndSize));
+            assert_eq!(read[0].same(), Some(Same::NAME.with(Same::SIZE)));
         }
     }
 

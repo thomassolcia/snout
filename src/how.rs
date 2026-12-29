@@ -3,6 +3,7 @@
 //! Cada palavra daqui vale para um termo só, ou para um grupo inteiro, e várias podem vir juntas, como em `arquivo:maiusculas:Foto`.
 
 use crate::fold::Form;
+use crate::kind::Kind;
 use crate::phrase;
 use crate::regex::{Edges, Look};
 
@@ -27,6 +28,12 @@ pub struct How {
     pub regex: bool,
     /// Só pastas, ou só arquivos.
     pub only_folders: Option<bool>,
+    /// Só os itens deste tipo.
+    pub kind: Option<Kind>,
+    /// Só as raízes dos discos.
+    pub is_root: bool,
+    /// Só as pastas sem nada dentro.
+    pub is_empty: bool,
 }
 
 /// Um jeito de comparar que a pessoa liga no menu, para a busca inteira.
@@ -135,9 +142,12 @@ pub(crate) enum Twist {
     Regex,
     Files,
     Folders,
+    Kind(Kind),
+    Root,
+    Empty,
 }
 
-const NAMES: [(&str, Twist); 41] = [
+const NAMES: [(&str, Twist); 62] = [
     ("case", Twist::Case),
     ("matchcase", Twist::Case),
     ("maiusculas", Twist::Case),
@@ -179,7 +189,43 @@ const NAMES: [(&str, Twist); 41] = [
     ("pastas", Twist::Folders),
     ("folder", Twist::Folders),
     ("folders", Twist::Folders),
+    ("root", Twist::Root),
+    ("raiz", Twist::Root),
+    ("empty", Twist::Empty),
+    ("vazia", Twist::Empty),
+    ("audio", Twist::Kind(Kind::Audio)),
+    ("video", Twist::Kind(Kind::Video)),
+    ("pic", Twist::Kind(Kind::Picture)),
+    ("picture", Twist::Kind(Kind::Picture)),
+    ("imagem", Twist::Kind(Kind::Picture)),
+    ("foto", Twist::Kind(Kind::Picture)),
+    ("doc", Twist::Kind(Kind::Document)),
+    ("document", Twist::Kind(Kind::Document)),
+    ("documento", Twist::Kind(Kind::Document)),
+    ("zip", Twist::Kind(Kind::Archive)),
+    ("compressed", Twist::Kind(Kind::Archive)),
+    ("compactado", Twist::Kind(Kind::Archive)),
+    ("exe", Twist::Kind(Kind::Program)),
+    ("program", Twist::Kind(Kind::Program)),
+    ("programa", Twist::Kind(Kind::Program)),
+    ("code", Twist::Kind(Kind::Code)),
+    ("codigo", Twist::Kind(Kind::Code)),
 ];
+
+#[cfg(test)]
+pub(crate) fn names() -> impl Iterator<Item = &'static str> {
+    NAMES.iter().map(|n| n.0)
+}
+
+impl Twist {
+    fn can_be_off(self) -> bool {
+        !matches!(
+            self,
+            Self::Files | Self::Folders | Self::Kind(_) | Self::Root | Self::Empty
+        )
+    }
+}
+
 impl How {
     /// Aplica a palavra, escrita em minúsculas e sem acento. `None` se ela não for daqui.
     pub(crate) fn twist(&mut self, name: &str) -> Option<Twist> {
@@ -191,8 +237,8 @@ impl How {
                     .strip_prefix("no")
                     .or_else(|| name.strip_prefix("sem"))?;
                 let twist = find(rest)?;
-                // Não querer arquivo nem pasta se diz com `!`.
-                if matches!(twist, Twist::Files | Twist::Folders) {
+                // Não querer uma coisa destas se diz com `!`.
+                if !twist.can_be_off() {
                     return None;
                 }
                 (twist, false)
@@ -213,8 +259,27 @@ impl How {
             Twist::Regex => self.regex = is_on,
             Twist::Files => self.only_folders = Some(false),
             Twist::Folders => self.only_folders = Some(true),
+            Twist::Kind(kind) => self.kind = Some(kind),
+            Twist::Root => self.is_root = true,
+            Twist::Empty => self.is_empty = true,
         }
         Some(twist)
+    }
+
+    /// Já pede alguma coisa mesmo sem nada escrito depois.
+    pub(crate) fn asks(&self) -> bool {
+        self.only_folders.is_some() || self.kind.is_some() || self.is_root || self.is_empty
+    }
+
+    /// O que continua valendo para o que uma pasta tem dentro.
+    pub(crate) fn inside(self) -> Self {
+        Self {
+            only_folders: None,
+            kind: None,
+            is_root: false,
+            is_empty: false,
+            ..self
+        }
     }
 
     /// A forma em que os nomes são comparados com o termo.
@@ -303,6 +368,8 @@ mod tests {
         }
         assert_eq!(read(&["nopath"]).unwrap().path, Some(false));
         assert_eq!(read(&["nofile"]), None);
+        assert_eq!(read(&["noaudio"]), None);
+        assert_eq!(read(&["nosubfolders"]), None);
         assert_eq!(read(&["nothing"]), None);
     }
 }

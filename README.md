@@ -83,11 +83,17 @@ O submenu "Comparar os nomes", em Pesquisar, liga as cinco mais comuns para a bu
 
 O motor é do próprio Snout. As bibliotecas comuns tentam um caminho de cada vez e voltam atrás quando ele não dá certo, e uma expressão curta como `(a+)+b` pode levar anos num nome comprido. O serviço atende qualquer usuário do computador com a conta do sistema, então isso seria um jeito fácil de travá-lo. Aqui todos os caminhos são seguidos ao mesmo tempo e cada letra é lida uma vez: na lista inteira, uma expressão sobre o nome leva de 3 a 8 ms, e uma sobre o caminho, de 19 a 36. O preço é não haver referência para trás (`\1`) nem olhar em volta (`(?=`), que não cabem nesse jeito de procurar. Uma expressão feita para gastar demais não acha nada.
 
+### Pelo lugar e pelo que há dentro
+
+`contém:*.rs` acha as pastas que têm um arquivo desses, `vazia:` as que não têm nada, `quantositens:>1000` as cheias demais e `dentro:c:\fotos` só o que está direto numa pasta. Nada disso fica guardado no índice. Quando uma busca pede, o serviço dá uma volta pelas pastas, conta e joga fora no fim, o que leva de 4 a 12 ms na lista inteira. Guardar as contas prontas custaria memória o tempo todo por uma pergunta que quase nunca é feita.
+
+`imagem:`, `vídeo:`, `documento:` e as outras são os filtros da barra escritos no texto, e por isso cabem num favorito, num grupo ou depois de um `!`. A lista completa, com os nomes em inglês do Everything, está em [docs/busca.md](docs/busca.md), e um teste confere que ela não esqueceu nenhuma palavra.
+
 ### Arquivos repetidos
 
 ![Os arquivos da pasta de demonstração que têm uma cópia em outra pasta](docs/janela-repetidos.png)
 
-`repetidos:` deixa na lista só os arquivos que têm outro com o mesmo nome e o mesmo tamanho. Ele vale dentro do resto da busca: `repetidos: ext:jpg` compara só as fotos, e `repetidos: downloads\` só o que está em Downloads. O menu Pesquisar liga e desliga o termo. Com `repetidos:nome` basta o nome ser igual. Só pelo tamanho não vale, porque quase todo arquivo pequeno tem outro do mesmo tamanho. O `dupe:` do Everything também funciona e, como lá, sozinho olha só o nome.
+`repetidos:` deixa na lista só os arquivos que têm outro com o mesmo nome e o mesmo tamanho. Ele vale dentro do resto da busca: `repetidos: ext:jpg` compara só as fotos, e `repetidos: downloads\` só o que está em Downloads. O menu Pesquisar liga e desliga o termo. Com `repetidos:nome` basta o nome ser igual, e dá para escolher outras coisas: `repetidos:tamanho;ext` acha cópias que mudaram de nome. Só pelo tamanho também vale, mas quase todo arquivo pequeno tem outro do mesmo tamanho. O `dupe:` do Everything e as variações dele funcionam e, como lá, sozinho ele olha só o nome.
 
 O Snout compara nome e tamanho e não abre os arquivos, então dois repetidos quase sempre são cópias, mas isso não é garantia. Vale olhar antes de apagar.
 
@@ -264,7 +270,7 @@ F1 mostra os exemplos mais comuns, separados pelo que se quer fazer. Clicar num 
 
 ![A ajuda, com os exemplos em grupos e o mouse em cima de um deles](docs/janela-ajuda.png)
 
-Tudo o que o campo de busca entende:
+O que mais se usa no campo de busca. A lista completa está em [docs/busca.md](docs/busca.md).
 
 | Escrevendo | Acha |
 |---|---|
@@ -287,6 +293,10 @@ Tudo o que o campo de busca entende:
 | `data:hoje` | também `ontem`, `semana`, `mês`, `ano` e `7dias`, que conta com hoje |
 | `data:15/06/2024` | também `06/2024`, `2024`, `2024-06-15`, `15/06`, e com `>`, `<` ou `..` como no tamanho |
 | `repetidos:` | os que têm outro com o mesmo nome e tamanho, dentro do resto da busca |
+| `imagem:`, `vídeo:`, `documento:` | só esse tipo, como nos filtros da barra |
+| `contém:*.psd` | pastas que têm um arquivo desses. `vazia:` acha as que não têm nada |
+| `dentro:c:\fotos` | só o que está direto nessa pasta |
+| `máximo:50` | só os primeiros da lista |
 | `\\servidor\ contrato` | só nas pastas de rede desse servidor |
 | `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
 

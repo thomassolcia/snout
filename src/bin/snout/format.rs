@@ -186,7 +186,7 @@ mod tests {
                 let shown = local.date(seconds);
                 let day = shown.split(' ').next().unwrap();
                 let limits = dates(day, &Calendar::now(local.habits)).flatten().unwrap();
-                assert!(limits.contains(&(seconds as u64)), "{region}: {shown}");
+                assert!(limits.has(seconds as u64), "{region}: {shown}");
             }
         }
     }
