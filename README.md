@@ -131,6 +131,16 @@ A lista abre numa janela só dela, com o nome do arquivo no título e no campo d
 
 Quem lê o arquivo e responde às buscas é o processo dessa janela, com o mesmo motor do serviço e um canal em que só a pessoa entra. O serviço não abre arquivo de ninguém, e a memória da lista vai embora quando a janela fecha.
 
+### Pelo navegador
+
+Em Arquivo, "Fora da janela", "Busca pelo navegador…" faz o Snout responder também em `http://127.0.0.1:8321/`, com a mesma busca, os filtros e a ordem por coluna. Vem desligada. Serve para procurar um arquivo do computador pelo celular, ou para outro programa fazer perguntas: com `&json=1` no endereço a resposta vem em JSON, com os nomes que o servidor do Everything usa (`search`, `offset`, `count`, `sort`, `ascending`).
+
+Só saem nomes, pastas, tamanhos e datas. Não há como baixar nada, e as buscas que dependem de abrir os arquivos, como `conteúdo:`, são recusadas, porque dizer quais têm uma palavra já seria contar o que há neles. As páginas não têm nenhum programa dentro.
+
+De fábrica só este computador é atendido, e uma página da internet aberta no mesmo navegador não consegue ler a lista. Para atender os outros aparelhos da rede é obrigatório criar uma senha, e o firewall do Windows pergunta uma vez se pode. No registro fica só o resultado de uma conta demorada feita com ela, de onde a senha não volta, e uma senha errada custa um segundo a quem tenta. A conexão não é cifrada: numa rede de outras pessoas alguém poderia ver a senha passar, então isto é para a rede de casa.
+
+Quem atende é um processo na conta da pessoa, de 1,8 MB na versão de desenvolvimento, que só existe com a opção ligada. O serviço, que roda como SYSTEM, não chega perto da rede.
+
 ### Histórico
 
 ![As últimas buscas, abertas embaixo da seta do campo](docs/janela-historico.png)
@@ -291,6 +301,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`. O `**` do Everything, que atravessa pastas, vale aqui o mesmo que um `*`.
 - No terminal, `-sort` por uma propriedade e as colunas dela abrem os arquivos um a um, e numa lista grande isso demora. Para abrir a janela só valem as ordens das colunas de sempre.
 - Uma lista guardada não traz a data de criação nem os atributos, porque o índice não os tem, e na leitura de uma do Everything eles são ignorados. As colunas de "Mais colunas" também não vão para ela.
+- A busca pelo navegador não tem HTTPS nem usuários diferentes, e um programa de outro aparelho precisa entrar pela página da senha antes de pedir o JSON. Os servidores FTP e ETP do Everything não foram feitos.
 - "Abrir com" vale para um item por vez.
 - "Copiar a linha" só leva uma coluna de "Mais colunas…" quando ela já foi lida em todas as linhas escolhidas, o que acontece com as que passaram pela tela. Copiar pela metade pareceria que o arquivo não tem aquele dado.
 - Ao renomear vários numa pasta de rede, um nome que já existe só aparece quando o Windows tenta trocar, porque perguntar ao servidor a cada letra travaria a tela. Nas expressões regulares dessa tela não há como olhar para a frente ou para trás, dar nome a um grupo nem repetir o que um grupo achou dentro da própria expressão.

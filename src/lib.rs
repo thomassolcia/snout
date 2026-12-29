@@ -76,6 +76,8 @@ pub mod text;
 pub mod theme;
 #[cfg(windows)]
 pub mod volume;
+#[cfg(windows)]
+pub mod web;
 pub mod zip;
 
 #[cfg(test)]

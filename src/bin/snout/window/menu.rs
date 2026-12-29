@@ -70,6 +70,8 @@ pub enum Command {
     InExplorer,
     /// Uma lista guardada, em outra janela.
     OpenList,
+    /// A busca por um navegador, deste aparelho ou de outro.
+    Web,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -227,7 +229,7 @@ const COLUMNS: &[Entry] = &[
     Item(MoreColumns),
 ];
 
-const OUTSIDE: &[Entry] = &[Item(InExplorer)];
+const OUTSIDE: &[Entry] = &[Item(InExplorer), Item(Web)];
 const COPY_MORE: &[Entry] = &[
     Item(Act(Action::CopyFolder)),
     Item(Act(Action::CopyStem)),
@@ -385,6 +387,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Exit => t.exit,
         InExplorer => t.in_explorer,
         OpenList => t.open_list,
+        Web => t.web_line,
     }
 }
 
@@ -504,6 +507,7 @@ fn symbol(command: Command) -> u16 {
         | ClearHistory
         | KeepRuns
         | InExplorer
+        | Web
         | ClearRuns
         | Command::Favorite(_)
         | Sort(_)
@@ -807,7 +811,8 @@ impl App {
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
             // A grade não tem colunas.
             Show(_) | MoreColumns => !self.look.get().is_grid(),
-            Options => self.shelf.is_none(),
+            // O que elas mudam é a busca no computador, e esta janela só tem uma lista.
+            Options | Web => self.shelf.is_none(),
             _ => true,
         };
         (can, is_on)
@@ -911,6 +916,7 @@ impl App {
             ClearHistory => history::clear(SETTINGS),
             KeepRuns => super::warn_if(runs::turn(SETTINGS, !runs::is_on(SETTINGS)).is_err()),
             OpenList => self.open_list(),
+            Web => self.web(),
             InExplorer => super::warn_if(explorer::turn(!explorer::is_on()).is_err()),
             ClearRuns => {
                 super::warn_if(runs::clear(SETTINGS).is_err());

@@ -205,7 +205,7 @@ fn save_start(key: &str, program: &Path, chosen: Option<HotKey>) -> io::Result<(
 }
 
 /// Grava um valor no registro da pessoa ou, sem dados, apaga.
-fn set(key: &str, name: &str, kind: u32, data: Option<&[u8]>) -> io::Result<()> {
+pub(crate) fn set(key: &str, name: &str, kind: u32, data: Option<&[u8]>) -> io::Result<()> {
     let (key, name) = (wide(key), wide(name));
     // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
     let result = unsafe {

@@ -440,6 +440,12 @@ fn open(path: &[u16], folder: &[u16]) {
     launch(path, folder, std::ptr::null(), 0);
 }
 
+/// Abre um endereço no navegador de sempre.
+pub fn browse(address: &str) {
+    let address = wide(address);
+    in_background(move || open(&address, &[]));
+}
+
 /// Se algo der errado, quem avisa é o próprio Windows, com a mesma mensagem do Explorer. `verb` nulo quer dizer abrir com o programa de sempre.
 fn launch(path: &[u16], folder: &[u16], verb: PCWSTR, mask: u32) {
     let mut info = SHELLEXECUTEINFOW {

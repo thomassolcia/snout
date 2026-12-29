@@ -25,6 +25,7 @@ mod preview;
 mod rename;
 mod rename_many;
 mod table;
+mod web;
 
 use crate::actions::{self, Action};
 use crate::excluded;
@@ -66,6 +67,7 @@ use snout::sieve::Job;
 use snout::terms::{self, What};
 use snout::text::{Text, plain, text};
 use snout::theme::{self, Palette};
+use snout::web as site;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io;
@@ -516,7 +518,12 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
         SetFocus(edit);
         // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
         if app.shelf.is_none() {
-            std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
+            std::thread::spawn(|| {
+                std::env::current_exe().map(|program| {
+                    hotkey::start(&program);
+                    site::start(&program)
+                })
+            });
         }
 
         let mut message = MSG::default();

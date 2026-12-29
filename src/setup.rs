@@ -8,6 +8,7 @@ use crate::hotkey;
 use crate::pipe::{Access, wide};
 use crate::service::{self, DATA, INDEX, LOG};
 use crate::text::text;
+use crate::web;
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::io;
@@ -443,6 +444,7 @@ fn announce_path() {
 /// Apaga o que a janela lembra de quem está rodando isto. Quem se tornou administrador com outra conta tem outra parte do registro, então a janela do desinstalador chama de novo como a pessoa que a abriu.
 pub fn forget_settings() -> io::Result<()> {
     hotkey::forget();
+    web::forget();
     _ = explorer::forget();
     remove_entry(HKEY_CURRENT_USER, SETTINGS)
 }
@@ -479,6 +481,7 @@ pub fn close_all() {
     close(search_window);
     close(list_window);
     hotkey::stop();
+    web::stop();
 }
 
 /// Pede a uma janela para fechar e espera ela sumir.

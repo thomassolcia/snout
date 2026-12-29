@@ -10,6 +10,7 @@ mod asked;
 mod batch;
 #[cfg(windows)]
 mod captures;
+#[cfg(windows)]
 mod dates;
 #[cfg(windows)]
 mod excluded;
@@ -50,7 +51,7 @@ mod uninstall;
 mod window;
 
 #[cfg(windows)]
-use snout::{command, format, hotkey, lists, process, setup, sieve};
+use snout::{command, format, hotkey, lists, process, setup, sieve, web};
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -65,6 +66,10 @@ fn main() -> std::process::ExitCode {
         Some(pdf::ARGUMENT) => pdf::answer(args),
         Some(sieve::SIEVE) => sieve::sieve(),
         Some(sieve::HAND) => sieve::hand(),
+        // Quem o abriu espera para saber por que não deu, e quase sempre é a porta.
+        Some(web::ARGUMENT) => {
+            std::process::exit(web::run().map_or_else(|e| setup::code(&e), |()| 0))
+        }
         Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
         _ => {
             // Uma opção que ele não conhece não pode impedir a janela de abrir.

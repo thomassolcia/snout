@@ -69,6 +69,7 @@ pub const ORGANIZE_WIDE: i32 = 620;
 pub const MORE_WIDE: i32 = 620;
 pub const RENAME_WIDE: i32 = 720;
 pub const DATES_WIDE: i32 = 460;
+pub const WEB_WIDE: i32 = 560;
 pub const HELP_WIDE: i32 = 880;
 /// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
 pub const EXAMPLE_WIDE: i32 = 148;
@@ -279,7 +280,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 21] = [
+    const FOLLOWERS: [&str; 22] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -301,6 +302,7 @@ mod tests {
         "bin/snout/window/preview.rs",
         "bin/snout/window/rename.rs",
         "bin/snout/window/rename_many.rs",
+        "bin/snout/window/web.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.
     fn loose(code: &str) -> Vec<&str> {
