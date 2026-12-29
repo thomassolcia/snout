@@ -75,7 +75,7 @@ Num ponto o Snout é diferente de propósito. Quem escreve `foto|` ou `foto !` a
 
 ![Os arquivos da pasta de demonstração que têm uma cópia em outra pasta](docs/janela-repetidos.png)
 
-`repetidos:` deixa na lista só os arquivos que têm outro com o mesmo nome e o mesmo tamanho. Ele vale dentro do resto da busca: `repetidos: ext:jpg` compara só as fotos, e `repetidos: downloads\` só o que está em Downloads. O menu Pesquisar liga e desliga o termo. Com `repetidos:nome` ou `repetidos:tamanho` só um dos dois precisa ser igual.
+`repetidos:` deixa na lista só os arquivos que têm outro com o mesmo nome e o mesmo tamanho. Ele vale dentro do resto da busca: `repetidos: ext:jpg` compara só as fotos, e `repetidos: downloads\` só o que está em Downloads. O menu Pesquisar liga e desliga o termo. Com `repetidos:nome` basta o nome ser igual. Só pelo tamanho não vale, porque quase todo arquivo pequeno tem outro do mesmo tamanho. O `dupe:` do Everything também funciona e, como lá, sozinho olha só o nome.
 
 O Snout compara nome e tamanho e não abre os arquivos, então dois repetidos quase sempre são cópias, mas isso não é garantia. Vale olhar antes de apagar.
 
