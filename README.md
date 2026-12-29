@@ -189,7 +189,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar. O histórico e os favoritos quase não pesam, porque são lidos do registro na hora: abrir mais de mil vezes o menu de um ou do outro, cheio, somou no máximo 0,2 MB à janela.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 856 KB, o serviço 1,02 MB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 2,2 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 869 KB, o serviço 1,03 MB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 2,2 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -248,7 +248,11 @@ Remover apaga o programa, o serviço, o índice, o histórico, os favoritos e as
 
 ## Como usar
 
-No campo de busca:
+F1 mostra os exemplos mais comuns, separados pelo que se quer fazer. Clicar num deles já faz a busca, e Ctrl+Z traz de volta o que estava escrito.
+
+![A ajuda, com os exemplos em grupos e o mouse em cima de um deles](docs/janela-ajuda.png)
+
+Tudo o que o campo de busca entende:
 
 | Escrevendo | Acha |
 |---|---|
@@ -296,7 +300,7 @@ No campo de busca:
 | Ctrl+S | exporta a lista |
 | Ctrl+P | abre as opções |
 | Tab | passa pela busca, pelos filtros, pela lista e pelo texto do painel |
-| F1 | mostra a ajuda |
+| F1 | mostra a ajuda, com exemplos para clicar |
 | Esc | limpa a busca, depois o filtro, e por fim fecha |
 
 No campo de busca, Del apaga letras e nunca arquivos, e Ctrl+A seleciona o texto. Para excluir pelo teclado, a lista precisa estar em foco e com algum item selecionado.

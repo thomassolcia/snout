@@ -2,13 +2,13 @@
 
 O Snout desenha a própria janela, então nada impede que cada tela saia com uma margem, um canto e um tom diferentes. Foi o que começou a acontecer quando as telas passaram de uma para cinco. Este documento diz como as coisas devem parecer e por quê. Os números moram em [`src/design.rs`](../src/design.rs) e as cores em [`src/theme.rs`](../src/theme.rs), e um teste recusa medida ou cor escrita direto em qualquer arquivo que desenhe.
 
-As regras valem para a janela principal, os menus, Opções, Organizar favoritos, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
+As regras valem para a janela principal, os menus, a ajuda, Opções, Organizar favoritos, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
 
 ## Uma cor só chama atenção
 
 O âmbar marca onde a pessoa está e o que ela escolheu: o traço do campo em que se escreve, a barra da linha escolhida, a estrela de uma busca guardada, a marca do que está valendo num menu, o botão principal de uma tela. Se ele aparecer em qualquer outro lugar, deixa de dizer isso. A seta de ordenação, a lupa e os filtros usam as cores de texto.
 
-Cada tela tem um botão principal só, em âmbar: o que se espera que a pessoa aperte para sair dali. Em Opções e em Organizar favoritos ele é o "Fechar", porque ali cada mudança já vale na hora. Num aviso com um botão só, é esse. Os outros botões têm apenas o contorno.
+Cada tela tem um botão principal só, em âmbar: o que se espera que a pessoa aperte para sair dali. Em Opções e em Organizar favoritos ele é o "Fechar", porque ali cada mudança já vale na hora, e na ajuda também. Num aviso com um botão só, é esse. Os outros botões têm apenas o contorno.
 
 O grifo do trecho encontrado é o caso mais delicado, porque se repete em todas as linhas. Por isso ele é um fundo fraco com a letra mais viva, e não o âmbar cheio.
 
@@ -51,7 +51,7 @@ Numa tela, cada parte começa onde a de cima acaba: as posições são somas des
 
 O fundo `field` é só do que recebe texto. Listas e botões ficam sobre o fundo da janela, com um contorno em volta, e por isso o mouse em cima deles aparece com o mesmo tom em toda parte.
 
-A tela mais alta é a de Opções, e ela precisa caber num monitor de 1080 linhas a 150%, já sem a barra de tarefas e o título. O próprio arquivo dela recusa compilar se passar disso.
+As telas mais altas são a de Opções e a ajuda, e elas precisam caber num monitor de 1080 linhas a 150%, já sem a barra de tarefas e o título. A de Opções recusa compilar se passar disso, e na ajuda, que muda de altura com os exemplos, quem confere é um teste. Uma tela abre no meio da janela do Snout, mas nunca passa da borda do monitor.
 
 O painel ao lado da lista fica sobre o fundo da janela, separado só por uma linha. O arquivo é o que importa ali: o nome vem embaixo, na cor do texto, e o resto dos dados, apagado.
 
@@ -60,6 +60,12 @@ O painel ao lado da lista fica sobre o fundo da janela, separado só por uma lin
 O que se clica ou se escolhe tem canto de 6. Um botão dentro de outro componente tem 4, para as duas curvas não brigarem. O grifo acompanha o tamanho da letra. O contorno tem 1, o traço do campo em que se escreve tem 2 e a barra do que está escolhido tem 3.
 
 O GDI só faz canto redondo serrilhado, e trazer outra biblioteca de desenho custaria memória. Os quatro cantos são calculados ponto a ponto em `paint::Round`.
+
+## Exemplos
+
+O que a pessoa pode escrever na busca aparece dentro de um contorno, na cor do texto, e o que aquilo acha vem ao lado, apagado e sempre na mesma coluna. Sem o contorno não dá para saber onde o exemplo acaba e a explicação começa. Eles ficam em grupos pelo que se quer fazer, não pelo tipo de comando, e uma explicação não esconde outro comando no meio da frase: se ele importa, ganha a própria linha.
+
+Clicar num exemplo faz a busca. Cada um precisa achar exatamente o que a explicação diz, e um teste confere isso num disco de mentira, nos dois idiomas.
 
 ## Letras e símbolos
 
