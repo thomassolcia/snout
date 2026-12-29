@@ -35,6 +35,7 @@ use crate::picker::{CHANGED, EXPORTED, LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
 use crate::sift::{Over, Progress, Sift, Stage};
+use crate::start::Start;
 use crate::thumbs::Thumbs;
 use columns::Column;
 pub use columns::kind_name;
@@ -56,7 +57,7 @@ use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
 use snout::server::SHARED_REST;
-use snout::setup::{self, CALLED, SETTINGS, WINDOW};
+use snout::setup::{CALLED, SETTINGS, WINDOW};
 use snout::sieve::Job;
 use snout::terms::{self, What};
 use snout::text::{Text, plain, text};
@@ -263,12 +264,13 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key as i32) < 0 }
 }
 
-pub fn run() -> io::Result<()> {
+/// Abre a janela, ou entrega o pedido à que já estiver aberta.
+pub fn run(start: Start) -> io::Result<()> {
+    if start.hand_over() {
+        return Ok(());
+    }
     // SAFETY: chamadas comuns da interface do Windows, todas na thread principal. Os textos de `w!` são constantes.
     unsafe {
-        if setup::show_window() {
-            return Ok(());
-        }
         theme::follow_in_menus();
         // Também vale para a lista de ícones do sistema.
         shell::start();
@@ -431,7 +433,9 @@ pub fn run() -> io::Result<()> {
         }
         let has_order =
             app.order.get() != (Order::Name, false) || app.extra_order.borrow().is_some();
-        if has_order || !app.without.borrow().is_empty() {
+        if start != Start::default() {
+            app.begin(&start);
+        } else if has_order || !app.without.borrow().is_empty() {
             // A thread que fala com o serviço começa sozinha por tudo, na ordem dos nomes.
             app.search();
         }
@@ -1367,7 +1371,19 @@ impl App {
                 // SAFETY: a janela é nossa.
                 unsafe { SetFocus(self.edit) };
             }
-            WM_COPYDATA => return Some(self.folder_sent(w, l) as LRESULT),
+            WM_COPYDATA => {
+                // SAFETY: esta é a mensagem de onde ele tira o pedido.
+                if let Some(start) = unsafe { Start::received(l) } {
+                    self.handle(CALLED, 0, 0);
+                    // Com outra tela aberta por cima, trocar a busca por baixo dela passaria sem ninguém ver.
+                    // SAFETY: a chamada só consulta.
+                    if unsafe { IsWindowEnabled(self.window) } != 0 {
+                        self.begin(&start);
+                    }
+                    return Some(1);
+                }
+                return Some(self.folder_sent(w, l) as LRESULT);
+            }
             WM_COMMAND if l == 0 => self.picked((w & 0xFFFF) as u32),
             WM_COMMAND if self.is_filter(l as HWND) => {
                 if (w >> 16) as u32 != BN_CLICKED {
@@ -2068,10 +2084,25 @@ impl App {
         }
     }
 
+    /// Faz a busca que veio de fora.
+    fn begin(&self, start: &Start) {
+        if let Some(order) = start.order {
+            let is_other = self.extra_order.replace(None).is_some();
+            if self.order.replace(order) != order || is_other {
+                self.mark_order();
+            }
+        }
+        self.show_search(&start.text, start.kind);
+    }
+
     fn open_favorite(&self, this: &Favorite) {
+        self.show_search(&this.search, this.kind);
+    }
+
+    fn show_search(&self, text: &str, kind: Option<Kind>) {
         let old = self.serial.get();
-        self.mark_filter(this.kind);
-        self.write(&this.search);
+        self.mark_filter(kind);
+        self.write(text);
         // Um campo que já estava vazio e continua vazio não avisa que mudou, e aí só o filtro é novo.
         if self.serial.get() == old {
             self.search();

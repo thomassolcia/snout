@@ -5,6 +5,8 @@
 #[cfg(windows)]
 mod actions;
 #[cfg(windows)]
+mod asked;
+#[cfg(windows)]
 mod batch;
 #[cfg(windows)]
 mod captures;
@@ -37,6 +39,9 @@ mod shell;
 #[cfg(windows)]
 mod sift;
 #[cfg(windows)]
+#[allow(dead_code)]
+mod start;
+#[cfg(windows)]
 mod thumbs;
 #[cfg(windows)]
 mod uninstall;
@@ -44,7 +49,7 @@ mod uninstall;
 mod window;
 
 #[cfg(windows)]
-use snout::{format, hotkey, lists, process, setup, sieve};
+use snout::{command, format, hotkey, lists, process, setup, sieve};
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -60,6 +65,7 @@ fn main() -> std::process::ExitCode {
         Some(sieve::SIEVE) => sieve::sieve(),
         Some(sieve::HAND) => sieve::hand(),
         Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
+        // Uma opção que ele não conhece não pode impedir a janela de abrir.
         _ => window::run(asked::start(
             command::read(&command::line()).unwrap_or_default(),
         )),
