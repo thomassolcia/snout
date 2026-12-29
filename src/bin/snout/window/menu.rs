@@ -1209,7 +1209,7 @@ impl App {
             InExplorer => super::warn_if(explorer::turn(!explorer::is_on()).is_err()),
             ClearRuns => {
                 super::warn_if(runs::clear(SETTINGS).is_err());
-                self.refresh_runs();
+                snout::prefs::tell_all(super::extras::COUNTED);
             }
             AddFavorite | RemoveFavorite => self.toggle_favorite(),
             Organize => self.organize(),

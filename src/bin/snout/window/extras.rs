@@ -10,6 +10,7 @@ use snout::fold::to_utf16;
 use snout::memory::give_back;
 use snout::paint::{self, Ink};
 use snout::pipe::wide;
+use snout::prefs;
 use snout::property::{self, Fact, Value};
 use snout::protocol::Row;
 use snout::runs;
@@ -25,6 +26,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 /// Chegaram valores de alguma linha.
 pub const FACTS: u32 = WM_APP + 21;
+
+/// As contas de aberturas mudaram, nesta janela ou em outra.
+pub const COUNTED: u32 = WM_APP + 24;
 
 /// De quantas linhas os valores ficam na memória, e quantas podem estar esperando. A que sai da fila é pedida de novo se ainda estiver na tela.
 const KEPT: usize = 600;
@@ -202,11 +206,11 @@ impl App {
         Some(at.is_none())
     }
 
-    /// Conta as aberturas destes itens, e a lista mostra o número novo.
+    /// Conta as aberturas destes itens, e a lista de cada janela mostra o número novo.
     pub fn count_runs(&self, rows: &[Row]) {
         let paths: Vec<_> = rows.iter().map(Row::path).collect();
         _ = runs::add(SETTINGS, paths.iter().map(Vec::as_slice));
-        self.refresh_runs();
+        prefs::tell_all(COUNTED);
     }
 
     pub fn refresh_runs(&self) {

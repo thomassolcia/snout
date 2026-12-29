@@ -6,6 +6,7 @@ use crate::fold::{to_utf16, utf16_into};
 use crate::pipe::wide;
 use std::collections::HashMap;
 use std::io;
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
@@ -25,6 +26,9 @@ const MOST: usize = 5000;
 const SPARE: usize = 500;
 /// O maior nome que um valor do registro pode ter.
 const LONGEST: usize = 16_383;
+
+/// Somar é ler e gravar, e as janelas deste processo fazem isso cada uma na sua thread.
+static CHANGING: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Run {
@@ -116,6 +120,7 @@ pub fn add<'a>(key: &str, paths: impl IntoIterator<Item = &'a [u8]>) -> io::Resu
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let last = now.map_or(0, |now| now.as_secs());
+    let _alone = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
     for path in paths {
         let count = get(key, path).count.saturating_add(1);
         set(key, path, Run { count, last })?;
@@ -132,6 +137,7 @@ pub fn add<'a>(key: &str, paths: impl IntoIterator<Item = &'a [u8]>) -> io::Resu
 
 /// O item mudou de nome, e a conta vai com ele.
 pub fn rename(key: &str, from: &[u8], to: &[u8]) {
+    let _alone = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
     let run = get(key, from);
     if run != Run::default() {
         // Tirar vem antes, porque para o registro só mudar maiúsculas dá no mesmo nome.
@@ -142,6 +148,7 @@ pub fn rename(key: &str, from: &[u8], to: &[u8]) {
 
 /// Vários ao mesmo tempo, que podem estar trocando de nome entre si.
 pub fn rename_many<'a>(key: &str, moves: impl Iterator<Item = &'a (Vec<u8>, Vec<u8>)>) {
+    let _alone = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
     let known = moves.map(|(old, new)| (get(key, old), old, new));
     let known: Vec<_> = known.filter(|(run, ..)| *run != Run::default()).collect();
     for (_, old, _) in &known {
@@ -355,6 +362,23 @@ mod tests {
         clear(key).unwrap();
         assert!(is_empty(key));
         clear(key).unwrap();
+    }
+
+    #[test]
+    fn janelas_diferentes_nao_perdem_a_conta() {
+        const TIMES: u32 = 200;
+        let key = TestKey::new("aberturas-juntas");
+        let key = &key.0;
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..TIMES {
+                        add(key, [&b"C:\\a"[..]]).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(get(key, b"C:\\a").count, TIMES * 4);
     }
 
     #[test]

@@ -1705,6 +1705,7 @@ impl App {
             SETTLE => self.settle(),
             SIFTED => self.sifted(),
             FACTS => self.facts_arrived(),
+            extras::COUNTED => self.refresh_runs(),
             PREVIEWED => self.previewed(),
             PICTURED => self.pictured(),
             LINKED if w > 0 => self.say(linked(text(), Local::current(), w)),

@@ -95,7 +95,61 @@ pub fn tell_all(message: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::Registry::{REG_SZ, RegDeleteTreeW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassExW, UnregisterClassW,
+        WNDCLASSEXW, WS_POPUP,
+    };
+
+    /// Um número que nenhuma versão do Snout usa, porque uma janela da pessoa também o recebe.
+    const NOTHING: u32 = WM_APP + 999;
+    static HEARD: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "system" fn hear(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if message == NOTHING {
+            HEARD.fetch_add(1, Relaxed);
+        }
+        // SAFETY: a mensagem é a que o Windows entregou.
+        unsafe { DefWindowProcW(window, message, w, l) }
+    }
+
+    #[test]
+    fn aviso_chega_nas_janelas_de_busca_e_nas_de_lista() {
+        for class in [WINDOW, LIST_WINDOW] {
+            let new = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(hear),
+                lpszClassName: class,
+                ..Default::default()
+            };
+            let none = std::ptr::null_mut();
+            HEARD.store(0, Relaxed);
+            // SAFETY: a classe e a janela são deste teste, que as desfaz no fim, e a janela nem chega a aparecer.
+            unsafe {
+                RegisterClassExW(&new);
+                let window = CreateWindowExW(
+                    0,
+                    class,
+                    std::ptr::null(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    none,
+                    none,
+                    none,
+                    std::ptr::null(),
+                );
+                tell_all(NOTHING);
+                DestroyWindow(window);
+                UnregisterClassW(class, none);
+            }
+            assert_eq!(HEARD.load(Relaxed), 1);
+        }
+    }
 
     #[test]
     fn numero_vai_e_volta_e_some_quando_volta_ao_de_fabrica() {
