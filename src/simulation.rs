@@ -20,8 +20,8 @@ use crate::listing::{self, Listing};
 use crate::local::{Known, Want, divide};
 use crate::mft::fake;
 use crate::protocol::{
-    Alter, Ask, DiskInfo, Keep, MAX_NEWS, MAX_REPLY, Reply, Request, Results, Search, Standing,
-    read_message, write_message,
+    Alter, Ask, DiskInfo, Keep, MAX_NEWS, MAX_REPLY, MAX_ROWS, PIECE, Reply, Request, Results,
+    Search, Standing, read_message, write_message,
 };
 use crate::scan::Scanner;
 use crate::search::{Hits, Order, Query};
@@ -3053,6 +3053,78 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
         panic!("esperava resultados");
     };
     assert_eq!(total as usize, disks.rows().len());
+    drop(engine);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Uma pasta de rede com uma cópia de cada arquivo do computador muda o que `repetidos:` e os parentes dele respondem a quem a pôs. Aos outros, e a quem só pergunta deste computador, a resposta é a de antes dela.
+#[test]
+fn rede_dos_outros_nao_aparece_pelo_que_ha_em_volta() {
+    let disks = Disks::new(87);
+    let path = temp_index();
+    let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+    engine.tick();
+    let (ana, bia) = (Some(1), Some(2));
+    let asks = |owner, is_local| {
+        LOOKING_AROUND.map(|(text, _)| {
+            let ask = Ask::Search(Search {
+                text: text.into(),
+                is_local,
+                ..Default::default()
+            });
+            let Some(Reply::Results(found)) = talk(&engine, owner, vec![ask]).pop() else {
+                panic!("{text}: esperava resultados");
+            };
+            assert_eq!(found.total as usize, found.rows.len(), "{text}");
+            (text, found.space, found.rows)
+        })
+    };
+    let before = asks(ana, false);
+
+    let mut copies = Listing::default();
+    let mut push = |parent, is_dir, size, name: &str| {
+        copies.push(listing::Item {
+            parent,
+            is_dir,
+            data: about(size, 9),
+            name: name.as_bytes(),
+        })
+    };
+    push(0, true, 0, r"\\nas");
+    push(0, true, 0, "cofre");
+    for (path, is_dir, size, ..) in disks.rows() {
+        if !is_dir {
+            push(1, false, size, path.rsplit('\\').next().unwrap());
+        }
+    }
+    let count = copies.bytes().len().div_ceil(PIECE);
+    let pieces = copies.bytes().chunks(PIECE).enumerate();
+    let give = pieces.map(|(at, bytes)| Ask::Share {
+        folder: r"\\nas\cofre".into(),
+        bytes: bytes.to_vec(),
+        is_first: at == 0,
+        is_last: at + 1 == count,
+        cost: 5,
+    });
+    let shared = Ask::Shared {
+        folders: vec![r"\\nas\cofre".into()],
+        is_hurried: false,
+    };
+    talk(&engine, ana, vec![shared]);
+    let replies = talk(&engine, ana, give.collect());
+    assert!(replies.iter().all(|r| *r == Reply::Done), "{replies:?}");
+
+    for (owner, is_local) in [(ana, true), (bia, false), (bia, true), (None, false)] {
+        assert_eq!(asks(owner, is_local), before, "{owner:?} {is_local}");
+    }
+    // Sem isto o teste não provaria nada: à dona da pasta, as cópias mudam até o que se acha nos discos.
+    let mut told = 0;
+    for ((text, _, rows), (_, _, old)) in asks(ana, false).iter().zip(&before) {
+        let here = rows.iter().filter(|row| !row.path().starts_with(br"\\"));
+        told += here.ne(old) as usize;
+        assert!(rows.len() < MAX_ROWS as usize, "{text}");
+    }
+    assert!(told > 5, "só {told}");
     drop(engine);
     std::fs::remove_file(path).unwrap();
 }

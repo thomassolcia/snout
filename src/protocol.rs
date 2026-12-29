@@ -915,6 +915,45 @@ mod tests {
         assert_eq!(Request::decode(&raw), None);
     }
 
+    /// O número é o que a janela e o serviço de versões diferentes têm em comum. Um repetido, ou um que mudasse de dono, seria lido como outra coisa.
+    #[test]
+    fn cada_mensagem_tem_o_seu_numero() {
+        for request in requests() {
+            let number = match &request.ask {
+                Ask::Search(search) if search.is_local => 22,
+                Ask::Search(_) => 0,
+                Ask::Rows => 1,
+                Ask::Refresh(_) => 2,
+                Ask::Take(_) => 3,
+                Ask::Shared { .. } => 4,
+                Ask::Share { .. } => 5,
+                Ask::Latest { .. } => 10,
+                Ask::Disks => 11,
+                Ask::Alter(_) => 12,
+                Ask::Keep(_) => 20,
+                Ask::News => 21,
+            };
+            assert_eq!(request.encode()[0], number, "{request:?}");
+        }
+        for reply in replies() {
+            let number = match &reply {
+                Reply::Busy => 0,
+                Reply::Same => 1,
+                Reply::Results(_) => 2,
+                Reply::Taken(_) => 3,
+                Reply::Gone => 4,
+                Reply::Due(_) => 5,
+                Reply::Done => 6,
+                Reply::Latest(_) => 10,
+                Reply::Disks(_) => 11,
+                Reply::Refused(_) => 12,
+                Reply::Kept(..) => 20,
+                Reply::News(..) => 21,
+            };
+            assert_eq!(reply.encode()[0], number, "{reply:?}");
+        }
+    }
+
     #[test]
     fn mensagem_volta_igual_do_outro_lado() {
         for request in requests() {

@@ -109,10 +109,15 @@ fn busca_responde_no_navegador_e_para_programas() {
     // Só o nome e o lugar: o que há dentro não sai nem se descobre por perguntas.
     let inside = place.get("/?q=content:segredo&json=1", "");
     assert!(inside.starts_with("HTTP/1.1 400 ") && !inside.contains("contrato"));
+    // Nem o que aconteceu nos discos, nem quais são eles.
     for path in [
         "/contrato.txt",
         "/fotos/praia%20&%20sol.jpg",
         "/C:/Windows/win.ini",
+        "/recentes",
+        "/latest",
+        "/discos",
+        "/disks",
     ] {
         assert!(place.get(path, "").starts_with("HTTP/1.1 404 "), "{path}");
     }
@@ -145,6 +150,7 @@ fn pasta_de_rede_so_aparece_com_senha() {
         let far = place.far();
         std::fs::create_dir_all(&far).unwrap();
         std::fs::write(far.join("ferias na rede.jpg"), "mar").unwrap();
+        std::fs::write(far.join("contrato.txt"), "um segredo").unwrap();
         let mut stream = snout::pipe::connect(&place.pipe).unwrap();
         let folders = [far.to_str().unwrap().to_owned()];
         snout::client::share(&mut stream, &folders, false).unwrap();
@@ -156,6 +162,17 @@ fn pasta_de_rede_so_aparece_com_senha() {
             let answer = place.get(question, &cookie);
             assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
             assert_eq!(answer.contains("ferias na rede"), is_locked, "{answer}");
+        }
+        // Quem só vê o contrato daqui não pode descobrir que há outro igual na rede, nem pela conta de quantos são.
+        for question in [
+            "/?q=repetidos:&j=1",
+            "/?q=arquivo:c%C3%B3pias:2&j=1",
+            "/?q=child:%3Cdupe:%20contrato%3E&j=1",
+        ] {
+            let answer = place.get(question, &cookie);
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+            let is_told = !answer.contains("\"totalResults\":0,");
+            assert_eq!(is_told, is_locked, "{question}: {answer}");
         }
         let all = place.found("/?j=1&c=500", &cookie);
         assert_eq!(all.contains("longe"), is_locked, "{all}");
