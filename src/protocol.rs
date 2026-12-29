@@ -10,7 +10,11 @@ use crate::kind::Kind;
 use crate::search::Order;
 use std::io::{self, Read, Write};
 
-pub const PIPE: &str = r"\\.\pipe\snout";
+/// Uma versão de teste pode ser compilada com outro canal, para conversar com o próprio serviço e não com o instalado.
+pub const PIPE: &str = match option_env!("SNOUT_CANAL") {
+    Some(other) if cfg!(debug_assertions) => other,
+    _ => r"\\.\pipe\snout",
+};
 /// Texto de busca mais longo aceito, em bytes.
 pub const MAX_TEXT: usize = 4096;
 /// Linhas em uma resposta.

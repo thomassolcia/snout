@@ -43,7 +43,11 @@ const PROGRAMS: [&str; 2] = ["snout.exe", "snout-service.exe"];
 /// Onde o Windows guarda a lista de aplicativos instalados.
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Snout";
 /// Onde a janela guarda o que lembra, na parte do registro de quem usa.
-pub const SETTINGS: &str = r"Software\Snout";
+/// Como em [`crate::protocol::PIPE`], uma versão de teste pode ter as preferências dela.
+pub const SETTINGS: &str = match option_env!("SNOUT_CHAVE") {
+    Some(other) if cfg!(debug_assertions) => other,
+    _ => r"Software\Snout",
+};
 /// Acesso total para o sistema e administradores, e nenhum para os outros.
 const DATA_ACCESS: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
