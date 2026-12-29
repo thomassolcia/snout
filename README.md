@@ -432,6 +432,10 @@ Renomear vários é testado com arquivos de verdade: dois que trocam de nome ent
 
 O `snout-cli` é testado de fora, o programa inteiro conversando com um serviço de faz de conta sobre uma pasta criada na hora: o que ele escreve em cada formato, o código com que termina e a busca que precisa abrir os arquivos. A mudança no PATH é feita numa chave de teste, e confere que o resto do valor fica como estava.
 
+Uma lista guardada é escrita por ele e lida de volta sem o serviço e com um dos arquivos já apagado, e tem de responder igual. As datas são mudadas em arquivos de verdade, conferindo que só mudam as pedidas, e o texto delas é lido de volta em seis regiões.
+
+A busca pelo navegador é testada com conexões de verdade, só neste computador: o que chega torto é recusado, um endereço de fora não lê nada, um nome de arquivo com código não vira código na página, e com senha nada aparece antes dela. Atender outros aparelhos não foi testado, porque abriria a pergunta do firewall. Também ficaram para conferir à mão a escolha da lista na janela de abrir arquivo, o terminal que se abre na pasta e colar numa planilha a linha copiada.
+
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 
 O começo dos dias é conferido no fuso deste computador, um a cada três de 1995 a 2038, contra a data que o Windows mostra, porque com horário de verão a meia-noite pode nem existir. E toda data que a lista mostra, em cinco regiões, tem de achar o próprio arquivo quando copiada para a busca.
