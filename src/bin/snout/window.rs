@@ -23,6 +23,7 @@ mod popup;
 mod preview;
 mod rename;
 mod rename_many;
+mod table;
 
 use crate::actions::{self, Action};
 use crate::excluded;
@@ -2224,6 +2225,8 @@ impl App {
             }
         } else if action == Action::CopyTo {
             self.transfer(Purpose::Copy, rows);
+        } else if action == Action::CopyTable {
+            warn_if(self.copy_table(rows).is_err());
         } else if action == Action::MoveTo {
             self.transfer(Purpose::Move, rows);
         } else if self.is_sure(action, rows) {

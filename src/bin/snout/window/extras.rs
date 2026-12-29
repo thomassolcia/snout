@@ -68,6 +68,11 @@ impl Gather {
         self.0.1.notify_all();
     }
 
+    /// Os textos desta linha, se já chegaram, sem pedir por eles.
+    pub fn known(&self, row: &Row) -> Option<Vec<String>> {
+        self.0.0.lock().unwrap().known.get(&key(row))?.clone()
+    }
+
     /// Os textos desta linha, se já chegaram. Senão ela entra na fila.
     fn of(&self, row: &Row, window: HWND) -> Option<Vec<String>> {
         let mut desk = self.0.0.lock().unwrap();

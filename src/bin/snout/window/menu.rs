@@ -89,6 +89,8 @@ pub enum Sub {
     History,
     Columns,
     Looks,
+    /// O que mais dá para copiar de um item, além dele, do nome e do caminho.
+    CopyMore,
     /// O que do Snout aparece em outros programas.
     Outside,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
@@ -102,6 +104,7 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Open)),
     Item(Act(Action::OpenWith)),
     Item(Act(Action::Reveal)),
+    Item(Act(Action::Terminal)),
     Line,
     Item(Act(Action::Link)),
     Item(Act(Action::Rename)),
@@ -123,6 +126,7 @@ const EDIT: &[Entry] = &[
     Line,
     Item(Act(Action::CopyName)),
     Item(Act(Action::CopyPath)),
+    Sub(Sub::CopyMore),
     Line,
     Item(SelectAll),
     Item(Invert),
@@ -170,6 +174,7 @@ const ITEM: &[Entry] = &[
     Item(Act(Action::Open)),
     Item(Act(Action::Reveal)),
     Item(Act(Action::OpenWith)),
+    Item(Act(Action::Terminal)),
     Line,
     Item(Act(Action::Cut)),
     Item(Act(Action::Copy)),
@@ -177,6 +182,7 @@ const ITEM: &[Entry] = &[
     Item(Act(Action::MoveTo)),
     Item(Act(Action::CopyName)),
     Item(Act(Action::CopyPath)),
+    Sub(Sub::CopyMore),
     Line,
     Item(Act(Action::Link)),
     Item(Act(Action::Rename)),
@@ -221,6 +227,11 @@ const COLUMNS: &[Entry] = &[
 ];
 
 const OUTSIDE: &[Entry] = &[Item(InExplorer)];
+const COPY_MORE: &[Entry] = &[
+    Item(Act(Action::CopyFolder)),
+    Item(Act(Action::CopyStem)),
+    Item(Act(Action::CopyTable)),
+];
 
 const SIZES: &[Entry] = &limits(What::Size);
 const DATES: &[Entry] = &limits(What::Modified);
@@ -282,6 +293,7 @@ fn looks() -> &'static [Entry] {
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
     FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, OUTSIDE,
+    COPY_MORE,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -329,6 +341,10 @@ pub fn label(t: &Text, command: Command) -> &'static str {
             Action::MoveTo => t.move_to,
             Action::CopyName => t.copy_name,
             Action::CopyPath => t.copy_path,
+            Action::CopyFolder => t.copy_folder,
+            Action::CopyStem => t.copy_stem,
+            Action::CopyTable => t.copy_table,
+            Action::Terminal => t.terminal,
             Action::Link => t.link,
             Action::Rename => t.rename,
             Action::Delete => t.delete,
@@ -446,6 +462,10 @@ fn symbol(command: Command) -> u16 {
             Action::MoveTo => sign::MOVE_TO,
             Action::CopyName => sign::COPY_NAME,
             Action::CopyPath => sign::COPY_PATH,
+            Action::CopyFolder => sign::FOLDER,
+            Action::CopyStem => sign::COPY_NAME,
+            Action::CopyTable => sign::COLUMNS,
+            Action::Terminal => sign::TERMINAL,
             Action::Link => sign::LINK,
             Action::Rename => sign::RENAME,
             Action::Delete => sign::DELETE,
@@ -504,6 +524,7 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::History => (t.history, sign::HISTORY, &[Line]),
         Sub::Columns => (t.show_columns, sign::COLUMNS, COLUMNS),
         Sub::Looks => (t.show_as, sign::VIEW, looks()),
+        Sub::CopyMore => (t.copy_more, sign::COPY_MORE, COPY_MORE),
         Sub::Outside => (t.outside, sign::OUTSIDE, OUTSIDE),
         Sub::Windows => (t.more, sign::MORE, &[Line]),
     }
@@ -1102,7 +1123,7 @@ fn cursor() -> POINT {
 
 impl Action {
     pub fn takes_many(self) -> bool {
-        self != Self::OpenWith
+        !matches!(self, Self::OpenWith | Self::Terminal)
     }
 
     /// Se a ação faz sentido nestes itens. A raiz de um disco não se renomeia, não se leva para outro lugar nem se apaga por aqui.

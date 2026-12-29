@@ -4,6 +4,7 @@ use crate::batch::{self, Step};
 use crate::picker::CHANGED;
 use crate::shell::{self, Bin};
 use snout::fold::to_utf16;
+use snout::kind::extension;
 use snout::pipe::wide;
 use snout::protocol::Row;
 use snout::runs;
@@ -24,8 +25,8 @@ use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_MOVE};
 use windows_sys::Win32::UI::Shell::{
-    CFSTR_PREFERREDDROPEFFECT, DROPFILES, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
-    SHELLEXECUTEINFOW, ShellExecuteExW,
+    CFSTR_PREFERREDDROPEFFECT, DROPFILES, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST,
+    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, SW_SHOWNORMAL, WM_APP};
@@ -43,6 +44,12 @@ pub enum Action {
     MoveTo,
     CopyName,
     CopyPath,
+    CopyFolder,
+    CopyStem,
+    /// As colunas da lista, com o título de cada uma, para colar numa planilha.
+    CopyTable,
+    /// O terminal, na pasta do item ou dentro dele, se for uma.
+    Terminal,
     /// Um atalho na área de trabalho.
     Link,
     Rename,
@@ -120,6 +127,21 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
         Action::Copy => copy_files(window, &rows.iter().collect::<Vec<_>>(), DROPEFFECT_COPY),
         Action::CopyPath => copy(window, &lines(rows.iter().map(Row::path)), None),
         Action::CopyName => copy(window, &lines(rows.iter().map(|r| r.name.clone())), None),
+        Action::CopyFolder => copy(window, &lines(places(rows).into_iter()), None),
+        Action::CopyStem => copy(window, &lines(rows.iter().map(stem)), None),
+        Action::Terminal => {
+            let folder = with_zero(&terminal_place(&rows[0]));
+            // O Terminal do Windows pode ter sido removido, e o PowerShell vem com todo Windows.
+            in_background(move || {
+                let is_open = start_in(&folder, w!("wt.exe"), w!("-d ."), SW_SHOWNORMAL, true)
+                    || start_in(&folder, w!("powershell.exe"), w!(""), SW_SHOWNORMAL, false);
+                if !is_open {
+                    // SAFETY: a chamada só toca um som.
+                    unsafe { MessageBeep(MB_ICONWARNING) };
+                }
+            });
+            Ok(())
+        }
         Action::Delete | Action::Erase => {
             let bin = if action == Action::Delete {
                 Bin::Recycle
@@ -130,8 +152,8 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
             change(window, move |window| shell::delete(window, &paths, bin));
             Ok(())
         }
-        // Precisam do nome novo, que vem da edição na lista, ou do processo de `picker`.
-        Action::Rename | Action::CopyTo | Action::MoveTo | Action::Link => {
+        // Precisam do nome novo, que vem da edição na lista, do processo de `picker` ou das colunas da janela.
+        Action::CopyTable | Action::Rename | Action::CopyTo | Action::MoveTo | Action::Link => {
             Err(io::ErrorKind::InvalidInput.into())
         }
     }
@@ -178,6 +200,65 @@ pub fn outermost(rows: &[Row]) -> Vec<&Row> {
         }
     };
     rows.iter().filter(|row| !is_inside(row)).collect()
+}
+
+/// As pastas em que os itens estão, uma vez cada. Um disco não está em nenhuma, e fica ele mesmo.
+fn places(rows: &[Row]) -> Vec<Vec<u8>> {
+    let place = |row: &Row| {
+        if row.folder.is_empty() {
+            row.path()
+        } else {
+            // A pasta de quem está na raiz de um disco vem sem a barra, e `C:` sozinho não é a raiz.
+            terminal_place(&Row {
+                is_dir: false,
+                ..row.clone()
+            })
+        }
+    };
+    let mut seen = HashSet::new();
+    let places = rows.iter().map(place);
+    places.filter(|place| seen.insert(place.clone())).collect()
+}
+
+/// O nome sem a extensão. Um que é só ela, como `.config`, fica inteiro.
+fn stem(row: &Row) -> Vec<u8> {
+    let extension = if row.is_dir {
+        &[]
+    } else {
+        extension(&row.name)
+    };
+    let end = row.name.len() - extension.len();
+    match row.name[..end].strip_suffix(b".") {
+        Some(stem) if !stem.is_empty() && !extension.is_empty() => stem.to_vec(),
+        _ => row.name.clone(),
+    }
+}
+
+fn terminal_place(row: &Row) -> Vec<u8> {
+    if row.is_dir {
+        return row.path();
+    }
+    let mut place = row.folder.clone();
+    if place.ends_with(b":") {
+        place.push(b'\\');
+    }
+    place
+}
+
+/// Abre um programa com esta pasta como a de trabalho, e diz se ele abriu. A pasta não vai na linha de comando, onde um `;` ou uma barra no fim mudariam o sentido.
+fn start_in(folder: &[u16], program: PCWSTR, words: PCWSTR, show: i32, is_quiet: bool) -> bool {
+    let quiet = if is_quiet { SEE_MASK_FLAG_NO_UI } else { 0 };
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | quiet,
+        lpFile: program,
+        lpParameters: words,
+        lpDirectory: folder.as_ptr(),
+        nShow: show,
+        ..Default::default()
+    };
+    // SAFETY: os textos terminam em zero e vivem durante a chamada, que espera o programa abrir.
+    unsafe { ShellExecuteExW(&mut info) != 0 }
 }
 
 /// Um item por linha, no formato da área de transferência.
@@ -351,6 +432,11 @@ pub fn bytes_of(units: &[u16]) -> Vec<u8> {
     units.iter().flat_map(|u| u.to_le_bytes()).collect()
 }
 
+/// Um texto pronto na área de transferência.
+pub fn copy_text(window: HWND, text: &[u8]) -> io::Result<()> {
+    copy(window, &with_zero(text), None)
+}
+
 /// A lista de arquivos no formato que o Explorer cola. Cada caminho já vem com o zero do fim.
 fn drop_list(paths: &[Vec<u16>]) -> Vec<u8> {
     let start = size_of::<DROPFILES>();
@@ -457,6 +543,65 @@ mod tests {
             name: name.into(),
             folder: folder.into(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn outros_dados_do_item() {
+        let text = |all: Vec<Vec<u8>>| {
+            all.into_iter()
+                .map(|t| String::from_utf8(t).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let rows = [
+            row(r"C:\a", "nota.final.txt", false),
+            row(r"C:\a", "pasta.v2", true),
+            row("D:", "solto", false),
+            row("", "E:", true),
+            row(r"C:\a", ".config", false),
+        ];
+        assert_eq!(text(places(&rows)), [r"C:\a", r"D:\", r"E:\"]);
+        assert_eq!(
+            text(rows.iter().map(terminal_place).collect()),
+            [r"C:\a", r"C:\a\pasta.v2", r"D:\", r"E:\", r"C:\a"]
+        );
+        let stems = text(rows.iter().map(stem).collect());
+        assert_eq!(stems, ["nota.final", "pasta.v2", "solto", "E:", ".config"]);
+    }
+
+    /// O terminal de verdade abriria uma janela, então quem responde é um programa que só escreve onde está.
+    #[test]
+    fn programa_abre_na_pasta_mesmo_com_nome_estranho() {
+        let folder =
+            std::env::temp_dir().join(format!("snout-aqui; -x & ação-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let raw = wide(folder.to_str().unwrap());
+        assert!(start_in(
+            &raw,
+            w!("cmd.exe"),
+            w!("/c echo aqui> marca.txt"),
+            0,
+            true
+        ));
+        let mark = folder.join("marca.txt");
+        let start = std::time::Instant::now();
+        while !std::fs::read_to_string(&mark).is_ok_and(|t| t.starts_with("aqui")) {
+            assert!(
+                start.elapsed().as_secs() < 20,
+                "o programa não abriu na pasta"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!start_in(
+            &raw,
+            w!("snout-que-nao-existe.exe"),
+            w!(""),
+            0,
+            true
+        ));
+        // O programa ainda pode estar saindo da pasta.
+        while std::fs::remove_dir_all(&folder).is_err() && start.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
 

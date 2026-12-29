@@ -106,6 +106,10 @@ pub mod sign {
     /// Uma etiqueta para o nome, e um `C:\` para o caminho.
     pub const COPY_NAME: u16 = 0xE8EC;
     pub const COPY_PATH: u16 = 0xE756;
+    /// Uma prancheta com linhas.
+    pub const COPY_MORE: u16 = 0xF0E3;
+    /// Uma janela com ferramentas.
+    pub const TERMINAL: u16 = 0xEC7A;
     pub const EXPORT: u16 = 0xEDE1;
     /// Livros numa estante, para uma lista guardada.
     pub const SAVED: u16 = 0xE8F1;

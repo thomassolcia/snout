@@ -57,6 +57,8 @@ O botão direito traz as ações do dia a dia. Renomear acontece na própria lis
 
 "Copiar para" e "Mover para" perguntam a pasta e levam os itens até ela, um ou vários, de qualquer lugar. Quem pergunta e quem copia é um processo à parte, que abre nessa hora e some quando termina. Dentro da janela, a cópia deixava quase 3 MB que só saíam ao fechar. Assim também dá para fechar o Snout no meio de uma cópia grande. O andamento e as perguntas sobre nomes repetidos são os do Explorer.
 
+"Copiar outros dados" leva para a área de transferência a pasta de cada item, uma vez só mesmo que vários estejam nela, o nome sem a extensão ou a linha inteira, com o título das colunas, pronta para colar numa planilha. "Abrir o terminal aqui" abre o Terminal do Windows na pasta do item, ou o PowerShell se ele não estiver instalado.
+
 "Criar atalho na área de trabalho" põe lá um atalho para cada item selecionado, com o nome que o Explorer daria. O rodapé avisa quando eles ficam prontos, porque a área de trabalho costuma estar atrás das janelas, e com mais de 15 itens o Snout pergunta antes. Eles também saem do processo à parte: feito dentro da janela, um atalho só já deixava 1,5 MB nela.
 
 A janela lembra tamanho, posição, colunas, ordem e se estava em lista ou em grade. O filtro não: abrir já escondendo arquivos seria um jeito fácil de achar que alguma coisa sumiu.
@@ -288,6 +290,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - No terminal, `-sort` por uma propriedade e as colunas dela abrem os arquivos um a um, e numa lista grande isso demora. Para abrir a janela só valem as ordens das colunas de sempre.
 - Uma lista guardada não traz a data de criação nem os atributos, porque o índice não os tem, e na leitura de uma do Everything eles são ignorados. As colunas de "Mais colunas" também não vão para ela.
 - "Abrir com" vale para um item por vez.
+- "Copiar a linha" só leva uma coluna de "Mais colunas…" quando ela já foi lida em todas as linhas escolhidas, o que acontece com as que passaram pela tela. Copiar pela metade pareceria que o arquivo não tem aquele dado.
 - Ao renomear vários numa pasta de rede, um nome que já existe só aparece quando o Windows tenta trocar, porque perguntar ao servidor a cada letra travaria a tela. Nas expressões regulares dessa tela não há como olhar para a frente ou para trás, dar nome a um grupo nem repetir o que um grupo achou dentro da própria expressão.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
 - "Copiar para" e "Mover para" não valem para um disco inteiro e não têm atalho de teclado próprio.
