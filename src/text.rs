@@ -1097,7 +1097,7 @@ serviço do Snout não está rodando.
     ],
     help_keys: "Alt+↓ mostra as últimas buscas, e * guarda a atual nos favoritos.",
     help_keys_bare: "Alt+↓ mostra as últimas buscas.",
-    about_body: "Encontra qualquer arquivo enquanto você digita.\n\nVersão *\nFeito por Thomas Solcia",
+    about_body: "Procura arquivos e pastas enquanto você digita: pelo nome, pela data, pelo tamanho ou pelo texto que há dentro deles.\n\nFeito em Rust para gastar pouca memória. Nada do que você procura vai para a internet.\n\nVersão *\nFeito por Thomas Solcia",
 
     item: "item",
     items: "itens",
@@ -1758,7 +1758,7 @@ request and 8 if the Snout service is not running.
     ],
     help_keys: "Alt+↓ shows your latest searches, and * adds this one to favorites.",
     help_keys_bare: "Alt+↓ shows your latest searches.",
-    about_body: "Finds any file as you type.\n\nVersion *\nMade by Thomas Solcia",
+    about_body: "Finds files and folders as you type: by name, date, size or the text inside them.\n\nBuilt in Rust to use very little memory. Nothing you search for goes to the internet.\n\nVersion *\nMade by Thomas Solcia",
 
     item: "item",
     items: "items",
