@@ -319,6 +319,8 @@ pub const RENAMED: u32 = WM_APP + 22;
 pub struct Failure {
     /// O item em que o Windows parou.
     pub name: String,
+    /// O nome que ele teria já era de outro.
+    pub is_taken: bool,
     /// Os que já tinham mudado voltaram a se chamar como antes.
     pub is_undone: bool,
 }
@@ -388,20 +390,36 @@ pub fn change_dates(rows: &[Row], dates: Dates, window: HWND) {
 fn rename_steps(window: HWND, steps: &[Step]) -> Option<Failure> {
     let raw = |step: &Step| [with_zero(&step.path), with_zero(&step.name)];
     let raws: Vec<_> = steps.iter().map(raw).collect();
-    let done = shell::rename_all(window, &raws, true).unwrap_or(0);
+    let reach = shell::rename_all(window, &raws, true).unwrap_or_default();
+    let done = reach.done;
     let mut failed = steps.get(done)?;
     // Se parou num nome provisório, quem interessa é o item que estava nele.
     while let Some(before) = steps[..done].iter().find(|s| s.target() == failed.path) {
         failed = before;
     }
-    let back: Vec<_> = steps[..done].iter().rev().map(|s| raw(&s.back())).collect();
-    let is_undone =
-        back.is_empty() || shell::rename_all(window, &back, false).is_ok_and(|n| n == back.len());
+    let is_undone = undo(window, &steps[..done]) && !reach.is_lost;
     let name = failed.path.rsplit(|b| *b == b'\\').next().unwrap_or(&[]);
     Some(Failure {
         name: String::from_utf8_lossy(name).into_owned(),
+        is_taken: reach.is_taken,
         is_undone,
     })
+}
+
+/// Devolve os nomes antigos, da última troca para a primeira, e diz se voltaram todos. Um que não possa voltar não segura os outros.
+fn undo(window: HWND, steps: &[Step]) -> bool {
+    let back = steps.iter().rev().map(|step| {
+        let back = step.back();
+        [with_zero(&back.path), with_zero(&back.name)]
+    });
+    let back: Vec<_> = back.collect();
+    let (mut left, mut is_whole) = (&back[..], true);
+    while !left.is_empty() {
+        let done = shell::rename_all(window, left, false).map_or(0, |reach| reach.done);
+        is_whole &= done == left.len();
+        left = left.get(done + 1..).unwrap_or(&[]);
+    }
+    is_whole
 }
 
 pub fn exists(path: &[u8]) -> bool {
@@ -735,6 +753,39 @@ mod tests {
         let failure = rename_steps(none, &bad).unwrap();
         assert_eq!((&*failure.name, failure.is_undone), ("a", true));
         assert_eq!(read(), ["b", "a", "d", "c"]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn nome_que_alguem_tomou_nao_se_perde_na_ida_nem_na_volta() {
+        shell::start();
+        let folder = std::env::temp_dir().join(format!("snout-tomado-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let names = ["a", "b", "c"];
+        for name in ["a", "b", "c", "dono"] {
+            std::fs::write(folder.join(name), name).unwrap();
+        }
+        let rows = names.map(|name| row(folder.to_str().unwrap(), name, false));
+        let read = |names: [&str; 4]| {
+            names.map(|n| std::fs::read_to_string(folder.join(n)).unwrap_or_default())
+        };
+        let steps = |to: [&str; 3]| batch::steps(&rows, &to.map(str::to_owned), String::new);
+        let none = std::ptr::null_mut();
+        let failure = rename_steps(none, &steps(["x", "dono", "z"])).unwrap();
+        let wanted = Failure {
+            name: "b".to_owned(),
+            is_taken: true,
+            is_undone: true,
+        };
+        assert_eq!(failure, wanted);
+        assert_eq!(read(["a", "b", "c", "dono"]), ["a", "b", "c", "dono"]);
+        // Antes de os nomes voltarem, alguém cria outro `b`.
+        let steps = steps(["x", "y", "z"]);
+        assert_eq!(rename_steps(none, &steps), None);
+        std::fs::write(folder.join("b"), "outro").unwrap();
+        assert!(!undo(none, &steps));
+        assert_eq!(read(["a", "b", "c", "y"]), ["a", "outro", "c", "b"]);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 5);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

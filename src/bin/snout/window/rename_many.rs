@@ -5,7 +5,7 @@
 use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::{App, repaint, send};
-use crate::actions;
+use crate::actions::{self, Failure};
 use crate::batch::{self, Flaw, Recipe, Wrong};
 use crate::format::Local;
 use snout::design::*;
@@ -102,12 +102,19 @@ impl App {
         let Some(failure) = actions::rename_failure(self.window) else {
             return self.say(renamed(t, count));
         };
-        let (title, body) = if failure.is_undone {
-            (t.rename_failed, t.rename_failed_body)
-        } else {
-            (t.rename_broken, t.rename_broken_body)
-        };
+        let (title, body) = trouble(t, &failure);
         self.tell(title, &body.replace('*', &failure.name));
+    }
+}
+
+/// O título e o texto do aviso, com `*` no lugar do nome.
+fn trouble(t: &Text, failure: &Failure) -> (&'static str, &'static str) {
+    match failure {
+        Failure {
+            is_undone: false, ..
+        } => (t.rename_broken, t.rename_broken_body),
+        Failure { is_taken: true, .. } => (t.rename_failed, t.rename_taken_body),
+        _ => (t.rename_failed, t.rename_failed_body),
     }
 }
 
@@ -171,7 +178,7 @@ fn news(
     (line, false)
 }
 
-/// Se já há alguma coisa com este nome. Numa pasta de rede cada pergunta pode demorar, e aí quem confere é o Windows, na hora de trocar.
+/// Se já há alguma coisa com este nome. Numa pasta de rede cada pergunta pode demorar, e aí quem descobre é a própria troca, que para no nome ocupado e devolve os outros.
 fn exists(path: &[u8]) -> bool {
     !path.starts_with(b"\\\\") && actions::exists(path)
 }
@@ -589,6 +596,26 @@ mod tests {
                 let names = recipe.names(&rows).unwrap();
                 assert_eq!(names[0] == "Praia do Forte.jpg", at == 0, "{piece}");
             }
+        }
+    }
+
+    #[test]
+    fn aviso_diz_por_que_ninguem_mudou_de_nome() {
+        for t in BOTH {
+            let body = |is_taken, is_undone| {
+                let name = "a".to_owned();
+                let failure = Failure {
+                    name,
+                    is_taken,
+                    is_undone,
+                };
+                trouble(t, &failure).1
+            };
+            assert_eq!(body(true, true), t.rename_taken_body);
+            assert_eq!(body(false, true), t.rename_failed_body);
+            // Se algum ficou pela metade, é isso que a pessoa precisa saber primeiro.
+            assert_eq!(body(true, false), t.rename_broken_body);
+            assert!(t.rename_taken_body.contains('*'));
         }
     }
 

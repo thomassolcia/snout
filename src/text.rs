@@ -67,6 +67,7 @@ pub struct Text {
     pub renamed_many: &'static str,
     pub rename_failed: &'static str,
     pub rename_failed_body: &'static str,
+    pub rename_taken_body: &'static str,
     pub rename_broken: &'static str,
     pub rename_broken_body: &'static str,
     /// O que o `snout-cli` escreve no terminal.
@@ -497,6 +498,7 @@ static PORTUGUESE: Text = Text {
     renamed_many: "* itens renomeados",
     rename_failed: "Nenhum item foi renomeado",
     rename_failed_body: "O Windows não conseguiu mudar o nome de “*”. Ele pode estar aberto em outro programa, ou a pasta pode não aceitar mudanças.\n\nOs outros continuam com o nome que tinham.",
+    rename_taken_body: "O nome que “*” teria já é de outro item da pasta, que ficou como estava.\n\nTodos continuam com o nome que tinham.",
     rename_broken: "Alguns itens ficaram com o nome novo",
     rename_broken_body: "O Windows não conseguiu mudar o nome de “*”, nem devolver o nome antigo a todos os que já tinham mudado.\n\nCtrl+Z numa janela do Explorer desfaz o que mudou.",
     cli_help: "\
@@ -1057,6 +1059,7 @@ static ENGLISH: Text = Text {
     renamed_many: "* items renamed",
     rename_failed: "No item was renamed",
     rename_failed_body: "Windows couldn't rename “*”. It may be open in another program, or the folder may not allow changes.\n\nThe others still have the names they had.",
+    rename_taken_body: "The name “*” would get already belongs to another item in the folder, which was left as it was.\n\nThey all still have the names they had.",
     rename_broken: "Some items were left with the new name",
     rename_broken_body: "Windows couldn't rename “*”, nor give their old names back to all the ones already renamed.\n\nCtrl+Z in an Explorer window undoes the changes.",
     cli_help: "\
