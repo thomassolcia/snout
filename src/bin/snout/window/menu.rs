@@ -27,6 +27,7 @@ use snout::protocol::Row;
 use snout::runs;
 use snout::search::Order;
 use snout::setup::SETTINGS;
+use snout::terminal;
 use snout::terms::{What, says};
 use snout::text::{Text, plain, text};
 use snout::theme::Theme;
@@ -79,6 +80,8 @@ pub enum Command {
     Exit,
     /// A linha no botão direito das pastas do Explorer.
     InExplorer,
+    /// O `snout-cli` ao alcance de qualquer terminal.
+    InTerminal,
     /// Uma lista guardada, em outra janela.
     OpenList,
     /// A busca por um navegador, deste aparelho ou de outro.
@@ -278,7 +281,7 @@ const COLUMNS: &[Entry] = &[
     Item(MoreColumns),
 ];
 
-const OUTSIDE: &[Entry] = &[Item(InExplorer), Item(Web)];
+const OUTSIDE: &[Entry] = &[Item(InExplorer), Item(InTerminal), Item(Web)];
 const COPY_MORE: &[Entry] = &[
     Item(Act(Action::CopyFolder)),
     Item(Act(Action::CopyStem)),
@@ -542,6 +545,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Export => t.export,
         Exit => t.exit,
         InExplorer => t.in_explorer,
+        InTerminal => t.in_terminal,
         OpenList => t.open_list,
         Web => t.web_line,
         Type(typing) => match typing {
@@ -583,6 +587,7 @@ fn mark(command: Command) -> Mark {
         | KeepHistory
         | KeepRuns
         | InExplorer
+        | InTerminal
         | Command::Taste(_) => Mark::Check,
         _ => Mark::Never,
     }
@@ -677,6 +682,7 @@ fn symbol(command: Command) -> u16 {
         | ClearHistory
         | KeepRuns
         | InExplorer
+        | InTerminal
         | Web
         | ClearRuns
         | Command::Favorite(_)
@@ -1053,6 +1059,7 @@ impl App {
             KeepHistory => self.keeps_history.get(),
             KeepRuns => runs::is_on(SETTINGS),
             InExplorer => explorer::is_on(),
+            InTerminal => terminal::is_on(),
             Command::Taste(taste) => self.tastes.get().has(taste),
             Colors(theme) => Theme::load() == theme,
             Command::Units(units) => self.tastes.get().units == units,
@@ -1205,8 +1212,9 @@ impl App {
             ClearHistory => history::clear(SETTINGS),
             KeepRuns => super::warn_if(runs::turn(SETTINGS, !runs::is_on(SETTINGS)).is_err()),
             OpenList => self.open_list(),
-            Web => self.web(),
+            Web => self.web(self.window),
             InExplorer => super::warn_if(explorer::turn(!explorer::is_on()).is_err()),
+            InTerminal => super::warn_if(terminal::turn(!terminal::is_on()).is_err()),
             ClearRuns => {
                 super::warn_if(runs::clear(SETTINGS).is_err());
                 snout::prefs::tell_all(super::extras::COUNTED);

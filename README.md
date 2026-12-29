@@ -143,7 +143,7 @@ Quem lê o arquivo e responde às buscas é o processo dessa janela, com o mesmo
 
 ### Pelo navegador
 
-Em Arquivo, "Fora da janela", "Busca pelo navegador…" faz o Snout responder também em `http://127.0.0.1:8321/`, com a mesma busca, os filtros e a ordem por coluna. Vem desligada. Serve para procurar um arquivo do computador pelo celular, ou para outro programa fazer perguntas: com `&json=1` no endereço a resposta vem em JSON, com os nomes que o servidor do Everything usa (`search`, `offset`, `count`, `sort`, `ascending`).
+"Busca pelo navegador", em Opções ou em Arquivo > Fora da janela, faz o Snout responder também em `http://127.0.0.1:8321/`, com a mesma busca, os filtros e a ordem por coluna. Vem desligada. Serve para procurar um arquivo do computador pelo celular, ou para outro programa fazer perguntas: com `&json=1` no endereço a resposta vem em JSON, com os nomes que o servidor do Everything usa (`search`, `offset`, `count`, `sort`, `ascending`).
 
 Só saem nomes, pastas, tamanhos e datas. Não há como baixar nada, e as buscas que dependem de abrir os arquivos, como `conteúdo:`, são recusadas, porque dizer quais têm uma palavra já seria contar o que há neles. As páginas não têm nenhum programa dentro.
 
@@ -235,7 +235,7 @@ Quem troca é o Explorer, numa operação só, então um Ctrl+Z lá desfaz tudo 
 
 ### No terminal
 
-O `snout-cli.exe` faz a mesma busca num terminal e termina. O instalador o coloca junto dos outros e põe a pasta no PATH do computador, então basta abrir um terminal novo:
+O `snout-cli.exe` faz a mesma busca num terminal e termina. O instalador o coloca junto dos outros, em `C:\Program Files\Snout`. Para chamá-lo só pelo nome, ligue "“snout-cli” em qualquer terminal", em Opções ou em Arquivo > Fora da janela, e abra um terminal novo:
 
 ```powershell
 snout-cli ext:pdf "nota fiscal" -sort date -n 10
@@ -250,11 +250,13 @@ Os nomes das opções são os do `es.exe` do Everything onde ele tem uma igual, 
 
 A saída segue a página de código do terminal, que é a que o PowerShell e o `cmd` esperam de um programa, e `-utf8` troca isso. O `>`, o `<` e o `|` têm sentido próprio no `cmd`, então lá uma busca com eles vai entre aspas.
 
-A janela aceita as mesmas opções de busca: `snout.exe -path C:\Fotos -filter imagens -sort size praia` abre já com isso, ou entrega à que estiver aberta.
+Aquela opção põe a pasta do Snout no PATH da conta de quem ligou, e o do computador inteiro não muda. Ela vem desligada, e desligar ou desinstalar tira só o que ela pôs: quem já tinha a pasta lá continua com ela.
+
+A janela aceita as mesmas opções de busca: `snout.exe -path C:\Fotos -filter imagens -sort size praia` abre já com isso, ou entrega à que estiver aberta. Com `-new-tab` a busca vai para uma aba nova dela, e com `-new-window` para outra janela. O `-sort` aceita também as propriedades, como `-sort width`, mesmo sem a coluna delas na lista.
 
 ### No Explorer
 
-Em Arquivo, "Fora da janela" põe uma linha "Pesquisar aqui com o Snout" no botão direito das pastas, dos discos e do espaço vazio dentro de uma pasta. Ela vem desligada, vale só para quem ligou e sai junto com o Snout. No Windows 11 ela fica em "Mostrar mais opções", porque o menu curto só aceita programas instalados de outro jeito.
+Em Opções, ou em Arquivo > Fora da janela, dá para pôr uma linha "Pesquisar aqui com o Snout" no botão direito das pastas, dos discos e do espaço vazio dentro de uma pasta. Ela vem desligada, vale só para quem ligou e sai junto com o Snout. No Windows 11 ela fica em "Mostrar mais opções", porque o menu curto só aceita programas instalados de outro jeito.
 
 É só um registro que o Explorer lê ao montar o menu, sem nada do Snout carregado dentro dele.
 
@@ -378,13 +380,13 @@ Precisa do Rust estável com as ferramentas de compilação da Microsoft. Para g
 powershell -ExecutionPolicy Bypass -File empacotar.ps1
 ```
 
-O `snout-setup.exe` que sai daí é um arquivo só. Ele copia os programas para `C:\Program Files\Snout`, registra e liga o serviço, cria o atalho no menu Iniciar, põe a pasta no PATH do computador para o `snout-cli` funcionar em qualquer terminal e entra na lista de aplicativos do Windows, por onde também se remove. Abrir de novo com uma versão mais nova atualiza e aproveita o índice.
+O `snout-setup.exe` que sai daí é um arquivo só. Ele copia os programas para `C:\Program Files\Snout`, registra e liga o serviço, cria o atalho no menu Iniciar e entra na lista de aplicativos do Windows, por onde também se remove. Abrir de novo com uma versão mais nova atualiza e aproveita o índice.
 
 ![O instalador, aqui atualizando um Snout que já estava no computador](docs/instalador.png)
 
 A janela do instalador roda como a pessoa que a abriu, e só a cópia pede administrador. Assim o Snout que abre no fim não herda o privilégio. Para instalar sem janela, `snout-setup.exe --apply` num terminal de administrador.
 
-Remover apaga o programa, o serviço, o índice, o histórico, os favoritos e as opções, e tira a pasta do PATH. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
+Remover apaga o programa, o serviço, o índice, o histórico, os favoritos e as opções, e desfaz o que a pessoa ligou em Arquivo > Fora da janela. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
 
 ## Como usar
 
@@ -492,7 +494,7 @@ A leitura do conteúdo é testada com documentos de verdade, em cada codificaç�
 
 Renomear vários é testado com arquivos de verdade: dois que trocam de nome entre si, uma fila em que cada um fica com o nome do seguinte, e um arquivo preso no meio, que tem de fazer todos os outros voltarem.
 
-O `snout-cli` é testado de fora, o programa inteiro conversando com um serviço de faz de conta sobre uma pasta criada na hora: o que ele escreve em cada formato, o código com que termina e a busca que precisa abrir os arquivos. A mudança no PATH é feita numa chave de teste, e confere que o resto do valor fica como estava.
+O `snout-cli` é testado de fora, o programa inteiro conversando com um serviço de faz de conta sobre uma pasta criada na hora: o que ele escreve em cada formato, o código com que termina e a busca que precisa abrir os arquivos. A mudança no PATH é feita numa chave de teste, e confere que o resto do valor fica como estava e que só sai o que o Snout pôs. O aviso que o Windows espalha depois dela não tem teste.
 
 Uma lista guardada é escrita por ele e lida de volta sem o serviço e com um dos arquivos já apagado, e tem de responder igual. As datas são mudadas em arquivos de verdade, conferindo que só mudam as pedidas, e o texto delas é lido de volta em seis regiões.
 

@@ -71,6 +71,7 @@ pub mod setup;
 pub mod sheet;
 #[cfg(windows)]
 pub mod sieve;
+pub mod terminal;
 pub mod terms;
 #[cfg(windows)]
 pub mod text;

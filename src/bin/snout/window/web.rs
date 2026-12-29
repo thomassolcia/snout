@@ -95,17 +95,18 @@ fn state(t: &Text, config: &Config) -> String {
 }
 
 impl App {
-    pub fn web(&self) {
-        super::warn_if(Site::show(self).is_err());
+    /// Abre a tela por cima de `owner` e só volta quando ela fecha.
+    pub fn web(&self, owner: HWND) {
+        super::warn_if(Site::show(self, owner).is_err());
         snout::memory::give_back();
     }
 }
 
 impl Site {
-    fn show(app: &App) -> io::Result<()> {
+    fn show(app: &App, owner: HWND) -> io::Result<()> {
         let t = text();
         let config = web::load(SETTINGS);
-        let form = Form::new::<Site>(w!("snout_site"), t.web_title, app.window, [WIDTH, HEIGHT])?;
+        let form = Form::new::<Site>(w!("snout_site"), t.web_title, owner, [WIDTH, HEIGHT])?;
         let edit = ES_AUTOHSCROLL as u32 | WS_TABSTOP;
         let check = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
         let port = config.port.to_string();
