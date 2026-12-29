@@ -593,7 +593,7 @@ pub fn label(button: HWND) -> Vec<u16> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::theme::{DARK, LIGHT, contrasts};
     use windows_sys::Win32::Graphics::Gdi::{
@@ -602,7 +602,7 @@ mod tests {
     };
 
     /// Uma folha em memória, para conferir os pixels sem abrir janela.
-    fn on_paper(check: impl FnOnce(HDC)) {
+    pub fn on_paper(check: impl FnOnce(HDC)) {
         // SAFETY: tudo o que é criado aqui é desfeito aqui, na ordem inversa.
         unsafe {
             let screen = GetDC(std::ptr::null_mut());

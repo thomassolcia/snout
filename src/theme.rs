@@ -324,11 +324,11 @@ pub fn follow_in_menus() {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     /// Contraste entre duas cores na conta da WCAG, de 1 a 21.
-    fn contrast(a: COLORREF, b: COLORREF) -> f64 {
+    pub fn contrast(a: COLORREF, b: COLORREF) -> f64 {
         let light = |color: COLORREF| {
             let part = |shift: u32| {
                 let c = (color >> shift & 0xFF) as f64 / 255.0;
