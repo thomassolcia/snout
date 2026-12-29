@@ -744,6 +744,15 @@ impl Drop for App {
     }
 }
 
+/// Uma busca que não pede nada e não acha nada é sinal de que não há disco no índice. Numa lista guardada, só de que ela é vazia.
+fn empty_line(t: &'static Text, is_saved: bool, asked: &str) -> &'static str {
+    if !is_saved && asked.trim().is_empty() {
+        t.nothing_there
+    } else {
+        t.nothing
+    }
+}
+
 /// Fica na frente da lista para desenhar o título das colunas, que só avisa a ela.
 unsafe extern "system" fn list_procedure(
     window: HWND,
@@ -2030,10 +2039,9 @@ impl App {
                 let filter = text().filters[menu::filter_place(kind)];
                 text().nothing_in.replace('*', &plain(filter))
             }
-            Status::Ready if self.asked.borrow().trim().is_empty() => {
-                text().nothing_there.to_owned()
+            Status::Ready => {
+                empty_line(text(), self.shelf.is_some(), &self.asked.borrow()).to_owned()
             }
-            Status::Ready => text().nothing.to_owned(),
         }
     }
 
@@ -3029,6 +3037,15 @@ fn next_place(now: Option<u32>, key: VIRTUAL_KEY, step: u32, page: u32, total: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lista_guardada_vazia_nao_fala_dos_discos() {
+        for t in snout::text::BOTH {
+            assert_eq!(empty_line(t, false, " "), t.nothing_there);
+            assert_eq!(empty_line(t, false, "praia"), t.nothing);
+            assert_eq!(empty_line(t, true, ""), t.nothing);
+        }
+    }
 
     #[test]
     fn clique_na_coluna_inverte_ou_troca() {
