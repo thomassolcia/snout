@@ -3,6 +3,7 @@
 //! `<` e `>` não existem em nome de arquivo no Windows e sempre fazem grupo, como no Everything. Os parênteses existem em muitos nomes, como em `foto (1).jpg`, e só fazem grupo quando não há outra leitura: com um `|` entre eles, ou com mais de uma palavra e um `!` ou um `|` do lado de fora. Entre aspas nada disso vale.
 
 use crate::fold::folded;
+use crate::how::How;
 use crate::terms::{self, What};
 use std::ops::Range;
 
@@ -50,6 +51,10 @@ pub struct Term {
     /// Como a pessoa escreveu, sem as aspas e sem os espaços que ficaram no meio de um tamanho ou de uma data.
     pub text: String,
     pub what: Option<What>,
+    /// Como ele é comparado, contando o que vale para o grupo em que está.
+    pub how: How,
+    /// Onde o valor começa, depois das palavras com `:`.
+    start: usize,
     /// Veio com um `!` antes, e vale o contrário do que ele diz.
     pub is_not: bool,
     /// Um `|` o liga ao anterior, e basta um dos dois.
@@ -59,17 +64,22 @@ pub struct Term {
 }
 
 impl Term {
-    /// O que vem depois do `:`, já em minúsculas e sem acento.
+    /// O que vem depois das palavras com `:`, como foi escrito.
+    pub fn raw(&self) -> &str {
+        &self.text[self.start..]
+    }
+
+    /// O mesmo, já em minúsculas e sem acento.
     pub fn value(&self) -> String {
-        let text = simple(&self.text);
-        let value = text.split_once(':').filter(|_| self.what.is_some());
-        let value = value.map_or(text.clone(), |(_, value)| value.to_owned());
+        let value = simple(self.raw());
         match self.what {
-            Some(What::Repeated) => terms::one_way(&value, text.starts_with(terms::DUPE)),
+            Some(What::Repeated) => {
+                let is_dupe = simple(&self.text[..self.start]).ends_with(terms::DUPE);
+                terms::one_way(&value, is_dupe)
+            }
             _ => value,
         }
     }
-
     /// Se a palavra seguinte ainda faz parte deste termo, como em `tamanho:> 1 gb`.
     fn goes_on(&self, next: &str) -> bool {
         let is_open = self.text.ends_with([':', '>', '<', '=']) || self.text.ends_with("..");
@@ -143,6 +153,8 @@ struct Reader<'a> {
     at: usize,
     out: Vec<Piece>,
     open: Vec<Bracket>,
+    /// Como se compara dentro de cada um dos grupos abertos, sem contar os parênteses que são letra.
+    ways: Vec<How>,
     /// O que já se sabe do próximo pedaço: o `|`, o `!` e onde este começou.
     is_or: bool,
     is_not: bool,
@@ -179,8 +191,7 @@ impl Reader<'_> {
                     self.is_not = !self.is_not;
                     self.at += 1;
                 }
-                '<' if self.depth() < MAX_DEPTH => self.enter(Bracket::Angle),
-                '(' if self.is_group() && self.depth() < MAX_DEPTH => self.enter(Bracket::Round),
+                '<' | '(' if self.starts_group() => self.enter(self.how()),
                 '>' if self.open.contains(&Bracket::Angle) => self.leave(Bracket::Angle),
                 ')' if self.open.last() == Some(&Bracket::Round) => self.leave(Bracket::Round),
                 _ => self.term(),
@@ -188,23 +199,40 @@ impl Reader<'_> {
         }
     }
 
-    fn depth(&self) -> usize {
-        self.open.iter().filter(|b| **b != Bracket::Letter).count()
+    /// Como se compara no grupo em que a leitura está.
+    fn how(&self) -> How {
+        self.ways.last().copied().unwrap_or_default()
+    }
+
+    fn starts_group(&self) -> bool {
+        let is_bracket = match self.next() {
+            Some('<') => true,
+            Some('(') => self.is_group(),
+            _ => false,
+        };
+        is_bracket && self.ways.len() < MAX_DEPTH
     }
 
     fn forget_signs(&mut self) {
         (self.is_or, self.is_not, self.from) = (false, false, None);
     }
 
-    fn enter(&mut self, bracket: Bracket) {
+    /// Abre o grupo que começa aqui. `how` vale para tudo o que há nele.
+    fn enter(&mut self, how: How) {
         let start = self.from.unwrap_or(self.at);
+        let is_angle = self.next() == Some('<');
         self.at += 1;
+        self.ways.push(how);
         self.out.push(Piece::Open(Open {
             is_not: self.is_not,
             is_or: self.is_or,
             place: start..self.at,
         }));
-        self.open.push(bracket);
+        self.open.push(if is_angle {
+            Bracket::Angle
+        } else {
+            Bracket::Round
+        });
         self.forget_signs();
     }
 
@@ -213,8 +241,10 @@ impl Reader<'_> {
             // Um parêntese que não fechou acaba junto com o grupo de fora.
             if last == Bracket::Round {
                 self.out.push(Piece::Close(self.at..self.at));
+                self.ways.pop();
             }
         }
+        self.ways.pop();
         self.out.push(Piece::Close(self.at..self.at + 1));
         self.at += 1;
         self.forget_signs();
@@ -254,10 +284,20 @@ impl Reader<'_> {
 
     fn term(&mut self) {
         let start = self.from.unwrap_or(self.at);
-        let what = terms::name_at(&self.text[self.at..]);
+        let head = terms::head(&self.text[self.at..], self.how());
+        let words = &self.text[self.at..self.at + head.len];
+        self.at += head.len;
+        let is_whole_group = matches!(head.what, None | Some(What::Files | What::Folders));
+        if head.len > 0 && is_whole_group && !head.how.regex && self.starts_group() {
+            // As palavras antes de um grupo valem para tudo o que há nele.
+            self.from = Some(start);
+            return self.enter(head.how);
+        }
         let mut term = Term {
-            text: String::new(),
-            what,
+            text: words.to_owned(),
+            what: head.what,
+            how: head.how,
+            start: head.len,
             is_not: self.is_not,
             is_or: self.is_or,
             place: start..start,
@@ -287,6 +327,9 @@ impl Reader<'_> {
 
     /// Lê até onde a palavra acaba. A primeira letra é sempre dela.
     fn word(&mut self, term: &mut Term) {
+        if term.how.regex && matches!(term.what, None | Some(What::Files | What::Folders)) {
+            return self.expression(term);
+        }
         let start = self.at;
         while let Some(letter) = self.next() {
             // Em `tamanho:>1gb` ele compara, e não fecha grupo nenhum.
@@ -302,7 +345,7 @@ impl Reader<'_> {
                 }
                 '(' => self.open.push(Bracket::Letter),
                 ')' if self.open.last() == Some(&Bracket::Letter) => _ = self.open.pop(),
-                _ if self.at == start => {}
+                _ if self.at == start && term.text.is_empty() => {}
                 '|' => break,
                 '<' | '>' if is_sign => {}
                 '<' => break,
@@ -311,6 +354,33 @@ impl Reader<'_> {
                 _ if letter.is_whitespace() => break,
                 _ => {}
             }
+            term.text.push(letter);
+            self.at += letter.len_utf8();
+        }
+    }
+
+    /// Lê uma expressão regular, que vai até o próximo espaço. O `|` e os parênteses são dela, e só acaba antes disso o sinal que fecha um grupo de fora.
+    fn expression(&mut self, term: &mut Term) {
+        let (mut round, mut angle) = (0, 0);
+        let (mut is_quoted, mut is_escaped) = (false, false);
+        while let Some(letter) = self.next() {
+            let is_sign = !is_quoted && !is_escaped;
+            match letter {
+                '"' => {
+                    is_quoted = !is_quoted;
+                    self.at += 1;
+                    continue;
+                }
+                _ if letter.is_whitespace() && !is_quoted => break,
+                '(' if is_sign => round += 1,
+                ')' if is_sign && round > 0 => round -= 1,
+                ')' if is_sign && self.open.last() == Some(&Bracket::Round) => break,
+                '<' if is_sign => angle += 1,
+                '>' if is_sign && angle > 0 => angle -= 1,
+                '>' if is_sign && self.open.contains(&Bracket::Angle) => break,
+                _ => {}
+            }
+            is_escaped = letter == '\\' && !is_escaped;
             term.text.push(letter);
             self.at += letter.len_utf8();
         }
@@ -415,6 +485,80 @@ mod tests {
         ] {
             assert_eq!(plain(text), wanted, "{text}");
         }
+    }
+
+    #[test]
+    fn expressao_vai_ate_o_espaco() {
+        for (text, wanted) in [
+            ("regex:^a$|^b$ c", "regex:^a$|^b$ | c".replace(" | c", " c")),
+            ("regex:(a|b)(c) d|e", "regex:(a|b)(c) d | e".into()),
+            ("<regex:a|b>|c", "< regex:a|b > | c".into()),
+            ("<regex:(?<x>a)>", "< regex:(?<x>a) >".into()),
+            (r"<regex:a\>b>", r"< regex:a\>b >".into()),
+            ("(regex:(a|b)|x)|c", "< regex:(a|b)|x > | c".into()),
+            ("regex:\"a b\"c d", "regex:a bc d".into()),
+            ("!regex:!a", "!regex:!a".into()),
+            ("arquivo:regex:a|b", "arquivo:regex:a|b".into()),
+            // Sem nada colado nela, a palavra ainda espera o que vem depois.
+            ("regex: a|b", "regex: a | b".into()),
+        ] {
+            assert_eq!(plain(text), wanted, "{text}");
+        }
+    }
+
+    #[test]
+    fn palavras_se_empilham_e_valem_para_o_grupo() {
+        let read = |text: &str| -> Vec<(String, How)> {
+            let pieces = read(text).into_iter();
+            let terms = pieces.filter_map(|piece| match piece {
+                Piece::Term(term) => Some((term.raw().to_owned(), term.how)),
+                _ => None,
+            });
+            terms.collect()
+        };
+        let plain = How::default();
+        let file = How {
+            only_folders: Some(false),
+            ..plain
+        };
+        let both = How {
+            regex: true,
+            ..file
+        };
+        let one = |text: &str, how| (text.to_owned(), how);
+        assert_eq!(read("arquivo:regex:A b"), [one("A", both), one("b", plain)]);
+        assert_eq!(read("RegEx:file:A"), [one("A", both)]);
+        assert_eq!(
+            read("file:<a regex:b <c>> d"),
+            [
+                one("a", file),
+                one("b", both),
+                one("c", file),
+                one("d", plain)
+            ]
+        );
+        assert_eq!(read("file:(a|b)"), [one("a", file), one("b", file)]);
+        assert_eq!(read("file:(a) b"), [one("(a)", file), one("b", plain)]);
+        assert_eq!(read("file:size:>1"), [one(">1", file)]);
+        assert_eq!(read("regex:noregex:a"), [one("a", plain)]);
+        let pieces = super::read("a !file:<b>");
+        let Piece::Open(open) = &pieces[1] else {
+            panic!("{pieces:?}");
+        };
+        assert!(open.is_not);
+        assert_eq!(open.place, 2..9);
+    }
+
+    #[test]
+    fn palavra_desconhecida_nao_vira_nome() {
+        let what = |text: &str| terms(text)[0].what;
+        for text in ["tamnho:>1gb", "http://a", "foo:", "a1:b"] {
+            assert_eq!(what(text), Some(What::Unknown), "{text}");
+        }
+        for text in ["c:", r"c:\a", r"src\a:b", "\"foo:b\"", "é", ":a"] {
+            assert_eq!(what(text), None, "{text}");
+        }
+        assert_eq!(what("Tama-nho:1"), Some(What::Size));
     }
 
     /// Qualquer texto termina de ser lido, com cada grupo fechado uma vez e cada pedaço no seu lugar.

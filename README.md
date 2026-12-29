@@ -71,6 +71,12 @@ O `*` não atravessa pastas. `fotos\*.jpg` acha o que está direto em `fotos`, e
 
 Num ponto o Snout é diferente de propósito. Quem escreve `foto|` ou `foto !` ainda está no meio da frase, e até a palavra seguinte chegar a lista continua mostrando `foto`. O Everything mostraria tudo num caso e nada no outro.
 
+### Expressões regulares
+
+`regex:^img_\d+\.jpg$` ou `expressao:` procura por uma expressão, que vai até o próximo espaço. O `|` e os parênteses são dela, e aspas deixam pôr um espaço no meio. Sem mais nada ela não diferencia maiúsculas nem acentos, como o resto da busca, e vale para um pedaço do nome: para o nome inteiro, `^` no começo e `$` no fim. Com `\\` ou `:` dentro, ela olha o caminho inteiro, como em `regex:^c:\\users\\.*\.log$`.
+
+O motor é do próprio Snout. As bibliotecas comuns tentam um caminho de cada vez e voltam atrás quando ele não dá certo, e uma expressão curta como `(a+)+b` pode levar anos num nome comprido. O serviço atende qualquer usuário do computador com a conta do sistema, então isso seria um jeito fácil de travá-lo. Aqui todos os caminhos são seguidos ao mesmo tempo e cada letra é lida uma vez: na lista inteira, uma expressão sobre o nome leva de 3 a 8 ms, e uma sobre o caminho, de 19 a 36. O preço é não haver referência para trás (`\1`) nem olhar em volta (`(?=`), que não cabem nesse jeito de procurar. Uma expressão feita para gastar demais não acha nada.
+
 ### Arquivos repetidos
 
 ![Os arquivos da pasta de demonstração que têm uma cópia em outra pasta](docs/janela-repetidos.png)
@@ -215,7 +221,8 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
-- A busca não tem expressões regulares, nem um jeito de diferenciar maiúsculas e acentos.
+- A busca não tem um jeito de diferenciar maiúsculas e acentos.
+- As expressões regulares não têm `\1`, `(?=`, `(?<=` nem `\p{}`, e uma busca aceita até 16 delas.
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`. O `**` do Everything, que atravessa pastas, vale aqui o mesmo que um `*`.
 - Renomear e "Abrir com" valem para um item por vez.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
@@ -264,6 +271,7 @@ Tudo o que o campo de busca entende:
 | `ext:pdf;docx` | só arquivos com uma dessas extensões, e `ext:doc*` para as parecidas |
 | `foto\|vídeo` | um ou outro |
 | `<foto praia>\|vídeo` | os que têm foto e praia, ou então vídeo. Também com parênteses: `(foto praia)\|vídeo` |
+| `regex:^img_\d+` | uma expressão regular. Com `\\` ou `:` nela, olha o caminho inteiro |
 | `!backup` | tira o que tem isso, e vale com qualquer termo: `!*.tmp`, `!c:\windows\`, `!pasta:` |
 | `tamanho:>1gb` | também `<`, `>=`, `<=`, faixas como `1mb..5mb`, e `b`, `kb`, `mb`, `gb` ou `tb` |
 | `data:hoje` | também `ontem`, `semana`, `mês`, `ano` e `7dias`, que conta com hoje |
@@ -325,7 +333,7 @@ O motor também funciona pela linha de comando, com `index`, `search` e `watch`.
 cargo test
 ```
 
-O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, os limites de tamanho e data, a soma do rodapé e as seis ordens têm de bater com uma conferência direta. Os curingas, o `|`, o `!` e o `ext:` entram em buscas montadas ao acaso, com até três exigências de até três opções cada, e cada termo tem a sua conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
+O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, os limites de tamanho e data, a soma do rodapé e as seis ordens têm de bater com uma conferência direta. Os curingas, o `|`, o `!`, os grupos, o `ext:` e as expressões entram em buscas montadas ao acaso, com até três exigências de até três opções cada, e cada termo tem a sua conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa. O motor de expressões também é comparado com o jeito lento de casar uma expressão, em milhares delas montadas ao acaso.
 
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes, e quem só trocou de nome ou de pasta tem de continuar lá. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
 

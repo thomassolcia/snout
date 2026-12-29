@@ -35,27 +35,25 @@ fn main() -> std::io::Result<()> {
         [] => SEARCHES.to_vec(),
         some => some.iter().map(String::as_str).collect(),
     };
-    let median = |f: &dyn Fn()| {
-        let mut times: Vec<f64> = (0..21)
-            .map(|_| {
-                let start = Instant::now();
-                f();
-                start.elapsed().as_secs_f64() * 1000.0
-            })
-            .collect();
-        times.sort_by(f64::total_cmp);
-        times[times.len() / 2]
+    // O melhor tempo é o que menos depende do que mais a máquina está fazendo.
+    let best = |f: &dyn Fn()| {
+        let times = (0..61).map(|_| {
+            let start = Instant::now();
+            f();
+            start.elapsed().as_secs_f64() * 1000.0
+        });
+        times.fold(f64::MAX, f64::min)
     };
     println!("{} itens", catalog.view().items);
     for text in searches {
         let query = Query::parse(text);
         let found = catalog.search(&query).len();
-        let time = median(&|| _ = catalog.search(&query).page(0..50));
+        let time = best(&|| _ = catalog.search(&query).page(0..50));
         println!("{text:>24}: {found:>7} em {time:>6.2} ms");
     }
     let all = catalog.search(&Query::parse(""));
     for order in Order::ALL {
-        let time = median(&|| _ = catalog.sorted(&all, order));
+        let time = best(&|| _ = catalog.sorted(&all, order));
         println!("  ordenar tudo por {order:?}: {time:.1} ms");
     }
     Ok(())

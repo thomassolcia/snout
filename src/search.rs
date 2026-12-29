@@ -6,15 +6,19 @@ use crate::bits::BitVecBuf;
 use crate::build::{parallel_sort, threads};
 use crate::calendar::{Calendar, Habits};
 use crate::catalog::{Catalog, Recent};
-use crate::fold::{cmp_names, fold_into, folded, folded_with_places};
+use crate::fold::{Form, cmp_names, fold_into, folded, folded_with_places};
+use crate::how::How;
 use crate::kind::{Kind, extension};
 use crate::listing::parts;
 use crate::pattern::Pattern;
 use crate::phrase::{self, Piece, Term};
+use crate::regex::{Memory, Place, Regex};
 use crate::terms::{self, Same, What};
 use memchr::memmem::Finder;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// O que a pessoa escreveu. Cada termo separado por espaço é uma exigência, e um `|` põe mais de uma opção dentro da mesma: `praia foto|vídeo` pede praia, e mais foto ou vídeo. `<` e `>` fazem de vários termos um só. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome. Os que falam de tamanho, de data, de extensão e de ser arquivo ou pasta estão em [`terms`].
@@ -25,6 +29,7 @@ pub struct Query {
     /// As que falam de arquivos repetidos. Elas olham só o que as outras acharam, então ficam para depois.
     late: Vec<Need>,
     paths: Vec<PathTerm>,
+    texts: Vec<Arc<TextTerm>>,
     /// Só os itens deste tipo.
     kind: Option<Kind>,
     unclear: Option<String>,
@@ -42,6 +47,31 @@ const BOTH: Sides = FILE | FOLDER;
 
 fn side(is_dir: bool) -> Sides {
     if is_dir { FOLDER } else { FILE }
+}
+
+/// Um nome sendo conferido.
+struct Name<'a> {
+    /// Na forma comparável.
+    fold: &'a [u8],
+    /// Como está no disco.
+    raw: &'a [u8],
+    desk: &'a RefCell<Desk>,
+}
+
+/// O que uma thread reaproveita de um nome para o outro. As memórias seguem a ordem de [`Query::texts`].
+#[derive(Default)]
+struct Desk {
+    memories: Vec<Memory>,
+    text: Vec<u8>,
+}
+
+impl Desk {
+    fn new(query: &Query) -> RefCell<Self> {
+        RefCell::new(Self {
+            memories: query.texts.iter().map(|_| Memory::default()).collect(),
+            text: Vec::new(),
+        })
+    }
 }
 
 /// Uma exigência: um termo só ou um grupo deles.
@@ -74,7 +104,7 @@ impl Need {
     }
 
     /// Em que lados um item com este nome atende com certeza, e em quais ainda depende dele.
-    fn glance(&self, name: &[u8]) -> (Sides, Sides) {
+    fn glance(&self, name: &Name) -> (Sides, Sides) {
         match self {
             Self::One(clause) => clause.glance(name),
             Self::All(list) => all_glance(list, name),
@@ -100,10 +130,18 @@ impl Need {
             Self::All(list) | Self::Any(list) => list.iter().for_each(|n| n.clauses(out)),
         }
     }
+
+    /// Conferir um nome com ela custa bem mais do que com as outras.
+    fn is_slow(&self) -> bool {
+        match self {
+            Self::One(clause) => matches!(clause.test, Test::Text(_)),
+            Self::All(list) | Self::Any(list) => list.iter().any(Self::is_slow),
+        }
+    }
 }
 
 /// O mesmo que [`Need::glance`], com todas estas exigências.
-fn all_glance(needs: &[Need], name: &[u8]) -> (Sides, Sides) {
+fn all_glance(needs: &[Need], name: &Name) -> (Sides, Sides) {
     let (mut could, mut sure) = (BOTH, BOTH);
     for need in needs {
         let (yes, maybe) = need.glance(name);
@@ -132,6 +170,7 @@ enum Test {
     Extension(Vec<Pattern>),
     /// A posição em [`Query::paths`].
     Path(usize),
+    Text(Arc<TextTerm>),
     /// Em bytes.
     Size(Range<u64>),
     /// Em segundos desde 1970.
@@ -141,21 +180,23 @@ enum Test {
 
 impl Clause {
     /// O que o nome já responde. `None` quando depende do resto do item.
-    fn on_name(&self, name: &[u8]) -> Option<bool> {
+    #[inline]
+    fn on_name(&self, name: &Name) -> Option<bool> {
         match &self.test {
             Test::Any => Some(true),
-            Test::Piece(finder) => Some(finder.find(name).is_some()),
-            Test::Whole(pattern) => Some(pattern.matches(name)),
+            Test::Piece(finder) => Some(finder.find(name.fold).is_some()),
+            Test::Whole(pattern) => Some(pattern.matches(name.fold)),
             Test::Extension(list) => {
-                let extension = extension(name);
+                let extension = extension(name.fold);
                 Some(list.iter().any(|e| e.matches(extension)))
             }
+            Test::Text(text) => text.on_name(name),
             Test::Path(_) | Test::Size(_) | Test::Modified(_) | Test::Repeated(_) => None,
         }
     }
 
     /// Em que lados um item com este nome atende com certeza, e em quais ainda depende dele.
-    fn glance(&self, name: &[u8]) -> (Sides, Sides) {
+    fn glance(&self, name: &Name) -> (Sides, Sides) {
         let (yes, maybe) = match self.on_name(name) {
             Some(true) => (self.sides, 0),
             Some(false) => (0, 0),
@@ -170,20 +211,24 @@ impl Clause {
 
     fn holds(&self, item: &Item<impl Facts>) -> bool {
         let fits = self.sides & side(item.is_dir) != 0
-            && self.on_name(item.name).unwrap_or_else(|| match &self.test {
+            && match &self.test {
                 Test::Path(at) => item.facts.has_path(*at),
                 Test::Size(limits) => limits.contains(&item.facts.data().0),
                 Test::Modified(limits) => limits.contains(&(item.facts.data().1 as u64)),
                 Test::Repeated(same) => item.facts.is_repeated(*same),
-                _ => false,
-            });
+                Test::Text(text) => match text.on_name(item.name) {
+                    Some(fits) => fits,
+                    None => item.facts.has_text(text, item.name),
+                },
+                _ => self.on_name(item.name) == Some(true),
+            };
         fits != self.is_not
     }
 }
 
 /// Um item sendo conferido.
 struct Item<'a, F> {
-    name: &'a [u8],
+    name: &'a Name<'a>,
     is_dir: bool,
     facts: F,
 }
@@ -192,38 +237,72 @@ struct Item<'a, F> {
 trait Facts {
     /// Se o termo nesta posição de [`Query::paths`] aparece no caminho dele.
     fn has_path(&self, at: usize) -> bool;
+    /// Se este termo aparece no caminho dele.
+    fn has_text(&self, text: &TextTerm, name: &Name) -> bool;
     /// Tamanho e data.
     fn data(&self) -> (u64, u32);
     fn is_repeated(&self, same: Same) -> bool;
 }
 
-/// De onde saem as respostas durante uma busca.
-struct Known<'a, P> {
+/// De onde saem as respostas sobre os itens de um mesmo nome.
+struct Scene<'a> {
     catalog: &'a Catalog,
-    item: u32,
-    has_path: P,
+    query: &'a Query,
+    marks: &'a Marks,
+    /// O que o nome casa em cada termo de caminho.
+    masks: &'a [u64],
+    /// A raiz de um disco consta como estando nela mesma.
+    is_root: bool,
     /// Só existe depois que as outras exigências já escolheram.
     repeated: Option<&'a Repeated>,
 }
 
-impl<P: Fn(usize) -> bool> Facts for Known<'_, P> {
+struct Known<'a> {
+    scene: &'a Scene<'a>,
+    item: u32,
+}
+impl Facts for Known<'_> {
     fn has_path(&self, at: usize) -> bool {
-        (self.has_path)(at)
+        let up = self.scene.catalog.parent_slot(self.item);
+        if self.scene.is_root {
+            return self.scene.marks.terms[at][up] & INSIDE != 0;
+        }
+        let path = &self.scene.query.paths[at];
+        self.scene.marks.matches(at, path, self.scene.masks[at], up)
+    }
+
+    #[inline(never)]
+    fn has_text(&self, text: &TextTerm, name: &Name) -> bool {
+        let Some(trail) = &self.scene.marks.trails[text.at] else {
+            return false;
+        };
+        let start = Place::start();
+        let from = if self.scene.is_root {
+            &start
+        } else {
+            trail.after(self.scene.catalog.parent_slot(self.item))
+        };
+        let mut desk = name.desk.borrow_mut();
+        let Desk {
+            memories,
+            text: buf,
+        } = &mut *desk;
+        let shown = text.shown(name, buf);
+        text.regex.matches_from(shown, from, &mut memories[text.at])
     }
 
     fn data(&self) -> (u64, u32) {
-        self.catalog.data(self.item)
+        self.scene.catalog.data(self.item)
     }
 
     fn is_repeated(&self, same: Same) -> bool {
-        let lists = self.repeated.map(|r| match same {
+        let lists = self.scene.repeated.map(|r| match same {
             Same::Name => &r.by_name,
             Same::NameAndSize => &r.by_both,
         });
         lists.is_some_and(|list| list.has(self.item))
     }
 }
-
 /// Itens escolhidos, um bit para cada.
 struct Found {
     words: Vec<u64>,
@@ -290,6 +369,131 @@ struct PathTerm {
     whole: Option<Vec<Pattern>>,
     /// Casar com uma pasta vale para tudo o que há dentro dela.
     goes_in: bool,
+}
+
+/// Termo que só uma expressão resolve.
+struct TextTerm {
+    /// A posição em [`Query::texts`].
+    at: usize,
+    regex: Regex,
+    /// Como foi escrito e como se compara. Dois termos iguais são um só.
+    source: (String, How),
+    /// Olha o caminho inteiro, e não só o nome.
+    is_path: bool,
+}
+
+impl TextTerm {
+    /// Fora do caminho da busca comum, que é pequeno o bastante para o compilador juntar num laço só.
+    #[inline(never)]
+    fn on_name(&self, name: &Name) -> Option<bool> {
+        if self.is_path {
+            return None;
+        }
+        let mut desk = name.desk.borrow_mut();
+        let Desk { memories, text } = &mut *desk;
+        let shown = self.shown(name, text);
+        Some(self.regex.matches(shown, &mut memories[self.at]))
+    }
+
+    /// O nome na forma em que esta expressão o lê.
+    fn shown<'a>(&self, name: &Name<'a>, buf: &'a mut Vec<u8>) -> &'a [u8] {
+        match self.regex.form() {
+            Form::Loose => name.fold,
+            Form::Exact => name.raw,
+            form => {
+                buf.clear();
+                form.write(name.raw, buf);
+                buf
+            }
+        }
+    }
+}
+
+/// Onde a leitura de uma expressão está depois do caminho de cada pasta e da barra. Muitas pastas param no mesmo ponto, e ele é guardado uma vez só.
+struct Trail {
+    places: Vec<Place>,
+    of: Vec<u32>,
+}
+
+/// Quanto os pontos de um [`Trail`] podem ocupar, em bytes. Só uma expressão feita para isso passa daqui.
+const MAX_TRAIL: usize = 4 << 20;
+
+impl Trail {
+    /// `None` se passar do que se aceita guardar.
+    fn new(text: &TextTerm, up: &[u32], names: &Names) -> Option<Self> {
+        const NOT_YET: u32 = u32::MAX;
+        let mut out = Self {
+            places: vec![Place::start()],
+            of: vec![NOT_YET; up.len()],
+        };
+        let mut known = HashMap::from([(Place::start(), 0)]);
+        let (mut memory, mut buf, mut climb) = (Memory::default(), Vec::new(), Vec::new());
+        let mut size = 0;
+        for start in 0..up.len() {
+            let mut slot = start;
+            let mut from = loop {
+                if out.of[slot] != NOT_YET {
+                    break out.of[slot];
+                }
+                climb.push(slot);
+                if up[slot] as usize == slot {
+                    break 0;
+                }
+                slot = up[slot] as usize;
+            };
+            while let Some(slot) = climb.pop() {
+                buf.clear();
+                text.regex.form().write(names.get(slot), &mut buf);
+                buf.push(b'\\');
+                let place = &out.places[from as usize];
+                let place = text.regex.read(&buf, place, &mut memory);
+                from = match known.get(&place) {
+                    Some(at) => *at,
+                    None => {
+                        size += place.size();
+                        if size > MAX_TRAIL {
+                            return None;
+                        }
+                        out.places.push(place.clone());
+                        known.insert(place, out.places.len() as u32 - 1);
+                        out.places.len() as u32 - 1
+                    }
+                };
+                out.of[slot] = from;
+            }
+        }
+        Some(out)
+    }
+
+    fn after(&self, folder: usize) -> &Place {
+        &self.places[self.of[folder] as usize]
+    }
+}
+
+/// Os nomes das pastas, um atrás do outro.
+#[derive(Default)]
+struct Names {
+    text: Vec<u8>,
+    ends: Vec<usize>,
+}
+
+impl Names {
+    fn push(&mut self, name: &[u8]) {
+        self.text.extend(name);
+        self.ends.push(self.text.len());
+    }
+
+    fn get(&self, at: usize) -> &[u8] {
+        let start = at.checked_sub(1).map_or(0, |before| self.ends[before]);
+        &self.text[start..self.ends[at]]
+    }
+
+    fn append(&mut self, more: Self) {
+        let start = self.text.len();
+        self.text.extend(more.text);
+        self.ends
+            .extend(more.ends.into_iter().map(|end| start + end));
+    }
 }
 
 /// O nome casa com a última parte do termo.
@@ -387,6 +591,10 @@ impl PathTerm {
     }
 }
 
+/// Expressões numa busca só, e o tamanho delas somado. Cada uma ocupa memória em todas as threads.
+const MAX_TEXTS: usize = 16;
+const MAX_STEPS: usize = 3000;
+
 impl Query {
     pub fn parse(text: &str) -> Self {
         Self::read(text, &Calendar::now(Habits::default()))
@@ -402,6 +610,8 @@ impl Query {
             clauses.iter().any(|c| matches!(c.test, Test::Repeated(_)))
         };
         (query.late, query.needs) = needs.into_iter().partition(is_late);
+        // Quem não passa por uma exigência barata nem chega às outras.
+        query.needs.sort_by_key(Need::is_slow);
         query
     }
 
@@ -436,7 +646,8 @@ impl Query {
     fn clause(&mut self, term: Term, calendar: &Calendar) -> Option<Clause> {
         let value = term.value();
         let test = match term.what {
-            None | Some(What::Files | What::Folders) => Some(Some(self.test(&value))),
+            None | Some(What::Files | What::Folders) => self.name_or_path(&term, &value),
+            Some(What::Unknown) => None,
             Some(What::Extension) => {
                 terms::extensions(&value).map(|list| list.map(Test::Extension))
             }
@@ -446,11 +657,10 @@ impl Query {
             }
             Some(What::Repeated) => terms::repeated(&value).map(|same| Some(Test::Repeated(same))),
         };
-        let sides = match term.what {
-            Some(What::Files | What::Extension | What::Repeated) => FILE,
-            Some(What::Folders) => FOLDER,
-            _ => BOTH,
-        };
+        let mut sides = term.how.only_folders.map_or(BOTH, side);
+        if let Some(What::Extension | What::Repeated) = term.what {
+            sides &= FILE;
+        }
         let Some(test) = test else {
             self.unclear.get_or_insert(term.text);
             return None;
@@ -461,6 +671,42 @@ impl Query {
             test: test?,
         })
     }
+
+    /// O mesmo que o de cima, para um termo que não tem nenhuma função.
+    fn name_or_path(&mut self, term: &Term, value: &str) -> Option<Option<Test>> {
+        let how = &term.how;
+        if value.is_empty() {
+            // `arquivo:` sozinho já pede alguma coisa. As outras palavras, só junto do que vem depois.
+            return Some(how.only_folders.map(|_| Test::Any));
+        }
+        if how.regex {
+            let source = (term.raw().to_owned(), *how);
+            if let Some(same) = self.texts.iter().find(|text| text.source == source) {
+                return Some(Some(Test::Text(same.clone())));
+            }
+            let regex = Regex::new(term.raw(), how.form())?;
+            let is_path = how.path.unwrap_or(regex.is_path());
+            return self.text(regex, is_path, source).map(Some);
+        }
+        Some(Some(self.test(value)))
+    }
+
+    /// `None` quando a busca já tem expressões demais.
+    fn text(&mut self, regex: Regex, is_path: bool, source: (String, How)) -> Option<Test> {
+        let steps: usize = self.texts.iter().map(|text| text.regex.len()).sum();
+        if self.texts.len() >= MAX_TEXTS || steps + regex.len() > MAX_STEPS {
+            return None;
+        }
+        let text = Arc::new(TextTerm {
+            at: self.texts.len(),
+            regex,
+            is_path,
+            source,
+        });
+        self.texts.push(text.clone());
+        Some(Test::Text(text))
+    }
+
     /// O que um pedaço de nome ou de caminho pede.
     fn test(&mut self, value: &str) -> Test {
         let is_path = value.contains(':') || value.trim_start_matches('\\').contains('\\');
@@ -497,6 +743,11 @@ impl Query {
         self.unclear.as_deref()
     }
 
+    #[cfg(test)]
+    pub(crate) fn tire(&self) {
+        self.texts.iter().for_each(|text| text.regex.tire());
+    }
+
     /// A resposta pode mudar com a virada do dia, mesmo que o disco fique parado.
     pub fn has_date(&self) -> bool {
         let clauses = self.clauses();
@@ -512,7 +763,7 @@ impl Query {
     }
 
     /// Em que lados um item com este nome ainda pode servir, e em quais já serve com certeza.
-    fn glance(&self, needs: &[Need], name: &[u8]) -> (Sides, Sides) {
+    fn glance(&self, needs: &[Need], name: &Name) -> (Sides, Sides) {
         if self.unclear.is_some() {
             return (0, 0);
         }
@@ -522,7 +773,7 @@ impl Query {
             return (0, 0);
         } // O tipo sai do nome, e nele a única dúvida é se o item é uma pasta.
         if let Some(kind) = self.kind {
-            let is_kind = |is_dir| kind == Kind::of(is_dir, extension(name));
+            let is_kind = |is_dir| kind == Kind::of(is_dir, extension(name.fold));
             for is_dir in [false, true] {
                 if !is_kind(is_dir) {
                     could &= !side(is_dir);
@@ -544,14 +795,28 @@ impl Query {
         let clauses = self.clauses();
         let shown = || clauses.iter().filter(|c| !c.is_not);
         let (fold, places) = folded_with_places(name);
+        let desk = Desk::new(self);
+        let this = Name {
+            fold: &fold,
+            raw: name,
+            desk: &desk,
+        };
         for clause in shown() {
+            if let Test::Text(text) = &clause.test
+                && !text.is_path
+            {
+                let (shown, places) = text.regex.form().with_places(name);
+                let hits = text.regex.places(&shown).into_iter();
+                found[1].extend(hits.map(|h| places[h.start]..places[h.end]));
+                continue;
+            }
             let hits = match &clause.test {
                 Test::Piece(finder) => {
                     let len = finder.needle().len();
                     finder.find_iter(&fold).map(|at| at..at + len).collect()
                 }
                 Test::Whole(pattern) => pattern.places(&fold).unwrap_or_default(),
-                Test::Extension(_) if clause.on_name(&fold) == Some(true) => {
+                Test::Extension(_) if clause.on_name(&this) == Some(true) => {
                     let start = fold.len() - extension(&fold).len();
                     std::iter::once(start..fold.len()).collect()
                 }
@@ -564,18 +829,30 @@ impl Query {
             _ => None,
         });
         let paths: Vec<&PathTerm> = paths.collect();
-        if !paths.is_empty() {
+        let texts = shown().filter_map(|c| match &c.test {
+            Test::Text(text) if text.is_path => Some(text),
+            _ => None,
+        });
+        let texts: Vec<&Arc<TextTerm>> = texts.collect();
+        if !paths.is_empty() || !texts.is_empty() {
             let mut path = folder.to_vec();
             if !path.is_empty() {
                 path.push(b'\\');
             }
             let start = path.len();
             path.extend(name);
-            let (fold, places) = folded_with_places(&path);
-            for hit in paths.iter().flat_map(|p| p.places(&fold)) {
-                let hit = places[hit.start]..places[hit.end];
+            let mut add = |hit: Range<usize>| {
                 found[0].push(hit.start..hit.end.min(folder.len()));
                 found[1].push(hit.start.max(start) - start..hit.end.max(start) - start);
+            };
+            let (fold, places) = folded_with_places(&path);
+            for hit in paths.iter().flat_map(|p| p.places(&fold)) {
+                add(places[hit.start]..places[hit.end]);
+            }
+            for text in texts {
+                let (shown, places) = text.regex.form().with_places(&path);
+                let hits = text.regex.places(&shown).into_iter();
+                hits.for_each(|hit| add(places[hit.start]..places[hit.end]));
             }
         }
         found.map(tidy)
@@ -601,6 +878,10 @@ fn tidy(mut marks: Vec<Range<usize>>) -> Vec<Range<usize>> {
 struct Marks {
     up: Vec<u32>,
     terms: Vec<Vec<u64>>,
+    /// Para cada um de [`Query::texts`] que olha o caminho.
+    trails: Vec<Option<Trail>>,
+    /// Uma das trilhas passou do que se aceita guardar.
+    is_lost: bool,
 }
 
 impl Marks {
@@ -772,6 +1053,11 @@ impl Catalog {
     }
 
     fn each_name(&self, blocks: Range<usize>, mut f: impl FnMut(&[u8], Range<usize>)) {
+        self.each_both(blocks, |fold, _, items| f(fold, items));
+    }
+
+    /// Cada nome na forma comparável e como está no disco.
+    fn each_both(&self, blocks: Range<usize>, mut f: impl FnMut(&[u8], &[u8], Range<usize>)) {
         let mut folded = Vec::new();
         // Enquanto o começo é ASCII, a forma comparável tem o mesmo comprimento do nome, e dá para aproveitar a parte repetida.
         let mut plain = 0;
@@ -780,22 +1066,24 @@ impl Catalog {
             folded.truncate(keep);
             fold_into(&name[keep..], &mut folded);
             plain = keep + name[keep..].iter().take_while(|b| **b < 0x80).count();
-            f(&folded, items);
+            f(&folded, name, items);
         });
     }
-
     fn marks(&self, query: &Query) -> Marks {
         let v = self.view();
         let count = query.paths.len();
-        if count == 0 {
+        let has_trail = query.texts.iter().any(|text| text.is_path);
+        if count == 0 && !has_trail {
             return Marks::default();
         }
         let pieces = self.in_parallel(|blocks| {
+            let mut names = Names::default();
             let mut piece = Marks {
                 up: Vec::new(),
                 terms: vec![Vec::new(); count],
+                ..Default::default()
             };
-            self.each_name(blocks, |name, items| {
+            self.each_both(blocks, |name, raw, items| {
                 let mut item = v.folder.next_one(items.start, items.end);
                 if item == items.end {
                     return;
@@ -806,21 +1094,27 @@ impl Catalog {
                     for (term, mask) in piece.terms.iter_mut().zip(&masks) {
                         term.push(*mask);
                     }
+                    if has_trail {
+                        names.push(raw);
+                    }
                     item = v.folder.next_one(item + 1, items.end);
                 }
             });
-            piece
+            (piece, names)
         });
         let slots = v.folders + self.recent.len();
+        let mut names = Names::default();
         let mut out = Marks {
             up: Vec::with_capacity(slots),
             terms: (0..count).map(|_| Vec::with_capacity(slots)).collect(),
+            ..Default::default()
         };
-        for piece in pieces {
+        for (piece, more) in pieces {
             out.up.extend(piece.up);
             for (term, more) in out.terms.iter_mut().zip(piece.terms) {
                 term.extend(more);
             }
+            names.append(more);
         }
         for (i, r) in self.recent.iter().enumerate() {
             let is_folder = r.alive && r.is_dir;
@@ -835,7 +1129,18 @@ impl Catalog {
             for (term, path) in out.terms.iter_mut().zip(&query.paths) {
                 term.push(if is_folder { path.mask(&name) } else { 0 });
             }
+            if has_trail {
+                names.push(if is_folder { &r.name } else { b"" });
+            }
         }
+        let trail = |text: &Arc<TextTerm>| {
+            let trail = || Trail::new(text, &out.up, &names);
+            text.is_path.then(trail).flatten()
+        };
+        out.trails = query.texts.iter().map(trail).collect();
+        let is_lost =
+            |(text, trail): (&Arc<TextTerm>, &Option<Trail>)| text.is_path && trail.is_none();
+        out.is_lost = query.texts.iter().zip(&out.trails).any(is_lost);
         for (term, path) in query.paths.iter().enumerate() {
             out.spread(term, path);
         }
@@ -869,6 +1174,12 @@ impl Catalog {
                 .iter_mut()
                 .zip(more.recent)
                 .for_each(|(r, m)| *r &= m);
+        }
+
+        if marks.is_lost || query.texts.iter().any(|text| text.regex.is_tired()) {
+            // Só uma expressão feita para isso custa tanto, e meia resposta seria uma resposta errada.
+            words.fill(0);
+            recent.fill(false);
         }
 
         let in_base = words.iter().map(|w| w.count_ones() as usize).sum();
@@ -908,9 +1219,6 @@ impl Catalog {
                 *word = if left < 64 { (1 << left) - 1 } else { !0 };
             }
         }
-        let path_match = |at: usize, mask: u64, item: u32| {
-            marks.matches(at, &query.paths[at], mask, self.parent_slot(item))
-        };
         let pieces = if takes_all {
             Vec::new()
         } else {
@@ -918,29 +1226,41 @@ impl Catalog {
                 let mut first = None;
                 let mut found: Vec<u64> = Vec::new();
                 let mut masks = Vec::new();
-                self.each_name(blocks, |name, items| {
+                let desk = Desk::new(query);
+                self.each_both(blocks, |fold, raw, items| {
+                    let name = Name {
+                        fold,
+                        raw,
+                        desk: &desk,
+                    };
                     let first = *first.get_or_insert(items.start / 64);
-                    let (could, sure) = query.glance(needs, name);
+                    let (could, sure) = query.glance(needs, &name);
                     if could == 0 {
                         return;
                     }
                     masks.clear();
                     if could != sure {
-                        masks.extend(query.paths.iter().map(|p| p.mask(name)));
+                        masks.extend(query.paths.iter().map(|p| p.mask(fold)));
                     }
+                    let scene = Scene {
+                        catalog: self,
+                        query,
+                        marks,
+                        masks: &masks,
+                        is_root: false,
+                        repeated,
+                    };
                     for item in items {
                         let is_dir = v.folder.get(item);
                         if could & side(is_dir) == 0 {
                             continue;
                         }
                         let this = Item {
-                            name,
+                            name: &name,
                             is_dir,
                             facts: Known {
-                                catalog: self,
+                                scene: &scene,
                                 item: item as u32,
-                                has_path: |at| path_match(at, masks[at], item as u32),
-                                repeated,
                             },
                         };
                         let is_in =
@@ -962,23 +1282,33 @@ impl Catalog {
                 *word |= more;
             }
         }
+        let desk = Desk::new(query);
         // A raiz é pasta de si mesma, e acima ela foi vista como um item dentro dela. Num termo de caminho vale só o próprio nome.
-        if !query.paths.is_empty() {
-            let mut name = Vec::new();
+        if !takes_all {
+            let mut raw = Vec::new();
             for root in v.volumes.iter().map(|r| r.root as usize) {
                 let item = v.folder_item(root);
-                name.clear();
-                self.read_name(item as u32, &mut name);
-                let facts = Known {
+                self.read_name(item as u32, &mut raw);
+                let name = Name {
+                    fold: &folded(&raw),
+                    raw: &raw,
+                    desk: &desk,
+                };
+                let scene = Scene {
                     catalog: self,
-                    item: item as u32,
-                    has_path: |at: usize| marks.terms[at][root] & INSIDE != 0,
+                    query,
+                    marks,
+                    masks: &[],
+                    is_root: true,
                     repeated,
                 };
                 let root = Item {
-                    name: &folded(&name),
+                    name: &name,
                     is_dir: true,
-                    facts,
+                    facts: Known {
+                        scene: &scene,
+                        item: item as u32,
+                    },
                 };
                 let is_in = query.accepts(needs, &root);
                 words[item / 64] &= !(1 << (item & 63));
@@ -986,20 +1316,33 @@ impl Catalog {
             }
         }
         let is_in = |(i, r): (usize, &Recent)| {
-            let name = folded(&r.name);
-            let item = Self::recent_ref(i);
-            let facts = Known {
+            if !r.alive {
+                return false;
+            }
+            let fold = folded(&r.name);
+            let masks: Vec<u64> = query.paths.iter().map(|p| p.mask(&fold)).collect();
+            let name = Name {
+                fold: &fold,
+                raw: &r.name,
+                desk: &desk,
+            };
+            let scene = Scene {
                 catalog: self,
-                item,
-                has_path: |at: usize| path_match(at, query.paths[at].mask(&name), item),
+                query,
+                marks,
+                masks: &masks,
+                is_root: false,
                 repeated,
             };
             let this = Item {
                 name: &name,
                 is_dir: r.is_dir,
-                facts,
+                facts: Known {
+                    scene: &scene,
+                    item: Self::recent_ref(i),
+                },
             };
-            r.alive && query.accepts(needs, &this)
+            query.accepts(needs, &this)
         };
         let recent = self.recent.iter().enumerate().map(is_in).collect();
         Found { words, recent }
@@ -1526,6 +1869,17 @@ mod tests {
     }
 
     #[test]
+    fn grifo_de_expressao() {
+        let (folder, name) = (r"C:\Fotos\Praia 2024", "Pôr do sol_12.JPG");
+        assert_eq!(marked(r"regex:\d+", folder, name), " | 12");
+        assert_eq!(marked("regex:p[oô]r|jpg$", folder, name), " | Pôr+JPG");
+        assert_eq!(marked("regex:\"do sol\"", folder, name), " | do sol");
+        let path = r"regex:fotos\\.*\\p";
+        assert_eq!(marked(path, folder, name), r"Fotos\Praia 2024 | P");
+        assert_eq!(marked(r"!regex:\d+", folder, name), " | ");
+    }
+
+    #[test]
     fn grifo_mostra_as_opcoes_e_esconde_o_que_foi_negado() {
         let (folder, name) = (r"C:\Fotos", "praia e sol.jpg");
         assert_eq!(marked("sol|praia|neve", folder, name), " | praia+sol");
@@ -1547,9 +1901,20 @@ mod tests {
             Some("Data:Amanhã".into())
         );
         assert_eq!(unclear("a|!ext:tar.gz"), Some("ext:tar.gz".into()));
+        assert_eq!(unclear("a regex:(b"), Some("regex:(b".into()));
+        assert_eq!(unclear("tamnho:>1gb"), Some("tamnho:>1gb".into()));
+        let many: String = (0..MAX_TEXTS).map(|i| format!("regex:{i} ")).collect();
+        assert_eq!(unclear(&many), None);
+        assert_eq!(unclear(&format!("{many} regex:1")), None);
+        assert_eq!(unclear(&(many + "regex:b")), Some("regex:b".into()));
+        let large = "regex:(abc){300} regex:(abd){300} regex:(abe){300} regex:(abf){310}";
+        assert_eq!(unclear(large), Some("regex:(abf){310}".into()));
         for text in [
             "",
             "a",
+            "regex:",
+            "regex:a|b",
+            "arquivo:regex:^a",
             "tamanho:",
             "data:>",
             "c:",

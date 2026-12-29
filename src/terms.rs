@@ -3,6 +3,7 @@
 //! `:` não existe em nome de arquivo, então `tamanho:` nunca atrapalha a busca de um nome. As palavras valem em português e em inglês, com o Windows em qualquer idioma: quem vem do Everything já escreve `size:` e `dm:`.
 
 use crate::calendar::{self, Calendar, Day};
+use crate::how::{How, Twist};
 use crate::pattern::Pattern;
 use crate::phrase::{self, Piece, simple};
 use std::ops::Range;
@@ -15,6 +16,8 @@ pub enum What {
     Folders,
     Extension,
     Repeated,
+    /// Uma palavra seguida de `:` que não é nenhuma das conhecidas. Nome nenhum tem isso, então só pode ser um engano.
+    Unknown,
 }
 
 impl What {
@@ -34,24 +37,19 @@ pub enum Same {
 /// A palavra do Everything, que sozinha olha só o nome. Quem já a usa espera por isso.
 pub(crate) const DUPE: &str = "dupe:";
 
-const NAMES: [(&str, What); 15] = [
-    ("tamanho:", What::Size),
-    ("size:", What::Size),
-    ("data:", What::Modified),
-    ("date:", What::Modified),
-    ("dm:", What::Modified),
-    ("arquivo:", What::Files),
-    ("file:", What::Files),
-    ("pasta:", What::Folders),
-    ("folder:", What::Folders),
-    ("ext:", What::Extension),
-    ("extensao:", What::Extension),
-    ("extension:", What::Extension),
-    ("repetidos:", What::Repeated),
-    ("repeated:", What::Repeated),
-    (DUPE, What::Repeated),
+const NAMES: [(&str, What); 11] = [
+    ("tamanho", What::Size),
+    ("size", What::Size),
+    ("data", What::Modified),
+    ("date", What::Modified),
+    ("dm", What::Modified),
+    ("ext", What::Extension),
+    ("extensao", What::Extension),
+    ("extension", What::Extension),
+    ("repetidos", What::Repeated),
+    ("repeated", What::Repeated),
+    ("dupe", What::Repeated),
 ];
-
 const UNITS: [(&str, u64); 10] = [
     ("", 1),
     ("b", 1),
@@ -65,13 +63,51 @@ const UNITS: [(&str, u64); 10] = [
     ("tb", 1 << 40),
 ];
 
-/// O que o começo deste texto pede, se for uma das palavras daqui.
-pub(crate) fn name_at(text: &str) -> Option<What> {
-    let end = text.find(|c: char| c == ':' || c == '"' || c.is_whitespace())?;
-    let name = simple(text.get(..=end)?);
-    NAMES.iter().find(|n| n.0 == name).map(|n| n.1)
+/// O que as palavras do começo deste texto pedem.
+#[derive(Default)]
+pub(crate) struct Head {
+    pub what: Option<What>,
+    pub how: How,
+    /// Onde elas acabam e o valor começa.
+    pub len: usize,
 }
 
+/// Lê as palavras com `:` do começo de um texto. `how` é o que já vale para o grupo em que ele está.
+pub(crate) fn head(text: &str, how: How) -> Head {
+    let mut head = Head {
+        how,
+        ..Default::default()
+    };
+    while let Some((name, len)) = name_at(&text[head.len..]) {
+        let twist = head.how.twist(&name);
+        let what = match twist {
+            Some(Twist::Files) => Some(What::Files),
+            Some(Twist::Folders) => Some(What::Folders),
+            Some(_) => head.what,
+            None => NAMES.iter().find(|n| n.0 == name).map(|n| n.1).or_else(|| {
+                // Uma letra só é um disco.
+                let is_word = name.len() > 1 && name.chars().all(char::is_alphanumeric);
+                (is_word && head.len == 0).then_some(What::Unknown)
+            }),
+        };
+        if twist.is_none() && what.is_none() {
+            break;
+        }
+        head.what = what;
+        head.len += len;
+        if twist.is_none() {
+            break;
+        }
+    }
+    head
+}
+
+/// A palavra antes do primeiro `:`, em minúsculas, sem acentos e sem hífens, e onde ela acaba.
+fn name_at(text: &str) -> Option<(String, usize)> {
+    let end = text.find(|c: char| c == ':' || c == '"' || c.is_whitespace())?;
+    let name = text[end..].starts_with(':').then(|| &text[..end])?;
+    Some((simple(name).replace('-', ""), end + 1))
+}
 /// Uma unidade de tamanho que pode vir depois de um espaço. As de uma letra só ficam de fora, porque também são nomes.
 pub(crate) fn is_unit(text: &str) -> bool {
     text.len() == 2 && UNITS.iter().any(|u| u.0 == text)

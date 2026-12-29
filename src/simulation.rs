@@ -668,7 +668,7 @@ impl Wish {
 /// Buscas montadas ao acaso com `|`, `!`, grupos, curingas e extensões, contra a conferência direta de cada termo.
 fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
     type Rule = fn(&Row, &[&str], &str) -> bool;
-    let terms: [(&str, Rule); 27] = [
+    let terms: [(&str, Rule); 36] = [
         ("a", |_, _, name| name.contains('a')),
         ("É", |_, _, name| name.contains('e')),
         ("\"x y\"", |_, _, name| name.contains("x y")),
@@ -710,6 +710,25 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
         ("d:\\*\\a*\\", |_, path, _| {
             (3..path.len()).any(|end| ends_like(&path[..end], &["d:", "*", "a*"]))
         }),
+        (r"regex:^foto.*\.JPG$", |_, _, name| {
+            name.starts_with("foto") && name.ends_with(".jpg")
+        }),
+        ("regex:^(a|É)$|日", |_, _, name| {
+            name == "a" || name == "e" || name.contains('日')
+        }),
+        (r"arquivo:regex:\d", |r, _, name| !r.1 && name.contains('1')),
+        ("regex:\"X Y\"", |_, _, name| name.contains("x y")),
+        (r"regex:^[^.\s]+$", |_, _, name| !name.contains(['.', ' '])),
+        (r"regex:\\a\\", |_, path, _| {
+            path[1..].iter().rev().skip(1).any(|f| *f == "a")
+        }),
+        (r"regex:^c:.*b$", |_, path, _| {
+            path[0] == "c:" && path[path.len() - 1].ends_with('b')
+        }),
+        (r"regex:\\[^\\]*b[^\\]*\\.$", |_, path, _| {
+            path.len() > 2 && ends_like(path, &["*b*", "?"])
+        }),
+        (r"regex:^d:(\\.*)?$", |_, path, _| path[0] == "d:"),
     ];
     let rows: Vec<(&Row, String)> = expected
         .iter()
@@ -1186,6 +1205,24 @@ fn repetidos_na_divisa_entre_threads() {
     assert_eq!(count("repetidos:nome"), names * 3);
     assert_eq!(count("repetidos:"), names * 2);
     assert_eq!(count("arquivo: !repetidos:"), names * 2);
+    drop(catalog);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Uma expressão que passou do trabalho que se aceita responde que não achou nada, mesmo ao contrário, em vez de responder errado.
+#[test]
+fn expressao_cansada_nao_acha_nada() {
+    let mut builder = Builder::default();
+    Disk::new("C:", 3).scan(&mut builder, 0);
+    let path = temp_index();
+    builder.finish(&path).unwrap();
+    let catalog = Catalog::open(&path).unwrap();
+    for text in ["regex:a", "!regex:a", r"!regex:a\\", "foto|regex:x"] {
+        let query = Query::parse(text);
+        assert!(!catalog.search(&query).is_empty(), "{text}");
+        query.tire();
+        assert!(catalog.search(&query).is_empty(), "{text}");
+    }
     drop(catalog);
     std::fs::remove_file(path).unwrap();
 }

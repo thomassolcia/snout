@@ -16,6 +16,7 @@ pub mod disks;
 pub mod fold;
 #[cfg(windows)]
 pub mod hotkey;
+pub mod how;
 pub mod index;
 pub mod journal;
 pub mod kind;

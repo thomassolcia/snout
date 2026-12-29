@@ -16,9 +16,9 @@ const MAX_RANGES: usize = 1000;
 const MAX_DEPTH: usize = 50;
 const MAX_REPEAT: u32 = 1000;
 /// Quanto cada thread guarda de conjuntos já calculados, em bytes. Passou disso, esquece todos e recomeça.
-const MAX_MEMORY: usize = 256 << 10;
+const MAX_MEMORY: usize = 128 << 10;
 /// Lugares visitados para calcular conjuntos, em todas as threads. Uma expressão comum gasta alguns milhares na lista inteira. Só chega aqui a que inventa um conjunto novo a cada letra.
-const MAX_WORK: u64 = 400_000_000;
+const MAX_WORK: u64 = 100_000_000;
 /// Letras lidas para achar os trechos a grifar em uma linha.
 const MAX_MARKING: usize = 1 << 18;
 
@@ -769,6 +769,11 @@ impl Regex {
         self.work.load(Relaxed) > MAX_WORK
     }
 
+    #[cfg(test)]
+    pub(crate) fn tire(&self) {
+        self.work.store(MAX_WORK + 1, Relaxed);
+    }
+
     /// Só no começo do texto ela pode dar certo.
     fn is_anchored(&self) -> bool {
         matches!(self.steps[0], Step::Look(Look::Start))
@@ -776,29 +781,60 @@ impl Regex {
 
     /// Se o texto, já na forma dela, casa em algum lugar.
     pub fn matches(&self, text: &[u8], memory: &mut Memory) -> bool {
-        let width = self.alphabet.kinds.len() + 1;
-        let mut state = memory.first(self);
-        let mut at = 0;
-        while at < text.len() {
-            let (letter, len) = self.alphabet.read(text, at);
-            at += len;
-            let mut next = memory.table[state * width + letter];
-            if next == UNKNOWN {
-                next = memory.step(self, state, Some(letter));
-            }
-            match next {
-                FOUND => return true,
-                DEAD => return false,
-                _ => state = next as usize,
-            }
-        }
-        let mut last = memory.table[state * width + width - 1];
-        if last == UNKNOWN {
-            last = memory.step(self, state, None);
-        }
-        last == FOUND
+        let start = memory.first(self);
+        let state = self.run(text, start, memory);
+        self.ends(state, memory)
     }
 
+    /// O conjunto a que se chega lendo este texto a partir de outro, ou se dá para parar antes do fim.
+    fn run(&self, text: &[u8], mut state: u32, memory: &mut Memory) -> u32 {
+        let width = self.alphabet.kinds.len() + 1;
+        let mut at = 0;
+        while at < text.len() && state < DEAD {
+            let (letter, len) = self.alphabet.read(text, at);
+            at += len;
+            let next = memory.table[state as usize * width + letter];
+            state = if next == UNKNOWN {
+                memory.step(self, state as usize, Some(letter))
+            } else {
+                next
+            };
+        }
+        state
+    }
+
+    /// Se o texto pode acabar neste conjunto.
+    fn ends(&self, state: u32, memory: &mut Memory) -> bool {
+        if state >= DEAD {
+            return state == FOUND;
+        }
+        let width = self.alphabet.kinds.len() + 1;
+        let next = memory.table[state as usize * width + width - 1];
+        let next = if next == UNKNOWN {
+            memory.step(self, state as usize, None)
+        } else {
+            next
+        };
+        next == FOUND
+    }
+
+    /// Onde a leitura para depois deste texto, para continuar dali com outros.
+    pub fn read(&self, text: &[u8], from: &Place, memory: &mut Memory) -> Place {
+        let start = memory.at(self, from);
+        let end = self.run(text, start, memory);
+        match end {
+            FOUND => Place::Found,
+            DEAD => Place::Dead,
+            _ => Place::At(memory.states[end as usize].clone()),
+        }
+    }
+
+    /// O mesmo que [`Regex::matches`], com o começo do texto já lido.
+    pub fn matches_from(&self, text: &[u8], from: &Place, memory: &mut Memory) -> bool {
+        let start = memory.at(self, from);
+        let state = self.run(text, start, memory);
+        self.ends(state, memory)
+    }
     /// Todos os lugares a que se chega destes sem ler letra nenhuma, na ordem de preferência. Diz se um deles é o fim.
     fn reach(
         &self,
@@ -916,6 +952,33 @@ impl Regex {
     }
 }
 
+/// Um ponto da leitura que vale para qualquer thread.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// Já casou, e nada do que vier muda isso.
+    Found,
+    /// Não casa mais.
+    Dead,
+    At(Box<[u16]>),
+}
+
+impl Place {
+    /// Antes da primeira letra.
+    pub fn start() -> Self {
+        Self::At(Box::new(START))
+    }
+
+    /// Quanto ele ocupa na memória, por alto.
+    pub fn size(&self) -> usize {
+        match self {
+            Self::At(steps) => steps.len() * 2 + 60,
+            _ => 60,
+        }
+    }
+}
+
+/// O conjunto em que todo texto começa: o primeiro lugar da expressão, sem letra nenhuma antes.
+const START: [u16; 2] = [0, 0];
 const UNKNOWN: u32 = u32::MAX;
 const FOUND: u32 = u32::MAX - 1;
 const DEAD: u32 = u32::MAX - 2;
@@ -951,13 +1014,37 @@ pub struct Memory {
 }
 
 impl Memory {
-    /// O conjunto em que todo texto começa.
-    fn first(&mut self, regex: &Regex) -> usize {
-        // Ele é sempre o primeiro a entrar.
+    /// O conjunto em que todo texto começa. Ele é sempre o primeiro a entrar.
+    fn first(&mut self, regex: &Regex) -> u32 {
         if self.states.is_empty() {
-            self.add(regex, &[0, 0]);
+            self.add(regex, &START);
         }
         0
+    }
+
+    fn at(&mut self, regex: &Regex, place: &Place) -> u32 {
+        match place {
+            Place::Found => FOUND,
+            Place::Dead => DEAD,
+            Place::At(steps) => {
+                self.first(regex);
+                self.make_room(regex);
+                self.add(regex, steps)
+            }
+        }
+    }
+
+    /// Esquece tudo se já passou do que se pode guardar.
+    fn make_room(&mut self, regex: &Regex) -> bool {
+        let is_full = self.size > MAX_MEMORY;
+        if is_full {
+            self.known.clear();
+            self.states.clear();
+            self.table.clear();
+            self.size = 0;
+            self.first(regex);
+        }
+        is_full
     }
 
     fn add(&mut self, regex: &Regex, key: &[u16]) -> u32 {
@@ -966,6 +1053,8 @@ impl Memory {
         }
         let width = regex.alphabet.kinds.len() + 1;
         self.size += width * size_of::<u32>() + key.len() * 4 + 100;
+        // Num alfabeto grande, criar a linha pesa mais que calcular o conjunto.
+        regex.work.fetch_add(width as u64 / 8, Relaxed);
         let at = self.states.len() as u32;
         self.known.insert(key.into(), at);
         self.states.push(key.into());
@@ -1006,12 +1095,7 @@ impl Memory {
                 DEAD
             } else {
                 key.push(alphabet.kinds[letter] as u16);
-                if self.size > MAX_MEMORY {
-                    self.known.clear();
-                    self.states.clear();
-                    self.table.clear();
-                    self.size = 0;
-                    self.first(regex);
+                if self.make_room(regex) {
                     return self.add(regex, &key);
                 }
                 self.add(regex, &key)
@@ -1179,11 +1263,36 @@ mod tests {
         assert!(!regex.matches(&text, &mut memory));
     }
 
+    /// Um caminho é lido uma pasta de cada vez, e o que já foi lido vale para tudo o que há dentro dela.
+    #[test]
+    fn leitura_continua_de_onde_parou() {
+        for (text, folder, name, wanted) in [
+            (r"^c:\\.*\\x\.rs$", r"c:\a\", "x.rs", true),
+            (r"^c:\\.*\\x\.rs$", r"c:\a\", "ax.rs", false),
+            (r"a\\", r"c:\a\b\", "b", true),
+            (r"^d:", r"c:\a\", "b", false),
+            (r"\bb$", r"c:\a\", "b", true),
+            (r"\\b", r"c:\a\", "b", true),
+        ] {
+            let regex = Regex::new(text, Form::Exact).unwrap();
+            let (mut here, mut there) = (Memory::default(), Memory::default());
+            let place = regex.read(folder.as_bytes(), &Place::start(), &mut here);
+            let found = regex.matches_from(name.as_bytes(), &place, &mut there);
+            assert_eq!(found, wanted, "{text}");
+            assert_eq!(place == Place::Found, text == r"a\\");
+            assert_eq!(place == Place::Dead, text == "^d:");
+            // Com a memória cheia, o ponto de partida ainda é o mesmo.
+            there.size = MAX_MEMORY + 1;
+            let found = regex.matches_from(name.as_bytes(), &place, &mut there);
+            assert_eq!(found, wanted, "{text}");
+        }
+    }
+
     #[test]
     fn trabalho_demais_para_de_procurar() {
         let regex = Regex::new("a", Form::Exact).unwrap();
         assert!(!regex.is_tired());
-        regex.work.store(MAX_WORK + 1, Relaxed);
+        regex.tire();
         assert!(regex.is_tired());
         assert!(!regex.matches(b"xa", &mut Memory::default()));
     }
