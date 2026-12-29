@@ -1,4 +1,4 @@
-//! O instalador: um arquivo só, com os dois programas dentro.
+//! O instalador: um arquivo só, com os programas dentro.
 //!
 //! A janela roda como a pessoa que a abriu. Só a cópia dos arquivos pede administrador, numa segunda execução deste mesmo programa com `--apply`. Assim o Snout que abre no fim também não é administrador.
 
@@ -10,6 +10,7 @@ fn main() {
         let result = snout::setup::install([
             include_bytes!(concat!(env!("OUT_DIR"), "/snout.exe")),
             include_bytes!(concat!(env!("OUT_DIR"), "/snout-service.exe")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/snout-cli.exe")),
         ]);
         std::process::exit(result.map_or_else(|e| snout::setup::code(&e), |_| 0));
     }

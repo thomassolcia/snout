@@ -21,7 +21,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, RegDeleteTreeW, RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ, RRF_NOEXPAND,
+    RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{
@@ -29,7 +30,8 @@ use windows_sys::Win32::UI::Shell::{
     SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, PostMessageW, SW_HIDE, SetForegroundWindow, WM_APP, WM_CLOSE,
+    FindWindowW, HWND_BROADCAST, PostMessageW, SMTO_ABORTIFHUNG, SW_HIDE, SendMessageTimeoutW,
+    SetForegroundWindow, WM_APP, WM_CLOSE, WM_SETTINGCHANGE,
 };
 use windows_sys::core::{BOOL, GUID, HRESULT, PCWSTR, w};
 
@@ -39,7 +41,11 @@ pub const WINDOW: PCWSTR = w!("snout_window");
 pub const CALLED: u32 = WM_APP + 2;
 /// Pasta em Arquivos de Programas.
 const FOLDER: &str = "Snout";
-const PROGRAMS: [&str; 2] = ["snout.exe", "snout-service.exe"];
+const PROGRAMS: [&str; 3] = ["snout.exe", "snout-service.exe", "snout-cli.exe"];
+/// Onde o Windows guarda as variáveis de ambiente do computador inteiro.
+const ENVIRONMENT: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+/// O `cmd` não entende uma lista de pastas maior que esta, e um computador em que ela já não cabe fica como está.
+const LONGEST_PATH: usize = 8191;
 /// Onde o Windows guarda a lista de aplicativos instalados.
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Snout";
 /// Onde a janela guarda o que lembra, na parte do registro de quem usa.
@@ -180,7 +186,7 @@ fn create_data_folder(path: &Path) -> io::Result<()> {
 }
 
 /// Põe os programas em Arquivos de Programas, na ordem de `PROGRAMS`, registra o serviço e aparece no menu Iniciar e na lista de aplicativos. Rodar de novo atualiza.
-pub fn install(programs: [&[u8]; 2]) -> io::Result<PathBuf> {
+pub fn install(programs: [&[u8]; 3]) -> io::Result<PathBuf> {
     service::halt().map_err(during("could not stop the service"))?;
     let folder = install_folder()?;
     let copy = || {
@@ -204,6 +210,10 @@ pub fn install(programs: [&[u8]; 2]) -> io::Result<PathBuf> {
     let size = programs.iter().map(|bytes| bytes.len()).sum();
     add_entry(HKEY_LOCAL_MACHINE, ENTRY, &folder, size)
         .map_err(during("could not add Snout to the list of apps"))?;
+    // Sem isto só falta chamar o do terminal pelo caminho inteiro, e não é motivo para a instalação falhar.
+    if change_path(HKEY_LOCAL_MACHINE, ENVIRONMENT, &folder, true).is_ok_and(|changed| changed) {
+        announce_path();
+    }
     Ok(folder)
 }
 
@@ -214,7 +224,8 @@ pub fn install_from_here() -> io::Result<PathBuf> {
         std::fs::read(here.with_file_name(name))
             .map_err(during(format_args!("could not read {name}")))
     };
-    install([&read(PROGRAMS[0])?, &read(PROGRAMS[1])?])
+    let [window, service, terminal] = PROGRAMS;
+    install([&read(window)?, &read(service)?, &read(terminal)?])
 }
 
 /// Desfaz a instalação. Só remove o que ela criou, pelo nome.
@@ -238,6 +249,9 @@ pub fn uninstall() -> io::Result<()> {
     }
     let shortcut = shortcut()?;
     remove(&shortcut, std::fs::remove_file(&shortcut))?;
+    if change_path(HKEY_LOCAL_MACHINE, ENVIRONMENT, &install_folder()?, false).is_ok_and(|c| c) {
+        announce_path();
+    }
     _ = forget_settings();
     // Por último, para a pessoa ainda ter por onde tentar de novo se algo acima falhar.
     remove_entry(HKEY_LOCAL_MACHINE, ENTRY)
@@ -354,6 +368,77 @@ fn remove_entry(root: HKEY, key: &str) -> io::Result<()> {
     }
 }
 
+/// A lista de pastas com esta no fim, ou sem ela. As outras ficam exatamente como estavam. `None` se não há o que mudar.
+fn path_with(all: &str, folder: &str, is_in: bool) -> Option<String> {
+    let is_ours = |part: &&str| {
+        let part = part.trim().trim_matches('"').trim_end_matches('\\');
+        part.eq_ignore_ascii_case(folder)
+    };
+    if all.split(';').any(|part| is_ours(&part)) == is_in {
+        return None;
+    }
+    if !is_in {
+        let left: Vec<&str> = all.split(';').filter(|part| !is_ours(part)).collect();
+        return Some(left.join(";"));
+    }
+    let between = if all.is_empty() || all.ends_with(';') {
+        ""
+    } else {
+        ";"
+    };
+    Some(format!("{all}{between}{folder}")).filter(|all| all.len() <= LONGEST_PATH)
+}
+
+/// Põe a pasta do Snout na lista em que o terminal procura os programas, ou a tira de lá. Devolve se mudou.
+///
+/// O valor volta com o mesmo tipo e com os `%SystemRoot%` por trocar. Um que não possa ser lido inteiro fica como está, porque dele depende tudo o que se digita num terminal.
+fn change_path(root: HKEY, key: &str, folder: &Path, is_in: bool) -> io::Result<bool> {
+    let (key, name) = (wide(key), w!("Path"));
+    let (mut kind, mut size) = (0, 0);
+    let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    let mut read = |to: *mut std::ffi::c_void, size: &mut u32| {
+        // SAFETY: os textos terminam em zero e `to` é nulo ou tem o tamanho informado.
+        check_registry(unsafe {
+            RegGetValueW(root, key.as_ptr(), name, flags, &mut kind, to, size)
+        })
+    };
+    read(std::ptr::null_mut(), &mut size)?;
+    let mut units = vec![0u16; size.div_ceil(2) as usize];
+    size = units.len() as u32 * 2;
+    read(units.as_mut_ptr().cast(), &mut size)?;
+    units.truncate(size as usize / 2);
+    let end = units.iter().position(|unit| *unit == 0);
+    units.truncate(end.unwrap_or(units.len()));
+    let all = String::from_utf16(&units).map_err(|_| io::ErrorKind::InvalidData)?;
+    let Some(new) = path_with(&all, &folder.to_string_lossy(), is_in) else {
+        return Ok(false);
+    };
+    let new = wide(&new);
+    // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
+    check_registry(unsafe {
+        let size = new.len() as u32 * 2;
+        RegSetKeyValueW(root, key.as_ptr(), name, kind, new.as_ptr().cast(), size)
+    })?;
+    Ok(true)
+}
+
+/// Conta ao Explorer que as variáveis mudaram, para o próximo terminal já nascer com elas.
+fn announce_path() {
+    let mut answer = 0;
+    // SAFETY: o texto é constante, e uma janela que não responda não segura a chamada além do prazo.
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            w!("Environment") as isize,
+            SMTO_ABORTIFHUNG,
+            2000,
+            &mut answer,
+        );
+    }
+}
+
 /// Apaga o que a janela lembra de quem está rodando isto. Quem se tornou administrador com outra conta tem outra parte do registro, então a janela do desinstalador chama de novo como a pessoa que a abriu.
 pub fn forget_settings() -> io::Result<()> {
     hotkey::forget();
@@ -436,7 +521,7 @@ pub fn was_refused(error: &io::Error) -> bool {
 mod tests {
     use super::*;
     use std::process::{Child, Command, Stdio};
-    use windows_sys::Win32::System::Registry::{RRF_RT_ANY, RRF_RT_REG_SZ, RegGetValueW};
+    use windows_sys::Win32::System::Registry::{REG_EXPAND_SZ, RRF_RT_ANY};
 
     fn scratch(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("snout-{name}-{}", std::process::id()));
@@ -618,6 +703,62 @@ mod tests {
             Err(ERROR_FILE_NOT_FOUND)
         );
         // Remover o que não existe não é erro: a desinstalação pode ter parado no meio da primeira vez.
+        remove_entry(HKEY_CURRENT_USER, &key).unwrap();
+    }
+
+    #[test]
+    fn pasta_do_snout_entra_na_lista_do_terminal_sem_mexer_nas_outras() {
+        const OURS: &str = r"C:\Program Files\Snout";
+        let with = |all: &str| path_with(all, OURS, true);
+        let without = |all: &str| path_with(all, OURS, false);
+        let windows = r"%SystemRoot%;;C:\a b\;";
+        assert_eq!(with(windows), Some(format!("{windows}{OURS}")));
+        assert_eq!(with(r"C:\a").unwrap(), format!(r"C:\a;{OURS}"));
+        assert_eq!(with("").unwrap(), OURS);
+        for there in [OURS, r#"C:\a;"c:\program files\SNOUT\""#] {
+            assert_eq!(with(there), None, "{there}");
+        }
+        assert_eq!(
+            without(&with(windows).unwrap()).unwrap(),
+            r"%SystemRoot%;;C:\a b\"
+        );
+        assert_eq!(without(&format!(r"{OURS}\;C:\b")).unwrap(), r"C:\b");
+        // Uma pasta que só começa igual é de outro programa.
+        assert_eq!(without(r"C:\Program Files\Snout2;C:\a"), None);
+        assert_eq!(with(&"x".repeat(LONGEST_PATH)), None);
+    }
+
+    #[test]
+    fn lista_do_terminal_guarda_o_tipo_e_as_variaveis() {
+        let key = format!(r"Software\snout-teste-caminho-{}", std::process::id());
+        let folder = Path::new(r"C:\Program Files\Snout");
+        assert!(change_path(HKEY_CURRENT_USER, &key, folder, true).is_err());
+        let old = wide(r"%SystemRoot%\system32;C:\São João");
+        // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
+        check_registry(unsafe {
+            let (data, size) = (old.as_ptr().cast(), old.len() as u32 * 2);
+            let key = wide(&key);
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                w!("Path"),
+                REG_EXPAND_SZ,
+                data,
+                size,
+            )
+        })
+        .unwrap();
+        let bytes =
+            |units: &[u16]| -> Vec<u8> { units.iter().flat_map(|u| u.to_le_bytes()).collect() };
+        let raw = || read(&key, "Path", RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND).unwrap();
+        for _ in 0..2 {
+            _ = change_path(HKEY_CURRENT_USER, &key, folder, true).unwrap();
+            let new = wide(r"%SystemRoot%\system32;C:\São João;C:\Program Files\Snout");
+            assert_eq!(raw(), bytes(&new));
+        }
+        assert!(change_path(HKEY_CURRENT_USER, &key, folder, false).unwrap());
+        assert!(!change_path(HKEY_CURRENT_USER, &key, folder, false).unwrap());
+        assert_eq!(raw(), bytes(&old));
         remove_entry(HKEY_CURRENT_USER, &key).unwrap();
     }
 

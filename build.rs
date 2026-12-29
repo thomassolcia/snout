@@ -23,6 +23,7 @@ fn main() {
     for (program, title, has_window) in [
         ("snout", "Snout", true),
         ("snout-service", "Snout search service", false),
+        ("snout-cli", "Snout command line", false),
         ("snout-setup", "Snout Setup", true),
     ] {
         let path = Path::new(&out).join(format!("{program}.res"));
@@ -43,7 +44,7 @@ fn pack(out: &Path) {
     // Os programas ficam na pasta que contém a "build" onde está OUT_DIR. Quantos níveis há entre as duas muda com a versão do Cargo.
     let build = out.ancestors().find(|p| p.ends_with("build")).unwrap();
     let profile = build.parent().unwrap();
-    for name in ["snout.exe", "snout-service.exe"] {
+    for name in ["snout.exe", "snout-service.exe", "snout-cli.exe"] {
         let from = profile.join(name);
         println!("cargo::rerun-if-changed={}", from.display());
         let bytes = std::fs::read(&from).unwrap_or_else(|_| {

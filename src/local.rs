@@ -247,6 +247,15 @@ const NAMES: [(&str, Name); 108] = [
     ("sha256", text(property::SHA256)),
 ];
 
+/// A propriedade que esta palavra pergunta, para pedi-la também como coluna. O traço não conta, porque na linha de comando é comum escrever `date-taken`.
+pub fn field_of(word: &str) -> Option<&'static str> {
+    let word = folded(word.replace('-', "").as_bytes());
+    NAMES.iter().find_map(|name| match name.1 {
+        Name::Fact(field, _) if name.0.as_bytes() == word => Some(field),
+        _ => None,
+    })
+}
+
 /// A palavra antes do `:` no começo deste texto, se for uma das daqui, e o tamanho dela com o `:`.
 fn name_at(text: &str) -> Option<(Name, usize)> {
     let is_other = |c: char| !c.is_alphanumeric() && c != '-' && c != '_';

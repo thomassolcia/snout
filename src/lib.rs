@@ -10,6 +10,8 @@ pub mod client;
 #[cfg(windows)]
 pub mod com;
 #[cfg(windows)]
+pub mod command;
+#[cfg(windows)]
 pub mod content;
 #[cfg(windows)]
 pub mod design;
@@ -17,11 +19,15 @@ pub mod design;
 pub mod disks;
 pub mod fold;
 #[cfg(windows)]
+pub mod format;
+#[cfg(windows)]
 pub mod hotkey;
 pub mod index;
 pub mod journal;
 pub mod kind;
 pub mod listing;
+#[cfg(windows)]
+pub mod lists;
 #[cfg(windows)]
 pub mod local;
 pub mod map;
@@ -47,11 +53,14 @@ pub mod protocol;
 pub mod runs;
 pub mod scan;
 pub mod search;
+#[cfg(windows)]
+pub mod seek;
 pub mod server;
 #[cfg(windows)]
 pub mod service;
 #[cfg(windows)]
 pub mod setup;
+pub mod sheet;
 #[cfg(windows)]
 pub mod sieve;
 pub mod terms;

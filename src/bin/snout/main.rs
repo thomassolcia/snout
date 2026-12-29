@@ -17,15 +17,11 @@ mod extras;
 #[cfg(windows)]
 mod favorites;
 #[cfg(windows)]
-mod format;
-#[cfg(windows)]
 mod history;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]
 mod image;
-#[cfg(windows)]
-mod lists;
 #[cfg(windows)]
 mod network;
 #[cfg(windows)]
@@ -48,7 +44,7 @@ mod uninstall;
 mod window;
 
 #[cfg(windows)]
-use snout::{hotkey, process, setup, sieve};
+use snout::{format, hotkey, lists, process, setup, sieve};
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -64,7 +60,9 @@ fn main() -> std::process::ExitCode {
         Some(sieve::SIEVE) => sieve::sieve(),
         Some(sieve::HAND) => sieve::hand(),
         Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
-        _ => window::run(),
+        _ => window::run(asked::start(
+            command::read(&command::line()).unwrap_or_default(),
+        )),
     };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

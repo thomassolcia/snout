@@ -162,6 +162,18 @@ mod here {
     }
 }
 
+/// Um instante na hora deste computador, no formato que qualquer programa entende, seja qual for a região. Zero quer dizer que o disco não tem essa data.
+#[cfg(windows)]
+pub fn moment(seconds: u64) -> String {
+    let at = local_time(seconds).filter(|_| seconds > 0);
+    at.map_or_else(String::new, |at| {
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            at.wYear, at.wMonth, at.wDay, at.wHour, at.wMinute, at.wSecond
+        )
+    })
+}
+
 fn local_day(seconds: u64) -> Day {
     #[cfg(windows)]
     if let Some(at) = local_time(seconds) {

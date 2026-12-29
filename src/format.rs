@@ -1,7 +1,7 @@
 //! Números e datas no formato que a pessoa escolheu no Windows.
 
-use snout::calendar::{Habits, local_time};
-use snout::pipe::wide;
+use crate::calendar::{Habits, local_time};
+use crate::pipe::wide;
 use std::sync::OnceLock;
 use windows_sys::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx, LOCALE_IFIRSTDAYOFWEEK,
@@ -119,8 +119,8 @@ impl Local {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snout::calendar::Calendar;
-    use snout::terms::dates;
+    use crate::calendar::Calendar;
+    use crate::terms::dates;
 
     #[test]
     fn separa_os_milhares() {

@@ -4,12 +4,13 @@
 
 use crate::format::Local;
 use crate::window::kind_name;
-use snout::calendar::local_time;
+use snout::calendar::moment;
 use snout::client::each_piece;
 use snout::pipe::connect;
 use snout::protocol::{
     Ask, MAX_REPLY, MAX_ROWS, Reply, Request, Row, Search, read_message, write_message,
 };
+use snout::sheet::quoted;
 use snout::text::{Text, plain, text};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -151,34 +152,10 @@ impl<W: Write> Sheet<W> {
                 kind_name(row),
                 // Em bytes, para dar para somar e comparar.
                 row.size.to_string(),
-                moment(row.modified),
+                moment(row.modified.into()),
             ]),
         }
     }
-}
-
-/// Uma célula entre aspas, se sem elas a planilha a leria como duas.
-fn quoted(cell: &str, between: &str) -> String {
-    let is_risky = cell.contains(['"', '\r', '\n'])
-        || cell.contains(between)
-        || cell.starts_with(' ')
-        || cell.ends_with(' ');
-    if is_risky {
-        format!("\"{}\"", cell.replace('"', "\"\""))
-    } else {
-        cell.to_owned()
-    }
-}
-
-/// A data na hora deste computador, no formato que qualquer programa entende, seja qual for a região.
-fn moment(seconds: u32) -> String {
-    let at = local_time(seconds as u64).filter(|_| seconds > 0);
-    at.map_or_else(String::new, |at| {
-        format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-            at.wYear, at.wMonth, at.wDay, at.wHour, at.wMinute, at.wSecond
-        )
-    })
 }
 
 /// Por que o arquivo não saiu.
@@ -309,18 +286,6 @@ mod tests {
             assert!(line.ends_with(";1536;"), "{line}");
             assert_eq!((lines.next(), lines.next()), (Some(""), None));
         }
-    }
-
-    /// O nome de um arquivo pode ter o próprio separador, e ele não pode virar outra coluna.
-    #[test]
-    fn nome_com_separador_continua_numa_celula_so() {
-        assert_eq!(quoted("a;b.txt", ";"), "\"a;b.txt\"");
-        assert_eq!(quoted("a;b.txt", ","), "a;b.txt");
-        assert_eq!(quoted("a,b.txt", ","), "\"a,b.txt\"");
-        assert_eq!(quoted("diz \"oi\"", ";"), "\"diz \"\"oi\"\"\"");
-        assert_eq!(quoted("duas\nlinhas", ";"), "\"duas\nlinhas\"");
-        assert_eq!(quoted(" a", ";"), "\" a\"");
-        assert_eq!(quoted("a b", ";"), "a b");
     }
 
     #[test]

@@ -67,6 +67,12 @@ pub struct Text {
     pub rename_failed_body: &'static str,
     pub rename_broken: &'static str,
     pub rename_broken_body: &'static str,
+    /// O que o `snout-cli` escreve no terminal.
+    pub cli_help: &'static str,
+    pub cli_option: &'static str,
+    pub cli_value: &'static str,
+    pub cli_unclear: &'static str,
+    pub cli_failed: &'static str,
 
     /// Arquivo, Editar, Exibir, Pesquisar, Favoritos e Ajuda.
     pub bar: [&'static str; 6],
@@ -341,6 +347,51 @@ static PORTUGUESE: Text = Text {
     rename_failed_body: "O Windows não conseguiu mudar o nome de “*”. Ele pode estar aberto em outro programa, ou a pasta pode não aceitar mudanças.\n\nOs outros continuam com o nome que tinham.",
     rename_broken: "Alguns itens ficaram com o nome novo",
     rename_broken_body: "O Windows não conseguiu mudar o nome de “*”, nem devolver o nome antigo a todos os que já tinham mudado.\n\nCtrl+Z numa janela do Explorer desfaz o que mudou.",
+    cli_help: "\
+Uso: snout-cli [opções] [busca]
+
+A busca é a mesma da janela: snout-cli ext:pdf \"nota fiscal\" data:hoje
+Um texto entre aspas, com espaço no meio, é procurado inteiro.
+
+O que procurar
+  -path <pasta>          só dentro desta pasta; um ponto é a pasta de agora
+  -filter <tipo>         pasta, documento, imagem, vídeo, áudio, compactado,
+                         programa, código ou outro
+  /ad  /a-d              só pastas, ou só arquivos
+  -search <texto>        a busca inteira num texto só, como na janela
+  -all                   também as pastas que as opções deixam de fora
+
+Em que ordem e quantos
+  -sort <coluna>         name, path, size, date, ext, type ou uma
+                         propriedade, como width
+  -ascending -descending
+  -n <número>            no máximo tantos
+  -offset <número>       pula os primeiros
+
+O que mostrar
+  -name -folder -ext -type -size -date
+                         as colunas, na ordem em que aparecem. Também as
+                         propriedades, como -width, -artist e -md5
+  -columns <a,b,c>       as mesmas, numa lista só
+  -csv -tsv -json        o formato, no lugar de texto
+  -export-csv <arquivo>  grava num arquivo; também -export-tsv, -export-json
+                         e -export-txt
+  -no-header             sem a linha de títulos
+  -utf8                  a saída em UTF-8, e não na página de código do
+                         terminal
+  -get-result-count      só quantos são
+  -get-total-size        só quanto ocupam, em bytes
+  -no-result-error       termina com 9 se não achar nada
+
+  -help  -version
+
+Termina com 0 se deu certo, 1 se falhou, 6 se não entendeu o pedido e 8 se o
+serviço do Snout não está rodando.
+",
+    cli_option: "Não conheço a opção *. Veja as que existem com -help.",
+    cli_value: "Falta um valor que sirva para *. Veja um exemplo com -help.",
+    cli_unclear: "Não entendi “*”.",
+    cli_failed: "Não deu certo: *",
 
     bar: [
         "&Arquivo",
@@ -701,6 +752,52 @@ static ENGLISH: Text = Text {
     rename_failed_body: "Windows couldn't rename “*”. It may be open in another program, or the folder may not allow changes.\n\nThe others still have the names they had.",
     rename_broken: "Some items were left with the new name",
     rename_broken_body: "Windows couldn't rename “*”, nor give their old names back to all the ones already renamed.\n\nCtrl+Z in an Explorer window undoes the changes.",
+    cli_help: "\
+Usage: snout-cli [options] [search]
+
+The search is the same as in the window: snout-cli ext:pdf \"tax return\"
+date:today
+Quoted text with a space in it is searched for as a whole.
+
+What to look for
+  -path <folder>         only inside this folder; a dot is the current one
+  -filter <type>         folder, document, picture, video, audio, archive,
+                         program, code or other
+  /ad  /a-d              only folders, or only files
+  -search <text>         the whole search as one text, as in the window
+  -all                   also the folders left out in the options
+
+In what order and how many
+  -sort <column>         name, path, size, date, ext, type or a property,
+                         such as width
+  -ascending -descending
+  -n <number>            at most this many
+  -offset <number>       skips the first ones
+
+What to show
+  -name -folder -ext -type -size -date
+                         the columns, in the order given. Properties work
+                         too, such as -width, -artist and -md5
+  -columns <a,b,c>       the same, as one list
+  -csv -tsv -json        the format, instead of text
+  -export-csv <file>     writes to a file; also -export-tsv, -export-json
+                         and -export-txt
+  -no-header             without the line of titles
+  -utf8                  output in UTF-8 rather than in the code page of the
+                         terminal
+  -get-result-count      just how many there are
+  -get-total-size        just the space they take, in bytes
+  -no-result-error       ends with 9 if nothing is found
+
+  -help  -version
+
+Ends with 0 if it worked, 1 if it failed, 6 if it didn't understand the
+request and 8 if the Snout service is not running.
+",
+    cli_option: "I don't know the option *. See the ones there are with -help.",
+    cli_value: "* needs a value that makes sense. See an example with -help.",
+    cli_unclear: "I don't understand “*”.",
+    cli_failed: "It didn't work: *",
 
     bar: ["&File", "&Edit", "&View", "&Search", "F&avorites", "&Help"],
     open: "&Open",

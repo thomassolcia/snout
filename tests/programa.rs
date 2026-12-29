@@ -27,9 +27,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE, PostMessageW, WM_CLOSE,
 };
 
-const PROGRAMS: [(&str, &str); 2] = [
+const PROGRAMS: [(&str, &str); 3] = [
     (env!("CARGO_BIN_EXE_snout"), "Snout"),
     (env!("CARGO_BIN_EXE_snout-service"), "Snout search service"),
+    (env!("CARGO_BIN_EXE_snout-cli"), "Snout command line"),
 ];
 
 #[test]

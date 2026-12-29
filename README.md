@@ -10,7 +10,7 @@ O nome é focinho em inglês: ele fareja o arquivo e aponta onde está.
 
 ## Como funciona
 
-São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não fica escondida na bandeja. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar. A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar encerra o processo.
+São dois programas principais. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não fica escondida na bandeja. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar. A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar encerra o processo.
 
 ### O índice
 
@@ -183,6 +183,23 @@ O botão só acende quando todos os nomes valem. Um nome que o Windows não acei
 
 Quem troca é o Explorer, numa operação só, então um Ctrl+Z lá desfaz tudo de uma vez. Se um item não puder mudar, porque está aberto em outro programa, por exemplo, os que já tinham mudado voltam ao nome de antes. São até 5 mil itens de cada vez.
 
+### No terminal
+
+O `snout-cli.exe` faz a mesma busca num terminal e termina. O instalador o coloca junto dos outros e põe a pasta no PATH do computador, então basta abrir um terminal novo:
+
+```powershell
+snout-cli ext:pdf "nota fiscal" -sort date -n 10
+snout-cli -path . -filter imagens -name -size -width
+snout-cli tamanho:>1gb -export-csv grandes.csv
+snout-cli conteúdo:contrato -json | ConvertFrom-Json
+```
+
+Os nomes das opções são os do `es.exe` do Everything onde ele tem uma igual, e `snout-cli -help` mostra todas. A lista sai em texto, CSV, TSV ou JSON, com as mesmas propriedades que a janela sabe mostrar. As pastas fora da busca continuam fora, a não ser com `-all`. O código de saída é 0 quando deu certo, 6 quando não entendeu o pedido e 8 quando o serviço está parado. Não achar nada só é um erro com `-no-result-error`, e aí ele é 9.
+
+A saída segue a página de código do terminal, que é a que o PowerShell e o `cmd` esperam de um programa, e `-utf8` troca isso. O `>`, o `<` e o `|` têm sentido próprio no `cmd`, então lá uma busca com eles vai entre aspas.
+
+A janela aceita as mesmas opções de busca: `snout.exe -path C:\Fotos -filter imagens -sort size praia` abre já com isso, ou entrega à que estiver aberta.
+
 ### Miniaturas
 
 ![As fotos da pasta de demonstração em grade, com as miniaturas](docs/janela-grade.png)
@@ -252,6 +269,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - A busca não tem parênteses para juntar termos, nem expressões regulares, nem um jeito de diferenciar maiúsculas e acentos.
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`. O `**` do Everything, que atravessa pastas, vale aqui o mesmo que um `*`.
+- No terminal, `-sort` por uma propriedade e as colunas dela abrem os arquivos um a um, e numa lista grande isso demora. Para abrir a janela só valem as ordens das colunas de sempre.
 - "Abrir com" vale para um item por vez.
 - Ao renomear vários numa pasta de rede, um nome que já existe só aparece quando o Windows tenta trocar, porque perguntar ao servidor a cada letra travaria a tela. Nas expressões regulares dessa tela não há como olhar para a frente ou para trás, dar nome a um grupo nem repetir o que um grupo achou dentro da própria expressão.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
@@ -274,13 +292,13 @@ Precisa do Rust estável com as ferramentas de compilação da Microsoft. Para g
 powershell -ExecutionPolicy Bypass -File empacotar.ps1
 ```
 
-O `snout-setup.exe` que sai daí é um arquivo só. Ele copia os programas para `C:\Program Files\Snout`, registra e liga o serviço, cria o atalho no menu Iniciar e entra na lista de aplicativos do Windows, por onde também se remove. Abrir de novo com uma versão mais nova atualiza e aproveita o índice.
+O `snout-setup.exe` que sai daí é um arquivo só. Ele copia os programas para `C:\Program Files\Snout`, registra e liga o serviço, cria o atalho no menu Iniciar, põe a pasta no PATH do computador para o `snout-cli` funcionar em qualquer terminal e entra na lista de aplicativos do Windows, por onde também se remove. Abrir de novo com uma versão mais nova atualiza e aproveita o índice.
 
 ![O instalador, aqui atualizando um Snout que já estava no computador](docs/instalador.png)
 
 A janela do instalador roda como a pessoa que a abriu, e só a cópia pede administrador. Assim o Snout que abre no fim não herda o privilégio. Para instalar sem janela, `snout-setup.exe --apply` num terminal de administrador.
 
-Remover apaga o programa, o serviço, o índice, o histórico, os favoritos e as opções. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
+Remover apaga o programa, o serviço, o índice, o histórico, os favoritos e as opções, e tira a pasta do PATH. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
 
 ## Como usar
 
@@ -377,6 +395,8 @@ O mesmo disco falso também faz o papel do que não tem diário: ele muda ao aca
 A leitura do conteúdo é testada com documentos de verdade, em cada codificação e com o texto cortado bem na divisa entre dois pedaços, e o processo preso é cobrado de fora: ele não pode gravar, abrir outro programa nem sobrar depois do fim. As propriedades são lidas de uma foto e de um som de verdade, por esse mesmo processo, e as somas são conferidas com os valores publicados de cada conta.
 
 Renomear vários é testado com arquivos de verdade: dois que trocam de nome entre si, uma fila em que cada um fica com o nome do seguinte, e um arquivo preso no meio, que tem de fazer todos os outros voltarem.
+
+O `snout-cli` é testado de fora, o programa inteiro conversando com um serviço de faz de conta sobre uma pasta criada na hora: o que ele escreve em cada formato, o código com que termina e a busca que precisa abrir os arquivos. A mudança no PATH é feita numa chave de teste, e confere que o resto do valor fica como estava.
 
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 

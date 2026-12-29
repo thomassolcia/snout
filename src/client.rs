@@ -344,18 +344,7 @@ impl Helper {
 
     /// Diz quais itens da lista `list` ficam. A janela já vê o resultado quando isto volta. `false` se a lista não existe mais.
     pub fn keep(&self, list: u64, keep: Keep) -> bool {
-        let Keep {
-            places, is_last, ..
-        } = &keep;
-        let count = places.len().div_ceil(MAX_PLACES).max(1);
-        (0..count).all(|at| {
-            let end = places.len().min((at + 1) * MAX_PLACES);
-            let is_last = *is_last && at + 1 == count;
-            let piece = Keep {
-                places: places[at * MAX_PLACES..end].to_vec(),
-                is_last,
-                ..keep
-            };
+        pieces(&keep).all(|piece| {
             let reply = self.ask(Ask::Keep(piece), list, 0..0);
             matches!(reply, Some(Reply::Done | Reply::Kept(..)))
         })
@@ -573,6 +562,19 @@ impl Shared {
     }
 }
 
+/// O que há para ditar, em pedaços que cabem numa mensagem.
+pub(crate) fn pieces(keep: &Keep) -> impl Iterator<Item = Keep> {
+    let count = keep.places.len().div_ceil(MAX_PLACES).max(1);
+    (0..count).map(move |at| {
+        let end = keep.places.len().min((at + 1) * MAX_PLACES);
+        Keep {
+            places: keep.places[at * MAX_PLACES..end].to_vec(),
+            is_last: keep.is_last && at + 1 == count,
+            ..*keep
+        }
+    })
+}
+
 /// Junta os escolhidos, um pedaço de cada vez.
 fn collect(stream: &mut File, list: u64, chosen: Chosen) -> io::Result<Option<Vec<Row>>> {
     let len = chosen.len();
@@ -599,28 +601,13 @@ pub fn each_piece(
     search: Search,
     mut see: impl FnMut(&[Row]) -> bool,
 ) -> io::Result<()> {
+    let Results { list, total, .. } = begin(stream, search)?;
     let mut request = Request {
-        ask: Ask::Search(search),
-        list: 0,
+        ask: Ask::Take(Chosen::from(0..total)),
+        list,
         first: 0,
-        count: 0,
+        count: MAX_ROWS,
     };
-    let mut tries = 0;
-    let total = loop {
-        match talk(stream, &request)? {
-            Reply::Results(results) => {
-                request.list = results.list;
-                break results.total;
-            }
-            Reply::Busy if tries < TRIES => {
-                tries += 1;
-                std::thread::sleep(RETRY);
-            }
-            _ => return Err(io::ErrorKind::TimedOut.into()),
-        }
-    };
-    request.ask = Ask::Take(Chosen::from(0..total));
-    request.count = MAX_ROWS;
     while request.first < total {
         match talk(stream, &request)? {
             Reply::Taken(rows) if see(&rows) => {}
@@ -630,6 +617,24 @@ pub fn each_piece(
         request.first += MAX_ROWS;
     }
     Ok(())
+}
+
+/// Faz a busca e devolve o que se sabe da lista, sem nenhuma linha dela. Com o serviço ainda lendo os discos, espera.
+pub(crate) fn begin(stream: &mut File, search: Search) -> io::Result<Results> {
+    let request = Request {
+        ask: Ask::Search(search),
+        list: 0,
+        first: 0,
+        count: 0,
+    };
+    for _ in 0..TRIES {
+        match talk(stream, &request)? {
+            Reply::Results(results) => return Ok(results),
+            Reply::Busy => std::thread::sleep(RETRY),
+            _ => break,
+        }
+    }
+    Err(io::ErrorKind::TimedOut.into())
 }
 
 /// Acerta com o serviço as pastas de rede desta pessoa e lê as que já estão na hora. O serviço não alcança essas pastas, porque a permissão de entrar nelas é da conta de quem está usando o computador.
@@ -686,7 +691,7 @@ pub fn share(stream: &mut File, folders: &[String], is_hurried: bool) -> io::Res
     problem
 }
 
-fn talk(stream: &mut File, request: &Request) -> io::Result<Reply> {
+pub(crate) fn talk(stream: &mut File, request: &Request) -> io::Result<Reply> {
     write_message(stream, &request.encode())?;
     read_message(stream, MAX_REPLY)?
         .and_then(|raw| Reply::decode(&raw))
