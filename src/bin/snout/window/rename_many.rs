@@ -6,7 +6,7 @@ use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::{App, repaint, send};
 use crate::actions::{self, Failure};
-use crate::batch::{self, Flaw, Recipe, Wrong};
+use crate::batch::{self, Flaw, Recipe, Wrong, is_changed};
 use crate::format::Local;
 use snout::design::*;
 use snout::fold::to_utf16;
@@ -163,10 +163,8 @@ fn news(
         let line = t.rename_flaw.replace('#', &reason(t, flaw));
         return (line.replace('*', &name), true);
     }
-    let changed = rows
-        .iter()
-        .zip(names)
-        .filter(|(r, n)| r.name != n.as_bytes());
+    let pairs = rows.iter().zip(names);
+    let changed = pairs.filter(|(row, name)| is_changed(row, name));
     let line = match changed.count() {
         0 => t.rename_none.to_owned(),
         1 => t.rename_one.to_owned(),
@@ -266,7 +264,7 @@ impl<'a> Renamer<'a> {
         self.form.tell(self.news, &line, is_trouble);
         let is_ready = names.as_ref().is_ok_and(|names| {
             let mut pairs = self.rows.iter().zip(names);
-            pairs.any(|(row, name)| row.name != name.as_bytes())
+            pairs.any(|(row, name)| is_changed(row, name))
         });
         let is_ready = is_ready && flaws.iter().all(Option::is_none);
         self.form.enable(self.go, is_ready, self.template);
@@ -387,7 +385,7 @@ impl<'a> Renamer<'a> {
             left: middle + side + self.form.scale(SMALL),
             ..area
         };
-        let is_same = row.name == name.as_bytes();
+        let is_same = !is_changed(row, name);
         let has_flaw = self.flaws.borrow().get(at).is_some_and(Option::is_some);
         let sign = if has_flaw {
             sign::WARNING
@@ -637,6 +635,17 @@ mod tests {
             let none = [None; 3];
             assert_eq!(say(names(["a", "b", "c"]), none, None), t.rename_none);
             assert_eq!(say(names(["a", "x", "c"]), none, None), t.rename_one);
+            // O que não é texto não muda, e não pode ser contado.
+            let odd = [Row {
+                name: b"b\xED\xA0\x80.txt".to_vec(),
+                ..row("")
+            }];
+            let same = Recipe {
+                template: "novo".to_owned(),
+                ..Default::default()
+            };
+            let line = news(t, &odd, &same.names(&odd), &[None], None).0;
+            assert_eq!(line, t.rename_none);
             assert!(say(names(["y", "x", "c"]), none, None).contains('2'));
             // A linha escolhida conta o problema dela, e as outras, o primeiro que houver.
             let flaws = [None, Some(Flaw::Taken), Some(Flaw::Empty)];

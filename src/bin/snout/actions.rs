@@ -331,13 +331,10 @@ pub fn rename_failure(window: HWND) -> Option<Failure> {
     FAILURES.take(window as isize)
 }
 
-/// Põe os nomes novos em todos ou em nenhum: se um não der, os que já mudaram voltam.
-pub fn rename_many(rows: &[Row], names: &[String], window: HWND) {
-    let mut spares = 0;
-    let steps = batch::steps(rows, names, || {
-        spares += 1;
-        format!("~snout-{}-{spares}", std::process::id())
-    });
+/// O caminho de antes e o de depois de cada item que muda de nome.
+fn moves(rows: &[Row], names: &[String]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let pairs = rows.iter().zip(names);
+    let changed = pairs.filter(|(row, name)| batch::is_changed(row, name));
     let new = |(row, name): (&Row, &String)| {
         let new = Row {
             name: name.clone().into(),
@@ -345,22 +342,31 @@ pub fn rename_many(rows: &[Row], names: &[String], window: HWND) {
         };
         (row.path(), new.path())
     };
-    let moves: Vec<_> = rows.iter().zip(names).map(new).collect();
+    changed.map(new).collect()
+}
+
+/// Põe os nomes novos em todos ou em nenhum: se um não der, os que já mudaram voltam.
+pub fn rename_many(rows: &[Row], names: &[String], window: HWND) {
+    let mut spares = 0;
+    let steps = batch::steps(rows, names, || {
+        spares += 1;
+        format!("~snout-{}-{spares}", std::process::id())
+    });
+    let moves = moves(rows, names);
     let window = window as isize;
     in_background(move || {
         let window = window as HWND;
         let failure = rename_steps(window, &steps);
         let is_done = failure.is_none();
         FAILURES.leave(window as isize, failure);
-        let changed = moves.iter().filter(|(old, new)| old != new);
         if is_done {
             // Os de um troca-troca não podem se ler depois de já trocados.
-            runs::rename_many(SETTINGS, changed.clone());
+            runs::rename_many(SETTINGS, moves.iter());
         }
         // SAFETY: as chamadas só deixam recados, e uma janela que já fechou não os recebe.
         unsafe {
             PostMessageW(window, CHANGED, 0, 0);
-            PostMessageW(window, RENAMED, changed.count(), 0);
+            PostMessageW(window, RENAMED, moves.len(), 0);
         }
     });
 }
@@ -754,6 +760,15 @@ mod tests {
         assert_eq!((&*failure.name, failure.is_undone), ("a", true));
         assert_eq!(read(), ["b", "a", "d", "c"]);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn so_entra_na_conta_quem_muda_de_nome() {
+        let mut rows = ["a", "b", ""].map(|name| row(r"C:\x", name, false));
+        rows[2].name = b"c\xED\xA0\x80".to_vec();
+        let names = ["a", "B", "c\u{FFFD}\u{FFFD}\u{FFFD}"].map(str::to_owned);
+        let wanted = (br"C:\x\b".to_vec(), br"C:\x\B".to_vec());
+        assert_eq!(moves(&rows, &names), [wanted]);
     }
 
     #[test]

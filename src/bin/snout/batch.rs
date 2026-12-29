@@ -371,8 +371,9 @@ fn flaw_of(name: &str) -> Option<Flaw> {
     }
 }
 
-fn is_changed(row: &Row, name: &str) -> bool {
-    row.name != name.as_bytes()
+/// Se este nome é outro. Um que nem é texto nunca muda, porque o que [`Recipe::names`] devolve para ele só serve para mostrar.
+pub fn is_changed(row: &Row, name: &str) -> bool {
+    str::from_utf8(&row.name).is_ok_and(|old| old != name)
 }
 
 /// Um caminho como o Windows o compara. Dois nomes que só diferem em maiúsculas são o mesmo.
@@ -606,6 +607,25 @@ mod tests {
         let long = "a".repeat(200);
         assert_eq!(slow.names(&files(&vec![&long[..]; 5000])), Err(Wrong::Find));
         assert_eq!(names("(", "", false, false).unwrap()[0], "Ação 1).jpeg");
+    }
+
+    /// O Windows aceita num nome metade de um par de UTF-16, que não é letra nenhuma. Escrever o nome de novo trocaria essa metade por outra coisa.
+    #[test]
+    fn nome_que_nao_e_texto_fica_como_esta() {
+        let mut rows = files(&["a.txt", "?", "c.txt"]);
+        rows[1].name = b"b\xED\xA0\x80.txt".to_vec();
+        for template in ["<nome>", "foto <1>", "<nome:maiusculas>"] {
+            let recipe = Recipe {
+                template: template.into(),
+                ..Default::default()
+            };
+            let names = recipe.names(&rows).unwrap();
+            assert!(!is_changed(&rows[1], &names[1]), "{template}");
+            assert_eq!(check(&rows, &names, |_| true)[1], None);
+            let steps = steps(&rows, &names, || unreachable!());
+            assert!(steps.iter().all(|step| step.path != rows[1].path()));
+            assert_eq!(steps.len(), if template == "<nome>" { 0 } else { 2 });
+        }
     }
 
     #[test]
