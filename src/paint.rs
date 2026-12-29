@@ -486,6 +486,15 @@ impl Brush {
 
     /// Uma caixa de marcar. A letra escolhida tem de ser a dos símbolos.
     pub fn check(&self, dc: HDC, area: &RECT, is_on: bool, is_hot: bool) {
+        self.mark(dc, area, self.scale(ROUND_SMALL), CHECK, is_on, is_hot);
+    }
+
+    /// A bolinha de uma escolha entre várias, com as mesmas cores da caixa de marcar.
+    pub fn radio(&self, dc: HDC, area: &RECT, is_on: bool, is_hot: bool) {
+        self.mark(dc, area, (area.right - area.left) / 2, DOT, is_on, is_hot);
+    }
+
+    fn mark(&self, dc: HDC, area: &RECT, radius: i32, sign: u16, is_on: bool, is_hot: bool) {
         let p = self.palette;
         let (back, line) = match (is_on, is_hot) {
             // No alto contraste o fundo aceso é o da caixa marcada, e quem responde ao mouse é o contorno.
@@ -503,12 +512,12 @@ impl Brush {
             line,
             edge: self.scale(HAIR).max(1),
             around: p.back,
-            radius: self.scale(ROUND_SMALL),
+            radius,
             under: None,
         }
         .draw(dc, area);
         if is_on {
-            symbol(dc, area, CHECK, p.on_button);
+            symbol(dc, area, sign, p.on_button);
         }
     }
 

@@ -131,7 +131,7 @@ Eles ficam no mesmo lugar do histórico e também são apagados ao desinstalar.
 
 ![A tela de opções, com Ctrl + Alt + S para abrir o Snout, duas pastas fora da busca e duas de rede](docs/janela-opcoes.png)
 
-Ctrl+P ou o menu Arquivo abrem as opções. Não há botão de salvar: cada mudança vale na hora, e a busca atrás da tela já mostra o efeito.
+Ctrl+P ou o menu Arquivo abrem as opções, divididas em partes para a tela não virar uma parede de caixas. Não há botão de salvar: cada mudança vale na hora, e a busca atrás da tela já mostra o efeito. Cada opção também está em algum menu.
 
 Uma combinação de teclas abre o Snout de qualquer lugar. O Windows já oferece isso nos atalhos do menu Iniciar, sem gastar memória, mas quem atende a tecla é o Explorer, e nas seis vezes em que medi ele levou três segundos para abrir o programa. Por isso quem escolhe uma combinação fica com um processo de cerca de 1,5 MB esperando por ela, que começa junto com o Windows, e a janela aparece em cerca de 60 ms. Quem não escolhe não fica com processo nenhum. O Snout recusa uma combinação que já tem dono e as que o teclado usa para escrever: no brasileiro, Ctrl+Alt+Q é a barra.
 
@@ -163,7 +163,7 @@ Os ícones de programas e atalhos saem direto dos arquivos. Pedir ao Explorer se
 
 ### O visual
 
-As cores são grafite e âmbar. O âmbar cheio marca só onde a pessoa está e o que ela escolheu, e o trecho buscado aparece grifado no nome e na pasta num tom mais fraco, porque se repete em todas as linhas. As medidas, os cantos, as cores e o porquê de cada regra estão em [docs/design.md](docs/design.md). Elas valem para todas as telas e para o instalador. Nos menus só a pintura é nossa: o texto, o teclado e os submenus continuam com o Windows, e o "Mais opções do Windows" fica inteiro com ele, porque o conteúdo é de outros programas. O tema acompanha o do Windows, e no alto contraste valem as cores que a pessoa escolheu lá. Nesse modo os menus são desenhados pelo próprio Windows e ficam sem ícones. A janela principal, a grade, a ajuda, as opções, a tela de organizar favoritos, os avisos, o instalador e o menu Editar foram conferidos com ele ligado, no tema Aquático, inclusive ligando e desligando com o Snout aberto. Os textos ficam em português quando o Windows está em português e em inglês nos demais.
+As cores são grafite e âmbar. O âmbar cheio marca só onde a pessoa está e o que ela escolheu, e o trecho buscado aparece grifado no nome e na pasta num tom mais fraco, porque se repete em todas as linhas. As medidas, os cantos, as cores e o porquê de cada regra estão em [docs/design.md](docs/design.md). Elas valem para todas as telas e para o instalador. Nos menus só a pintura é nossa: o texto, o teclado e os submenus continuam com o Windows, e o "Mais opções do Windows" fica inteiro com ele, porque o conteúdo é de outros programas. O tema acompanha o do Windows ou fica sempre no claro ou no escuro, conforme o que se escolhe em Opções ou em Exibir > Tema, e no alto contraste valem as cores que a pessoa escolheu lá. Nesse modo os menus são desenhados pelo próprio Windows e ficam sem ícones. A janela principal, a grade, a ajuda, as opções, a tela de organizar favoritos, os avisos, o instalador e o menu Editar foram conferidos com ele ligado, no tema Aquático, inclusive ligando e desligando com o Snout aberto. Os textos ficam em português quando o Windows está em português e em inglês nos demais.
 
 ![A mesma busca com o Windows no tema claro](docs/janela-clara.png)
 

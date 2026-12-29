@@ -139,6 +139,13 @@ pub struct Text {
     pub network_near: &'static str,
     pub add: &'static str,
     pub take: &'static str,
+    /// As partes da tela de opções, e o nome da lista delas para o leitor de tela.
+    pub parts: [&'static str; 3],
+    pub parts_list: &'static str,
+    pub window_title: &'static str,
+    pub theme: &'static str,
+    /// O do Windows, o claro e o escuro.
+    pub themes: [&'static str; 3],
 
     pub help_title: &'static str,
     /// Como se busca e o que fazer com os exemplos.
@@ -380,6 +387,11 @@ static PORTUGUESE: Text = Text {
     network_near: "Esta pasta fica neste computador, e a busca já passa por ela.",
     add: "Adicionar…",
     take: "Tirar",
+    parts: ["Geral", "Busca", "Pastas"],
+    parts_list: "Partes",
+    window_title: "Janela",
+    theme: "&Tema",
+    themes: ["O do &Windows", "&Claro", "&Escuro"],
 
     help_title: "Como buscar",
     help_notes: [
@@ -652,6 +664,11 @@ static ENGLISH: Text = Text {
     network_near: "This folder is on this computer, so searches already cover it.",
     add: "Add…",
     take: "Remove",
+    parts: ["General", "Search", "Folders"],
+    parts_list: "Sections",
+    window_title: "Window",
+    theme: "&Theme",
+    themes: ["Same as &Windows", "&Light", "&Dark"],
 
     help_title: "How to search",
     help_notes: [

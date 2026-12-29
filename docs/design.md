@@ -2,6 +2,8 @@
 
 O Snout desenha a própria janela, então nada impede que cada tela saia com uma margem, um canto e um tom diferentes. Foi o que começou a acontecer quando as telas passaram de uma para cinco. Este documento diz como as coisas devem parecer e por quê. Os números moram em [`src/design.rs`](../src/design.rs) e as cores em [`src/theme.rs`](../src/theme.rs), e um teste recusa medida ou cor escrita direto em qualquer arquivo que desenhe.
 
+O tema é o do Windows ou o que a pessoa escolher em Opções, e vale para o Snout inteiro, com os menus e as barras de rolagem que o Windows desenha. O alto contraste passa na frente da escolha.
+
 As regras valem para a janela principal, os menus, a ajuda, Opções, Organizar favoritos, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
 
 ## Uma cor só chama atenção
@@ -54,6 +56,8 @@ A linha da lista tem 28 porque a janela serve para ver muitos resultados de uma 
 Numa tela, cada parte começa onde a de cima acaba: as posições são somas dessas medidas, e a altura da janela é o que sobra da conta. Mudar uma medida move o resto junto.
 
 O fundo `field` é só do que recebe texto. Listas e botões ficam sobre o fundo da janela, com um contorno em volta, e por isso o mouse em cima deles aparece com o mesmo tom em toda parte.
+
+Opções é dividida em partes, com a lista delas à esquerda (PARTS_WIDE), porque tudo numa folha só não caberia num monitor pequeno. Uma opção nova entra na parte do assunto dela, num bloco com título: caixas de marcar, uma por linha, para o que se liga e desliga, e bolinhas lado a lado para uma escolha entre até quatro coisas. Tudo o que está ali também está num menu, e um teste confere.
 
 As telas mais altas são a de Opções e a ajuda, e elas precisam caber num monitor de 1080 linhas a 150%, já sem a barra de tarefas e o título. A de Opções recusa compilar se passar disso, e na ajuda, que muda de altura com os exemplos, quem confere é um teste. Uma tela abre no meio da janela do Snout, mas nunca passa da borda do monitor.
 

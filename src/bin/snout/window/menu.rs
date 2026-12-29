@@ -13,11 +13,13 @@ use crate::shell::{self, ShellMenu};
 use snout::design::{SEARCH as LENS, STAR, sign};
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
+use snout::prefs;
 use snout::protocol::Row;
 use snout::search::Order;
 use snout::setup::SETTINGS;
 use snout::terms::{What, says};
 use snout::text::{Text, plain, text};
+use snout::theme::Theme;
 use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush, DeleteObject};
@@ -58,6 +60,8 @@ pub enum Command {
     Options,
     Export,
     Exit,
+    /// As cores da janela.
+    Colors(Theme),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +81,7 @@ pub enum Sub {
     History,
     Columns,
     Looks,
+    Theme,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
     Windows,
 }
@@ -123,6 +128,7 @@ const VIEW: &[Entry] = &[
     Sub(Sub::Sort),
     Line,
     Item(OnTop),
+    Sub(Sub::Theme),
 ];
 const SEARCH: &[Entry] = &[
     Item(Search),
@@ -201,6 +207,12 @@ const COLUMNS: &[Entry] = &[
     Item(Show(Column::Modified)),
 ];
 
+const THEMES: &[Entry] = &[
+    Item(Colors(Theme::Windows)),
+    Item(Colors(Theme::Light)),
+    Item(Colors(Theme::Dark)),
+];
+
 const SIZES: &[Entry] = &limits(What::Size);
 const DATES: &[Entry] = &limits(What::Modified);
 
@@ -258,7 +270,7 @@ fn looks() -> &'static [Entry] {
 
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
-    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES,
+    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, THEMES,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -278,6 +290,12 @@ fn number(command: Command) -> u32 {
 
 fn command(number: u32) -> Option<Command> {
     commands().nth(number.checked_sub(1)? as usize)
+}
+
+/// Se o comando está em algum menu.
+#[cfg(test)]
+pub fn is_listed(command: Command) -> bool {
+    number(command) != 0
 }
 
 /// A posição de cada filtro nos textos e na barra: primeiro "Tudo", depois os tipos.
@@ -338,6 +356,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Options => t.options,
         Export => t.export,
         Exit => t.exit,
+        Colors(theme) => t.themes[theme as usize],
     }
 }
 
@@ -380,7 +399,13 @@ fn shortcut(command: Command) -> &'static str {
 /// Os comandos que valem um por vez ganham uma bolinha, e os que se liga e desliga, um visto.
 fn mark(command: Command) -> Mark {
     match command {
-        Only(_) | Limit(..) | Sort(_) | Descending(_) | As(_) | Command::Favorite(_) => Mark::Dot,
+        Only(_)
+        | Limit(..)
+        | Sort(_)
+        | Descending(_)
+        | As(_)
+        | Command::Favorite(_)
+        | Colors(_) => Mark::Dot,
         Show(_) | Repeated | FilterBar | Preview | OnTop | KeepHistory => Mark::Check,
         _ => Mark::Never,
     }
@@ -448,7 +473,8 @@ fn symbol(command: Command) -> u16 {
         | Command::Favorite(_)
         | Sort(_)
         | Descending(_)
-        | Show(_) => 0,
+        | Show(_)
+        | Colors(_) => 0,
     }
 }
 
@@ -466,6 +492,7 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::History => (t.history, sign::HISTORY, &[Line]),
         Sub::Columns => (t.show_columns, sign::COLUMNS, COLUMNS),
         Sub::Looks => (t.show_as, sign::VIEW, looks()),
+        Sub::Theme => (t.theme, sign::THEME, THEMES),
         Sub::Windows => (t.more, sign::MORE, &[Line]),
     }
 }
@@ -715,6 +742,7 @@ impl App {
             Preview => self.pane.is_on(),
             OnTop => self.is_on_top.get(),
             KeepHistory => self.keeps_history.get(),
+            Colors(theme) => Theme::load() == theme,
             Command::Favorite(at) if self.star.get() == Some(true) => {
                 let all = favorites::load(SETTINGS).unwrap_or_default();
                 let this = self.favorite();
@@ -873,6 +901,10 @@ impl App {
             Exit => {
                 // SAFETY: a janela é nossa.
                 unsafe { PostMessageW(self.window, WM_CLOSE, 0, 0) };
+            }
+            Colors(theme) => {
+                super::warn_if(theme.save().is_err());
+                prefs::announce();
             }
         }
     }
@@ -1093,6 +1125,7 @@ mod tests {
             &HISTORY[history::MOST..],
             &FAVORITES[..3],
             looks(),
+            THEMES,
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
             let bar = std::iter::once(t.bar.to_vec());
@@ -1165,7 +1198,7 @@ mod tests {
         assert_eq!(mark(Show(Column::Size)), Mark::Check);
         assert_eq!(mark(Act(Action::Open)), Mark::Never);
         // Uma lista de escolhas não mistura as duas marcas.
-        for list in [SORT, COLUMNS, SIZES, DATES, filters(), looks()] {
+        for list in [SORT, COLUMNS, SIZES, DATES, THEMES, filters(), looks()] {
             let marks = list.iter().filter_map(|entry| match entry {
                 Item(command) => Some(mark(*command)),
                 _ => None,

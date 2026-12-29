@@ -65,6 +65,8 @@ pub const PANE_ICON: i32 = 96;
 /// Um aviso, que só cresce se o texto precisar, e a largura das outras telas, que têm a altura do que há nelas.
 pub const PANEL_SIZE: (i32, i32) = (500, 264);
 pub const OPTIONS_WIDE: i32 = 560;
+/// A lista das partes, à esquerda do que há em cada uma.
+pub const PARTS_WIDE: i32 = 168;
 pub const ORGANIZE_WIDE: i32 = 620;
 pub const HELP_WIDE: i32 = 880;
 /// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
@@ -123,6 +125,7 @@ pub mod sign {
     pub const COLUMNS: u16 = 0xE8C0;
     pub const PANE: u16 = 0xE90D;
     pub const PIN: u16 = 0xE718;
+    pub const THEME: u16 = 0xE790;
 
     pub const EVERYTHING: u16 = 0xE71D;
     pub const FOLDER: u16 = 0xE8B7;

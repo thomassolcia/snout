@@ -3,17 +3,15 @@
 //! O Windows aceita uma tecla de atalho em qualquer item do menu Iniciar, e isso não custaria memória nenhuma. Só que quem atende essa tecla é o Explorer, e ele levou três segundos para abrir o programa em todas as tentativas. Então quem escolhe uma combinação fica com um processo do Snout parado esperando por ela, e quem não escolhe não fica com nada.
 
 use crate::pipe::wide;
+use crate::prefs;
 use crate::process::Process;
 use crate::setup;
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND};
+use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW,
-    RegSetKeyValueW,
-};
+use windows_sys::Win32::System::Registry::REG_SZ;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -173,25 +171,11 @@ impl HotKey {
 
 /// A combinação escolhida por esta pessoa.
 pub fn load(key: &str) -> Option<HotKey> {
-    let (mut code, mut size) = (0u32, 4);
-    // SAFETY: os textos terminam em zero e o destino tem os quatro bytes informados.
-    let result = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            wide(key).as_ptr(),
-            wide(NAME).as_ptr(),
-            RRF_RT_REG_DWORD,
-            std::ptr::null_mut(),
-            (&raw mut code).cast(),
-            &mut size,
-        )
-    };
-    HotKey::from_code(code).filter(|_| result == 0)
+    prefs::number(key, NAME).and_then(HotKey::from_code)
 }
 
 fn save(key: &str, chosen: Option<HotKey>) -> io::Result<()> {
-    let data = chosen.map(|chosen| chosen.code().to_le_bytes());
-    set(key, NAME, REG_DWORD, data.as_ref().map(|d| &d[..]))
+    prefs::keep(key, NAME, chosen.map(HotKey::code))
 }
 
 /// Faz o Windows começar a esperar a combinação quando a pessoa entrar, ou deixar de fazer isso.
@@ -201,31 +185,7 @@ fn save_start(key: &str, program: &Path, chosen: Option<HotKey>) -> io::Result<(
         let units = wide(&line).into_iter();
         units.flat_map(u16::to_le_bytes).collect::<Vec<u8>>()
     });
-    set(key, RUN_NAME, REG_SZ, line.as_deref())
-}
-
-/// Grava um valor no registro da pessoa ou, sem dados, apaga.
-fn set(key: &str, name: &str, kind: u32, data: Option<&[u8]>) -> io::Result<()> {
-    let (key, name) = (wide(key), wide(name));
-    // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
-    let result = unsafe {
-        match data {
-            Some(data) => RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                key.as_ptr(),
-                name.as_ptr(),
-                kind,
-                data.as_ptr().cast(),
-                data.len() as u32,
-            ),
-            None => RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()),
-        }
-    };
-    match result {
-        0 => Ok(()),
-        ERROR_FILE_NOT_FOUND if data.is_none() => Ok(()),
-        result => Err(io::Error::from_raw_os_error(result as i32)),
-    }
+    prefs::write(key, RUN_NAME, REG_SZ, line.as_deref())
 }
 
 /// Passa a valer esta combinação, ou nenhuma. Quem chama já conferiu se ela serve.
@@ -343,7 +303,7 @@ fn call() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows_sys::Win32::System::Registry::RegDeleteTreeW;
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW, RegGetValueW};
 
     fn of(marks: &str, key: VIRTUAL_KEY) -> HotKey {
         HotKey {

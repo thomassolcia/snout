@@ -46,6 +46,7 @@ use snout::hotkey;
 use snout::kind::Kind;
 use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
 use snout::pipe::wide;
+use snout::prefs::RELOAD;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
 use snout::server::SHARED_REST;
@@ -72,6 +73,7 @@ use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATT
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::{MK_CONTROL, SS_CENTERIMAGE, SS_NOPREFIX};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -81,7 +83,7 @@ use windows_sys::Win32::UI::Shell::{
     SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use windows_sys::core::w;
+use windows_sys::core::{BOOL, w};
 
 /// Chegou resultado novo da thread que fala com o serviço.
 const ARRIVED: u32 = WM_APP + 1;
@@ -695,6 +697,14 @@ impl App {
         }
     }
 
+    /// Relê as preferências, que podem ter mudado nesta janela ou em outra.
+    fn reload(&self) {
+        theme::follow_in_menus();
+        // O mesmo aviso que o Windows manda quando o tema é o dele, para a tela que estiver aberta por cima também trocar de roupa.
+        // SAFETY: as janelas são desta thread, e o aviso não leva endereço.
+        unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(theme_changed), 0) };
+    }
+
     fn dress_field(&self) {
         self.typing.dress(self.fonts.get()[1], self.palette.get());
     }
@@ -1294,6 +1304,7 @@ impl App {
             WM_TIMER if w == LATE => self.pane_is_late(),
             WM_TIMER if w == AGAIN => self.rounds.start(false),
             CHANGED => self.rounds.start(true),
+            RELOAD => self.reload(),
             CALLED => {
                 // SAFETY: a janela é nossa.
                 unsafe {
@@ -2060,6 +2071,11 @@ impl App {
         }
         true
     }
+}
+
+unsafe extern "system" fn theme_changed(window: HWND, _: LPARAM) -> BOOL {
+    send(window, WM_THEMECHANGED, 0, 0);
+    1
 }
 
 /// O ponto que veio numa mensagem do mouse.
