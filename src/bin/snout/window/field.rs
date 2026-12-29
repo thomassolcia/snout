@@ -99,6 +99,19 @@ pub fn flatten(edit: HWND) {
     unsafe { SendMessageW(edit, EM_SETMARGINS, sides as usize, 0) };
 }
 
+/// A altura de uma linha, com a letra que o campo está usando.
+pub fn line(edit: HWND) -> i32 {
+    // SAFETY: a folha é devolvida aqui, com a letra que tinha. A do campo é de quem a deu a ele.
+    unsafe {
+        let dc = GetDC(edit);
+        let old = SelectObject(dc, SendMessageW(edit, WM_GETFONT, 0, 0) as HFONT);
+        let tall = paint::height(dc);
+        SelectObject(dc, old);
+        ReleaseDC(edit, dc);
+        tall
+    }
+}
+
 unsafe extern "system" fn procedure(
     edit: HWND,
     message: u32,

@@ -156,6 +156,7 @@ impl<'a> Chooser<'a> {
             form,
         };
         send(chooser.find, EM_SETLIMITTEXT, LONGEST_FIND, 0);
+        app.give_menu(chooser.find);
         Form::prepare(&chooser);
         chooser.fill();
         chooser.ask_names()?;

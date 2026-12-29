@@ -32,7 +32,8 @@ use windows_sys::Win32::UI::Shell::{
     SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, HWND_BROADCAST, PostMessageW, SMTO_ABORTIFHUNG, SW_HIDE, SendMessageTimeoutW,
+    AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, HWND_BROADCAST,
+    IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SW_HIDE, SendMessageTimeoutW,
     SetForegroundWindow, WM_APP, WM_CLOSE, WM_SETTINGCHANGE,
 };
 use windows_sys::core::{BOOL, GUID, HRESULT, PCWSTR, w};
@@ -470,15 +471,26 @@ pub fn show_window() -> bool {
     }
     // SAFETY: uma janela que já fechou só faz as chamadas não terem efeito.
     unsafe {
-        SetForegroundWindow(window);
+        // Uma que está escondida só pode ir para a frente depois de aparecer, e quem sabe fazer isso é ela.
+        let mut owner = 0;
+        GetWindowThreadProcessId(window, &mut owner);
+        AllowSetForegroundWindow(owner);
+        if IsWindowVisible(window) != 0 {
+            SetForegroundWindow(window);
+        }
         PostMessageW(window, CALLED, 0, 0);
     }
     true
 }
 
+/// Fecha as janelas de busca, também a que estiver guardada no ícone perto do relógio.
+pub fn close_windows() {
+    close(search_window);
+}
+
 /// Fecha o que estiver aberto do Snout, para não ficar rodando uma versão que já saiu do disco.
 pub fn close_all() {
-    close(search_window);
+    close_windows();
     close(list_window);
     hotkey::stop();
     web::stop();

@@ -1,11 +1,16 @@
 //! A tela de opções.
 //!
 //! Não há um botão de confirmar: cada mudança já vale, e a janela de busca atrás mostra o efeito na hora.
+//!
+//! Tudo numa folha só não caberia num monitor pequeno e seria uma parede de caixas, então ela é dividida em partes, com a lista delas à esquerda. Uma opção nova entra em [`PARTS`], e a tela cresce sozinha se precisar.
 
 use super::form::{Form, Letter, Screen, TOP, list_tall};
-use super::menu::Command;
-use super::{App, is_down, send};
+use super::menu::{self, Command};
+use super::press::{self, Press};
+use super::{App, send};
+use crate::format::Units;
 use crate::picker::Purpose;
+use crate::tastes::Taste;
 use crate::{excluded, network};
 use snout::design::*;
 use snout::fold::to_utf16;
@@ -13,44 +18,146 @@ use snout::hotkey::{self, Flaw, HotKey};
 use snout::paint;
 use snout::panel::explain;
 use snout::pipe::wide;
+use snout::prefs;
 use snout::setup::SETTINGS;
 use snout::text::{Text, plain, text};
-use std::cell::RefCell;
+use snout::theme::Theme;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows_sys::Win32::UI::Controls::{
-    CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR,
+    CDIS_DISABLED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW,
+    NMHDR,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Medidas em pixels de uma tela a 100%. Cada parte começa onde a de cima acaba: um título, uma explicação, o controle e o que aconteceu com ele.
-const WIDTH: i32 = OPTIONS_WIDE;
-const ROOM: i32 = WIDTH - EDGE * 2;
-const KEY_TOP: i32 = TOP;
-const FIELD_TOP: i32 = KEY_TOP + TITLE + LINE + TIGHT;
-const KEY_NEWS: i32 = FIELD_TOP + BUTTON + TIGHT;
-/// As duas partes com uma lista de pastas são iguais por dentro.
-const OUT_TOP: i32 = KEY_NEWS + LINE + LARGE;
-const NETWORK_TOP: i32 = OUT_TOP + LISTS_NEWS + LINE + LARGE;
-const LIST_TOP: i32 = TITLE + LINE + TIGHT;
-const LIST_TALL: i32 = list_tall(3);
-const LISTS_NEWS: i32 = LIST_TOP + LIST_TALL + TIGHT;
-const RULE_TOP: i32 = NETWORK_TOP + LISTS_NEWS + LINE;
-const BOXES_TOP: i32 = RULE_TOP + SMALL;
-const HEIGHT: i32 = BOXES_TOP + ROW * BOXES.len() as i32 + EDGE;
+/// Um bloco de uma parte. Os títulos são os textos dos menus, quando já há um que serve.
+enum Block {
+    /// A combinação que abre o Snout de qualquer lugar.
+    Key,
+    Folders(Which),
+    /// Coisas que se ligam e desligam, uma por linha. Cada uma faz o mesmo que a linha do menu.
+    Boxes(fn(&Text) -> &'static str, &'static [Command]),
+    /// Uma escolha entre várias, lado a lado.
+    Choice(fn(&Text) -> &'static str, &'static [Command]),
+    /// O que tem uma tela só para si, com uma linha que diz o que há nela e o botão que a abre.
+    Shortcuts,
+}
 
-/// Os botões ao lado de uma lista não passam dela, e o de fechar, ao lado das caixas de marcar, não chega na linha acima delas. A tela inteira cabe num monitor de 1080 linhas a 150%, com a barra de tarefas e o título.
+/// O que há em cada parte, na ordem de `Text::parts`.
+const PARTS: [&[Block]; 5] = [
+    &[
+        Block::Key,
+        Block::Shortcuts,
+        Block::Choice(
+            |t| t.theme,
+            &[
+                Command::Colors(Theme::Windows),
+                Command::Colors(Theme::Light),
+                Command::Colors(Theme::Dark),
+            ],
+        ),
+        Block::Boxes(
+            |t| t.icon_title,
+            &[
+                Command::Taste(Taste::Icon),
+                Command::Taste(Taste::CloseToIcon),
+            ],
+        ),
+    ],
+    &[
+        Block::Boxes(
+            |t| t.shown_title,
+            &[
+                Command::Taste(Taste::MenuBar),
+                Command::FilterBar,
+                Command::Taste(Taste::Foot),
+            ],
+        ),
+        Block::Boxes(
+            |t| t.window_title,
+            &[Command::OnTop, Command::Taste(Taste::Clear)],
+        ),
+    ],
+    &[
+        Block::Choice(
+            |t| t.unit,
+            &[
+                Command::Units(Units::Automatic),
+                Command::Units(Units::Bytes),
+                Command::Units(Units::Kilo),
+                Command::Units(Units::Mega),
+            ],
+        ),
+        Block::Boxes(
+            |t| t.list,
+            &[
+                Command::Taste(Taste::Stripes),
+                Command::Taste(Taste::HideAll),
+            ],
+        ),
+        Block::Boxes(
+            |t| t.mouse_title,
+            &[
+                Command::Taste(Taste::OneClick),
+                Command::Taste(Taste::OpenFolder),
+            ],
+        ),
+    ],
+    &[Block::Boxes(
+        |t| t.history,
+        &[Command::KeepHistory, Command::Taste(Taste::Suggest)],
+    )],
+    &[Block::Folders(Which::Out), Block::Folders(Which::Network)],
+];
+
+/// Medidas em pixels de uma tela a 100%. Cada bloco começa onde o de cima acaba: um título, uma explicação, o controle e o que aconteceu com ele.
+const WIDTH: i32 = PARTS_WIDE + OPTIONS_WIDE;
+const LEFT: i32 = PARTS_WIDE + EDGE;
+const ROOM: i32 = OPTIONS_WIDE - EDGE * 2;
+/// Dentro de um bloco: onde começa o controle, a lista de pastas e o que se diz delas.
+const INSIDE: i32 = TITLE + LINE + TIGHT;
+const LIST_TALL: i32 = list_tall(4);
+const LISTS_NEWS: i32 = INSIDE + LIST_TALL + TIGHT;
+const HEIGHT: i32 = TOP + tallest() + LARGE + BUTTON + EDGE;
+
+impl Block {
+    const fn tall(&self) -> i32 {
+        match self {
+            Self::Key => INSIDE + BUTTON + TIGHT + LINE,
+            Self::Folders(_) => LISTS_NEWS + LINE,
+            Self::Boxes(_, all) => TITLE + ROW * all.len() as i32,
+            Self::Choice(..) => TITLE + ROW,
+            Self::Shortcuts => TITLE + BUTTON,
+        }
+    }
+}
+
+const fn tallest() -> i32 {
+    let (mut most, mut part) = (0, 0);
+    while part < PARTS.len() {
+        let (mut tall, mut at) = (LARGE * (PARTS[part].len() as i32 - 1), 0);
+        while at < PARTS[part].len() {
+            tall += PARTS[part][at].tall();
+            at += 1;
+        }
+        if tall > most {
+            most = tall;
+        }
+        part += 1;
+    }
+    most
+}
+
+/// Os botões ao lado de uma lista não passam dela. A tela inteira cabe num monitor de 1080 linhas a 150%, com a barra de tarefas e o título.
 const _: () = {
     assert!(BUTTON * 2 + SMALL <= LIST_TALL);
-    assert!(HEIGHT - EDGE - BUTTON >= BOXES_TOP);
     assert!(HEIGHT * 3 / 2 <= 1080 - 120);
 };
-/// O que cada caixa de marcar liga e desliga, que é o mesmo que a linha do menu faz.
-const BOXES: [Command; 3] = [Command::KeepHistory, Command::FilterBar, Command::OnTop];
 
 /// Número de cada controle nos avisos do Windows.
 const KEY: usize = 1;
@@ -58,8 +165,9 @@ const FORGET: usize = 2;
 const CLOSE: usize = 3;
 /// A lista, o botão de pôr e o de tirar, primeiro da parte de cima.
 const LISTS: [[usize; 3]; 2] = [[4, 5, 6], [7, 8, 9]];
-const FIRST_BOX: usize = 10;
-
+const PARTS_LIST: usize = 10;
+const SHORTCUTS: usize = 11;
+const FIRST_SWITCH: usize = 20;
 /// Cada lista de pastas, na ordem em que aparecem.
 #[derive(Clone, Copy, PartialEq)]
 enum Which {
@@ -68,8 +176,6 @@ enum Which {
 }
 
 impl Which {
-    const ALL: [Self; 2] = [Self::Out, Self::Network];
-
     fn title(self, t: &Text) -> &'static str {
         match self {
             Self::Out => t.without_title,
@@ -129,9 +235,9 @@ impl Which {
 /// Uma lista de pastas e o que há em volta dela.
 struct Folders {
     which: Which,
-    top: i32,
-    title: HWND,
-    note: HWND,
+    part: usize,
+    /// O contorno da lista, que também guarda o lugar dela quando está vazia.
+    area: [i32; 4],
     list: HWND,
     add: HWND,
     take: HWND,
@@ -141,23 +247,6 @@ struct Folders {
 }
 
 impl Folders {
-    // A ordem de criação é a do Tab, e o leitor de tela dá à lista o nome do rótulo que vem antes dela.
-    fn new(form: &Form, which: Which, t: &Text) -> Self {
-        let [list, add, take] = LISTS[which as usize];
-        let (note, title) = (form.line(which.note(t)), form.title(which.title(t)));
-        Self {
-            which,
-            top: [OUT_TOP, NETWORK_TOP][which as usize],
-            title,
-            note,
-            list: form.list(list),
-            add: form.button(t.add, add),
-            take: form.button(t.take, take),
-            news: form.line(""),
-            all: RefCell::default(),
-        }
-    }
-
     fn picked(&self) -> Option<usize> {
         let at = send(self.list, LB_GETCURSEL, 0, 0);
         usize::try_from(at)
@@ -165,29 +254,154 @@ impl Folders {
             .filter(|at| *at < self.all.borrow().len())
     }
 
-    /// O contorno da lista, que também guarda o lugar dela quando está vazia.
     fn area(&self, form: &Form) -> RECT {
-        let s = |n| form.scale(n);
+        let [left, top, wide, tall] = self.area.map(|n| form.scale(n));
         RECT {
-            left: s(EDGE),
-            top: s(self.top + LIST_TOP),
-            right: s(WIDTH - EDGE - BUTTON_WIDTH - SMALL),
-            bottom: s(self.top + LIST_TOP + LIST_TALL),
+            left,
+            top,
+            right: left + wide,
+            bottom: top + tall,
         }
     }
 }
+
+/// Uma caixa de marcar ou uma bolinha.
+struct Switch {
+    window: HWND,
+    command: Command,
+    is_choice: bool,
+}
+
+/// Um controle, a parte em que ele aparece e o lugar dele: esquerda, topo, largura e altura.
+struct Placed {
+    window: HWND,
+    part: usize,
+    area: [i32; 4],
+}
+
+/// Cria os controles de cima para baixo. A ordem de criação é a do Tab, e o leitor de tela dá a cada lista o nome do rótulo que vem antes dela.
+struct Maker<'a> {
+    form: &'a Form,
+    part: usize,
+    top: i32,
+    all: Vec<Placed>,
+    switches: Vec<Switch>,
+}
+
+impl Maker<'_> {
+    fn put(&mut self, window: HWND, area: [i32; 4]) -> HWND {
+        self.all.push(Placed {
+            window,
+            part: self.part,
+            area,
+        });
+        window
+    }
+
+    fn line(&mut self, words: &str, down: i32) -> HWND {
+        self.put(self.form.line(words), [LEFT, self.top + down, ROOM, LINE])
+    }
+
+    fn title(&mut self, words: &str) {
+        let title = self.form.title(&plain(words));
+        self.put(title, [LEFT, self.top, ROOM, TITLE]);
+    }
+
+    fn button(&mut self, words: &str, id: usize, down: i32) -> HWND {
+        let left = LEFT + ROOM - BUTTON_WIDTH;
+        let area = [left, self.top + down, BUTTON_WIDTH, BUTTON];
+        self.put(self.form.button(words, id), area)
+    }
+
+    /// O campo, o botão que tira a combinação e a linha que conta o que aconteceu com ela.
+    fn key(&mut self, t: &Text) -> [HWND; 3] {
+        self.title(t.key_title);
+        self.line(t.key_note, TITLE);
+        let area = [LEFT, self.top + INSIDE, ROOM - BUTTON_WIDTH - SMALL, BUTTON];
+        let key = self.put(self.form.button("", KEY), area);
+        let forget = self.button(t.take, FORGET, INSIDE);
+        [key, forget, self.line("", INSIDE + BUTTON + TIGHT)]
+    }
+
+    fn shortcuts(&mut self, t: &Text) {
+        self.title(t.shortcuts_title);
+        let about = self.form.line(t.shortcuts_about);
+        let wide = ROOM - BUTTON_WIDTH - SMALL;
+        self.put(about, [LEFT, self.top + TITLE, wide, BUTTON]);
+        self.button(t.shortcuts_change, SHORTCUTS, TITLE);
+    }
+
+    fn folders(&mut self, which: Which, t: &Text) -> Folders {
+        let [list, add, take] = LISTS[which as usize];
+        self.title(which.title(t));
+        self.line(which.note(t), TITLE);
+        Folders {
+            which,
+            part: self.part,
+            area: [
+                LEFT,
+                self.top + INSIDE,
+                ROOM - BUTTON_WIDTH - SMALL,
+                LIST_TALL,
+            ],
+            list: self.form.list(list),
+            add: self.button(t.add, add, INSIDE),
+            take: self.button(t.take, take, INSIDE + BUTTON + SMALL),
+            news: self.line("", LISTS_NEWS),
+            all: RefCell::default(),
+        }
+    }
+
+    fn switches(&mut self, title: &str, all: &[Command], is_choice: bool, t: &Text) {
+        self.title(title);
+        let wide = if is_choice {
+            ROOM / all.len() as i32
+        } else {
+            ROOM
+        };
+        for (at, command) in all.iter().enumerate() {
+            let at = at as i32;
+            let (right, down) = if is_choice {
+                (wide * at, 0)
+            } else {
+                (0, ROW * at)
+            };
+            // Quem troca a marca é a tela, que pergunta à janela como ficou. As setas também são dela.
+            let kind = if is_choice {
+                BS_RADIOBUTTON
+            } else {
+                BS_CHECKBOX
+            };
+            let label = plain(menu::label(t, *command));
+            let id = FIRST_SWITCH + self.switches.len();
+            let window = self
+                .form
+                .child(w!("BUTTON"), &label, kind as u32 | WS_TABSTOP, id);
+            // Um pouco para fora, porque o contorno do foco passa em volta da caixa, e é a caixa que se alinha com o resto.
+            let area = [LEFT - TIGHT + right, self.top + TITLE + down, wide, ROW];
+            self.put(window, area);
+            self.switches.push(Switch {
+                window,
+                command: *command,
+                is_choice,
+            });
+        }
+    }
+}
+
 struct Options<'a> {
     app: &'a App,
     form: Form,
-    key_title: HWND,
-    key_note: HWND,
-    /// O campo que recebe a combinação e o botão que a tira.
+    /// A lista das partes, e qual está à mostra.
+    parts: HWND,
+    part: Cell<usize>,
+    /// O campo que recebe a combinação, o botão que a tira e o que aconteceu com ela.
     key: HWND,
     forget: HWND,
-    /// O que aconteceu com a combinação.
     key_news: HWND,
-    folders: [Folders; 2],
-    boxes: [HWND; BOXES.len()],
+    folders: Vec<Folders>,
+    switches: Vec<Switch>,
+    placed: Vec<Placed>,
     close: HWND,
 }
 /// Por que a combinação não serve, para mostrar abaixo do campo.
@@ -198,13 +412,6 @@ fn reason(t: &Text, flaw: &Flaw, name: &str) -> String {
         Flaw::Types(typed) => t.key_types.replace('*', name).replace('#', typed),
         Flaw::Taken => t.key_taken.replace('*', name),
     }
-}
-
-/// As teclas de apoio que estão apertadas, enquanto falta a principal.
-fn held(ctrl: bool, alt: bool, shift: bool) -> String {
-    let marks = [(ctrl, "Ctrl + "), (alt, "Alt + "), (shift, "Shift + ")];
-    let marks = marks.iter().filter(|m| m.0).map(|m| m.1);
-    marks.chain(["…"]).collect()
 }
 
 impl App {
@@ -218,18 +425,21 @@ impl App {
     }
 
     /// Relê as pastas que ficam de fora e, se mudaram, refaz a busca.
-    fn leave_out(&self, folders: &[String]) {
+    pub fn leave_out(&self, folders: &[String]) {
         if *self.without.borrow() != folders {
             self.without.replace(folders.to_vec());
             self.search();
+            prefs::announce();
         }
     }
 
     /// Passa a acompanhar estas pastas de rede. As que saíram somem da busca na mesma rodada.
-    fn share(&self, folders: &[String]) {
+    pub fn share(&self, folders: &[String]) {
         if self.rounds.change(folders) {
             self.watch_network(false);
             self.rounds.start(false);
+            self.reread_roots();
+            prefs::announce();
         }
     }
 }
@@ -243,21 +453,46 @@ impl<'a> Options<'a> {
             app.window,
             [WIDTH, HEIGHT],
         )?;
-        let (key_title, key_note) = (form.title(t.key_title), form.line(t.key_note));
-        let (key, forget) = (form.button("", KEY), form.button(t.take, FORGET));
+        // Um rótulo sem tamanho, de onde o leitor de tela tira o nome da lista.
+        form.line(t.parts_list);
+        let parts = form.list(PARTS_LIST);
+        for name in t.parts {
+            send(parts, LB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+        }
+        send(parts, LB_SETCURSEL, 0, 0);
+        let mut maker = Maker {
+            form: &form,
+            part: 0,
+            top: TOP,
+            all: Vec::new(),
+            switches: Vec::new(),
+        };
+        let ([mut key, mut forget, mut key_news], mut folders) =
+            ([std::ptr::null_mut(); 3], Vec::new());
+        for (part, blocks) in PARTS.into_iter().enumerate() {
+            (maker.part, maker.top) = (part, TOP);
+            for block in blocks {
+                match block {
+                    Block::Key => [key, forget, key_news] = maker.key(t),
+                    Block::Folders(which) => folders.push(maker.folders(*which, t)),
+                    Block::Boxes(title, all) => maker.switches(title(t), all, false, t),
+                    Block::Choice(title, all) => maker.switches(title(t), all, true, t),
+                    Block::Shortcuts => maker.shortcuts(t),
+                }
+                maker.top += block.tall() + LARGE;
+            }
+        }
+        let (placed, switches) = (maker.all, maker.switches);
         let options = Options {
             app,
-            key_title,
-            key_note,
+            parts,
+            part: Cell::new(0),
             key,
             forget,
-            key_news: form.line(""),
-            folders: Which::ALL.map(|which| Folders::new(&form, which, t)),
-            boxes: std::array::from_fn(|at| {
-                let style = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
-                let label = plain(super::menu::label(t, BOXES[at]));
-                form.child(w!("BUTTON"), &label, style, FIRST_BOX + at)
-            }),
+            key_news,
+            folders,
+            switches,
+            placed,
             close: form.main_button(t.close, CLOSE),
             form,
         };
@@ -266,41 +501,43 @@ impl<'a> Options<'a> {
         for folders in &options.folders {
             options.show_folders(folders, None);
         }
-        for (at, command) in BOXES.into_iter().enumerate() {
-            options.show_box(at, command);
-        }
-        Form::run(&options, key);
+        options.mark();
+        options.show_part(0);
+        Form::run(&options, parts);
         Ok(())
     }
-    /// Uma tecla com o campo da combinação em foco. As que servem para andar pela tela continuam servindo.
-    fn catch(&self, message: u32, key: VIRTUAL_KEY, l: LPARAM) -> bool {
-        let (ctrl, alt, shift) = (is_down(VK_CONTROL), is_down(VK_MENU), is_down(VK_SHIFT));
-        match message {
-            WM_KEYDOWN | WM_SYSKEYDOWN => {}
-            WM_KEYUP | WM_SYSKEYUP => {
-                self.write_key();
-                // Soltar o Alt sozinho abriria o menu da janela.
-                return message == WM_SYSKEYUP || key == VK_MENU;
+
+    /// Mostra uma parte e esconde as outras. O que está escondido também sai do caminho do Tab.
+    fn show_part(&self, part: usize) {
+        self.part.set(part);
+        let how = |is_here: bool| if is_here { SW_SHOWNA } else { SW_HIDE };
+        // SAFETY: os controles são nossos.
+        unsafe {
+            for placed in &self.placed {
+                ShowWindow(placed.window, how(placed.part == part));
             }
-            _ => return false,
+            for folders in &self.folders {
+                let is_empty = folders.all.borrow().is_empty();
+                ShowWindow(folders.list, how(folders.part == part && !is_empty));
+            }
         }
-        let is_plain = !ctrl && !alt;
-        match key {
-            VK_TAB | VK_ESCAPE | VK_RETURN if is_plain => return false,
-            VK_F4 if alt && !ctrl && !shift => return false,
-            VK_BACK | VK_DELETE if is_plain => self.change_key(None),
-            VK_CONTROL | VK_MENU | VK_SHIFT => {
-                // SAFETY: o campo é nosso e o texto termina em zero.
-                unsafe { SetWindowTextW(self.key, wide(&held(ctrl, alt, shift)).as_ptr()) };
+        super::repaint(self.form.window);
+    }
+    /// Uma tecla com o campo da combinação em foco. Devolve se ela já foi atendida.
+    fn catch(&self, message: u32, key: VIRTUAL_KEY, l: LPARAM) -> bool {
+        match press::read(message, key, l) {
+            Press::Pass => return false,
+            Press::Again => {}
+            Press::Released { is_ours } => {
+                self.write_key();
+                return is_ours;
             }
-            // A tecla continua apertada, e isto é só a repetição dela.
-            _ if l >> 30 & 1 == 1 => {}
-            _ => self.try_key(HotKey {
-                ctrl,
-                alt,
-                shift,
-                key,
-            }),
+            Press::Clear => self.change_key(None),
+            Press::Held(line) => {
+                // SAFETY: o campo é nosso e o texto termina em zero.
+                unsafe { SetWindowTextW(self.key, wide(&line).as_ptr()) };
+            }
+            Press::Key(key) => self.try_key(key),
         }
         true
     }
@@ -369,9 +606,6 @@ impl<'a> Options<'a> {
         if let Some(at) = chosen.filter(|_| !all.is_empty()) {
             send(list, LB_SETCURSEL, at.min(all.len() - 1), 0);
         }
-        let how = if all.is_empty() { SW_HIDE } else { SW_SHOWNA };
-        // SAFETY: a lista é nossa.
-        unsafe { ShowWindow(list, how) };
         match folders.which {
             Which::Out => self.app.leave_out(&all),
             // Uma lista que não deu para ler não quer dizer que as pastas saíram.
@@ -380,7 +614,7 @@ impl<'a> Options<'a> {
         }
         folders.all.replace(all);
         self.folder_picked(folders);
-        super::repaint(self.form.window);
+        self.show_part(self.part.get());
     }
 
     fn folder_picked(&self, folders: &Folders) {
@@ -417,11 +651,43 @@ impl<'a> Options<'a> {
             Err(error) => self.form.tell(folders.news, &explain(&error), true),
         }
     }
-    fn show_box(&self, at: usize, command: Command) {
-        let is_on = self.app.state(command).1;
-        send(self.boxes[at], BM_SETCHECK, is_on as usize, 0);
+
+    /// Acerta todas as marcas, porque uma opção pode mudar outra.
+    fn mark(&self) {
+        for switch in &self.switches {
+            let (can, is_on) = self.app.state(switch.command);
+            send(switch.window, BM_SETCHECK, is_on as usize, 0);
+            self.form.enable(switch.window, can, self.parts);
+        }
     }
 
+    /// As setas andam pelas bolinhas de uma escolha, e já escolhem.
+    fn step(&self, from: HWND, by: isize) -> bool {
+        let Some(at) = self.switches.iter().position(|s| s.window == from) else {
+            return false;
+        };
+        let block = |switch: &Switch| {
+            let mut blocks = PARTS.into_iter().flatten();
+            blocks.position(|b| matches!(b, Block::Choice(_, all) if all.contains(&switch.command)))
+        };
+        let is_near =
+            |other: &&Switch| other.is_choice && block(other) == block(&self.switches[at]);
+        let next = at
+            .checked_add_signed(by)
+            .and_then(|at| self.switches.get(at));
+        if let Some(next) = next.filter(is_near) {
+            self.form.show_focus();
+            // SAFETY: o controle é nosso.
+            unsafe { SetFocus(next.window) };
+            self.choose(next.command);
+        }
+        self.switches[at].is_choice
+    }
+
+    fn choose(&self, command: Command) {
+        self.app.run(command);
+        self.mark();
+    }
     fn clicked(&self, id: usize) {
         match id {
             // SAFETY: o campo é nosso.
@@ -432,7 +698,8 @@ impl<'a> Options<'a> {
                 self.change_key(None);
             }
             CLOSE => self.form.close(),
-            _ if id < FIRST_BOX => {
+            SHORTCUTS => self.app.shortcuts(self.form.window),
+            _ if id < PARTS_LIST => {
                 for folders in &self.folders {
                     let [_, add, take] = LISTS[folders.which as usize];
                     if id == add {
@@ -443,15 +710,17 @@ impl<'a> Options<'a> {
                 }
             }
             _ => {
-                let at = id - FIRST_BOX;
-                if let Some(command) = BOXES.get(at) {
-                    self.app.run(*command);
-                    self.show_box(at, *command);
+                let switch = self.switches.get(id.wrapping_sub(FIRST_SWITCH));
+                if let Some(switch) = switch {
+                    // Uma bolinha também avisa quando só recebe o teclado.
+                    let is_on = self.app.state(switch.command).1;
+                    if !(switch.is_choice && is_on) {
+                        self.choose(switch.command);
+                    }
                 }
             }
         }
     }
-
     fn paint(&self) {
         let (p, s) = (self.form.palette.get(), |n| self.form.scale(n));
         let mut job = PAINTSTRUCT::default();
@@ -460,57 +729,43 @@ impl<'a> Options<'a> {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, p.back);
             for folders in &self.folders {
+                if folders.part != self.part.get() {
+                    continue;
+                }
                 let none = to_utf16(folders.which.none(text()).as_bytes());
                 let empty = folders.all.borrow().is_empty().then_some(&none[..]);
                 self.form
                     .draw_list_frame(dc, &folders.area(&self.form), empty);
             }
             let rule = RECT {
-                left: s(EDGE),
-                top: s(RULE_TOP),
-                right: s(WIDTH - EDGE),
-                bottom: s(RULE_TOP) + 1,
+                left: s(PARTS_WIDE),
+                top: 0,
+                right: s(PARTS_WIDE) + 1,
+                bottom: s(HEIGHT),
             };
             paint::fill(dc, &rule, p.line);
             EndPaint(self.form.window, &job);
         }
     }
-    /// O campo da combinação, com a mesma cara de um campo de texto. Por dentro é um botão, que recebe o teclado sem deixar escrever.
-    fn draw_key(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
-        if !paint::is_time(draw) {
-            return CDRF_DODEFAULT as LRESULT;
-        }
-        let p = self.form.palette.get();
-        let (dc, mut area) = (draw.hdc, draw.rc);
-        // SAFETY: as chamadas só consultam. O botão ao lado só fica aceso com uma combinação valendo.
-        let (has_focus, is_set) =
-            unsafe { (GetFocus() == self.key, IsWindowEnabled(self.forget) != 0) };
-        self.form
-            .brush()
-            .field(dc, &area, has_focus, paint::is_hot(draw));
-        area.left += self.form.scale(MARGIN);
-        area.right -= self.form.scale(MARGIN);
-        let color = if is_set { p.text } else { p.muted };
-        self.form
-            .write(dc, &area, &paint::label(self.key), Letter::Normal, color);
-        CDRF_SKIPDEFAULT as LRESULT
-    }
-    fn draw_folder(&self, item: &DRAWITEMSTRUCT) {
-        let p = self.form.palette.get();
+    /// Uma linha da lista das partes ou de uma das de pastas.
+    fn draw_line(&self, item: &DRAWITEMSTRUCT) {
+        let at = item.itemID as usize;
         let mut lists = self.folders.iter();
-        let Some(folders) = lists.find(|folders| folders.list == item.hwndItem) else {
-            return;
+        let words = if item.hwndItem == self.parts {
+            text().parts.get(at).map(|name| to_utf16(name.as_bytes()))
+        } else {
+            let folders = lists.find(|folders| folders.list == item.hwndItem);
+            folders.and_then(|folders| Some(to_utf16(folders.all.borrow().get(at)?.as_bytes())))
         };
-        if let Some(folder) = folders.all.borrow().get(item.itemID as usize) {
+        if let Some(units) = words {
+            let p = self.form.palette.get();
             let (area, is_chosen) = self.form.draw_row(item);
             let color = if is_chosen { p.on_chosen } else { p.text };
-            let units = to_utf16(folder.as_bytes());
             self.form
                 .write(item.hDC, &area, &units, Letter::Normal, color);
         }
     }
-
-    fn draw_box(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
+    fn draw_switch(&self, switch: &Switch, draw: &NMCUSTOMDRAW) -> LRESULT {
         if !paint::is_time(draw) {
             return CDRF_DODEFAULT as LRESULT;
         }
@@ -537,12 +792,19 @@ impl<'a> Options<'a> {
             right: left + side,
             bottom: top + side,
         };
-        let is_on = send(window, BM_GETCHECK, 0, 0) != 0;
+        let (is_on, is_hot) = (send(window, BM_GETCHECK, 0, 0) != 0, paint::is_hot(draw));
         form.with_letter(dc, Letter::Symbol, || {
-            brush.check(dc, &square, is_on, paint::is_hot(draw));
+            if switch.is_choice {
+                brush.radio(dc, &square, is_on, is_hot);
+            } else {
+                brush.check(dc, &square, is_on, is_hot);
+            }
         });
         area.left = square.right + form.scale(SMALL);
-        form.write(dc, &area, &label, Letter::Normal, brush.palette.text);
+        let p = brush.palette;
+        let is_off = draw.uItemState & CDIS_DISABLED != 0;
+        let color = if is_off { p.off } else { p.text };
+        form.write(dc, &area, &label, Letter::Normal, color);
         CDRF_SKIPDEFAULT as LRESULT
     }
 }
@@ -557,36 +819,31 @@ impl Screen for Options<'_> {
             // SAFETY: o controle é nosso.
             unsafe { MoveWindow(window, left, top, wide, tall, 0) };
         };
-        let side = s(WIDTH - EDGE - BUTTON_WIDTH);
-        let button = |window, top| place(window, side, top, s(BUTTON_WIDTH), s(BUTTON));
-        let line = |window, top, tall| place(window, s(EDGE), s(top), s(ROOM), s(tall));
-        line(self.key_title, KEY_TOP, TITLE);
-        line(self.key_note, KEY_TOP + TITLE, LINE);
-        line(self.key_news, KEY_NEWS, LINE);
-        let wide = side - s(EDGE + SMALL);
-        place(self.key, s(EDGE), s(FIELD_TOP), wide, s(BUTTON));
-        button(self.forget, s(FIELD_TOP));
+        for placed in &self.placed {
+            let [left, top, wide, tall] = placed.area.map(s);
+            place(placed.window, left, top, wide, tall);
+        }
         for folders in &self.folders {
-            let top = folders.top;
-            line(folders.title, top, TITLE);
-            line(folders.note, top + TITLE, LINE);
-            line(folders.news, top + LISTS_NEWS, LINE);
             self.form
                 .place_list(folders.list, &folders.area(&self.form));
-            button(folders.add, s(top + LIST_TOP));
-            button(folders.take, s(top + LIST_TOP + BUTTON + SMALL));
         }
-        for (at, window) in self.boxes.into_iter().enumerate() {
-            // Um pouco para fora, porque o contorno do foco passa em volta da caixa, e é a caixa que se alinha com o resto.
-            let (left, top) = (s(EDGE - TIGHT), s(BOXES_TOP + ROW * at as i32));
-            place(window, left, top, wide, s(ROW));
-        }
-        button(self.close, s(HEIGHT - EDGE - BUTTON));
+        // A última linha da lista tem um risco embaixo, e por isso ela sobra um pouco.
+        let (wide, tall) = (PARTS_WIDE - SMALL * 2, ROW * PARTS.len() as i32);
+        place(self.parts, s(SMALL), s(TOP), s(wide), s(tall));
+        let (left, top) = (LEFT + ROOM - BUTTON_WIDTH, HEIGHT - EDGE - BUTTON);
+        place(self.close, s(left), s(top), s(BUTTON_WIDTH), s(BUTTON));
     }
     fn key(&self, message: &MSG) -> bool {
         let key = message.wParam as VIRTUAL_KEY;
         if message.hwnd == self.key && self.catch(message.message, key, message.lParam) {
             return true;
+        }
+        if message.message == WM_KEYDOWN {
+            match key {
+                VK_LEFT | VK_UP if self.step(message.hwnd, -1) => return true,
+                VK_RIGHT | VK_DOWN if self.step(message.hwnd, 1) => return true,
+                _ => {}
+            }
         }
         let is_take = message.message == WM_KEYDOWN && key == VK_DELETE;
         let mut lists = self.folders.iter();
@@ -602,6 +859,10 @@ impl Screen for Options<'_> {
             // O seletor já apaga esta janela quando aparece, mas até lá passa um instante.
             WM_COMMAND | WM_CLOSE if self.app.is_asking() => {}
             WM_COMMAND => match (w & 0xFFFF, (w >> 16) as u32) {
+                (PARTS_LIST, LBN_SELCHANGE) => {
+                    let at = send(self.parts, LB_GETCURSEL, 0, 0);
+                    self.show_part(at.max(0) as usize);
+                }
                 (id, code) if LISTS.iter().any(|list| list[0] == id) => {
                     if code != LBN_SELCHANGE {
                         return None;
@@ -616,8 +877,8 @@ impl Screen for Options<'_> {
 
             WM_PAINT => self.paint(),
             WM_DRAWITEM => {
-                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar, que aqui é sempre uma linha da lista.
-                self.draw_folder(unsafe { &*(l as *const DRAWITEMSTRUCT) });
+                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar, que aqui é sempre uma linha de uma lista.
+                self.draw_line(unsafe { &*(l as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
             WM_NOTIFY => {
@@ -628,13 +889,14 @@ impl Screen for Options<'_> {
                         return None;
                     }
                     let draw = &*(l as *const NMCUSTOMDRAW);
-                    return if header.hwndFrom == self.key {
-                        Some(self.draw_key(draw))
-                    } else if self.boxes.contains(&header.hwndFrom) {
-                        Some(self.draw_box(draw))
-                    } else {
-                        None
-                    };
+                    if header.hwndFrom == self.key {
+                        // O botão ao lado só fica aceso com uma combinação valendo.
+                        let is_set = IsWindowEnabled(self.forget) != 0;
+                        return Some(self.form.draw_keys(draw, is_set));
+                    }
+                    let mut switches = self.switches.iter();
+                    let switch = switches.find(|switch| switch.window == header.hwndFrom);
+                    return switch.map(|switch| self.draw_switch(switch, draw));
                 }
             }
             _ => return None,
@@ -665,6 +927,9 @@ mod tests {
             for title in [t.key_title, t.without_title, t.network_title] {
                 ruler.fits(title, Letter::Strong, ROOM);
             }
+            for name in t.parts {
+                fits(name, PARTS_WIDE - SMALL * 3 - MARGIN);
+            }
             let lines = [
                 t.key_note,
                 t.key_hint,
@@ -687,14 +952,41 @@ mod tests {
             for flaw in [Flaw::Key, Flaw::Few, Flaw::Types("ß".into()), Flaw::Taken] {
                 fits(&reason(t, &flaw, &name), ROOM);
             }
-            for label in [t.add, t.take, t.close] {
+            ruler.fits(t.shortcuts_title, Letter::Strong, ROOM);
+            fits(t.shortcuts_about, ROOM - BUTTON_WIDTH - SMALL);
+            for label in [t.add, t.take, t.close, t.shortcuts_change] {
                 fits(label, BUTTON_WIDTH - LARGE);
             }
-            for command in BOXES {
-                let label = plain(super::super::menu::label(t, command));
-                fits(&label, ROOM - BUTTON_WIDTH - SMALL * 3 - TIGHT - BOX);
+            for block in PARTS.into_iter().flatten() {
+                let (title, all, room) = match block {
+                    Block::Boxes(title, all) => (title, all, ROOM),
+                    Block::Choice(title, all) => (title, all, ROOM / all.len() as i32),
+                    _ => continue,
+                };
+                ruler.fits(&plain(title(t)), Letter::Strong, ROOM);
+                for command in *all {
+                    let label = plain(menu::label(t, *command));
+                    fits(&label, room - TIGHT - BOX - SMALL * 2);
+                }
             }
         }
+    }
+
+    /// Uma opção que só existisse nesta tela não teria como ser achada por quem procura nos menus.
+    #[test]
+    fn cada_opcao_aparece_uma_vez_e_tambem_nos_menus() {
+        let mut seen = Vec::new();
+        for block in PARTS.into_iter().flatten() {
+            if let Block::Boxes(_, all) | Block::Choice(_, all) = block {
+                for command in *all {
+                    assert!(menu::is_listed(*command), "{command:?}");
+                    assert!(!seen.contains(command), "{command:?} aparece duas vezes");
+                    seen.push(*command);
+                }
+            }
+        }
+        assert!(!seen.is_empty());
+        assert!(menu::is_listed(Command::Shortcuts));
     }
     #[test]
     fn motivo_diz_a_combinacao_e_nao_deixa_marcas() {
@@ -706,7 +998,5 @@ mod tests {
             }
             assert!(reason(t, &Flaw::Types("₢".into()), "x").contains('₢'));
         }
-        assert_eq!(held(true, true, false), "Ctrl + Alt + …");
-        assert_eq!(held(false, false, false), "…");
     }
 }

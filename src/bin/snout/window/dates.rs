@@ -159,6 +159,7 @@ impl Dater {
         };
         for field in dater.fields {
             send(field, EM_SETLIMITTEXT, LONGEST, 0);
+            app.give_menu(field);
         }
         Form::prepare(&dater);
         dater.check();

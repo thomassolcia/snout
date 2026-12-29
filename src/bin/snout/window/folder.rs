@@ -150,11 +150,7 @@ impl App {
             .ask_folder(self.window, Purpose::List, 0, &[])
             .and_then(|path| {
                 let Some(path) = path else { return Ok(()) };
-                let line = format!("-filelist \"{}\"", path.display());
-                let child = Process::start(&std::env::current_exe()?, &line)?;
-                // SAFETY: a chamada só recebe o número do processo.
-                unsafe { AllowSetForegroundWindow(child.id) };
-                Ok(())
+                super::open_program(&format!("-filelist \"{}\"", path.display()))
             });
         if let Err(error) = opened {
             self.tell(text().list_failed, &explain(&error));

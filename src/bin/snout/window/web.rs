@@ -129,6 +129,8 @@ impl Site {
         };
         send(site.port, EM_SETLIMITTEXT, 5, 0);
         send(site.word, EM_SETLIMITTEXT, LONGEST, 0);
+        app.give_menu(site.port);
+        app.give_menu(site.word);
         let config = site.config.borrow().clone();
         for (button, is_on) in [(site.on, config.is_on), (site.open, config.is_open)] {
             send(button, BM_SETCHECK, is_on as usize, 0);

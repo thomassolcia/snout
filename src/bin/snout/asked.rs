@@ -17,15 +17,16 @@ pub fn list(wish: &mut Wish) -> Option<PathBuf> {
 }
 
 pub fn start(wish: Wish) -> Start {
-    // A ordem por uma propriedade depende das colunas que a pessoa escolheu, e aqui só valem as de sempre.
-    let order = match wish.sort {
-        Some((Sort::By(order), is_descending)) => Some((order, is_descending)),
-        _ => None,
+    let (order, by) = match wish.sort {
+        Some((Sort::By(order), is_descending)) => (Some((order, is_descending)), None),
+        Some((Sort::Field(field), is_descending)) => (None, Some((field, is_descending))),
+        None => (None, None),
     };
     Start {
         text: wish.text,
         kind: wish.kind,
         order,
+        by,
         place: match wish.place {
             Place::Here => start::Place::Here,
             Place::Tab => start::Place::Tab,
@@ -40,6 +41,7 @@ mod tests {
     use super::*;
     use snout::command::read;
     use snout::kind::Kind;
+    use snout::property::WIDTH;
     use snout::search::Order;
 
     #[test]
@@ -56,12 +58,17 @@ mod tests {
                 text: r#""C:\Meus dados\" praia 🎉"#.into(),
                 kind: Some(Kind::Picture),
                 order: Some((Order::Size, true)),
+                by: None,
                 place: start::Place::Window,
                 options: false,
             }
         );
         assert_eq!(asked("snout -new-tab x").place, start::Place::Tab);
         assert_eq!(asked("snout -sort width x").order, None);
+        assert_eq!(
+            asked("snout -sort width-descending x").by,
+            Some((WIDTH.to_owned(), true))
+        );
     }
 
     #[test]

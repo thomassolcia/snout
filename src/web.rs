@@ -8,10 +8,10 @@ mod page;
 
 use crate::calendar::Calendar;
 use crate::format::Local;
-use crate::hotkey::set;
 use crate::lists;
 use crate::local::divide;
 use crate::pipe::wide;
+use crate::prefs;
 use crate::process::Process;
 use crate::protocol::{MAX_ROWS, MAX_TEXT, PIPE, Search};
 use crate::seek::{Trouble, seek};
@@ -145,7 +145,7 @@ pub fn load(key: &str) -> Config {
 
 fn save(key: &str, config: &Config) -> io::Result<()> {
     let raw = (*config != Config::default()).then(|| config.encode());
-    set(key, NAME, REG_BINARY, raw.as_deref())
+    prefs::write(key, NAME, REG_BINARY, raw.as_deref())
 }
 
 /// Faz o Windows começar a atender quando a pessoa entrar, ou deixar de fazer isso.
@@ -155,7 +155,7 @@ fn save_start(key: &str, program: Option<&Path>) -> io::Result<()> {
         let units = wide(&line).into_iter();
         units.flat_map(u16::to_le_bytes).collect::<Vec<u8>>()
     });
-    set(key, RUN_NAME, REG_SZ, line.as_deref())
+    prefs::write(key, RUN_NAME, REG_SZ, line.as_deref())
 }
 
 /// Passa a valer esta escolha. Se ela não der certo, continua valendo a de antes.

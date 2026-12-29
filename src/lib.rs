@@ -49,6 +49,8 @@ pub mod pattern;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
+pub mod prefs;
+#[cfg(windows)]
 pub mod process;
 #[cfg(windows)]
 pub mod property;

@@ -9,6 +9,8 @@ mod asked;
 #[cfg(windows)]
 mod batch;
 #[cfg(windows)]
+mod branches;
+#[cfg(windows)]
 mod captures;
 #[cfg(windows)]
 mod dates;
@@ -41,14 +43,19 @@ mod shell;
 #[cfg(windows)]
 mod sift;
 #[cfg(windows)]
-#[allow(dead_code)]
 mod start;
 #[cfg(windows)]
+mod tastes;
+#[cfg(windows)]
 mod thumbs;
+#[cfg(windows)]
+mod tray;
 #[cfg(windows)]
 mod uninstall;
 #[cfg(windows)]
 mod window;
+#[cfg(windows)]
+mod within;
 
 #[cfg(windows)]
 use snout::{command, format, hotkey, lists, process, setup, sieve, web};
@@ -70,7 +77,9 @@ fn main() -> std::process::ExitCode {
         Some(web::ARGUMENT) => {
             std::process::exit(web::run().map_or_else(|e| setup::code(&e), |()| 0))
         }
-        Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
+        Some(hotkey::ARGUMENT) => tray::wait(args),
+        Some("--new") => window::run(start::Start::window()),
+        Some("--options") => window::run(start::Start::options()),
         _ => {
             // Uma opção que ele não conhece não pode impedir a janela de abrir.
             let mut wish = command::read(&command::line()).unwrap_or_default();

@@ -216,6 +216,9 @@ impl<'a> Renamer<'a> {
         for edit in [renamer.template, renamer.find, renamer.with] {
             send(edit, EM_SETLIMITTEXT, LONGEST, 0);
         }
+        app.give_menu(renamer.template);
+        app.give_menu(renamer.find);
+        app.give_menu(renamer.with);
         Form::prepare(&renamer);
         renamer.fill();
         send(renamer.template, EM_SETSEL, 0, -1);
@@ -293,7 +296,7 @@ impl<'a> Renamer<'a> {
         // SAFETY: o botão é nosso e o retângulo vive durante a chamada.
         unsafe { GetWindowRect(self.insert, &mut area) };
         let lines: Vec<&str> = pieces.iter().map(|piece| piece.0).collect();
-        if let Some(at) = self.app.choose(&lines, &area) {
+        if let Some(at) = self.app.pick_line(&lines, &area) {
             let piece = wide(pieces[at].1);
             send(self.template, EM_REPLACESEL, 1, piece.as_ptr() as isize);
         }

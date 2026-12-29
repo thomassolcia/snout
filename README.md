@@ -10,7 +10,7 @@ O nome é focinho em inglês: ele fareja o arquivo e aponta onde está.
 
 ## Como funciona
 
-São dois programas principais. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não fica escondida na bandeja. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar. A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar encerra o processo.
+São dois programas principais. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não precisa ficar escondida esperando. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar, ou um [ícone perto do relógio](#ícone-perto-do-relógio). A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar a última janela encerra o processo.
 
 ### O índice
 
@@ -54,6 +54,8 @@ O rodapé soma o tamanho do que a busca achou. Se uma pasta e um arquivo de dent
 ![O menu do botão direito em cima de um arquivo](docs/janela-menu.png)
 
 O botão direito traz as ações do dia a dia. Renomear acontece na própria lista, e excluir manda para a Lixeira pelo Explorer, com o Ctrl+Z e os avisos de sempre. O menu completo do Explorer, com o que os outros programas penduram nele, fica em "Mais opções do Windows". Ele só é montado quando alguém o abre, porque carrega partes desses programas para dentro da janela.
+
+Dentro de um campo de texto o menu também é o do Snout: desfazer, recortar, copiar, colar, apagar e selecionar tudo. O do Windows trazia ainda os caracteres de controle Unicode e o sentido da leitura, que saíram. Colar um texto com esses caracteres continua funcionando.
 
 "Copiar para" e "Mover para" perguntam a pasta e levam os itens até ela, um ou vários, de qualquer lugar. Quem pergunta e quem copia é um processo à parte, que abre nessa hora e some quando termina. Dentro da janela, a cópia deixava quase 3 MB que só saíam ao fechar. Assim também dá para fechar o Snout no meio de uma cópia grande. O andamento e as perguntas sobre nomes repetidos são os do Explorer.
 
@@ -119,6 +121,14 @@ Ctrl+Shift+P, ou o menu Exibir, abre um painel ao lado da lista com o arquivo se
 
 As imagens vêm do mesmo lugar das miniaturas. O PDF usa o leitor que já vem no Windows, num processo que desenha uma página e termina, porque dentro da janela ele deixaria uns 75 MB para trás. Com o painel aberto a janela fica entre 5 e 7 MB. O que o Windows não sabe desenhar aparece com o ícone e os dados do arquivo, e um documento do Word só tem visualização com o Office instalado. Um arquivo que está só na nuvem não é baixado para isso.
 
+### Painel de pastas
+
+Ctrl+B, ou o menu Exibir, abre à esquerda a árvore dos discos e das pastas de rede. Escolher uma pasta escreve o caminho dela no campo, com uma barra no fim, e a busca passa a valer só ali dentro. O que já estava escrito continua, e a pasta seguinte entra no lugar da anterior. "Todas as pastas", na primeira linha, tira o limite. O caminho também funciona no outro sentido: quem o digita, cola ou abre num favorito vê a árvore se abrir até a pasta.
+
+As setas andam pelas pastas, Enter passa para a lista, e começar a digitar volta para o campo. Um nível só é lido quando se abre, e é esquecido quando se fecha, então abrir de novo mostra o que há no disco naquela hora. Quem lê é a própria janela, com as permissões de quem está usando, e um disco lento não a deixa parada. As pastas que o Windows esconde de todos e as que só apontam para outro lugar ficam de fora. Numa janela estreita demais para a árvore, a lista e a visualização, quem sai é a árvore, e o limite continua escrito no campo.
+
+O controle é o do Windows, criado quando o painel abre e desfeito quando fecha. Com a árvore aberta até uma pasta de dentro do Windows, a janela foi de 4,4 para 4,6 MB.
+
 ### Exportar a lista
 
 Ctrl+S guarda o que a busca achou num arquivo: uma planilha CSV, com nome, pasta, tipo, tamanho e data, ou um texto com um caminho por linha. Com vários itens selecionados vão só eles. Quem escreve é um processo à parte, em pedaços, então dá para continuar buscando: a lista inteira daqui, com 755 mil itens, deu 113 MB e levou uns 9 segundos na versão de desenvolvimento.
@@ -147,6 +157,8 @@ Quem atende é um processo na conta da pessoa, de 1,8 MB na versão de desenvolv
 
 A seta no fim do campo, Alt+↓ e o menu Pesquisar mostram as últimas 20 buscas. Escolher uma escreve o texto no campo, e Ctrl+Z traz de volta o que estava lá.
 
+Quando a digitação para um instante, as buscas guardadas que continuam o que está escrito aparecem embaixo do campo. As setas escolhem uma, Enter ou Tab a escrevem, e Esc as dispensa até o campo ser esvaziado. Sem nenhuma escolhida, o Enter abre o primeiro resultado como sempre, e quem digita sem parar nem chega a vê-las. Dá para desligar em Opções ou no menu do histórico.
+
 A lista muda a cada letra, então guardar todo texto encheria o histórico de pedaços de palavra. Entra a busca que levou a abrir, copiar ou mexer em algum item, e a que ficou dois segundos na tela com resultados. Esta segunda só é guardada quando a pessoa passa para outra busca ou fecha a janela, porque uma pausa no meio da palavra também dura dois segundos. Uma busca repetida volta para o começo da lista em vez de aparecer duas vezes.
 
 Só o texto é guardado, sem o filtro da barra. Ele fica no registro do Windows, em `HKCU\Software\Snout`, na conta de quem buscou e sem criptografia. No mesmo menu dá para limpar tudo ou parar de guardar, e parar não apaga o que já estava lá. Desinstalar apaga o histórico de quem desinstalou.
@@ -167,6 +179,8 @@ A estrela do campo, Ctrl+D ou o menu Favoritos guardam a busca atual, e o mesmo 
 
 "Organizar favoritos", no mesmo menu ou com Ctrl+Shift+D, dá um nome a cada um e muda a ordem. Sem nome, o menu mostra a própria busca. Tudo vale na hora, sem botão de confirmar, e o nome é guardado enquanto se escreve. Quem tira um favorito sem querer e o guarda de novo em seguida recebe de volta o nome e o lugar que ele tinha.
 
+O botão "Pasta…" da mesma tela põe o favorito numa pasta, que vira um submenu no menu Favoritos. A pasta existe enquanto houver algum favorito nela. Mudar o nome dela, subir ou descer vale para todos de uma vez, e tirá-la só solta os favoritos. Uma versão do Snout de antes das pastas não mostra os que estão numa, mas também não os apaga.
+
 Nada sai dessa lista sozinho. São até 30, e com ela cheia o Snout avisa em vez de esquecer o mais antigo. Se o registro não puder ser lido, ele mostra o erro e não grava por cima.
 
 Eles ficam no mesmo lugar do histórico e também são apagados ao desinstalar.
@@ -175,7 +189,7 @@ Eles ficam no mesmo lugar do histórico e também são apagados ao desinstalar.
 
 ![A tela de opções, com Ctrl + Alt + S para abrir o Snout, duas pastas fora da busca e duas de rede](docs/janela-opcoes.png)
 
-Ctrl+P ou o menu Arquivo abrem as opções. Não há botão de salvar: cada mudança vale na hora, e a busca atrás da tela já mostra o efeito.
+Ctrl+P ou o menu Arquivo abrem as opções, divididas em partes para a tela não virar uma parede de caixas. Não há botão de salvar: cada mudança vale na hora, e a busca atrás da tela já mostra o efeito. Cada opção também está em algum menu.
 
 Uma combinação de teclas abre o Snout de qualquer lugar. O Windows já oferece isso nos atalhos do menu Iniciar, sem gastar memória, mas quem atende a tecla é o Explorer, e nas seis vezes em que medi ele levou três segundos para abrir o programa. Por isso quem escolhe uma combinação fica com um processo de cerca de 1,5 MB esperando por ela, que começa junto com o Windows, e a janela aparece em cerca de 60 ms. Quem não escolhe não fica com processo nenhum. O Snout recusa uma combinação que já tem dono e as que o teclado usa para escrever: no brasileiro, Ctrl+Alt+Q é a barra.
 
@@ -184,6 +198,20 @@ As pastas fora da busca somem dos resultados com tudo o que há dentro, só para
 As pastas de rede entram na busca por aqui, até dez, pela letra de uma unidade mapeada ou pelo nome do servidor. O serviço não tem como lê-las, porque quem tem a permissão é a conta de quem está usando o computador. Então é a janela que lê cada uma e manda a lista para ele: ao abrir, a cada minuto enquanto está à vista e logo depois de mexer num arquivo. Os nomes só aparecem para quem pôs a pasta. Se o servidor estiver desligado, continua valendo a última leitura.
 
 O seletor de pastas é o do Windows, aberto num processo só para ele, o mesmo de "Copiar para". Dentro da janela, ele deixava 5 MB para trás até ela fechar.
+
+### Ícone perto do relógio
+
+Vem desligado, e se liga em Opções ou em Exibir > Janela. Um clique nele traz a janela, e o botão direito também abre outra, abre as opções ou sai de tudo. Quem mostra o ícone é o mesmo processo que espera a combinação de teclas, para não haver dois, e ele começa com o Windows. Só com o ícone são 1,8 MB, contra 1,5 só com a combinação. Sair tira o ícone até a próxima vez que o Snout for aberto. O Windows 11 costuma pôr os ícones novos na setinha ao lado do relógio, e basta arrastá-lo para fora.
+
+Fechar a janela continua encerrando o processo dela, e o ícone fica. Quem prefere encontrá-la como estava, com as abas e a busca, liga "Fechar guarda a janela no ícone": o X só esconde a última janela, que para de acompanhar os discos mas continua ocupando os 4,4 MB. Arquivo > Sair fecha de verdade.
+
+### Atalhos de teclado
+
+Qualquer comando dos menus pode ter a tecla que a pessoa quiser, inclusive os que não vêm com nenhuma. A tela abre por Opções ou pelo menu Ajuda, acha um comando pelo nome ou pelo menu em que ele fica, e a mudança vale na hora em todas as janelas. Os menus e a ajuda passam a mostrar a tecla nova.
+
+Se a tecla já é de outro comando, a tela diz de qual e pede para apertar de novo, e aí ela troca de dono. Não dá para escolher uma que serve para escrever, como uma letra sozinha ou, no teclado brasileiro, Ctrl+Alt+Q, nem as que a janela usa para andar e editar. "Restaurar" devolve a um comando a tecla de fábrica, mesmo que ela esteja com outro.
+
+Só o que mudou fica guardado. Quem não mudou nada não carrega nada a mais, e quem mudou recebe as novidades das próximas versões sem perder as suas escolhas.
 
 ### Vários itens de uma vez
 
@@ -234,15 +262,35 @@ Em Arquivo, "Fora da janela" põe uma linha "Pesquisar aqui com o Snout" no bot�
 
 ![As fotos da pasta de demonstração em grade, com as miniaturas](docs/janela-grade.png)
 
-O menu Exibir troca a lista por uma grade, com miniaturas em três tamanhos, e Ctrl com a roda do mouse passa de um para o outro. É o mesmo controle do Windows em outro modo, então as teclas, a seleção, os menus e renomear funcionam igual. Parar o mouse em cima de um item mostra o nome inteiro, a pasta, o tamanho e a data.
+O menu Exibir troca a lista por uma grade, com miniaturas em três tamanhos, e Ctrl com a roda do mouse passa de um para o outro depois do maior [tamanho de texto](#tamanho-do-texto). É o mesmo controle do Windows em outro modo, então as teclas, a seleção, os menus e renomear funcionam igual. Parar o mouse em cima de um item mostra o nome inteiro, a pasta, o tamanho e a data.
 
 Quem faz as miniaturas é o Windows, no mesmo cache que o Explorer usa, e a janela pede só as do que está na tela. Ficam guardadas essas e mais algumas vizinhas. As outras são apagadas conforme a lista anda, e voltar para a lista solta todas. De um arquivo do OneDrive que ainda não foi baixado aparece só o que já estiver no cache, porque rolar a lista não pode baixar uma pasta inteira.
 
 Os ícones de programas e atalhos saem direto dos arquivos. Pedir ao Explorer seria mais curto, mas ele guarda cada um dentro da janela e não solta mais: rolar 377 atalhos levava a memória dela de 5 para 30 MB. Do jeito atual são 7.
 
+### Tamanho do texto
+
+Ctrl com a roda do mouse, Ctrl++ e Ctrl+- mudam o texto da lista, de 80% a 200% do tamanho que ele tem no Windows, e Ctrl+0 volta ao normal. As linhas e as colunas de tamanho, tipo e data acompanham, e o que estava na tela continua nela. Depois do maior tamanho, a roda passa para as miniaturas, e girando de volta a lista reaparece como estava. O tamanho fica guardado e vale para todas as janelas.
+
+### O que aparece e o que o clique faz
+
+Algumas coisas são gosto de cada um e ficam em Exibir e em Opções. A barra de menus, a de filtros e o rodapé podem sair da frente. Sem a barra, o Alt mostra os menus enquanto a pessoa os usa, e sem o rodapé os avisos de atalho criado e de lista exportada ainda aparecem por alguns segundos. F11 usa a tela inteira e, apertado de novo, põe a janela onde ela estava.
+
+Na lista dá para alternar o fundo das linhas, abrir com um clique só, fazer o duplo clique na coluna da pasta abrir a pasta em vez do arquivo e escolher se a coluna do tamanho mostra bytes, KB, MB ou a unidade que ficar mais curta. Quem prefere começar com a tela limpa pode deixar a lista vazia até escrever alguma coisa, e limpar a busca ao minimizar ou ao guardar a janela no ícone. Um Ctrl+Z ainda a traz de volta.
+
+Nada disso muda para quem não escolher, e nada é carregado a mais.
+
+### Abas e janelas
+
+Ctrl+T abre uma aba, e cada uma tem a sua busca, o seu filtro, a sua ordem, a rolagem e o que estava selecionado. Ctrl+Tab passa para a próxima, o botão do meio do mouse ou Ctrl+W fecha, e Ctrl+Shift+T traz de volta a última fechada, até dez. Com uma aba só a tira não aparece, e ninguém perde uma linha da lista por causa dela.
+
+Só a aba da frente tem lista. As outras guardam o texto e pouco mais, e a busca é refeita na volta, em milissegundos: vinte abas somaram 0,5 MB. A seleção volta se os itens ainda forem os mesmos e não passarem de mil, ou se for a lista inteira.
+
+Ctrl+N abre outra janela, com a busca vazia e o jeito da que estava na frente, e cada uma tem a sua busca, o seu filtro e a sua ordem. O título traz a busca, para dar para saber qual é qual na barra de tarefas. Todas ficam no mesmo processo: medido aqui, a segunda somou 0,2 MB, e num processo só dela somaria outros 4,4. O que se muda em Opções, nos favoritos ou no tema vale para todas na hora. Quem prefere abrir uma janela nova por fora, num atalho por exemplo, usa `snout.exe --new`.
+
 ### O visual
 
-As cores são grafite e âmbar. O âmbar cheio marca só onde a pessoa está e o que ela escolheu, e o trecho buscado aparece grifado no nome e na pasta num tom mais fraco, porque se repete em todas as linhas. As medidas, os cantos, as cores e o porquê de cada regra estão em [docs/design.md](docs/design.md). Elas valem para todas as telas e para o instalador. Nos menus só a pintura é nossa: o texto, o teclado e os submenus continuam com o Windows, e o "Mais opções do Windows" fica inteiro com ele, porque o conteúdo é de outros programas. O tema acompanha o do Windows, e no alto contraste valem as cores que a pessoa escolheu lá. Nesse modo os menus são desenhados pelo próprio Windows e ficam sem ícones. A janela principal, a grade, a ajuda, as opções, a tela de organizar favoritos, os avisos, o instalador e o menu Editar foram conferidos com ele ligado, no tema Aquático, inclusive ligando e desligando com o Snout aberto. Os textos ficam em português quando o Windows está em português e em inglês nos demais.
+As cores são grafite e âmbar. O âmbar cheio marca só onde a pessoa está e o que ela escolheu, e o trecho buscado aparece grifado no nome e na pasta num tom mais fraco, porque se repete em todas as linhas. As medidas, os cantos, as cores e o porquê de cada regra estão em [docs/design.md](docs/design.md). Elas valem para todas as telas e para o instalador. Nos menus só a pintura é nossa: o texto, o teclado e os submenus continuam com o Windows, e o "Mais opções do Windows" fica inteiro com ele, porque o conteúdo é de outros programas. O tema acompanha o do Windows ou fica sempre no claro ou no escuro, conforme o que se escolhe em Opções ou em Exibir > Tema, e no alto contraste valem as cores que a pessoa escolheu lá. Nesse modo os menus são desenhados pelo próprio Windows e ficam sem ícones. A janela principal, a grade, a ajuda, as opções, a tela de organizar favoritos, os avisos, o instalador e o menu Editar foram conferidos com ele ligado, no tema Aquático, inclusive ligando e desligando com o Snout aberto. Os textos ficam em português quando o Windows está em português e em inglês nos demais.
 
 ![A mesma busca com o Windows no tema claro](docs/janela-clara.png)
 
@@ -260,6 +308,7 @@ Medido em 28/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ry
 | Privada, com a grade cheia de imagens | 10,7 MB | não medi |
 | Privada, com a janela fechada | 1,7 a 3,3 MB | não medi |
 | Privada, a mais com uma combinação de teclas | 1,3 a 1,5 MB | não medi |
+| Privada, a mais com o ícone perto do relógio | 1,8 MB | não medi |
 | Conjunto de trabalho, com a janela aberta | 36 a 52 MB | 132,2 MB |
 
 O conjunto de trabalho varia porque inclui as páginas do índice que o Windows deixou na memória, e ele as retira quando precisa.
@@ -294,26 +343,30 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - A busca no conteúdo não lê texto em imagens nem em PDF digitalizado. O `|` não mistura `conteúdo:` nem as propriedades com um pedaço do nome. Quando o disco muda, o que mudou é lido de novo a cada 5 segundos ou mais, e uma lista ordenada por propriedade é lida toda de novo.
 - A conta de aberturas é pelo caminho. Um item movido, ou renomeado fora do Snout, começa de novo do zero.
 - As colunas de "Mais colunas" ficam sempre depois das outras, na ordem em que foram marcadas, e a exportação não as leva.
+- O painel de pastas mostra até 5 mil pastas por nível e não acompanha as que são criadas com o nível aberto. Ele limita a busca a uma pasta por vez, e não tem menu do botão direito.
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - A busca não tem parênteses para juntar termos, nem expressões regulares, nem um jeito de diferenciar maiúsculas e acentos.
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`. O `**` do Everything, que atravessa pastas, vale aqui o mesmo que um `*`.
-- No terminal, `-sort` por uma propriedade e as colunas dela abrem os arquivos um a um, e numa lista grande isso demora. Para abrir a janela só valem as ordens das colunas de sempre.
+- No terminal, `-sort` por uma propriedade e as colunas dela abrem os arquivos um a um, e numa lista grande isso demora.
 - Uma lista guardada não traz a data de criação nem os atributos, porque o índice não os tem, e na leitura de uma do Everything eles são ignorados. As colunas de "Mais colunas" também não vão para ela.
 - A busca pelo navegador não tem HTTPS nem usuários diferentes, e um programa de outro aparelho precisa entrar pela página da senha antes de pedir o JSON. Os servidores FTP e ETP do Everything não foram feitos.
 - "Abrir com" vale para um item por vez.
 - "Copiar a linha" só leva uma coluna de "Mais colunas…" quando ela já foi lida em todas as linhas escolhidas, o que acontece com as que passaram pela tela. Copiar pela metade pareceria que o arquivo não tem aquele dado.
 - Ao renomear vários numa pasta de rede, um nome que já existe só aparece quando o Windows tenta trocar, porque perguntar ao servidor a cada letra travaria a tela. Nas expressões regulares dessa tela não há como olhar para a frente ou para trás, dar nome a um grupo nem repetir o que um grupo achou dentro da própria expressão.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
-- "Copiar para" e "Mover para" não valem para um disco inteiro e não têm atalho de teclado próprio.
-- O atalho vai sempre para a área de trabalho, e o comando também não tem tecla própria. Para criar um ao lado do arquivo, há o "Criar atalho" do Explorer, em "Mais opções do Windows".
+- "Copiar para" e "Mover para" não valem para um disco inteiro e vêm sem atalho de teclado.
+- O atalho vai sempre para a área de trabalho. Para criar um ao lado do arquivo, há o "Criar atalho" do Explorer, em "Mais opções do Windows".
 - Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
+- Com o rodapé escondido, nada diz que há pastas fora da busca.
+- "Limpar a busca ao fechar ou minimizar" limpa a aba da frente, e as outras ficam como estavam.
 - A busca por data olha só a data de modificação, e por dia. Não há hora, nem data de criação ou de acesso.
-- O histórico não sugere nada enquanto se digita, e só dá para limpar todo de uma vez.
-- A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e não há pastas para agrupá-los. Para mudar a busca de um, é preciso tirar e guardar outra.
+- Só dá para limpar o histórico todo de uma vez.
+- A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e uma pasta não tem outra dentro. Para mudar a busca de um, é preciso tirar e guardar outra.
 - São até 30 pastas fora da busca, e elas são guardadas pelo caminho: uma que mude de nome ou de lugar volta a aparecer. O tamanho mostrado nas pastas que as contêm não muda.
 - Se outro programa ficar com a combinação de teclas antes do Snout, só a tela de opções avisa.
+- Cada comando tem um atalho só entre os que a pessoa escolhe, de um aperto só, e ele não vale com outra tela do Snout aberta. As teclas das setas, do Tab, do Esc e as de editar texto não mudam.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
 - Num volume sem diário, o serviço liga um de até 32 MB. Esse caso não foi testado, porque os dois discos daqui já tinham.
 
@@ -368,6 +421,8 @@ Tudo o que o campo de busca entende:
 
 `ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:`, `content:` e `repeated:`, `width:`, `height:`, `dimensions:`, `duration:`, `bitrate:`, `artist:`, `album:`, `title:`, `genre:`, `year:`, `camera:`, `datetaken:`, `runcount:` e `daterun:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
 
+As teclas que vêm de fábrica, e que se trocam em [Atalhos de teclado](#atalhos-de-teclado):
+
 | Tecla | O que faz |
 |---|---|
 | Setas, Page Up e Page Down | anda na lista sem sair do campo de busca |
@@ -387,17 +442,24 @@ Tudo o que o campo de busca entende:
 | Ctrl+Shift+1, 2 e 3 | mostra miniaturas enormes, grandes e médias |
 | Ctrl+Shift+6 | volta para a lista com detalhes |
 | Ctrl+Shift+P | mostra ou esconde o painel de visualização |
-| Ctrl com a roda do mouse | passa pelos tamanhos |
+| Ctrl+B | mostra ou esconde o painel de pastas |
+| F11 | usa a tela inteira, ou volta ao tamanho de antes |
+| Alt | mostra a barra de menus, se ela estiver escondida |
+| Ctrl com a roda do mouse | passa pelos tamanhos do texto e das miniaturas |
+| Ctrl++, Ctrl+- e Ctrl+0 | aumenta, diminui e volta ao normal o texto da lista |
 | Ctrl+F | volta para o campo de busca |
 | Alt+↓ | mostra as últimas buscas |
 | Ctrl+D | põe a busca atual nos favoritos, ou tira |
 | Ctrl+Shift+D | organiza os favoritos |
+| Ctrl+T, Ctrl+W e Ctrl+Shift+T | abre uma aba, fecha a da frente e reabre a última fechada |
+| Ctrl+Tab e Ctrl+Shift+Tab | passa para a próxima aba ou para a anterior |
+| Ctrl+N | abre outra janela |
 | Ctrl+S | exporta a lista |
 | Ctrl+O | abre uma lista guardada |
 | Ctrl+P | abre as opções |
-| Tab | passa pela busca, pelos filtros, pela lista e pelo texto do painel |
+| Tab | passa pela busca, pelos filtros, pelas pastas, pela lista e pelo texto do painel |
 | F1 | mostra a ajuda, com exemplos para clicar |
-| Esc | limpa a busca, depois o filtro, e por fim fecha |
+| Esc | limpa a busca, depois o filtro, e por fim fecha a aba ou a janela |
 
 No campo de busca, Del apaga letras e nunca arquivos, e Ctrl+A seleciona o texto. Para excluir pelo teclado, a lista precisa estar em foco e com algum item selecionado.
 
@@ -441,6 +503,8 @@ A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comp
 O começo dos dias é conferido no fuso deste computador, um a cada três de 1995 a 2038, contra a data que o Windows mostra, porque com horário de verão a meia-noite pode nem existir. E toda data que a lista mostra, em cinco regiões, tem de achar o próprio arquivo quando copiada para a busca.
 
 Os menus, os atalhos, as colunas, as preferências, o histórico, os favoritos e o menu do Explorer têm testes próprios. O do histórico escreve e apaga texto com um relógio falso, para conferir o que conta como busca. O dos favoritos enche a lista, muda nomes e ordem, estraga o registro e confere que nada se perdeu, nem uma linha gravada por outra versão. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação. As pastas fora da busca entram na simulação do disco, contra uma conferência direta do caminho de cada item, e o processo que espera a combinação de teclas é aberto e fechado de verdade. Os atalhos também passam pelo processo deles, com outra pasta no lugar da área de trabalho. A dica do campo de busca é conferida ponto a ponto num campo de verdade, que recebe cliques, teclas e o mouse, porque ele se redesenha sozinho e já a apagou uma vez. O texto marcado passa pela mesma conferência: o azul do Windows não pode aparecer nem por um instante durante o arraste, e as letras não podem andar. O retângulo que se arrasta na lista também não pode ser azul. Outro teste recusa medida ou cor escrita direto em qualquer arquivo que desenhe, fora das regras do visual, e os botões, os campos e as caixas de marcar têm os estados conferidos: com o teclado, com o mouse, apertado e apagado, conforme o caso. Nos menus, os testes conferem que o texto continua dentro de cada linha, que nenhum ícone se repete no mesmo menu e que todos existem no Windows 10 e no 11.
+
+As abas, os atalhos trocados, as pastas de favoritos, as sugestões e o limite de pasta têm a lógica testada à parte da janela, e a árvore de pastas também num controle de verdade. O uso de cada uma foi conferido por um roteiro que abre o Snout numa área de trabalho invisível, com o índice real: teclas, cliques, a borda puxada, a tela cheia, os menus chamados pelo Alt e o ícone numa barra de tarefas de mentira, com fotos no claro, no escuro e num tema de contraste. Faltou ver tudo isso com um leitor de tela e o ícone na barra de tarefas do Windows.
 
 Os discos de verdade têm um teste que precisa de administrador, e por isso fica fora do `cargo test` comum. Ele cria um disco virtual com um pedaço em exFAT, um em FAT32 e um em NTFS, mexe nos três ao mesmo tempo, tira cada um e confere que o serviço não releu os discos do computador nem deixou nenhum preso:
 
