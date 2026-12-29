@@ -190,7 +190,47 @@ pub fn serve() -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::protocol::Search;
+    use crate::search::Order;
     use crate::seek::seek;
+
+    /// O formato do Everything traz a criação e os atributos, e as perguntas sobre eles valem numa lista como no computador.
+    #[test]
+    fn lista_guardada_responde_por_criacao_e_atributos() {
+        let path = std::env::temp_dir().join(format!("snout-datas-{}.efu", std::process::id()));
+        // 01/01/2020, 15/06/2024 e nada, em centenas de nanossegundos desde 1601.
+        let rows = "Filename,Size,Date Modified,Date Created,Attributes\r\n\
+                    X:\\a.txt,1,,132223536000000000,2\r\n\
+                    X:\\b.txt,2,,133629120000000000,1\r\n\
+                    X:\\c.txt,3,,,32\r\n";
+        std::fs::write(&path, rows).unwrap();
+        let saved = Saved::open(&path).unwrap();
+        let find = |text: &str, order| {
+            let search = Search {
+                text: text.to_owned(),
+                order,
+                ..Default::default()
+            };
+            let mut found = seek(saved.pipe(), Path::new(""), search, None).unwrap();
+            let names = found.page(0, 10).unwrap().into_iter();
+            let names = names.map(|row| String::from_utf8(row.name).unwrap());
+            names.collect::<Vec<_>>().join(" ")
+        };
+        for (text, wanted) in [
+            ("dc:2020", "a.txt"),
+            ("criado:2024-06", "b.txt"),
+            ("criado:>2019", "a.txt b.txt"),
+            ("criado:desconhecida", "c.txt"),
+            ("attrib:h", "a.txt"),
+            ("atributos:somenteleitura", "b.txt"),
+            ("!attrib:h !attrib:r", "c.txt"),
+            ("<dc:2020|attrib:r> !a", "b.txt"),
+        ] {
+            assert_eq!(find(text, Order::Name), wanted, "{text}");
+        }
+        assert_eq!(find("", Order::Created), "c.txt a.txt b.txt");
+        drop(saved);
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn lista_guardada_responde_como_o_servico_e_some_no_fim() {
