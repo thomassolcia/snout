@@ -2,7 +2,7 @@
 //!
 //! Como na de opções, cada mudança já vale. O nome é guardado enquanto a pessoa escreve.
 
-use super::field::{Field, flatten};
+use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::menu::{favorite_detail, favorite_title};
 use super::{App, repaint, send};
@@ -16,7 +16,6 @@ use snout::setup::SETTINGS;
 use snout::text::{Text, text};
 use std::cell::{Cell, RefCell};
 use std::io;
-use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, HDC, InvalidateRect, PAINTSTRUCT};
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETSEL};
@@ -61,8 +60,6 @@ struct Organizer<'a> {
     news: HWND,
     name_title: HWND,
     name: HWND,
-    /// O que o campo do nome mostra com as nossas cores.
-    typing: Rc<Field>,
     name_note: HWND,
     close: HWND,
     all: RefCell<Vec<Favorite>>,
@@ -108,13 +105,11 @@ impl<'a> Organizer<'a> {
             name_title: form.title(t.name_title),
             name: form.child(w!("EDIT"), "", ES_AUTOHSCROLL as u32 | WS_TABSTOP, NAME),
             name_note: form.line(t.name_note),
-            typing: Rc::default(),
             close: form.main_button(t.close, CLOSE),
             all: RefCell::default(),
             is_filling: Cell::new(false),
             form,
         };
-        organizer.typing.follow(organizer.name);
         send(organizer.name, EM_SETLIMITTEXT, LONGEST_NAME, 0);
         // SAFETY: o campo é nosso. Isto só faz o Ctrl+Backspace apagar uma palavra em vez de escrever um quadradinho.
         unsafe {
@@ -400,13 +395,7 @@ impl Screen for Organizer<'_> {
                 self.draw_favorite(unsafe { &*(l as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
-            // O campo vai se desenhar, e o que é nosso vem por cima.
-            WM_CTLCOLOREDIT => {
-                let font = self.form.font(Letter::Normal);
-                self.typing.dress(font, self.form.palette.get());
-                self.typing.covered();
-                return None;
-            } // Apagado, o campo pede as cores como se fosse uma linha.
+            // Apagado, o campo pede as cores como se fosse uma linha.
             WM_CTLCOLORSTATIC if l as HWND == self.name => {
                 let p = self.form.palette.get();
                 return Some(self.form.color(w as HDC, p.off, p.field));

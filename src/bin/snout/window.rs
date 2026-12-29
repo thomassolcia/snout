@@ -13,6 +13,7 @@ mod folder;
 mod form;
 mod grid;
 mod help;
+mod highlight;
 mod menu;
 mod options;
 mod organize;
@@ -180,9 +181,8 @@ struct App {
     has_blank: Cell<bool>,
     /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
     asked: RefCell<String>,
-    /// O campo de busca e o de renomear na lista.
+    /// A dica do campo de busca.
     typing: Rc<Field>,
-    naming: Rc<Field>,
     query: RefCell<Query>,
     /// O caminho até a busca atual, para saber quais valem guardar.
     trail: RefCell<Trail>,
@@ -368,7 +368,6 @@ pub fn run() -> io::Result<()> {
             has_blank: Cell::new(false),
             asked: RefCell::default(),
             typing: Rc::new(Field::new(text().hint)),
-            naming: Rc::default(),
             query: RefCell::default(),
             trail: RefCell::default(),
             keeps_history: Cell::new(saved.keeps_history),
@@ -675,7 +674,8 @@ impl App {
     fn dress(&self) {
         let palette = Palette::current();
         self.palette.set(palette);
-        self.dress_fields();
+        highlight::dress(&palette);
+        self.dress_field();
         palette.frame(self.window);
         palette.control(self.list);
         palette.control(self.pane.text_window());
@@ -695,10 +695,8 @@ impl App {
         }
     }
 
-    fn dress_fields(&self) {
-        let ([small, big, ..], palette) = (self.fonts.get(), self.palette.get());
-        self.typing.dress(big, palette);
-        self.naming.dress(small, palette);
+    fn dress_field(&self) {
+        self.typing.dress(self.fonts.get()[1], self.palette.get());
     }
 
     fn with_dc(&self, window: HWND, draw: impl FnOnce(HDC)) {
@@ -1197,7 +1195,7 @@ impl App {
         send(self.edit, WM_SETFONT, big as usize, 1);
         self.set_pane_font();
         field::flatten(self.edit);
-        self.dress_fields();
+        self.dress_field();
         for font in old.into_iter().filter(|f| !f.is_null()) {
             // SAFETY: a letra é nossa e já foi trocada em todos os controles.
             unsafe { DeleteObject(font) };
@@ -1264,8 +1262,6 @@ impl App {
         };
         if control == self.edit {
             self.typing.covered();
-        } else if control != self.foot && !is_pane {
-            self.naming.covered();
         }
         // SAFETY: a folha é a do controle que está perguntando, e o pincel é do sistema.
         unsafe {
