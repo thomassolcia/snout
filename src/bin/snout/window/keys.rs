@@ -321,7 +321,7 @@ mod tests {
         Taste(Folders); FullScreen; Taste(MenuBar); Taste(Foot); Taste(Clear); Taste(Stripes); \
         Taste(HideAll); Taste(OneClick); Taste(OpenFolder); Units(Automatic); Units(Bytes); Units(Kilo); \
         Units(Mega); Act(Terminal); Act(Dates); Act(CopyFolder); Act(CopyStem); Act(CopyTable); Inside; \
-        KeepRuns; ClearRuns; MoreColumns; InExplorer; InTerminal; OpenList; Web";
+        KeepRuns; ClearRuns; MoreColumns; InExplorer; InTerminal; OpenList; Web; StopExport";
 
     #[test]
     fn cada_tecla_tem_um_comando_so_e_todos_estao_nos_menus() {

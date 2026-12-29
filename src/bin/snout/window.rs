@@ -44,7 +44,7 @@ use crate::favorites::{self, Change, Favorite, Lost};
 use crate::format::{self, Local};
 use crate::history::{self, Trail};
 use crate::network::{self, Rounds};
-use crate::picker::{CHANGED, EXPORTED, LINKED, Purpose};
+use crate::picker::{CHANGED, EXPORTED, EXPORTING, LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
 use crate::sift::{Over, Progress, Sift, Stage};
@@ -225,6 +225,8 @@ struct App {
     noted: RefCell<String>,
     /// O rodapé está com um aviso no lugar da contagem.
     is_saying: Cell<bool>,
+    /// Se há uma exportação lendo colunas, e se já foi pedido que ela pare.
+    export_state: Cell<Option<bool>>,
     /// Alguma linha foi desenhada em branco porque ainda não tinha chegado.
     has_blank: Cell<bool>,
     /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
@@ -596,6 +598,7 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
             picked: Cell::new(false),
             noted: RefCell::default(),
             is_saying: Cell::default(),
+            export_state: Cell::default(),
             has_blank: Cell::new(false),
             asked: RefCell::default(),
             typing: Rc::new(Field::new(&hint)),
@@ -1709,11 +1712,14 @@ impl App {
             PREVIEWED => self.previewed(),
             PICTURED => self.pictured(),
             LINKED if w > 0 => self.say(linked(text(), Local::current(), w)),
+            EXPORTING => return Some(self.exporting(w, l as usize) as LRESULT),
             EXPORTED if l != 0 => {
+                self.export_state.set(None);
                 self.say(exported(text(), Local::current(), w));
                 self.rounds.start(true);
             }
             EXPORTED => {
+                self.export_state.set(None);
                 self.stop_saying();
                 self.note();
             }

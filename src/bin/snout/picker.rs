@@ -4,7 +4,7 @@
 
 use crate::actions::bytes_of;
 use crate::excluded;
-use crate::export::{self, List};
+use crate::export::{self, Extra, List};
 use crate::format::Local;
 use crate::shell::{self, AnyFile, Question, Transfer};
 use snout::efu;
@@ -21,7 +21,8 @@ use windows_sys::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MB_ICONWARNING, PostMessageW, SendMessageW, WM_APP, WM_COPYDATA,
+    MB_ICONWARNING, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SendMessageW, WM_APP,
+    WM_COPYDATA,
 };
 use windows_sys::core::GUID;
 
@@ -39,6 +40,11 @@ const LISTS: GUID = GUID::from_u128(0x1c0d8a37_92fb_4e5e_8b61_7f3a9d2c4e18);
 pub const LINKED: u32 = WM_APP + 5;
 /// A exportação terminou. A mensagem leva quantos itens foram e, depois, se deu certo.
 pub const EXPORTED: u32 = WM_APP + 6;
+
+/// Quantos itens a exportação já leu, e de quantos. A janela responde se é para parar.
+pub const EXPORTING: u32 = WM_APP + 9;
+/// Uma janela ocupada demais para responder não segura a exportação mais do que isto, em milésimos.
+const REPLY_IN: u32 = 1000;
 
 /// Um arquivo mudou de lugar ou de nome, ou sumiu, por ordem da janela. Onde não há diário, só relendo dá para ver.
 pub const CHANGED: u32 = WM_APP + 8;
@@ -171,9 +177,9 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
     let is_move = match request.purpose {
         Purpose::Folder | Purpose::List => return answer(request.reply, &folder),
         Purpose::Export => {
-            let list = List::unpack(&bytes).ok_or(io::ErrorKind::InvalidInput)?;
+            let (extras, list) = export::unpack(&bytes).ok_or(io::ErrorKind::InvalidInput)?;
             answer(request.reply, &folder)?;
-            return export(&request, &folder, &list);
+            return export(&request, &folder, &extras, &list);
         }
         purpose => purpose == Purpose::Move,
     };
@@ -207,13 +213,26 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
 }
 
 /// Escreve o arquivo e conta à janela como foi. Ela já voltou a responder, porque a lista inteira do computador leva alguns segundos.
-fn export(request: &Request, path: &Path, list: &List) -> io::Result<()> {
-    let result = export::save(path, list, &request.pipe);
+fn export(request: &Request, path: &Path, extras: &[Extra], list: &List) -> io::Result<()> {
+    // Um número de janela pode ir para outra thread, mas o tipo dele não sabe disso.
+    let (reply, count) = (request.reply as isize, request.count as isize);
+    let tell = |done: usize| {
+        let mut is_over = 0;
+        // SAFETY: a chamada só leva dois números, e uma janela que já fechou não responde.
+        unsafe {
+            let how = SMTO_ABORTIFHUNG;
+            let to = reply as HWND;
+            SendMessageTimeoutW(to, EXPORTING, done, count, how, REPLY_IN, &mut is_over);
+        }
+        is_over != 0
+    };
+    let result = export::save(path, extras, list, &request.pipe, &tell);
     let count = *result.as_ref().unwrap_or(&0);
     // SAFETY: a chamada só manda dois números, que uma janela que já fechou não recebe.
     unsafe { PostMessageW(request.reply, EXPORTED, count, result.is_ok() as isize) };
     let Err(trouble) = result else { return Ok(()) };
     let why = match trouble {
+        export::Trouble::Stopped => return Ok(()),
         export::Trouble::Service => text().export_lost.to_owned(),
         export::Trouble::File(error) => explain(&error),
     };

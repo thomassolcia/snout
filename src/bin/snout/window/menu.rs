@@ -77,6 +77,8 @@ pub enum Command {
     About,
     Options,
     Export,
+    /// Larga no meio uma exportação que está lendo colunas.
+    StopExport,
     Exit,
     /// A linha no botão direito das pastas do Explorer.
     InExplorer,
@@ -161,6 +163,7 @@ const FILE: &[Entry] = &[
     Line,
     Sub(Sub::Windows),
     Item(Export),
+    Item(StopExport),
     Item(OpenList),
     Sub(Sub::Outside),
     Item(Options),
@@ -543,6 +546,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         About => t.about,
         Options => t.options,
         Export => t.export,
+        StopExport => t.stop_export,
         Exit => t.exit,
         InExplorer => t.in_explorer,
         InTerminal => t.in_terminal,
@@ -652,6 +656,7 @@ fn symbol(command: Command) -> u16 {
         About => sign::ABOUT,
         Options => sign::OPTIONS,
         Export => sign::EXPORT,
+        StopExport => sign::STOP,
         OpenList => sign::SAVED,
         Exit => sign::EXIT,
         Type(typing) => match typing {
@@ -1083,6 +1088,7 @@ impl App {
                 },
             },
             SelectAll | Invert | Export => self.view.borrow().total > 0,
+            StopExport => self.export_state.get() == Some(false),
             ClearHistory => !history::load(SETTINGS).is_empty(),
             ClearRuns => !runs::is_empty(SETTINGS),
             AddFavorite => self.star.get().is_some(),
@@ -1257,6 +1263,7 @@ impl App {
             }
             Options => self.options(),
             Export => self.export(),
+            StopExport => self.stop_exporting(),
             Type(typing) => typing.act(self.writing.get()),
             Exit => {
                 // SAFETY: a janela é nossa.

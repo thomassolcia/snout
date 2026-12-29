@@ -132,6 +132,7 @@ pub mod sign {
     /// Uma janela com ferramentas.
     pub const TERMINAL: u16 = 0xEC7A;
     pub const EXPORT: u16 = 0xEDE1;
+    pub const STOP: u16 = 0xE71A;
     /// Livros numa estante, para uma lista guardada.
     pub const SAVED: u16 = 0xE8F1;
     pub const SELECT_ALL: u16 = 0xE8B3;

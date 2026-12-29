@@ -3,12 +3,13 @@
 use super::App;
 use crate::actions;
 use crate::export::{self, List};
+use crate::format::Local;
 use crate::picker::{self, Purpose, Request};
 use snout::panel::explain;
 use snout::process::Process;
 use snout::protocol::{PIPE, Row};
-use snout::text::text;
-use std::io;
+use snout::text::{Text, text};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM, WPARAM};
 use windows_sys::Win32::System::Threading::INFINITE;
@@ -171,13 +172,13 @@ impl App {
         if total == 0 {
             return super::warn_if(true);
         }
+        let head = export::head(&self.shown_extras());
         let is_kept = self.view.borrow().is_kept;
         let asked = if many > 1 && many < total {
             match self.chosen_rows() {
                 Ok(rows) => {
-                    let list = List::These(rows);
-                    let count = many as usize;
-                    self.ask_folder(self.window, Purpose::Export, count, &list.pack())
+                    let data = [head, List::These(rows).pack()].concat();
+                    self.ask_folder(self.window, Purpose::Export, many as usize, &data)
                 }
                 Err(trouble) => return self.explain(trouble),
             }
@@ -185,20 +186,62 @@ impl App {
             // Fazer a busca de novo do outro lado leria todos os arquivos outra vez. As linhas saem da lista que está na tela.
             let (helper, list) = (self.client.helper(), self.view.borrow().list);
             let start = |program: &Path, arguments: &str| {
-                Process::pour(program, arguments, move |to| {
+                Process::pour(program, arguments, move |mut to| {
                     // Se a pessoa desistir ou a lista mudar no meio, o outro lado percebe que falta um pedaço.
+                    _ = to.write_all(&head);
                     _ = export::send(to, total, |range| helper.rows(list, range));
                 })
             };
             self.ask_with(self.window, Purpose::Export, total as usize, start)
         } else {
-            let list = List::Whole(self.client.asked());
-            self.ask_folder(self.window, Purpose::Export, total as usize, &list.pack())
+            let data = [head, List::Whole(self.client.asked()).pack()].concat();
+            self.ask_folder(self.window, Purpose::Export, total as usize, &data)
         };
         match asked {
             Ok(None) => {}
             Ok(Some(_)) => self.hold(text().exporting.to_owned()),
             Err(error) => self.tell(text().export_failed, &explain(&error)),
+        }
+    }
+
+    /// A exportação leu mais alguns itens. O rodapé conta quantos, a não ser que a pessoa já esteja vendo outra coisa nele. Devolve se é para parar.
+    pub fn exporting(&self, done: usize, total: usize) -> bool {
+        let is_over = self.export_state.get() == Some(true);
+        if !is_over {
+            self.export_state.set(Some(false));
+            if self.is_saying.get() {
+                self.hold(export_line(text(), Local::current(), done, total));
+            }
+        }
+        is_over
+    }
+
+    pub fn stop_exporting(&self) {
+        // Sem nenhuma em andamento, isto pararia a próxima.
+        if self.export_state.get().is_some() {
+            self.export_state.set(Some(true));
+        }
+    }
+}
+
+fn export_line(t: &Text, local: &Local, done: usize, total: usize) -> String {
+    let line = t
+        .exporting_columns
+        .replacen('*', &local.count(done as u64), 1);
+    line.replacen('*', &local.count(total as u64), 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use snout::text::BOTH;
+
+    #[test]
+    fn andamento_diz_quantos_foram_e_quantos_sao() {
+        for t in BOTH {
+            let line = export_line(t, Local::current(), 7, 93);
+            let (at, all) = (line.find('7').unwrap(), line.find("93").unwrap());
+            assert!(at < all && !line.contains('*'), "{line}");
         }
     }
 }

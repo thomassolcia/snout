@@ -3,6 +3,7 @@
 //! Os valores são lidos só para as linhas que aparecem, por um processo preso que termina pouco depois de a pessoa parar de rolar. A janela guarda os últimos, já em texto.
 
 use super::{App, repaint, send};
+use crate::export;
 use crate::extras::{self, Extra};
 use crate::format::Local;
 use snout::design::*;
@@ -305,6 +306,19 @@ impl App {
             left += wide;
             paint::text(dc, &cell, &to_utf16(text.as_bytes()), &[], ink);
         }
+    }
+
+    /// As que estão na tela, para irem com a lista exportada. A grade não tem colunas.
+    pub fn shown_extras(&self) -> Vec<export::Extra> {
+        if self.look.get().is_grid() {
+            return Vec::new();
+        }
+        let extras = self.extras.borrow();
+        let one = |extra: &Extra| export::Extra {
+            field: extra.field.clone(),
+            title: extra.title().to_owned(),
+        };
+        extras.iter().map(one).collect()
     }
 
     /// O que a célula diz, para um leitor de tela.

@@ -167,6 +167,9 @@ pub struct Text {
     pub export_paths: &'static str,
     /// O que o rodapé diz durante e depois.
     pub exporting: &'static str,
+    /// O primeiro `*` é quantos já foram, e o segundo, quantos são.
+    pub exporting_columns: &'static str,
+    pub stop_export: &'static str,
     pub exported: &'static str,
     pub exported_many: &'static str,
     pub export_failed: &'static str,
@@ -633,6 +636,8 @@ serviço do Snout não está rodando.
     export_sheet: "Planilha CSV",
     export_paths: "Texto com um caminho por linha",
     exporting: "Exportando…",
+    exporting_columns: "Lendo as colunas de cada arquivo: * de *",
+    stop_export: "Pa&rar a exportação",
     exported: "1 item exportado",
     exported_many: "* itens exportados",
     export_failed: "A lista não foi exportada",
@@ -1185,6 +1190,8 @@ request and 8 if the Snout service is not running.
     export_sheet: "CSV spreadsheet",
     export_paths: "Text with one path per line",
     exporting: "Exporting…",
+    exporting_columns: "Reading the columns of each file: * of *",
+    stop_export: "Stop export&ing",
     exported: "1 item exported",
     exported_many: "* items exported",
     export_failed: "The list was not exported",

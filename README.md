@@ -133,6 +133,8 @@ O controle é o do Windows, criado quando o painel abre e desfeito quando fecha.
 
 Ctrl+S guarda o que a busca achou num arquivo: uma planilha CSV, com nome, pasta, tipo, tamanho e data, ou um texto com um caminho por linha. Com vários itens selecionados vão só eles. Quem escreve é um processo à parte, em pedaços, então dá para continuar buscando: a lista inteira daqui, com 755 mil itens, deu 113 MB e levou uns 9 segundos na versão de desenvolvimento.
 
+A planilha leva também as colunas de "Mais colunas" que estiverem na tela, com o que a janela mostra em cada uma e as datas no formato da coluna de sempre. Para isso cada arquivo precisa ser aberto, então o rodapé conta quantos já foram e Arquivo › Parar a exportação larga no meio, sem deixar nada para trás nem mexer no arquivo que já existia. O processo à parte guarda antes a lista num temporário, porque o serviço não ficaria com ela por tanto tempo. Fechar a janela não interrompe nada. No texto com um caminho por linha e na lista do Everything elas não têm lugar.
+
 ### Listas guardadas
 
 Ctrl+S também guarda a lista como um arquivo `.efu`, o formato de listas do Everything, e Ctrl+O abre um deles, feito aqui ou lá. Serve para saber o que há num HD externo que está na gaveta, ou para comparar uma pasta com o que ela era no mês passado.
@@ -344,7 +346,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
 - A busca no conteúdo não lê texto em imagens nem em PDF digitalizado. O `|` não mistura `conteúdo:` nem as propriedades com um pedaço do nome. Quando o disco muda, o que mudou é lido de novo a cada 5 segundos ou mais, e uma lista ordenada por propriedade é lida toda de novo.
 - A conta de aberturas é pelo caminho. Um item movido, ou renomeado fora do Snout, começa de novo do zero.
-- As colunas de "Mais colunas" ficam sempre depois das outras, na ordem em que foram marcadas, e a exportação não as leva.
+- As colunas de "Mais colunas" ficam sempre depois das outras, na ordem em que foram marcadas, e a exportação delas demora o que demorar abrir cada arquivo.
 - O painel de pastas mostra até 5 mil pastas por nível e não acompanha as que são criadas com o nível aberto. Ele limita a busca a uma pasta por vez, e não tem menu do botão direito.
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
