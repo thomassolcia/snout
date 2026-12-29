@@ -2121,6 +2121,9 @@ impl App {
             if action == Action::Link {
                 self.link(rows);
             } else {
+                if matches!(action, Action::Open | Action::OpenWith) {
+                    self.count_runs(rows);
+                }
                 warn_if(actions::run(action, rows, self.window).is_err());
             }
         }

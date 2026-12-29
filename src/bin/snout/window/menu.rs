@@ -14,6 +14,7 @@ use snout::design::{SEARCH as LENS, STAR, sign};
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
 use snout::protocol::Row;
+use snout::runs;
 use snout::search::Order;
 use snout::setup::SETTINGS;
 use snout::terms::{What, says};
@@ -42,6 +43,9 @@ pub enum Command {
     Again(usize),
     KeepHistory,
     ClearHistory,
+    /// Contar o que é aberto pelo Snout, e zerar a conta.
+    KeepRuns,
+    ClearRuns,
     AddFavorite,
     RemoveFavorite,
     Organize,
@@ -225,8 +229,8 @@ const fn limits(what: What) -> [Entry; 8] {
 const HISTORY: &[Entry] = &history();
 
 /// Um lugar para cada busca que pode estar guardada, e depois as linhas fixas.
-const fn history() -> [Entry; history::MOST + 3] {
-    let mut out = [Line; history::MOST + 3];
+const fn history() -> [Entry; history::MOST + 6] {
+    let mut out = [Line; history::MOST + 6];
     let mut at = 0;
     while at < history::MOST {
         out[at] = Item(Again(at));
@@ -234,6 +238,8 @@ const fn history() -> [Entry; history::MOST + 3] {
     }
     out[history::MOST + 1] = Item(KeepHistory);
     out[history::MOST + 2] = Item(ClearHistory);
+    out[history::MOST + 4] = Item(KeepRuns);
+    out[history::MOST + 5] = Item(ClearRuns);
     out
 }
 
@@ -328,6 +334,8 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Again(_) | Command::Favorite(_) => "",
         KeepHistory => t.keep_history,
         ClearHistory => t.clear_history,
+        KeepRuns => t.keep_runs,
+        ClearRuns => t.clear_runs,
         AddFavorite => t.add_favorite,
         RemoveFavorite => t.remove_favorite,
         Organize => t.organize,
@@ -389,7 +397,7 @@ fn shortcut(command: Command) -> &'static str {
 fn mark(command: Command) -> Mark {
     match command {
         Only(_) | Limit(..) | Sort(_) | Descending(_) | As(_) | Command::Favorite(_) => Mark::Dot,
-        Show(_) | Repeated | FilterBar | Preview | OnTop | KeepHistory => Mark::Check,
+        Show(_) | Repeated | FilterBar | Preview | OnTop | KeepHistory | KeepRuns => Mark::Check,
         _ => Mark::Never,
     }
 }
@@ -454,6 +462,8 @@ fn symbol(command: Command) -> u16 {
         | Again(_)
         | KeepHistory
         | ClearHistory
+        | KeepRuns
+        | ClearRuns
         | Command::Favorite(_)
         | Sort(_)
         | Descending(_)
@@ -726,6 +736,7 @@ impl App {
             Preview => self.pane.is_on(),
             OnTop => self.is_on_top.get(),
             KeepHistory => self.keeps_history.get(),
+            KeepRuns => runs::is_on(SETTINGS),
             Command::Favorite(at) if self.star.get() == Some(true) => {
                 let all = favorites::load(SETTINGS).unwrap_or_default();
                 let this = self.favorite();
@@ -746,6 +757,7 @@ impl App {
             },
             SelectAll | Invert | Export => self.view.borrow().total > 0,
             ClearHistory => !history::load(SETTINGS).is_empty(),
+            ClearRuns => !runs::is_empty(SETTINGS),
             AddFavorite => self.star.get().is_some(),
             // Se a lista não pôde ser lida, a tela diz por quê.
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
@@ -852,6 +864,11 @@ impl App {
             }
             KeepHistory => self.keeps_history.set(!self.keeps_history.get()),
             ClearHistory => history::clear(SETTINGS),
+            KeepRuns => super::warn_if(runs::turn(SETTINGS, !runs::is_on(SETTINGS)).is_err()),
+            ClearRuns => {
+                super::warn_if(runs::clear(SETTINGS).is_err());
+                self.refresh_runs();
+            }
             AddFavorite | RemoveFavorite => self.toggle_favorite(),
             Organize => self.organize(),
             Command::Favorite(at) => {

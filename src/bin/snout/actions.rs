@@ -5,11 +5,14 @@ use crate::shell::{self, Bin};
 use snout::fold::to_utf16;
 use snout::pipe::wide;
 use snout::protocol::Row;
+use snout::runs;
+use snout::setup::SETTINGS;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use windows_sys::Win32::Foundation::{GlobalFree, HWND};
+use windows_sys::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
 use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
@@ -182,8 +185,29 @@ fn lines(items: impl Iterator<Item = Vec<u8>>) -> Vec<u16> {
 }
 
 pub fn rename(row: &Row, name: &str, window: HWND) {
-    let (path, name) = (with_zero(&row.path()), wide(name));
-    change(window, move |window| shell::rename(window, &path, &name));
+    let (old, path) = (row.path(), with_zero(&row.path()));
+    let new = Row {
+        name: name.into(),
+        ..row.clone()
+    };
+    let (new, name) = (new.path(), wide(name));
+    change(window, move |window| {
+        let result = shell::rename(window, &path, &name);
+        if was_renamed(&old, &new) {
+            runs::rename(SETTINGS, &old, &new);
+        }
+        result
+    });
+}
+
+/// Quem desiste numa pergunta do Explorer também volta sem erro, então quem diz é o disco.
+fn was_renamed(old: &[u8], new: &[u8]) -> bool {
+    // SAFETY: o caminho termina em zero e a chamada só consulta.
+    let exists = |path: &[u8]| unsafe {
+        GetFileAttributesW(with_zero(path).as_ptr()) != INVALID_FILE_ATTRIBUTES
+    };
+    let lower = |path: &[u8]| String::from_utf8_lossy(path).to_lowercase();
+    exists(new) && (!exists(old) || lower(old) == lower(new))
 }
 
 /// Mexe em um arquivo sem travar a janela. O Explorer explica os próprios erros. O som é para quando ele nem chegou a começar, como num arquivo que acabou de sumir.
@@ -366,6 +390,21 @@ mod tests {
     fn names(rows: &[&Row]) -> Vec<String> {
         let name = |r: &&Row| String::from_utf8(r.name.clone()).unwrap();
         rows.iter().map(name).collect()
+    }
+
+    #[test]
+    fn so_conta_como_renomeado_o_que_o_disco_confirma() {
+        let folder = std::env::temp_dir().join(format!("snout-nome-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = |name: &str| folder.join(name).to_str().unwrap().as_bytes().to_vec();
+        std::fs::write(folder.join("b.txt"), "").unwrap();
+        assert!(was_renamed(&path("a.txt"), &path("b.txt")));
+        assert!(was_renamed(&path("b.txt"), &path("B.txt")));
+        assert!(!was_renamed(&path("b.txt"), &path("c.txt")));
+        // O nome novo já era de outro, e a pessoa desistiu.
+        std::fs::write(folder.join("a.txt"), "").unwrap();
+        assert!(!was_renamed(&path("a.txt"), &path("b.txt")));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

@@ -8,7 +8,9 @@ use crate::local::{Expr, Known, Want, divide};
 use crate::process::{Process, Talk};
 use crate::property::{self, Fact, Value};
 use crate::protocol::{MAX_REPLY, Reader, Reply, Row, put_text, read_message, write_message};
-use std::collections::VecDeque;
+use crate::runs::{self, Run};
+use crate::setup::SETTINGS;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io;
 use std::os::windows::io::AsHandle;
@@ -183,6 +185,8 @@ struct Hand<'a> {
     watch: &'a Watch,
     talk: Option<Talk>,
     is_lame: bool,
+    /// As aberturas de todos, para quem vai olhar muitos. Sem elas, cada item é perguntado ao registro.
+    runs: Option<&'a HashMap<Vec<u8>, Run>>,
 }
 
 impl Hand<'_> {
@@ -199,6 +203,13 @@ impl Hand<'_> {
         let answer = self.watch.ask(&mut talk, Some(question), wait)?;
         self.talk = Some(talk);
         Some(answer)
+    }
+
+    fn run_of(&self, row: &Row) -> Run {
+        match self.runs {
+            Some(all) => all.get(&row.path()).copied().unwrap_or_default(),
+            None => runs::get(SETTINGS, &row.path()),
+        }
     }
 
     fn open(&self) -> Option<Talk> {
@@ -337,8 +348,12 @@ fn wait_for(fields: &[&str], size: u64) -> Duration {
 
 /// As propriedades pedidas, na mesma ordem. `None` se não deu para ler o arquivo.
 fn facts(path: &Path, row: &Row, fields: &[&str], hand: &mut Hand) -> Option<Vec<Fact>> {
-    let may_have = |field: &&&str| property::may_have(field, &row.name, row.is_dir);
+    let may_have = |field: &&&str| {
+        !property::is_run(field) && property::may_have(field, &row.name, row.is_dir)
+    };
     let wanted: Vec<&str> = fields.iter().filter(may_have).copied().collect();
+    let run = fields.iter().any(|field| property::is_run(field));
+    let run = run.then(|| hand.run_of(row));
     let mut found = if wanted.is_empty() {
         Vec::new()
     } else {
@@ -349,6 +364,8 @@ fn facts(path: &Path, row: &Row, fields: &[&str], hand: &mut Hand) -> Option<Vec
     let one = |field: &&str| {
         if wanted.contains(field) {
             found.next().unwrap_or_default()
+        } else if let Some(run) = run.filter(|_| property::is_run(field)) {
+            property::run_fact(field, run)
         } else {
             Fact::default()
         }
@@ -442,6 +459,15 @@ pub fn run(
     if let Some(expr) = &expr {
         expr.wants(&mut |want| wants.push(want));
     }
+    let mut has_runs = matches!(&job.order, Some((field, _)) if property::is_run(field));
+    for want in &wants {
+        has_runs |= matches!(want, Want::Fact(field, _) if property::is_run(field));
+    }
+    let opened = if has_runs {
+        runs::all(SETTINGS)
+    } else {
+        HashMap::new()
+    };
     let ranks = job.order.as_ref().map(|_| Mutex::new(Ranks::default()));
     let queue = Mutex::new(Queue {
         next,
@@ -462,6 +488,7 @@ pub fn run(
             watch: &watch,
             talk: None,
             is_lame: false,
+            runs: Some(&opened),
         };
         let mut told = Told::default();
         let mut last = Instant::now();
@@ -562,7 +589,7 @@ impl Ranks {
 pub fn look_up(
     program: &Path,
     mut next: impl FnMut() -> Option<(Row, Vec<String>)>,
-    mut tell: impl FnMut(&Row, Option<Vec<String>>),
+    mut tell: impl FnMut(&Row, Option<Vec<Fact>>),
     is_over: impl Fn() -> bool + Sync,
 ) {
     let watch = Watch::default();
@@ -579,13 +606,13 @@ pub fn look_up(
             watch: &watch,
             talk: None,
             is_lame: false,
+            runs: None,
         };
         while let Some((row, fields)) = next().filter(|_| !is_over()) {
             let path = String::from_utf8_lossy(&row.path()).into_owned();
             let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
             let facts = facts(Path::new(&path), &row, &fields, &mut hand);
-            let shown = |facts: Vec<Fact>| facts.into_iter().map(|fact| fact.shown).collect();
-            tell(&row, facts.map(shown));
+            tell(&row, facts);
         }
         watch.end();
     });
@@ -601,6 +628,7 @@ pub fn all_fields(program: &Path) -> Option<Vec<(String, String)>> {
             watch: &watch,
             talk: None,
             is_lame: false,
+            runs: None,
         };
         let answer = hand
             .open()
@@ -686,6 +714,52 @@ fn answer(question: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As aberturas não dependem de abrir o arquivo, e por isso valem até para uma pasta ou para o que já não existe.
+    #[test]
+    fn aberturas_sao_respondidas_sem_ajudante() {
+        let row = |name: &str, is_dir| Row {
+            name: name.into(),
+            folder: b"C:".to_vec(),
+            is_dir,
+            ..Default::default()
+        };
+        let run = Run {
+            count: 3,
+            last: 1_735_000_000,
+        };
+        let opened = HashMap::from([(b"C:\\fotos".to_vec(), run)]);
+        let watch = Watch::default();
+        let mut hand = Hand {
+            program: Path::new(r"C:\não existe.exe"),
+            watch: &watch,
+            talk: None,
+            is_lame: false,
+            runs: Some(&opened),
+        };
+        let calendar = Calendar::now(Habits::default());
+        let mut passes = |text: &str, row: &Row| {
+            let expr = divide(text, &calendar).wants.unwrap();
+            let mut wants = Vec::new();
+            expr.wants(&mut |want| wants.push(want));
+            judge(&mut Case::new(row, &wants), &expr, &mut hand)
+        };
+        let (opened, never) = (row("fotos", true), row("outra.txt", false));
+        for (text, wanted) in [
+            ("aberturas:3", [Known::Yes, Known::No]),
+            ("runcount:>=1", [Known::Yes, Known::No]),
+            ("aberturas:0", [Known::No, Known::Yes]),
+            ("aberto:2024", [Known::Yes, Known::No]),
+            ("dr:<2024", [Known::No, Known::No]),
+        ] {
+            assert_eq!(
+                [passes(text, &opened), passes(text, &never)],
+                wanted,
+                "{text}"
+            );
+        }
+        assert!(!hand.is_lame);
+    }
 
     #[test]
     fn recados_passam_inteiros() {

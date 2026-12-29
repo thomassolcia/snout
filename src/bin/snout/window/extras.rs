@@ -4,12 +4,15 @@
 
 use super::{App, repaint, send};
 use crate::extras::{self, Extra};
+use crate::format::Local;
 use snout::design::*;
 use snout::fold::to_utf16;
 use snout::memory::give_back;
 use snout::paint::{self, Ink};
 use snout::pipe::wide;
+use snout::property::{self, Fact, Value};
 use snout::protocol::Row;
+use snout::runs;
 use snout::setup::SETTINGS;
 use snout::sieve;
 use std::collections::{HashMap, VecDeque};
@@ -91,6 +94,14 @@ impl Gather {
     }
 }
 
+/// O Windows já escreveu as propriedades dele. As datas nossas saem como as outras da janela.
+fn shown(fact: Fact) -> String {
+    match fact.value {
+        Value::Date(seconds) if fact.shown.is_empty() => Local::current().date(seconds as u32),
+        _ => fact.shown,
+    }
+}
+
 fn work(shared: &(Mutex<Desk>, Condvar), round: u64, window: isize) {
     let (desk, changed) = shared;
     let next = || {
@@ -110,7 +121,8 @@ fn work(shared: &(Mutex<Desk>, Condvar), round: u64, window: isize) {
             }
         }
     };
-    let tell = |row: &Row, texts: Option<Vec<String>>| {
+    let tell = |row: &Row, facts: Option<Vec<Fact>>| {
+        let texts = facts.map(|facts| facts.into_iter().map(shown).collect());
         let mut desk = desk.lock().unwrap();
         if desk.round != round {
             return;
@@ -178,13 +190,31 @@ impl App {
         Some(at.is_none())
     }
 
-    /// Clicar de novo no mesmo título inverte a ordem.
+    /// Conta as aberturas destes itens, e a lista mostra o número novo.
+    pub fn count_runs(&self, rows: &[Row]) {
+        let paths: Vec<_> = rows.iter().map(Row::path).collect();
+        _ = runs::add(SETTINGS, paths.iter().map(Vec::as_slice));
+        self.refresh_runs();
+    }
+
+    pub fn refresh_runs(&self) {
+        let extras = self.extras.borrow();
+        if extras.iter().any(|extra| property::is_run(&extra.field)) {
+            self.gather.reset(fields(&extras));
+            repaint(self.list);
+        }
+    }
+
+    /// Clicar de novo no mesmo título inverte a ordem. As aberturas começam pelo mais aberto e pelo mais recente, que é o que se procura.
     pub fn sort_by_extra(&self, at: usize) {
         let Some(field) = self.extras.borrow().get(at).map(|e| e.field.clone()) else {
             return;
         };
-        let is_again = matches!(&*self.extra_order.borrow(), Some((by, false)) if *by == field);
-        self.set_extra_order(field, is_again);
+        let is_descending = match &*self.extra_order.borrow() {
+            Some((by, is_descending)) if *by == field => !is_descending,
+            _ => property::is_run(&field),
+        };
+        self.set_extra_order(field, is_descending);
     }
 
     pub fn set_extra_order(&self, field: String, is_descending: bool) {

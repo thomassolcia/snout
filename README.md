@@ -129,6 +129,12 @@ A lista muda a cada letra, então guardar todo texto encheria o histórico de pe
 
 Só o texto é guardado, sem o filtro da barra. Ele fica no registro do Windows, em `HKCU\Software\Snout`, na conta de quem buscou e sem criptografia. No mesmo menu dá para limpar tudo ou parar de guardar, e parar não apaga o que já estava lá. Desinstalar apaga o histórico de quem desinstalou.
 
+### O que já foi aberto
+
+O Snout conta quantas vezes cada item foi aberto por ele, e quando foi a última. "Aberturas" e "Aberto em" ficam em "Mais colunas…", e clicar no título de uma delas traz para cima o que mais se usa. Na busca, `aberturas:>3` e `aberto:hoje`. Só conta o que foi aberto pelo Snout, porque o que se abre pelo Explorer ou por outro programa ele não vê.
+
+A conta fica no registro de cada pessoa, e não no índice, que é do computador inteiro. Ela guarda até 5 mil itens e, quando enche, solta os que ficaram mais tempo sem abrir. Renomear pelo Snout leva a conta junto. No menu Pesquisar, em Histórico, dá para zerar ou parar de contar, e desinstalar apaga tudo.
+
 ### Favoritos
 
 ![O menu dos favoritos aberto, com a busca atual marcada e a estrela cheia no campo](docs/janela-favoritos.png)
@@ -229,6 +235,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - CDs e imagens ISO ficam de fora. ReFS deve funcionar como o exFAT, mas não foi testado.
 - Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
 - A busca no conteúdo não lê texto em imagens nem em PDF digitalizado. O `|` não mistura `conteúdo:` nem as propriedades com um pedaço do nome. Quando o disco muda, o que mudou é lido de novo a cada 5 segundos ou mais, e uma lista ordenada por propriedade é lida toda de novo.
+- A conta de aberturas é pelo caminho. Um item movido, ou renomeado fora do Snout, começa de novo do zero.
 - As colunas de "Mais colunas" ficam sempre depois das outras, na ordem em que foram marcadas, e a exportação não as leva.
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
@@ -291,12 +298,13 @@ Tudo o que o campo de busca entende:
 | `duração:>10min` | também `1h30min`, `2:30`, e com `>`, `<` ou `..`; `taxadebits:>192kbps` e `fps:60` |
 | `artista:caetano` | também `álbum:`, `título:`, `gênero:`, `ano:`, `faixa:`, `compositor:`, `autor:`, `assunto:`, `tag:` e `comentário:` |
 | `câmera:canon` | também `lente:`, `iso:>800`, `abertura:`, `orientação:` e `tirada:2024`, que aceita o mesmo que `data:` |
+| `aberturas:>3` | o que foi aberto mais de 3 vezes pelo Snout, e `aberto:hoje`, que aceita o mesmo que `data:` |
 | `md5:9001…` | o arquivo com essa soma; também `crc32:`, `sha1:` e `sha256:` |
 | `prop:System.Author:ana` | qualquer propriedade do Windows, pelo nome que aparece em "Mais colunas" |
 | `\\servidor\ contrato` | só nas pastas de rede desse servidor |
 | `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
 
-`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:`, `content:` e `repeated:`, `width:`, `height:`, `dimensions:`, `duration:`, `bitrate:`, `artist:`, `album:`, `title:`, `genre:`, `year:`, `camera:` e `datetaken:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
+`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:`, `content:` e `repeated:`, `width:`, `height:`, `dimensions:`, `duration:`, `bitrate:`, `artist:`, `album:`, `title:`, `genre:`, `year:`, `camera:`, `datetaken:`, `runcount:` e `daterun:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
 
 | Tecla | O que faz |
 |---|---|

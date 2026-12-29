@@ -9,6 +9,7 @@ use crate::fold::{cmp_names, folded};
 use crate::kind::{Kind, extension};
 use crate::pipe::wide;
 use crate::protocol::{Reader, put_text};
+use crate::runs::Run;
 use crate::text::Text;
 use std::cmp::Ordering;
 use std::fs::File;
@@ -46,8 +47,14 @@ pub const MD5: &str = "Snout.MD5";
 pub const SHA1: &str = "Snout.SHA1";
 pub const SHA256: &str = "Snout.SHA256";
 
+/// Quantas vezes o item foi aberto pelo Snout e quando foi a última. Quem sabe é [`crate::runs`], e não o arquivo.
+pub const RUNS: &str = "Snout.Runs";
+pub const LAST_RUN: &str = "Snout.LastRun";
+
 /// As que são daqui, na ordem dos nomes delas em [`Text::own_fields`].
-pub const OWN: [&str; 8] = [WIDTH, HEIGHT, DIMENSIONS, BITRATE, CRC32, MD5, SHA1, SHA256];
+pub const OWN: [&str; 10] = [
+    RUNS, LAST_RUN, WIDTH, HEIGHT, DIMENSIONS, BITRATE, CRC32, MD5, SHA1, SHA256,
+];
 
 /// O maior nome de propriedade que alguém pode pedir, e quantas de uma vez.
 pub const LONGEST: usize = 200;
@@ -139,6 +146,37 @@ impl Fact {
 
 pub fn is_sum(field: &str) -> bool {
     [CRC32, MD5, SHA1, SHA256].contains(&field)
+}
+
+pub fn is_run(field: &str) -> bool {
+    [RUNS, LAST_RUN].contains(&field)
+}
+
+/// O que há para mostrar das aberturas. A data vai sem texto, porque quem a escreve é a janela, como nas outras datas dela.
+pub fn run_fact(field: &str, run: Run) -> Fact {
+    if run == Run::default() {
+        // Zero é uma resposta: `aberturas:0` acha o que nunca foi aberto.
+        let is_count = field == RUNS;
+        return Fact {
+            value: if is_count {
+                Value::Number(0.0)
+            } else {
+                Value::None
+            },
+            shown: String::new(),
+        };
+    }
+    if field == RUNS {
+        Fact {
+            value: Value::Number(run.count.into()),
+            shown: run.count.to_string(),
+        }
+    } else {
+        Fact {
+            value: Value::Date(run.last),
+            shown: String::new(),
+        }
+    }
 }
 
 /// O nome para o título da coluna. `None` se for uma do Windows, que só ele sabe dizer.

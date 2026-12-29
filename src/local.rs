@@ -106,7 +106,7 @@ const fn count(field: &'static str) -> Name {
 }
 
 /// Como em `terms.rs`, as palavras valem nas duas línguas, e são as do Everything onde ele tem uma.
-const NAMES: [(&str, Name); 103] = [
+const NAMES: [(&str, Name); 108] = [
     ("content", Name::Content(Coding::Any)),
     ("conteudo", Name::Content(Coding::Any)),
     ("utf8content", Name::Content(Coding::Utf8)),
@@ -118,6 +118,11 @@ const NAMES: [(&str, Name); 103] = [
     ("propriedade", Name::Any),
     ("property", Name::Any),
     ("prop", Name::Any),
+    ("runcount", count(property::RUNS)),
+    ("aberturas", count(property::RUNS)),
+    ("daterun", Name::Fact(property::LAST_RUN, Measure::Date)),
+    ("dr", Name::Fact(property::LAST_RUN, Measure::Date)),
+    ("aberto", Name::Fact(property::LAST_RUN, Measure::Date)),
     ("width", count(property::WIDTH)),
     ("largura", count(property::WIDTH)),
     ("height", count(property::HEIGHT)),
@@ -585,6 +590,7 @@ mod tests {
             ("propriedade:System.Author:maria", "", "System.Author"),
             ("prop:System.Author", "", ""),
             ("md5:9e107d9d", "", "Snout.MD5"),
+            ("aberturas:>3 aberto:hoje", "", "(Snout.Runs Snout.LastRun)"),
         ] {
             assert_eq!(parts(text), (rest.to_owned(), wants.to_owned()), "{text}");
         }
