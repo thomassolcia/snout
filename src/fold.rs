@@ -45,7 +45,7 @@ const fn latin_table() -> [u16; LATIN_LEN] {
 }
 
 /// Lê um código a partir de `bytes[at]`. Byte inválido é devolvido como ele mesmo, para nunca travar nem perder posição.
-fn decode(bytes: &[u8], at: usize) -> (u32, usize) {
+pub(crate) fn decode(bytes: &[u8], at: usize) -> (u32, usize) {
     let b0 = bytes[at] as u32;
     let next = |i: usize| bytes.get(at + i).map_or(0, |b| *b as u32 & 0x3F);
     let left = bytes.len() - at;
@@ -90,6 +90,93 @@ fn fold_code(code: u32) -> Option<u32> {
                 .and_then(|c| c.to_lowercase().next())
                 .map_or(code, |c| c as u32),
         ),
+    }
+}
+
+/// O que se ignora ao comparar. A busca comum usa sempre a primeira, que é a forma comparável; as outras são para quem pede mais rigor num termo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Form {
+    /// Sem maiúsculas e sem acentos.
+    #[default]
+    Loose,
+    /// Com maiúsculas, sem acentos.
+    Case,
+    /// Com acentos, sem maiúsculas.
+    Accents,
+    /// Letra por letra.
+    Exact,
+    /// Só as letras sem acento, de A a Z, têm a maiúscula igual à minúscula.
+    Ascii,
+}
+
+impl Form {
+    pub fn new(case: bool, accents: bool) -> Self {
+        match (case, accents) {
+            (false, false) => Self::Loose,
+            (true, false) => Self::Case,
+            (false, true) => Self::Accents,
+            (true, true) => Self::Exact,
+        }
+    }
+
+    pub fn keeps_case(self) -> bool {
+        matches!(self, Self::Case | Self::Exact)
+    }
+
+    pub fn with_case(self, case: bool) -> Self {
+        Self::new(case, !matches!(self, Self::Loose | Self::Case))
+    }
+
+    /// `None` para o acento combinante que não conta.
+    pub fn code(self, code: u32) -> Option<u32> {
+        let letter = char::from_u32(code);
+        let lower = || {
+            letter
+                .and_then(|c| c.to_lowercase().next())
+                .map_or(code, u32::from)
+        };
+        match self {
+            Self::Loose => fold_code(code),
+            Self::Exact => Some(code),
+            Self::Accents => Some(lower()),
+            Self::Ascii if code < 0x80 => Some((code as u8).to_ascii_lowercase().into()),
+            Self::Ascii => Some(code),
+            Self::Case => {
+                let base = fold_code(code)?;
+                let is_upper = letter.is_some_and(char::is_uppercase);
+                let upper = || char::from_u32(base).and_then(|c| c.to_uppercase().next());
+                Some(if is_upper {
+                    upper().map_or(base, u32::from)
+                } else {
+                    base
+                })
+            }
+        }
+    }
+
+    /// Acrescenta a `out` como `raw` fica nesta forma.
+    pub fn write(self, raw: &[u8], out: &mut Vec<u8>) {
+        self.write_with_places(raw, out, |_, _| ());
+    }
+
+    /// O mesmo que [`folded_with_places`], nesta forma.
+    pub fn with_places(self, raw: &[u8]) -> (Vec<u8>, Vec<usize>) {
+        let (mut out, mut places) = (Vec::new(), Vec::new());
+        self.write_with_places(raw, &mut out, |len, at| places.resize(len, at));
+        places.push(raw.len());
+        (out, places)
+    }
+
+    fn write_with_places(self, raw: &[u8], out: &mut Vec<u8>, mut each: impl FnMut(usize, usize)) {
+        let mut i = 0;
+        while i < raw.len() {
+            let (code, len) = decode(raw, i);
+            if let Some(code) = self.code(code) {
+                push_code(out, code);
+                each(out.len(), i);
+            }
+            i += len;
+        }
     }
 }
 
@@ -232,6 +319,28 @@ mod tests {
         assert_eq!(fold("ŽLUŤOUČKÝ"), "zlutoucky");
         assert_eq!(fold("ПРИВЕТ"), "привет");
         assert_eq!(fold("日本語.txt"), "日本語.txt");
+    }
+
+    #[test]
+    fn cada_forma_guarda_o_que_promete() {
+        let write = |form: Form, text: &str| {
+            let (out, places) = form.with_places(text.as_bytes());
+            let mut same = Vec::new();
+            form.write(text.as_bytes(), &mut same);
+            assert_eq!(out, same);
+            assert_eq!(places.len(), out.len() + 1);
+            String::from_utf8(out).unwrap()
+        };
+        let text = "Ação É cafe\u{301} ПРИВЕТ";
+        assert_eq!(write(Form::Loose, text), fold(text));
+        assert_eq!(write(Form::Case, text), "Acao E cafe ПРИВЕТ");
+        assert_eq!(write(Form::Accents, text), "ação é cafe\u{301} привет");
+        assert_eq!(write(Form::Exact, text), text);
+        assert_eq!(write(Form::Ascii, text), "ação É cafe\u{301} ПРИВЕТ");
+        for form in [Form::Loose, Form::Case, Form::Accents, Form::Exact] {
+            assert!(form.with_case(true).keeps_case() && !form.with_case(false).keeps_case());
+            assert_eq!(form.with_case(form.keeps_case()), form);
+        }
     }
 
     #[test]

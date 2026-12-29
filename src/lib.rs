@@ -36,6 +36,7 @@ pub mod pipe;
 #[cfg(windows)]
 pub mod process;
 pub mod protocol;
+pub mod regex;
 pub mod scan;
 pub mod search;
 pub mod server;
