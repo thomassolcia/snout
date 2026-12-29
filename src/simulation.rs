@@ -2419,7 +2419,7 @@ fn lista_do_que_mudou_conta_o_que_houve_em_cada_pasta() {
         let path = temp_index();
         let engine = Engine::new(path.clone(), disks.clone(), |_| {});
         let ask = |owner, words: &str, without: &[&str]| {
-            let ask = Ask::News {
+            let ask = Ask::Latest {
                 words: words.into(),
                 without: without.iter().map(|f| f.to_string()).collect(),
             };
@@ -2431,7 +2431,7 @@ fn lista_do_que_mudou_conta_o_que_houve_em_cada_pasta() {
         // Sem saber quem é não dá para saber o que ele pode ver.
         assert_eq!(ask(None, "", &[]), Reply::Gone);
         let news = |words: &str, without: &[&str]| {
-            let Reply::News(news) = ask(Some(1), words, without) else {
+            let Reply::Latest(news) = ask(Some(1), words, without) else {
                 panic!("esperava a lista");
             };
             assert!(news.is_sorted_by(|a, b| a.time >= b.time));

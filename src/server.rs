@@ -409,7 +409,7 @@ impl<S: Source> Engine<S> {
                 is_known = true;
             }
             let reply = match &request.ask {
-                Ask::News { words, without } => self.news(stream, words, without, request.count),
+                Ask::Latest { words, without } => self.news(stream, words, without, request.count),
                 Ask::Disks => self.disks(),
                 Ask::Alter(alter) => self.alter(stream, *alter),
                 _ => session.answer(self, request),
@@ -545,7 +545,7 @@ impl<S: Source> Engine<S> {
         };
         let most = most.min(MAX_NEWS) as usize;
         self.latest().map_or(Reply::Busy, |latest| {
-            Reply::News(latest.tell(words, without, most, sees))
+            Reply::Latest(latest.tell(words, without, most, sees))
         })
     }
 }
@@ -852,7 +852,7 @@ impl Session {
             }
             Ask::Shared { .. }
             | Ask::Share { .. }
-            | Ask::News { .. }
+            | Ask::Latest { .. }
             | Ask::Disks
             | Ask::Alter(_) => return Reply::Gone,
         }

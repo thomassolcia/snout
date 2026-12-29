@@ -466,12 +466,12 @@ pub fn news(pipe: &str, words: &str, without: &[String]) -> io::Result<Vec<News>
     while !words.is_char_boundary(end) {
         end -= 1;
     }
-    let ask = Ask::News {
+    let ask = Ask::Latest {
         words: words[..end].to_owned(),
         without: without.to_vec(),
     };
     match once(pipe, ask)? {
-        Reply::News(news) => Ok(news),
+        Reply::Latest(news) => Ok(news),
         _ => Err(io::ErrorKind::TimedOut.into()),
     }
 }

@@ -91,7 +91,7 @@ pub enum Ask {
         cost: u32,
     },
     /// O que mudou por último, com todas estas palavras no nome ou na pasta e fora das pastas `without`. Só `count` vale aqui.
-    News {
+    Latest {
         words: String,
         without: Vec<String>,
     },
@@ -190,7 +190,7 @@ pub enum Reply {
     Due(Vec<bool>),
     Done,
     /// Da mais nova para a mais antiga.
-    News(Vec<News>),
+    Latest(Vec<News>),
     Disks(Vec<DiskInfo>),
     /// Não deu, com o número que o Windows dá ao motivo.
     Refused(u32),
@@ -392,7 +392,7 @@ impl Request {
             Ask::Share {
                 is_first, is_last, ..
             } => vec![5, *is_first as u8, *is_last as u8, 0],
-            Ask::News { .. } => vec![10, 0, 0, 0],
+            Ask::Latest { .. } => vec![10, 0, 0, 0],
             Ask::Disks => vec![11, 0, 0, 0],
             Ask::Alter(Alter::LeaveOut(_)) => vec![12, 0, 0, 0],
             Ask::Alter(Alter::TakeIn(_)) => vec![12, 1, 0, 0],
@@ -421,7 +421,7 @@ impl Request {
                 put_text(&mut out, folder.as_bytes());
                 out.extend(bytes);
             }
-            Ask::News { words, without } => {
+            Ask::Latest { words, without } => {
                 put_folders(&mut out, without);
                 out.extend(words.as_bytes());
             }
@@ -466,7 +466,7 @@ impl Request {
                 is_first: order != 0,
                 is_last: descending != 0,
             },
-            10 => Ask::News {
+            10 => Ask::Latest {
                 without: from.folders(MAX_NEWS_WITHOUT)?,
                 words: from.words()?,
             },
@@ -516,7 +516,7 @@ impl Reply {
                 out
             }
             Self::Done => vec![6],
-            Self::News(news) => {
+            Self::Latest(news) => {
                 let mut out = vec![10];
                 out.extend((news.len() as u32).to_le_bytes());
                 news.iter().for_each(|one| put_news(&mut out, one));
@@ -565,7 +565,7 @@ impl Reply {
                 if count > MAX_NEWS {
                     return None;
                 }
-                Self::News((0..count).map(|_| from.news()).collect::<Option<_>>()?)
+                Self::Latest((0..count).map(|_| from.news()).collect::<Option<_>>()?)
             }
             11 => {
                 let count = from.u8()?;
@@ -668,11 +668,11 @@ mod tests {
                 is_last: false,
                 cost: 70_000,
             },
-            Ask::News {
+            Ask::Latest {
                 words: "São João".into(),
                 without: vec![r"C:\Windows".into()],
             },
-            Ask::News {
+            Ask::Latest {
                 words: String::new(),
                 without: Vec::new(),
             },
@@ -747,8 +747,8 @@ mod tests {
             Reply::Refused(5),
             Reply::Disks(Vec::new()),
             Reply::Disks(Standing::ALL.map(disk).into()),
-            Reply::News(Vec::new()),
-            Reply::News(vec![
+            Reply::Latest(Vec::new()),
+            Reply::Latest(vec![
                 news(None, false),
                 news(Some(("b".into(), "D:".into())), true),
             ]),
