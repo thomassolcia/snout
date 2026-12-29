@@ -19,7 +19,7 @@ use crate::kind::{Kind, extension};
 use crate::listing::{self, Listing};
 use crate::mft::fake;
 use crate::protocol::{
-    Ask, MAX_NEWS, MAX_REPLY, Reply, Request, Results, Search, read_message, write_message,
+    Alter, Ask, MAX_NEWS, MAX_REPLY, Reply, Request, Results, Search, read_message, write_message,
 };
 use crate::scan::Scanner;
 use crate::search::{Hits, Order, Query};
@@ -2132,6 +2132,8 @@ fn indice_truncado_ou_adulterado_e_recusado() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// O único que pode mudar os discos do índice.
+const ADMINISTRATOR: u64 = 77;
 /// As pastas com este nome no caminho não são vistas por ninguém.
 const UNSEEN: &str = "node_modules";
 
@@ -2146,6 +2148,8 @@ struct Disks {
     broken: Arc<AtomicBool>,
     /// Discos que chegam e saem.
     turns: Arc<Mutex<Vec<Turn>>>,
+    /// As mudanças que chegaram até aqui.
+    altered: Arc<Mutex<Vec<Alter>>>,
 }
 
 impl Disks {
@@ -2159,6 +2163,7 @@ impl Disks {
             lost: Arc::default(),
             broken: Arc::default(),
             turns: Arc::default(),
+            altered: Arc::default(),
         }
     }
 
@@ -2253,6 +2258,18 @@ impl Source for Disks {
         self.turns.lock().unwrap().pop()
     }
 
+    fn alter(&mut self, alter: Alter) -> io::Result<()> {
+        if let Alter::LeaveOut(serial) = alter {
+            if serial > 1 {
+                return Err(io::Error::from_raw_os_error(21));
+            }
+            let gone = vec![serial as usize];
+            self.turns.lock().unwrap().push(Turn { gone, new: None });
+        }
+        self.altered.lock().unwrap().push(alter);
+        Ok(())
+    }
+
     fn recent(&mut self, volume: &VolumeInfo, read: &mut dyn FnMut(&[Change])) -> io::Result<()> {
         let disks = self.disks.lock().unwrap();
         let past = &disks[volume.serial as usize].past;
@@ -2288,6 +2305,10 @@ impl Write for Talk {
 impl Caller for Talk {
     fn owner(&self) -> Option<u64> {
         self.owner
+    }
+
+    fn is_admin(&self) -> bool {
+        self.owner == Some(ADMINISTRATOR)
     }
 
     fn sight(&self) -> Option<Sight> {
@@ -2417,6 +2438,43 @@ fn lista_do_que_mudou_conta_o_que_houve_em_cada_pasta() {
         drop(engine);
         std::fs::remove_file(path).unwrap();
     }
+}
+
+/// O índice é de todos, então só um administrador tira um disco dele.
+#[test]
+fn so_administrador_muda_os_discos() {
+    let disks = Disks::new(31);
+    let path = temp_index();
+    let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+    engine.tick();
+    let ask = |owner, alter| talk(&engine, owner, vec![Ask::Alter(alter)]).pop().unwrap();
+    let count = |letter: &str| {
+        let search = Ask::Search(Search {
+            text: format!("{letter}:"),
+            ..Default::default()
+        });
+        match talk(&engine, Some(1), vec![search]).pop().unwrap() {
+            Reply::Results(found) => found.total,
+            other => panic!("{other:?}"),
+        }
+    };
+    let before = [count("c"), count("d")];
+    assert!(before.iter().all(|count| *count > 0));
+    for alter in [Alter::LeaveOut(1), Alter::TakeIn(1), Alter::Again] {
+        assert_eq!(ask(Some(1), alter), Reply::Refused(5));
+        assert_eq!(ask(None, alter), Reply::Refused(5));
+    }
+    assert_eq!(*disks.altered.lock().unwrap(), []);
+    assert_eq!([count("c"), count("d")], before);
+
+    let admin = Some(ADMINISTRATOR);
+    assert_eq!(ask(admin, Alter::LeaveOut(9)), Reply::Refused(21));
+    // Já na resposta o disco não está mais lá.
+    assert_eq!(ask(admin, Alter::LeaveOut(1)), Reply::Done);
+    assert_eq!([count("c"), count("d")], [before[0], 0]);
+    assert_eq!(*disks.altered.lock().unwrap(), [Alter::LeaveOut(1)]);
+    drop(engine);
+    std::fs::remove_file(path).unwrap();
 }
 
 /// As pastas de rede são de quem as pôs na busca: foi com a permissão dela que elas foram lidas.

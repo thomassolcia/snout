@@ -15,9 +15,11 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{
-    AccessCheck, DACL_SECURITY_INFORMATION, GENERIC_MAPPING, GROUP_SECURITY_INFORMATION,
-    GetKernelObjectSecurity, GetLengthSid, GetTokenInformation, OWNER_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, RevertToSelf, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    AccessCheck, CheckTokenMembership, CreateWellKnownSid, DACL_SECURITY_INFORMATION,
+    GENERIC_MAPPING, GROUP_SECURITY_INFORMATION, GetKernelObjectSecurity, GetLengthSid,
+    GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, RevertToSelf,
+    SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    WinBuiltinAdministratorsSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ALL_ACCESS, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_FIRST_PIPE_INSTANCE,
@@ -210,7 +212,25 @@ fn can_list(token: &OwnedHandle, folder: &str) -> bool {
     ok != 0 && is_fine != 0
 }
 
+/// Se esta pessoa abriu o programa como administrador. Ser do grupo não basta: sem a confirmação do Windows, o programa roda sem esse direito.
+fn is_admin(token: Option<&OwnedHandle>) -> bool {
+    let mut group = [0u64; SECURITY_MAX_SID_SIZE.div_ceil(8) as usize];
+    let (mut size, mut is_member) = (size_of_val(&group) as u32, 0);
+    let token = token.map_or(std::ptr::null_mut(), AsRawHandle::as_raw_handle);
+    let (none, group) = (std::ptr::null_mut(), group.as_mut_ptr().cast());
+    // SAFETY: o buffer tem o maior tamanho que o número de um grupo pode ter. Um token nulo quer dizer o deste programa.
+    let ok = unsafe {
+        CreateWellKnownSid(WinBuiltinAdministratorsSid, none, group, &mut size) != 0
+            && CheckTokenMembership(token, group, &mut is_member) != 0
+    };
+    ok && is_member != 0
+}
+
 impl Caller for File {
+    fn is_admin(&self) -> bool {
+        token(self).is_some_and(|token| is_admin(Some(&token)))
+    }
+
     fn sight(&self) -> Option<Sight> {
         let token = token(self)?;
         Some(Box::new(move |folder| can_list(&token, folder)))
@@ -288,6 +308,7 @@ mod tests {
         let mut stream = listener.accept().unwrap();
         window.write_all(&[1]).unwrap();
         stream.read_exact(&mut [0]).unwrap();
+        assert_eq!(stream.is_admin(), is_admin(None));
         let sees = stream.sight().unwrap();
         let path = |name: &str| base.join(name).to_str().unwrap().to_owned();
         assert!(sees(&path("aberta")));

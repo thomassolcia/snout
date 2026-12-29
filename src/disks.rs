@@ -10,6 +10,7 @@ use crate::index::VolumeInfo;
 use crate::journal::Change;
 use crate::listing::Listing;
 use crate::pipe::wide;
+use crate::protocol::{Alter, DiskInfo, Standing};
 use crate::server::{Reading, Source, Turn};
 use crate::volume::{Volume, index_volumes};
 use std::fs::File;
@@ -19,7 +20,9 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{ERROR_NO_MEDIA_IN_DRIVE, ERROR_NOT_READY};
+use windows_sys::Win32::Foundation::{
+    ERROR_NO_MEDIA_IN_DRIVE, ERROR_NOT_READY, ERROR_NOT_SUPPORTED,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
 };
@@ -27,6 +30,8 @@ use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, Set
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::IOCTL_STORAGE_CHECK_VERIFY2;
 
+/// Onde fica guardado o que está fora da busca, ao lado do índice.
+const LEFT_OUT: &str = "left-out.txt";
 /// De quanto em quanto tempo olhar de novo cada letra. Uma letra que aparece ou some é notada na hora; isto é para o cartão trocado dentro do mesmo leitor.
 const LOOK_AROUND: Duration = Duration::from_secs(30);
 /// De quanto em quanto tempo perguntar a um pendrive ou leitor se ainda há mídia nele.
@@ -124,6 +129,12 @@ fn look_at(letter: char) -> Option<(u32, String)> {
     };
     let end = system.iter().position(|u| *u == 0)?;
     (ok != 0).then(|| (serial, String::from_utf16_lossy(&system[..end])))
+}
+
+/// Os números dos discos que ficam de fora, um por linha.
+fn numbers(text: &str) -> Vec<u32> {
+    let read = |line: &str| u32::from_str_radix(line.trim(), 16).ok();
+    text.lines().filter_map(read).collect()
 }
 
 fn letters() -> u32 {
@@ -253,6 +264,11 @@ pub struct Disks {
     /// Quem responde. Nos testes, um aparelho de mentira.
     media: fn(u32) -> u32,
     here: Vec<Disk>,
+    /// Os que estão no computador e alguém tirou da busca.
+    aside: Vec<Disk>,
+    /// Quais ficam de fora, pelo número, e onde isso está guardado. Vale também para um disco que não está ligado agora.
+    out: Vec<u32>,
+    out_path: PathBuf,
     /// A leitura em andamento. Uma de cada vez, e nunca segurando as buscas.
     job: Option<Job>,
     /// O disco que acabou de ser lido e ainda não está no catálogo.
@@ -273,6 +289,10 @@ impl Disks {
         let letters = letters();
         let removable = removable(letters);
         let empty = without_media(removable);
+        let out_path = folder.join(LEFT_OUT);
+        let out = std::fs::read_to_string(&out_path).map_or(Vec::new(), |text| numbers(&text));
+        let all = look(letters & !empty, &[]);
+        let (aside, here) = all.into_iter().partition(|disk| out.contains(&disk.serial));
         Self {
             apart: folder.join("disk.snout"),
             letters,
@@ -282,7 +302,10 @@ impl Disks {
             asking: None,
             asked: Instant::now(),
             media: without_media,
-            here: look(letters & !empty, &[]),
+            here,
+            aside,
+            out,
+            out_path,
             job: None,
             ready: None,
             walked: Vec::new(),
@@ -304,7 +327,10 @@ impl Disks {
         }
         (self.letters, self.looked) = (letters, Instant::now());
         self.empty &= letters;
-        self.here = look(letters & !self.empty, &self.here);
+        let before: Vec<Disk> = self.here.iter().chain(&self.aside).copied().collect();
+        let all = look(letters & !self.empty, &before);
+        let out = &self.out;
+        (self.aside, self.here) = all.into_iter().partition(|disk| out.contains(&disk.serial));
         let here = &self.here;
         self.stale.retain(|disk| here.contains(disk));
         self.hurried.retain(|disk| here.contains(disk));
@@ -360,6 +386,8 @@ impl Disks {
             }
             Err(e) => {
                 self.look(true);
+                // Se o diário ainda cobre o que falta, o índice de antes continua servindo.
+                self.stale.retain(|other| *other != disk);
                 // Tirar o disco no meio da leitura não é um problema.
                 if self.here.contains(&disk) {
                     self.refused.push((disk, Instant::now()));
@@ -500,6 +528,62 @@ impl Source for Disks {
         }
     }
 
+    fn disks(&self, catalog: Option<&Catalog>) -> Vec<DiskInfo> {
+        let has = |disk: &Disk| {
+            let volumes = catalog.map_or(&[][..], Catalog::volumes);
+            volumes.iter().any(|info| disk.is(info))
+        };
+        let about = |disk: &Disk, standing| DiskInfo {
+            letter: disk.letter,
+            serial: disk.serial,
+            has_journal: disk.way == Way::Journal,
+            standing,
+        };
+        let here = self.here.iter().map(|disk| {
+            let is_refused = self.refused.iter().any(|(other, _)| other == disk);
+            let standing = match has(disk) {
+                false if is_refused => Standing::Closed,
+                true if !self.stale.contains(disk) => Standing::Ready,
+                _ => Standing::Reading,
+            };
+            about(disk, standing)
+        });
+        let aside = self.aside.iter().map(|disk| about(disk, Standing::Out));
+        let mut all: Vec<DiskInfo> = here.chain(aside).collect();
+        all.sort_by_key(|disk| disk.letter);
+        all
+    }
+
+    fn alter(&mut self, alter: Alter) -> io::Result<()> {
+        let mut out = self.out.clone();
+        match alter {
+            Alter::LeaveOut(serial) => {
+                let refuse = |code: u32| Err(io::Error::from_raw_os_error(code as i32));
+                if !self.here.iter().any(|disk| disk.serial == serial) {
+                    return refuse(ERROR_NOT_READY);
+                }
+                // Sem disco nenhum não haveria índice, e a janela esperaria por ele para sempre.
+                if self.here.iter().all(|disk| disk.serial == serial) {
+                    return refuse(ERROR_NOT_SUPPORTED);
+                }
+                out.push(serial);
+            }
+            Alter::TakeIn(serial) => out.retain(|other| *other != serial),
+            Alter::Again => {
+                self.refused.clear();
+                self.stale.clone_from(&self.here);
+                return Ok(());
+            }
+        }
+        let text: String = out.iter().map(|serial| format!("{serial:08X}\n")).collect();
+        let new = self.out_path.with_extension("new");
+        std::fs::write(&new, text)?;
+        std::fs::rename(new, &self.out_path)?;
+        self.out = out;
+        self.look(true);
+        Ok(())
+    }
+
     fn hurry(&mut self) {
         let walked = self.here.iter().filter(|disk| disk.way == Way::Walk);
         self.hurried = walked.copied().collect();
@@ -555,6 +639,87 @@ mod tests {
         assert_eq!(until(|_| 0, true), None);
         drop(index);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// O disco que alguém tirou da busca sai do índice, continua fora depois de o serviço reiniciar e volta quando pedirem.
+    #[test]
+    fn disco_tirado_continua_fora_ate_alguem_o_por_de_volta() {
+        let folder = std::env::temp_dir().join(format!("snout-de-fora-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut disks = Disks::new(&folder);
+        let system = std::env::var("SystemDrive").unwrap();
+        let letter = system.chars().next().unwrap();
+        let disk = *disks
+            .here
+            .iter()
+            .find(|disk| disk.letter == letter)
+            .unwrap();
+        let other = Disk {
+            letter: '?',
+            serial: !disk.serial,
+            way: Way::Walk,
+        };
+        let state = |disks: &Disks, catalog| {
+            let all = disks.disks(Some(catalog));
+            all.iter()
+                .find(|one| one.letter == letter)
+                .unwrap()
+                .standing
+        };
+        let mut list = Listing::default();
+        list.push(Item {
+            parent: 0,
+            is_dir: true,
+            data: Default::default(),
+            name: system.as_bytes(),
+        });
+        let info = VolumeInfo {
+            journal: 9,
+            ..disk.info()
+        };
+        let index = Fresh::of(&list, folder.join("index.snout"), info).unwrap();
+        let catalog = index.catalog().unwrap();
+        assert_eq!(state(&disks, catalog), Standing::Ready);
+
+        let code = |result: io::Result<()>| result.unwrap_err().raw_os_error().unwrap() as u32;
+        disks.here = vec![disk];
+        assert_eq!(
+            code(disks.alter(Alter::LeaveOut(disk.serial))),
+            ERROR_NOT_SUPPORTED
+        );
+        assert_eq!(
+            code(disks.alter(Alter::LeaveOut(other.serial))),
+            ERROR_NOT_READY
+        );
+        disks.here.push(other);
+        disks.alter(Alter::LeaveOut(disk.serial)).unwrap();
+        assert!(!disks.here.contains(&disk));
+        assert_eq!(state(&disks, catalog), Standing::Out);
+        assert_eq!(disks.turn(catalog).map(|turn| turn.gone), Some(vec![0]));
+
+        let mut disks = Disks::new(&folder);
+        assert_eq!(state(&disks, catalog), Standing::Out);
+        disks.alter(Alter::TakeIn(disk.serial)).unwrap();
+        assert!(disks.here.contains(&disk) && disks.aside.is_empty());
+        assert!(disks.turn(catalog).is_none());
+        assert_eq!(state(&Disks::new(&folder), catalog), Standing::Ready);
+
+        // Ler de novo não tira nada do lugar até o índice novo ficar pronto.
+        disks.alter(Alter::Again).unwrap();
+        assert!(disks.turn(catalog).is_none());
+        assert_eq!(state(&disks, catalog), Standing::Reading);
+        assert!(disks.next(catalog, false).is_some_and(|(_, is_new)| is_new));
+        drop(index);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn linha_estragada_nao_leva_as_outras() {
+        assert_eq!(
+            numbers("1A2B3C4D\r\n\n  ffffffff \nzz\n1\n"),
+            [0x1A2B_3C4D, u32::MAX, 1]
+        );
+        assert_eq!(numbers(""), []);
     }
 
     #[test]

@@ -41,6 +41,10 @@ impl Caller for Talk {
         None
     }
 
+    fn is_admin(&self) -> bool {
+        true
+    }
+
     fn sight(&self) -> Option<Sight> {
         None
     }

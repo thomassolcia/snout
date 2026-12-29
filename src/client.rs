@@ -7,8 +7,8 @@ use crate::chosen::{Chosen, Selection};
 use crate::listing::Listing;
 use crate::pipe::connect;
 use crate::protocol::{
-    Ask, MAX_NEWS, MAX_REPLY, MAX_ROWS, MAX_TEXT, PIECE, Reply, Request, Results, Row, Search,
-    read_message, write_message,
+    Alter, Ask, DiskInfo, MAX_NEWS, MAX_REPLY, MAX_ROWS, MAX_TEXT, PIECE, Reply, Request, Results,
+    Row, Search, read_message, write_message,
 };
 use std::fs::File;
 use std::io;
@@ -391,8 +391,8 @@ impl Shared {
                 }
                 view
             }
-            Ok(Reply::Taken(_) | Reply::Gone | Reply::Due(_) | Reply::Done | Reply::News(_))
-            | Err(_) => empty(Status::Offline),
+            // O resto é resposta de pedidos que esta conversa não faz.
+            Ok(_) | Err(_) => empty(Status::Offline),
         };
         let is_new = *wish.view != view;
         wish.view = Arc::new(view);
@@ -462,28 +462,52 @@ pub fn each_piece(
 
 /// O que mudou por último, do mais novo para o mais antigo. Só o que aconteceu nas pastas que esta pessoa pode ver, fora das que estão em `without`.
 pub fn news(pipe: &str, words: &str, without: &[String]) -> io::Result<Vec<News>> {
-    let mut stream = connect(pipe)?;
     let mut end = words.len().min(MAX_TEXT);
     while !words.is_char_boundary(end) {
         end -= 1;
     }
+    let ask = Ask::News {
+        words: words[..end].to_owned(),
+        without: without.to_vec(),
+    };
+    match once(pipe, ask)? {
+        Reply::News(news) => Ok(news),
+        _ => Err(io::ErrorKind::TimedOut.into()),
+    }
+}
+
+/// Um pedido só, numa conversa que acaba com ele. Espera o serviço terminar o que estiver lendo.
+fn once(pipe: &str, ask: Ask) -> io::Result<Reply> {
+    let mut stream = connect(pipe)?;
     let request = Request {
-        ask: Ask::News {
-            words: words[..end].to_owned(),
-            without: without.to_vec(),
-        },
+        ask,
         list: 0,
         first: 0,
         count: MAX_NEWS,
     };
     for _ in 0..TRIES {
         match talk(&mut stream, &request)? {
-            Reply::News(news) => return Ok(news),
             Reply::Busy => std::thread::sleep(RETRY),
-            _ => break,
+            reply => return Ok(reply),
         }
     }
     Err(io::ErrorKind::TimedOut.into())
+}
+
+pub fn disks(pipe: &str) -> io::Result<Vec<DiskInfo>> {
+    match once(pipe, Ask::Disks)? {
+        Reply::Disks(disks) => Ok(disks),
+        _ => Err(io::ErrorKind::TimedOut.into()),
+    }
+}
+
+/// Muda os discos do índice. O serviço só atende um programa aberto como administrador.
+pub fn alter(pipe: &str, alter: Alter) -> io::Result<()> {
+    match once(pipe, Ask::Alter(alter))? {
+        Reply::Done => Ok(()),
+        Reply::Refused(code) => Err(io::Error::from_raw_os_error(code as i32)),
+        _ => Err(io::ErrorKind::TimedOut.into()),
+    }
 }
 
 /// Acerta com o serviço as pastas de rede desta pessoa e lê as que já estão na hora. O serviço não alcança essas pastas, porque a permissão de entrar nelas é da conta de quem está usando o computador.

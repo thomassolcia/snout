@@ -95,6 +95,43 @@ pub enum Ask {
         words: String,
         without: Vec<String>,
     },
+    /// Os discos deste computador e como cada um está.
+    Disks,
+    /// Só um administrador pode, porque vale para todos.
+    Alter(Alter),
+}
+
+/// Uma mudança nos discos do índice. Um disco é dito pelo número que ganhou ao ser formatado, porque a letra pode passar para outro.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Alter {
+    LeaveOut(u32),
+    TakeIn(u32),
+    /// Ler todos de novo.
+    Again,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Standing {
+    Ready,
+    /// Falta ler, ou está sendo lido de novo.
+    Reading,
+    /// Não deu para ler, como um bloqueado pelo BitLocker.
+    Closed,
+    /// Alguém o tirou da busca.
+    Out,
+}
+
+impl Standing {
+    pub const ALL: [Self; 4] = [Self::Ready, Self::Reading, Self::Closed, Self::Out];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DiskInfo {
+    pub letter: char,
+    pub serial: u32,
+    /// Acompanhado pelo diário, e não relido de tempos em tempos.
+    pub has_journal: bool,
+    pub standing: Standing,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +191,9 @@ pub enum Reply {
     Done,
     /// Da mais nova para a mais antiga.
     News(Vec<News>),
+    Disks(Vec<DiskInfo>),
+    /// Não deu, com o número que o Windows dá ao motivo.
+    Refused(u32),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -201,6 +241,15 @@ impl<'a> Reader<'a> {
         let text = std::mem::take(&mut self.0);
         let is_short = text.len() <= MAX_TEXT;
         String::from_utf8(is_short.then_some(text)?.to_vec()).ok()
+    }
+
+    fn disk(&mut self) -> Option<DiskInfo> {
+        Some(DiskInfo {
+            letter: self.u8()? as char,
+            has_journal: self.u8()? != 0,
+            standing: *Standing::ALL.get(self.u8()? as usize)?,
+            serial: self.u32()?,
+        })
     }
 
     fn news(&mut self) -> Option<News> {
@@ -344,6 +393,10 @@ impl Request {
                 is_first, is_last, ..
             } => vec![5, *is_first as u8, *is_last as u8, 0],
             Ask::News { .. } => vec![10, 0, 0, 0],
+            Ask::Disks => vec![11, 0, 0, 0],
+            Ask::Alter(Alter::LeaveOut(_)) => vec![12, 0, 0, 0],
+            Ask::Alter(Alter::TakeIn(_)) => vec![12, 1, 0, 0],
+            Ask::Alter(Alter::Again) => vec![12, 2, 0, 0],
         };
         out.extend(self.list.to_le_bytes());
         out.extend(self.first.to_le_bytes());
@@ -372,6 +425,10 @@ impl Request {
                 put_folders(&mut out, without);
                 out.extend(words.as_bytes());
             }
+            Ask::Alter(Alter::LeaveOut(serial) | Alter::TakeIn(serial)) => {
+                out.extend(serial.to_le_bytes());
+            }
+            Ask::Disks | Ask::Alter(Alter::Again) => {}
         }
         out
     }
@@ -413,6 +470,13 @@ impl Request {
                 without: from.folders(MAX_NEWS_WITHOUT)?,
                 words: from.words()?,
             },
+            11 => Ask::Disks,
+            12 => Ask::Alter(match order {
+                0 => Alter::LeaveOut(from.u32()?),
+                1 => Alter::TakeIn(from.u32()?),
+                2 => Alter::Again,
+                _ => return None,
+            }),
             _ => return None,
         };
         Some(Self {
@@ -458,6 +522,20 @@ impl Reply {
                 news.iter().for_each(|one| put_news(&mut out, one));
                 out
             }
+            Self::Disks(disks) => {
+                let mut out = vec![11, disks.len() as u8];
+                for disk in disks {
+                    let journal = disk.has_journal as u8;
+                    out.extend([disk.letter as u8, journal, disk.standing as u8]);
+                    out.extend(disk.serial.to_le_bytes());
+                }
+                out
+            }
+            Self::Refused(why) => {
+                let mut out = vec![12];
+                out.extend(why.to_le_bytes());
+                out
+            }
         }
     }
 
@@ -489,6 +567,11 @@ impl Reply {
                 }
                 Self::News((0..count).map(|_| from.news()).collect::<Option<_>>()?)
             }
+            11 => {
+                let count = from.u8()?;
+                Self::Disks((0..count).map(|_| from.disk()).collect::<Option<_>>()?)
+            }
+            12 => Self::Refused(from.u32()?),
             _ => return None,
         })
     }
@@ -593,6 +676,10 @@ mod tests {
                 words: String::new(),
                 without: Vec::new(),
             },
+            Ask::Disks,
+            Ask::Alter(Alter::LeaveOut(0x8000_0001)),
+            Ask::Alter(Alter::TakeIn(7)),
+            Ask::Alter(Alter::Again),
         ]
         .into_iter()
         .chain(kinds)
@@ -617,6 +704,12 @@ mod tests {
             attributes: 0x22,
             name: name.into(),
             folder: folder.into(),
+        };
+        let disk = |standing| DiskInfo {
+            letter: 'C',
+            serial: 0xFEDC_BA98,
+            has_journal: standing == Standing::Ready,
+            standing,
         };
         let news = |before, is_dir| News {
             event: Event::Moved,
@@ -651,6 +744,9 @@ mod tests {
             Reply::Gone,
             Reply::Due(vec![true, false]),
             Reply::Done,
+            Reply::Refused(5),
+            Reply::Disks(Vec::new()),
+            Reply::Disks(Standing::ALL.map(disk).into()),
             Reply::News(Vec::new()),
             Reply::News(vec![
                 news(None, false),

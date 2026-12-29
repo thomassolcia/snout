@@ -11,8 +11,8 @@ use crate::index::VolumeInfo;
 use crate::journal::Change;
 use crate::listing::{LARGEST, Listing};
 use crate::protocol::{
-    Ask, MAX_NEWS, MAX_REQUEST, MAX_ROWS, MAX_SHARED, Reply, Request, Results, Row, Search,
-    read_message, write_message,
+    Alter, Ask, DiskInfo, MAX_NEWS, MAX_REQUEST, MAX_ROWS, MAX_SHARED, Reply, Request, Results,
+    Row, Search, read_message, write_message,
 };
 use crate::search::{Hits, Order, Query};
 use std::collections::HashMap;
@@ -60,6 +60,16 @@ pub trait Source: Send {
 
     /// A janela acabou de mexer num arquivo.
     fn hurry(&mut self) {}
+
+    /// Os discos que há agora, também os que alguém deixou de fora.
+    fn disks(&self, _: Option<&Catalog>) -> Vec<DiskInfo> {
+        Vec::new()
+    }
+
+    /// Muda os discos do índice. O efeito aparece aos poucos, em [`Source::follow`] e [`Source::turn`], e o índice de antes vale até lá.
+    fn alter(&mut self, _: Alter) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 
     /// Entrega o fim do diário deste volume, um pedaço de cada vez, do mais antigo para o mais novo. Quem não tem diário não entrega nada.
     fn recent(&mut self, _: &VolumeInfo, _: &mut dyn FnMut(&[Change])) -> io::Result<()> {
@@ -109,6 +119,9 @@ pub type Sight = Box<dyn Fn(&str) -> bool>;
 pub trait Caller: Read + Write {
     /// Um número só desta pessoa, ou nada se não der para saber. Só pode ser perguntado depois da primeira mensagem.
     fn owner(&self) -> Option<u64>;
+
+    /// Se este programa foi aberto como administrador.
+    fn is_admin(&self) -> bool;
 
     /// Quem diz se esta pessoa pode ver o que há numa pasta deste computador. Também só depois da primeira mensagem.
     fn sight(&self) -> Option<Sight>;
@@ -397,6 +410,8 @@ impl<S: Source> Engine<S> {
             }
             let reply = match &request.ask {
                 Ask::News { words, without } => self.news(stream, words, without, request.count),
+                Ask::Disks => self.disks(),
+                Ask::Alter(alter) => self.alter(stream, *alter),
                 _ => session.answer(self, request),
             };
             let reply = reply.encode();
@@ -469,7 +484,41 @@ impl<S: Source> Engine<S> {
     }
 }
 
+/// O número do Windows para "acesso negado".
+const DENIED: u32 = 5;
+
 impl<S: Source> Engine<S> {
+    fn disks(&self) -> Reply {
+        let mut state = self.lock();
+        state.follow(self, true);
+        let source = state.source.as_ref();
+        source.map_or(Reply::Busy, |source| {
+            Reply::Disks(source.disks(state.catalog.as_ref()))
+        })
+    }
+
+    /// Muda os discos do índice, que é de todos os usuários.
+    fn alter(&self, stream: &impl Caller, alter: Alter) -> Reply {
+        if !stream.is_admin() {
+            return Reply::Refused(DENIED);
+        }
+        let mut state = self.lock();
+        let Some(source) = &mut state.source else {
+            return Reply::Busy;
+        };
+        if let Err(e) = source.alter(alter) {
+            return Reply::Refused(e.raw_os_error().map_or(1, |code| code as u32));
+        }
+        (self.log)(&match alter {
+            Alter::LeaveOut(serial) => format!("disk {serial:08X} left out by an administrator"),
+            Alter::TakeIn(serial) => format!("disk {serial:08X} back in the index"),
+            Alter::Again => "reading every disk again".to_owned(),
+        });
+        state.follow(self, true);
+        self.hurry();
+        Reply::Done
+    }
+
     /// O que mudou por último, a tempo de quem pede saber do que acabou de acontecer.
     fn latest(&self) -> Option<Latest> {
         let mut state = self.lock();
@@ -801,7 +850,11 @@ impl Session {
                 let items = found.take(catalog, &chosen, range, descending);
                 return Reply::Taken(items.into_iter().map(|i| row(catalog, i)).collect());
             }
-            Ask::Shared { .. } | Ask::Share { .. } | Ask::News { .. } => return Reply::Gone,
+            Ask::Shared { .. }
+            | Ask::Share { .. }
+            | Ask::News { .. }
+            | Ask::Disks
+            | Ask::Alter(_) => return Reply::Gone,
         }
 
         let is_current = self

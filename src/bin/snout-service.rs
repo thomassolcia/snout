@@ -1,7 +1,11 @@
 //! O serviço do Windows e a linha de comando do motor.
 
 #[cfg(windows)]
-use snout::service;
+use snout::{
+    client,
+    protocol::{Alter, PIPE},
+    service,
+};
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -14,6 +18,10 @@ fn main() -> std::process::ExitCode {
         ["install"] => cli::install(),
         ["uninstall"] => cli::uninstall(),
         ["serve", folder] => service::attend_here(std::path::Path::new(folder)),
+        ["disks"] => cli::disks(),
+        ["leave-out", serial] => cli::alter(serial, Alter::LeaveOut),
+        ["take-in", serial] => cli::alter(serial, Alter::TakeIn),
+        ["rebuild"] => client::alter(PIPE, Alter::Again),
         [service::ARGUMENT] => service::run(),
         _ => {
             eprintln!("{}", cli::USAGE);
@@ -39,7 +47,8 @@ fn main() {
 mod cli {
     use snout::catalog::Catalog;
     use snout::changes::{Latest, REASONS};
-    use snout::protocol::MAX_NEWS;
+    use snout::client;
+    use snout::protocol::{Alter, MAX_NEWS, PIPE};
     use snout::search::{Order, Query};
     use snout::volume::{Volume, index_volumes};
     use std::io::{self, BufRead, Write};
@@ -51,6 +60,10 @@ mod cli {
   snout-service install                      copy to Program Files and start the service (administrator)
   snout-service uninstall                    undo the installation (administrator)
   snout-service serve <folder>               act as the service in this terminal (administrator)
+  snout-service disks                        list the disks the service knows, with their numbers
+  snout-service leave-out <number>           take a disk out of everyone's search (administrator)
+  snout-service take-in <number>             put it back (administrator)
+  snout-service rebuild                      read every disk again (administrator)
   snout-service index <index> <letters...>   read the volumes and write the index (administrator)
   snout-service search <index> <terms...>    search a written index
   snout-service watch <index>                follow changes and answer searches typed here (administrator)
@@ -80,6 +93,25 @@ mod cli {
         snout::setup::uninstall()?;
         println!("service, programs and index removed");
         Ok(())
+    }
+
+    pub fn disks() -> io::Result<()> {
+        for disk in client::disks(PIPE)? {
+            let standing = format!("{:?}", disk.standing).to_lowercase();
+            let way = if disk.has_journal {
+                "journal"
+            } else {
+                "folders"
+            };
+            println!("{}: {:08X}  {way:<8} {standing}", disk.letter, disk.serial);
+        }
+        Ok(())
+    }
+
+    pub fn alter(serial: &str, what: impl Fn(u32) -> Alter) -> io::Result<()> {
+        let serial = u32::from_str_radix(serial, 16)
+            .map_err(|_| io::Error::other(format!("\"{serial}\" is not the number of a disk")))?;
+        client::alter(PIPE, what(serial))
     }
 
     pub fn index(index: &str, letters: &[&str]) -> io::Result<()> {

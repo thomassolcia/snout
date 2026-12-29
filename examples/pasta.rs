@@ -19,7 +19,7 @@ mod windows {
         CLOSE, Change, FILE_CREATE, FILE_DELETE, RENAME_NEW_NAME, RENAME_OLD_NAME,
     };
     use snout::pipe::Listener;
-    use snout::protocol::PIPE;
+    use snout::protocol::{Alter, DiskInfo, PIPE, Standing};
     use snout::server::{Engine, Source};
     use std::fs::Metadata;
     use std::io;
@@ -29,6 +29,19 @@ mod windows {
     struct Folder {
         path: PathBuf,
         past: Vec<Change>,
+        disks: Vec<DiskInfo>,
+    }
+
+    /// Discos inventados, um de cada jeito.
+    fn invented() -> Vec<DiskInfo> {
+        let letters = ['C', 'D', 'E', 'F'].into_iter().zip(Standing::ALL);
+        let about = |(letter, standing)| DiskInfo {
+            letter,
+            serial: letter as u32,
+            has_journal: true,
+            standing,
+        };
+        letters.map(about).collect()
     }
 
     struct Walk {
@@ -134,6 +147,22 @@ mod windows {
             Ok(true)
         }
 
+        fn disks(&self, _: Option<&Catalog>) -> Vec<DiskInfo> {
+            self.disks.clone()
+        }
+
+        fn alter(&mut self, alter: Alter) -> io::Result<()> {
+            for disk in &mut self.disks {
+                disk.standing = match alter {
+                    Alter::LeaveOut(serial) if serial == disk.serial => Standing::Out,
+                    Alter::TakeIn(serial) if serial == disk.serial => Standing::Reading,
+                    Alter::Again if disk.standing != Standing::Out => Standing::Reading,
+                    _ => continue,
+                };
+            }
+            Ok(())
+        }
+
         fn recent(&mut self, _: &VolumeInfo, read: &mut dyn FnMut(&[Change])) -> io::Result<()> {
             read(&self.past);
             Ok(())
@@ -151,6 +180,7 @@ mod windows {
             Folder {
                 path: PathBuf::from(folder),
                 past: Vec::new(),
+                disks: invented(),
             },
             |text| println!("{text}"),
         )));
