@@ -636,7 +636,10 @@ unsafe extern "system" fn list_procedure(
             },
             // O campo em que se edita o nome.
             WM_CTLCOLOREDIT => return app.color_control(w as HDC, l as HWND),
-            WM_SETCURSOR if l as u32 & 0xFFFF == HTCLIENT && app.is_on_link() => {
+            // O título das colunas e o campo em que se edita o nome também passam por aqui.
+            WM_SETCURSOR
+                if w as HWND == window && l as u32 & 0xFFFF == HTCLIENT && app.is_on_link() =>
+            {
                 SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_HAND));
                 return 1;
             }
