@@ -15,7 +15,7 @@ use crate::history;
 use crate::shell::{self, ShellMenu};
 use crate::start::Start;
 use crate::tastes::{Taste, Tastes};
-use snout::design::{SEARCH as LENS, STAR, sign};
+use snout::design::{SEARCH as LENS, STAR, TIGHT, sign};
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
 use snout::prefs;
@@ -96,6 +96,14 @@ pub enum Sub {
     Windows,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
     Explorer,
+}
+
+/// O destino escolhido para um favorito.
+#[derive(Debug, PartialEq)]
+pub enum Folder {
+    Out,
+    In(String),
+    New,
 }
 
 use Command::*;
@@ -554,9 +562,10 @@ fn favorite_line(t: &Text, this: &Favorite) -> String {
     }
 }
 
+/// Tira tudo do menu, com os submenus que ele tiver.
 fn clear(menu: HMENU) {
     // SAFETY: a chamada recusa um menu que não existe.
-    unsafe { while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {} }
+    unsafe { while DeleteMenu(menu, 0, MF_BYPOSITION) != 0 {} }
 }
 impl App {
     /// Monta a barra de cima. As linhas guardam o tamanho e o jeito de se desenhar, então ela é refeita quando muda o tema ou a escala do monitor.
@@ -699,20 +708,76 @@ impl App {
             Ok(all) => all,
             Err(_) => return self.put_note(menu, text().failed, NOTE),
         };
-        for (at, this) in all.iter().take(favorites::MOST).enumerate() {
-            let command = Command::Favorite(at);
-            let piece = Piece {
-                label: &favorite_line(text(), this),
-                id: number(command),
-                symbol: this.kind.map_or(LENS, |kind| kind_symbol(Some(kind))),
-                mark: mark(command),
-                ..Piece::default()
-            };
-            self.put(menu, piece);
+        let mut at = 0;
+        for group in all.chunk_by(Favorite::is_beside) {
+            let folder = &group[0].folder;
+            let inside = (!folder.is_empty()).then(|| self.popup(&[]));
+            for this in group {
+                let command = Command::Favorite(at);
+                let piece = Piece {
+                    label: &favorite_line(text(), this),
+                    id: number(command),
+                    symbol: this.kind.map_or(LENS, |kind| kind_symbol(Some(kind))),
+                    mark: mark(command),
+                    ..Piece::default()
+                };
+                self.put(inside.unwrap_or(menu), piece);
+                at += 1;
+            }
+            if inside.is_some() {
+                let piece = Piece {
+                    label: &as_line(folder),
+                    sub: inside,
+                    symbol: sign::FOLDER,
+                    ..Piece::default()
+                };
+                self.put(menu, piece);
+            }
         }
     }
 
-    /// As buscas guardadas, logo abaixo da seta.
+    /// Pergunta em que pasta pôr um favorito, embaixo do botão da tela que está aberta. `now` é a pasta em que ele está. `None` se a pessoa desistiu.
+    pub fn folder_menu(&self, button: HWND, folders: &[String], now: &str) -> Option<Folder> {
+        let t = text();
+        let menu = self.popup(&[]);
+        // Depois dos números dos comandos, senão a abertura do menu tomaria estas linhas por eles.
+        let first = commands().count() as u32 + 1;
+        let put = |label: &str, at: usize, mark: Mark, is_on: bool| {
+            let piece = Piece {
+                label,
+                id: first + at as u32,
+                mark,
+                is_on,
+                ..Piece::default()
+            };
+            self.put(menu, piece);
+        };
+        put(t.no_folder, 0, Mark::Dot, now.is_empty());
+        for (at, folder) in folders.iter().enumerate() {
+            put(&as_line(folder), at + 1, Mark::Dot, folder == now);
+        }
+        self.put(menu, Piece::default());
+        put(t.new_folder, folders.len() + 1, Mark::Never, false);
+        let mut area = RECT::default();
+        // SAFETY: a chamada só preenche o retângulo, e o menu foi criado aqui.
+        let picked = unsafe {
+            GetWindowRect(button, &mut area);
+            let at = POINT {
+                x: area.left,
+                y: area.bottom + self.scale(TIGHT),
+            };
+            let picked = self.show(menu, at, TPM_LEFTALIGN);
+            DestroyMenu(menu);
+            picked
+        };
+        let at = picked.checked_sub(first)? as usize;
+        Some(match at.checked_sub(1) {
+            None => Folder::Out,
+            Some(at) => folders.get(at).cloned().map_or(Folder::New, Folder::In),
+        })
+    }
+
+    /// As buscas guardadas, logo abaixo da seta.    /// As buscas guardadas, logo abaixo da seta.
     pub fn past_menu(&self, by_key: bool) {
         let (mut at, side) = under(&self.past_button());
         // SAFETY: o menu é criado e destruído aqui, e as mensagens são para a nossa janela.

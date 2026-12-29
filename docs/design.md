@@ -98,6 +98,8 @@ A linha apontada usa `chosen`, e não `hover`, porque num menu o mouse e o tecla
 
 As buscas sugeridas embaixo do campo têm o desenho de um menu, com o relógio na coluna da lupa e o texto na coluna do que se digita. A linha apontada também usa `chosen`. Elas não ocupam a largura do campo inteiro, porque estão na frente dos resultados, e é neles que a pessoa está de olho.
 
+Numa lista com pastas, como a de Organizar favoritos, a pasta é uma linha comum com o símbolo na frente, e o que está nela começa onde começa o nome dela. Quem não enxerga o recuo ouve o nome da pasta no fim da linha.
+
 ## Estados
 
 Tudo o que se clica responde ao mouse antes do clique, com um fundo (`hover` ou, dentro do campo, `chosen`). O botão principal escurece um pouco, e mais quando apertado. O que está apagado não responde, e o contorno dele quase some. Um botão que abriu um menu continua aceso até o menu fechar. O contorno âmbar de foco só aparece quando a cor da linha não basta para dizer onde o teclado está. Num botão ele tem 2, porque o contorno comum já tem 1, e no botão principal vai por dentro e escuro, porque âmbar sobre âmbar não se vê.

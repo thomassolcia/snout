@@ -157,6 +157,15 @@ pub struct Text {
     /// O que se liga e desliga, na ordem de `Taste`, e o nome da lista de sugestões para um leitor de tela.
     pub tastes: [&'static str; 1],
     pub hints_title: &'static str,
+    /// As pastas de favoritos. O asterisco é o lugar do nome da pasta, na frase que um leitor de tela diz.
+    pub folder_button: &'static str,
+    pub no_folder: &'static str,
+    pub new_folder: &'static str,
+    pub new_folder_name: &'static str,
+    pub folder_row: &'static str,
+    pub folder_note: &'static str,
+    pub folder_taken: &'static str,
+    pub folder_undone: &'static str,
 
     pub help_title: &'static str,
     /// Como se busca e o que fazer com os exemplos.
@@ -334,7 +343,7 @@ static PORTUGUESE: Text = Text {
     organize: "&Organizar favoritos…",
     organize_title: "Organizar favoritos",
     organize_note: "Eles aparecem no menu Favoritos nesta ordem.",
-    organize_keys: "F2 muda o nome, Alt+↑ e Alt+↓ mudam a ordem, e Del tira.",
+    organize_keys: "F2 muda o nome, Alt+↑ e Alt+↓ mudam a ordem, e Del tira. De uma pasta, tira só ela.",
     move_up: "Subir",
     move_down: "Descer",
     name_title: "Nome",
@@ -417,6 +426,14 @@ static PORTUGUESE: Text = Text {
     ],
     tastes: ["&Sugerir ao digitar"],
     hints_title: "Buscas do histórico",
+    folder_button: "Pasta…",
+    no_folder: "&Fora de pastas",
+    new_folder: "&Nova pasta",
+    new_folder_name: "Nova pasta",
+    folder_row: "pasta *",
+    folder_note: "A pasta some quando o último favorito sai dela.",
+    folder_taken: "Já existe uma pasta com esse nome.",
+    folder_undone: "A pasta saiu, e os favoritos dela ficaram.",
 
     help_title: "Como buscar",
     help_notes: [
@@ -625,7 +642,7 @@ static ENGLISH: Text = Text {
     organize: "&Organize favorites…",
     organize_title: "Organize favorites",
     organize_note: "They appear in the Favorites menu in this order.",
-    organize_keys: "F2 renames, Alt+↑ and Alt+↓ change the order, and Del removes.",
+    organize_keys: "F2 renames, Alt+↑ and Alt+↓ change the order, and Del removes. On a folder, only the folder.",
     move_up: "Move up",
     move_down: "Move down",
     name_title: "Name",
@@ -708,6 +725,14 @@ static ENGLISH: Text = Text {
     ],
     tastes: ["&Suggest while typing"],
     hints_title: "Past searches",
+    folder_button: "Folder…",
+    no_folder: "N&ot in a folder",
+    new_folder: "&New folder",
+    new_folder_name: "New folder",
+    folder_row: "folder *",
+    folder_note: "The folder goes away when its last favorite leaves it.",
+    folder_taken: "There is already a folder with that name.",
+    folder_undone: "The folder is gone, and its favorites are still here.",
 
     help_title: "How to search",
     help_notes: [

@@ -47,6 +47,8 @@ pub struct Piece<'a> {
     pub symbol: u16,
     pub mark: Mark,
     pub is_off: bool,
+    /// Já está valendo. Nos menus de comandos quem acerta isto é a abertura do menu.
+    pub is_on: bool,
 }
 
 impl Piece<'_> {
@@ -64,7 +66,8 @@ impl Piece<'_> {
         } else {
             item.fMask |= MIIM_STRING | MIIM_STATE;
             item.dwTypeData = label.as_mut_ptr();
-            item.fState = if self.is_off { MFS_DISABLED } else { 0 };
+            item.fState = if self.is_off { MFS_DISABLED } else { 0 }
+                | if self.is_on { MFS_CHECKED } else { 0 };
         }
         if self.mark == Mark::Dot {
             item.fType |= MFT_RADIOCHECK;

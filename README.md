@@ -125,6 +125,8 @@ A estrela do campo, Ctrl+D ou o menu Favoritos guardam a busca atual, e o mesmo 
 
 "Organizar favoritos", no mesmo menu ou com Ctrl+Shift+D, dá um nome a cada um e muda a ordem. Sem nome, o menu mostra a própria busca. Tudo vale na hora, sem botão de confirmar, e o nome é guardado enquanto se escreve. Quem tira um favorito sem querer e o guarda de novo em seguida recebe de volta o nome e o lugar que ele tinha.
 
+O botão "Pasta…" da mesma tela põe o favorito numa pasta, que vira um submenu no menu Favoritos. A pasta existe enquanto houver algum favorito nela. Mudar o nome dela, subir ou descer vale para todos de uma vez, e tirá-la só solta os favoritos. Uma versão do Snout de antes das pastas não mostra os que estão numa, mas também não os apaga.
+
 Nada sai dessa lista sozinho. São até 30, e com ela cheia o Snout avisa em vez de esquecer o mais antigo. Se o registro não puder ser lido, ele mostra o erro e não grava por cima.
 
 Eles ficam no mesmo lugar do histórico e também são apagados ao desinstalar.
@@ -238,7 +240,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
 - A busca por data olha só a data de modificação, e por dia. Não há hora, nem data de criação ou de acesso.
 - Só dá para limpar o histórico todo de uma vez.
-- A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e não há pastas para agrupá-los. Para mudar a busca de um, é preciso tirar e guardar outra.
+- A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e uma pasta não tem outra dentro. Para mudar a busca de um, é preciso tirar e guardar outra.
 - São até 30 pastas fora da busca, e elas são guardadas pelo caminho: uma que mude de nome ou de lugar volta a aparecer. O tamanho mostrado nas pastas que as contêm não muda.
 - Se outro programa ficar com a combinação de teclas antes do Snout, só a tela de opções avisa.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
