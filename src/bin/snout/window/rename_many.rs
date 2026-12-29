@@ -99,7 +99,7 @@ impl App {
     /// Como terminou: quantos mudaram, ou por que nenhum mudou.
     pub fn renamed_many(&self, count: usize) {
         let t = text();
-        let Some(failure) = actions::rename_failure() else {
+        let Some(failure) = actions::rename_failure(self.window) else {
             return self.say(renamed(t, count));
         };
         let (title, body) = if failure.is_undone {

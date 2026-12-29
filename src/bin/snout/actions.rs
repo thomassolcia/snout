@@ -289,6 +289,28 @@ pub fn rename(row: &Row, name: &str, window: HWND) {
     });
 }
 
+/// O que uma thread deixou para a janela que a mandou trabalhar. Há várias no mesmo processo, e uma não pode contar o problema da outra.
+struct Mail<T>(Mutex<Vec<(isize, T)>>);
+
+impl<T> Mail<T> {
+    const fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+
+    /// Fica no lugar do que ainda houvesse para esta janela.
+    fn leave(&self, window: isize, what: Option<T>) {
+        let mut all = self.0.lock().unwrap();
+        all.retain(|(to, _)| *to != window);
+        all.extend(what.map(|what| (window, what)));
+    }
+
+    fn take(&self, window: isize) -> Option<T> {
+        let mut all = self.0.lock().unwrap();
+        let at = all.iter().position(|(to, _)| *to == window)?;
+        Some(all.swap_remove(at).1)
+    }
+}
+
 /// Os nomes novos de vários terminaram de ser postos. `w` é quantos.
 pub const RENAMED: u32 = WM_APP + 22;
 
@@ -301,10 +323,10 @@ pub struct Failure {
     pub is_undone: bool,
 }
 
-static FAILURE: Mutex<Option<Failure>> = Mutex::new(None);
+static FAILURES: Mail<Failure> = Mail::new();
 
-pub fn rename_failure() -> Option<Failure> {
-    FAILURE.lock().unwrap().take()
+pub fn rename_failure(window: HWND) -> Option<Failure> {
+    FAILURES.take(window as isize)
 }
 
 /// Põe os nomes novos em todos ou em nenhum: se um não der, os que já mudaram voltam.
@@ -327,7 +349,7 @@ pub fn rename_many(rows: &[Row], names: &[String], window: HWND) {
         let window = window as HWND;
         let failure = rename_steps(window, &steps);
         let is_done = failure.is_none();
-        *FAILURE.lock().unwrap() = failure;
+        FAILURES.leave(window as isize, failure);
         let changed = moves.iter().filter(|(old, new)| old != new);
         if is_done {
             // Os de um troca-troca não podem se ler depois de já trocados.
@@ -344,17 +366,17 @@ pub fn rename_many(rows: &[Row], names: &[String], window: HWND) {
 /// As datas terminaram de mudar. `w` é em quantos.
 pub const DATED: u32 = WM_APP + 23;
 
-static MISSED: Mutex<Option<Missed>> = Mutex::new(None);
+static MISSED: Mail<Missed> = Mail::new();
 
-pub fn missed_dates() -> Option<Missed> {
-    MISSED.lock().unwrap().take()
+pub fn missed_dates(window: HWND) -> Option<Missed> {
+    MISSED.take(window as isize)
 }
 
 pub fn change_dates(rows: &[Row], dates: Dates, window: HWND) {
     let (rows, window) = (rows.to_vec(), window as isize);
     in_background(move || {
         let (done, missed) = dates::write_all(&rows, dates);
-        *MISSED.lock().unwrap() = missed;
+        MISSED.leave(window, missed);
         // SAFETY: as chamadas só deixam recados, e uma janela que já fechou não os recebe.
         unsafe {
             PostMessageW(window as HWND, CHANGED, 0, 0);
@@ -539,6 +561,19 @@ unsafe fn put(format: u32, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cada_janela_so_ouve_o_que_e_dela() {
+        let mail = Mail::new();
+        mail.leave(1, Some("um"));
+        mail.leave(2, Some("dois"));
+        assert_eq!(mail.take(3), None);
+        assert_eq!(mail.take(1), Some("um"));
+        assert_eq!(mail.take(1), None);
+        // Quando a segunda tentativa dá certo, o problema da primeira não pode aparecer.
+        mail.leave(2, None);
+        assert_eq!(mail.take(2), None);
+    }
 
     #[test]
     fn so_o_que_nao_mexe_no_arquivo_vale_sem_escolher() {

@@ -73,7 +73,7 @@ impl App {
     /// Como terminou: em quantos mudaram, ou por que algum ficou como estava.
     pub fn dated(&self, count: usize) {
         let t = text();
-        match actions::missed_dates() {
+        match actions::missed_dates(self.window) {
             Some(missed) => self.tell(t.dates_failed, &failure(t, &missed)),
             None => self.say(done(t, count)),
         }
