@@ -7,9 +7,9 @@
 use crate::actions::bytes_of;
 use crate::image::Picture;
 use snout::com::{Object, This, check};
+use snout::process::Process;
 use std::ffi::c_void;
 use std::io::{self, Read, Write};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS,
@@ -41,21 +41,14 @@ pub struct Page {
 
 /// Pede a página `at`, ou a última se não houver tantas, do tamanho que couber em `wide` por `tall`. O caminho vem sem o zero do fim.
 pub fn page(path: &[u16], at: u32, wide: i32, tall: i32) -> io::Result<Page> {
-    let mut child = Command::new(std::env::current_exe()?)
-        .args([ARGUMENT, &at.to_string()])
-        .args([wide, tall].map(|n| n.to_string()))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    // O caminho vai pela entrada, porque pode ter letras que a linha de comando não aceita. Ela fecha no fim desta conta, e é isso que faz o outro lado começar.
-    let sent = child
-        .stdin
-        .take()
-        .map(|mut to| to.write_all(&bytes_of(path)));
-    let done = child.wait_with_output()?;
-    sent.transpose()?;
-    read(&done.stdout).ok_or_else(|| io::ErrorKind::InvalidData.into())
+    let arguments = format!("{ARGUMENT} {at} {wide} {tall}");
+    let mut talk = Process::talk(&std::env::current_exe()?, &arguments, false)?;
+    // O caminho vai pela entrada, porque pode ter letras que a linha de comando não aceita. O outro lado só começa quando ela fecha.
+    talk.to.write_all(&bytes_of(path))?;
+    drop(talk.to);
+    let mut answer = Vec::new();
+    talk.from.read_to_end(&mut answer)?;
+    read(&answer).ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
 /// O outro lado de [`page`]: desenha e escreve na saída a posição, o total e a imagem.
