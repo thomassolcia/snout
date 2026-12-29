@@ -952,6 +952,10 @@ impl App {
         // SAFETY: a janela é nossa.
         unsafe { ShowWindow(self.window, SW_HIDE) };
         self.go_quiet(true);
+        if self.is_growing() {
+            // Quem fechou a janela não está esperando o resultado. Uma minimizada continua lendo.
+            self.stop_sifting();
+        }
         snout::memory::give_back();
         true
     }
@@ -2144,7 +2148,14 @@ impl App {
         }
     }
 
+    /// Se a leitura que faz esta lista ainda não terminou. A que só confere o que mudou não conta, porque a lista de antes continua na tela.
+    fn is_growing(&self) -> bool {
+        let is_first = |sift: &Sift| sift.stage() == Stage::Going && !sift.is_again;
+        self.sift.borrow().as_ref().is_some_and(is_first)
+    }
+
     fn sifted(&self) {
+        self.restore_tab();
         self.note();
         if self.view.borrow().total == 0 {
             repaint(self.list);
@@ -2208,10 +2219,10 @@ impl App {
             if view.total > 0 {
                 send(self.list, LVM_ENSUREVISIBLE, 0, 0);
             }
-            self.restore_tab();
         } else if old.list != view.list {
             self.follow_choice(&view);
         }
+        self.restore_tab();
         // Cada clique também traz uma resposta, e ela não muda nenhuma linha.
         let is_same = !is_new && old.list == view.list && old.rows == view.rows;
         if self.has_blank.replace(false) || !is_same || old.status != view.status {
@@ -2549,6 +2560,11 @@ impl App {
             if IsWindowVisible(self.window) == 0 {
                 ShowWindow(self.window, SW_SHOW);
                 self.go_quiet(false);
+                let is_partial =
+                    self.parts.borrow().wants.is_some() || self.extra_order.borrow().is_some();
+                if is_partial && self.sift.borrow().is_none() {
+                    self.search();
+                }
             }
             if IsIconic(self.window) != 0 {
                 ShowWindow(self.window, SW_RESTORE);

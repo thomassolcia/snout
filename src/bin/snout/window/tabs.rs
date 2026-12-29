@@ -172,6 +172,19 @@ impl Tabs {
         }
     }
 
+    /// O que pôr de volta na lista que está na tela, se ela é de uma aba que voltou. Enquanto os arquivos ainda são lidos ela cresce, e os lugares de antes ainda não existem.
+    fn due(&self, serial: u64, is_growing: bool) -> Option<(u32, Kept)> {
+        let mut back = self.back.borrow_mut();
+        let back = back.take_if(|back| back.0 == serial && !is_growing);
+        back.map(|(_, top, kept)| (top, kept))
+    }
+
+    /// O que uma aba ia pôr de volta e ainda não pôs, porque a lista dela não chegou inteira.
+    fn pending(&self, serial: u64) -> Option<(u32, Kept)> {
+        let back = self.back.take().filter(|back| back.0 == serial);
+        back.map(|(_, top, kept)| (top, kept))
+    }
+
     /// A busca e o filtro de uma aba. `None` é a da frente.
     pub fn read<T>(&self, at: usize, with: impl FnOnce(Option<&Tab>) -> T) -> T {
         with(self.shelf.borrow().get(at))
@@ -291,15 +304,15 @@ impl App {
 
     /// O estado da janela, para a aba voltar igual.
     fn as_tab(&self) -> Tab {
-        let (top, kept) = if self.view.borrow().serial == self.serial.get() {
+        let is_here = self.view.borrow().serial == self.serial.get();
+        if is_here {
             self.settle();
-            (self.first_shown(), self.kept())
-        } else {
-            // A lista desta aba ainda não chegou, e o que ela ia pôr de volta continua valendo.
-            let back = self.tabs.back.take();
-            let is_ours = |back: &(u64, u32, Kept)| back.0 == self.serial.get();
-            back.filter(is_ours)
-                .map_or((0, Kept::Nothing), |(_, top, kept)| (top, kept))
+        }
+        let pending = self.tabs.pending(self.serial.get());
+        let (top, kept) = match pending {
+            Some(back) if !is_here || self.is_untouched() => back,
+            _ if is_here => (self.first_shown(), self.kept()),
+            _ => (0, Kept::Nothing),
         };
         Tab {
             text: self.asked.borrow().clone(),
@@ -330,15 +343,22 @@ impl App {
         rows.map_or(Kept::Nothing, |rows| Kept::Many(selection, print(&rows)))
     }
 
-    /// A lista da busca nova chegou: se ela é de uma aba que voltou, põe a rolagem e a escolha como estavam.
+    /// Se a pessoa ainda não rolou a lista nem escolheu nada nela.
+    fn is_untouched(&self) -> bool {
+        self.first_shown() == 0 && self.selection.borrow().items.is_empty()
+    }
+
+    /// A lista da busca nova chegou inteira: se ela é de uma aba que voltou, põe a rolagem e a escolha como estavam.
     pub fn restore_tab(&self) {
         let (serial, list, total) = {
             let view = self.view.borrow();
             (view.serial, view.list, view.total)
         };
-        let back = self.tabs.back.borrow_mut().take_if(|back| back.0 == serial);
-        let Some((_, top, kept)) = back else { return };
-        if total == 0 {
+        let Some((top, kept)) = self.tabs.due(serial, self.is_growing()) else {
+            return;
+        };
+        // Durante uma leitura longa a pessoa pode ter escolhido outra coisa, e é essa que vale.
+        if total == 0 || !self.is_untouched() {
             return;
         }
         self.scroll_to(top.min(total - 1));
@@ -469,6 +489,25 @@ mod tests {
             window.1 = "b".into();
         }
         assert_eq!(window.0.closed.len(), MOST_CLOSED);
+    }
+
+    #[test]
+    fn escolha_da_aba_espera_a_leitura_dos_arquivos_terminar() {
+        let tabs = Tabs::default();
+        let leave = |serial| _ = tabs.back.replace(Some((serial, 40, Kept::All)));
+        leave(7);
+        // A lista de outra busca e a que ainda está crescendo não gastam o que está guardado.
+        assert_eq!(tabs.due(6, false), None);
+        assert_eq!(tabs.due(7, true), None);
+        assert_eq!(tabs.due(7, false), Some((40, Kept::All)));
+        assert_eq!(tabs.due(7, false), None);
+        // Quem troca de aba no meio da leitura também não perde.
+        leave(8);
+        assert_eq!(tabs.due(8, true), None);
+        assert_eq!(tabs.pending(8), Some((40, Kept::All)));
+        leave(9);
+        assert_eq!(tabs.pending(10), None);
+        assert_eq!(tabs.pending(9), None, "o de outra busca não fica guardado");
     }
 
     #[test]
