@@ -200,6 +200,12 @@ A saída segue a página de código do terminal, que é a que o PowerShell e o `
 
 A janela aceita as mesmas opções de busca: `snout.exe -path C:\Fotos -filter imagens -sort size praia` abre já com isso, ou entrega à que estiver aberta.
 
+### No Explorer
+
+Em Arquivo, "Fora da janela" põe uma linha "Pesquisar aqui com o Snout" no botão direito das pastas, dos discos e do espaço vazio dentro de uma pasta. Ela vem desligada, vale só para quem ligou e sai junto com o Snout. No Windows 11 ela fica em "Mostrar mais opções", porque o menu curto só aceita programas instalados de outro jeito.
+
+É só um registro que o Explorer lê ao montar o menu, sem nada do Snout carregado dentro dele.
+
 ### Miniaturas
 
 ![As fotos da pasta de demonstração em grade, com as miniaturas](docs/janela-grade.png)

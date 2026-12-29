@@ -3,6 +3,7 @@
 //! Tudo aqui pede administrador, menos `elevate`, que é por onde uma janela comum pede ao Windows para rodar o resto.
 
 use crate::com::{self, Object, This};
+use crate::explorer;
 use crate::hotkey;
 use crate::pipe::{Access, wide};
 use crate::service::{self, DATA, INDEX, LOG};
@@ -442,6 +443,7 @@ fn announce_path() {
 /// Apaga o que a janela lembra de quem está rodando isto. Quem se tornou administrador com outra conta tem outra parte do registro, então a janela do desinstalador chama de novo como a pessoa que a abriu.
 pub fn forget_settings() -> io::Result<()> {
     hotkey::forget();
+    _ = explorer::forget();
     remove_entry(HKEY_CURRENT_USER, SETTINGS)
 }
 

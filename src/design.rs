@@ -142,6 +142,8 @@ pub mod sign {
     /// Uma folha com uma lupa.
     pub const INSIDE: u16 = 0xE8BC;
     pub const WARNING: u16 = 0xE7BA;
+    /// Uma janela saindo para fora.
+    pub const OUTSIDE: u16 = 0xE8A7;
     pub const HISTORY: u16 = 0xE81C;
     pub const STAR_OFF: u16 = 0xE8D9;
     pub const ORGANIZE: u16 = 0xE70F;

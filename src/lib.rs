@@ -17,6 +17,8 @@ pub mod content;
 pub mod design;
 #[cfg(windows)]
 pub mod disks;
+#[cfg(windows)]
+pub mod explorer;
 pub mod fold;
 #[cfg(windows)]
 pub mod format;

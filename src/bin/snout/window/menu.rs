@@ -11,6 +11,7 @@ use crate::favorites::{self, Favorite};
 use crate::history;
 use crate::shell::{self, ShellMenu};
 use snout::design::{SEARCH as LENS, STAR, sign};
+use snout::explorer;
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
 use snout::protocol::Row;
@@ -65,6 +66,8 @@ pub enum Command {
     Options,
     Export,
     Exit,
+    /// A linha no botão direito das pastas do Explorer.
+    InExplorer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,6 +87,8 @@ pub enum Sub {
     History,
     Columns,
     Looks,
+    /// O que do Snout aparece em outros programas.
+    Outside,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
     Windows,
 }
@@ -103,6 +108,7 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Properties)),
     Line,
     Item(Export),
+    Sub(Sub::Outside),
     Item(Options),
     Item(Exit),
 ];
@@ -211,6 +217,8 @@ const COLUMNS: &[Entry] = &[
     Item(MoreColumns),
 ];
 
+const OUTSIDE: &[Entry] = &[Item(InExplorer)];
+
 const SIZES: &[Entry] = &limits(What::Size);
 const DATES: &[Entry] = &limits(What::Modified);
 
@@ -270,7 +278,7 @@ fn looks() -> &'static [Entry] {
 
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
-    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES,
+    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, OUTSIDE,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -354,6 +362,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Options => t.options,
         Export => t.export,
         Exit => t.exit,
+        InExplorer => t.in_explorer,
     }
 }
 
@@ -397,7 +406,9 @@ fn shortcut(command: Command) -> &'static str {
 fn mark(command: Command) -> Mark {
     match command {
         Only(_) | Limit(..) | Sort(_) | Descending(_) | As(_) | Command::Favorite(_) => Mark::Dot,
-        Show(_) | Repeated | FilterBar | Preview | OnTop | KeepHistory | KeepRuns => Mark::Check,
+        Show(_) | Repeated | FilterBar | Preview | OnTop | KeepHistory | KeepRuns | InExplorer => {
+            Mark::Check
+        }
         _ => Mark::Never,
     }
 }
@@ -463,6 +474,7 @@ fn symbol(command: Command) -> u16 {
         | KeepHistory
         | ClearHistory
         | KeepRuns
+        | InExplorer
         | ClearRuns
         | Command::Favorite(_)
         | Sort(_)
@@ -486,6 +498,7 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::History => (t.history, sign::HISTORY, &[Line]),
         Sub::Columns => (t.show_columns, sign::COLUMNS, COLUMNS),
         Sub::Looks => (t.show_as, sign::VIEW, looks()),
+        Sub::Outside => (t.outside, sign::OUTSIDE, OUTSIDE),
         Sub::Windows => (t.more, sign::MORE, &[Line]),
     }
 }
@@ -737,6 +750,7 @@ impl App {
             OnTop => self.is_on_top.get(),
             KeepHistory => self.keeps_history.get(),
             KeepRuns => runs::is_on(SETTINGS),
+            InExplorer => explorer::is_on(),
             Command::Favorite(at) if self.star.get() == Some(true) => {
                 let all = favorites::load(SETTINGS).unwrap_or_default();
                 let this = self.favorite();
@@ -865,6 +879,7 @@ impl App {
             KeepHistory => self.keeps_history.set(!self.keeps_history.get()),
             ClearHistory => history::clear(SETTINGS),
             KeepRuns => super::warn_if(runs::turn(SETTINGS, !runs::is_on(SETTINGS)).is_err()),
+            InExplorer => super::warn_if(explorer::turn(!explorer::is_on()).is_err()),
             ClearRuns => {
                 super::warn_if(runs::clear(SETTINGS).is_err());
                 self.refresh_runs();
