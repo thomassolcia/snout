@@ -323,6 +323,13 @@ impl Catalog {
             self.recent[(item & !RECENT) as usize].data = data;
             return;
         }
+        // Quem voltou a ser como está no índice não precisa pesar aqui.
+        if self.view().data(item as usize) == data {
+            self.touched[item as usize >> 6] &= !(1 << (item & 63));
+            self.changed.remove(&item);
+            self.reborn.remove(&item);
+            return;
+        }
         self.touched[item as usize >> 6] |= 1 << (item & 63);
         let new = Changed {
             size: data.size,

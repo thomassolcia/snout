@@ -3,7 +3,7 @@
 use crate::build::Builder;
 use crate::catalog::State;
 use crate::index::VolumeInfo;
-use crate::journal::{Change, changes};
+use crate::journal::{Change, RELEVANT, changes};
 use crate::mft::{List, Record, Run, data_runs, listed_records};
 use crate::scan::Scanner;
 use std::fs::File;
@@ -268,7 +268,16 @@ impl Volume {
     /// Entrega o fim do diário, um pedaço de cada vez.
     pub fn recent(&self, mask: u32, read: &mut dyn FnMut(&[Change])) -> io::Result<()> {
         let journal = self.journal()?;
-        let mut from = journal.back(TAIL);
+        self.each_change(&journal, journal.back(TAIL), mask, read)
+    }
+
+    fn each_change(
+        &self,
+        journal: &Journal,
+        mut from: i64,
+        mask: u32,
+        read: &mut dyn FnMut(&[Change]),
+    ) -> io::Result<()> {
         while from < journal.next {
             let (next, changes) = self.changes(journal.id, from, mask)?;
             if next <= from {
@@ -320,6 +329,10 @@ pub fn index_volumes(path: &Path, letters: &[char]) -> io::Result<()> {
         let journal = disk.journal().map_err(explain)?;
         let mut scanner =
             Scanner::new(&mut builder, i as u8, &format!("{letter}:"), disk.records());
+        // Só adianta o que vai voltar pelo diário de qualquer jeito, então um erro aqui não perde nada.
+        _ = disk.each_change(&journal, journal.rewind(), RELEVANT, &mut |changes| {
+            scanner.note(changes)
+        });
         disk.each_record(|number, raw| scanner.record(number, raw))
             .map_err(explain)?;
         let info = VolumeInfo {

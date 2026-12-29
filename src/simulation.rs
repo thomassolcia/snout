@@ -534,8 +534,11 @@ impl Disk {
 
     /// Registros como estariam no disco, com hard links extras num registro de continuação.
     fn scan(&mut self, builder: &mut Builder, volume: u8) {
-        self.seen.clear();
         let mut scanner = Scanner::new(builder, volume, self.label, 100);
+        // O que ainda está no diário volta por ele depois da varredura.
+        scanner.note(&self.journal);
+        let lines = self.journal.iter();
+        self.seen = lines.map(|c| ((c.record, c.sequence), c.time)).collect();
         // Os arquivos internos do NTFS estão na MFT como os outros e não podem aparecer.
         for (record, name, is_dir) in [
             (0, "$MFT", false),
@@ -959,7 +962,9 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
         ("acesso:2024", |r, _, _| {
             calendar::date((r.4[1] / 86_400) as Day).0 == 2024
         }),
-        ("rc:>=2024", |r, _, _| r.4[2] > 0),
+        ("rc:>=2024", |r, _, _| {
+            calendar::date((r.4[2] / 86_400) as Day).0 >= 2024
+        }),
         ("atributos:h", |r, _, _| r.4[3] & 2 != 0),
         ("attrib:rh;n", |r, _, _| {
             r.4[3] & 3 == 3 || (!r.1 && r.4[3] == 0)
@@ -1742,6 +1747,44 @@ fn run(seed: u64, steps: usize) {
         repeated > 0,
         "semente {seed}: nenhum repetido para conferir"
     );
+    drop(catalog);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Depois de ler o disco inteiro, o serviço relê o fim do diário. Dezenas de milhares de arquivos ficavam na memória só pela data daquelas linhas, a poucos passos de obrigar a gravar o índice de novo.
+#[test]
+fn diario_relido_depois_da_varredura_nao_pesa() {
+    let mut disk = Disk::new("C:", 90);
+    let path = temp_index();
+    let mut builder = Builder::default();
+    disk.scan(&mut builder, 0);
+    builder.finish(&path).unwrap();
+    let mut catalog = Catalog::open(&path).unwrap();
+    let batch = disk.take_all();
+    assert!(batch.len() > 30);
+    let state = |r| Ok(disk.state(r));
+    catalog.apply(0, &batch, state).unwrap();
+    assert_eq!(catalog.pending(), 0);
+    check(&catalog, std::slice::from_ref(&disk), "relido");
+
+    // Quem muda e volta a ser como está no índice também não fica.
+    let (record, node) = disk.nodes.iter().find(|(_, n)| !n.is_dir).unwrap();
+    let (parent, name) = &node.links[0];
+    let line = |time| Change {
+        record: *record,
+        sequence: node.sequence,
+        parent: *parent,
+        reason: DATA_EXTEND,
+        time,
+        is_dir: false,
+        name: name.as_bytes().to_vec(),
+    };
+    let last = disk.seen[&(*record, node.sequence)];
+    catalog.apply(0, &[line(last + 9)], state).unwrap();
+    assert_eq!(catalog.pending(), 1);
+    catalog.apply(0, &[line(last)], state).unwrap();
+    assert_eq!(catalog.pending(), 0);
+    check(&catalog, std::slice::from_ref(&disk), "de volta");
     drop(catalog);
     std::fs::remove_file(path).unwrap();
 }
