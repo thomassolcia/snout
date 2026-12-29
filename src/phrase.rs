@@ -102,8 +102,27 @@ pub(crate) fn simple(text: &str) -> String {
 
 /// Separa nos espaços, nos `|` e nos grupos, menos dentro das aspas. Um `|` ou um `!` que ainda não tem nada do outro lado não aparece no resultado: a pessoa está no meio da frase. Todo grupo aberto tem o seu fim.
 pub fn read(text: &str) -> Vec<Piece> {
+    read_as(text, How::default())
+}
+
+/// O mesmo, com um jeito de comparar que já vale para o texto inteiro. Se ele for o das expressões, o texto é uma só, com os espaços e tudo.
+pub fn read_as(text: &str, how: How) -> Vec<Piece> {
+    if how.regex {
+        let term = Term {
+            text: text.to_owned(),
+            what: None,
+            how,
+            start: 0,
+            is_not: false,
+            is_or: false,
+            place: 0..text.len(),
+        };
+        let has_term = !text.trim().is_empty();
+        return has_term.then_some(Piece::Term(term)).into_iter().collect();
+    }
     let mut reader = Reader {
         text,
+        base: how,
         ..Default::default()
     };
     reader.run();
@@ -153,6 +172,8 @@ struct Reader<'a> {
     at: usize,
     out: Vec<Piece>,
     open: Vec<Bracket>,
+    /// Como se compara fora dos grupos.
+    base: How,
     /// Como se compara dentro de cada um dos grupos abertos, sem contar os parênteses que são letra.
     ways: Vec<How>,
     /// O que já se sabe do próximo pedaço: o `|`, o `!` e onde este começou.
@@ -201,7 +222,7 @@ impl Reader<'_> {
 
     /// Como se compara no grupo em que a leitura está.
     fn how(&self) -> How {
-        self.ways.last().copied().unwrap_or_default()
+        self.ways.last().copied().unwrap_or(self.base)
     }
 
     fn starts_group(&self) -> bool {

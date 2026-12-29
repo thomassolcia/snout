@@ -138,6 +138,7 @@ pub mod sign {
     pub const DATE: u16 = 0xE787;
     pub const REPEATED: u16 = 0xE81E;
     pub const HISTORY: u16 = 0xE81C;
+    pub const COMPARING: u16 = 0xE8D2;
     pub const STAR_OFF: u16 = 0xE8D9;
     pub const ORGANIZE: u16 = 0xE70F;
 }

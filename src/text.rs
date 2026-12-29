@@ -109,6 +109,10 @@ pub struct Text {
     pub sizes: [(&'static str, &'static str); 7],
     pub dates: [(&'static str, &'static str); 7],
     pub repeated: (&'static str, &'static str),
+    /// O submenu do que se liga para a busca inteira, na ordem de `Manner`, e como o rodapé lembra que está ligado.
+    pub comparing: &'static str,
+    pub manners: [&'static str; 5],
+    pub manners_on: [&'static str; 5],
     /// Os tipos na ordem de `Kind`, com o lugar da extensão.
     pub kinds: [&'static str; 9],
 
@@ -342,6 +346,21 @@ static PORTUGUESE: Text = Text {
         ("Este &ano", "data:ano"),
     ],
     repeated: ("&Arquivos repetidos", "repetidos:"),
+    comparing: "Comparar os &nomes",
+    manners: [
+        "Diferenciar &maiúsculas",
+        "Diferenciar &acentos",
+        "&Palavra inteira",
+        "Procurar no &caminho todo",
+        "&Expressão regular",
+    ],
+    manners_on: [
+        "maiúsculas contam",
+        "acentos contam",
+        "palavra inteira",
+        "caminho todo",
+        "expressão regular",
+    ],
     kinds: [
         "Pasta",
         "Documento *",
@@ -614,6 +633,21 @@ static ENGLISH: Text = Text {
         ("This y&ear", "date:year"),
     ],
     repeated: ("Dup&licate files", "dupe:name;size"),
+    comparing: "Compare &names",
+    manners: [
+        "Match &case",
+        "Match &accents",
+        "Whole &word",
+        "Search the whole &path",
+        "&Regular expression",
+    ],
+    manners_on: [
+        "case matters",
+        "accents matter",
+        "whole word",
+        "whole path",
+        "regular expression",
+    ],
     kinds: [
         "Folder",
         "* document",

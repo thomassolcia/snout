@@ -3,6 +3,7 @@
 //! Cada palavra daqui vale para um termo só, ou para um grupo inteiro, e várias podem vir juntas, como em `arquivo:maiusculas:Foto`.
 
 use crate::fold::Form;
+use crate::phrase;
 use crate::regex::{Edges, Look};
 
 /// Uma beirada do termo.
@@ -28,15 +29,146 @@ pub struct How {
     pub only_folders: Option<bool>,
 }
 
+/// Um jeito de comparar que a pessoa liga no menu, para a busca inteira.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Manner {
+    Case,
+    Accents,
+    Words,
+    Path,
+    Regex,
+}
+
+impl Manner {
+    /// Cada um na posição do seu bit, que é o que vai pelo canal e fica guardado no registro.
+    pub const ALL: [Self; 5] = [
+        Self::Case,
+        Self::Accents,
+        Self::Words,
+        Self::Path,
+        Self::Regex,
+    ];
+
+    /// A palavra que faz o mesmo no texto da busca.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Case => "case:",
+            Self::Accents => "diacritics:",
+            Self::Words => "ww:",
+            Self::Path => "path:",
+            Self::Regex => "regex:",
+        }
+    }
+}
+
+/// Os que estão ligados, um bit para cada.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Manners(u8);
+
+impl Manners {
+    pub const NONE: Self = Self(0);
+
+    /// `None` se houver algum que esta versão não conhece.
+    pub fn new(bits: u8) -> Option<Self> {
+        (bits >> Manner::ALL.len() == 0).then_some(Self(bits))
+    }
+
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub fn has(self, manner: Manner) -> bool {
+        self.0 >> manner as u8 & 1 == 1
+    }
+
+    /// Com este ligado, se estava desligado, e o contrário.
+    pub fn toggled(self, manner: Manner) -> Self {
+        Self(self.0 ^ 1 << manner as u8)
+    }
+
+    pub fn each(self) -> impl Iterator<Item = Manner> {
+        Manner::ALL.into_iter().filter(move |m| self.has(*m))
+    }
+
+    pub(crate) fn how(self) -> How {
+        let words = self.has(Manner::Words).then_some(Edge::Word);
+        How {
+            case: self.has(Manner::Case),
+            accents: self.has(Manner::Accents),
+            start: words,
+            end: words,
+            path: self.has(Manner::Path).then_some(true),
+            regex: self.has(Manner::Regex),
+            ..Default::default()
+        }
+    }
+
+    /// Uma busca que acha com o menu todo desligado o mesmo que `text` acha com estes ligados.
+    pub fn spelled(self, text: &str) -> String {
+        if self.0 == 0 || text.trim().is_empty() {
+            return text.to_owned();
+        }
+        let words: String = self.each().map(Manner::word).collect();
+        if self.has(Manner::Regex) {
+            return format!("{words}\"{}\"", text.replace('"', r"\x22"));
+        }
+        let is_quoted = !text.matches('"').count().is_multiple_of(2);
+        let quote = if is_quoted { "\"" } else { "" };
+        let ends = phrase::missing_ends(text);
+        format!("{words}<{text}{quote}{ends}>")
+    }
+}
+
 /// O que uma palavra muda em [`How`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Twist {
+    Case,
+    Accents,
+    Ascii,
+    Words,
+    Whole,
+    Start,
+    End,
+    WordStart,
+    WordEnd,
+    Path,
     Regex,
     Files,
     Folders,
 }
 
-const NAMES: [(&str, Twist); 10] = [
+const NAMES: [(&str, Twist); 41] = [
+    ("case", Twist::Case),
+    ("matchcase", Twist::Case),
+    ("maiusculas", Twist::Case),
+    ("diacritics", Twist::Accents),
+    ("matchdiacritics", Twist::Accents),
+    ("acentos", Twist::Accents),
+    ("ascii", Twist::Ascii),
+    ("ww", Twist::Words),
+    ("wholeword", Twist::Words),
+    ("wholewords", Twist::Words),
+    ("palavra", Twist::Words),
+    ("wfn", Twist::Whole),
+    ("wholefilename", Twist::Whole),
+    ("exact", Twist::Whole),
+    ("nomeinteiro", Twist::Whole),
+    ("exato", Twist::Whole),
+    ("startwith", Twist::Start),
+    ("startswith", Twist::Start),
+    ("comeca", Twist::Start),
+    ("comecacom", Twist::Start),
+    ("endwith", Twist::End),
+    ("endswith", Twist::End),
+    ("termina", Twist::End),
+    ("terminacom", Twist::End),
+    ("prefix", Twist::WordStart),
+    ("prefixo", Twist::WordStart),
+    ("suffix", Twist::WordEnd),
+    ("sufixo", Twist::WordEnd),
+    ("path", Twist::Path),
+    ("matchpath", Twist::Path),
+    ("caminho", Twist::Path),
     ("regex", Twist::Regex),
     ("expressao", Twist::Regex),
     ("arquivo", Twist::Files),
@@ -48,7 +180,6 @@ const NAMES: [(&str, Twist); 10] = [
     ("folder", Twist::Folders),
     ("folders", Twist::Folders),
 ];
-
 impl How {
     /// Aplica a palavra, escrita em minúsculas e sem acento. `None` se ela não for daqui.
     pub(crate) fn twist(&mut self, name: &str) -> Option<Twist> {
@@ -67,7 +198,18 @@ impl How {
                 (twist, false)
             }
         };
+        let edge = |edge| is_on.then_some(edge);
         match twist {
+            Twist::Case => self.case = is_on,
+            Twist::Accents => self.accents = is_on,
+            Twist::Ascii => self.ascii = is_on,
+            Twist::Words => (self.start, self.end) = (edge(Edge::Word), edge(Edge::Word)),
+            Twist::Whole => (self.start, self.end) = (edge(Edge::Name), edge(Edge::Name)),
+            Twist::Start => self.start = edge(Edge::Name),
+            Twist::End => self.end = edge(Edge::Name),
+            Twist::WordStart => self.start = edge(Edge::Word),
+            Twist::WordEnd => self.end = edge(Edge::Word),
+            Twist::Path => self.path = Some(is_on),
             Twist::Regex => self.regex = is_on,
             Twist::Files => self.only_folders = Some(false),
             Twist::Folders => self.only_folders = Some(true),
@@ -106,5 +248,61 @@ impl How {
             start: self.start.map(|e| look(e, Look::Start, Look::WordStart)),
             end: self.end.map(|e| look(e, Look::End, Look::WordEnd)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jeitos_vao_e_voltam_pelos_bits() {
+        for bits in 0..32 {
+            let manners = Manners::new(bits).unwrap();
+            assert_eq!(manners.bits(), bits);
+            for manner in Manner::ALL {
+                let other = manners.toggled(manner);
+                assert_ne!(other.has(manner), manners.has(manner));
+                assert_eq!(other.toggled(manner), manners);
+            }
+        }
+        assert_eq!(Manners::new(32), None);
+        assert_eq!(Manners::default(), Manners::NONE);
+    }
+
+    #[test]
+    fn busca_guardada_diz_o_que_estava_ligado() {
+        let spelled = |manners: &[Manner], text: &str| {
+            let on = manners.iter().fold(Manners::NONE, |all, m| all.toggled(*m));
+            on.spelled(text)
+        };
+        assert_eq!(spelled(&[], "a <b"), "a <b");
+        assert_eq!(spelled(&[Manner::Case], "  "), "  ");
+        assert_eq!(spelled(&[Manner::Case], "Foto a|b"), "case:<Foto a|b>");
+        assert_eq!(
+            spelled(&[Manner::Words, Manner::Path], "<a \"b c"),
+            "ww:path:<<a \"b c\">>"
+        );
+        assert_eq!(
+            spelled(&[Manner::Regex], "^\"a b\"$"),
+            r#"regex:"^\x22a b\x22$""#
+        );
+    }
+
+    #[test]
+    fn palavra_com_no_ou_sem_desliga() {
+        let read = |names: &[&str]| {
+            let mut how = How::default();
+            let known = names.iter().all(|name| how.twist(name).is_some());
+            known.then_some(how)
+        };
+        for off in ["nocase", "semmaiusculas", "nodiacritics", "noww", "nowfn"] {
+            let on = off.trim_start_matches("no").trim_start_matches("sem");
+            assert_ne!(read(&[on]), Some(How::default()), "{on}");
+            assert_eq!(read(&[on, off]), Some(How::default()), "{off}");
+        }
+        assert_eq!(read(&["nopath"]).unwrap().path, Some(false));
+        assert_eq!(read(&["nofile"]), None);
+        assert_eq!(read(&["nothing"]), None);
     }
 }

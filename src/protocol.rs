@@ -6,6 +6,7 @@
 
 use crate::calendar::Habits;
 use crate::chosen::{Chosen, MAX_RANGES, Selection};
+use crate::how::Manners;
 use crate::kind::Kind;
 use crate::search::Order;
 use std::io::{self, Read, Write};
@@ -39,6 +40,8 @@ pub struct Search {
     pub kind: Option<Kind>,
     pub order: Order,
     pub descending: bool,
+    /// O que está ligado no menu para a busca inteira.
+    pub manners: Manners,
     /// O serviço roda em outra conta, que não sabe como esta pessoa escreve as datas.
     pub habits: Habits,
     /// Caminhos das pastas que esta pessoa não quer ver no resultado. O índice é um só para o computador inteiro, então quem as deixa de fora é cada busca.
@@ -52,6 +55,7 @@ impl Default for Search {
             kind: None,
             order: Order::Name,
             descending: false,
+            manners: Manners::default(),
             habits: Habits::default(),
             without: Vec::new(),
         }
@@ -269,7 +273,8 @@ impl Request {
             Ask::Search(search) => {
                 // Zero quer dizer todos os tipos.
                 let only = search.kind.map_or(0, |kind| kind as u8 + 1);
-                vec![0, search.order as u8, search.descending as u8, only]
+                let way = search.descending as u8 | search.manners.bits() << 1;
+                vec![0, search.order as u8, way, only]
             }
             Ask::Rows => vec![1, 0, 0, 0],
             Ask::Refresh(_) => vec![2, 0, 0, 0],
@@ -325,7 +330,8 @@ impl Request {
                     n => Some(*Kind::ALL.get(n as usize - 1)?),
                 },
                 order: *Order::ALL.get(order as usize)?,
-                descending: descending != 0,
+                descending: descending & 1 != 0,
+                manners: Manners::new(descending >> 1)?,
             }),
             1 => Ask::Rows,
             2 => Ask::Refresh(from.selection()?),
@@ -450,6 +456,7 @@ mod tests {
                 kind,
                 order,
                 descending,
+                manners: Manners::new(if descending { 0b10101 } else { 0 }).unwrap(),
                 habits: Habits {
                     month_first: descending,
                     week_start: 6,
@@ -581,6 +588,15 @@ mod tests {
         assert_eq!(Request::decode(&long.encode()), Some(long.clone()));
         long.ask = Ask::Take(apart(MAX_RANGES as u32 + 1).unwrap());
         assert_eq!(Request::decode(&long.encode()), None);
+    }
+
+    #[test]
+    fn jeito_de_comparar_desconhecido_e_recusado() {
+        let mut raw = requests().remove(1).encode();
+        raw[2] = 0b111110;
+        assert!(Request::decode(&raw).is_some());
+        raw[2] = 0b1000000;
+        assert_eq!(Request::decode(&raw), None);
     }
 
     #[test]

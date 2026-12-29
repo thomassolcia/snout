@@ -8,6 +8,7 @@ use crate::catalog::{Catalog, Fresh, State};
 #[cfg(windows)]
 use crate::chosen::{Chosen, Selection};
 use crate::fold::{cmp_names, folded};
+use crate::how::{Manner, Manners};
 use crate::index::VolumeInfo;
 use crate::journal::{
     Change, DATA_EXTEND, FILE_CREATE, FILE_DELETE, HARD_LINK_CHANGE, RENAME_NEW_NAME,
@@ -23,7 +24,7 @@ use crate::scan::Scanner;
 use crate::search::{Hits, Order, Query};
 use crate::server::{Caller, Engine, Source, Turn};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as Atomic};
@@ -654,6 +655,17 @@ impl Wish {
         }
     }
 
+    /// As posições dos termos usados.
+    fn terms(&self) -> BTreeSet<usize> {
+        match self {
+            Self::Term(at) => BTreeSet::from([*at]),
+            Self::Group(needs) => {
+                let wishes = needs.iter().flatten();
+                wishes.flat_map(|(_, wish)| wish.terms()).collect()
+            }
+        }
+    }
+
     fn holds(&self, term: &dyn Fn(usize) -> bool) -> bool {
         match self {
             Self::Term(at) => term(*at),
@@ -665,10 +677,15 @@ impl Wish {
     }
 }
 
+/// O nome como está no disco.
+fn raw(row: &Row) -> &str {
+    split(&row.0).1
+}
+
 /// Buscas montadas ao acaso com `|`, `!`, grupos, curingas e extensões, contra a conferência direta de cada termo.
 fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
     type Rule = fn(&Row, &[&str], &str) -> bool;
-    let terms: [(&str, Rule); 36] = [
+    let terms: [(&str, Rule); 63] = [
         ("a", |_, _, name| name.contains('a')),
         ("É", |_, _, name| name.contains('e')),
         ("\"x y\"", |_, _, name| name.contains("x y")),
@@ -729,6 +746,43 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
             path.len() > 2 && ends_like(path, &["*b*", "?"])
         }),
         (r"regex:^d:(\\.*)?$", |_, path, _| path[0] == "d:"),
+        ("maiusculas:Foto", |r, _, _| raw(r).contains("Foto")),
+        ("case:RELAT", |_, _, _| false),
+        ("acentos:Relatório", |r, _, _| {
+            raw(r).to_lowercase().contains("relatório")
+        }),
+        ("case:diacritics:É", |r, _, _| raw(r) == "É"),
+        ("ascii:É", |r, _, _| raw(r) == "É"),
+        ("ascii:FOTO", |_, _, name| name.contains("foto")),
+        ("palavra:foto", |_, _, name| name.contains("foto")),
+        ("ww:b", |_, _, name| name == "b" || name == "b.a"),
+        ("ww:module", |_, _, _| false),
+        ("ww:modules", |_, _, name| name == "node_modules"),
+        ("prefixo:fin", |_, _, name| name.contains("final")),
+        ("prefixo:inal", |_, _, _| false),
+        ("sufixo:al", |_, _, name| name.contains("final")),
+        ("nomeinteiro:a", |_, _, name| name == "a"),
+        ("arquivo:exato:*.jpg", |r, _, name| {
+            !r.1 && name.ends_with(".jpg")
+        }),
+        ("comeca:a", |_, _, name| name.starts_with('a')),
+        ("termina:\"o\"", |_, _, name| name.ends_with('o')),
+        ("case:startwith:F", |r, _, _| raw(r).starts_with('F')),
+        ("caminho:foto", |_, path, _| {
+            path.iter().any(|part| part.contains("foto"))
+        }),
+        ("case:path:Foto", |r, _, _| r.0.contains("Foto")),
+        ("path:ww:x", |_, path, _| path.contains(&"x y")),
+        ("nopath:b", |_, _, name| name.contains('b')),
+        (r"nopath:a\b", |_, _, _| false),
+        (r"c:\**\*.jpg", |_, path, name| {
+            path[0] == "c:" && path.len() > 2 && name.ends_with(".jpg")
+        }),
+        (r"\a\**", |_, path, _| path[..path.len() - 1].contains(&"a")),
+        ("**a", |_, _, name| name.ends_with('a')),
+        ("b**", |_, path, _| {
+            path.iter().any(|part| part.starts_with('b'))
+        }),
     ];
     let rows: Vec<(&Row, String)> = expected
         .iter()
@@ -737,12 +791,19 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
     let mut dice = Disk::new("X:", expected.len() as u64 * 31 + catalog.pending() as u64);
     for round in 0..terms.len() + 40 {
         // Cada termo sozinho uma vez, e depois até três exigências com até três opções, algumas delas um grupo.
-        let wish = if round < terms.len() {
-            Wish::Term(round)
-        } else {
-            Wish::any(&mut dice, terms.len(), 2)
+        let (text, wish) = loop {
+            let wish = if round < terms.len() {
+                Wish::Term(round)
+            } else {
+                Wish::any(&mut dice, terms.len(), 2)
+            };
+            let text = wish.show(&|at| terms[at].0);
+            if Query::read(&text, &thursday()).unclear().is_none() {
+                break (text, wish);
+            }
+            // Só pode ser recusada a que passa do limite de expressões.
+            assert!(wish.terms().len() > 16, "{text}");
         };
-        let text = wish.show(&|at| terms[at].0);
         let kind = [None, None, Some(Kind::Folder), Some(Kind::Picture)][round % 4];
         let wanted = rows.iter().filter(|(r, path)| {
             let parts: Vec<&str> = path.split('\\').collect();
@@ -767,6 +828,40 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
             "{text}"
         );
     }
+}
+
+/// O que se liga no menu vale para a busca inteira, e acha o mesmo que as palavras escritas em volta dela.
+fn check_manners(catalog: &Catalog, expected: &[Row], context: &str) {
+    let texts = [
+        "Foto",
+        "a|É",
+        "b !\"x y\"",
+        "*.JPG",
+        r"a\ foto",
+        "^É$|日",
+        "ext:jpg",
+    ];
+    let found = |query: &Query| {
+        let hits = catalog.search(query);
+        hits.page(0..hits.len())
+    };
+    for bits in (catalog.pending() as u8 % 4..32).step_by(4) {
+        let manners = Manners::new(bits).unwrap();
+        for text in texts {
+            let on = Query::read_as(text, manners, &thursday());
+            let spelled = manners.spelled(text);
+            let off = Query::read(&spelled, &thursday());
+            // Um curinga sozinho no começo não é uma expressão.
+            let is_wrong = manners.has(Manner::Regex) && text == "*.JPG";
+            assert_eq!(on.unclear().is_some(), is_wrong, "{text}, {manners:?}");
+            assert_eq!(off.unclear().is_some(), is_wrong, "{spelled}");
+            assert!(found(&on) == found(&off), "{context}, {text} e {spelled}");
+        }
+    }
+    let case = Manners::NONE.toggled(Manner::Case);
+    let wanted = expected.iter().filter(|r| raw(r).contains("Foto")).count();
+    let on = Query::read_as("Foto", case, &thursday());
+    assert_eq!(found(&on).len(), wanted);
 }
 
 /// Algumas pastas do disco, um disco inteiro e coisas que não são pasta nenhuma.
@@ -944,6 +1039,7 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
     assert_eq!(found.len(), expected.len(), "{context}: item repetido");
     check_limits(catalog, &expected, context);
     check_mixed(catalog, &expected, context);
+    check_manners(catalog, &expected, context);
     check_without(catalog, &expected, context);
     let repeated = check_repeated(catalog, &expected, context);
 

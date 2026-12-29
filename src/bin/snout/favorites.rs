@@ -5,6 +5,7 @@
 use crate::lists;
 use snout::fold::folded;
 use snout::kind::Kind;
+use snout::terms::ignores_case;
 use std::io;
 
 /// Mais que isso não cabe num menu sem rolar.
@@ -59,9 +60,11 @@ impl Favorite {
         Self { name, ..self }
     }
 
-    /// Se os dois acham as mesmas coisas, com qualquer nome. Maiúsculas e acentos não mudam uma busca.
+    /// Se os dois acham as mesmas coisas, com qualquer nome. Maiúsculas e acentos não mudam uma busca, a menos que ela peça.
     pub fn is_same(&self, other: &Self) -> bool {
-        self.kind == other.kind && folded(self.search.as_bytes()) == folded(other.search.as_bytes())
+        let is_like = || folded(self.search.as_bytes()) == folded(other.search.as_bytes());
+        self.kind == other.kind
+            && (self.search == other.search || (is_like() && ignores_case(&self.search)))
     }
 
     fn encode(&self) -> String {
@@ -194,6 +197,15 @@ mod tests {
     /// Sem se arrepender de nada.
     fn toggle(key: &str, this: &Favorite) -> io::Result<Change> {
         super::toggle(key, this, &mut None)
+    }
+
+    #[test]
+    fn maiusculas_so_contam_na_busca_que_pede() {
+        let is_same = |a, b| of(a, None).is_same(&of(b, None));
+        assert!(is_same("Praia", "praia"));
+        assert!(is_same("case:<Praia>", "case:<Praia>"));
+        assert!(!is_same("case:<Praia>", "case:<praia>"));
+        assert!(!is_same("a case:Praia", "a case:praia"));
     }
 
     fn searches(key: &str) -> Vec<String> {

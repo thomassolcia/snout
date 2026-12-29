@@ -3,6 +3,7 @@
 //! `:` não existe em nome de arquivo, então `tamanho:` nunca atrapalha a busca de um nome. As palavras valem em português e em inglês, com o Windows em qualquer idioma: quem vem do Everything já escreve `size:` e `dm:`.
 
 use crate::calendar::{self, Calendar, Day};
+use crate::fold::Form;
 use crate::how::{How, Twist};
 use crate::pattern::Pattern;
 use crate::phrase::{self, Piece, simple};
@@ -141,6 +142,16 @@ pub fn repeated(value: &str) -> Option<Same> {
         NAME => Some(Same::Name),
         _ => None,
     }
+}
+
+/// Se maiúsculas e acentos não mudam o que este texto acha.
+pub fn ignores_case(text: &str) -> bool {
+    let pieces = phrase::read(text);
+    let mut ways = pieces.iter().filter_map(|piece| match piece {
+        Piece::Term(term) => Some(term.how),
+        _ => None,
+    });
+    ways.all(|how| !how.regex && how.form() == Form::Loose)
 }
 
 /// Se é exatamente `term` o que o texto diz sobre `what`. Com `term` vazio, se ele não diz nada.

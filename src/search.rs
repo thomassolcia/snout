@@ -7,12 +7,12 @@ use crate::build::{parallel_sort, threads};
 use crate::calendar::{Calendar, Habits};
 use crate::catalog::{Catalog, Recent};
 use crate::fold::{Form, cmp_names, fold_into, folded, folded_with_places};
-use crate::how::How;
+use crate::how::{How, Manners};
 use crate::kind::{Kind, extension};
 use crate::listing::parts;
 use crate::pattern::Pattern;
 use crate::phrase::{self, Piece, Term};
-use crate::regex::{Memory, Place, Regex};
+use crate::regex::{Edges, Look, Memory, Place, Regex, is_letter};
 use crate::terms::{self, Same, What};
 use memchr::memmem::Finder;
 use std::cell::RefCell;
@@ -372,12 +372,17 @@ struct PathTerm {
 }
 
 /// Termo que só uma expressão resolve.
+#[derive(Default)]
 struct TextTerm {
     /// A posição em [`Query::texts`].
     at: usize,
     regex: Regex,
     /// Como foi escrito e como se compara. Dois termos iguais são um só.
     source: (String, How),
+    /// O que o nome, na forma comparável, precisa ter para valer a pena conferir o resto.
+    filter: Option<Pattern>,
+    /// O que foi escrito entre os curingas, para o grifo não cobrir o que eles acharam.
+    pieces: Option<Vec<Vec<u8>>>,
     /// Olha o caminho inteiro, e não só o nome.
     is_path: bool,
 }
@@ -386,6 +391,11 @@ impl TextTerm {
     /// Fora do caminho da busca comum, que é pequeno o bastante para o compilador juntar num laço só.
     #[inline(never)]
     fn on_name(&self, name: &Name) -> Option<bool> {
+        if let Some(filter) = &self.filter
+            && !filter.matches(name.fold)
+        {
+            return Some(false);
+        }
         if self.is_path {
             return None;
         }
@@ -393,6 +403,32 @@ impl TextTerm {
         let Desk { memories, text } = &mut *desk;
         let shown = self.shown(name, text);
         Some(self.regex.matches(shown, &mut memories[self.at]))
+    }
+
+    /// Os trechos a grifar num nome ou num caminho na forma dela.
+    fn places(&self, shown: &[u8]) -> Vec<Range<usize>> {
+        let Some(pieces) = &self.pieces else {
+            return self.regex.places(shown);
+        };
+        let mut out = Vec::new();
+        if !self.regex.matches(shown, &mut Memory::default()) {
+            return out;
+        }
+        let mut at = 0;
+        for (i, piece) in pieces.iter().enumerate() {
+            let is_last = i + 1 == pieces.len() && shown[at..].ends_with(piece);
+            let place = if is_last {
+                Some(shown.len() - at - piece.len())
+            } else {
+                Finder::new(piece).find(&shown[at..])
+            };
+            let Some(start) = place.map(|place| at + place) else {
+                break;
+            };
+            at = start + piece.len();
+            out.push(start..at);
+        }
+        out
     }
 
     /// O nome na forma em que esta expressão o lê.
@@ -407,6 +443,32 @@ impl TextTerm {
             }
         }
     }
+}
+
+/// O que o nome precisa ter para um termo escrito com curingas poder casar. Conferir isso custa bem menos que a expressão.
+fn filter(text: &str, form: Form, is_path: bool, edges: Edges) -> Option<Pattern> {
+    let fold = String::from_utf8_lossy(&folded(text.as_bytes())).into_owned();
+    // Um acento solto conta como letra quando os acentos valem, e aí o `?` não cai nos mesmos lugares.
+    if fold.contains('?') && !matches!(form, Form::Loose | Form::Case) {
+        return None;
+    }
+    let needed = if !is_path {
+        format!("*{fold}*")
+    } else if edges.end == Some(Look::End) {
+        let name = fold.rsplit('\\').next().unwrap_or_default();
+        // Sem uma barra, só o começo de uma parte garante que nada vem antes no nome.
+        let is_whole =
+            fold.contains('\\') || matches!(edges.start, Some(Look::Start | Look::PartStart));
+        match name.rsplit_once("**") {
+            Some((_, end)) => format!("*{end}"),
+            None if is_whole => name.to_owned(),
+            None => format!("*{name}"),
+        }
+    } else {
+        return None;
+    };
+    let is_useful = needed.contains(|c| c != '*');
+    is_useful.then(|| Pattern::new(&needed))
 }
 
 /// Onde a leitura de uma expressão está depois do caminho de cada pasta e da barra. Muitas pastas param no mesmo ponto, e ele é guardado uma vez só.
@@ -601,8 +663,13 @@ impl Query {
     }
 
     pub fn read(text: &str, calendar: &Calendar) -> Self {
+        Self::read_as(text, Manners::default(), calendar)
+    }
+
+    /// O mesmo, com o que a pessoa ligou no menu para a busca inteira.
+    pub fn read_as(text: &str, manners: Manners, calendar: &Calendar) -> Self {
         let mut query = Self::default();
-        let mut pieces = phrase::read(text).into_iter();
+        let mut pieces = phrase::read_as(text, manners.how()).into_iter();
         let needs = query.group(&mut pieces, calendar);
         let is_late = |need: &Need| {
             let mut clauses = Vec::new();
@@ -681,32 +748,102 @@ impl Query {
         }
         if how.regex {
             let source = (term.raw().to_owned(), *how);
-            if let Some(same) = self.texts.iter().find(|text| text.source == source) {
-                return Some(Some(Test::Text(same.clone())));
-            }
             let regex = Regex::new(term.raw(), how.form())?;
             let is_path = how.path.unwrap_or(regex.is_path());
-            return self.text(regex, is_path, source).map(Some);
+            let text = TextTerm {
+                regex,
+                is_path,
+                source,
+                ..Default::default()
+            };
+            return self.text(text).map(Some);
         }
-        Some(Some(self.test(value)))
+        self.written(term, value).map(Some)
+    }
+
+    /// Um pedaço de nome ou de caminho, comparado do jeito que o termo pede. O que dá para conferir sem uma expressão não passa por uma.
+    fn written(&mut self, term: &Term, value: &str) -> Option<Test> {
+        let how = &term.how;
+        let has_wildcard = Pattern::is_in(value);
+        let is_deep = value.contains("**");
+        let is_path = how.path.unwrap_or(is_deep || value.contains([':', '\\']));
+        let is_loose = how.form() == Form::Loose;
+        let is_open = how.start.is_none() && how.end.is_none();
+        if is_loose && is_open && !(is_deep && is_path) {
+            return Some(match how.path {
+                None => self.test(value),
+                Some(true) => self.path(value),
+                Some(false) if has_wildcard => Test::Whole(Pattern::new(value)),
+                Some(false) => Test::Piece(Box::new(Finder::new(value).into_owned())),
+            });
+        }
+        let mut edges = how.edges(has_wildcard, is_path);
+        // Onde o próprio termo já não é uma letra, a palavra acaba nele: `src\` não pode exigir que nada venha depois da barra.
+        if edges.start == Some(Look::WordStart) && !value.starts_with(is_letter) {
+            edges.start = None;
+        }
+        if edges.end == Some(Look::WordEnd) && !value.ends_with(is_letter) {
+            edges.end = None;
+        }
+        let has_words = [edges.start, edges.end]
+            .iter()
+            .any(|look| matches!(look, Some(Look::WordStart | Look::WordEnd)));
+        if is_loose && !is_path && !has_words {
+            let any = |edge: Option<Look>| if edge.is_none() { "*" } else { "" };
+            let pattern = format!("{}{value}{}", any(edges.start), any(edges.end));
+            return Some(Test::Whole(Pattern::new(&pattern)));
+        }
+        let mut text = term.raw().to_owned();
+        if has_wildcard && is_path {
+            // Uma barra no começo não diz nada que o começo de uma parte já não diga, e no fim ela pede o que há dentro.
+            if !is_far(&text) {
+                text = text.trim_start_matches('\\').to_owned();
+            }
+            if text.ends_with('\\') {
+                text += "**";
+            }
+        }
+        let filter = filter(&text, how.form(), is_path, edges);
+        let pieces = has_wildcard.then(|| {
+            let parts = text.split(['*', '?']).filter(|part| !part.is_empty());
+            let write = |part: &str| {
+                let mut out = Vec::new();
+                how.form().write(part.as_bytes(), &mut out);
+                out
+            };
+            parts.map(write).collect()
+        });
+        self.text(TextTerm {
+            regex: Regex::like(&text, edges, how.form(), is_path)?,
+            is_path,
+            source: (term.raw().to_owned(), *how),
+            filter,
+            pieces,
+            ..Default::default()
+        })
+    }
+
+    fn path(&mut self, value: &str) -> Test {
+        self.paths.push(PathTerm::new(value));
+        Test::Path(self.paths.len() - 1)
     }
 
     /// `None` quando a busca já tem expressões demais.
-    fn text(&mut self, regex: Regex, is_path: bool, source: (String, How)) -> Option<Test> {
+    fn text(&mut self, text: TextTerm) -> Option<Test> {
+        if let Some(same) = self.texts.iter().find(|t| t.source == text.source) {
+            return Some(Test::Text(same.clone()));
+        }
         let steps: usize = self.texts.iter().map(|text| text.regex.len()).sum();
-        if self.texts.len() >= MAX_TEXTS || steps + regex.len() > MAX_STEPS {
+        if self.texts.len() >= MAX_TEXTS || steps + text.regex.len() > MAX_STEPS {
             return None;
         }
         let text = Arc::new(TextTerm {
             at: self.texts.len(),
-            regex,
-            is_path,
-            source,
+            ..text
         });
         self.texts.push(text.clone());
         Some(Test::Text(text))
     }
-
     /// O que um pedaço de nome ou de caminho pede.
     fn test(&mut self, value: &str) -> Test {
         let is_path = value.contains(':') || value.trim_start_matches('\\').contains('\\');
@@ -715,8 +852,7 @@ impl Query {
         } else if Pattern::is_in(value) && !is_path {
             Test::Whole(Pattern::new(value.trim_start_matches('\\')))
         } else if is_path || value.contains('\\') {
-            self.paths.push(PathTerm::new(value));
-            Test::Path(self.paths.len() - 1)
+            self.path(value)
         } else {
             Test::Piece(Box::new(Finder::new(value).into_owned()))
         }
@@ -806,7 +942,7 @@ impl Query {
                 && !text.is_path
             {
                 let (shown, places) = text.regex.form().with_places(name);
-                let hits = text.regex.places(&shown).into_iter();
+                let hits = text.places(&shown).into_iter();
                 found[1].extend(hits.map(|h| places[h.start]..places[h.end]));
                 continue;
             }
@@ -851,7 +987,7 @@ impl Query {
             }
             for text in texts {
                 let (shown, places) = text.regex.form().with_places(&path);
-                let hits = text.regex.places(&shown).into_iter();
+                let hits = text.places(&shown).into_iter();
                 hits.for_each(|hit| add(places[hit.start]..places[hit.end]));
             }
         }
@@ -1877,6 +2013,29 @@ mod tests {
         let path = r"regex:fotos\\.*\\p";
         assert_eq!(marked(path, folder, name), r"Fotos\Praia 2024 | P");
         assert_eq!(marked(r"!regex:\d+", folder, name), " | ");
+    }
+
+    #[test]
+    fn grifo_de_cada_jeito_de_comparar() {
+        let (folder, name) = (r"C:\Fotos\Praia", "Foto_foto fotos.JPG");
+        for (query, wanted) in [
+            ("maiusculas:foto", " | foto+foto"),
+            ("palavra:foto", " | Foto+foto"),
+            ("prefixo:foto", " | Foto+foto+foto"),
+            ("sufixo:s", " | s"),
+            ("comeca:foto", " | Foto"),
+            ("termina:.jpg", " | .JPG"),
+            ("nomeinteiro:foto", " | "),
+            ("case:F*.JPG", " | F+.JPG"),
+            ("case:F*.jpg", " | "),
+            ("path:foto", "Foto | Foto+foto+foto"),
+            (r"case:Fotos\Praia\F", r"Fotos\Praia | F"),
+            (r"c:\**.jpg", r"C:\ | .JPG"),
+            (r"\fotos\**", "Fotos\\ | "),
+            ("nopath:fotos", " | fotos"),
+        ] {
+            assert_eq!(marked(query, folder, name), wanted, "{query}");
+        }
     }
 
     #[test]

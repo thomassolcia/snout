@@ -11,6 +11,7 @@ use crate::favorites::{self, Favorite};
 use crate::history;
 use crate::shell::{self, ShellMenu};
 use snout::design::{SEARCH as LENS, STAR, sign};
+use snout::how::Manner;
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
 use snout::protocol::Row;
@@ -36,6 +37,8 @@ pub enum Command {
     Limit(What, usize),
     /// Só os arquivos com outro igual, ligado e desligado pelo próprio texto da busca.
     Repeated,
+    /// Um jeito de comparar, para a busca inteira.
+    Compare(Manner),
     /// Repete uma busca guardada, contando da mais nova.
     Again(usize),
     KeepHistory,
@@ -75,6 +78,7 @@ pub enum Sub {
     Date,
     /// As buscas guardadas mudam, então este só é preenchido ao abrir.
     History,
+    Comparing,
     Columns,
     Looks,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
@@ -141,6 +145,7 @@ const SEARCH: &[Entry] = &[
     Sub(Sub::Date),
     Item(Repeated),
     Line,
+    Sub(Sub::Comparing),
     Sub(Sub::History),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(About)];
@@ -201,6 +206,14 @@ const COLUMNS: &[Entry] = &[
     Item(Show(Column::Modified)),
 ];
 
+const COMPARING: &[Entry] = &[
+    Item(Compare(Manner::Case)),
+    Item(Compare(Manner::Accents)),
+    Item(Compare(Manner::Words)),
+    Item(Compare(Manner::Path)),
+    Item(Compare(Manner::Regex)),
+];
+
 const SIZES: &[Entry] = &limits(What::Size);
 const DATES: &[Entry] = &limits(What::Modified);
 
@@ -258,7 +271,7 @@ fn looks() -> &'static [Entry] {
 
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
-    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES,
+    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, COMPARING,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -317,6 +330,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Only(kind) => t.filters[filter_place(kind)],
         Limit(what, at) => limit(t, what, at).0,
         Repeated => t.repeated.0,
+        Compare(manner) => t.manners[manner as usize],
         // O texto destas é a própria busca.
         Again(_) | Command::Favorite(_) => "",
         KeepHistory => t.keep_history,
@@ -366,6 +380,12 @@ fn shortcut(command: Command) -> &'static str {
         As(Look::Large) => "Ctrl+Shift+2",
         As(Look::Huge) => "Ctrl+Shift+1",
         Preview => "Ctrl+Shift+P",
+        // As teclas do Everything.
+        Compare(Manner::Case) => "Ctrl+I",
+        Compare(Manner::Accents) => "Ctrl+M",
+        Compare(Manner::Words) => "Ctrl+B",
+        Compare(Manner::Path) => "Ctrl+U",
+        Compare(Manner::Regex) => "Ctrl+R",
         Search => "Ctrl+F",
         AddFavorite | RemoveFavorite => "Ctrl+D",
         Organize => "Ctrl+Shift+D",
@@ -381,7 +401,7 @@ fn shortcut(command: Command) -> &'static str {
 fn mark(command: Command) -> Mark {
     match command {
         Only(_) | Limit(..) | Sort(_) | Descending(_) | As(_) | Command::Favorite(_) => Mark::Dot,
-        Show(_) | Repeated | FilterBar | Preview | OnTop | KeepHistory => Mark::Check,
+        Show(_) | Repeated | Compare(_) | FilterBar | Preview | OnTop | KeepHistory => Mark::Check,
         _ => Mark::Never,
     }
 }
@@ -443,6 +463,7 @@ fn symbol(command: Command) -> u16 {
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
         | Again(_)
+        | Compare(_)
         | KeepHistory
         | ClearHistory
         | Command::Favorite(_)
@@ -464,6 +485,7 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Date => (t.by_date, sign::DATE, DATES),
         // Um submenu sem nada dentro o Windows nem abre.
         Sub::History => (t.history, sign::HISTORY, &[Line]),
+        Sub::Comparing => (t.comparing, sign::COMPARING, COMPARING),
         Sub::Columns => (t.show_columns, sign::COLUMNS, COLUMNS),
         Sub::Looks => (t.show_as, sign::VIEW, looks()),
         Sub::Windows => (t.more, sign::MORE, &[Line]),
@@ -707,6 +729,7 @@ impl App {
             Only(kind) => self.kind.get() == kind,
             Limit(what, at) => says(&self.asked.borrow(), what, limit(text(), what, at).1),
             Repeated => says(&self.asked.borrow(), What::Repeated, text().repeated.1),
+            Compare(manner) => self.manners.get().has(manner),
             Sort(this) => this == order,
             Descending(this) => this == is_descending,
             Show(column) => self.columns.borrow().contains(&column),
@@ -734,6 +757,8 @@ impl App {
                 },
             },
             SelectAll | Invert | Export => self.view.borrow().total > 0,
+            // Com o campo inteiro sendo uma expressão, o termo que estas linhas escrevem seria um pedaço dela.
+            Limit(..) | Repeated => !self.manners.get().has(Manner::Regex),
             ClearHistory => !history::load(SETTINGS).is_empty(),
             AddFavorite => self.star.get().is_some(),
             // Se a lista não pôde ser lida, a tela diz por quê.
@@ -833,6 +858,7 @@ impl App {
                 let is_on = self.state(Repeated).1;
                 self.limit(What::Repeated, if is_on { "" } else { text().repeated.1 });
             }
+            Compare(manner) => self.compare(manner),
             Again(at) => {
                 if let Some(search) = history::load(SETTINGS).get(at) {
                     self.write(search);
@@ -1090,6 +1116,7 @@ mod tests {
             COLUMNS,
             SIZES,
             DATES,
+            COMPARING,
             &HISTORY[history::MOST..],
             &FAVORITES[..3],
             looks(),
@@ -1165,7 +1192,7 @@ mod tests {
         assert_eq!(mark(Show(Column::Size)), Mark::Check);
         assert_eq!(mark(Act(Action::Open)), Mark::Never);
         // Uma lista de escolhas não mistura as duas marcas.
-        for list in [SORT, COLUMNS, SIZES, DATES, filters(), looks()] {
+        for list in [SORT, COLUMNS, SIZES, DATES, COMPARING, filters(), looks()] {
             let marks = list.iter().filter_map(|entry| match entry {
                 Item(command) => Some(mark(*command)),
                 _ => None,

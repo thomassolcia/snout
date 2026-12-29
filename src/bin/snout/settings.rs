@@ -3,6 +3,7 @@
 //! Fica no registro, na parte de quem usa. O filtro por tipo não entra: abrir o Snout com metade dos arquivos escondida pareceria defeito.
 
 use snout::design::{PANE, PANE_LEAST};
+use snout::how::Manners;
 use snout::pipe::wide;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::System::Registry::{
@@ -12,7 +13,7 @@ use windows_sys::Win32::System::Registry::{
 pub const COLUMNS: usize = 5;
 /// Muda quando o significado de algum campo mudar, para uma versão não ler errado o que outra gravou.
 const VERSION: u32 = 1;
-const FIELDS: usize = 15 + COLUMNS;
+const FIELDS: usize = 16 + COLUMNS;
 /// O que as versões de antes da grade gravavam. De lá para cá cada novidade pôs o que é dela no fim.
 const OLD_FIELDS: usize = 11 + COLUMNS;
 const NAME: &str = "Window";
@@ -37,6 +38,8 @@ pub struct Settings {
     /// Se o painel de visualização está aberto, e a largura dele numa tela a 100%.
     pub has_preview: bool,
     pub preview: i32,
+    /// O que está ligado no menu Comparar os nomes.
+    pub manners: Manners,
 }
 
 impl Settings {
@@ -54,6 +57,7 @@ impl Settings {
         out.extend(self.widths.map(|n| n as u32));
         out.extend([self.look, self.keeps_history as u32]);
         out.extend([self.has_preview as u32, self.preview as u32]);
+        out.push(self.manners.bits() as u32);
         out.into_iter().flat_map(u32::to_le_bytes).collect()
     }
 
@@ -87,6 +91,10 @@ impl Settings {
             preview: words
                 .get(OLD_FIELDS + 3)
                 .map_or(PANE, |word| (*word as i32).clamp(PANE_LEAST, 4000)),
+            manners: words
+                .get(OLD_FIELDS + 4)
+                .and_then(|word| Manners::new(u8::try_from(*word).ok()?))
+                .unwrap_or_default(),
         })
     }
 
@@ -157,6 +165,7 @@ mod tests {
             keeps_history: false,
             has_preview: true,
             preview: 412,
+            manners: Manners::new(0b10010).unwrap(),
         }
     }
 
@@ -187,6 +196,7 @@ mod tests {
             keeps_history: true,
             has_preview: false,
             preview: PANE,
+            manners: Manners::default(),
             ..some()
         };
         assert_eq!(Settings::decode(&old), Some(expected));
@@ -202,6 +212,7 @@ mod tests {
             keeps_history: true,
             has_preview: false,
             preview: PANE,
+            manners: Manners::default(),
             ..some()
         };
         assert_eq!(Settings::decode(&old), Some(expected));
@@ -214,6 +225,18 @@ mod tests {
         let expected = Settings {
             has_preview: false,
             preview: PANE,
+            manners: Manners::default(),
+            ..some()
+        };
+        assert_eq!(Settings::decode(&old), Some(expected));
+    }
+
+    #[test]
+    fn preferencias_de_antes_do_jeito_de_comparar_continuam_valendo() {
+        let mut old = some().encode();
+        old.truncate((OLD_FIELDS + 4) * 4);
+        let expected = Settings {
+            manners: Manners::default(),
             ..some()
         };
         assert_eq!(Settings::decode(&old), Some(expected));
@@ -234,5 +257,6 @@ mod tests {
         assert_eq!(read.place, None);
         assert_eq!(read.widths, [40; COLUMNS]);
         assert_eq!(read.preview, PANE_LEAST);
+        assert_eq!(read.manners, Manners::default());
     }
 }

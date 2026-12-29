@@ -67,9 +67,15 @@ A janela lembra tamanho, posição, colunas, ordem e se estava em lista ou em gr
 
 `*.jpg`, `ext:pdf;docx`, `foto|vídeo` e `!backup` seguem o Everything, para quem vem dele não reaprender nada. O `|` junta antes do espaço: `praia foto|vídeo` pede praia, e mais uma das outras duas. Com `*` ou `?` o termo passa a ser o nome inteiro, porque sem isso `*.jpg` acharia também `praia.jpg.txt`.
 
-O `*` não atravessa pastas. `fotos\*.jpg` acha o que está direto em `fotos`, e `fotos\ *.jpg`, com o espaço, também o que está mais fundo. O `!` só vale no começo da palavra, então `oi!` continua sendo um nome, e entre aspas ele é uma letra como as outras.
+O `*` não atravessa pastas. `fotos\*.jpg` acha o que está direto em `fotos`, e `fotos\ *.jpg`, com o espaço, também o que está mais fundo. O `**` atravessa: `c:\projetos\**\notas.txt` acha esse arquivo em qualquer nível. O `!` só vale no começo da palavra, então `oi!` continua sendo um nome, e entre aspas ele é uma letra como as outras.
 
 Num ponto o Snout é diferente de propósito. Quem escreve `foto|` ou `foto !` ainda está no meio da frase, e até a palavra seguinte chegar a lista continua mostrando `foto`. O Everything mostraria tudo num caso e nada no outro.
+
+### Como um termo é comparado
+
+Maiúsculas e acentos não fazem diferença, e um termo pode estar em qualquer pedaço do nome. Uma palavra com `:` na frente muda isso só para ele: `maiusculas:Foto`, `acentos:avó`, `palavra:rio`, que não acha `horário`, ou `comeca:` e `termina:`. Elas se juntam, como em `arquivo:maiusculas:Foto`, e valem para um grupo inteiro em `maiusculas:<Foto Praia>`. Com `no` ou `sem` na frente, desligam. São as mesmas do Everything, também com o nome em português.
+
+O submenu "Comparar os nomes", em Pesquisar, liga as cinco mais comuns para a busca inteira, com as teclas do Everything, e a janela lembra delas. Um jeito de comparar esquecido ligado esconderia arquivos sem dizer por quê, então o rodapé mostra os que estão valendo. Um favorito guarda o que estava ligado no próprio texto dele.
 
 ### Expressões regulares
 
@@ -221,9 +227,8 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
-- A busca não tem um jeito de diferenciar maiúsculas e acentos.
-- As expressões regulares não têm `\1`, `(?=`, `(?<=` nem `\p{}`, e uma busca aceita até 16 delas.
-- `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`. O `**` do Everything, que atravessa pastas, vale aqui o mesmo que um `*`.
+- As expressões regulares não têm `\1`, `(?=`, `(?<=` nem `\p{}`. Uma busca aceita até 16 delas, contando os termos com `maiusculas:`, `palavra:` e parecidos.
+- `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`.
 - Renomear e "Abrir com" valem para um item por vez.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
 - "Copiar para" e "Mover para" não valem para um disco inteiro e não têm atalho de teclado próprio.
@@ -271,6 +276,11 @@ Tudo o que o campo de busca entende:
 | `ext:pdf;docx` | só arquivos com uma dessas extensões, e `ext:doc*` para as parecidas |
 | `foto\|vídeo` | um ou outro |
 | `<foto praia>\|vídeo` | os que têm foto e praia, ou então vídeo. Também com parênteses: `(foto praia)\|vídeo` |
+| `c:\projetos\**\*.toml` | o `**` passa por quantas pastas houver no meio |
+| `maiusculas:Foto` | diferencia maiúsculas; `acentos:avó` diferencia acentos, e `ascii:` compara as letras como estão, menos as maiúsculas de A a Z |
+| `palavra:rio` | só a palavra inteira. `prefixo:` e `sufixo:` pedem só o começo ou o fim dela |
+| `comeca:nota` e `termina:final.docx` | o começo e o fim do nome; `exato:notas.txt` é o nome inteiro |
+| `caminho:fotos` | procura também nas pastas acima, e `nopath:` só no nome |
 | `regex:^img_\d+` | uma expressão regular. Com `\\` ou `:` nela, olha o caminho inteiro |
 | `!backup` | tira o que tem isso, e vale com qualquer termo: `!*.tmp`, `!c:\windows\`, `!pasta:` |
 | `tamanho:>1gb` | também `<`, `>=`, `<=`, faixas como `1mb..5mb`, e `b`, `kb`, `mb`, `gb` ou `tb` |
@@ -280,7 +290,7 @@ Tudo o que o campo de busca entende:
 | `\\servidor\ contrato` | só nas pastas de rede desse servidor |
 | `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
 
-`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:` e `repeated:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
+`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:` e `repeated:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`. Os jeitos de comparar são `case:`, `diacritics:`, `ascii:`, `wholeword:` ou `ww:`, `prefix:`, `suffix:`, `startwith:`, `endwith:`, `wfn:` ou `exact:`, `path:` e `regex:`.
 
 | Tecla | O que faz |
 |---|---|
@@ -302,6 +312,7 @@ Tudo o que o campo de busca entende:
 | Ctrl+Shift+6 | volta para a lista com detalhes |
 | Ctrl+Shift+P | mostra ou esconde o painel de visualização |
 | Ctrl com a roda do mouse | passa pelos tamanhos |
+| Ctrl+I, M, B, U e R | na busca inteira, diferencia maiúsculas, diferencia acentos, pede a palavra inteira, olha o caminho todo e lê o campo como expressão regular |
 | Ctrl+F | volta para o campo de busca |
 | Alt+↓ | mostra as últimas buscas |
 | Ctrl+D | põe a busca atual nos favoritos, ou tira |

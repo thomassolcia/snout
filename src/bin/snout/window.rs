@@ -43,6 +43,7 @@ use snout::client::{Client, Status, View};
 use snout::design::*;
 use snout::fold::to_utf16;
 use snout::hotkey;
+use snout::how::{Manner, Manners};
 use snout::kind::Kind;
 use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
 use snout::pipe::wide;
@@ -112,6 +113,7 @@ const FIRST: Settings = Settings {
     keeps_history: true,
     has_preview: false,
     preview: PANE,
+    manners: Manners::NONE,
 };
 
 /// Onde começa a barra de filtros, e onde começa a lista com ela à mostra.
@@ -131,6 +133,8 @@ struct App {
     order: Cell<(Order, bool)>,
     /// O tipo de arquivo mostrado. `None` mostra todos.
     kind: Cell<Option<Kind>>,
+    /// O que está ligado para a busca inteira.
+    manners: Cell<Manners>,
     columns: RefCell<Vec<Column>>,
     /// Largura de cada coluna numa tela a 100%, também das que não estão aparecendo.
     widths: Cell<[i32; settings::COLUMNS]>,
@@ -337,6 +341,7 @@ pub fn run() -> io::Result<()> {
             serial: Cell::new(1),
             order: Cell::new((*order.unwrap_or(&Order::Name), saved.is_descending)),
             kind: Cell::new(None),
+            manners: Cell::new(saved.manners),
             columns: RefCell::new(columns::chosen_columns(saved.shown)),
             widths: Cell::new(saved.widths),
             has_filters: Cell::new(saved.has_filters),
@@ -605,6 +610,7 @@ impl App {
             keeps_history: self.keeps_history.get(),
             has_preview: self.pane.is_on(),
             preview: self.pane.width(),
+            manners: self.manners.get(),
         };
         settings.save(SETTINGS);
         let last = self
@@ -1551,6 +1557,7 @@ impl App {
             kind: self.kind.get(),
             order,
             descending,
+            manners: self.manners.get(),
             habits: Local::current().habits,
             without: self.without.borrow().clone(),
         }));
@@ -1569,7 +1576,7 @@ impl App {
         let old = self.view.replace(view.clone());
         if is_new && view.serial == self.serial.get() {
             let calendar = Calendar::now(Local::current().habits);
-            let query = Query::read(&self.asked.borrow(), &calendar);
+            let query = Query::read_as(&self.asked.borrow(), self.manners.get(), &calendar);
             self.query.replace(query);
         }
         if is_new || old.total != view.total || old.status != view.status {
@@ -1661,7 +1668,8 @@ impl App {
             }
             Status::Ready => {
                 let out = self.without.borrow().len();
-                summary(Local::current(), view.total, view.space, out)
+                let line = summary(Local::current(), view.total, view.space, out);
+                with_manners(text(), line, self.manners.get())
             }
             _ => self.explanation(),
         };
@@ -1817,6 +1825,12 @@ impl App {
         }
     }
 
+    /// Liga ou desliga um jeito de comparar.
+    fn compare(&self, manner: Manner) {
+        self.manners.set(self.manners.get().toggled(manner));
+        self.search();
+    }
+
     /// Troca o que o campo diz sobre o tamanho ou a data, e deixa o cursor pronto para continuar a busca.
     fn limit(&self, what: What, term: &str) {
         let mut text = terms::replaced(&self.asked.borrow(), what, term);
@@ -1834,7 +1848,8 @@ impl App {
 
     /// A busca que está na janela, como ela seria guardada.
     fn favorite(&self) -> Option<Favorite> {
-        Favorite::new(&self.asked.borrow(), self.kind.get())
+        let search = self.manners.get().spelled(&self.asked.borrow());
+        Favorite::new(&search, self.kind.get())
     }
 
     /// Acerta a estrela com o que está na janela.
@@ -1868,6 +1883,8 @@ impl App {
     fn open_favorite(&self, this: &Favorite) {
         let old = self.serial.get();
         self.mark_filter(this.kind);
+        // O que estava ligado quando ele foi guardado já está escrito nele.
+        self.manners.set(Manners::default());
         self.write(&this.search);
         // Um campo que já estava vazio e continua vazio não avisa que mudou, e aí só o filtro é novo.
         if self.serial.get() == old {
@@ -2026,6 +2043,11 @@ impl App {
                 self.select_all();
             }
             VK_F if ctrl => self.focus_search(),
+            VK_I if ctrl && !shift => self.compare(Manner::Case),
+            VK_M if ctrl && !shift => self.compare(Manner::Accents),
+            VK_B if ctrl && !shift => self.compare(Manner::Words),
+            VK_U if ctrl && !shift => self.compare(Manner::Path),
+            VK_R if ctrl && !shift => self.compare(Manner::Regex),
             VK_D if ctrl && !shift => self.toggle_favorite(),
             VK_D if ctrl => {
                 if self.state(Command::Organize).0 {
@@ -2143,6 +2165,14 @@ fn summary(local: &Local, total: u32, space: u64, out: usize) -> String {
         0 => {}
         1 => line += &format!(" · 1 {}", text().folder_out),
         _ => line += &format!(" · {out} {}", text().folders_out),
+    }
+    line
+}
+
+/// O que está ligado para a busca inteira vai no fim da linha. Quem esqueceu de desligar precisa ver por que um arquivo não aparece.
+fn with_manners(t: &Text, mut line: String, manners: Manners) -> String {
+    for manner in manners.each() {
+        line += &format!(" · {}", t.manners_on[manner as usize]);
     }
     line
 }
@@ -2347,6 +2377,17 @@ mod tests {
             "{line}"
         );
         assert!(line.contains("61") && !line.contains(['*', '#']), "{line}");
+    }
+
+    #[test]
+    fn rodape_lembra_o_que_esta_ligado() {
+        for t in snout::text::BOTH {
+            let line = |manners| with_manners(t, "3".into(), manners);
+            assert_eq!(line(Manners::NONE), "3");
+            let some = Manners::NONE.toggled(Manner::Regex).toggled(Manner::Case);
+            let [case, .., regex] = t.manners_on;
+            assert_eq!(line(some), format!("3 · {case} · {regex}"));
+        }
     }
 
     #[test]

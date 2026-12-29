@@ -844,7 +844,7 @@ impl Session {
     fn run(&self, catalog: &Catalog, epoch: u64, number: u64) -> Found {
         let start = Instant::now();
         let calendar = Calendar::now(self.search.habits);
-        let query = Query::read(&self.search.text, &calendar)
+        let query = Query::read_as(&self.search.text, self.search.manners, &calendar)
             .only(self.search.kind)
             .without(&self.search.without)
             .hiding(self.not_mine(catalog));

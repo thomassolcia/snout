@@ -42,6 +42,11 @@ fn kind_of(code: u32) -> u8 {
     }
 }
 
+/// Se é uma letra ou um número, que são o que forma uma palavra.
+pub fn is_letter(letter: char) -> bool {
+    kind_of(letter as u32) == LETTER
+}
+
 /// Uma condição sobre o lugar entre duas letras, que não consome nenhuma.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
@@ -656,6 +661,19 @@ impl Alphabet {
 
     fn has(&self, set: u16, number: usize) -> bool {
         self.members[number][set as usize / 64] >> (set % 64) & 1 == 1
+    }
+}
+
+/// A que não diz nada casa com qualquer texto.
+impl Default for Regex {
+    fn default() -> Self {
+        Self {
+            steps: vec![Step::Found],
+            alphabet: Alphabet::new(&[]),
+            form: Form::default(),
+            is_path: false,
+            work: AtomicU64::new(0),
+        }
     }
 }
 
