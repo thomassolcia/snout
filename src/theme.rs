@@ -7,8 +7,8 @@ use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT,
-    GetSysColor,
+    COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW,
+    COLOR_WINDOWTEXT, GetSysColor,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -28,6 +28,8 @@ pub struct Palette {
     pub field: COLORREF,
     pub text: COLORREF,
     pub muted: COLORREF,
+    /// O texto do que está apagado.
+    pub off: COLORREF,
     pub line: COLORREF,
     pub accent: COLORREF,
     /// Botão principal e o texto dele.
@@ -58,6 +60,7 @@ pub const DARK: Palette = Palette {
     field: rgb(0x282622),
     text: rgb(0xECE9E3),
     muted: rgb(0xA59F94),
+    off: rgb(0xA59F94),
     line: rgb(0x38352F),
     accent: rgb(0xF2B33D),
     button: rgb(0xF2B33D),
@@ -80,6 +83,7 @@ pub const LIGHT: Palette = Palette {
     field: rgb(0xFFFFFF),
     text: rgb(0x26231E),
     muted: rgb(0x6B6458),
+    off: rgb(0x6B6458),
     line: rgb(0xE2DCCF),
     accent: rgb(0xB57808),
     button: rgb(0xF2B33D),
@@ -126,7 +130,7 @@ fn prefers_dark() -> bool {
 
 /// Os temas de contraste que vêm no Windows 11, na ordem em que [`with_system`] recebe as cores. Servem para ver e testar o alto contraste sem ligá-lo, porque ligar muda o computador inteiro.
 #[cfg(any(test, debug_assertions))]
-const CONTRAST: [(&str, [COLORREF; 5]); 4] = [
+const CONTRAST: [(&str, [COLORREF; 6]); 4] = [
     (
         "aquatico",
         [
@@ -135,6 +139,7 @@ const CONTRAST: [(&str, [COLORREF; 5]); 4] = [
             rgb(0x8EE3F0),
             rgb(0x263B50),
             rgb(0x75E9FC),
+            rgb(0xA6A6A6),
         ],
     ),
     (
@@ -145,6 +150,7 @@ const CONTRAST: [(&str, [COLORREF; 5]); 4] = [
             rgb(0x903909),
             rgb(0xFFF5E3),
             rgb(0x1C5E75),
+            rgb(0x676767),
         ],
     ),
     (
@@ -155,6 +161,7 @@ const CONTRAST: [(&str, [COLORREF; 5]); 4] = [
             rgb(0xA1BFDE),
             rgb(0x212D3B),
             rgb(0x70EBDE),
+            rgb(0xA6A6A6),
         ],
     ),
     (
@@ -165,9 +172,15 @@ const CONTRAST: [(&str, [COLORREF; 5]); 4] = [
             rgb(0xD6B4FD),
             rgb(0x2B2B2B),
             rgb(0x8080FF),
+            rgb(0xA6A6A6),
         ],
     ),
 ];
+
+#[cfg(test)]
+pub fn contrasts() -> [(&'static str, Palette); 4] {
+    CONTRAST.map(|(name, colors)| (name, with_system(colors)))
+}
 
 fn system() -> Palette {
     // SAFETY: a chamada só consulta uma cor.
@@ -178,13 +191,14 @@ fn system() -> Palette {
             COLOR_HIGHLIGHT,
             COLOR_HIGHLIGHTTEXT,
             COLOR_HOTLIGHT,
+            COLOR_GRAYTEXT,
         ]
         .map(|index| unsafe { GetSysColor(index) }),
     )
 }
 
-/// O fundo, o texto, o escolhido, o texto sobre ele e o destaque, que é tudo o que se tem no alto contraste.
-fn with_system([back, text, chosen, on_chosen, hot]: [COLORREF; 5]) -> Palette {
+/// O fundo, o texto, o escolhido, o texto sobre ele, o destaque e o texto apagado, que é tudo o que se tem no alto contraste.
+fn with_system([back, text, chosen, on_chosen, hot, off]: [COLORREF; 6]) -> Palette {
     Palette {
         is_dark: false,
         is_system: true,
@@ -192,6 +206,7 @@ fn with_system([back, text, chosen, on_chosen, hot]: [COLORREF; 5]) -> Palette {
         field: back,
         text,
         muted: text,
+        off,
         line: text,
         accent: chosen,
         button: chosen,
@@ -335,13 +350,15 @@ mod tests {
     }
 
     /// Todo texto e o fundo em que ele aparece.
-    fn texts(p: &Palette) -> [(&str, COLORREF, COLORREF); 12] {
+    fn texts(p: &Palette) -> [(&str, COLORREF, COLORREF); 14] {
         [
             ("texto", p.text, p.back),
             ("texto no campo", p.text, p.field),
             ("texto sob o mouse", p.text, p.hover),
             ("texto escolhido", p.on_chosen, p.chosen),
             ("secundário", p.muted, p.back),
+            ("apagado", p.off, p.back),
+            ("apagado no campo", p.off, p.field),
             ("secundário no campo", p.muted, p.field),
             ("secundário sob o mouse", p.muted, p.hover),
             ("secundário escolhido", p.muted_on_chosen, p.chosen),
@@ -383,8 +400,7 @@ mod tests {
     /// No alto contraste as cores são da pessoa, e o que é nosso é não juntar duas que não foram feitas uma para a outra.
     #[test]
     fn textos_sao_legiveis_nos_temas_de_contraste() {
-        for (name, colors) in CONTRAST {
-            let p = with_system(colors);
+        for (name, p) in contrasts() {
             for (what, front, back) in texts(&p) {
                 let got = contrast(front, back);
                 assert!(got >= 4.5, "{what}, {name}: {got:.2}");

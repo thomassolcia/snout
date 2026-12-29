@@ -185,7 +185,7 @@ impl Guide {
         paint::fill(dc, &area, p.back);
         // SAFETY: a chamada só consulta.
         let has_focus = unsafe { GetFocus() } == window && paint::shows_focus(form.window);
-        brush.body(dc, &area, back, has_focus);
+        brush.body(dc, &area, back, has_focus, is_hot);
 
         let units = to_utf16(example.as_bytes());
         let wide = form.with_letter(dc, Letter::Normal, || paint::width(dc, &units));

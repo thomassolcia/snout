@@ -364,9 +364,10 @@ impl App {
         let mask = LVIS_SELECTED | LVIS_FOCUSED;
         let state = send(self.list, LVM_GETITEMSTATE, at, mask as isize) as u32;
         let is_chosen = state & LVIS_SELECTED != 0;
+        let is_hot = draw.uItemState & CDIS_HOT != 0;
         let (back, front) = if is_chosen {
             (p.chosen, p.on_chosen)
-        } else if draw.uItemState & CDIS_HOT != 0 {
+        } else if is_hot {
             (p.hover, p.text)
         } else {
             (p.back, p.text)
@@ -381,8 +382,9 @@ impl App {
         let has_focus = state & LVIS_FOCUSED != 0
             && unsafe { GetFocus() } == self.list
             && self.selection.borrow().items.only() != Some(at as u32);
-        self.brush().body(dc, &body, back, has_focus);
-        if is_chosen {
+        self.brush().body(dc, &body, back, has_focus, is_hot);
+        // No alto contraste a marca seria da cor da célula e cobriria o contorno.
+        if is_chosen && !p.is_system {
             let aside = (body.right - body.left) / 3;
             let bar = RECT {
                 left: body.left + aside,

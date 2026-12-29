@@ -409,7 +409,7 @@ impl Screen for Organizer<'_> {
             } // Apagado, o campo pede as cores como se fosse uma linha.
             WM_CTLCOLORSTATIC if l as HWND == self.name => {
                 let p = self.form.palette.get();
-                return Some(self.form.color(w as HDC, p.muted, p.field));
+                return Some(self.form.color(w as HDC, p.off, p.field));
             }
             _ => return None,
         }

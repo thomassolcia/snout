@@ -1066,9 +1066,10 @@ impl App {
         let mask = LVIS_SELECTED | LVIS_FOCUSED;
         let state = send(self.list, LVM_GETITEMSTATE, at, mask as isize) as u32;
         let is_chosen = state & LVIS_SELECTED != 0;
+        let is_hot = draw.uItemState & CDIS_HOT != 0;
         let back = if is_chosen {
             p.chosen
-        } else if draw.uItemState & CDIS_HOT != 0 {
+        } else if is_hot {
             p.hover
         } else {
             p.back
@@ -1095,7 +1096,7 @@ impl App {
         let has_focus = state & LVIS_FOCUSED != 0
             && unsafe { GetFocus() } == self.list
             && self.selection.borrow().items.only() != Some(at as u32);
-        self.brush().body(dc, &body, back, has_focus);
+        self.brush().body(dc, &body, back, has_focus, is_hot);
         if is_chosen {
             self.brush().bar(dc, &body);
         }
