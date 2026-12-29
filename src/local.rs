@@ -260,6 +260,11 @@ pub fn field_of(word: &str) -> Option<&'static str> {
     })
 }
 
+#[cfg(test)]
+pub(crate) fn names() -> impl Iterator<Item = &'static str> {
+    NAMES.iter().map(|name| name.0)
+}
+
 /// O que a gramática precisa saber da palavra, escrita em minúsculas, sem acento e sem traços. `None` se ela não for daqui.
 pub(crate) fn known(word: &str) -> Option<Local> {
     let at = NAMES.iter().position(|name| name.0 == word)?;

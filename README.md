@@ -139,7 +139,9 @@ Um arquivo apagado não tem mais permissões que digam quem podia vê-lo, então
 
 ### Texto dentro dos arquivos
 
-`conteúdo:"nota fiscal"` procura o texto dentro dos arquivos, e o comando fica no menu Pesquisar. Ele não tem índice: cada arquivo que o resto da busca achou é aberto e lido na hora, então `ext:pdf;docx conteúdo:"nota fiscal"` termina muito antes do que o termo sozinho. O rodapé mostra quantos já foram lidos, os achados entram na lista conforme aparecem, e mudar o texto interrompe a leitura. Maiúsculas e acentos não fazem diferença.
+`conteúdo:"nota fiscal"` procura o texto dentro dos arquivos, e o comando fica no menu Pesquisar. Ele não tem índice: cada arquivo que o resto da busca achou é aberto e lido na hora, então `ext:pdf;docx conteúdo:"nota fiscal"` termina muito antes do que o termo sozinho. O rodapé mostra quantos já foram lidos, os achados entram na lista conforme aparecem, e mudar o texto interrompe a leitura. Maiúsculas e acentos não fazem diferença, a não ser que a busca peça: os [jeitos de comparar](#como-um-termo-é-comparado) e as expressões regulares valem também aqui, com `^` e `$` no começo e no fim de cada linha.
+
+Um termo desses pode estar num grupo ou depois de um `!`, e o `|` junta dois deles. O que não tem resposta é misturar os dois lados num ponto em que nenhum responde sozinho, como em `foto|conteúdo:multa`: o serviço sabe quais têm foto no nome, a janela só leria os que ele achou, e os outros ficariam de fora sem ninguém saber. Nesses casos a lista fica vazia e diz por quê. As combinações que valem estão em [docs/busca.md](docs/busca.md#o-que-há-dentro-dos-arquivos).
 
 O serviço nunca abre um arquivo, porque ele roda como SYSTEM e mostraria a uma pessoa o que é de outra. Quem lê é um processo à parte com a permissão de quem buscou, que termina junto com a leitura. Assim a janela fica nos mesmos 4,5 MB depois de uma busca dessas. Ele conta à janela só as posições que ficam, e ela as repassa ao serviço, que trata o resultado como qualquer outra lista.
 
@@ -147,7 +149,7 @@ Texto puro é reconhecido em UTF-8, UTF-16 e na codificação antiga do Windows.
 
 ### O que o arquivo diz de si
 
-`largura:>1920`, `duração:>10min`, `artista:caetano`, `câmera:canon` e `tirada:2024` olham o que há gravado dentro de fotos, músicas, vídeos e documentos, e `sha256:` acha o arquivo que tem aquela soma. Os nomes mais comuns têm uma palavra própria nos dois idiomas, e `prop:System.Author:ana` alcança qualquer outro que o Windows conheça. "Mais colunas…", no fim do menu das colunas, põe qualquer um deles na lista. Clicar no título da coluna nova ordena por ela, e quem não tem a propriedade fica no fim nos dois sentidos.
+`largura:>1920`, `duração:>10min`, `artista:caetano`, `câmera:canon` e `tirada:2024` olham o que há gravado dentro de fotos, músicas, vídeos e documentos, e `sha256:` acha o arquivo que tem aquela soma. Os nomes mais comuns têm uma palavra própria nos dois idiomas, e `prop:System.Author:ana` alcança qualquer outro que o Windows conheça. "Mais colunas…", no fim do menu das colunas, põe qualquer um deles na lista, menos o que já é uma coluna de sempre, como a data de criação. Clicar no título da coluna nova ordena por ela, e quem não tem a propriedade fica no fim nos dois sentidos.
 
 O índice não guarda nada disso, porque multiplicaria a memória para servir a poucos arquivos. Os valores são lidos na hora, com o sistema de propriedades do Windows, só para as linhas que estão na tela ou para o que o resto da busca já achou. Os leitores são os mesmos do Explorer, alguns instalados por outros programas, então quem os usa é o mesmo processo preso da busca no conteúdo. Ele termina três segundos depois de a lista parar de rolar, e a janela guarda só o texto das últimas 600 linhas. Sem nenhuma coluna dessas, nada disso existe.
 
@@ -179,15 +181,15 @@ A planilha leva também as colunas de "Mais colunas" que estiverem na tela, com 
 
 Ctrl+S também guarda a lista como um arquivo `.efu`, o formato de listas do Everything, e Ctrl+O abre um deles, feito aqui ou lá. Serve para saber o que há num HD externo que está na gaveta, ou para comparar uma pasta com o que ela era no mês passado.
 
-A lista abre numa janela só dela, com o nome do arquivo no título e no campo de busca e a data em que foi guardada no rodapé, para não ser confundida com o disco. Ali funcionam a busca, os filtros, as ordens e a seleção de sempre, e nada muda sozinho: o que for renomeado ou apagado continua aparecendo como estava. As pastas fora da busca e as de rede não valem para ela.
+A lista abre numa janela só dela, com o nome do arquivo no título e no campo de busca e a data em que foi guardada no rodapé, para não ser confundida com o disco. Ali funcionam a busca, os filtros, as ordens e a seleção de sempre, e nada muda sozinho: o que for renomeado ou apagado continua aparecendo como estava. A criação e os atributos vêm junto, então `criação:2024` e `atributos:oculto` também respondem. As pastas fora da busca e as de rede não valem para ela, e o que fala do computador inteiro fica apagado nos menus dessa janela: Opções, Mudanças recentes, Discos na busca, a busca pelo navegador e o painel de pastas.
 
 Quem lê o arquivo e responde às buscas é o `snout-cli`, chamado por essa janela, com o mesmo motor do serviço e um canal em que só a pessoa entra. O serviço não abre arquivo de ninguém, e a memória da lista vai embora quando a janela fecha.
 
 ### Pelo navegador
 
-"Busca pelo navegador", em Opções ou em Arquivo > Fora da janela, faz o Snout responder também em `http://127.0.0.1:8321/`, com a mesma busca, os filtros e a ordem por coluna. Vem desligada. Serve para procurar um arquivo do computador pelo celular, ou para outro programa fazer perguntas: com `&json=1` no endereço a resposta vem em JSON, com os nomes que o servidor do Everything usa (`search`, `offset`, `count`, `sort`, `ascending`).
+"Busca pelo navegador", em Opções ou em Arquivo > Fora da janela, faz o Snout responder também em `http://127.0.0.1:8321/`, com a mesma busca, os filtros e a ordem por coluna. Vem desligada. Serve para procurar um arquivo do computador pelo celular, ou para outro programa fazer perguntas: com `&json=1` no endereço a resposta vem em JSON, com os nomes que o servidor do Everything usa (`search`, `offset`, `count`, `sort`, `ascending`, e `case`, `diacritics`, `wholeword`, `path` e `regex` para o jeito de comparar).
 
-Só saem nomes, pastas, tamanhos e datas. Não há como baixar nada, e as buscas que dependem de abrir os arquivos, como `conteúdo:`, são recusadas, porque dizer quais têm uma palavra já seria contar o que há neles. As páginas não têm nenhum programa dentro.
+Só saem nomes, pastas, tamanhos e datas. As mudanças recentes e os discos não têm página. Não há como baixar nada, e as buscas que dependem de abrir os arquivos, como `conteúdo:`, são recusadas, porque dizer quais têm uma palavra já seria contar o que há neles. As páginas não têm nenhum programa dentro.
 
 De fábrica só este computador é atendido, e uma página da internet aberta no mesmo navegador não consegue ler a lista. As outras contas dele conseguem, porque sem senha não há como saber quem pergunta. Por isso, sem senha a resposta nunca traz as pastas de rede, que são só de quem as pôs na busca. Com a senha elas aparecem, para quem a souber. Para atender os outros aparelhos da rede é obrigatório criar uma senha, e o firewall do Windows pergunta uma vez se pode. No registro fica só o resultado de uma conta demorada feita com ela, de onde a senha não volta, e uma senha errada custa um segundo a quem tenta. A conexão não é cifrada: numa rede de outras pessoas alguém poderia ver a senha passar, então isto é para a rede de casa.
 
@@ -292,7 +294,7 @@ snout-cli -path E:\ -export-efu hd-externo.efu
 snout-cli -filelist hd-externo.efu ext:mkv
 ```
 
-Os nomes das opções são os do `es.exe` do Everything onde ele tem uma igual, e `snout-cli -help` mostra todas. A lista sai em texto, CSV, TSV ou JSON, com as mesmas propriedades que a janela sabe mostrar. As pastas fora da busca continuam fora, a não ser com `-all`. O código de saída é 0 quando deu certo, 6 quando não entendeu o pedido e 8 quando o serviço está parado. Não achar nada só é um erro com `-no-result-error`, e aí ele é 9.
+Os nomes das opções são os do `es.exe` do Everything onde ele tem uma igual, e `snout-cli -help` mostra todas: `-r` lê uma expressão regular, `-i`, `-a`, `-w` e `-p` mudam o jeito de comparar, `/a` escolhe pelos atributos com as letras do `dir`, e `-sort` e as colunas alcançam as quatro datas. A lista sai em texto, CSV, TSV ou JSON, com as mesmas propriedades que a janela sabe mostrar. As pastas fora da busca continuam fora, a não ser com `-all`. O código de saída é 0 quando deu certo, 6 quando não entendeu o pedido e 8 quando o serviço está parado. Não achar nada só é um erro com `-no-result-error`, e aí ele é 9.
 
 A saída segue a página de código do terminal, que é a que o PowerShell e o `cmd` esperam de um programa, e `-utf8` troca isso. O `>`, o `<` e o `|` têm sentido próprio no `cmd`, então lá uma busca com eles vai entre aspas.
 
@@ -388,11 +390,12 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Um item renomeado num disco sem diário, ou numa pasta de rede, sai da seleção: sem o diário não dá para saber que ele é o mesmo.
 - CDs e imagens ISO ficam de fora. Um disco em ReFS é lido pasta por pasta, como um em exFAT: ele tem um diário, mas com números de arquivo de outro tamanho e sem a MFT para saber de quem eles são.
 - Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
-- A busca no conteúdo não lê texto em imagens nem em PDF digitalizado. O `|` não mistura `conteúdo:` nem as propriedades com um pedaço do nome. Quando o disco muda, o que mudou é lido de novo a cada 5 segundos ou mais, e uma lista ordenada por propriedade é lida toda de novo.
+- A busca no conteúdo não lê texto em imagens nem em PDF digitalizado. `conteúdo:` e as propriedades não se misturam com um pedaço do nome num `|` ou num grupo com `!`, nem valem depois de `contém:` ou junto de `repetidos:` e `máximo:`. Quando o disco muda, o que mudou é lido de novo a cada 5 segundos ou mais, e uma lista ordenada por propriedade é lida toda de novo.
 - A conta de aberturas é pelo caminho. Um item movido, ou renomeado fora do Snout, começa de novo do zero.
 - As colunas de "Mais colunas" ficam sempre depois das outras, na ordem em que foram marcadas, e a exportação delas demora o que demorar abrir cada arquivo.
 - O painel de pastas mostra até 5 mil pastas por nível e não acompanha as que são criadas com o nível aberto. Ele limita a busca a uma pasta por vez, e não tem menu do botão direito.
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
+- Com a lista ordenada por uma coluna de "Mais colunas", `máximo:50` fica com os 50 primeiros pelo nome, porque a coluna só é lida depois.
 - Do que o Everything pergunta sobre os parentes de um item, ficou de fora o que depende do que o índice não guarda, como quantas vezes um deles foi aberto (`child-run-count:`) e o número interno da pasta (`parent-frn:`). As listas numeradas (`child-file-list-0:`) também: `contém:<nomes:"a|b">` faz o mesmo. Uma busca olha até quatro parentes.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.

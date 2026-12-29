@@ -25,7 +25,7 @@ As palavras com `:` são as do Everything, e cada uma tem também um nome em por
 | `c:\projetos\**\*.toml` | o que está em qualquer nível abaixo dela |
 | `ext:pdf;docx`, `extensão:doc*` | arquivos com uma dessas extensões. Também `extension:` |
 | `nomes:"notas.txt\|tarefas.txt"` | o nome inteiro, entre vários. Também `lista:` e `filelist:` |
-| `comprimento:>100` | quantas letras o nome tem, contando a extensão. Também `len:`, `length:`, `namelen:`, `namelength:`, `filenamelen:` e `filenamelength:` |
+| `comprimento:>100` | quantas letras o nome tem, contando a extensão. Também `len:`, `namelen:`, `namelength:`, `filenamelen:` e `filenamelength:` |
 | `regex:^img_\d+` | uma expressão regular, até o próximo espaço. Também `expressão:` |
 
 ## Como um termo é comparado
@@ -147,8 +147,50 @@ Valem dentro do resto da busca, e só para arquivos: `repetidos: ext:jpg` compar
 
 As três últimas mudam os `repetidos:` ou o `dupe:` que estiver na mesma busca, como em `repetidos:tamanho cópia-em:d:\backup`. Sozinhas, valem para os de mesmo nome e tamanho.
 
+## O que há dentro dos arquivos
+
+Estas palavras não têm índice: cada arquivo que o resto da busca achou é aberto e lido na hora, então vale juntar com um tipo ou uma pasta. Pelo navegador elas não são respondidas.
+
+| Escrevendo | Acha |
+|---|---|
+| `conteúdo:"nota fiscal"` | arquivos com este texto dentro. Também `content:` |
+| `utf8content:ação`, `ansicontent:ação` | o mesmo, lendo o arquivo sempre nesta codificação. Também `asciicontent:`, `utf16content:`, `unicodecontent:` e `utf16becontent:` |
+| `largura:>1920`, `altura:>1080` | imagens e vídeos pelo tamanho em pixels. Também `width:` e `height:` |
+| `dimensões:1920x1080` | as duas de uma vez, e `>` ou `<` comparam a área. Também `dimensions:` |
+| `profundidade-de-cor:32` | bits por pixel. Também `bitdepth:` |
+| `orientação:normal` | como a câmera estava, com a palavra que o Windows usa. Também `orientation:` |
+| `câmera:canon`, `fabricante:sony`, `lente:50mm` | com que a foto foi feita. Também `camera:`, `cameramodel:`, `cameramaker:` e `lens:` |
+| `iso:>800`, `abertura:2,8`, `exposição:1/125`, `distância-focal:35mm` | como ela foi feita. Também `aperture:`, `fnumber:`, `exposure:` e `focallength:` |
+| `tirada:2024` | quando ela foi feita, com os mesmos valores das outras datas. Também `datetaken:` e `dt:` |
+| `duração:>10min` | sons e vídeos, em `1h30min`, `2:30` ou segundos. Também `duration:` e `length:` |
+| `taxa-de-bits:>192kbps`, `amostragem:44100`, `canais:2`, `fps:60` | como foram gravados. Também `bitrate:`, `samplerate:`, `channels:`, `framerate:` e `quadros:` |
+| `artista:caetano`, `álbum:cinema`, `título:sampa` | músicas. Também `artist:`, `album:`, `title:`, `artista-do-álbum:` e `albumartist:` |
+| `compositor:jobim`, `gênero:samba`, `faixa:3`, `ano:1978` | o resto da etiqueta delas. Também `composer:`, `genre:`, `track:` e `year:` |
+| `diretor:varda` | vídeos. Também `director:` |
+| `autor:ana`, `assunto:contrato`, `empresa:padaria`, `categoria:fiscal` | documentos. Também `author:`, `subject:`, `company:` e `category:` |
+| `páginas:>100`, `palavras:<500`, `slides:>20` | documentos pelo tamanho do texto. Também `pages:` e `words:` |
+| `tag:praia`, `comentário:revisar`, `estrelas:5` | o que alguém anotou no arquivo. Também `tags:`, `keywords:`, `marcas:`, `comment:`, `rating:` |
+| `descrição:instalador`, `produto:snout`, `copyright:2024` | programas. Também `description:` e `product:` |
+| `versão:1.2`, `versão-do-produto:1.2` | a versão deles. Também `version:`, `fileversion:` e `productversion:` |
+| `crc32:cbf43926`, `md5:9e107d9d372bb6826bd81d3542a419d6` | o arquivo com esta soma. Também `crc:`, `sha1:` e `sha256:` |
+| `prop:System.Author:ana` | qualquer outra propriedade do Windows, pelo nome que aparece em "Mais colunas…". Também `propriedade:` e `property:` |
+| `prop:System.Author:*` | os que têm essa propriedade, seja qual for o valor. Vale também nas outras: `artista:*` |
+
+Duas perguntam ao próprio Snout, e não ao arquivo:
+
+| Escrevendo | Acha |
+|---|---|
+| `aberturas:>3` | o que foi aberto pelo Snout mais de três vezes. Também `runcount:` |
+| `aberto:hoje` | o que foi aberto por ele neste dia. Também `daterun:` e `dr:` |
+
+Os [jeitos de comparar](#como-um-termo-é-comparado) valem nelas: `maiúsculas:conteúdo:Rio`, `palavra:artista:rio` e `regex:conteúdo:"^total: \d+"`. No conteúdo, o começo e o fim são os de cada linha. Nas somas eles não mudam nada.
+
+Elas se juntam com o resto da busca por espaços, também dentro de um grupo: `<contrato conteúdo:multa> ext:pdf`. O `|` e o `!` valem entre elas, como em `conteúdo:multa|conteúdo:juros` e `!artista:*`, e o tipo pode vir grudado: `imagem:<largura:>4000|altura:>4000>`. O que não tem resposta é um `|` entre um nome e uma delas, um `!` num grupo com os dois, uma delas depois de `contém:` ou de outro parentesco e uma delas junto de `repetidos:`, `máximo:` e das outras que olham a lista inteira, porque quem conta essa lista é o serviço, antes de os arquivos serem lidos. A janela diz isso em vez de mostrar uma lista errada.
+
 ## Quantos aparecem
 
 | Escrevendo | Acha |
 |---|---|
 | `máximo:50` | só os primeiros da lista, na ordem em que ela está. Também `limite:`, `count:` e `maxcount:` |
+
+Com a lista ordenada por uma coluna de "Mais colunas…", que só é lida depois de a busca acabar, os 50 são os primeiros pelo nome.

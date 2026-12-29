@@ -1140,6 +1140,8 @@ mod tests {
         let codes: Vec<&str> = page.split('`').skip(1).step_by(2).collect();
         let known = NAMES.iter().map(|n| n.0).chain(crate::how::names());
         let known = known.chain(KINS.iter().map(|n| n.0));
+        #[cfg(windows)]
+        let known = known.chain(crate::local::names());
         for name in known {
             let is_cited = |code: &&str| name_at(code).is_some_and(|(cited, _)| cited == name);
             assert!(codes.iter().any(is_cited), "{name}");
@@ -1153,7 +1155,21 @@ mod tests {
                 .skip(1)
                 .step_by(2);
             assert!(examples.clone().count() > 0, "{line}");
-            let wrong = examples.find(|text| Query::parse(text).unclear().is_some());
+            let wrong = examples.find(|text| {
+                // O que depende de abrir os arquivos não chega ao serviço.
+                #[cfg(windows)]
+                let parts = {
+                    let now = Calendar::now(Habits::default());
+                    crate::local::divide(text, crate::how::Manners::NONE, &now)
+                };
+                #[cfg(windows)]
+                if parts.unclear.is_some() {
+                    return true;
+                }
+                #[cfg(windows)]
+                let text = &*parts.rest;
+                Query::parse(text).unclear().is_some()
+            });
             assert_eq!(wrong, None);
         }
     }
