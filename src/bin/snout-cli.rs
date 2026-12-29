@@ -31,8 +31,10 @@ mod terminal {
 
     pub fn run() -> u8 {
         process::keep_quiet();
-        if std::env::args().nth(1).as_deref() == Some(sieve::HAND) {
-            return sieve::hand().is_err() as u8;
+        match std::env::args().nth(1).as_deref() {
+            Some(sieve::HAND) => return sieve::hand().is_err() as u8,
+            Some(saved::SERVE) => return saved::serve().is_err() as u8,
+            _ => {}
         }
         let t = text();
         let wish = match command::read(&command::line()) {

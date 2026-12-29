@@ -5,6 +5,10 @@
 #[path = "comum/pasta.rs"]
 mod pasta;
 
+use snout::protocol::Search;
+use snout::saved::Lent;
+use snout::seek::seek;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -176,6 +180,43 @@ fn lista_guardada_responde_sem_o_servico_e_sem_o_disco() {
     std::fs::write(&list, "qualquer coisa").unwrap();
     let (code, text) = ask(&[]);
     assert!(code == 1 && text.contains("lista.efu"), "{text}");
+}
+
+/// A janela não tem o motor da busca, e pede ao `snout-cli` que atenda a lista dela.
+#[test]
+fn lista_de_uma_janela_e_atendida_ate_ela_fechar() {
+    let place = Place::new("emprestada");
+    let list = place.folder.join("lista ação.efu");
+    std::fs::write(
+        &list,
+        "Filename,Size\r\nX:\\praia.jpg,10\r\nX:\\serra.png,5\r\n",
+    )
+    .unwrap();
+    let lent = Lent::open(Path::new(PROGRAM), &list).unwrap();
+    let find = |text: &str| {
+        let search = Search {
+            text: text.to_owned(),
+            ..Default::default()
+        };
+        seek(lent.pipe(), Path::new(""), search, None).map(|found| (found.total, found.space))
+    };
+    assert_eq!(find("").ok(), Some((2, 15)));
+    assert_eq!(find("ext:png").ok(), Some((1, 5)));
+    let name = lent.pipe().rsplit('\\').next().unwrap();
+    let index = std::env::temp_dir().join(format!("{name}.snout"));
+    assert!(index.exists());
+    drop(lent);
+    let start = std::time::Instant::now();
+    while index.exists() {
+        assert!(start.elapsed().as_secs() < 20, "o processo não terminou");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    // O motivo de não abrir chega inteiro a quem pediu.
+    let kind = |path: &Path| Lent::open(Path::new(PROGRAM), path).err().unwrap().kind();
+    assert_eq!(kind(&place.folder.join("outra.efu")), ErrorKind::NotFound);
+    std::fs::write(&list, "qualquer coisa").unwrap();
+    assert_eq!(kind(&list), ErrorKind::InvalidData);
 }
 
 #[test]

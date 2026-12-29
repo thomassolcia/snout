@@ -74,7 +74,7 @@ use snout::pipe::wide;
 use snout::prefs::{self, RELOAD};
 use snout::process::Process;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
-use snout::saved::{self, Saved};
+use snout::saved::{self, Lent};
 use snout::search::{Order, Query};
 use snout::server::SHARED_REST;
 use snout::setup::{CALLED, LIST_WINDOW, SETTINGS, WINDOW};
@@ -320,7 +320,7 @@ struct Shown {
 }
 
 impl Shown {
-    fn new(path: &Path, saved: &Saved) -> Self {
+    fn new(path: &Path, list: &Lent) -> Self {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let changed = std::fs::metadata(path).and_then(|data| data.modified());
         let at = changed
@@ -328,7 +328,7 @@ impl Shown {
             .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
         let at = u32::try_from(at.map_or(0, |at| at.as_secs())).unwrap_or(0);
         Self {
-            pipe: saved.pipe().to_owned(),
+            pipe: list.pipe().to_owned(),
             name: name.into_owned(),
             about: text().list_of.replace('*', &Local::current().date(at)),
         }
@@ -361,11 +361,13 @@ pub fn run(start: Start) -> io::Result<()> {
     result
 }
 
-/// Mostra uma lista guardada numa janela só dela. O índice da lista fica neste processo, e a memória que ele ocupa vai embora quando a janela fecha.
+/// Mostra uma lista guardada numa janela só dela. Quem responde às buscas é outro processo, que vai embora quando a janela fecha.
 pub fn show_list(path: &Path, start: Start) -> io::Result<()> {
-    match Saved::open(path) {
-        Ok(saved) => {
-            let result = open(start, Some(Shown::new(path, &saved)));
+    let list = std::env::current_exe()
+        .and_then(|program| Lent::open(&program.with_file_name("snout-cli.exe"), path));
+    match list {
+        Ok(list) => {
+            let result = open(start, Some(Shown::new(path, &list)));
             actions::finish();
             result
         }

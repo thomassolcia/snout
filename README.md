@@ -141,7 +141,7 @@ Ctrl+S também guarda a lista como um arquivo `.efu`, o formato de listas do Eve
 
 A lista abre numa janela só dela, com o nome do arquivo no título e no campo de busca e a data em que foi guardada no rodapé, para não ser confundida com o disco. Ali funcionam a busca, os filtros, as ordens e a seleção de sempre, e nada muda sozinho: o que for renomeado ou apagado continua aparecendo como estava. As pastas fora da busca e as de rede não valem para ela.
 
-Quem lê o arquivo e responde às buscas é o processo dessa janela, com o mesmo motor do serviço e um canal em que só a pessoa entra. O serviço não abre arquivo de ninguém, e a memória da lista vai embora quando a janela fecha.
+Quem lê o arquivo e responde às buscas é o `snout-cli`, chamado por essa janela, com o mesmo motor do serviço e um canal em que só a pessoa entra. O serviço não abre arquivo de ninguém, e a memória da lista vai embora quando a janela fecha.
 
 ### Pelo navegador
 

@@ -110,9 +110,12 @@ impl Process {
             .into_iter()
             .filter(|h| !h.is_null())
             .collect();
+        let mut flags = EXTENDED_STARTUPINFO_PRESENT;
         if !handles.is_empty() {
             setup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
             (setup.StartupInfo.hStdInput, setup.StartupInfo.hStdOutput) = (input, output);
+            // Quem conversa conosco não tem o que mostrar num terminal, e um programa de terminal abriria um.
+            flags |= CREATE_NO_WINDOW;
         }
         let cage = is_caged.then(cage).transpose()?;
         let cages: Vec<HANDLE> = cage.iter().map(AsRawHandle::as_raw_handle).collect();
@@ -122,11 +125,9 @@ impl Process {
         extra.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &cages)?;
         setup.lpAttributeList = extra.0.as_mut_ptr().cast();
         let mut out = PROCESS_INFORMATION::default();
-        let mut flags = EXTENDED_STARTUPINFO_PRESENT;
         // Ele não abre janela nenhuma, mas as bibliotecas do Windows só começam a funcionar numa área de trabalho que o aceite. A comum aceita processos de integridade baixa, e outra pode não aceitar.
         let mut desktop = wide("winsta0\\default");
         if is_caged {
-            flags |= CREATE_NO_WINDOW;
             setup.StartupInfo.lpDesktop = desktop.as_mut_ptr();
         }
         // SAFETY: a linha termina em zero e pode ser mexida pela chamada. As listas de `extra` e o nome da área de trabalho vivem até o fim dela. Os dois identificadores devolvidos são nossos, e cada um ganha um dono só. Sem um token, a chamada usa o deste processo.

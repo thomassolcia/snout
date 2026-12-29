@@ -1,16 +1,25 @@
 //! Uma lista guardada, respondendo como se fosse o serviço.
 //!
-//! Quem abre a lista é o próprio programa que vai mostrá-la, com um motor igual ao do serviço e um canal em que só a pessoa entra. Assim a busca, os filtros, as ordens e a seleção são os mesmos de sempre, e o serviço não lê arquivo de ninguém. O índice vai para um arquivo temporário, que some junto.
+//! Quem abre a lista é um programa da própria pessoa, com um motor igual ao do serviço e um canal em que só ela entra. Assim a busca, os filtros, as ordens e a seleção são os mesmos de sempre, e o serviço não lê arquivo de ninguém. O índice vai para um arquivo temporário, que some junto.
+//!
+//! Esse programa é sempre o `snout-cli`. A janela pede a ele, em vez de fazer sozinha, porque o motor aumentaria em um terço um programa que quase nunca o usaria.
 
 use crate::catalog::Catalog;
 use crate::efu;
 use crate::pipe::Listener;
+use crate::process::{Process, Talk};
+use crate::protocol::{MAX_REPLY, read_message, write_message};
 use crate::server::{Engine, Source};
 use crate::text::text;
-use std::io;
+use std::ffi::OsString;
+use std::io::{self, Read, Write};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
+
+/// O que faz o `snout-cli` atender uma lista para a janela, em vez de buscar.
+pub const SERVE: &str = "--list";
 
 const NAME: &str = "snout-lista-";
 const DAY: Duration = Duration::from_secs(86_400);
@@ -115,6 +124,66 @@ impl Drop for Saved {
         self.engine.close();
         _ = std::fs::remove_file(&self.index);
     }
+}
+
+/// Uma lista atendida por outro processo, que termina quando isto sai de cena, mesmo que quem pediu caia.
+pub struct Lent {
+    pipe: String,
+    _talk: Talk,
+}
+
+impl Lent {
+    /// `program` é o `snout-cli`. O erro é o mesmo que ele teve ao abrir a lista.
+    pub fn open(program: &Path, path: &Path) -> io::Result<Self> {
+        let mut talk = Process::talk(program, SERVE, false)?;
+        let path: Vec<u8> = path
+            .as_os_str()
+            .encode_wide()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        // Se ele já tiver caído, a resposta que não vem conta o mesmo que este erro.
+        _ = write_message(&mut talk.to, &path);
+        let answer = read_message(&mut talk.from, MAX_REPLY)?.unwrap_or_default();
+        let (kind, rest) = answer.split_first().ok_or(io::ErrorKind::BrokenPipe)?;
+        let wrong = || io::Error::from(io::ErrorKind::InvalidData);
+        if *kind != 0 {
+            let code = rest.try_into().map_or(0, i32::from_le_bytes);
+            return Err(if code == 0 {
+                wrong()
+            } else {
+                io::Error::from_raw_os_error(code)
+            });
+        }
+        Ok(Self {
+            pipe: String::from_utf8(rest.to_vec()).map_err(|_| wrong())?,
+            _talk: talk,
+        })
+    }
+
+    pub fn pipe(&self) -> &str {
+        &self.pipe
+    }
+}
+
+/// O outro lado de [`Lent`]: atende até quem pediu soltar a entrada.
+pub fn serve() -> io::Result<()> {
+    let (mut from, mut to) = (io::stdin().lock(), io::stdout().lock());
+    let path = read_message(&mut from, MAX_REPLY)?.ok_or(io::ErrorKind::InvalidInput)?;
+    let pairs = path.as_chunks().0.iter();
+    let path: Vec<u16> = pairs.map(|pair| u16::from_le_bytes(*pair)).collect();
+    match Saved::open(Path::new(&OsString::from_wide(&path))) {
+        Ok(saved) => {
+            write_message(&mut to, &[&[0], saved.pipe().as_bytes()].concat())?;
+            to.flush()?;
+            // Nada mais chega por aqui. O que se espera é o fim.
+            from.read_to_end(&mut Vec::new())?;
+        }
+        Err(error) => {
+            let code = error.raw_os_error().unwrap_or(0).to_le_bytes();
+            write_message(&mut to, &[&[1], &code[..]].concat())?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
