@@ -396,7 +396,7 @@ impl App {
             left: 0,
             top: self.list_top(),
             right,
-            bottom: client_area(self.window).bottom - self.scale(ROW) - 1,
+            bottom: client_area(self.window).bottom - self.foot_height(),
         })
     }
 

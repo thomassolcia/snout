@@ -7,6 +7,7 @@
 mod bar;
 mod choice;
 mod columns;
+mod display;
 mod field;
 mod filters;
 mod folder;
@@ -32,7 +33,7 @@ mod zoom;
 use crate::actions::{self, Action};
 use crate::excluded;
 use crate::favorites::{self, Change, Favorite, Lost};
-use crate::format::Local;
+use crate::format::{self, Local};
 use crate::history::{self, Trail};
 use crate::network::{self, Rounds};
 use crate::picker::{CHANGED, EXPORTED, LINKED, Purpose};
@@ -238,6 +239,14 @@ struct App {
     is_past_open: Cell<bool>,
     dpi: Cell<u32>,
     tastes: Cell<Tastes>,
+    /// O lugar da janela antes de ela tomar a tela toda. `None` fora da tela cheia.
+    before: Cell<Option<WINDOWPLACEMENT>>,
+    /// A barra de menus de quem não a quer à mostra, até o Alt chamar.
+    spare_bar: Cell<HMENU>,
+    /// O número da última busca sem nada escrito, para quem só quer ver a lista depois de escrever.
+    unseen: Cell<u64>,
+    /// Quem está abrindo a edição do nome é o comando, e não um clique.
+    renames: Cell<bool>,
     keys: RefCell<Keys>,
     tabs: Tabs,
     hints: Hints,
@@ -342,7 +351,12 @@ fn beside_front() -> Option<[i32; 4]> {
             return None;
         }
         let step = (EDGE + SMALL) * dpi_of(front) as i32 / 96;
-        Some(cascade(now.rcNormalPosition, step, screen.rcWork))
+        let mut area = now.rcNormalPosition;
+        if GetWindowLongW(front, GWL_STYLE) as u32 & WS_THICKFRAME == 0 {
+            // A da frente está na tela cheia, e o lugar que ela tinha antes é o que ficou guardado.
+            area = Settings::area(Settings::load(SETTINGS)?.place?);
+        }
+        Some(cascade(area, step, screen.rcWork))
     }
 }
 
@@ -498,12 +512,17 @@ fn open(start: Start) -> io::Result<()> {
             is_past_open: Cell::new(false),
             dpi: Cell::new(dpi_of(window)),
             tastes: Cell::new(Tastes::load(SETTINGS)),
+            before: Cell::new(None),
+            spare_bar: Cell::new(std::ptr::null_mut()),
+            unseen: Cell::new(0),
+            renames: Cell::new(false),
             keys: RefCell::new(Keys::load(SETTINGS).unwrap_or_default()),
             tabs: Tabs::default(),
             hints: Hints::default(),
             tree: Tree::default(),
         }));
         let app: &App = &*raw;
+        format::list_in(app.tastes.get().units);
         app.prepare();
         SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *app) as isize);
         popup::follow_frames();
@@ -516,7 +535,10 @@ fn open(start: Start) -> io::Result<()> {
         }
         if start.kind.is_some() || !start.text.is_empty() {
             app.begin(&start);
-        } else if app.order.get() != (Order::Name, false) || !app.without.borrow().is_empty() {
+        } else if app.order.get() != (Order::Name, false)
+            || !app.without.borrow().is_empty()
+            || app.tastes.get().has(Taste::HideAll)
+        {
             // A thread que fala com o serviço começa sozinha por tudo, na ordem dos nomes.
             app.search();
         }
@@ -586,6 +608,7 @@ impl Drop for App {
                 }
             }
             DeleteObject(self.menu_back.get());
+            DestroyMenu(self.spare_bar.get());
         }
     }
 }
@@ -613,6 +636,10 @@ unsafe extern "system" fn list_procedure(
             },
             // O campo em que se edita o nome.
             WM_CTLCOLOREDIT => return app.color_control(w as HDC, l as HWND),
+            WM_SETCURSOR if l as u32 & 0xFFFF == HTCLIENT && app.is_on_link() => {
+                SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_HAND));
+                return 1;
+            }
             WM_MOUSEWHEEL if w as u32 & MK_CONTROL != 0 => {
                 app.turn((w >> 16) as i16 as i32);
                 return 0;
@@ -730,12 +757,7 @@ impl App {
     /// Guarda como a janela está agora.
     fn save_settings(&self) {
         self.keep_widths();
-        let mut now = WINDOWPLACEMENT {
-            length: size_of::<WINDOWPLACEMENT>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: a estrutura tem o tamanho informado e só é preenchida.
-        unsafe { GetWindowPlacement(self.window, &mut now) };
+        let now = self.placement();
         let area = now.rcNormalPosition;
         let (order, is_descending) = self.order.get();
         let settings = Settings {
@@ -789,6 +811,9 @@ impl App {
             return false;
         }
         self.save();
+        if tastes.has(Taste::Clear) {
+            self.clear_search();
+        }
         // SAFETY: a janela é nossa.
         unsafe { ShowWindow(self.window, SW_HIDE) };
         self.go_quiet(true);
@@ -915,11 +940,8 @@ impl App {
         if let Ok(folders) = network::load(SETTINGS) {
             self.share(&folders);
         }
-        let new = Tastes::load(SETTINGS);
-        let old = self.tastes.replace(new);
-        if new.text != old.text {
-            self.fit_text(old.text);
-        }
+        let old = self.tastes.replace(Tastes::load(SETTINGS));
+        self.follow_tastes(old);
         self.follow_keys();
         self.show_tree();
     }
@@ -1108,13 +1130,15 @@ impl App {
             self.with_font(dc, 3, || {
                 self.draw_field_button(dc, &self.past_face(), DOWN, Spot::Past, p.muted);
             });
-            let top = area.bottom - self.scale(ROW) - 1;
-            let line = RECT {
-                top,
-                bottom: top + 1,
-                ..area
-            };
-            paint::fill(dc, &line, p.line);
+            if self.has_foot() {
+                let top = area.bottom - self.foot_height();
+                let line = RECT {
+                    top,
+                    bottom: top + 1,
+                    ..area
+                };
+                paint::fill(dc, &line, p.line);
+            }
             if let Some(tree) = self.tree_area() {
                 let edge = RECT {
                     left: tree.right - 1,
@@ -1306,6 +1330,8 @@ impl App {
             p.chosen
         } else if is_hot {
             p.hover
+        } else if at % 2 == 1 && self.tastes.get().has(Taste::Stripes) {
+            p.stripe
         } else {
             p.back
         };
@@ -1468,7 +1494,7 @@ impl App {
         self.place_filters(self.strip_height() + self.scale(UNDER_FIELD));
         let top = self.list_top();
         let [tree, pane] = self.flanks();
-        let list = (area.bottom - foot - 1 - top).max(0);
+        let list = (area.bottom - self.foot_height() - top).max(0);
         let left = self.lens().right + self.scale(SMALL);
         // SAFETY: as janelas são nossas.
         unsafe {
@@ -1483,6 +1509,8 @@ impl App {
             MoveWindow(self.list, tree, top, area.right - tree - pane, list, 1);
             let wide = area.right - margin * 2;
             MoveWindow(self.foot, margin, area.bottom - foot, wide, foot, 1);
+            let how = if self.has_foot() { SW_SHOWNA } else { SW_HIDE };
+            ShowWindow(self.foot, how);
             InvalidateRect(self.window, std::ptr::null(), 0);
         }
         self.place_tree();
@@ -1559,10 +1587,12 @@ impl App {
             WM_SIZE => {
                 self.close_hints();
                 let is_hidden = w as u32 == SIZE_MINIMIZED;
-                self.go_quiet(is_hidden);
                 if !is_hidden {
                     self.arrange();
+                } else if self.tastes.get().has(Taste::Clear) {
+                    self.clear_search();
                 }
+                self.go_quiet(is_hidden);
             }
             WM_SETFOCUS => {
                 // SAFETY: a janela é nossa.
@@ -1613,8 +1643,10 @@ impl App {
             bar::DRAW_BAR => return unsafe { self.draw_bar(l) },
             // SAFETY: como no aviso acima.
             bar::DRAW_TITLE => return unsafe { self.draw_title(l) },
-            // O X, o Alt+F4 e a barra de tarefas passam por aqui. Quem precisa que o programa termine manda direto um WM_CLOSE.
+            // O X e a barra de tarefas passam por aqui. O Sair, que é também o Alt+F4, e quem precisa que o programa termine mandam direto um WM_CLOSE.
             WM_SYSCOMMAND if w as u32 & 0xFFF0 == SC_CLOSE && self.tuck_away() => {}
+            WM_SYSCOMMAND if w as u32 & 0xFFF0 == SC_KEYMENU && self.menu_by_alt(w, l) => {}
+            WM_DISPLAYCHANGE if self.is_full() => self.cover_screen(),
             WM_ENDSESSION if w != 0 => self.save(),
             WM_COMMAND if l == self.edit as isize => match (w >> 16) as u32 {
                 EN_CHANGE if self.tabs.is_moving() => {}
@@ -1702,6 +1734,11 @@ impl App {
                 self.put_widths();
                 self.fit_dpi();
                 self.set_bar();
+                if self.is_full() {
+                    self.cover_screen();
+                    self.arrange();
+                    return Some(0);
+                }
                 // SAFETY: nesta mensagem `l` aponta para o retângulo sugerido pelo Windows.
                 unsafe {
                     let to = *(l as *const RECT);
@@ -1769,11 +1806,8 @@ impl App {
                 LVN_ENDLABELEDITW => {
                     self.rename_closing((*(l as *const NMLVDISPINFOW)).item.pszText);
                 }
-                NM_DBLCLK => {
-                    if (*(l as *const NMITEMACTIVATE)).iItem >= 0 {
-                        self.act(Action::Open);
-                    }
-                }
+                NM_CLICK => self.list_clicked(&*(l as *const NMITEMACTIVATE), false),
+                NM_DBLCLK => self.list_clicked(&*(l as *const NMITEMACTIVATE), true),
                 NM_RCLICK => {
                     if (*(l as *const NMITEMACTIVATE)).iItem >= 0 {
                         self.item_menu(None);
@@ -1795,6 +1829,7 @@ impl App {
             Status::Starting => String::new(),
             Status::Offline => text().offline.to_owned(),
             Status::Busy => text().busy.to_owned(),
+            Status::Ready if self.is_idle() => text().idle.to_owned(),
             Status::Ready if let Some(term) = query.unclear() => {
                 let key = self.keys.borrow().first(Command::Help);
                 let key = key.map(|key| key.short(text().space_bar));
@@ -1839,6 +1874,7 @@ impl App {
         unsafe { SetWindowTextW(self.window, title(&text).as_ptr()) };
         self.name_tab();
         let (order, descending) = self.order.get();
+        let is_blank = text.trim().is_empty() && self.kind.get().is_none();
         self.serial.set(self.client.search(Search {
             text,
             kind: self.kind.get(),
@@ -1847,6 +1883,9 @@ impl App {
             habits: Local::current().habits,
             without: self.without.borrow().clone(),
         }));
+        if is_blank && self.tastes.get().has(Taste::HideAll) {
+            self.unseen.set(self.serial.get());
+        }
         self.follow_tree();
     }
 
@@ -1855,7 +1894,7 @@ impl App {
             return;
         }
         self.settle();
-        let view = self.client.view();
+        let view = self.seen(self.client.view());
         let is_new = self.view.borrow().serial != view.serial;
         if !is_new && self.is_early(&view) {
             return;
@@ -1931,12 +1970,14 @@ impl App {
         self.stop_saying();
         self.write_foot(line);
         self.is_saying.set(true);
+        self.follow_saying();
     }
 
     fn stop_saying(&self) {
         if self.is_saying.replace(false) {
             // SAFETY: a janela é nossa.
             unsafe { KillTimer(self.window, QUIET) };
+            self.follow_saying();
         }
     }
 
@@ -1954,6 +1995,7 @@ impl App {
             Status::Ready if many > 1 => {
                 summary_of_chosen(Local::current(), many, view.total, view.chosen_space)
             }
+            Status::Ready if self.is_idle() => self.explanation(),
             Status::Ready => {
                 let out = self.without.borrow().len();
                 summary(Local::current(), view.total, view.space, out)
@@ -1973,7 +2015,7 @@ impl App {
 
     fn need(&self, from: i32, to: i32) {
         let (from, to) = (from.max(0) as u32, to.max(0) as u32 + 1);
-        let view = self.client.rows(from..to, PATIENCE);
+        let view = self.seen(self.client.rows(from..to, PATIENCE));
         // Outra lista tem outro tamanho e outras posições, e isso é assunto do aviso que já está a caminho.
         if view.serial == self.view.borrow().serial && view.list == self.view.borrow().list {
             self.view.replace(view);

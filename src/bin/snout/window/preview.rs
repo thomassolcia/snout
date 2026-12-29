@@ -149,7 +149,7 @@ impl App {
             left: area.right - wide,
             top: self.list_top(),
             right: area.right,
-            bottom: area.bottom - self.scale(ROW) - 1,
+            bottom: area.bottom - self.foot_height(),
         })
     }
 

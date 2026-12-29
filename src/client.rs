@@ -72,6 +72,17 @@ impl View {
         self.rows.get(at.checked_sub(self.first)? as usize)
     }
 
+    /// O mesmo resultado sem nenhum item, para quem só quer ver a lista depois de buscar.
+    pub fn emptied(&self) -> Self {
+        Self {
+            status: self.status,
+            serial: self.serial,
+            list: self.list,
+            revision: self.revision,
+            ..Self::default()
+        }
+    }
+
     fn covers(&self, range: &Range<u32>) -> bool {
         let end = range.end.min(self.total);
         self.asked == *range
@@ -559,5 +570,19 @@ mod tests {
         assert_eq!(before.find(1, chosen), Some(1));
         assert_eq!(view(0, &["0", "a", "b"], 3).find(1, chosen), Some(2));
         assert_eq!(view(0, &["a", "c"], 2).find(1, chosen), None);
+    }
+
+    #[test]
+    fn resultado_esvaziado_continua_sendo_o_da_mesma_busca() {
+        let full = View {
+            serial: 7,
+            list: 3,
+            space: 10,
+            ..view(0, &["a", "b"], 2)
+        };
+        let none = full.emptied();
+        assert_eq!((none.status, none.serial, none.list), (Status::Ready, 7, 3));
+        assert_eq!((none.total, none.space, none.rows.len()), (0, 0, 0));
+        assert!(none.row(0).is_none());
     }
 }

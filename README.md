@@ -191,6 +191,14 @@ Os ícones de programas e atalhos saem direto dos arquivos. Pedir ao Explorer se
 
 Ctrl com a roda do mouse, Ctrl++ e Ctrl+- mudam o texto da lista, de 80% a 200% do tamanho que ele tem no Windows, e Ctrl+0 volta ao normal. As linhas e as colunas de tamanho, tipo e data acompanham, e o que estava na tela continua nela. Depois do maior tamanho, a roda passa para as miniaturas, e girando de volta a lista reaparece como estava. O tamanho fica guardado e vale para todas as janelas.
 
+### O que aparece e o que o clique faz
+
+Algumas coisas são gosto de cada um e ficam em Exibir e em Opções. A barra de menus, a de filtros e o rodapé podem sair da frente. Sem a barra, o Alt mostra os menus enquanto a pessoa os usa, e sem o rodapé os avisos de atalho criado e de lista exportada ainda aparecem por alguns segundos. F11 usa a tela inteira e, apertado de novo, põe a janela onde ela estava.
+
+Na lista dá para alternar o fundo das linhas, abrir com um clique só, fazer o duplo clique na coluna da pasta abrir a pasta em vez do arquivo e escolher se a coluna do tamanho mostra bytes, KB, MB ou a unidade que ficar mais curta. Quem prefere começar com a tela limpa pode deixar a lista vazia até escrever alguma coisa, e limpar a busca ao minimizar ou ao guardar a janela no ícone. Um Ctrl+Z ainda a traz de volta.
+
+Nada disso muda para quem não escolher, e nada é carregado a mais.
+
 ### Abas e janelas
 
 Ctrl+T abre uma aba, e cada uma tem a sua busca, o seu filtro, a sua ordem, a rolagem e o que estava selecionado. Ctrl+Tab passa para a próxima, o botão do meio do mouse ou Ctrl+W fecha, e Ctrl+Shift+T traz de volta a última fechada, até dez. Com uma aba só a tira não aparece, e ninguém perde uma linha da lista por causa dela.
@@ -262,6 +270,8 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - "Copiar para" e "Mover para" não valem para um disco inteiro e vêm sem atalho de teclado.
 - O atalho vai sempre para a área de trabalho. Para criar um ao lado do arquivo, há o "Criar atalho" do Explorer, em "Mais opções do Windows".
 - Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
+- Com o rodapé escondido, nada diz que há pastas fora da busca.
+- "Limpar a busca ao fechar ou minimizar" limpa a aba da frente, e as outras ficam como estavam.
 - A busca por data olha só a data de modificação, e por dia. Não há hora, nem data de criação ou de acesso.
 - Só dá para limpar o histórico todo de uma vez.
 - A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e uma pasta não tem outra dentro. Para mudar a busca de um, é preciso tirar e guardar outra.
@@ -336,6 +346,8 @@ As teclas que vêm de fábrica, e que se trocam em [Atalhos de teclado](#atalhos
 | Ctrl+Shift+6 | volta para a lista com detalhes |
 | Ctrl+Shift+P | mostra ou esconde o painel de visualização |
 | Ctrl+B | mostra ou esconde o painel de pastas |
+| F11 | usa a tela inteira, ou volta ao tamanho de antes |
+| Alt | mostra a barra de menus, se ela estiver escondida |
 | Ctrl com a roda do mouse | passa pelos tamanhos do texto e das miniaturas |
 | Ctrl++, Ctrl+- e Ctrl+0 | aumenta, diminui e volta ao normal o texto da lista |
 | Ctrl+F | volta para o campo de busca |

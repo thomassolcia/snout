@@ -8,6 +8,7 @@ use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::menu::{self, Command};
 use super::press::{self, Press};
 use super::{App, send};
+use crate::format::Units;
 use crate::picker::Purpose;
 use crate::tastes::Taste;
 use crate::{excluded, network};
@@ -48,7 +49,7 @@ enum Block {
 }
 
 /// O que há em cada parte, na ordem de `Text::parts`.
-const PARTS: [&[Block]; 3] = [
+const PARTS: [&[Block]; 5] = [
     &[
         Block::Key,
         Block::Shortcuts,
@@ -60,12 +61,50 @@ const PARTS: [&[Block]; 3] = [
                 Command::Colors(Theme::Dark),
             ],
         ),
-        Block::Boxes(|t| t.window_title, &[Command::FilterBar, Command::OnTop]),
         Block::Boxes(
             |t| t.icon_title,
             &[
                 Command::Taste(Taste::Icon),
                 Command::Taste(Taste::CloseToIcon),
+            ],
+        ),
+    ],
+    &[
+        Block::Boxes(
+            |t| t.shown_title,
+            &[
+                Command::Taste(Taste::MenuBar),
+                Command::FilterBar,
+                Command::Taste(Taste::Foot),
+            ],
+        ),
+        Block::Boxes(
+            |t| t.window_title,
+            &[Command::OnTop, Command::Taste(Taste::Clear)],
+        ),
+    ],
+    &[
+        Block::Choice(
+            |t| t.unit,
+            &[
+                Command::Units(Units::Automatic),
+                Command::Units(Units::Bytes),
+                Command::Units(Units::Kilo),
+                Command::Units(Units::Mega),
+            ],
+        ),
+        Block::Boxes(
+            |t| t.list,
+            &[
+                Command::Taste(Taste::Stripes),
+                Command::Taste(Taste::HideAll),
+            ],
+        ),
+        Block::Boxes(
+            |t| t.mouse_title,
+            &[
+                Command::Taste(Taste::OneClick),
+                Command::Taste(Taste::OpenFolder),
             ],
         ),
     ],

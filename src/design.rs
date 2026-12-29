@@ -151,6 +151,8 @@ pub mod sign {
     pub const FORTH: u16 = 0xE72A;
     pub const BACK: u16 = 0xE72B;
     pub const FRAME: u16 = 0xE737;
+    pub const LIST: u16 = 0xEA37;
+    pub const FULL_SCREEN: u16 = 0xE740;
     pub const KEYBOARD: u16 = 0xE765;
     pub const TREE: u16 = 0xE90C;
     pub const DISK: u16 = 0xEDA2;

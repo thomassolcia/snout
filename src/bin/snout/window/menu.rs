@@ -11,6 +11,7 @@ use super::zoom::Zoom;
 use super::{App, Column, send};
 use crate::actions::Action;
 use crate::favorites::{self, Favorite};
+use crate::format::Units;
 use crate::history;
 use crate::shell::{self, ShellMenu};
 use crate::start::Start;
@@ -26,6 +27,7 @@ use snout::setup::SETTINGS;
 use snout::terms::{What, says};
 use snout::text::{Text, plain, text};
 use snout::theme::Theme;
+use std::cell::Cell;
 use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush, DeleteObject};
@@ -75,6 +77,9 @@ pub enum Command {
     Taste(Taste),
     /// A tela que dá uma tecla a cada comando.
     Shortcuts,
+    FullScreen,
+    /// Como a coluna do tamanho escreve os números.
+    Units(Units),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,6 +104,9 @@ pub enum Sub {
     Windows,
     /// O que se escolhe sobre a própria janela.
     Frame,
+    /// O que se escolhe sobre a lista.
+    List,
+    Units,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
     Explorer,
 }
@@ -155,8 +163,10 @@ const VIEW: &[Entry] = &[
     Sub(Sub::Sort),
     Line,
     Item(OnTop),
+    Item(FullScreen),
     Sub(Sub::Theme),
     Sub(Sub::Text),
+    Sub(Sub::List),
     Sub(Sub::Frame),
 ];
 const SEARCH: &[Entry] = &[
@@ -234,6 +244,8 @@ const COLUMNS: &[Entry] = &[
     Item(Show(Column::Kind)),
     Item(Show(Column::Size)),
     Item(Show(Column::Modified)),
+    Line,
+    Sub(Sub::Units),
 ];
 
 const THEMES: &[Entry] = &[
@@ -261,8 +273,27 @@ const WINDOWS: &[Entry] = &[
 ];
 
 const FRAME: &[Entry] = &[
+    Item(Command::Taste(Taste::MenuBar)),
+    Item(Command::Taste(Taste::Foot)),
+    Line,
+    Item(Command::Taste(Taste::Clear)),
     Item(Command::Taste(Taste::Icon)),
     Item(Command::Taste(Taste::CloseToIcon)),
+];
+
+const LIST: &[Entry] = &[
+    Item(Command::Taste(Taste::Stripes)),
+    Item(Command::Taste(Taste::HideAll)),
+    Line,
+    Item(Command::Taste(Taste::OneClick)),
+    Item(Command::Taste(Taste::OpenFolder)),
+];
+
+const UNITS: &[Entry] = &[
+    Item(Command::Units(Units::Automatic)),
+    Item(Command::Units(Units::Bytes)),
+    Item(Command::Units(Units::Kilo)),
+    Item(Command::Units(Units::Mega)),
 ];
 
 const SIZES: &[Entry] = &limits(What::Size);
@@ -324,7 +355,7 @@ fn looks() -> &'static [Entry] {
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
     FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, THEMES, TEXTS,
-    WINDOWS, FRAME,
+    WINDOWS, FRAME, LIST, UNITS,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -463,6 +494,8 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Tab(how) => t.tabs[how as usize],
         Command::Taste(taste) => t.tastes[taste as usize],
         Shortcuts => t.shortcuts,
+        FullScreen => t.full_screen,
+        Command::Units(units) => t.units[units as usize],
     }
 }
 
@@ -475,10 +508,16 @@ fn mark(command: Command) -> Mark {
         | Descending(_)
         | As(_)
         | Command::Favorite(_)
+        | Command::Units(_)
         | Colors(_) => Mark::Dot,
-        Show(_) | Repeated | FilterBar | Preview | OnTop | KeepHistory | Command::Taste(_) => {
-            Mark::Check
-        }
+        Show(_)
+        | Repeated
+        | FilterBar
+        | Preview
+        | OnTop
+        | FullScreen
+        | KeepHistory
+        | Command::Taste(_) => Mark::Check,
         _ => Mark::Never,
     }
 }
@@ -547,6 +586,7 @@ fn symbol(command: Command) -> u16 {
         Tab(Tabbing::Next) => sign::FORTH,
         Tab(Tabbing::Previous) => sign::BACK,
         Shortcuts => sign::KEYBOARD,
+        FullScreen => sign::FULL_SCREEN,
         Command::Taste(Taste::Folders) => sign::TREE,
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
@@ -558,6 +598,7 @@ fn symbol(command: Command) -> u16 {
         | Sort(_)
         | Descending(_)
         | Show(_)
+        | Command::Units(_)
         | Colors(_) => 0,
     }
 }
@@ -580,6 +621,9 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Text => (t.text_size, sign::TEXT_SIZE, TEXTS),
         Sub::Windows => (t.windows, sign::TABS, WINDOWS),
         Sub::Frame => (t.frame, sign::FRAME, FRAME),
+        Sub::List => (t.list, sign::LIST, LIST),
+        // Fica no menu das colunas, que não tem símbolos.
+        Sub::Units => (t.unit, 0, UNITS),
         Sub::Explorer => (t.more, sign::MORE, &[Line]),
     }
 }
@@ -649,7 +693,9 @@ impl App {
                 title.add(bar, false);
             }
             self.stars.set(GetSubMenu(bar, FAVORITES_IN_BAR));
-            swap_bar(self.window, bar);
+            // Sem a moldura da janela o Windows desenha a barra dele, clara em qualquer tema.
+            let is_shown = self.tastes.get().has(Taste::MenuBar) && !self.is_full();
+            put_bar(self.window, &self.spare_bar, bar, is_shown);
             DeleteObject(old_back);
         }
     }
@@ -833,6 +879,39 @@ impl App {
         })
     }
 
+    /// Os menus da barra num só, embaixo do campo, para a tela cheia. Com a letra de um deles, ele já se abre.
+    pub fn whole_menu(&self, bar: HMENU, letter: usize) {
+        let menu = self.popup(&[]);
+        let field = self.field();
+        let mut at = POINT {
+            x: field.left,
+            y: field.bottom + self.scale(TIGHT),
+        };
+        // SAFETY: o menu é criado e destruído aqui, depois de devolver os submenus, que são da barra. As mensagens são para a nossa janela.
+        let picked = unsafe {
+            for (place, title) in text().bar.into_iter().enumerate() {
+                let piece = Piece {
+                    label: title,
+                    sub: Some(GetSubMenu(bar, place as i32)),
+                    ..Piece::default()
+                };
+                self.put(menu, piece);
+            }
+            ClientToScreen(self.window, &mut at);
+            let (message, key) = if letter == 0 {
+                (WM_KEYDOWN, VK_DOWN as usize)
+            } else {
+                (WM_CHAR, letter)
+            };
+            PostMessageW(self.window, message, key, 0);
+            let picked = self.show(menu, at, TPM_LEFTALIGN);
+            while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {}
+            DestroyMenu(menu);
+            picked
+        };
+        self.picked(picked);
+    }
+
     /// As buscas guardadas, logo abaixo da seta.
     pub fn past_menu(&self, by_key: bool) {
         let (mut at, side) = under(&self.past_button());
@@ -881,6 +960,8 @@ impl App {
             KeepHistory => self.keeps_history.get(),
             Command::Taste(taste) => self.tastes.get().has(taste),
             Colors(theme) => Theme::load() == theme,
+            Command::Units(units) => self.tastes.get().units == units,
+            FullScreen => self.is_full(),
             Command::Favorite(at) if self.star.get() == Some(true) => {
                 let all = favorites::load(SETTINGS).unwrap_or_default();
                 let this = self.favorite();
@@ -1075,6 +1156,11 @@ impl App {
                 prefs::announce();
             }
             Shortcuts => self.shortcuts(self.window),
+            FullScreen => self.toggle_full(),
+            Command::Units(units) => {
+                super::warn_if(Tastes::keep_units(SETTINGS, units).is_err());
+                prefs::announce();
+            }
         }
     }
 
@@ -1224,6 +1310,15 @@ fn swap_bar(window: HWND, bar: HMENU) {
     }
 }
 
+/// Põe uma barra nova no lugar da antiga. Quem não quer a barra à mostra fica com ela guardada em `spare`, para o Alt ter o que mostrar.
+fn put_bar(window: HWND, spare: &Cell<HMENU>, bar: HMENU, is_shown: bool) {
+    let none = std::ptr::null_mut();
+    let (here, aside) = if is_shown { (bar, none) } else { (none, bar) };
+    swap_bar(window, here);
+    // SAFETY: a guardada não está em janela nenhuma. Se o Alt a estava mostrando, ela já saiu na linha de cima, e a chamada recusa.
+    unsafe { DestroyMenu(spare.replace(aside)) };
+}
+
 /// Onde abre o menu de um botão que fica na ponta direita: embaixo dele, com as duas pontas alinhadas, e não na outra ponta da janela.
 fn under(button: &RECT) -> (POINT, u32) {
     let corner = POINT {
@@ -1341,6 +1436,8 @@ mod tests {
             TEXTS,
             WINDOWS,
             FRAME,
+            LIST,
+            UNITS,
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
             let bar = std::iter::once(t.bar.to_vec());
@@ -1413,7 +1510,18 @@ mod tests {
         assert_eq!(mark(Show(Column::Size)), Mark::Check);
         assert_eq!(mark(Act(Action::Open)), Mark::Never);
         // Uma lista de escolhas não mistura as duas marcas.
-        for list in [SORT, COLUMNS, SIZES, DATES, THEMES, filters(), looks()] {
+        for list in [
+            SORT,
+            COLUMNS,
+            SIZES,
+            DATES,
+            THEMES,
+            FRAME,
+            LIST,
+            UNITS,
+            filters(),
+            looks(),
+        ] {
             let marks = list.iter().filter_map(|entry| match entry {
                 Item(command) => Some(mark(*command)),
                 _ => None,
@@ -1457,8 +1565,18 @@ mod tests {
                 assert_eq!(GetMenu(window), bar);
             }
             assert_eq!(bars.map(|bar| IsMenu(bar)), [0, 0, 1]);
+            // Escondida, a barra continua inteira fora da janela, e volta para ela ou sai da memória quando chega outra.
+            let spare = Cell::new(none);
+            let bars = [CreateMenu(), CreateMenu(), CreateMenu(), CreateMenu()];
+            for (bar, is_shown) in bars.into_iter().zip([true, false, false, true]) {
+                put_bar(window, &spare, bar, is_shown);
+                assert_eq!(GetMenu(window), if is_shown { bar } else { none });
+                assert_eq!(spare.get(), if is_shown { none } else { bar });
+                assert_eq!(IsMenu(bar), 1);
+            }
+            assert_eq!(bars.map(|bar| IsMenu(bar)), [0, 0, 0, 1]);
             DestroyWindow(window);
-            assert_eq!(IsMenu(bars[2]), 0);
+            assert_eq!(IsMenu(bars[3]), 0);
         }
     }
 

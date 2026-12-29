@@ -62,6 +62,7 @@ pub const FACTORY: &[(Command, HotKey)] = &[
     (As(Look::Huge), on(CTRL | SHIFT, VK_1)),
     (Preview, on(CTRL | SHIFT, VK_P)),
     (Command::Taste(Taste::Folders), on(CTRL, VK_B)),
+    (FullScreen, on(NONE, VK_F11)),
     // Com o Shift, para quem tem o + em cima do =, e os do teclado numérico.
     (Text(Zoom::Larger), on(CTRL, VK_OEM_PLUS)),
     (Text(Zoom::Larger), on(CTRL | SHIFT, VK_OEM_PLUS)),
@@ -316,7 +317,9 @@ mod tests {
         Limit(Modified, 6); KeepHistory; Taste(Suggest); ClearHistory; AddFavorite; Organize; \
         Colors(Windows); Colors(Light); Colors(Dark); Text(Larger); Text(Smaller); Text(Normal); NewWindow; \
         Tab(New); Tab(Close); Tab(Reopen); Tab(Next); Tab(Previous); Taste(Icon); Taste(CloseToIcon); \
-        Taste(Folders)";
+        Taste(Folders); FullScreen; Taste(MenuBar); Taste(Foot); Taste(Clear); Taste(Stripes); \
+        Taste(HideAll); Taste(OneClick); Taste(OpenFolder); Units(Automatic); Units(Bytes); Units(Kilo); \
+        Units(Mega)";
 
     #[test]
     fn cada_tecla_tem_um_comando_so_e_todos_estao_nos_menus() {

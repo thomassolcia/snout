@@ -4,6 +4,7 @@
 
 use super::{App, Column, send};
 use crate::actions;
+use crate::tastes::Taste;
 use snout::design::{NAME_LEAST, TIGHT};
 use snout::fold::to_utf16;
 use snout::kind::extension;
@@ -74,12 +75,18 @@ impl App {
             // SAFETY: a janela é nossa. A lista só edita com o foco nela.
             unsafe { SetFocus(self.list) };
             send(self.list, LVM_ENSUREVISIBLE, at as usize, 0);
+            self.renames.set(true);
             send(self.list, LVM_EDITLABELW, at as usize, 0);
+            self.renames.set(false);
         }
     }
 
     /// A lista avisa que vai abrir a edição. Devolve se é para impedir.
     pub fn rename_opening(&'static self, at: i32) -> bool {
+        // O segundo clique no mesmo nome também começa a edição, mas para quem abre com um clique ele é só mais um pedido de abrir.
+        if self.tastes.get().has(Taste::OneClick) && !self.renames.get() {
+            return true;
+        }
         let only = self.only.borrow().clone();
         let Some((place, row)) = only.filter(|c| c.0 as i32 == at) else {
             return true;

@@ -21,6 +21,7 @@ O grifo do trecho encontrado é o caso mais delicado, porque se repete em todas 
 | `text`, `muted` | `#ECE9E3`, `#A59F94` | `#26231E`, `#6B6458` | o que se lê primeiro, e o resto |
 | `line` | `#38352F` | `#E2DCCF` | contornos e divisões |
 | `accent` | `#F2B33D` | `#B57808` | foco e escolha |
+| `stripe` | `#22201D` | `#F7F4EC` | uma linha da lista sim, outra não, para quem liga as linhas alternadas |
 | `hover` | `#282622` | `#F5F0E6` | sob o mouse, no meio do caminho entre o fundo e o escolhido |
 | `chosen` | `#35322C` | `#EEE5D3` | escolhido, botão aceso, ou a linha apontada num menu |
 | `mark`, `on_mark` | `#4D3D1E`, `#FFD98C` | `#FFE7B8`, `#5E3D00` | trecho encontrado |
@@ -58,6 +59,10 @@ Os espaços andam de quatro em quatro, em pixels de uma tela a 100%.
 | `HEAD`, `TITLE`, `LINE` | 36, 28, 24 | título de um aviso, título de uma parte da tela, linha de texto |
 
 A linha da lista tem 28 porque a janela serve para ver muitos resultados de uma vez. Deixá-la mais alta ficaria mais bonito numa foto e pior no uso. Quem precisa de letra maior aumenta a da lista, com Ctrl e a roda do mouse, e aí a linha cresce na mesma proporção e nunca fica menor que o ícone. O campo, os filtros, os menus e o rodapé não mudam com ela.
+
+As linhas alternadas têm o mesmo canto e a mesma folga da linha escolhida, para o mouse e a escolha só trocarem a cor do que já está ali. O tom fica entre o fundo e o `hover`, e por isso é bem fraco. No alto contraste não há um tom sobrando, e as linhas ficam iguais.
+
+A barra de filtros, a de menus e o rodapé podem ser escondidos, e a lista fica com o lugar deles. O que some tem outro caminho: o Alt mostra os menus enquanto estiverem em uso, e o rodapé volta sozinho enquanto houver um aviso nele. Na tela cheia não há barra de menus, porque sem a moldura da janela o Windows a desenha clara em qualquer tema. O Alt abre ali os mesmos menus embaixo do campo, num só.
 
 Numa tela, cada parte começa onde a de cima acaba: as posições são somas dessas medidas, e a altura da janela é o que sobra da conta. Mudar uma medida move o resto junto.
 

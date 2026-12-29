@@ -2,6 +2,7 @@
 //!
 //! As janelas abertas ficam todas iguais: quem muda um gosto grava e avisa, e cada uma relê os seus.
 
+use crate::format::Units;
 use snout::{hotkey, prefs};
 use std::io;
 
@@ -9,6 +10,7 @@ use std::io;
 const SIZES: [u32; 8] = [80, 90, NORMAL, 115, 130, 150, 175, 200];
 pub const NORMAL: u32 = 100;
 const TEXT: &str = "TextSize";
+const UNITS: &str = "SizeUnit";
 
 /// O que se liga e desliga.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,10 +23,34 @@ pub enum Taste {
     CloseToIcon,
     /// A árvore de pastas ao lado da lista.
     Folders,
+    /// Uma linha sim, outra não, com o fundo um pouco diferente.
+    Stripes,
+    /// Um clique só já abre.
+    OneClick,
+    /// Clicar na coluna da pasta abre a pasta, e não o arquivo.
+    OpenFolder,
+    /// Sem nada escrito, a lista fica vazia em vez de mostrar tudo.
+    HideAll,
+    /// Fechar para o ícone ou minimizar também limpa o campo.
+    Clear,
+    MenuBar,
+    Foot,
 }
 
 impl Taste {
-    const ALL: [Self; 4] = [Self::Suggest, Self::Icon, Self::CloseToIcon, Self::Folders];
+    const ALL: [Self; 11] = [
+        Self::Suggest,
+        Self::Icon,
+        Self::CloseToIcon,
+        Self::Folders,
+        Self::Stripes,
+        Self::OneClick,
+        Self::OpenFolder,
+        Self::HideAll,
+        Self::Clear,
+        Self::MenuBar,
+        Self::Foot,
+    ];
 
     /// O nome no registro, e como ele vem de fábrica.
     fn about(self) -> (&'static str, bool) {
@@ -33,6 +59,13 @@ impl Taste {
             Self::Icon => (hotkey::ICON, false),
             Self::CloseToIcon => ("CloseToTray", false),
             Self::Folders => ("FolderPane", false),
+            Self::Stripes => ("StripedRows", false),
+            Self::OneClick => ("SingleClick", false),
+            Self::OpenFolder => ("FolderColumnOpens", false),
+            Self::HideAll => ("HideWhenEmpty", false),
+            Self::Clear => ("ClearOnClose", false),
+            Self::MenuBar => ("MenuBar", true),
+            Self::Foot => ("StatusBar", true),
         }
     }
 }
@@ -41,6 +74,8 @@ impl Taste {
 pub struct Tastes {
     /// O tamanho do texto da lista, sempre um dos que existem.
     pub text: u32,
+    /// Como a coluna do tamanho escreve os números.
+    pub units: Units,
     /// Um bit para cada `Taste`.
     on: u32,
 }
@@ -52,8 +87,10 @@ impl Tastes {
             let (name, factory) = taste.about();
             prefs::number(key, name).map_or(factory, |value| value != 0)
         });
+        let units = prefs::number(key, UNITS).unwrap_or(0) as usize;
         Self {
             on: on.fold(0, |all, taste| all | 1 << taste as u32),
+            units: *Units::ALL.get(units).unwrap_or(&Units::Automatic),
             // O registro é da pessoa, e pode ter qualquer número.
             text: *SIZES
                 .iter()
@@ -73,6 +110,14 @@ impl Tastes {
 
     pub fn keep_text(key: &str, size: u32) -> io::Result<()> {
         prefs::keep(key, TEXT, (size != NORMAL).then_some(size))
+    }
+
+    pub fn keep_units(key: &str, units: Units) -> io::Result<()> {
+        prefs::keep(
+            key,
+            UNITS,
+            (units != Units::Automatic).then_some(units as u32),
+        )
     }
 }
 
@@ -110,6 +155,20 @@ mod tests {
         assert_eq!(Tastes::load(key).text, 200);
         Tastes::keep_text(key, NORMAL).unwrap();
         assert_eq!(prefs::number(key, TEXT), None);
+    }
+
+    #[test]
+    fn unidade_vai_e_volta_e_uma_desconhecida_vira_a_automatica() {
+        let key = &TestKey::new("gostos-unidade").0;
+        for units in Units::ALL {
+            Tastes::keep_units(key, units).unwrap();
+            assert_eq!(Tastes::load(key).units, units);
+        }
+        Tastes::keep_units(key, Units::Automatic).unwrap();
+        assert_eq!(prefs::number(key, UNITS), None);
+        // O que uma versão mais nova possa ter escrito.
+        prefs::keep(key, UNITS, Some(9)).unwrap();
+        assert_eq!(Tastes::load(key).units, Units::Automatic);
     }
 
     #[test]

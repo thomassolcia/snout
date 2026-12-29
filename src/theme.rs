@@ -45,6 +45,8 @@ pub struct Palette {
     /// Texto marcado num campo.
     pub select: COLORREF,
     pub on_select: COLORREF,
+    /// O fundo de uma linha sim, outra não, para quem escolheu assim.
+    pub stripe: COLORREF,
     pub hover: COLORREF,
     pub chosen: COLORREF,
     pub on_chosen: COLORREF,
@@ -73,6 +75,7 @@ pub const DARK: Palette = Palette {
     on_mark: rgb(0xFFD98C),
     select: rgb(0x5A4722),
     on_select: rgb(0xFFFFFF),
+    stripe: rgb(0x22201D),
     hover: rgb(0x282622),
     chosen: rgb(0x35322C),
     on_chosen: rgb(0xECE9E3),
@@ -96,6 +99,7 @@ pub const LIGHT: Palette = Palette {
     on_mark: rgb(0x5E3D00),
     select: rgb(0xFFE1A6),
     on_select: rgb(0x26231E),
+    stripe: rgb(0xF7F4EC),
     hover: rgb(0xF5F0E6),
     chosen: rgb(0xEEE5D3),
     on_chosen: rgb(0x26231E),
@@ -259,6 +263,7 @@ fn with_system([back, text, chosen, on_chosen, hot, off]: [COLORREF; 6]) -> Pale
         on_select: on_chosen,
         mark: back,
         on_mark: hot,
+        stripe: back,
         hover: back,
         chosen,
         on_chosen,
@@ -419,10 +424,12 @@ pub mod tests {
     }
 
     /// Todo texto e o fundo em que ele aparece.
-    fn texts(p: &Palette) -> [(&str, COLORREF, COLORREF); 14] {
+    fn texts(p: &Palette) -> [(&str, COLORREF, COLORREF); 16] {
         [
             ("texto", p.text, p.back),
             ("texto no campo", p.text, p.field),
+            ("texto na linha alternada", p.text, p.stripe),
+            ("secundário na linha alternada", p.muted, p.stripe),
             ("texto sob o mouse", p.text, p.hover),
             ("texto escolhido", p.on_chosen, p.chosen),
             ("secundário", p.muted, p.back),
@@ -456,8 +463,11 @@ pub mod tests {
                 "escuro={}: {steps:?}",
                 p.is_dark
             );
-            // Fraco, mas não a ponto de sumir na linha comum, na escolhida ou na do mouse.
-            for back in [p.back, p.chosen, p.hover] {
+            // A linha alternada fica no meio do caminho: dá para ver, e o mouse em cima dela também.
+            let stripe = gap(p.back, p.stripe).min(gap(p.stripe, p.hover));
+            assert!(stripe >= 6, "escuro={}: {stripe}", p.is_dark);
+            // Fraco, mas não a ponto de sumir na linha comum, na alternada, na escolhida ou na do mouse.
+            for back in [p.back, p.stripe, p.chosen, p.hover] {
                 let gap = gap(p.mark, back);
                 assert!(gap >= 20, "grifo, escuro={}: {gap}", p.is_dark);
             }
