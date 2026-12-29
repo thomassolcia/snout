@@ -4,6 +4,7 @@
 
 use super::{App, Column, send};
 use crate::actions;
+use crate::batch::{FORBIDDEN, tidy};
 use snout::design::{NAME_LEAST, TIGHT};
 use snout::fold::to_utf16;
 use snout::kind::extension;
@@ -15,9 +16,6 @@ use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-
-/// O que o Windows não aceita em nome de arquivo.
-const FORBIDDEN: &str = "\\/:*?\"<>|";
 
 /// Quantas letras do nome vêm marcadas: sem a extensão, que quase nunca é o que se quer trocar.
 fn stem(row: &Row) -> usize {
@@ -32,7 +30,7 @@ fn stem(row: &Row) -> usize {
 
 /// O nome que vale depois da edição, ou `None` se não há o que mudar. O Windows ignora espaço e ponto no fim, e com eles o nome pareceria outro.
 fn new_name(old: &[u16], typed: &str) -> Option<String> {
-    let name = typed.trim_start().trim_end_matches([' ', '.']);
+    let name = tidy(typed);
     let is_same = name.encode_utf16().eq(old.iter().copied());
     (!name.is_empty() && !is_same).then(|| name.to_owned())
 }

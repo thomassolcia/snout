@@ -1,5 +1,6 @@
 //! O que dá para fazer com um item achado: abrir, mostrar na pasta, copiar, renomear, excluir, criar atalho.
 
+use crate::batch::{self, Step};
 use crate::picker::CHANGED;
 use crate::shell::{self, Bin};
 use snout::fold::to_utf16;
@@ -27,7 +28,7 @@ use windows_sys::Win32::UI::Shell::{
     SHELLEXECUTEINFOW, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, SW_SHOWNORMAL};
+use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, SW_SHOWNORMAL, WM_APP};
 use windows_sys::core::{PCWSTR, w};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -200,12 +201,84 @@ pub fn rename(row: &Row, name: &str, window: HWND) {
     });
 }
 
+/// Os nomes novos de vários terminaram de ser postos. `w` é quantos.
+pub const RENAMED: u32 = WM_APP + 22;
+
+/// Por que os nomes de vários não mudaram.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failure {
+    /// O item em que o Windows parou.
+    pub name: String,
+    /// Os que já tinham mudado voltaram a se chamar como antes.
+    pub is_undone: bool,
+}
+
+static FAILURE: Mutex<Option<Failure>> = Mutex::new(None);
+
+pub fn rename_failure() -> Option<Failure> {
+    FAILURE.lock().unwrap().take()
+}
+
+/// Põe os nomes novos em todos ou em nenhum: se um não der, os que já mudaram voltam.
+pub fn rename_many(rows: &[Row], names: &[String], window: HWND) {
+    let mut spares = 0;
+    let steps = batch::steps(rows, names, || {
+        spares += 1;
+        format!("~snout-{}-{spares}", std::process::id())
+    });
+    let new = |(row, name): (&Row, &String)| {
+        let new = Row {
+            name: name.clone().into(),
+            ..row.clone()
+        };
+        (row.path(), new.path())
+    };
+    let moves: Vec<_> = rows.iter().zip(names).map(new).collect();
+    let window = window as isize;
+    in_background(move || {
+        let window = window as HWND;
+        let failure = rename_steps(window, &steps);
+        let is_done = failure.is_none();
+        *FAILURE.lock().unwrap() = failure;
+        let changed = moves.iter().filter(|(old, new)| old != new);
+        if is_done {
+            // Os de um troca-troca não podem se ler depois de já trocados.
+            runs::rename_many(SETTINGS, changed.clone());
+        }
+        // SAFETY: as chamadas só deixam recados, e uma janela que já fechou não os recebe.
+        unsafe {
+            PostMessageW(window, CHANGED, 0, 0);
+            PostMessageW(window, RENAMED, changed.count(), 0);
+        }
+    });
+}
+
+fn rename_steps(window: HWND, steps: &[Step]) -> Option<Failure> {
+    let raw = |step: &Step| [with_zero(&step.path), with_zero(&step.name)];
+    let raws: Vec<_> = steps.iter().map(raw).collect();
+    let done = shell::rename_all(window, &raws, true).unwrap_or(0);
+    let mut failed = steps.get(done)?;
+    // Se parou num nome provisório, quem interessa é o item que estava nele.
+    while let Some(before) = steps[..done].iter().find(|s| s.target() == failed.path) {
+        failed = before;
+    }
+    let back: Vec<_> = steps[..done].iter().rev().map(|s| raw(&s.back())).collect();
+    let is_undone =
+        back.is_empty() || shell::rename_all(window, &back, false).is_ok_and(|n| n == back.len());
+    let name = failed.path.rsplit(|b| *b == b'\\').next().unwrap_or(&[]);
+    Some(Failure {
+        name: String::from_utf8_lossy(name).into_owned(),
+        is_undone,
+    })
+}
+
+pub fn exists(path: &[u8]) -> bool {
+    // SAFETY: o caminho termina em zero e a chamada só consulta.
+    unsafe { GetFileAttributesW(with_zero(path).as_ptr()) != INVALID_FILE_ATTRIBUTES }
+}
+
 /// Quem desiste numa pergunta do Explorer também volta sem erro, então quem diz é o disco.
 fn was_renamed(old: &[u8], new: &[u8]) -> bool {
-    // SAFETY: o caminho termina em zero e a chamada só consulta.
-    let exists = |path: &[u8]| unsafe {
-        GetFileAttributesW(with_zero(path).as_ptr()) != INVALID_FILE_ATTRIBUTES
-    };
     let lower = |path: &[u8]| String::from_utf8_lossy(path).to_lowercase();
     exists(new) && (!exists(old) || lower(old) == lower(new))
 }
@@ -390,6 +463,58 @@ mod tests {
     fn names(rows: &[&Row]) -> Vec<String> {
         let name = |r: &&Row| String::from_utf8(r.name.clone()).unwrap();
         rows.iter().map(name).collect()
+    }
+
+    #[test]
+    fn um_que_nao_da_devolve_o_nome_dos_outros() {
+        use std::os::windows::fs::OpenOptionsExt;
+        shell::start();
+        let folder = std::env::temp_dir().join(format!("snout-todos-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let names = ["a", "b", "c", "d"];
+        for name in names {
+            std::fs::write(folder.join(name), name).unwrap();
+        }
+        let rows = names.map(|name| row(folder.to_str().unwrap(), name, false));
+        let read = || names.map(|n| std::fs::read_to_string(folder.join(n)).unwrap_or_default());
+        let mut open = std::fs::OpenOptions::new();
+        let open = open
+            .read(true)
+            .share_mode(0)
+            .open(folder.join("d"))
+            .unwrap();
+        // A e B trocam de lugar, C muda e D está preso.
+        let steps = |to: [&str; 4]| {
+            let mut spares = 0;
+            batch::steps(&rows, &to.map(str::to_owned), || {
+                spares += 1;
+                format!("~{spares}")
+            })
+        };
+        let none = std::ptr::null_mut();
+        let failure = rename_steps(none, &steps(["b", "a", "x", "y"])).unwrap();
+        assert_eq!((&*failure.name, failure.is_undone), ("d", true));
+        drop(open);
+        assert_eq!(read(), names);
+        assert_eq!(rename_steps(none, &steps(["b", "a", "d", "c"])), None);
+        assert_eq!(read(), ["b", "a", "d", "c"]);
+        // O nome provisório não aparece no aviso: `z` não existe mais quando chega a vez dele.
+        let step = |from: &str, to: &str| Step {
+            path: rows[0]
+                .path()
+                .strip_suffix(b"a")
+                .unwrap()
+                .iter()
+                .copied()
+                .chain(from.bytes())
+                .collect(),
+            name: to.into(),
+        };
+        let bad = [step("a", "~9"), step("~9", "nome?")];
+        let failure = rename_steps(none, &bad).unwrap();
+        assert_eq!((&*failure.name, failure.is_undone), ("a", true));
+        assert_eq!(read(), ["b", "a", "d", "c"]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

@@ -17,7 +17,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::{SS_CENTERIMAGE, SS_NOPREFIX};
 use windows_sys::Win32::UI::Controls::{
-    DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, ODS_FOCUS, ODS_SELECTED, WM_MOUSELEAVE,
+    CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR,
+    ODS_FOCUS, ODS_SELECTED, WM_MOUSELEAVE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -407,6 +408,41 @@ impl Form {
         area.right -= self.scale(SMALL);
         (area, is_chosen)
     }
+
+    /// Uma caixa de marcar com o texto dela. Quem sabe se ela está marcada é o botão do Windows.
+    pub fn draw_box(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
+        if !paint::is_time(draw) {
+            return CDRF_DODEFAULT as LRESULT;
+        }
+        let (dc, mut area, window) = (draw.hdc, draw.rc, draw.hdr.hwndFrom);
+        let (brush, label) = (self.brush(), paint::label(window));
+        let wide = self.with_letter(dc, Letter::Normal, || paint::width(dc, &label));
+        paint::fill(dc, &area, brush.palette.back);
+        // SAFETY: a chamada só consulta.
+        let has_focus = unsafe { GetFocus() } == window && paint::shows_focus(self.window);
+        let around = RECT {
+            right: area.left + self.scale(TIGHT + BOX + SMALL) + wide + self.scale(SMALL),
+            ..area
+        };
+        brush.body(dc, &around, brush.palette.back, has_focus, false);
+        let side = self.scale(BOX);
+        let left = area.left + self.scale(TIGHT);
+        let top = area.top + (area.bottom - area.top - side) / 2;
+        let square = RECT {
+            left,
+            top,
+            right: left + side,
+            bottom: top + side,
+        };
+        let is_on = send(window, BM_GETCHECK, 0, 0) != 0;
+        self.with_letter(dc, Letter::Symbol, || {
+            brush.check(dc, &square, is_on, paint::is_hot(draw));
+        });
+        area.left = square.right + self.scale(SMALL);
+        self.write(dc, &area, &label, Letter::Normal, brush.palette.text);
+        CDRF_SKIPDEFAULT as LRESULT
+    }
+
     /// As cores de um controle que o próprio Windows desenha.
     pub fn color(&self, dc: HDC, front: u32, back: u32) -> LRESULT {
         // SAFETY: a folha é a do controle que perguntou, e o pincel é do sistema.

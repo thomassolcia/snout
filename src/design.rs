@@ -67,6 +67,7 @@ pub const PANEL_SIZE: (i32, i32) = (500, 264);
 pub const OPTIONS_WIDE: i32 = 560;
 pub const ORGANIZE_WIDE: i32 = 620;
 pub const MORE_WIDE: i32 = 620;
+pub const RENAME_WIDE: i32 = 720;
 pub const HELP_WIDE: i32 = 880;
 /// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
 pub const EXAMPLE_WIDE: i32 = 148;
@@ -140,6 +141,7 @@ pub mod sign {
     pub const REPEATED: u16 = 0xE81E;
     /// Uma folha com uma lupa.
     pub const INSIDE: u16 = 0xE8BC;
+    pub const WARNING: u16 = 0xE7BA;
     pub const HISTORY: u16 = 0xE81C;
     pub const STAR_OFF: u16 = 0xE8D9;
     pub const ORGANIZE: u16 = 0xE70F;
@@ -266,7 +268,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 19] = [
+    const FOLLOWERS: [&str; 20] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -286,6 +288,7 @@ mod tests {
         "bin/snout/window/popup.rs",
         "bin/snout/window/preview.rs",
         "bin/snout/window/rename.rs",
+        "bin/snout/window/rename_many.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.
     fn loose(code: &str) -> Vec<&str> {

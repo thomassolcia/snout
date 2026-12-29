@@ -7,10 +7,12 @@ use snout::com::{Object, This, check};
 use snout::pipe::wide;
 use snout::protocol::Row;
 use snout::setup::known_folder;
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, POINTL, WPARAM};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Ole::{DROPEFFECT_LINK, OleFlushClipboard, OleInitialize};
@@ -23,11 +25,13 @@ use windows_sys::Win32::UI::Shell::{
     BHID_DataObject, BHID_SFUIObject, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE,
     CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DEFCONTEXTMENU, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
     FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_ADDUNDORECORD,
-    FOFX_RECYCLEONDELETE, FOLDERID_Desktop, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
-    FOS_NOREADONLYRETURN, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, ILClone,
-    ILFindLastID, ILFree, ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu,
+    FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT, FOLDERID_Desktop,
+    FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_NOREADONLYRETURN, FOS_OVERWRITEPROMPT,
+    FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, ILClone, ILFindLastID, ILFree, ILRemoveLastID,
+    SEE_MASK_UNICODE, SHCreateDefaultContextMenu, SHCreateItemFromIDList,
     SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHGetDesktopFolder,
-    SHMultiFileProperties, SHOpenFolderAndSelectItems, SHParseDisplayName, SIGDN_FILESYSPATH,
+    SHMultiFileProperties, SHOpenFolderAndSelectItems, SHParseDisplayName, SHSimpleIDListFromPath,
+    SIGDN_FILESYSPATH,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     HMENU, MF_BYPOSITION, RemoveMenu, SW_SHOWNORMAL,
@@ -529,9 +533,99 @@ pub fn rename(window: HWND, path: &[u16], name: &[u16]) -> io::Result<()> {
     })
 }
 
+/// Quem ouve o andamento de uma operação. O Windows só pede os nossos métodos pela posição na tabela.
+#[repr(C)]
+struct Counter {
+    table: *const [usize; 19],
+    done: Cell<usize>,
+}
+
+/// IFileOperationProgressSink, na ordem do shobjidl_core.h. Só interessa o fim de cada troca de nome, e aos outros basta responder que está tudo bem. O número de parâmetros não faz diferença, porque em 64 bits quem limpa é quem chamou.
+static COUNTER: LazyLock<[usize; 19]> = LazyLock::new(|| {
+    unsafe extern "system" fn query(this: This, _: *const GUID, out: *mut This) -> HRESULT {
+        // SAFETY: o endereço de saída é de quem pergunta. Só há esta interface e a de que ela deriva.
+        unsafe { *out = this };
+        0
+    }
+    unsafe extern "system" fn count(_: This) -> u32 {
+        1
+    }
+    unsafe extern "system" fn well(_: This) -> HRESULT {
+        0
+    }
+    unsafe extern "system" fn renamed(
+        this: This,
+        _: u32,
+        _: This,
+        _: PCWSTR,
+        result: HRESULT,
+        _: This,
+    ) -> HRESULT {
+        if result >= 0 {
+            // SAFETY: o objeto é um `Counter`, que vive até o fim da operação.
+            let done = unsafe { &(*this.cast::<Counter>()).done };
+            done.set(done.get() + 1);
+        }
+        0
+    }
+    let mut table = [well as *const () as usize; 19];
+    table[0] = query as *const () as usize;
+    table[1] = count as *const () as usize;
+    table[2] = count as *const () as usize;
+    table[6] = renamed as *const () as usize;
+    table
+});
+
+/// Um item que ainda não existe, para uma troca que só vai acontecer depois de outra.
+fn future(path: &[u16]) -> io::Result<Object> {
+    debug_assert_eq!(path.last(), Some(&0));
+    // SAFETY: o caminho termina em zero, e o endereço devolvido é nosso.
+    unsafe {
+        let place = Place(SHSimpleIDListFromPath(path.as_ptr()));
+        if place.0.is_null() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Object::from(|out| SHCreateItemFromIDList(place.0, &SHELL_ITEM, out))
+    }
+}
+
+/// Troca o nome de vários numa operação só, na ordem dada, e para na primeira que não der. Devolve quantas deram. Cada troca é o caminho e o nome novo, os dois terminados em zero.
+pub fn rename_all(window: HWND, steps: &[[Vec<u16>; 2]], can_undo: bool) -> io::Result<usize> {
+    type Rename = unsafe extern "system" fn(This, This, PCWSTR, This) -> HRESULT;
+    let mut flags = FOF_NOERRORUI | FOF_NOCONFIRMATION | FOFX_EARLYFAILURE;
+    flags |= FOFX_SHOWELEVATIONPROMPT;
+    if can_undo {
+        flags |= FOF_ALLOWUNDO | FOFX_ADDUNDORECORD;
+    }
+    let counter = Counter {
+        table: &raw const *COUNTER,
+        done: Cell::new(0),
+    };
+    let mut items = Vec::new();
+    for [path, _] in steps {
+        items.push(item(path).or_else(|_| future(path))?);
+    }
+    // SAFETY: `RenameItem` é o método 12 de IFileOperation. Os nomes terminam em zero e vivem, com o contador, até o fim da operação.
+    let result = operate(window, flags, |operation| unsafe {
+        let rename: Rename = operation.method(12);
+        let sink = (&raw const counter).cast_mut().cast();
+        let add = |(item, [_, name]): (&Object, &[Vec<u16>; 2])| {
+            debug_assert_eq!(name.last(), Some(&0));
+            rename(operation.raw(), item.raw(), name.as_ptr(), sink)
+        };
+        let mut results = items.iter().zip(steps).map(add);
+        results.find(|result| *result < 0).unwrap_or(0)
+    });
+    match counter.done.get() {
+        0 => result.map(|()| 0),
+        done => Ok(done),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
     use windows_sys::Win32::System::Ole::{RegisterDragDrop, RevokeDragDrop};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -552,6 +646,37 @@ mod tests {
 
     fn units(path: &Path) -> Vec<u16> {
         wide(path.to_str().unwrap())
+    }
+
+    #[test]
+    fn varios_nomes_trocam_numa_operacao_so() {
+        let folder = scratch("em-lote");
+        let none = std::ptr::null_mut();
+        for name in ["a", "b", "c"] {
+            std::fs::write(folder.join(name), name).unwrap();
+        }
+        let step = |from: &str, to: &str| [units(&folder.join(from)), wide(to)];
+        let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap_or_default();
+        // O `a` e o `b` trocam de lugar, e o `c` vai junto.
+        let steps = [
+            step("a", "~1"),
+            step("c", "d"),
+            step("b", "a"),
+            step("~1", "b"),
+        ];
+        assert_eq!(rename_all(none, &steps, true).unwrap(), 4);
+        assert_eq!([read("a"), read("b"), read("d")], ["b", "a", "c"]);
+        // Um arquivo aberto por alguém para tudo ali, sem aviso na tela.
+        let open = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(folder.join("b"))
+            .unwrap();
+        let steps = [step("a", "x"), step("b", "y"), step("d", "z")];
+        assert_eq!(rename_all(none, &steps, false).unwrap(), 1);
+        drop(open);
+        assert_eq!([read("x"), read("b"), read("d")], ["b", "a", "c"]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

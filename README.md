@@ -173,6 +173,16 @@ A lista muda sozinha quando o disco muda, e a seleção não pode escorregar par
 
 Mandar mais de um item para a Lixeira pergunta antes, com os nomes e o tamanho, e abrir muitos de uma vez também. Cada ação aceita até 50 mil itens, e o menu do Windows até mil, porque ele examina um por um.
 
+### Renomear vários
+
+F2 com um item troca o nome ali mesmo, na lista. Com vários, abre uma tela com o antes e o depois de cada um, que se refaz enquanto se digita.
+
+O nome novo é um modelo: `praia <001>` numera os itens na ordem da lista, `<data> <nome>` põe a data de modificação na frente, e `<nome:1-8>`, `<nome:-4>` e `<nome:minúsculas>` ficam com um pedaço do nome ou mudam as letras. O botão Inserir mostra as partes que existem. Dá também para só trocar um trecho por outro, com expressão regular se for o caso, e aí `$1` é o que o primeiro grupo achou. A extensão fica como está, a não ser que o modelo diga `<ext>` ou que a troca seja pedida nela também.
+
+O botão só acende quando todos os nomes valem. Um nome que o Windows não aceita, que já existe na pasta ou que ficaria igual ao de outro escolhido ganha um aviso, e a linha de baixo diz qual é o problema. Trocar `a` por `b` e `b` por `a` funciona: um deles passa por um nome provisório.
+
+Quem troca é o Explorer, numa operação só, então um Ctrl+Z lá desfaz tudo de uma vez. Se um item não puder mudar, porque está aberto em outro programa, por exemplo, os que já tinham mudado voltam ao nome de antes. São até 5 mil itens de cada vez.
+
 ### Miniaturas
 
 ![As fotos da pasta de demonstração em grade, com as miniaturas](docs/janela-grade.png)
@@ -242,7 +252,8 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - A busca não tem parênteses para juntar termos, nem expressões regulares, nem um jeito de diferenciar maiúsculas e acentos.
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`. O `**` do Everything, que atravessa pastas, vale aqui o mesmo que um `*`.
-- Renomear e "Abrir com" valem para um item por vez.
+- "Abrir com" vale para um item por vez.
+- Ao renomear vários numa pasta de rede, um nome que já existe só aparece quando o Windows tenta trocar, porque perguntar ao servidor a cada letra travaria a tela. Nas expressões regulares dessa tela não há como olhar para a frente ou para trás, dar nome a um grupo nem repetir o que um grupo achou dentro da própria expressão.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
 - "Copiar para" e "Mover para" não valem para um disco inteiro e não têm atalho de teclado próprio.
 - O atalho vai sempre para a área de trabalho, e o comando também não tem tecla própria. Para criar um ao lado do arquivo, há o "Criar atalho" do Explorer, em "Mais opções do Windows".
@@ -317,7 +328,7 @@ Tudo o que o campo de busca entende:
 | Ctrl+C | copia o arquivo e o caminho: o Explorer cola um, um editor de texto cola o outro |
 | Ctrl+Shift+C | copia só o caminho |
 | Ctrl+X | recorta o arquivo |
-| F2 | renomeia |
+| F2 | renomeia, e com vários itens abre a tela do antes e depois |
 | Del, com a lista em foco | manda para a Lixeira |
 | Shift+Del, com a lista em foco | exclui de vez, depois de perguntar |
 | Alt+Enter | abre as propriedades |
@@ -364,6 +375,8 @@ O mesmo disco falso testa o serviço, com a conversa passando por um pipe de ver
 O mesmo disco falso também faz o papel do que não tem diário: ele muda ao acaso, é relido inteiro e comparado com o índice, entra e sai enquanto o outro segue em dia, e o resultado passa pela mesma conferência direta. A rede é testada com duas pessoas ligadas ao mesmo serviço: o que uma pôs não pode aparecer para a outra em busca nenhuma, uma lista estragada não derruba a que já valia, e religar o serviço não perde nada.
 
 A leitura do conteúdo é testada com documentos de verdade, em cada codificação e com o texto cortado bem na divisa entre dois pedaços, e o processo preso é cobrado de fora: ele não pode gravar, abrir outro programa nem sobrar depois do fim. As propriedades são lidas de uma foto e de um som de verdade, por esse mesmo processo, e as somas são conferidas com os valores publicados de cada conta.
+
+Renomear vários é testado com arquivos de verdade: dois que trocam de nome entre si, uma fila em que cada um fica com o nome do seguinte, e um arquivo preso no meio, que tem de fazer todos os outros voltarem.
 
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 

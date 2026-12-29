@@ -5,6 +5,10 @@
 #[cfg(windows)]
 mod actions;
 #[cfg(windows)]
+mod batch;
+#[cfg(windows)]
+mod captures;
+#[cfg(windows)]
 mod excluded;
 #[cfg(windows)]
 mod export;

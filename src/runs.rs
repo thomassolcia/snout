@@ -140,6 +140,18 @@ pub fn rename(key: &str, from: &[u8], to: &[u8]) {
     }
 }
 
+/// Vários ao mesmo tempo, que podem estar trocando de nome entre si.
+pub fn rename_many<'a>(key: &str, moves: impl Iterator<Item = &'a (Vec<u8>, Vec<u8>)>) {
+    let known = moves.map(|(old, new)| (get(key, old), old, new));
+    let known: Vec<_> = known.filter(|(run, ..)| *run != Run::default()).collect();
+    for (_, old, _) in &known {
+        forget(key, old);
+    }
+    for (run, _, new) in known {
+        _ = set(key, new, run);
+    }
+}
+
 struct Key(HKEY);
 
 impl Drop for Key {
@@ -330,6 +342,13 @@ mod tests {
         assert_eq!(get(key, b"C:\\b.txt").count, 2);
         // Para o registro, maiúsculas e minúsculas são o mesmo nome.
         rename(key, b"C:\\b.txt", b"C:\\B.TXT");
+        assert_eq!(get(key, b"C:\\B.TXT").count, 2);
+        let moves = [("B.TXT", "c"), ("c", "B.TXT"), ("x", "y")];
+        let moves = moves.map(|(old, new)| [old, new].map(|n| format!("C:\\{n}").into_bytes()));
+        rename_many(key, moves.map(|[old, new]| (old, new)).iter());
+        assert_eq!(get(key, b"C:\\c").count, 2);
+        assert_eq!(get(key, b"C:\\B.TXT"), Run::default());
+        rename_many(key, [(b"C:\\c".to_vec(), b"C:\\B.TXT".to_vec())].iter());
         assert_eq!(get(key, b"C:\\B.TXT").count, 2);
         rename(key, b"C:\\nunca.txt", b"D:\\");
         assert_eq!(get(key, b"D:\\").count, 1);

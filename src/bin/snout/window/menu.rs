@@ -979,6 +979,29 @@ impl App {
         }
     }
 
+    /// Um menu avulso com estas linhas, embaixo de `area`. Devolve a posição da escolhida.
+    pub fn choose(&self, lines: &[&str], area: &RECT) -> Option<usize> {
+        let menu = self.popup(&[]);
+        // Com o número de um comando, a linha ganharia a marca e o apagado dele.
+        let first = commands().count() as u32 + 1;
+        for (at, line) in lines.iter().enumerate() {
+            let piece = Piece {
+                label: line,
+                id: first + at as u32,
+                ..Piece::default()
+            };
+            self.put(menu, piece);
+        }
+        let at = POINT {
+            x: area.right,
+            y: area.bottom,
+        };
+        let picked = self.show(menu, at, TPM_RIGHTALIGN);
+        // SAFETY: o menu foi criado aqui e já fechou.
+        unsafe { DestroyMenu(menu) };
+        picked.checked_sub(first).map(|at| at as usize)
+    }
+
     pub fn background_menu(&self) {
         let picked = self.track(BACKGROUND, cursor());
         self.picked(picked);
@@ -1056,7 +1079,7 @@ fn cursor() -> POINT {
 
 impl Action {
     pub fn takes_many(self) -> bool {
-        !matches!(self, Self::OpenWith | Self::Rename)
+        self != Self::OpenWith
     }
 
     /// Se a ação faz sentido nestes itens. A raiz de um disco não se renomeia, não se leva para outro lugar nem se apaga por aqui.
@@ -1354,14 +1377,9 @@ mod tests {
         assert!(suits(Action::Properties, &[&root]) && suits(Action::Link, &[&root, &file]));
         assert!(suits(Action::OpenWith, &[&file]) && !suits(Action::OpenWith, &[&root]));
 
-        for action in [Action::OpenWith, Action::Rename] {
-            assert!(
-                !suits(action, &[&file, &file]),
-                "{action:?} é de um por vez"
-            );
-        }
+        assert!(!suits(Action::OpenWith, &[&file, &file]), "é de um por vez");
         let several = [Action::Open, Action::Copy, Action::Link, Action::Delete];
-        for action in several.into_iter().chain([Action::MoveTo]) {
+        for action in several.into_iter().chain([Action::MoveTo, Action::Rename]) {
             assert!(suits(action, &[&file, &file]), "{action:?}");
             assert!(!suits(action, &[]), "{action:?}");
             assert!(!suits(action, &[&file, &Row::default()]), "{action:?}");

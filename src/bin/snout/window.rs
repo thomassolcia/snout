@@ -22,6 +22,7 @@ mod organize;
 mod popup;
 mod preview;
 mod rename;
+mod rename_many;
 
 use crate::actions::{self, Action};
 use crate::excluded;
@@ -1338,6 +1339,7 @@ impl App {
             WM_TIMER if w == FRESH => self.sift_again(),
             WM_TIMER if w == AGAIN => self.rounds.start(false),
             CHANGED => self.rounds.start(true),
+            actions::RENAMED => self.renamed_many(w),
             CALLED => {
                 // SAFETY: a janela é nossa.
                 unsafe {
@@ -2106,7 +2108,9 @@ impl App {
         }
         let used = self.trail.borrow_mut().used();
         self.remember(used);
-        if action == Action::Rename {
+        if action == Action::Rename && rows.len() > 1 {
+            self.rename_many(rows);
+        } else if action == Action::Rename {
             // A edição acontece na linha escolhida, que pode ter mudado enquanto um menu estava aberto.
             let is_here = self.only.borrow().as_ref().is_some_and(|c| c.1 == rows[0]);
             warn_if(!is_here);
