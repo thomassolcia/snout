@@ -525,6 +525,14 @@ pub fn is_listed(command: Command) -> bool {
     number(command) != 0
 }
 
+/// O que fala da busca no computador inteiro. A janela de uma lista guardada só tem a lista, e lá isto fica apagado.
+fn is_of_computer(command: Command) -> bool {
+    matches!(
+        command,
+        Options | Web | Latest | Drives | Command::Taste(Taste::Folders)
+    )
+}
+
 /// A posição de cada filtro nos textos e na barra: primeiro "Tudo", depois os tipos.
 pub fn filter_place(kind: Option<Kind>) -> usize {
     kind.map_or(0, |kind| kind as usize + 1)
@@ -1160,8 +1168,7 @@ impl App {
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
             // A grade não tem colunas.
             Show(_) | MoreColumns => !self.look.get().is_grid(),
-            // O que elas mudam é a busca no computador, e a janela de uma lista só tem a lista.
-            Options | Web | Command::Taste(Taste::Folders) => self.shelf.is_none(),
+            _ if is_of_computer(command) => self.shelf.is_none(),
             Type(typing) => typing.suits(self.writing.get()),
             Command::Text(zoom) => zoom.from(self.tastes.get().text).is_some(),
             Tab(how) => self.tabs.can(how),
@@ -1869,6 +1876,13 @@ mod tests {
             let title = plain(t.bar[FAVORITES_IN_BAR as usize]);
             assert!(["Favoritos", "Favorites"].contains(&title.as_str()));
         }
+    }
+
+    #[test]
+    fn so_o_que_fala_do_computador_se_apaga_numa_lista_guardada() {
+        let off: Vec<Command> = commands().filter(|c| is_of_computer(*c)).collect();
+        let folders = Command::Taste(Taste::Folders);
+        assert_eq!(off, [Options, Drives, folders, Latest, Web]);
     }
 
     #[test]
