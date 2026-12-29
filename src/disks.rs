@@ -4,6 +4,7 @@
 //!
 //! Nenhum disco fica aberto entre uma consulta e outra. Um HD externo costuma se apresentar como disco fixo, e com ele aberto o tempo todo o Windows não deixaria removê-lo com segurança.
 
+use crate::build::Builder;
 use crate::catalog::{Catalog, Fresh};
 use crate::changes::REASONS;
 use crate::index::VolumeInfo;
@@ -450,6 +451,10 @@ impl Source for Disks {
     fn scan(&mut self, index: &Path) -> io::Result<()> {
         self.look(true);
         (self.ready, self.stale) = (None, Vec::new());
+        if self.here.is_empty() && !self.aside.is_empty() {
+            // Todos os que estão aqui foram tirados da busca. Um índice vazio diz isso, e a falta dele deixaria a janela esperando uma leitura que não vem.
+            return Builder::default().finish(index);
+        }
         let mut problem = io::Error::other("no disk to read");
         let mut used = Vec::new();
         for disk in self.here.iter().filter(|disk| disk.way == Way::Journal) {
@@ -710,6 +715,28 @@ mod tests {
         assert_eq!(state(&disks, catalog), Standing::Reading);
         assert!(disks.next(catalog, false).is_some_and(|(_, is_new)| is_new));
         drop(index);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// O único disco que ainda estava na busca saiu do computador, e o índice precisa ser feito de novo, como depois de uma atualização.
+    #[test]
+    fn sem_disco_na_busca_o_indice_fica_vazio_e_o_de_fora_pode_voltar() {
+        let folder = std::env::temp_dir().join(format!("snout-vazio-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut disks = Disks::new(&folder);
+        let all = disks.here.clone();
+        disks.out = all.iter().map(|disk| disk.serial).collect();
+        let index = folder.join("index.snout");
+        disks.scan(&index).unwrap();
+        let mut catalog = Catalog::open(&index).unwrap();
+        assert_eq!((catalog.view().items, catalog.volumes().len()), (0, 0));
+        assert!(disks.follow(&mut catalog, true).unwrap());
+        assert!(disks.turn(&catalog).is_none() && disks.job.is_none());
+
+        let back = all[0];
+        disks.alter(Alter::TakeIn(back.serial)).unwrap();
+        assert_eq!(disks.next(&catalog, true), Some((back, true)));
+        drop(catalog);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

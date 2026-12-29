@@ -19,7 +19,8 @@ use crate::kind::{Kind, extension};
 use crate::listing::{self, Listing};
 use crate::mft::fake;
 use crate::protocol::{
-    Alter, Ask, MAX_NEWS, MAX_REPLY, Reply, Request, Results, Search, read_message, write_message,
+    Alter, Ask, DiskInfo, MAX_NEWS, MAX_REPLY, Reply, Request, Results, Search, Standing,
+    read_message, write_message,
 };
 use crate::scan::Scanner;
 use crate::search::{Hits, Order, Query};
@@ -2335,7 +2336,7 @@ impl Caller for Talk {
     }
 }
 
-fn talk(engine: &Engine<Disks>, owner: Option<u64>, asks: Vec<Ask>) -> Vec<Reply> {
+fn talk(engine: &Engine<impl Source>, owner: Option<u64>, asks: Vec<Ask>) -> Vec<Reply> {
     let mut asked = Vec::new();
     for ask in asks {
         let request = Request {
@@ -2492,6 +2493,156 @@ fn so_administrador_muda_os_discos() {
     assert_eq!([count("c"), count("d")], [before[0], 0]);
     assert_eq!(*disks.altered.lock().unwrap(), [Alter::LeaveOut(1)]);
     drop(engine);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Um disco que alguém tirou da busca e outro que pode sair do computador, com as mesmas regras do serviço: quem não está aqui sai do índice, e quem falta nele é lido.
+#[derive(Clone)]
+struct Shelf {
+    disks: Arc<Vec<Disk>>,
+    here: Arc<Mutex<Vec<usize>>>,
+    out: Arc<Mutex<Vec<usize>>>,
+}
+
+impl Shelf {
+    fn used(&self) -> Vec<usize> {
+        let out = self.out.lock().unwrap();
+        let mut here = self.here.lock().unwrap().clone();
+        here.retain(|at| !out.contains(at));
+        here
+    }
+
+    fn info(at: usize) -> VolumeInfo {
+        VolumeInfo {
+            serial: at as u64,
+            ..Default::default()
+        }
+    }
+
+    fn fresh(&self, at: usize) -> Fresh {
+        Fresh::of(&self.disks[at].listing(), temp_index(), Self::info(at)).unwrap()
+    }
+
+    fn rows(&self, at: usize) -> usize {
+        self.disks[at].rows().len()
+    }
+}
+
+impl Source for Shelf {
+    fn scan(&mut self, index: &Path) -> io::Result<()> {
+        let used = self.used();
+        let Some(first) = used.first() else {
+            return Builder::default().finish(index);
+        };
+        self.disks[*first]
+            .listing()
+            .build(index, Self::info(*first))
+    }
+
+    fn follow(&mut self, _: &mut Catalog, _: bool) -> io::Result<bool> {
+        Ok(true)
+    }
+
+    fn turn(&mut self, catalog: &Catalog) -> Option<Turn> {
+        let used = self.used();
+        let has = |at: &usize| catalog.volumes().iter().any(|v| v.serial == *at as u64);
+        let new = used.iter().find(|at| !has(at));
+        let volumes = catalog.volumes().iter().enumerate();
+        let gone = volumes.filter(|v| !used.contains(&(v.1.serial as usize)));
+        let gone: Vec<usize> = gone.map(|v| v.0).collect();
+        (new.is_some() || !gone.is_empty()).then(|| Turn {
+            gone,
+            new: new.map(|at| self.fresh(*at)),
+        })
+    }
+
+    fn disks(&self, _: Option<&Catalog>) -> Vec<DiskInfo> {
+        let out = self.out.lock().unwrap();
+        let here = self.here.lock().unwrap();
+        let about = |at: &usize| DiskInfo {
+            letter: ['C', 'D'][*at],
+            serial: *at as u32,
+            has_journal: true,
+            standing: match out.contains(at) {
+                true => Standing::Out,
+                false => Standing::Ready,
+            },
+        };
+        here.iter().map(about).collect()
+    }
+
+    fn alter(&mut self, alter: Alter) -> io::Result<()> {
+        let mut out = self.out.lock().unwrap();
+        match alter {
+            Alter::LeaveOut(serial) => out.push(serial as usize),
+            Alter::TakeIn(serial) => out.retain(|at| *at != serial as usize),
+            Alter::Again => {}
+        }
+        Ok(())
+    }
+}
+
+/// Com o C: fora da busca e o único outro disco desligado, não sobra nada para o índice. Mesmo assim o C: precisa poder voltar, inclusive depois de o serviço reiniciar.
+#[test]
+fn disco_de_fora_volta_mesmo_sem_nenhum_outro_ligado() {
+    let shelf = Shelf {
+        disks: Arc::new(vec![Disk::new("C:", 61), Disk::new("D:", 62)]),
+        here: Arc::new(Mutex::new(vec![0, 1])),
+        out: Arc::default(),
+    };
+    let path = temp_index();
+    let start = || Engine::new(path.clone(), shelf.clone(), |_| {});
+    let ask = |engine: &Engine<Shelf>, ask| talk(engine, Some(ADMINISTRATOR), vec![ask]).pop();
+    let count = |engine: &Engine<Shelf>| {
+        let all = Ask::Search(Search::default());
+        match ask(engine, all).unwrap() {
+            Reply::Results(found) => Some(found.total as usize),
+            Reply::Busy => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    let shown = |engine: &Engine<Shelf>| match ask(engine, Ask::Disks).unwrap() {
+        Reply::Disks(all) => {
+            let all = all.iter().map(|disk| (disk.serial, disk.standing));
+            all.collect::<Vec<_>>()
+        }
+        other => panic!("{other:?}"),
+    };
+    let [c, d] = [shelf.rows(0), shelf.rows(1)];
+
+    for has_index in [true, false] {
+        for restarts in [false, true] {
+            let context = format!("com índice: {has_index}, reiniciando: {restarts}");
+            *shelf.here.lock().unwrap() = vec![0, 1];
+            let mut engine = start();
+            (0..3).for_each(|_| engine.tick());
+            assert_eq!(count(&engine), Some(c + d), "{context}");
+            assert_eq!(
+                ask(&engine, Ask::Alter(Alter::LeaveOut(0))),
+                Some(Reply::Done)
+            );
+            assert_eq!(count(&engine), Some(d), "{context}");
+
+            *shelf.here.lock().unwrap() = vec![0];
+            engine.tick();
+            assert_eq!(count(&engine), Some(0), "{context}");
+            if restarts {
+                drop(engine);
+                if !has_index {
+                    std::fs::remove_file(&path).unwrap();
+                }
+                engine = start();
+                engine.tick();
+            }
+            assert_eq!(shown(&engine), [(0, Standing::Out)], "{context}");
+            assert_eq!(
+                ask(&engine, Ask::Alter(Alter::TakeIn(0))),
+                Some(Reply::Done)
+            );
+            engine.tick();
+            assert_eq!(count(&engine), Some(c), "{context}");
+        }
+    }
     std::fs::remove_file(path).unwrap();
 }
 
@@ -3370,6 +3521,26 @@ fn leitura_que_falha_nao_se_repete_sem_parar() {
     (0..20).for_each(|_| engine.tick());
     assert_eq!(disks.scans.load(Atomic::Relaxed), 1);
     assert!(!path.exists());
+}
+
+/// O descanso é para a janela que só espera. Quem manda ler de novo já fez alguma coisa a respeito do disco.
+#[test]
+fn ler_de_novo_nao_espera_o_descanso_da_falha() {
+    let disks = Disks::new(82);
+    disks.broken.store(true, Atomic::Relaxed);
+    let path = temp_index();
+    let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+    engine.tick();
+    disks.broken.store(false, Atomic::Relaxed);
+    engine.tick();
+    assert_eq!(disks.scans.load(Atomic::Relaxed), 1);
+    let again = vec![Ask::Alter(Alter::Again)];
+    assert_eq!(talk(&engine, Some(ADMINISTRATOR), again), [Reply::Done]);
+    engine.tick();
+    assert_eq!(disks.scans.load(Atomic::Relaxed), 2);
+    assert!(Catalog::open(&path).unwrap().view().items > 0);
+    drop(engine);
+    std::fs::remove_file(path).unwrap();
 }
 
 /// Espera a tela chegar ao estado pedido, contando com os avisos da thread do cliente.

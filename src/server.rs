@@ -514,6 +514,8 @@ impl<S: Source> Engine<S> {
             Alter::TakeIn(serial) => format!("disk {serial:08X} back in the index"),
             Alter::Again => "reading every disk again".to_owned(),
         });
+        // Quem mudou os discos à mão não espera o descanso de uma leitura que falhou antes.
+        state.failed = None;
         state.follow(self, true);
         self.hurry();
         Reply::Done

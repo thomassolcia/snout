@@ -9,6 +9,8 @@ pub struct Text {
     pub offline: &'static str,
     pub busy: &'static str,
     pub nothing: &'static str,
+    /// Nada na busca, sem termo nem filtro que explique.
+    pub nothing_there: &'static str,
     pub nothing_in: &'static str,
     /// Um termo como `tamanho:` ou `data:` escrito de um jeito que o Snout não conhece.
     pub unclear: &'static str,
@@ -329,6 +331,7 @@ static PORTUGUESE: Text = Text {
     offline: "O serviço do Snout não está rodando.",
     busy: "Lendo os discos…",
     nothing: "Nada encontrado.",
+    nothing_there: "Nenhum disco está na busca. Para pôr um de volta, vá em Opções, Discos….",
     nothing_in: "Nada encontrado em *.",
     unclear: "Não entendi “*”. Aperte # para ver exemplos.",
     unclear_bare: "Não entendi “*”. Há exemplos no menu Ajuda.",
@@ -803,6 +806,7 @@ static ENGLISH: Text = Text {
     offline: "The Snout service is not running.",
     busy: "Reading your disks…",
     nothing: "Nothing found.",
+    nothing_there: "No disk is in the search. To put one back, go to Options, Disks….",
     nothing_in: "Nothing found in *.",
     unclear: "I don't understand “*”. Press # to see examples.",
     unclear_bare: "I don't understand “*”. The Help menu has examples.",

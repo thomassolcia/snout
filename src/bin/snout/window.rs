@@ -1859,6 +1859,9 @@ impl App {
                 let filter = text().filters[menu::filter_place(kind)];
                 text().nothing_in.replace('*', &plain(filter))
             }
+            Status::Ready if self.asked.borrow().trim().is_empty() => {
+                text().nothing_there.to_owned()
+            }
             Status::Ready => text().nothing.to_owned(),
         }
     }

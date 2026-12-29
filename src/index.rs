@@ -231,7 +231,8 @@ impl<'a> Raws<'a> {
             attributes: self.packed(28, items)?,
             kinds: self.slice(31, 0)?,
             seen: self.packed(32, items)?,
-            volumes: self.slice(35, 1)?,
+            // Sem disco nenhum na busca o índice fica vazio, e continua valendo.
+            volumes: self.slice(35, (items > 0) as usize)?,
         })
     }
 }

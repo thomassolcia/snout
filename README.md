@@ -316,7 +316,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Só dá para limpar o histórico todo de uma vez.
 - A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e uma pasta não tem outra dentro. Para mudar a busca de um, é preciso tirar e guardar outra.
 - São até 30 pastas fora da busca, e elas são guardadas pelo caminho: uma que mude de nome ou de lugar volta a aparecer. O tamanho mostrado nas pastas que as contêm não muda.
-- Não dá para tirar da busca o único disco que resta. Um disco de fora que não está ligado não aparece na lista: para o pôr de volta, é preciso ligá-lo.
+- Não dá para tirar da busca o único disco que resta. Se os outros é que saírem do computador depois, a lista fica vazia, diz por quê, e o disco de fora continua podendo voltar. Um disco de fora que não está ligado não aparece na tela dos discos: para o pôr de volta, é preciso ligá-lo.
 - Se outro programa ficar com a combinação de teclas antes do Snout, só a tela de opções avisa.
 - Cada comando tem um atalho só entre os que a pessoa escolhe, de um aperto só, e ele não vale com outra tela do Snout aberta. As teclas das setas, do Tab, do Esc e as de editar texto não mudam.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
