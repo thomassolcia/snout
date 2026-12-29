@@ -54,6 +54,10 @@ impl Typing {
             SendMessageW(edit, EM_GETSEL, from as usize, to as isize);
             let len = GetWindowTextLengthW(edit) as u32;
             match self {
+                // De uma senha o Windows não deixa sair cópia, e a linha acesa não faria nada.
+                Self::Cut | Self::Copy if GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD != 0 => {
+                    false
+                }
                 Self::Undo => SendMessageW(edit, EM_CANUNDO, 0, 0) != 0,
                 Self::Cut | Self::Copy | Self::Clear => start < end,
                 Self::Paste => IsClipboardFormatAvailable(CF_UNICODETEXT as u32) != 0,
@@ -195,6 +199,16 @@ mod tests {
         assert!(Typing::Undo.suits(edit));
         Typing::Undo.act(edit);
         assert_eq!(text(edit), "praia 2026");
+    }
+
+    #[test]
+    fn senha_marcada_nao_se_copia() {
+        let word = stage(w!("EDIT"), ES_AUTOHSCROLL as u32 | ES_PASSWORD as u32, 30);
+        // SAFETY: o texto termina em zero, e o campo é deste teste.
+        unsafe { SetWindowTextW(word, wide("praia").as_ptr()) };
+        Typing::All.act(word);
+        assert!(!Typing::Cut.suits(word) && !Typing::Copy.suits(word));
+        assert!(Typing::Clear.suits(word));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 use super::strip::Strip;
 use super::{App, PATIENCE, send, warn_if};
+use crate::extras;
 use crate::start::Start;
 use snout::chosen::Selection;
 use snout::how::Manners;
@@ -54,6 +55,8 @@ pub struct Tab {
     /// Os jeitos de comparar ligados no menu. São da aba, como o filtro: duas podem olhar o mesmo texto de jeitos diferentes.
     manners: Manners,
     order: (Order, bool),
+    /// A propriedade que a ordenava, se era por uma.
+    by: extras::Order,
     /// O primeiro item que aparecia na tela.
     top: u32,
     kept: Kept,
@@ -61,12 +64,14 @@ pub struct Tab {
 
 impl Tab {
     /// Uma aba nova. O que o pedido não diz continua como estava na da frente.
-    fn new(start: &Start, manners: Manners, order: (Order, bool)) -> Self {
+    fn new(start: &Start, manners: Manners, order: (Order, bool), by: extras::Order) -> Self {
+        let is_asked = start.order.is_some() || start.by.is_some();
         Self {
             text: start.text.clone(),
             kind: start.kind,
             manners: manners.before(&start.text),
             order: start.order.unwrap_or(order),
+            by: if is_asked { start.by.clone() } else { by },
             top: 0,
             kept: Kept::Nothing,
         }
@@ -186,6 +191,19 @@ impl Tabs {
         }
     }
 
+    /// O que pôr de volta na lista que está na tela, se ela é de uma aba que voltou. Enquanto os arquivos ainda são lidos ela cresce, e os lugares de antes ainda não existem.
+    fn due(&self, serial: u64, is_growing: bool) -> Option<(u32, Kept)> {
+        let mut back = self.back.borrow_mut();
+        let back = back.take_if(|back| back.0 == serial && !is_growing);
+        back.map(|(_, top, kept)| (top, kept))
+    }
+
+    /// O que uma aba ia pôr de volta e ainda não pôs, porque a lista dela não chegou inteira.
+    fn pending(&self, serial: u64) -> Option<(u32, Kept)> {
+        let back = self.back.take().filter(|back| back.0 == serial);
+        back.map(|(_, top, kept)| (top, kept))
+    }
+
     /// A busca e o filtro de uma aba. `None` é a da frente.
     pub fn read<T>(&self, at: usize, with: impl FnOnce(Option<&Tab>) -> T) -> T {
         with(self.shelf.borrow().get(at))
@@ -218,7 +236,8 @@ impl App {
     }
 
     pub fn new_tab(&self, start: &Start) {
-        let new = Tab::new(start, self.manners.get(), self.order.get());
+        let by = self.extra_order.borrow().clone();
+        let new = Tab::new(start, self.manners.get(), self.order.get(), by);
         self.swap_tab(|shelf, now| {
             shelf.open(now);
             Some(new)
@@ -263,9 +282,7 @@ impl App {
         let Some(next) = next else { return };
         self.mark_filter(next.kind);
         self.manners.set(next.manners);
-        if self.order.replace(next.order) != next.order {
-            self.mark_order();
-        }
+        self.take_order(next.order, next.by);
         self.tabs.is_moving.set(true);
         // Assim o Ctrl+Z também esquece o texto da outra aba, que aqui não quer dizer nada.
         // SAFETY: o campo é nosso e o texto termina em zero.
@@ -295,21 +312,22 @@ impl App {
 
     /// O estado da janela, para a aba voltar igual.
     fn as_tab(&self) -> Tab {
-        let (top, kept) = if self.view.borrow().serial == self.serial.get() {
+        let is_here = self.view.borrow().serial == self.serial.get();
+        if is_here {
             self.settle();
-            (self.first_shown(), self.kept())
-        } else {
-            // A lista desta aba ainda não chegou, e o que ela ia pôr de volta continua valendo.
-            let back = self.tabs.back.take();
-            let is_ours = |back: &(u64, u32, Kept)| back.0 == self.serial.get();
-            back.filter(is_ours)
-                .map_or((0, Kept::Nothing), |(_, top, kept)| (top, kept))
+        }
+        let pending = self.tabs.pending(self.serial.get());
+        let (top, kept) = match pending {
+            Some(back) if !is_here || self.is_untouched() => back,
+            _ if is_here => (self.first_shown(), self.kept()),
+            _ => (0, Kept::Nothing),
         };
         Tab {
             text: self.asked.borrow().clone(),
             kind: self.kind.get(),
             manners: self.manners.get(),
             order: self.order.get(),
+            by: self.extra_order.borrow().clone(),
             top,
             kept,
         }
@@ -334,15 +352,22 @@ impl App {
         rows.map_or(Kept::Nothing, |rows| Kept::Many(selection, print(&rows)))
     }
 
-    /// A lista da busca nova chegou: se ela é de uma aba que voltou, põe a rolagem e a escolha como estavam.
+    /// Se a pessoa ainda não rolou a lista nem escolheu nada nela.
+    fn is_untouched(&self) -> bool {
+        self.first_shown() == 0 && self.selection.borrow().items.is_empty()
+    }
+
+    /// A lista da busca nova chegou inteira: se ela é de uma aba que voltou, põe a rolagem e a escolha como estavam.
     pub fn restore_tab(&self) {
         let (serial, list, total) = {
             let view = self.view.borrow();
             (view.serial, view.list, view.total)
         };
-        let back = self.tabs.back.borrow_mut().take_if(|back| back.0 == serial);
-        let Some((_, top, kept)) = back else { return };
-        if total == 0 {
+        let Some((top, kept)) = self.tabs.due(serial, self.is_growing()) else {
+            return;
+        };
+        // Durante uma leitura longa a pessoa pode ter escolhido outra coisa, e é essa que vale.
+        if total == 0 || !self.is_untouched() {
             return;
         }
         self.scroll_to(top.min(total - 1));
@@ -382,7 +407,7 @@ mod tests {
     }
 
     fn tab(text: &str) -> Tab {
-        Tab::new(&asks(text), Manners::NONE, BY_NAME)
+        Tab::new(&asks(text), Manners::NONE, BY_NAME, None)
     }
 
     /// A estante e o texto da aba que está na janela.
@@ -474,10 +499,10 @@ mod tests {
         let (regex, case) = (on(Manner::Regex), on(Manner::Case));
         let mut shelf = Shelf::default();
         // A da frente tem as expressões ligadas. A nova começa igual, e a pessoa muda.
-        let first = Tab::new(&asks(""), regex, BY_NAME);
+        let first = Tab::new(&asks(""), regex, BY_NAME, None);
         assert_eq!(first.manners, regex);
         shelf.open(first);
-        let second = Tab::new(&asks(""), case, BY_NAME);
+        let second = Tab::new(&asks(""), case, BY_NAME, None);
         let back = shelf.go(0, second).unwrap();
         assert_eq!(back.manners, regex);
         let back = shelf.go(1, back).unwrap();
@@ -490,16 +515,16 @@ mod tests {
     #[test]
     fn aba_nova_continua_a_da_frente_so_no_que_nao_foi_pedido() {
         let (regex, by_size) = (Manners::NONE.toggled(Manner::Regex), (Order::Size, true));
-        let empty = Tab::new(&Start::default(), regex, by_size);
+        let empty = Tab::new(&Start::default(), regex, by_size, None);
         assert_eq!((empty.manners, empty.order), (regex, by_size));
         // Como expressão, a barra do caminho quereria dizer outra coisa.
-        let ready = Tab::new(&asks(r"c:\fotos\"), regex, by_size);
+        let ready = Tab::new(&asks(r"c:\fotos\"), regex, by_size, None);
         assert_eq!((ready.manners, ready.order), (Manners::NONE, by_size));
         let start = Start {
             order: Some(BY_NAME),
             ..Start::default()
         };
-        assert_eq!(Tab::new(&start, regex, by_size).order, BY_NAME);
+        assert_eq!(Tab::new(&start, regex, by_size, None).order, BY_NAME);
     }
 
     #[test]
@@ -511,6 +536,25 @@ mod tests {
             window.1 = "b".into();
         }
         assert_eq!(window.0.closed.len(), MOST_CLOSED);
+    }
+
+    #[test]
+    fn escolha_da_aba_espera_a_leitura_dos_arquivos_terminar() {
+        let tabs = Tabs::default();
+        let leave = |serial| _ = tabs.back.replace(Some((serial, 40, Kept::All)));
+        leave(7);
+        // A lista de outra busca e a que ainda está crescendo não gastam o que está guardado.
+        assert_eq!(tabs.due(6, false), None);
+        assert_eq!(tabs.due(7, true), None);
+        assert_eq!(tabs.due(7, false), Some((40, Kept::All)));
+        assert_eq!(tabs.due(7, false), None);
+        // Quem troca de aba no meio da leitura também não perde.
+        leave(8);
+        assert_eq!(tabs.due(8, true), None);
+        assert_eq!(tabs.pending(8), Some((40, Kept::All)));
+        leave(9);
+        assert_eq!(tabs.pending(10), None);
+        assert_eq!(tabs.pending(9), None, "o de outra busca não fica guardado");
     }
 
     #[test]

@@ -72,7 +72,7 @@ pub fn remove(key: &str, folder: &str) -> io::Result<()> {
 
 /// As rodadas de leitura. Cada uma tem a sua thread, que acaba junto com ela, e nunca há duas ao mesmo tempo.
 pub struct Rounds {
-    pipe: &'static str,
+    pipe: Arc<str>,
     wish: Arc<Mutex<Wish>>,
 }
 
@@ -85,13 +85,13 @@ struct Wish {
 }
 
 impl Rounds {
-    pub fn new(pipe: &'static str, folders: Vec<String>) -> Self {
+    pub fn new(pipe: &str, folders: Vec<String>) -> Self {
         let wish = Wish {
             folders,
             ..Wish::default()
         };
         Self {
-            pipe,
+            pipe: pipe.into(),
             wish: Arc::new(Mutex::new(wish)),
         }
     }
@@ -115,11 +115,11 @@ impl Rounds {
         if std::mem::replace(&mut wish.is_running, true) {
             return;
         }
-        let (pipe, wish) = (self.pipe, self.wish.clone());
+        let (pipe, wish) = (self.pipe.clone(), self.wish.clone());
         std::thread::spawn(move || {
             while let Some((folders, is_hurried)) = next(&wish) {
                 // Sem o serviço, ou com o servidor desligado, a próxima rodada tenta de novo.
-                _ = connect(pipe).and_then(|mut stream| share(&mut stream, &folders, is_hurried));
+                _ = connect(&pipe).and_then(|mut stream| share(&mut stream, &folders, is_hurried));
             }
         });
     }

@@ -85,6 +85,7 @@ pub const FACTORY: &[(Command, HotKey)] = &[
     (Help, on(NONE, VK_F1)),
     (Options, on(CTRL, VK_P)),
     (Export, on(CTRL, VK_S)),
+    (OpenList, on(CTRL, VK_O)),
     (Exit, on(ALT, VK_F4)),
     (NewWindow, on(CTRL, VK_N)),
     (Tab(Tabbing::New), on(CTRL, VK_T)),
@@ -335,7 +336,8 @@ mod tests {
         Limit(Accessed, 5); Limit(Accessed, 6); Limit(Seen, 0); Limit(Seen, 1); Limit(Seen, 2); \
         Limit(Seen, 3); Limit(Seen, 4); Limit(Seen, 5); Limit(Seen, 6); Limit(Attributes, 0); \
         Limit(Attributes, 1); Limit(Attributes, 2); Limit(Attributes, 3); Limit(Attributes, 4); \
-        Limit(Attributes, 5); Limit(Attributes, 6)";
+        Limit(Attributes, 5); Limit(Attributes, 6); Act(Terminal); Act(Dates); Act(CopyFolder); Act(CopyStem); Act(CopyTable); Inside; \
+        KeepRuns; ClearRuns; MoreColumns; InExplorer; InTerminal; OpenList; Web; StopExport";
 
     #[test]
     fn cada_tecla_tem_um_comando_so_e_todos_estao_nos_menus() {

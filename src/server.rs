@@ -2,6 +2,9 @@
 //!
 //! De onde vêm os itens é detalhe de [`Source`]. No serviço são os discos de verdade; nos testes, os simulados.
 
+mod kept;
+
+use self::kept::{Draft, Kept};
 use crate::build::hash;
 use crate::calendar::{self, Calendar, Day};
 use crate::catalog::{Catalog, Fresh};
@@ -74,6 +77,12 @@ pub trait Source: Send {
     /// Entrega o fim do diário deste volume, um pedaço de cada vez, do mais antigo para o mais novo. Quem não tem diário não entrega nada.
     fn recent(&mut self, _: &VolumeInfo, _: &mut dyn FnMut(&[Change])) -> io::Result<()> {
         Ok(())
+    }
+
+    /// Que horas são para os discos, em segundos desde 1970.
+    fn now(&self) -> u32 {
+        let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        time.map_or(0, |t| t.as_secs() as u32)
     }
 }
 
@@ -284,6 +293,11 @@ impl<S: Source> Engine<S> {
         self.lock().merge_at = changes;
     }
 
+    /// O número de uma lista nova.
+    fn number(&self) -> u64 {
+        self.lists.fetch_add(1, Ordering::Relaxed)
+    }
+
     fn lock(&self) -> MutexGuard<'_, State<S>> {
         self.state.lock().unwrap()
     }
@@ -377,6 +391,13 @@ impl<S: Source> Engine<S> {
         self.hurry();
     }
 
+    /// Para de vez e solta o índice, para quem o criou poder apagar o arquivo.
+    pub fn close(&self) {
+        self.stop();
+        let mut state = self.lock();
+        (state.catalog, state.source) = (None, None);
+    }
+
     /// Atende uma janela até ela fechar.
     pub fn serve(&self, stream: &mut impl Caller) -> io::Result<()> {
         let before = self.clients.fetch_add(1, Ordering::Relaxed);
@@ -419,6 +440,7 @@ impl<S: Source> Engine<S> {
                 break Err(e);
             }
         };
+        session.found = None;
         session.choose(self, Selection::default());
         result
     }
@@ -604,11 +626,16 @@ struct Found {
     day: Option<Day>,
     /// Ela conta o tempo a partir de agora, e a resposta envelhece mesmo com o disco parado.
     is_rolling: bool,
+    /// De onde saiu esta lista, se foi a janela que a ditou.
+    kept: Option<Kept>,
 }
 
 impl Found {
     /// Se ainda vale, com o disco nesta versão. Uma busca pesada descansa um pouco antes de se repetir.
     fn is_current(&self, version: u64, today: Day) -> bool {
+        if self.kept.as_ref().is_some_and(|kept| !kept.is_over) {
+            return true;
+        }
         let age = self.at.elapsed();
         let is_old = self.is_rolling && age >= CLOCK_REST.max(self.cost * REST);
         self.day.is_none_or(|day| day == today)
@@ -675,6 +702,18 @@ impl Found {
         out
     }
 
+    /// Por onde anda agora cada item desta lista, se ainda existir.
+    fn tracker(&self, catalog: &Catalog) -> impl Fn(u32) -> Option<u32> {
+        let renamed: HashMap<u32, u32> = catalog.renamed_since(self.version).collect();
+        move |item: u32| {
+            if catalog.is_same(item, self.version) {
+                Some(item)
+            } else {
+                renamed.get(&item).copied()
+            }
+        }
+    }
+
     /// Onde foi parar, na lista `new`, o que estava escolhido nesta. Quem trocou de nome continua escolhido, e quem sumiu do disco ou saiu da busca fica de fora.
     fn follow(
         &self,
@@ -683,18 +722,11 @@ impl Found {
         old: &Selection,
         descending: bool,
     ) -> Selection {
-        let renamed: HashMap<u32, u32> = catalog.renamed_since(self.version).collect();
-        let now = |item: u32| {
-            if catalog.is_same(item, self.version) {
-                Some(item)
-            } else {
-                renamed.get(&item).copied()
-            }
-        };
+        let now = self.tracker(catalog);
         let mut wanted = vec![0u64; catalog.numbers() / 64 + 1];
         let all = 0..old.items.len() as usize;
         let items = self.pick(&old.items, all, descending);
-        for item in items.into_iter().filter_map(now) {
+        for item in items.into_iter().filter_map(&now) {
             let at = catalog.number(item);
             wanted[at / 64] |= 1 << (at & 63);
         }
@@ -741,23 +773,31 @@ struct Session {
     /// Quem está perguntando.
     owner: Option<u64>,
     parcel: Option<Parcel>,
+    /// As posições que a janela já ditou e que ainda não valem.
+    draft: Draft,
+    /// Se esta janela conta em `Engine::choosing`.
+    is_choosing: bool,
 }
 
 impl Session {
-    /// A lista com este número, se ela ainda estiver guardada.
+    /// A lista com este número, se ela ainda estiver guardada. A de onde saiu uma ditada também está.
     fn held(&self, number: u64) -> Option<&Found> {
         let lists = [&self.found, &self.older].into_iter().flatten();
-        lists.into_iter().find(|f| f.number == number)
+        let bases = lists.clone().filter_map(|f| Some(&*f.kept.as_ref()?.base));
+        lists.chain(bases).find(|f| f.number == number)
     }
 
     fn choose<S: Source>(&mut self, engine: &Engine<S>, selection: Selection) {
-        let (was, is) = (self.selection.items.len() > 1, selection.items.len() > 1);
+        self.selection = selection;
+        // Quem está no meio de ler arquivos um por um também perderia tudo com a numeração trocada.
+        let kept = self.found.as_ref().and_then(|f| f.kept.as_ref());
+        let is = self.selection.items.len() > 1 || kept.is_some_and(|kept| !kept.is_over);
+        let was = std::mem::replace(&mut self.is_choosing, is);
         if is && !was {
             engine.choosing.fetch_add(1, Ordering::Relaxed);
         } else if was && !is {
             engine.choosing.fetch_sub(1, Ordering::Relaxed);
         }
-        self.selection = selection;
     }
 
     fn answer<S: Source>(&mut self, engine: &Engine<S>, request: Request) -> Reply {
@@ -804,6 +844,10 @@ impl Session {
                     engine.receive(owner, folder_code(&folder), listing, cost)
                 })
             }
+            (Ask::Keep(keep), _) => {
+                self.keep(engine, keep, request.list, request.first, request.count)
+            }
+            (Ask::News, _) => self.news(engine, request.list),
             (ask, _) => self.show(engine, Request { ask, ..request }),
         }
     }
@@ -837,6 +881,7 @@ impl Session {
             Ask::Search(search) => {
                 self.search = search;
                 (self.found, self.older) = (None, None);
+                self.draft = Draft::default();
             }
             Ask::Refresh(given) => selection = given,
             Ask::Rows => {
@@ -856,7 +901,9 @@ impl Session {
             | Ask::Share { .. }
             | Ask::Latest { .. }
             | Ask::Disks
-            | Ask::Alter(_) => return Reply::Gone,
+            | Ask::Alter(_)
+            | Ask::Keep(_)
+            | Ask::News => return Reply::Gone,
         }
 
         let is_current = self
@@ -872,8 +919,12 @@ impl Session {
             return Reply::Same;
         }
         if !is_current {
-            let number = engine.lists.fetch_add(1, Ordering::Relaxed);
-            let old = self.found.replace(self.run(catalog, epoch, number));
+            let mut new = self.run(catalog, epoch, engine.number());
+            if let Some(old) = &self.found {
+                let now = state.source.as_ref().map_or(0, Source::now);
+                new = old.again(catalog, new, engine.number(), now, descending);
+            }
+            let old = self.found.replace(new);
             if is_shown(&old) {
                 self.older = old;
             }
@@ -934,7 +985,7 @@ impl Session {
             }
         };
         let items = found.page(range, self.search.descending);
-        Reply::Results(Results {
+        let results = Results {
             list: found.number,
             total: found.len() as u32,
             space: found.space,
@@ -942,13 +993,18 @@ impl Session {
             chosen_space,
             first,
             rows: items.into_iter().map(show).collect(),
-        })
+        };
+        match &found.kept {
+            Some(kept) => Reply::Kept(results, kept.has_news()),
+            None => Reply::Results(results),
+        }
     }
 
-    /// As pastas de rede das outras pessoas. Quem as leu foram elas, com a permissão delas.
+    /// As pastas de rede das outras pessoas, ou todas se a busca é só neste computador. Quem as leu foram elas, com a permissão delas.
     fn not_mine(&self, catalog: &Catalog) -> Vec<usize> {
+        let is_mine = |owner| Some(owner) == self.owner && !self.search.is_local;
         let volumes = catalog.volumes().iter();
-        let others = volumes.filter(|v| v.sharing().is_some_and(|s| Some(s.0) != self.owner));
+        let others = volumes.filter(|v| v.sharing().is_some_and(|s| !is_mine(s.0)));
         others.map(|v| v.root as usize).collect()
     }
 
@@ -995,6 +1051,7 @@ impl Session {
             cost: start.elapsed(),
             is_rolling: query.is_rolling(),
             day: query.has_date().then_some(calendar.today),
+            kept: None,
         }
     }
 }
@@ -1037,6 +1094,7 @@ mod tests {
             cost: Duration::ZERO,
             day,
             is_rolling: false,
+            kept: None,
         };
         assert!(found(Some(100)).is_current(7, 100));
         assert!(!found(Some(100)).is_current(7, 101));

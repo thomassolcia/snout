@@ -23,6 +23,7 @@ fn main() {
     for (program, title, has_window) in [
         ("snout", "Snout", true),
         ("snout-service", "Snout search service", false),
+        ("snout-cli", "Snout command line", false),
         ("snout-setup", "Snout Setup", true),
     ] {
         let path = Path::new(&out).join(format!("{program}.res"));
@@ -30,6 +31,12 @@ fn main() {
         println!("cargo::rustc-link-arg-bin={program}={}", path.display());
         // Bibliotecas só da pasta do sistema. Sem isso, uma DLL plantada na pasta de downloads entraria no instalador e ganharia administrador junto com ele.
         println!("cargo::rustc-link-arg-bin={program}=/DEPENDENTLOADFLAG:0x800");
+        if program == "snout" {
+            println!("cargo::rustc-link-arg-bin={program}=delayimp.lib");
+            for library in LATE {
+                println!("cargo::rustc-link-arg-bin={program}=/DELAYLOAD:{library}");
+            }
+        }
         if has_window {
             // O manifesto pede os controles com o visual atual do Windows e a nitidez certa em cada monitor.
             println!("cargo::rustc-link-arg-bin={program}=/MANIFEST:EMBED");
@@ -38,12 +45,17 @@ fn main() {
     }
 }
 
+/// As bibliotecas que só alguns recursos da janela usam: as somas e a senha, a leitura dos documentos e a rede. Elas entram na memória no primeiro uso, que quase sempre é num processo à parte.
+///
+/// O aviso de só procurar na pasta do sistema não vale para estas. Na janela isso não abre brecha, porque ela roda de uma pasta em que só o administrador escreve. No instalador abriria, e por isso ele fica de fora.
+const LATE: [&str; 3] = ["bcrypt.dll", "query.dll", "ws2_32.dll"];
+
 /// Traz os programas já compilados para dentro do instalador.
 fn pack(out: &Path) {
     // Os programas ficam na pasta que contém a "build" onde está OUT_DIR. Quantos níveis há entre as duas muda com a versão do Cargo.
     let build = out.ancestors().find(|p| p.ends_with("build")).unwrap();
     let profile = build.parent().unwrap();
-    for name in ["snout.exe", "snout-service.exe"] {
+    for name in ["snout.exe", "snout-service.exe", "snout-cli.exe"] {
         let from = profile.join(name);
         println!("cargo::rerun-if-changed={}", from.display());
         let bytes = std::fs::read(&from).unwrap_or_else(|_| {

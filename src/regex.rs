@@ -718,6 +718,14 @@ impl Regex {
         Self::build(&node, form, parser.is_path)
     }
 
+    /// Um trecho em que nenhuma letra quer dizer outra coisa.
+    pub fn literal(text: &str, edges: Edges, form: Form) -> Option<Self> {
+        let mut list: Vec<Node> = edges.start.map(Node::Look).into_iter().collect();
+        list.extend(text.chars().map(|c| letter(c as u32, form)));
+        list.extend(edges.end.map(Node::Look));
+        Self::build(&Node::All(list), form, false)
+    }
+
     /// Um trecho em que `*` e `?` ficam dentro de uma pasta e `**` passa de uma para outra.
     pub fn like(text: &str, edges: Edges, form: Form, is_path: bool) -> Option<Self> {
         let not_slash = || {

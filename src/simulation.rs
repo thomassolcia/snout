@@ -17,9 +17,10 @@ use crate::journal::{
 };
 use crate::kind::{Kind, extension};
 use crate::listing::{self, Listing};
+use crate::local::{Known, Want, divide};
 use crate::mft::fake;
 use crate::protocol::{
-    Alter, Ask, DiskInfo, MAX_NEWS, MAX_REPLY, Reply, Request, Results, Search, Standing,
+    Alter, Ask, DiskInfo, Keep, MAX_NEWS, MAX_REPLY, Reply, Request, Results, Search, Standing,
     read_message, write_message,
 };
 use crate::scan::Scanner;
@@ -763,10 +764,19 @@ impl Wish {
     }
 
     fn show(&self, term: &dyn Fn(usize) -> &'static str) -> String {
+        self.show_as(term, &|_| "")
+    }
+
+    /// Com o que vem antes de cada grupo e vale para tudo o que há nele.
+    fn show_as(
+        &self,
+        term: &dyn Fn(usize) -> &'static str,
+        words: &dyn Fn(&Self) -> &'static str,
+    ) -> String {
         let one = |(is_not, wish): &(bool, Self)| {
             let text = match wish {
                 Self::Term(at) => term(*at).to_owned(),
-                Self::Group(_) => format!("<{}>", wish.show(term)),
+                Self::Group(_) => format!("{}<{}>", words(wish), wish.show_as(term, words)),
             };
             format!("{}{text}", if *is_not { "!" } else { "" })
         };
@@ -1008,6 +1018,75 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
             space_by_hand(catalog, &hits),
             "{text}"
         );
+    }
+}
+
+/// Uma busca que abre os arquivos é dividida entre o serviço e quem os abre. O que os dois acham juntos precisa ser o que a busca inteira diz, e o que não dá para dividir precisa ser recusado. Aqui o que há dentro de cada item é o próprio nome dele, e aí o serviço sozinho sabe a resposta certa.
+fn check_divided(catalog: &Catalog, context: &str) {
+    let terms = [
+        ("b", "b"),
+        ("\"x y\"", "\"x y\""),
+        ("ext:jpg", "ext:jpg"),
+        ("arquivo:", "arquivo:"),
+        ("tamanho: >1kb", "tamanho: >1kb"),
+        ("contém:foto", "contém:foto"),
+        ("repetidos:nome", "repetidos:nome"),
+        ("conteúdo:a", "nopath:a"),
+        ("conteúdo: foto", "nopath:foto"),
+        ("utf8content:\"x y\"", "nopath:\"x y\""),
+        ("case:conteúdo:Foto", "case:nopath:Foto"),
+        ("acentos:content:É", "acentos:nopath:É"),
+        ("ww:conteúdo:b", "ww:nopath:b"),
+        ("começa:conteúdo:re", "começa:nopath:re"),
+        ("arquivo:conteúdo:e", "arquivo:nopath:e"),
+        ("imagem:conteúdo:1", "imagem:nopath:1"),
+        (r"regex:conteúdo:^foto|\.pdf$", r"nopath:regex:^foto|\.pdf$"),
+        ("contém:conteúdo:a", "contém:nopath:a"),
+        ("<conteúdo:>", "<tipo:>"),
+    ];
+    let page = |query: &Query| {
+        let hits = catalog.search(query);
+        hits.page(0..hits.len())
+    };
+    let mut dice = Disk::new("X:", catalog.pending() as u64 * 7 + 3);
+    let (mut good, mut round) = (0, 0);
+    // A maioria das montadas ao acaso mistura os dois lados e é recusada.
+    while good < 50 {
+        let wish = if round < terms.len() {
+            Wish::Term(round)
+        } else {
+            Wish::any(&mut dice, terms.len(), 2)
+        };
+        round += 1;
+        assert!(round < 5000, "quase tudo é recusado: {good}");
+        let words = |group: &Wish| ["", "case:", "arquivo:"][group.terms().len() % 3];
+        let text = wish.show_as(&|at| terms[at].0, &words);
+        let whole = wish.show_as(&|at| terms[at].1, &words);
+        let whole = Query::read(&whole, &thursday());
+        if whole.unclear().is_some() {
+            continue;
+        }
+        let parts = divide(&text, Manners::NONE, &thursday());
+        if parts.unclear.is_some() {
+            assert!(parts.is_mixed, "{text}");
+            continue;
+        }
+        good += 1;
+        let query = Query::read(&parts.rest, &thursday());
+        assert_eq!(query.unclear(), None, "{text}, {}", parts.rest);
+        let mut found = page(&query);
+        if let Some(expr) = &parts.wants {
+            found.retain(|item| {
+                let row = row(catalog, *item);
+                let known = expr.judge(&mut |want| match want {
+                    Want::Content(_, needle) if needle.is_in(raw(&row)).unwrap() => Known::Yes,
+                    _ => Known::No,
+                });
+                known == Known::Yes
+            });
+        }
+        let is_same = found == page(&whole);
+        assert!(is_same, "{context}, {text}, dividida em {}", parts.rest);
     }
 }
 
@@ -1500,6 +1579,7 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
     assert_eq!(found.len(), expected.len(), "{context}: item repetido");
     check_limits(catalog, &expected, context);
     check_mixed(catalog, &expected, context);
+    check_divided(catalog, context);
     check_inside(catalog, &expected, context);
     check_manners(catalog, &expected, context);
     check_without(catalog, &expected, context);
@@ -2162,7 +2242,8 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         &[7, 8, 9],
         &[3],
         &[3],
-        &[5],
+        // O índice só responde pelo nome e pela data. O texto quem confere é a peneira.
+        &[6, 10],
     ];
     let english = [
         ("fotos", "photos"),
@@ -2193,12 +2274,8 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         for (at, (path, size, day)) in disk.into_iter().enumerate() {
             let path = said(path);
             let (folder, name) = path.rsplit_once('\\').unwrap();
-            // Uma cópia feita hoje de uma imagem antiga: o Windows mantém a data de modificação e muda a de criação.
-            let born = if name.starts_with("backup") {
-                today
-            } else {
-                day
-            };
+            // Uma cópia recente de um arquivo antigo: o Windows mantém a data de modificação e muda a de criação.
+            let born = if name.ends_with(".pdf") { june } else { day };
             let data = Data {
                 created: born as u32 * 86_400 + 1,
                 ..about(size, day as u32 * 86_400 + 1)
@@ -2225,7 +2302,10 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         let examples = t.lessons.iter().flat_map(|lesson| lesson.examples);
         assert_eq!(examples.clone().count(), expected.len());
         for ((example, meaning), expected) in examples.zip(expected) {
-            let hits = catalog.search(&Query::read(example, &calendar));
+            let hits = catalog.search(&Query::read(
+                &divide(example, Manners::NONE, &calendar).rest,
+                &calendar,
+            ));
             let mut found: Vec<String> = hits
                 .page(0..hits.len())
                 .into_iter()
@@ -2354,6 +2434,10 @@ impl Disks {
         for disk in self.disks.lock().unwrap().iter_mut() {
             (0..steps).for_each(|_| disk.step());
         }
+        // As horas são as mesmas para todos os discos do computador.
+        let mut disks = self.disks.lock().unwrap();
+        let latest = disks.iter().map(|disk| disk.clock).max().unwrap();
+        disks.iter_mut().for_each(|disk| disk.clock = latest);
     }
 
     /// Os arquivos que ganharam ou perderam um hard link e ainda estão no diário por ler.
@@ -2452,6 +2536,16 @@ impl Source for Disks {
         let lines: Vec<Change> = past.iter().map(|(line, _)| line.clone()).collect();
         lines.chunks(7).for_each(read);
         Ok(())
+    }
+
+    /// Cada disco simulado tem o próprio relógio, e vale o mais atrasado.
+    fn now(&self) -> u32 {
+        let disks = self.disks.lock().unwrap();
+        disks
+            .iter()
+            .map(|disk| (disk.clock - EPOCH) as u32)
+            .min()
+            .unwrap()
     }
 }
 
@@ -2894,6 +2988,26 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
     }
     assert_eq!(find(&engine, ana, "", &[r"\\NAS\Fotos\"]), [all[2]]);
     assert_eq!(find(&engine, ana, "", &[r"\\nas"]), [""; 0]);
+
+    // Nem ela mesma, quando pede só o que está neste computador.
+    for text in ["", r"\\nas\", "praia", "repetidos:nome foto.jpg"] {
+        let ask = |is_local| {
+            Ask::Search(Search {
+                text: text.into(),
+                is_local,
+                ..Default::default()
+            })
+        };
+        let (local, take) = (ask(true), Ask::Take(Chosen::from(0..200)));
+        let Some(Reply::Results(found)) = talk(&engine, ana, vec![ask(false), local]).pop() else {
+            panic!("esperava resultados");
+        };
+        assert!(found.rows.iter().all(|row| !row.path().starts_with(br"\\")));
+        assert!(found.rows.len() < 200 && found.total as usize == found.rows.len());
+        // Nem pedindo a lista de antes, que não é mais a dela.
+        let replies = talk(&engine, ana, vec![ask(false), ask(true), take]);
+        assert_eq!(replies[2], Reply::Gone);
+    }
 
     // Nem quem pede com outra conta nem quem não dá para saber quem é.
     for other in [bia, None] {
@@ -3927,4 +4041,378 @@ fn janela_aguenta_o_servico_cair_e_voltar() {
         drop(client);
     });
     std::fs::remove_file(path).unwrap();
+}
+
+/// O que a janela diria de um arquivo depois de olhar dentro dele.
+#[cfg(windows)]
+fn is_wanted(path: &str) -> bool {
+    path.bytes().map(u32::from).sum::<u32>() % 3 != 0
+}
+
+#[cfg(windows)]
+fn places_of(rows: &[Row], from: impl IntoIterator<Item = u32>) -> Vec<u32> {
+    let is_in = |at: &u32| is_wanted(&rows[*at as usize].0);
+    from.into_iter().filter(is_in).collect()
+}
+
+#[cfg(windows)]
+impl Window {
+    /// Dita uma lista em pedaços de cinco posições.
+    fn keep(&mut self, list: u64, places: &[u32], how: &Keep) -> Reply {
+        let mut pieces = places.chunks(5).peekable();
+        loop {
+            let piece = pieces.next().unwrap_or_default();
+            let is_last = pieces.peek().is_none();
+            let ask = Ask::Keep(Keep {
+                places: piece.to_vec(),
+                is_last,
+                ..how.clone()
+            });
+            let reply = self.ask_in(list, ask, 0, 7);
+            if let Reply::Kept(results, _) = &reply {
+                self.list = results.list;
+            }
+            if is_last || reply != Reply::Done {
+                return reply;
+            }
+        }
+    }
+
+    /// A lista inteira, dizendo também se ela é uma ditada.
+    fn whole(&mut self) -> (Vec<Row>, bool) {
+        let mut out = Vec::new();
+        loop {
+            let (results, is_kept) = match self.ask_in(self.list, Ask::Rows, out.len() as u32, 7) {
+                Reply::Results(results) => (results, false),
+                Reply::Kept(results, _) => (results, true),
+                other => panic!("esperava resultados e veio {other:?}"),
+            };
+            assert_eq!(results.list, self.list);
+            out.extend(results.rows.iter().map(plain));
+            if out.len() == results.total as usize {
+                return (out, is_kept);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn lista_ditada_e_uma_lista_como_as_outras() {
+    with_service(91, |engine, disks, open| {
+        engine.tick();
+        disks.fill();
+        let mut window = open();
+        for (turn, order) in Order::ALL.into_iter().enumerate() {
+            let descending = turn % 2 == 1;
+            let context = format!("ordem {order:?}, ao contrário: {descending}");
+            let all = window.search("a", order, descending);
+            let base = window.list;
+            let count = all.len() as u32;
+            let chosen = |places: &[u32]| -> Vec<Row> {
+                places.iter().map(|at| all[*at as usize].clone()).collect()
+            };
+            let started = window.keep(base, &[], &Keep::default());
+            assert!(matches!(started, Reply::Kept(ref r, false) if r.total == 0));
+
+            // Quem está lendo os arquivos vê a lista de antes, mesmo com a outra na tela.
+            let Reply::Results(seen) = window.ask_in(base, Ask::Rows, 3, 7) else {
+                panic!("{context}: a lista de onde saem as posições sumiu");
+            };
+            assert!(seen.rows.iter().map(plain).eq(all[3..10].iter().cloned()));
+
+            // Fora de ordem e com repetidos, a lista sai na ordem de sempre.
+            let wanted = places_of(&all, 0..count);
+            let (one, two) = wanted.split_at(wanted.len() / 2);
+            window.keep(base, two, &Keep::default());
+            assert_eq!(window.whole(), (chosen(two), true), "{context}");
+            let mut rest = [one, &two[..3]].concat();
+            rest.reverse();
+            let over = Keep {
+                is_over: true,
+                ..Default::default()
+            };
+            let Reply::Kept(done, false) = window.keep(base, &rest, &over) else {
+                panic!("{context}");
+            };
+            assert_eq!(window.whole(), (chosen(&wanted), true), "{context}");
+            let is_inside = |r: &Row| {
+                let mut others = wanted.iter().map(|at| &all[*at as usize].0);
+                others.any(|o| r.0.starts_with(&format!("{o}\\")))
+            };
+            let rows = chosen(&wanted);
+            let space: u64 = rows.iter().filter(|r| !is_inside(r)).map(|r| r.2).sum();
+            assert_eq!(done.space, space, "{context}");
+            let some = Chosen::new(vec![1..4, 6..7]).unwrap();
+            let taken = window.take(window.list, &some);
+            assert_eq!(taken, [&rows[1..4], &rows[6..7]].concat(), "{context}");
+
+            // Numa ordem que só a janela sabe, com quem não tem esse valor no fim.
+            let ranked = Keep {
+                is_ranked: true,
+                has_rest: true,
+                is_over: true,
+                ..Default::default()
+            };
+            window.search("a", order, descending);
+            let mut places = wanted.clone();
+            places.sort_by_key(|at| at.wrapping_mul(2_654_435_761));
+            let Reply::Kept(done, _) = window.keep(window.list, &places, &ranked) else {
+                panic!("{context}");
+            };
+            let left = (0..count).filter(|at| !wanted.contains(at));
+            let left: Vec<u32> = left.collect();
+            let expected = [chosen(&places), chosen(&left)].concat();
+            assert_eq!(window.whole(), (expected, true), "{context}");
+            let Reply::Results(whole) = window.ask(
+                Ask::Search(Search {
+                    text: "a".into(),
+                    ..Default::default()
+                }),
+                0,
+                7,
+            ) else {
+                panic!("{context}");
+            };
+            assert_eq!(done.space, whole.space, "{context}");
+        }
+    });
+}
+
+/// Qualquer programa pode falar com o serviço, e o serviço é de todos.
+#[cfg(windows)]
+#[test]
+fn posicoes_sem_sentido_nao_mudam_a_lista() {
+    with_service(92, |engine, _, open| {
+        engine.tick();
+        let mut window = open();
+        let all = window.search("", Order::Name, false);
+        let (base, count) = (window.list, all.len() as u32);
+        let piece = |places: Vec<u32>, is_last| {
+            Ask::Keep(Keep {
+                places,
+                is_last,
+                ..Default::default()
+            })
+        };
+        assert_eq!(
+            window.ask_in(base, piece(vec![count], true), 0, 7),
+            Reply::Gone
+        );
+        assert_eq!(
+            window.ask_in(base + 9, piece(vec![0], true), 0, 7),
+            Reply::Gone
+        );
+        assert_eq!(window.ask_in(base, Ask::News, 0, 7), Reply::Gone);
+        // Repetir posições sem fim encheria a memória.
+        let many: Vec<u32> = (0..count).collect();
+        assert_eq!(window.ask_in(base, piece(many, false), 0, 7), Reply::Done);
+        assert_eq!(
+            window.ask_in(base, piece(vec![0], false), 0, 7),
+            Reply::Gone
+        );
+        assert_eq!(window.whole(), (all.clone(), false));
+        // O que sobrou de uma conversa quebrada não entra na seguinte.
+        let Reply::Kept(kept, _) = window.ask_in(base, piece(vec![2], true), 0, 7) else {
+            panic!("esperava a lista ditada");
+        };
+        assert_eq!(kept.total, 1);
+        // Com a lista na mão de quem ainda está lendo, o disco pode mudar à vontade.
+        assert_eq!(window.ask_in(kept.list, Ask::News, 0, 7), Reply::Same);
+        assert_eq!(window.ask_in(kept.list, refresh(), 0, 7), Reply::Same);
+    });
+}
+
+/// Depois de cada mudança no disco, olhar só o que o serviço manda precisa dar no mesmo que olhar tudo de novo.
+#[cfg(windows)]
+#[test]
+fn lista_ditada_acompanha_o_disco() {
+    with_service(93, |engine, disks, open| {
+        engine.tick();
+        disks.fill();
+        let mut window = open();
+        let over = Keep {
+            is_over: true,
+            ..Default::default()
+        };
+        // O que há dentro de um arquivo não muda quando ele troca de nome, e muda quando outro toma o lugar dele.
+        let good = |rows: &[Row], places: &mut dyn Iterator<Item = u32>| -> Vec<u32> {
+            let owners = disks.owners();
+            let is_good = |at: &u32| {
+                let (_, record, sequence) = owners[&rows[*at as usize].0];
+                (record + u32::from(sequence)) % 3 != 0
+            };
+            places.filter(is_good).collect()
+        };
+        let (mut looked, mut skipped) = (0, 0);
+        for (turn, order) in Order::ALL.into_iter().enumerate() {
+            let descending = turn % 2 == 1;
+            let all = window.search("a", order, descending);
+            let places = good(&all, &mut (0..all.len() as u32));
+            window.keep(window.list, &places, &over);
+            for round in 0..15 {
+                let context = format!("ordem {order:?}, rodada {round}");
+                let old = window.list;
+                let deadline = Instant::now() + Duration::from_secs(20);
+                disks.change(8);
+                let has_news = loop {
+                    match window.ask_in(old, refresh(), 0, 7) {
+                        Reply::Kept(now, has_news) if now.list != old => {
+                            window.list = now.list;
+                            break has_news;
+                        }
+                        Reply::Same => std::thread::sleep(Duration::from_millis(1)),
+                        other => panic!("{context}: {other:?}"),
+                    }
+                    assert!(Instant::now() < deadline, "{context}: nada chegou");
+                };
+                if has_news {
+                    let ask = window.ask_in(window.list, Ask::News, 0, 7);
+                    let Reply::News(base, total, places) = ask else {
+                        panic!("{context}: não disse o que falta olhar");
+                    };
+                    let list = std::mem::replace(&mut window.list, base);
+                    let (all, _) = window.whole();
+                    window.list = list;
+                    assert_eq!(all.len(), total as usize);
+                    looked += places.len();
+                    skipped += total - places.len();
+                    let mut places = places.ranges().iter().cloned().flatten();
+                    let places = good(&all, &mut places);
+                    window.keep(base, &places, &over);
+                }
+                let (found, is_kept) = window.whole();
+                assert!(is_kept, "{context}");
+                let all = open().search("a", order, descending);
+                let places = good(&all, &mut (0..all.len() as u32));
+                let fresh: Vec<Row> = places.iter().map(|at| all[*at as usize].clone()).collect();
+                assert_eq!(found, fresh, "{context}");
+            }
+        }
+        assert!(
+            looked * 2 < skipped,
+            "olhou {looked} de novo e pulou {skipped}"
+        );
+    });
+}
+
+/// Numa lista só ordenada pela janela, quem chega depois aparece no fim, sem ninguém precisar olhar.
+#[cfg(windows)]
+#[test]
+fn lista_ordenada_pela_janela_acompanha_o_disco() {
+    with_service(95, |engine, disks, open| {
+        engine.tick();
+        disks.fill();
+        let mut window = open();
+        let all = window.search("", Order::Name, false);
+        let how = Keep {
+            is_ranked: true,
+            has_rest: true,
+            is_over: true,
+            ..Default::default()
+        };
+        // Os quarenta últimos, de trás para a frente, passam a ser os primeiros.
+        let last = all.len() as u32;
+        let places: Vec<u32> = (last - 40..last).rev().collect();
+        window.keep(window.list, &places, &how);
+        for _ in 0..10 {
+            disks.change(8);
+            let old = window.list;
+            while window.list == old {
+                match window.ask_in(old, refresh(), 0, 7) {
+                    Reply::Kept(now, has_news) => {
+                        assert!(!has_news);
+                        window.list = now.list;
+                    }
+                    Reply::Same => std::thread::sleep(Duration::from_millis(1)),
+                    other => panic!("{other:?}"),
+                }
+            }
+        }
+        let (found, _) = window.whole();
+        let mut sorted = found.clone();
+        sorted.sort();
+        assert_eq!(sorted, disks.rows());
+        let paths: Vec<&str> = found.iter().map(|r| r.0.as_str()).collect();
+        let place = |path: &str| paths.iter().position(|p| *p == path);
+        let still = places.iter().filter_map(|at| place(&all[*at as usize].0));
+        // Um que sumiu e voltou com o mesmo nome é outro arquivo, e chega ao fim da lista como os outros.
+        let still: Vec<usize> = still.filter(|at| *at < 40).collect();
+        assert!(still.len() > 20 && still.is_sorted(), "{still:?}");
+    });
+}
+
+/// O caminho inteiro do lado da janela: ela esconde o que o serviço achou, e outra thread diz o que aparece.
+#[cfg(windows)]
+#[test]
+fn ajudante_filtra_a_lista_da_janela() {
+    use crate::client::{Client, Status};
+
+    let disks = Disks::new(94);
+    let path = temp_index();
+    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let engine: &'static Engine<Disks> =
+        Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
+    engine.tick();
+    let mut listener = crate::pipe::Listener::new(&name).unwrap();
+    std::thread::spawn(move || {
+        while let Ok(mut stream) = listener.accept() {
+            std::thread::spawn(move || engine.serve(&mut stream));
+        }
+    });
+    let client = Client::start(name, || {});
+    let search = Search {
+        text: "a".into(),
+        ..Default::default()
+    };
+    let serial = client.search_part(search.clone(), true);
+    let view = wait(&client, "lista escondida", |view| {
+        view.serial == serial && view.base.is_some()
+    });
+    assert_eq!((view.total, view.rows.len()), (0, 0));
+    let total = view.base.unwrap();
+    let helper = client.helper();
+    assert!(helper.keep(
+        view.list,
+        Keep {
+            is_last: true,
+            ..Default::default()
+        }
+    ));
+    let rows: Vec<Row> = (0..total)
+        .step_by(50)
+        .flat_map(|at| helper.rows(view.list, at..(at + 50).min(total)).unwrap())
+        .map(|row| plain(&row))
+        .collect();
+    assert_eq!(rows.len(), total as usize);
+    let places = places_of(&rows, 0..total);
+    let over = Keep {
+        places: places.clone(),
+        is_last: true,
+        is_over: true,
+        ..Default::default()
+    };
+    assert!(helper.keep(view.list, over));
+    let view = wait(&client, "lista ditada", |view| {
+        view.is_kept && view.total > 0
+    });
+    assert_eq!(
+        (view.total as usize, view.status),
+        (places.len(), Status::Ready)
+    );
+    let shown = view.rows.iter().map(plain);
+    assert!(
+        shown.eq(places
+            .iter()
+            .take(view.rows.len())
+            .map(|at| rows[*at as usize].clone()))
+    );
+
+    // Com outra busca no campo, quem ainda estava lendo para.
+    client.search(search);
+    assert!(!helper.is_current());
+    assert_eq!(helper.rows(view.list, 0..1), None);
+    engine.stop();
+    drop(client);
+    std::fs::remove_file(path).ok();
 }

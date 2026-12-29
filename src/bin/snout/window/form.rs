@@ -432,10 +432,8 @@ impl Form {
         };
         brush.body(dc, &around, brush.palette.back, has_focus, false);
         let side = self.scale(BOX);
-        let (left, top) = (
-            area.left + self.scale(TIGHT),
-            area.top + (area.bottom - area.top - side) / 2,
-        );
+        let left = area.left + self.scale(TIGHT);
+        let top = area.top + (area.bottom - area.top - side) / 2;
         let square = RECT {
             left,
             top,

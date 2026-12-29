@@ -181,6 +181,11 @@ impl App {
         })
     }
 
+    /// Se a lista só aparece depois de a pessoa escrever. A de uma lista guardada aparece sempre, porque é ela que se quis ver.
+    pub fn hides_all(&self) -> bool {
+        self.shelf.is_none() && self.tastes.get().has(Taste::HideAll)
+    }
+
     /// O que a lista mostra de um resultado: nada, se ele é o de antes de a pessoa escrever e ela prefere assim.
     pub fn seen(&self, view: Arc<View>) -> Arc<View> {
         if view.serial <= self.unseen.get() {

@@ -88,6 +88,10 @@ impl Manners {
         self.0 >> manner as u8 & 1 == 1
     }
 
+    pub fn with(self, manner: Manner) -> Self {
+        Self(self.0 | 1 << manner as u8)
+    }
+
     /// Com este ligado, se estava desligado, e o contrário.
     pub fn toggled(self, manner: Manner) -> Self {
         Self(self.0 ^ 1 << manner as u8)
@@ -280,6 +284,30 @@ impl How {
         self.only_folders.is_some() || self.kind.is_some() || self.is_root || self.is_empty
     }
 
+    /// As palavras que pedem o mesmo que ele pede, sem as que só mudam a comparação.
+    pub(crate) fn asking(&self) -> String {
+        let mut out = String::new();
+        let mut ask = |wanted: Twist| {
+            let name = NAMES.iter().find(|n| n.1 == wanted);
+            name.into_iter().for_each(|n| out += &format!("{}:", n.0));
+        };
+        match self.only_folders {
+            Some(true) => ask(Twist::Folders),
+            Some(false) => ask(Twist::Files),
+            None => {}
+        }
+        self.kind
+            .into_iter()
+            .for_each(|kind| ask(Twist::Kind(kind)));
+        if self.is_root {
+            ask(Twist::Root);
+        }
+        if self.is_empty {
+            ask(Twist::Empty);
+        }
+        out
+    }
+
     /// O que continua valendo para o que uma pasta tem dentro.
     pub(crate) fn inside(self) -> Self {
         Self {
@@ -370,6 +398,21 @@ mod tests {
         assert_eq!(on.before(&on.spelled("^a b")), Manners::NONE);
         assert_eq!(on.before(""), on);
         assert_eq!(on.before("  "), on);
+    }
+
+    #[test]
+    fn o_que_um_termo_pede_volta_a_ser_escrito() {
+        for (name, twist) in NAMES {
+            let mut how = How::default();
+            how.twist(name);
+            let mut again = How::default();
+            for word in how.asking().split_terminator(':') {
+                again.twist(word);
+            }
+            let is_asking = !twist.can_be_off();
+            assert_eq!(how.asks(), is_asking, "{name}");
+            assert_eq!(again == how, is_asking, "{name}");
+        }
     }
 
     #[test]

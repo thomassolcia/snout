@@ -1,7 +1,7 @@
 //! Números e datas no formato que a pessoa escolheu no Windows.
 
-use snout::calendar::{Habits, local_time};
-use snout::pipe::wide;
+use crate::calendar::{Habits, local_time};
+use crate::pipe::wide;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 use windows_sys::Win32::Globalization::{
@@ -143,6 +143,15 @@ impl Local {
 
     /// Data e hora deste computador. Zero quer dizer que o disco não tem essa data.
     pub fn date(&self, seconds: u32) -> String {
+        self.written(seconds, TIME_NOSECONDS)
+    }
+
+    /// A mesma, com os segundos.
+    pub fn exact(&self, seconds: u32) -> String {
+        self.written(seconds, 0)
+    }
+
+    fn written(&self, seconds: u32, how: u32) -> String {
         if seconds == 0 {
             return String::new();
         }
@@ -154,8 +163,7 @@ impl Local {
         unsafe {
             let day =
                 read(|out, len| GetDateFormatEx(region, DATE_SHORTDATE, &at, none, out, len, none));
-            let hour =
-                read(|out, len| GetTimeFormatEx(region, TIME_NOSECONDS, &at, none, out, len));
+            let hour = read(|out, len| GetTimeFormatEx(region, how, &at, none, out, len));
             format!("{day} {hour}")
         }
     }
@@ -164,8 +172,8 @@ impl Local {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snout::calendar::Calendar;
-    use snout::terms::dates;
+    use crate::calendar::{Calendar, read_clock, ticks_of};
+    use crate::terms::dates;
 
     #[test]
     fn separa_os_milhares() {
@@ -197,6 +205,23 @@ mod tests {
             assert_eq!(brazil.size(bytes), text, "{bytes}");
         }
         assert_eq!(Local::new(Some("en-US")).size(1536), "1.5 KB");
+    }
+
+    #[test]
+    fn data_escrita_na_regiao_e_lida_de_volta() {
+        let ticks = |s: u32| (s as u64 + crate::build::EPOCH) * 10_000_000;
+        for name in ["pt-BR", "en-US", "de-DE", "sv-SE", "es-MX", "en-GB"] {
+            let local = Local::new(Some(name));
+            for seconds in [1_718_452_805, 1_700_000_000, 951_825_600, 4_000_000_000] {
+                let text = local.exact(seconds);
+                let clock = read_clock(&text, local.habits);
+                assert_eq!(
+                    clock.and_then(ticks_of),
+                    Some(ticks(seconds)),
+                    "{name}: {text}"
+                );
+            }
+        }
     }
 
     #[test]

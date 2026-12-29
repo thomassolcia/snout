@@ -18,14 +18,17 @@ use crate::shell::{self, ShellMenu};
 use crate::start::Start;
 use crate::tastes::{Taste, Tastes};
 use snout::design::{SEARCH as LENS, STAR, TIGHT, sign};
+use snout::explorer;
 use snout::hotkey;
 use snout::how::Manner;
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
 use snout::prefs;
 use snout::protocol::Row;
+use snout::runs;
 use snout::search::Order;
 use snout::setup::SETTINGS;
+use snout::terminal;
 use snout::terms::{What, says};
 use snout::text::{Text, plain, text};
 use snout::theme::Theme;
@@ -50,10 +53,15 @@ pub enum Command {
     Repeated,
     /// Um jeito de comparar, para a busca inteira.
     Compare(Manner),
+    /// Começa a busca de um texto dentro dos arquivos.
+    Inside,
     /// Repete uma busca guardada, contando da mais nova.
     Again(usize),
     KeepHistory,
     ClearHistory,
+    /// Contar o que é aberto pelo Snout, e zerar a conta.
+    KeepRuns,
+    ClearRuns,
     AddFavorite,
     RemoveFavorite,
     Organize,
@@ -62,6 +70,7 @@ pub enum Command {
     Sort(Order),
     Descending(bool),
     Show(Column),
+    MoreColumns,
     As(Look),
     FilterBar,
     Preview,
@@ -75,7 +84,17 @@ pub enum Command {
     /// Quais discos estão no índice.
     Drives,
     Export,
+    /// Larga no meio uma exportação que está lendo colunas.
+    StopExport,
     Exit,
+    /// A linha no botão direito das pastas do Explorer.
+    InExplorer,
+    /// O `snout-cli` ao alcance de qualquer terminal.
+    InTerminal,
+    /// Uma lista guardada, em outra janela.
+    OpenList,
+    /// A busca por um navegador, deste aparelho ou de outro.
+    Web,
     /// O que se faz com o texto de um campo.
     Type(Typing),
     /// As cores da janela.
@@ -116,6 +135,10 @@ pub enum Sub {
     Comparing,
     Columns,
     Looks,
+    /// O que mais dá para copiar de um item, além dele, do nome e do caminho.
+    CopyMore,
+    /// O que do Snout aparece em outros programas.
+    Outside,
     Theme,
     Text,
     Windows,
@@ -143,15 +166,20 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Open)),
     Item(Act(Action::OpenWith)),
     Item(Act(Action::Reveal)),
+    Item(Act(Action::Terminal)),
     Line,
     Item(Act(Action::Link)),
     Item(Act(Action::Rename)),
+    Item(Act(Action::Dates)),
     Item(Act(Action::Delete)),
     Item(Act(Action::Erase)),
     Item(Act(Action::Properties)),
     Line,
     Sub(Sub::Windows),
     Item(Export),
+    Item(StopExport),
+    Item(OpenList),
+    Sub(Sub::Outside),
     Item(Options),
     Item(Drives),
     Item(Exit),
@@ -164,6 +192,7 @@ const EDIT: &[Entry] = &[
     Line,
     Item(Act(Action::CopyName)),
     Item(Act(Action::CopyPath)),
+    Sub(Sub::CopyMore),
     Line,
     Item(SelectAll),
     Item(Invert),
@@ -204,6 +233,7 @@ const SEARCH: &[Entry] = &[
     Sub(Sub::Date),
     Sub(Sub::Others),
     Item(Repeated),
+    Item(Inside),
     Line,
     Sub(Sub::Comparing),
     Sub(Sub::History),
@@ -219,6 +249,7 @@ const ITEM: &[Entry] = &[
     Item(Act(Action::Open)),
     Item(Act(Action::Reveal)),
     Item(Act(Action::OpenWith)),
+    Item(Act(Action::Terminal)),
     Line,
     Item(Act(Action::Cut)),
     Item(Act(Action::Copy)),
@@ -226,6 +257,7 @@ const ITEM: &[Entry] = &[
     Item(Act(Action::MoveTo)),
     Item(Act(Action::CopyName)),
     Item(Act(Action::CopyPath)),
+    Sub(Sub::CopyMore),
     Line,
     Item(Act(Action::Link)),
     Item(Act(Action::Rename)),
@@ -275,6 +307,14 @@ const COLUMNS: &[Entry] = &[
     Item(Show(Column::Attributes)),
     Line,
     Sub(Sub::Units),
+    Item(MoreColumns),
+];
+
+const OUTSIDE: &[Entry] = &[Item(InExplorer), Item(InTerminal), Item(Web)];
+const COPY_MORE: &[Entry] = &[
+    Item(Act(Action::CopyFolder)),
+    Item(Act(Action::CopyStem)),
+    Item(Act(Action::CopyTable)),
 ];
 
 const COMPARING: &[Entry] = &[
@@ -361,8 +401,8 @@ const fn limits(what: What) -> [Entry; 8] {
 const HISTORY: &[Entry] = &history();
 
 /// Um lugar para cada busca que pode estar guardada, e depois as linhas fixas.
-const fn history() -> [Entry; history::MOST + 4] {
-    let mut out = [Line; history::MOST + 4];
+const fn history() -> [Entry; history::MOST + 7] {
+    let mut out = [Line; history::MOST + 7];
     let mut at = 0;
     while at < history::MOST {
         out[at] = Item(Again(at));
@@ -371,6 +411,8 @@ const fn history() -> [Entry; history::MOST + 4] {
     out[history::MOST + 1] = Item(KeepHistory);
     out[history::MOST + 2] = Item(Command::Taste(Taste::Suggest));
     out[history::MOST + 3] = Item(ClearHistory);
+    out[history::MOST + 5] = Item(KeepRuns);
+    out[history::MOST + 6] = Item(ClearRuns);
     out
 }
 
@@ -403,6 +445,7 @@ fn looks() -> &'static [Entry] {
 const ALL: &[&[Entry]] = &[
     FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, COMPARING,
     CREATED, ACCESSED, SEEN, ATTRIBUTES, THEMES, TEXTS, WINDOWS, FRAME, LIST, UNITS, WRITING,
+    OUTSIDE, COPY_MORE,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -511,8 +554,13 @@ pub fn label(t: &Text, command: Command) -> &'static str {
             Action::MoveTo => t.move_to,
             Action::CopyName => t.copy_name,
             Action::CopyPath => t.copy_path,
+            Action::CopyFolder => t.copy_folder,
+            Action::CopyStem => t.copy_stem,
+            Action::CopyTable => t.copy_table,
+            Action::Terminal => t.terminal,
             Action::Link => t.link,
             Action::Rename => t.rename,
+            Action::Dates => t.dates_line,
             Action::Delete => t.delete,
             Action::Erase => t.erase,
             Action::Properties => t.properties,
@@ -523,10 +571,13 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Limit(what, at) => limit(t, what, at).0,
         Repeated => t.repeated.0,
         Compare(manner) => t.manners[manner as usize],
+        Inside => t.inside.0,
         // O texto destas é a própria busca.
         Again(_) | Command::Favorite(_) => "",
         KeepHistory => t.keep_history,
         ClearHistory => t.clear_history,
+        KeepRuns => t.keep_runs,
+        ClearRuns => t.clear_runs,
         AddFavorite => t.add_favorite,
         RemoveFavorite => t.remove_favorite,
         Organize => t.organize,
@@ -534,6 +585,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
         Show(column) => t.columns[column as usize],
+        MoreColumns => t.more_columns,
         As(look) => t.looks[look as usize],
         FilterBar => t.filter_bar,
         Preview => t.preview,
@@ -545,7 +597,12 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Options => t.options,
         Drives => t.drives,
         Export => t.export,
+        StopExport => t.stop_export,
         Exit => t.exit,
+        InExplorer => t.in_explorer,
+        InTerminal => t.in_terminal,
+        OpenList => t.open_list,
+        Web => t.web_line,
         Type(typing) => match typing {
             Typing::Undo => t.undo,
             Typing::Cut => t.cut,
@@ -584,6 +641,9 @@ fn mark(command: Command) -> Mark {
         | OnTop
         | FullScreen
         | KeepHistory
+        | KeepRuns
+        | InExplorer
+        | InTerminal
         | Command::Taste(_) => Mark::Check,
         _ => Mark::Never,
     }
@@ -617,8 +677,13 @@ fn symbol(command: Command) -> u16 {
             Action::MoveTo => sign::MOVE_TO,
             Action::CopyName => sign::COPY_NAME,
             Action::CopyPath => sign::COPY_PATH,
+            Action::CopyFolder => sign::FOLDER,
+            Action::CopyStem => sign::COPY_NAME,
+            Action::CopyTable => sign::COLUMNS,
+            Action::Terminal => sign::TERMINAL,
             Action::Link => sign::LINK,
             Action::Rename => sign::RENAME,
+            Action::Dates => sign::DATES,
             Action::Delete => sign::DELETE,
             Action::Erase => sign::ERASE,
             Action::Properties => sign::PROPERTIES,
@@ -630,6 +695,7 @@ fn symbol(command: Command) -> u16 {
         RemoveFavorite => sign::STAR_OFF,
         Organize => sign::ORGANIZE,
         Repeated => sign::REPEATED,
+        Inside => sign::INSIDE,
         As(Look::Details) => sign::DETAILS,
         As(Look::Medium) => sign::MEDIUM,
         As(Look::Large) => sign::LARGE,
@@ -644,6 +710,8 @@ fn symbol(command: Command) -> u16 {
         Options => sign::OPTIONS,
         Drives => sign::DRIVES,
         Export => sign::EXPORT,
+        StopExport => sign::STOP,
+        OpenList => sign::SAVED,
         Exit => sign::EXIT,
         Type(typing) => match typing {
             Typing::Undo => sign::UNDO,
@@ -672,10 +740,16 @@ fn symbol(command: Command) -> u16 {
         | KeepHistory
         | Command::Taste(_)
         | ClearHistory
+        | KeepRuns
+        | InExplorer
+        | InTerminal
+        | Web
+        | ClearRuns
         | Command::Favorite(_)
         | Sort(_)
         | Descending(_)
         | Show(_)
+        | MoreColumns
         | Command::Units(_)
         | Colors(_) => 0,
     }
@@ -701,6 +775,8 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Comparing => (t.comparing, sign::COMPARING, COMPARING),
         Sub::Columns => (t.show_columns, sign::COLUMNS, COLUMNS),
         Sub::Looks => (t.show_as, sign::VIEW, looks()),
+        Sub::CopyMore => (t.copy_more, sign::COPY_MORE, COPY_MORE),
+        Sub::Outside => (t.outside, sign::OUTSIDE, OUTSIDE),
         Sub::Theme => (t.theme, sign::THEME, THEMES),
         Sub::Text => (t.text_size, sign::TEXT_SIZE, TEXTS),
         Sub::Windows => (t.windows, sign::TABS, WINDOWS),
@@ -1033,20 +1109,24 @@ impl App {
 
     /// Se o comando pode ser usado agora e se já está valendo.
     pub fn state(&self, command: Command) -> (bool, bool) {
+        let extra = self.extra_order.borrow().as_ref().map(|order| order.1);
         let (order, is_descending) = self.order.get();
         let is_on = match command {
             Only(kind) => self.kind.get() == kind,
             Limit(what, at) => says(&self.asked.borrow(), what, limit(text(), what, at).1),
             Repeated => says(&self.asked.borrow(), What::Repeated, text().repeated.1),
             Compare(manner) => self.manners.get().has(manner),
-            Sort(this) => this == order,
-            Descending(this) => this == is_descending,
+            Sort(this) => this == order && extra.is_none(),
+            Descending(this) => this == extra.unwrap_or(is_descending),
             Show(column) => self.columns.borrow().contains(&column),
             As(look) => self.look.get() == look,
             FilterBar => self.has_filters.get(),
             Preview => self.pane.is_on(),
             OnTop => self.is_on_top.get(),
             KeepHistory => self.keeps_history.get(),
+            KeepRuns => runs::is_on(SETTINGS),
+            InExplorer => explorer::is_on(),
+            InTerminal => terminal::is_on(),
             Command::Taste(taste) => self.tastes.get().has(taste),
             Colors(theme) => Theme::load() == theme,
             Command::Units(units) => self.tastes.get().units == units,
@@ -1072,12 +1152,16 @@ impl App {
             SelectAll | Invert | Export => self.view.borrow().total > 0,
             // Com o campo inteiro sendo uma expressão, o termo que estas linhas escrevem seria um pedaço dela.
             Limit(..) | Repeated => !self.manners.get().has(Manner::Regex),
+            StopExport => self.export_state.get() == Some(false),
             ClearHistory => !history::load(SETTINGS).is_empty(),
+            ClearRuns => !runs::is_empty(SETTINGS),
             AddFavorite => self.star.get().is_some(),
             // Se a lista não pôde ser lida, a tela diz por quê.
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
             // A grade não tem colunas.
-            Show(_) => !self.look.get().is_grid(),
+            Show(_) | MoreColumns => !self.look.get().is_grid(),
+            // O que elas mudam é a busca no computador, e a janela de uma lista só tem a lista.
+            Options | Web | Command::Taste(Taste::Folders) => self.shelf.is_none(),
             Type(typing) => typing.suits(self.writing.get()),
             Command::Text(zoom) => zoom.from(self.tastes.get().text).is_some(),
             Tab(how) => self.tabs.can(how),
@@ -1186,6 +1270,7 @@ impl App {
                 self.limit(What::Repeated, if is_on { "" } else { text().repeated.1 });
             }
             Compare(manner) => self.compare(manner),
+            Inside => self.look_inside(),
             Again(at) => {
                 if let Some(search) = history::load(SETTINGS).get(at) {
                     self.write(search);
@@ -1196,6 +1281,15 @@ impl App {
                 self.spread();
             }
             ClearHistory => history::clear(SETTINGS),
+            KeepRuns => super::warn_if(runs::turn(SETTINGS, !runs::is_on(SETTINGS)).is_err()),
+            OpenList => self.open_list(),
+            Web => self.web(self.window),
+            InExplorer => super::warn_if(explorer::turn(!explorer::is_on()).is_err()),
+            InTerminal => super::warn_if(terminal::turn(!terminal::is_on()).is_err()),
+            ClearRuns => {
+                super::warn_if(runs::clear(SETTINGS).is_err());
+                snout::prefs::tell_all(super::extras::COUNTED);
+            }
             AddFavorite | RemoveFavorite => self.toggle_favorite(),
             Organize => self.organize(),
             Command::Favorite(at) => {
@@ -1205,12 +1299,19 @@ impl App {
                 }
             }
             Sort(order) => {
-                if order != self.order.get().0 {
-                    self.set_order(super::next_order(self.order.get(), order));
+                if order != self.order.get().0 || self.extra_order.borrow().is_some() {
+                    self.sort_by(super::next_order(self.order.get(), order));
                 }
             }
-            Descending(is_descending) => self.set_order((self.order.get().0, is_descending)),
+            Descending(is_descending) => {
+                let extra = self.extra_order.borrow().clone();
+                match extra {
+                    Some((field, _)) => self.set_extra_order(field, is_descending),
+                    None => self.set_order((self.order.get().0, is_descending)),
+                }
+            }
             Show(column) => self.toggle_column(column),
+            MoreColumns => self.more_columns(),
             As(look) => self.set_look(look),
             FilterBar => {
                 self.has_filters.set(!self.has_filters.get());
@@ -1229,6 +1330,7 @@ impl App {
             Options => self.options(),
             Drives => self.drives(self.window),
             Export => self.export(),
+            StopExport => self.stop_exporting(),
             Type(typing) => typing.act(self.writing.get()),
             Exit => {
                 // SAFETY: a janela é nossa.
@@ -1342,6 +1444,29 @@ impl App {
         }
     }
 
+    /// Um menu avulso com estas linhas, embaixo de `area`. Devolve a posição da escolhida.
+    pub fn pick_line(&self, lines: &[&str], area: &RECT) -> Option<usize> {
+        let menu = self.popup(&[]);
+        // Com o número de um comando, a linha ganharia a marca e o apagado dele.
+        let first = commands().count() as u32 + 1;
+        for (at, line) in lines.iter().enumerate() {
+            let piece = Piece {
+                label: line,
+                id: first + at as u32,
+                ..Piece::default()
+            };
+            self.put(menu, piece);
+        }
+        let at = POINT {
+            x: area.right,
+            y: area.bottom,
+        };
+        let picked = self.show(menu, at, TPM_RIGHTALIGN);
+        // SAFETY: o menu foi criado aqui e já fechou.
+        unsafe { DestroyMenu(menu) };
+        picked.checked_sub(first).map(|at| at as usize)
+    }
+
     pub fn background_menu(&self) {
         let picked = self.track(BACKGROUND, cursor());
         self.picked(picked);
@@ -1433,7 +1558,7 @@ fn cursor() -> POINT {
 
 impl Action {
     pub fn takes_many(self) -> bool {
-        !matches!(self, Self::OpenWith | Self::Rename)
+        !matches!(self, Self::OpenWith | Self::Terminal)
     }
 
     /// Se a ação faz sentido nestes itens. A raiz de um disco não se renomeia, não se leva para outro lugar nem se apaga por aqui.
@@ -1442,9 +1567,13 @@ impl Action {
             // O serviço manda sem nome o item que deixou de existir.
             _ if row.name.is_empty() => false,
             Self::OpenWith => !row.is_dir,
-            Self::Cut | Self::CopyTo | Self::MoveTo | Self::Rename | Self::Delete | Self::Erase => {
-                !row.folder.is_empty()
-            }
+            Self::Cut
+            | Self::CopyTo
+            | Self::MoveTo
+            | Self::Rename
+            | Self::Dates
+            | Self::Delete
+            | Self::Erase => !row.folder.is_empty(),
             _ => true,
         };
         match rows {
@@ -1541,6 +1670,8 @@ mod tests {
             FRAME,
             LIST,
             UNITS,
+            OUTSIDE,
+            COPY_MORE,
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
             let bar = std::iter::once(t.bar.to_vec());
@@ -1612,9 +1743,11 @@ mod tests {
         assert_eq!(mark(Sort(Order::Name)), Mark::Dot);
         assert_eq!(mark(Show(Column::Size)), Mark::Check);
         assert_eq!(mark(Act(Action::Open)), Mark::Never);
+        assert_eq!(mark(MoreColumns), Mark::Never);
+        let columns = COLUMNS.strip_suffix(&[Item(MoreColumns)]).unwrap();
         // Uma lista de escolhas não mistura as duas marcas.
         let limits = [SIZES, DATES, CREATED, ACCESSED, SEEN, ATTRIBUTES];
-        let others = [SORT, COLUMNS, COMPARING, filters(), looks()];
+        let others = [SORT, columns, COMPARING, filters(), looks()];
         let tastes = [THEMES, FRAME, LIST, UNITS];
         for list in limits.into_iter().chain(others).chain(tastes) {
             let marks = list.iter().filter_map(|entry| match entry {
@@ -1777,14 +1910,9 @@ mod tests {
         assert!(suits(Action::Properties, &[&root]) && suits(Action::Link, &[&root, &file]));
         assert!(suits(Action::OpenWith, &[&file]) && !suits(Action::OpenWith, &[&root]));
 
-        for action in [Action::OpenWith, Action::Rename] {
-            assert!(
-                !suits(action, &[&file, &file]),
-                "{action:?} é de um por vez"
-            );
-        }
+        assert!(!suits(Action::OpenWith, &[&file, &file]), "é de um por vez");
         let several = [Action::Open, Action::Copy, Action::Link, Action::Delete];
-        for action in several.into_iter().chain([Action::MoveTo]) {
+        for action in several.into_iter().chain([Action::MoveTo, Action::Rename]) {
             assert!(suits(action, &[&file, &file]), "{action:?}");
             assert!(!suits(action, &[]), "{action:?}");
             assert!(!suits(action, &[&file, &Row::default()]), "{action:?}");

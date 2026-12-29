@@ -7,9 +7,11 @@
 mod bar;
 mod choice;
 mod columns;
+mod dates;
 mod display;
 mod drives;
 mod errand;
+mod extras;
 mod field;
 mod filters;
 mod folder;
@@ -21,33 +23,40 @@ mod hints;
 mod keys;
 mod latest;
 mod menu;
+mod more;
 mod options;
 mod organize;
 pub mod popup;
 mod press;
 mod preview;
 mod rename;
+mod rename_many;
 mod shortcuts;
 mod strip;
+mod table;
 mod tabs;
 mod tree;
 mod typing;
+mod web;
 mod zoom;
 
 use crate::actions::{self, Action};
 use crate::excluded;
+use crate::extras::{self as extra_columns, Extra};
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::format::{self, Local};
 use crate::history::{self, Trail};
 use crate::network::{self, Rounds};
-use crate::picker::{CHANGED, EXPORTED, LINKED, Purpose};
+use crate::picker::{CHANGED, EXPORTED, EXPORTING, LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
+use crate::sift::{Over, Progress, Sift, Stage};
 use crate::start::{Place, Start, title};
 use crate::tastes::{NORMAL, Taste, Tastes};
 use crate::thumbs::Thumbs;
 use columns::Column;
 pub use columns::kind_name;
+use extras::{FACTS, Gather};
 use field::Field;
 use grid::{Cells, Icons, Look, PICTURED};
 use hints::{Hints, PAUSE};
@@ -62,25 +71,31 @@ use snout::fold::to_utf16;
 use snout::hotkey::{self, HotKey};
 use snout::how::{Manner, Manners};
 use snout::kind::Kind;
+use snout::local::{Parts, Want, divide};
 use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
+use snout::panel::{Page, Panel};
 use snout::pipe::wide;
 use snout::prefs::{self, RELOAD};
+use snout::process::Process;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
+use snout::saved::{self, Lent};
 use snout::search::{Order, Query};
 use snout::server::SHARED_REST;
-use snout::setup::{CALLED, SETTINGS, WINDOW};
+use snout::setup::{CALLED, LIST_WINDOW, SETTINGS, WINDOW};
+use snout::sieve::Job;
 use snout::terms::{self, What};
 use snout::text::{Text, plain, text};
 use snout::theme::{self, Palette};
+use snout::web as site;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use tabs::{Tabbing, Tabs};
 use tree::{FOLDED, GROWN, Tree};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -111,6 +126,12 @@ use windows_sys::core::{BOOL, w};
 const ARRIVED: u32 = WM_APP + 1;
 /// A escolha mudou, e todos os avisos dessa mudança já passaram.
 const SETTLE: u32 = WM_APP + 3;
+/// A leitura dos arquivos andou.
+const SIFTED: u32 = WM_APP + 20;
+/// O relógio que manda ler o que mudou desde a última leitura, o descanso mínimo entre as duas, em milissegundos, e quantas vezes o custo da última ele precisa ter.
+const FRESH: usize = 20;
+const FRESH_AFTER: u32 = 5000;
+const FRESH_COST: u32 = 20;
 /// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
 const PATIENCE: Duration = Duration::from_millis(50);
 /// O relógio que devolve o rodapé à contagem dos itens, e quanto um aviso fica nele, em milissegundos.
@@ -162,6 +183,10 @@ struct App {
     /// Os jeitos de comparar ligados na aba da frente.
     manners: Cell<Manners>,
     columns: RefCell<Vec<Column>>,
+    /// As que a pessoa escolheu entre as propriedades dos arquivos, à direita das outras, e a que ordena a lista no lugar de `order`.
+    extras: RefCell<Vec<Extra>>,
+    extra_order: RefCell<extra_columns::Order>,
+    gather: Gather,
     /// Largura de cada coluna numa tela a 100%, também das que não estão aparecendo.
     widths: Cell<[i32; settings::COLUMNS]>,
     has_filters: Cell<bool>,
@@ -207,15 +232,23 @@ struct App {
     noted: RefCell<String>,
     /// O rodapé está com um aviso no lugar da contagem.
     is_saying: Cell<bool>,
+    /// Se há uma exportação lendo colunas, e se já foi pedido que ela pare.
+    export_state: Cell<Option<bool>>,
     /// Alguma linha foi desenhada em branco porque ainda não tinha chegado.
     has_blank: Cell<bool>,
     /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
     asked: RefCell<String>,
-    /// A dica do campo de busca.
+    /// Se a janela é a de uma lista guardada, e não a do computador.
+    shelf: Option<Shown>,
     typing: Rc<Field>,
     /// O campo em que o menu de texto está aberto.
     writing: Cell<HWND>,
     query: RefCell<Query>,
+    /// A busca dividida entre o que o serviço responde e o que depende de abrir os arquivos, e quem está abrindo.
+    parts: RefCell<Parts>,
+    sift: RefCell<Option<Sift>>,
+    /// O relógio que manda ler as novidades já está correndo.
+    is_due: Cell<bool>,
     /// O caminho até a busca atual, para saber quais valem guardar.
     trail: RefCell<Trail>,
     keeps_history: Cell<bool>,
@@ -285,6 +318,30 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key as i32) < 0 }
 }
 
+/// O que muda numa janela que mostra uma lista guardada.
+struct Shown {
+    pipe: String,
+    name: String,
+    /// De quando ela é, para o rodapé.
+    about: String,
+}
+
+impl Shown {
+    fn new(path: &Path, list: &Lent) -> Self {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let changed = std::fs::metadata(path).and_then(|data| data.modified());
+        let at = changed
+            .ok()
+            .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+        let at = u32::try_from(at.map_or(0, |at| at.as_secs())).unwrap_or(0);
+        Self {
+            pipe: list.pipe().to_owned(),
+            name: name.into_owned(),
+            about: text().list_of.replace('*', &Local::current().date(at)),
+        }
+    }
+}
+
 /// As janelas abertas a partir de outra, cada uma na thread dela.
 static OTHERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
@@ -294,8 +351,13 @@ pub fn run(start: Start) -> io::Result<()> {
         return Ok(());
     }
     // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
-    std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
-    let result = open(start);
+    std::thread::spawn(|| {
+        std::env::current_exe().map(|program| {
+            hotkey::start(&program);
+            site::start(&program)
+        })
+    });
+    let result = open(start, None);
     loop {
         // Uma delas pode abrir mais uma enquanto se espera, e por isso a lista não fica presa durante a espera.
         let other = OTHERS.lock().unwrap().pop();
@@ -304,6 +366,30 @@ pub fn run(start: Start) -> io::Result<()> {
     }
     actions::finish();
     result
+}
+
+/// Mostra uma lista guardada numa janela só dela. Quem responde às buscas é outro processo, que vai embora quando a janela fecha.
+pub fn show_list(path: &Path, start: Start) -> io::Result<()> {
+    let list = std::env::current_exe()
+        .and_then(|program| Lent::open(&program.with_file_name("snout-cli.exe"), path));
+    match list {
+        Ok(list) => {
+            let result = open(start, Some(Shown::new(path, &list)));
+            actions::finish();
+            result
+        }
+        Err(error) => {
+            theme::follow_in_menus();
+            let page = Page {
+                title: text().list_failed,
+                body: &saved::explain(path, &error),
+                secondary: text().close,
+                ..Page::default()
+            };
+            Panel::open()?.ask(&page);
+            Err(error)
+        }
+    }
 }
 
 /// Se há outra janela de busca além desta.
@@ -318,10 +404,18 @@ fn has_sisters(window: HWND) -> bool {
     }
 }
 
+/// Abre o Snout de novo, com este pedido e com licença para ficar na frente.
+fn open_program(arguments: &str) -> io::Result<()> {
+    let child = Process::start(&std::env::current_exe()?, arguments)?;
+    // SAFETY: a chamada só recebe o número do processo.
+    unsafe { AllowSetForegroundWindow(child.id) };
+    Ok(())
+}
+
 /// Abre mais uma janela neste mesmo processo.
 fn open_another(start: Start) {
     let window = std::thread::spawn(|| {
-        warn_if(open(start).is_err());
+        warn_if(open(start, None).is_err());
         // Com outra janela aberta o processo continua, e o que era desta não precisa continuar com ele.
         snout::memory::give_back();
     });
@@ -371,7 +465,7 @@ fn beside_front() -> Option<[i32; 4]> {
 }
 
 /// Uma janela, do começo ao fim. Tudo o que é dela fica nesta thread e sai da memória quando ela fecha.
-fn open(start: Start) -> io::Result<()> {
+fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
     let place = beside_front();
     // SAFETY: chamadas comuns da interface do Windows, todas nesta thread. Os textos de `w!` são constantes.
     unsafe {
@@ -390,15 +484,15 @@ fn open(start: Start) -> io::Result<()> {
             hInstance: instance,
             hIcon: LoadIconW(instance, ICON),
             hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-            lpszClassName: WINDOW,
+            lpszClassName: if shelf.is_some() { LIST_WINDOW } else { WINDOW },
             ..Default::default()
         };
         // Da segunda janela em diante a classe já existe, e se faltar de verdade quem reclama é a linha seguinte.
         RegisterClassExW(&class);
         let window = CreateWindowExW(
             0,
-            WINDOW,
-            w!("Snout"),
+            class.lpszClassName,
+            title(shelf.as_ref().map_or("", |shelf| &shelf.name)).as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -429,7 +523,11 @@ fn open(start: Start) -> io::Result<()> {
             )
         };
         // Um rótulo sem tamanho: ninguém vê, mas é dele que o leitor de tela tira o nome do campo.
-        SetWindowTextW(child(w!("STATIC"), 0, 4), wide(text().hint).as_ptr());
+        let hint = match &shelf {
+            Some(shelf) => text().list_hint.replace('*', &shelf.name),
+            None => text().hint.to_owned(),
+        };
+        SetWindowTextW(child(w!("STATIC"), 0, 4), wide(&hint).as_ptr());
         let edit = child(w!("EDIT"), WS_TABSTOP | ES_AUTOHSCROLL as u32, 1);
         let list = child(
             WC_LISTVIEWW,
@@ -453,6 +551,15 @@ fn open(start: Start) -> io::Result<()> {
         if place.is_some() {
             (saved.place, saved.is_maximized) = (place, false);
         }
+        let pipe = shelf.as_ref().map_or(PIPE, |shelf| &shelf.pipe).to_owned();
+        // As pastas de rede e as que ficam de fora são do computador, e uma lista mostra tudo o que há nela.
+        let (without, shared) = match shelf {
+            Some(_) => Default::default(),
+            None => (
+                excluded::load(SETTINGS).unwrap_or_default(),
+                network::load(SETTINGS).unwrap_or_default(),
+            ),
+        };
         let order = *Order::ALL.get(saved.order as usize).unwrap_or(&Order::Name);
         let order = start.order.unwrap_or((order, saved.is_descending));
         let target = window as isize;
@@ -462,7 +569,7 @@ fn open(start: Start) -> io::Result<()> {
             list,
             foot,
             filters,
-            client: Client::start(PIPE.to_owned(), move || {
+            client: Client::start(pipe.clone(), move || {
                 PostMessageW(target as HWND, ARRIVED, 0, 0);
             }),
             view: RefCell::default(),
@@ -471,6 +578,9 @@ fn open(start: Start) -> io::Result<()> {
             kind: Cell::new(None),
             manners: Cell::new(saved.manners),
             columns: RefCell::new(columns::chosen_columns(saved.shown)),
+            extras: RefCell::default(),
+            extra_order: RefCell::default(),
+            gather: Gather::default(),
             widths: Cell::new(saved.widths),
             has_filters: Cell::new(saved.has_filters),
             pane: Pane::new(saved.has_preview, saved.preview),
@@ -498,19 +608,24 @@ fn open(start: Start) -> io::Result<()> {
             picked: Cell::new(false),
             noted: RefCell::default(),
             is_saying: Cell::default(),
+            export_state: Cell::default(),
             has_blank: Cell::new(false),
             asked: RefCell::default(),
-            typing: Rc::new(Field::new(text().hint)),
+            typing: Rc::new(Field::new(&hint)),
+            shelf,
             writing: Cell::new(std::ptr::null_mut()),
             query: RefCell::default(),
+            parts: RefCell::default(),
+            sift: RefCell::new(None),
+            is_due: Cell::new(false),
             trail: RefCell::default(),
             keeps_history: Cell::new(saved.keeps_history),
             past: Cell::new(std::ptr::null_mut()),
             star: Cell::new(None),
             stars: Cell::new(std::ptr::null_mut()),
             lost: RefCell::default(),
-            without: RefCell::new(excluded::load(SETTINGS).unwrap_or_default()),
-            rounds: Rounds::new(PIPE, network::load(SETTINGS).unwrap_or_default()),
+            without: RefCell::new(without),
+            rounds: Rounds::new(&pipe, shared),
             is_watching: Cell::new(false),
             asking: Cell::new(0),
             answer: RefCell::default(),
@@ -535,6 +650,10 @@ fn open(start: Start) -> io::Result<()> {
         }));
         let app: &App = &*raw;
         format::list_in(app.tastes.get().units);
+        app.load_extras();
+        if start.order.is_some() || start.by.is_some() {
+            app.extra_order.replace(start.by.clone());
+        }
         app.prepare();
         SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *app) as isize);
         popup::follow_frames();
@@ -545,12 +664,11 @@ fn open(start: Start) -> io::Result<()> {
         if app.look.get().is_grid() {
             app.apply_look();
         }
+        let has_order =
+            app.order.get() != (Order::Name, false) || app.extra_order.borrow().is_some();
         if start.kind.is_some() || !start.text.is_empty() {
             app.begin(&start);
-        } else if app.order.get() != (Order::Name, false)
-            || !app.without.borrow().is_empty()
-            || app.tastes.get().has(Taste::HideAll)
-        {
+        } else if has_order || !app.without.borrow().is_empty() || app.hides_all() {
             // A thread que fala com o serviço começa sozinha por tudo, na ordem dos nomes.
             app.search();
         }
@@ -796,6 +914,7 @@ impl App {
             manners: self.manners.get(),
         };
         settings.save(SETTINGS);
+        self.save_extras();
     }
 
     /// Guarda o que vale para todas as janelas e avisa as outras.
@@ -807,24 +926,37 @@ impl App {
     /// Mais uma janela, com o jeito desta.
     fn new_window(&self, start: Start) {
         self.save_settings();
+        if self.shelf.is_some() {
+            // Este processo guarda a lista inteira na memória, e uma janela de busca aberta nele a manteria lá depois de a lista fechar.
+            return warn_if(open_program("--new").is_err());
+        }
         open_another(start);
     }
 
     /// Faz a busca que veio de fora.
     fn begin(&self, start: &Start) {
-        if let Some(order) = start.order
-            && self.order.replace(order) != order
-        {
-            self.mark_order();
+        if start.order.is_some() || start.by.is_some() {
+            self.take_order(start.order.unwrap_or(self.order.get()), start.by.clone());
         }
         self.show_search(&start.text, start.kind);
+    }
+
+    /// Troca a ordem sem refazer a busca, que quem chama vai fazer. Uma propriedade vale no lugar da ordem comum.
+    fn take_order(&self, order: (Order, bool), by: extra_columns::Order) {
+        let is_same = self.order.get() == order && *self.extra_order.borrow() == by;
+        if !is_same {
+            self.order.set(order);
+            self.extra_order.replace(by);
+            self.mark_order();
+        }
     }
 
     /// Guarda a última janela no ícone perto do relógio em vez de fechá-la, se a pessoa quis assim. Sem o ícone na tela ela ficaria perdida, então fecha como sempre.
     fn tuck_away(&self) -> bool {
         let tastes = self.tastes.get();
         let is_wanted = tastes.has(Taste::Icon) && tastes.has(Taste::CloseToIcon);
-        if !is_wanted || has_sisters(self.window) || !hotkey::has_icon() {
+        // O ícone só sabe chamar de volta a busca no computador.
+        if !is_wanted || self.shelf.is_some() || has_sisters(self.window) || !hotkey::has_icon() {
             return false;
         }
         self.save();
@@ -834,6 +966,10 @@ impl App {
         // SAFETY: a janela é nossa.
         unsafe { ShowWindow(self.window, SW_HIDE) };
         self.go_quiet(true);
+        if self.is_growing() {
+            // Quem fechou a janela não está esperando o resultado. Uma minimizada continua lendo.
+            self.stop_sifting();
+        }
         snout::memory::give_back();
         true
     }
@@ -953,9 +1089,12 @@ impl App {
             }
         }
         self.check_star();
-        self.leave_out(&excluded::load(SETTINGS).unwrap_or_default());
-        if let Ok(folders) = network::load(SETTINGS) {
-            self.share(&folders);
+        // As pastas são da busca no computador, e a janela de uma lista mostra tudo o que há nela.
+        if self.shelf.is_none() {
+            self.leave_out(&excluded::load(SETTINGS).unwrap_or_default());
+            if let Ok(folders) = network::load(SETTINGS) {
+                self.share(&folders);
+            }
         }
         let old = self.tastes.replace(Tastes::load(SETTINGS));
         self.follow_tastes(old);
@@ -1247,7 +1386,7 @@ impl App {
                 send(
                     header,
                     HDM_GETITEMRECT,
-                    self.columns.borrow().len() - 1,
+                    self.columns.borrow().len() + self.extras.borrow().len() - 1,
                     (&raw mut last) as isize,
                 );
                 let all = client_area(header);
@@ -1267,8 +1406,16 @@ impl App {
             _ => return CDRF_DODEFAULT as LRESULT,
         }
         let column = self.columns.borrow().get(draw.dwItemSpec).copied();
-        let Some(column) = column else {
-            return CDRF_DODEFAULT as LRESULT;
+        let (current, descending) = self.order.get();
+        let (title, sorted) = match column {
+            Some(column) => {
+                let is_current = column.shows(current) && self.extra_order.borrow().is_none();
+                (column.title(), is_current.then_some(descending))
+            }
+            None => match self.extra_title(draw.dwItemSpec - self.columns.borrow().len()) {
+                Some(extra) => extra,
+                None => return CDRF_DODEFAULT as LRESULT,
+            },
         };
         paint::fill(dc, &area, p.back);
         let edge = RECT {
@@ -1278,36 +1425,36 @@ impl App {
             bottom: area.bottom - self.scale(SMALL),
         };
         paint::fill(dc, &edge, p.line);
-        let (current, descending) = self.order.get();
-        let is_current = column.shows(current);
         let is_hot = draw.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
         let ink = Ink {
-            text: if is_hot || is_current {
+            text: if is_hot || sorted.is_some() {
                 p.text
             } else {
                 p.muted
             },
             ..Default::default()
         };
-        let units = to_utf16(column.title().as_bytes());
+        let units = to_utf16(title.as_bytes());
         area.left += self.scale(match column {
-            Column::Name => MARGIN,
+            Some(Column::Name) => MARGIN,
             _ => SMALL,
         });
         area.right -= self.scale(SMALL);
         self.with_font(dc, LISTED, || {
             let wide = paint::width(dc, &units);
             let (side, gap) = (self.scale(SYMBOL_SMALL), self.scale(TIGHT));
-            if column == Column::Size {
+            if column == Some(Column::Size) {
                 area.left = area.left.max(area.right - wide);
             }
             // A seta fica do lado de fora da ponta em que o texto se apoia.
-            let left = if column == Column::Size {
+            let left = if column == Some(Column::Size) {
                 area.left - gap - side
             } else {
                 area.left + wide + gap
             };
-            if is_current && left + side <= area.right {
+            if let Some(descending) = sorted
+                && left + side <= area.right
+            {
                 let place = RECT {
                     left,
                     right: left + side,
@@ -1431,6 +1578,7 @@ impl App {
                     }
                 }
             }
+            self.draw_extras(dc, &area, left, item, ink(muted));
         });
         CDRF_SKIPDEFAULT as LRESULT
     }
@@ -1569,14 +1717,20 @@ impl App {
         match message {
             ARRIVED => self.arrived(),
             SETTLE => self.settle(),
+            SIFTED => self.sifted(),
+            FACTS => self.facts_arrived(),
+            extras::COUNTED => self.refresh_runs(),
             PREVIEWED => self.previewed(),
             PICTURED => self.pictured(),
             LINKED if w > 0 => self.say(linked(text(), Local::current(), w)),
+            EXPORTING => return Some(self.exporting(w, l as usize) as LRESULT),
             EXPORTED if l != 0 => {
+                self.export_state.set(None);
                 self.say(exported(text(), Local::current(), w));
                 self.rounds.start(true);
             }
             EXPORTED => {
+                self.export_state.set(None);
                 self.stop_saying();
                 self.note();
             }
@@ -1585,12 +1739,15 @@ impl App {
                 self.note();
             }
             WM_TIMER if w == LATE => self.pane_is_late(),
+            WM_TIMER if w == FRESH => self.sift_again(),
             WM_TIMER if w == PAUSE => self.show_hints(),
             WM_TIMER if w == AGAIN => self.rounds.start(false),
             CHANGED => self.rounds.start(true),
             RELOAD => self.reload(),
             GROWN => self.grown(),
             FOLDED => self.folded(),
+            actions::RENAMED => self.renamed_many(w),
+            actions::DATED => self.dated(w),
             CALLED => {
                 if self.come_forward() {
                     self.focus_search();
@@ -1749,6 +1906,7 @@ impl App {
                 self.keep_widths();
                 self.dpi.set((w & 0xFFFF) as u32);
                 self.put_widths();
+                self.scale_extras();
                 self.fit_dpi();
                 self.set_bar();
                 if self.is_full() {
@@ -1813,7 +1971,9 @@ impl App {
                     let at = (*(l as *const NMLISTVIEW)).iSubItem as usize;
                     let column = self.columns.borrow().get(at).copied();
                     if let Some(column) = column {
-                        self.set_order(next_order(self.order.get(), column.order()));
+                        self.sort_by(next_order(self.order.get(), column.order()));
+                    } else {
+                        self.sort_by_extra(at - self.columns.borrow().len());
                     }
                 }
                 LVN_BEGINLABELEDITW => {
@@ -1842,18 +2002,24 @@ impl App {
     fn explanation(&self) -> String {
         let kind = self.kind.get();
         let query = self.query.borrow();
+        let parts = self.parts.borrow();
         match self.view.borrow().status {
             Status::Starting => String::new(),
             Status::Offline => text().offline.to_owned(),
+            Status::Busy if self.shelf.is_some() => text().list_busy.to_owned(),
             Status::Busy => text().busy.to_owned(),
             Status::Ready if self.is_idle() => text().idle.to_owned(),
-            Status::Ready if let Some(term) = query.unclear() => {
-                let key = self.keys.borrow().first(Command::Help);
-                let key = key.map(|key| key.short(text().space_bar));
-                let line = key.map_or(text().unclear_bare.to_owned(), |key| {
-                    text().unclear.replace('#', &key)
-                });
-                line.replace('*', term)
+            Status::Ready if let Some(term) = query.unclear() => self.not_understood(term),
+            Status::Ready if let Some(term) = &parts.unclear => {
+                if parts.is_mixed {
+                    text().mixed.replace('*', term)
+                } else {
+                    self.not_understood(term)
+                }
+            }
+            Status::Ready if let Some(line) = self.reading() => line,
+            Status::Ready if let Some(line) = self.left_unread() => {
+                format!("{}{line}.", text().nothing_read)
             }
             Status::Ready if kind.is_some() => {
                 let filter = text().filters[menu::filter_place(kind)];
@@ -1891,23 +2057,153 @@ impl App {
         }
         self.check_star();
         // SAFETY: a janela é nossa e o texto termina em zero.
-        unsafe { SetWindowTextW(self.window, title(&text).as_ptr()) };
+        unsafe { SetWindowTextW(self.window, self.caption(&text).as_ptr()) };
         self.name_tab();
-        let (order, descending) = self.order.get();
+        self.stop_sifting();
+        let manners = self.manners.get();
+        let parts = divide(&text, manners, &Calendar::now(Local::current().habits));
+        let extra_order = self.extra_order.borrow().clone();
+        // Os que têm o mesmo valor ficam na ordem em que o serviço os entrega.
+        let (order, descending) = match extra_order {
+            Some(_) => (Order::Name, false),
+            None => self.order.get(),
+        };
         let is_blank = text.trim().is_empty() && self.kind.get().is_none();
-        self.serial.set(self.client.search(Search {
-            text,
+        let search = Search {
+            text: parts.rest.clone(),
             kind: self.kind.get(),
             order,
             descending,
-            manners: self.manners.get(),
+            manners,
             habits: Local::current().habits,
             without: self.without.borrow().clone(),
-        }));
-        if is_blank && self.tastes.get().has(Taste::HideAll) {
+            ..Search::default()
+        };
+        let is_partial = parts.wants.is_some() || parts.unclear.is_some() || extra_order.is_some();
+        self.parts.replace(parts);
+        self.serial.set(self.client.search_part(search, is_partial));
+        if is_blank && self.hides_all() {
             self.unseen.set(self.serial.get());
         }
         self.follow_tree();
+    }
+
+    /// O nome da janela na barra de tarefas. A de uma lista guardada diz também de que lista ela é.
+    fn caption(&self, search: &str) -> Vec<u16> {
+        let search = search.trim();
+        match &self.shelf {
+            None => title(search),
+            Some(shelf) if search.is_empty() => title(&shelf.name),
+            Some(shelf) => title(&format!("{search} - {}", shelf.name)),
+        }
+    }
+
+    /// Diz onde há exemplos: na tecla da ajuda ou, para quem a tirou, no menu.
+    fn not_understood(&self, term: &str) -> String {
+        let key = self.keys.borrow().first(Command::Help);
+        let key = key.map(|key| key.short(text().space_bar));
+        let line = key.map_or(text().unclear_bare.to_owned(), |key| {
+            text().unclear.replace('#', &key)
+        });
+        line.replace('*', term)
+    }
+
+    fn stop_sifting(&self) {
+        // SAFETY: a janela é nossa, e parar um relógio que não corre só faz a chamada falhar.
+        unsafe { KillTimer(self.window, FRESH) };
+        self.is_due.set(false);
+        self.sift.take();
+    }
+
+    /// Começa a ler os arquivos, se o serviço achou uma lista que ainda ninguém peneirou, ou marca a hora de ler o que mudou nela.
+    fn sift(&self, view: &View) {
+        let is_wanted = {
+            let parts = self.parts.borrow();
+            let is_partial = parts.wants.is_some() || self.extra_order.borrow().is_some();
+            is_partial && parts.unclear.is_none() && view.serial == self.serial.get()
+        };
+        if !is_wanted || view.status != Status::Ready {
+            return;
+        }
+        if let Some(total) = view.base {
+            let is_known = |sift: &Sift| sift.list == view.list;
+            if total > 0 && !self.sift.borrow().as_ref().is_some_and(is_known) {
+                self.start_sift(view.list, Over::All(total));
+            }
+            return;
+        }
+        let (stage, cost) = {
+            let sift = self.sift.borrow();
+            let sift = sift.as_ref();
+            (sift.map(Sift::stage), sift.map(Sift::cost))
+        };
+        // Com o relógio já correndo ele não pode recomeçar, senão um disco que não para de mudar nunca seria lido.
+        if view.has_news && stage != Some(Stage::Going) && !self.is_due.replace(true) {
+            let cost = cost.unwrap_or_default().as_millis() as u32;
+            let wait = cost.saturating_mul(FRESH_COST).max(FRESH_AFTER);
+            // SAFETY: a janela é nossa.
+            unsafe { SetTimer(self.window, FRESH, wait, None) };
+        }
+    }
+
+    fn start_sift(&self, list: u64, over: Over) {
+        self.stop_sifting();
+        let job = Job {
+            text: self.asked.borrow().clone(),
+            manners: self.manners.get(),
+            habits: Local::current().habits,
+            order: self.extra_order.borrow().clone(),
+        };
+        let target = self.window as isize;
+        let notify = move || {
+            // SAFETY: a chamada só deixa um recado, e uma janela que já fechou não o recebe.
+            unsafe { PostMessageW(target as HWND, SIFTED, 0, 0) };
+        };
+        let sift = Sift::start(self.client.helper(), list, over, job, notify);
+        self.sift.replace(Some(sift));
+    }
+
+    fn sift_again(&self) {
+        // SAFETY: a janela é nossa.
+        unsafe { KillTimer(self.window, FRESH) };
+        self.is_due.set(false);
+        let view = self.client.view();
+        if view.has_news && view.serial == self.serial.get() {
+            self.start_sift(view.list, Over::News);
+        }
+    }
+
+    /// Se a leitura que faz esta lista ainda não terminou. A que só confere o que mudou não conta, porque a lista de antes continua na tela.
+    fn is_growing(&self) -> bool {
+        let is_first = |sift: &Sift| sift.stage() == Stage::Going && !sift.is_again;
+        self.sift.borrow().as_ref().is_some_and(is_first)
+    }
+
+    fn sifted(&self) {
+        self.restore_tab();
+        self.note();
+        if self.view.borrow().total == 0 {
+            repaint(self.list);
+        }
+    }
+
+    /// O que o rodapé diz enquanto os arquivos são lidos.
+    fn reading(&self) -> Option<String> {
+        let sift = self.sift.borrow();
+        let sift = sift.as_ref()?;
+        reading(
+            text(),
+            Local::current(),
+            sift.stage(),
+            sift.is_again,
+            sift.progress(),
+        )
+    }
+
+    /// O que ele diz sobre os que não deu para ler.
+    fn left_unread(&self) -> Option<String> {
+        let sift = self.sift.borrow();
+        unread(text(), Local::current(), sift.as_ref()?.progress())
     }
 
     fn arrived(&self) {
@@ -1920,10 +2216,12 @@ impl App {
         if !is_new && self.is_early(&view) {
             return;
         }
+        self.sift(&view);
         let old = self.view.replace(view.clone());
         if is_new && view.serial == self.serial.get() {
             let calendar = Calendar::now(Local::current().habits);
-            let query = Query::read_as(&self.asked.borrow(), self.manners.get(), &calendar);
+            let rest = &self.parts.borrow().rest;
+            let query = Query::read_as(rest, self.manners.get(), &calendar);
             self.query.replace(query);
         }
         if is_new || old.total != view.total || old.status != view.status {
@@ -1947,10 +2245,10 @@ impl App {
             if view.total > 0 {
                 send(self.list, LVM_ENSUREVISIBLE, 0, 0);
             }
-            self.restore_tab();
         } else if old.list != view.list {
             self.follow_choice(&view);
         }
+        self.restore_tab();
         // Cada clique também traz uma resposta, e ela não muda nenhuma linha.
         let is_same = !is_new && old.list == view.list && old.rows == view.rows;
         if self.has_blank.replace(false) || !is_same || old.status != view.status {
@@ -2020,7 +2318,16 @@ impl App {
             Status::Ready => {
                 let out = self.without.borrow().len();
                 let line = summary(Local::current(), view.total, view.space, out);
-                with_manners(text(), line, self.manners.get())
+                let mut line = with_manners(text(), line, self.manners.get());
+                if let Some(now) = self.reading() {
+                    line = format!("{now} · {line}");
+                } else {
+                    line += &self.left_unread().unwrap_or_default();
+                }
+                if let Some(shelf) = &self.shelf {
+                    line = format!("{} · {line}", shelf.about);
+                }
+                line
             }
             _ => self.explanation(),
         };
@@ -2064,10 +2371,15 @@ impl App {
             let out =
                 unsafe { std::slice::from_raw_parts_mut(item.pszText, item.cchTextMax as usize) };
             let columns = self.columns.borrow();
-            let units = match (row, columns.get(item.iSubItem as usize)) {
+            let at = item.iSubItem as usize;
+            let units = match (row, columns.get(at)) {
                 (Some(row), Some(Column::Name)) => to_utf16(&row.name),
                 (Some(row), Some(Column::Folder)) => to_utf16(&row.folder),
                 (Some(row), Some(column)) => to_utf16(column.text(row).as_bytes()),
+                (Some(row), None) => {
+                    let text = self.extra_text(row, at - columns.len());
+                    to_utf16(text.unwrap_or_default().as_bytes())
+                }
                 _ => Vec::new(),
             };
             copy_units(&units, out);
@@ -2160,6 +2472,16 @@ impl App {
         send(self.list, WM_KEYDOWN, message.wParam, message.lParam);
     }
 
+    /// Ordena por uma das colunas de sempre. Vindo de uma propriedade, a coluna começa pelo lado dela, e não pelo contrário do que tinha.
+    fn sort_by(&self, order: (Order, bool)) {
+        if self.extra_order.replace(None).is_none() {
+            return self.set_order(order);
+        }
+        self.order.set(next_order((Order::Name, true), order.0));
+        self.mark_order();
+        self.search();
+    }
+
     fn set_order(&self, order: (Order, bool)) {
         if self.order.replace(order) != order {
             self.mark_order();
@@ -2180,6 +2502,25 @@ impl App {
             text.push(' ');
         }
         self.write(&text);
+    }
+
+    /// Acrescenta ao campo o termo que procura dentro dos arquivos, com o cursor entre as aspas dele. Se já houver um, a pessoa só volta para o campo.
+    fn look_inside(&self) {
+        let mut has_one = false;
+        if let Some(wants) = &self.parts.borrow().wants {
+            wants.wants(&mut |want| has_one |= matches!(want, Want::Content(..)));
+        }
+        if has_one {
+            return self.focus_search();
+        }
+        let mut text = self.asked.borrow().trim_end().to_owned();
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(crate::window::text().inside.1);
+        self.write(&text);
+        let at = to_utf16(text.as_bytes()).len() - 1;
+        send(self.edit, EM_SETSEL, at, at as isize);
     }
 
     /// Troca o que está no campo de busca e deixa o cursor no fim. Diferente de trocar o texto do controle, isto pode ser desfeito com Ctrl+Z.
@@ -2259,6 +2600,11 @@ impl App {
             if IsWindowVisible(self.window) == 0 {
                 ShowWindow(self.window, SW_SHOW);
                 self.go_quiet(false);
+                let is_partial =
+                    self.parts.borrow().wants.is_some() || self.extra_order.borrow().is_some();
+                if is_partial && self.sift.borrow().is_none() {
+                    self.search();
+                }
             }
             if IsIconic(self.window) != 0 {
                 ShowWindow(self.window, SW_RESTORE);
@@ -2298,7 +2644,9 @@ impl App {
         }
         let used = self.trail.borrow_mut().used();
         self.remember(used);
-        if action == Action::Rename {
+        if action == Action::Rename && rows.len() > 1 {
+            self.rename_many(rows);
+        } else if action == Action::Rename {
             // A edição acontece na linha escolhida, que pode ter mudado enquanto um menu estava aberto.
             let is_here = self.only.borrow().as_ref().is_some_and(|c| c.1 == rows[0]);
             warn_if(!is_here);
@@ -2307,12 +2655,19 @@ impl App {
             }
         } else if action == Action::CopyTo {
             self.transfer(Purpose::Copy, rows);
+        } else if action == Action::Dates {
+            self.change_dates(rows);
+        } else if action == Action::CopyTable {
+            warn_if(self.copy_table(rows).is_err());
         } else if action == Action::MoveTo {
             self.transfer(Purpose::Move, rows);
         } else if self.is_sure(action, rows) {
             if action == Action::Link {
                 self.link(rows);
             } else {
+                if matches!(action, Action::Open | Action::OpenWith) {
+                    self.count_runs(rows);
+                }
                 warn_if(actions::run(action, rows, self.window).is_err());
             }
         }
@@ -2565,6 +2920,33 @@ fn with_manners(t: &Text, mut line: String, manners: Manners) -> String {
     line
 }
 
+/// Quantos arquivos já foram lidos, ou que a leitura parou. Reler só o que mudou não precisa de aviso.
+fn reading(t: &Text, local: &Local, stage: Stage, is_again: bool, now: Progress) -> Option<String> {
+    match stage {
+        Stage::Broken => Some(t.look_failed.to_owned()),
+        Stage::Going if !is_again => Some(
+            t.looking
+                .replace('*', &local.count(now.seen as u64))
+                .replace('#', &local.count(now.total as u64)),
+        ),
+        _ => None,
+    }
+}
+
+/// O que não deu para ler. Sem isto, um arquivo sem permissão pareceria não ter o texto.
+fn unread(t: &Text, local: &Local, now: Progress) -> Option<String> {
+    let line = match now.unread {
+        0 => return None,
+        1 => t.unread.to_owned(),
+        many => t.unread_many.replace('*', &local.count(many as u64)),
+    };
+    Some(if now.is_lame {
+        format!(" · {line} ({})", t.no_reader)
+    } else {
+        format!(" · {line}")
+    })
+}
+
 /// A linha de baixo com vários itens escolhidos.
 fn summary_of_chosen(local: &Local, many: u32, total: u32, space: u64) -> String {
     let line = text()
@@ -2795,6 +3177,36 @@ mod tests {
             let some = Manners::NONE.toggled(Manner::Regex).toggled(Manner::Case);
             let [case, .., regex] = t.manners_on;
             assert_eq!(line(some), format!("3 · {case} · {regex}"));
+        }
+    }
+
+    #[test]
+    fn rodape_diz_quantos_arquivos_foram_lidos() {
+        for t in snout::text::BOTH {
+            let local = Local::current();
+            let now = |unread, is_lame| Progress {
+                seen: 12,
+                total: 61,
+                unread,
+                is_lame,
+            };
+            let read = |stage, is_again| reading(t, local, stage, is_again, now(0, false));
+            assert_eq!(read(Stage::Broken, false).unwrap(), t.look_failed);
+            assert_eq!(read(Stage::Broken, true).unwrap(), t.look_failed);
+            assert_eq!(read(Stage::Going, true), None);
+            assert_eq!(read(Stage::Over, false), None);
+            let line = read(Stage::Going, false).unwrap();
+            assert!(line.contains("12") && line.contains("61"), "{line}");
+            assert!(!line.contains(['*', '#']), "{line}");
+            assert_eq!(unread(t, local, now(0, true)), None);
+            assert!(unread(t, local, now(1, false)).unwrap().ends_with(t.unread));
+            assert!(
+                unread(t, local, now(1, true))
+                    .unwrap()
+                    .contains(t.no_reader)
+            );
+            let many = unread(t, local, now(7, false)).unwrap();
+            assert!(many.starts_with(" · 7 ") && !many.contains('*'), "{many}");
         }
     }
 

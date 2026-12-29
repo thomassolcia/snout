@@ -10,7 +10,7 @@ O nome é focinho em inglês: ele fareja o arquivo e aponta onde está.
 
 ## Como funciona
 
-São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não precisa ficar escondida esperando. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar, ou um [ícone perto do relógio](#ícone-perto-do-relógio). A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar a última janela encerra o processo.
+São dois programas principais. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não precisa ficar escondida esperando. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar, ou um [ícone perto do relógio](#ícone-perto-do-relógio). A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar a última janela encerra o processo.
 
 ### O índice
 
@@ -58,6 +58,10 @@ O botão direito traz as ações do dia a dia. Renomear acontece na própria lis
 Dentro de um campo de texto o menu também é o do Snout: desfazer, recortar, copiar, colar, apagar e selecionar tudo. O do Windows trazia ainda os caracteres de controle Unicode e o sentido da leitura, que saíram. Colar um texto com esses caracteres continua funcionando.
 
 "Copiar para" e "Mover para" perguntam a pasta e levam os itens até ela, um ou vários, de qualquer lugar. Quem pergunta e quem copia é um processo à parte, que abre nessa hora e some quando termina. Dentro da janela, a cópia deixava quase 3 MB que só saíam ao fechar. Assim também dá para fechar o Snout no meio de uma cópia grande. O andamento e as perguntas sobre nomes repetidos são os do Explorer.
+
+"Mudar as datas…", no menu Arquivo, troca quando um item foi modificado, criado e aberto pela última vez, em um ou em vários de uma vez. O que ficar em branco não muda. Fica fora do botão direito de propósito: é raro, e o Ctrl+Z do Explorer não desfaz, como a própria tela avisa.
+
+"Copiar outros dados" leva para a área de transferência a pasta de cada item, uma vez só mesmo que vários estejam nela, o nome sem a extensão ou a linha inteira, com o título das colunas, pronta para colar numa planilha. "Abrir o terminal aqui" abre o Terminal do Windows na pasta do item, ou o PowerShell se ele não estiver instalado. Os dois são chamados pelo caminho inteiro, porque só com o nome o Windows procura primeiro na pasta aberta, e um programa que alguém deixou lá rodaria no lugar deles.
 
 "Criar atalho na área de trabalho" põe lá um atalho para cada item selecionado, com o nome que o Explorer daria. O rodapé avisa quando eles ficam prontos, porque a área de trabalho costuma estar atrás das janelas, e com mais de 15 itens o Snout pergunta antes. Eles também saem do processo à parte: feito dentro da janela, um atalho só já deixava 1,5 MB nela.
 
@@ -133,6 +137,22 @@ O diário anota muito mais do que interessa. Um arquivo que durou menos de um mi
 
 Um arquivo apagado não tem mais permissões que digam quem podia vê-lo, então quem responde por ele é a pasta em que estava. Só aparece o que aconteceu numa pasta que ainda existe e que o Windows deixa aquela pessoa abrir. De um arquivo que saiu de uma pasta aberta para uma fechada, ela só fica sabendo que ele não está mais lá.
 
+### Texto dentro dos arquivos
+
+`conteúdo:"nota fiscal"` procura o texto dentro dos arquivos, e o comando fica no menu Pesquisar. Ele não tem índice: cada arquivo que o resto da busca achou é aberto e lido na hora, então `ext:pdf;docx conteúdo:"nota fiscal"` termina muito antes do que o termo sozinho. O rodapé mostra quantos já foram lidos, os achados entram na lista conforme aparecem, e mudar o texto interrompe a leitura. Maiúsculas e acentos não fazem diferença.
+
+O serviço nunca abre um arquivo, porque ele roda como SYSTEM e mostraria a uma pessoa o que é de outra. Quem lê é um processo à parte com a permissão de quem buscou, que termina junto com a leitura. Assim a janela fica nos mesmos 4,5 MB depois de uma busca dessas. Ele conta à janela só as posições que ficam, e ela as repassa ao serviço, que trata o resultado como qualquer outra lista.
+
+Texto puro é reconhecido em UTF-8, UTF-16 e na codificação antiga do Windows. Documentos do Word, do Excel, do PowerPoint e do LibreOffice são abertos pelo próprio Snout. PDF, RTF, e-mails e os formatos antigos do Office passam pelos leitores que o Windows tem instalados, os mesmos da pesquisa do Explorer. Como alguns vêm de outros programas, eles trabalham num segundo processo, sem permissão de gravar nem de abrir outro programa e com limite de tempo e de memória. Um leitor que trava perde só aquele arquivo, e o rodapé diz quantos não puderam ser lidos. O que está só na nuvem não é baixado.
+
+### O que o arquivo diz de si
+
+`largura:>1920`, `duração:>10min`, `artista:caetano`, `câmera:canon` e `tirada:2024` olham o que há gravado dentro de fotos, músicas, vídeos e documentos, e `sha256:` acha o arquivo que tem aquela soma. Os nomes mais comuns têm uma palavra própria nos dois idiomas, e `prop:System.Author:ana` alcança qualquer outro que o Windows conheça. "Mais colunas…", no fim do menu das colunas, põe qualquer um deles na lista. Clicar no título da coluna nova ordena por ela, e quem não tem a propriedade fica no fim nos dois sentidos.
+
+O índice não guarda nada disso, porque multiplicaria a memória para servir a poucos arquivos. Os valores são lidos na hora, com o sistema de propriedades do Windows, só para as linhas que estão na tela ou para o que o resto da busca já achou. Os leitores são os mesmos do Explorer, alguns instalados por outros programas, então quem os usa é o mesmo processo preso da busca no conteúdo. Ele termina três segundos depois de a lista parar de rolar, e a janela guarda só o texto das últimas 600 linhas. Sem nenhuma coluna dessas, nada disso existe.
+
+As somas CRC-32, MD5, SHA-1 e SHA-256 precisam ler o arquivo inteiro. Por isso só são calculadas quando a coluna está na lista ou quando a busca pede, e numa busca ficam por último, depois de tudo o que decide mais depressa. As contas são as do próprio Windows, fora o CRC-32, que ele não oferece.
+
 ### Ver sem abrir
 
 ![O painel ao lado da lista, com a foto selecionada](docs/janela-painel.png)
@@ -153,6 +173,26 @@ O controle é o do Windows, criado quando o painel abre e desfeito quando fecha.
 
 Ctrl+S guarda o que a busca achou num arquivo: uma planilha CSV, com tudo o que as colunas mostram, até as escondidas, ou um texto com um caminho por linha. Com vários itens selecionados vão só eles. Quem escreve é um processo à parte, em pedaços, então dá para continuar buscando: a lista inteira daqui, com 755 mil itens, deu 113 MB e levou uns 9 segundos na versão de desenvolvimento.
 
+A planilha leva também as colunas de "Mais colunas" que estiverem na tela, com o que a janela mostra em cada uma e as datas no formato da coluna de sempre. Para isso cada arquivo precisa ser aberto, então o rodapé conta quantos já foram e Arquivo › Parar a exportação larga no meio, sem deixar nada para trás nem mexer no arquivo que já existia. O processo à parte guarda antes a lista num temporário, porque o serviço não ficaria com ela por tanto tempo. Fechar a janela não interrompe nada. No texto com um caminho por linha e na lista do Everything elas não têm lugar.
+
+### Listas guardadas
+
+Ctrl+S também guarda a lista como um arquivo `.efu`, o formato de listas do Everything, e Ctrl+O abre um deles, feito aqui ou lá. Serve para saber o que há num HD externo que está na gaveta, ou para comparar uma pasta com o que ela era no mês passado.
+
+A lista abre numa janela só dela, com o nome do arquivo no título e no campo de busca e a data em que foi guardada no rodapé, para não ser confundida com o disco. Ali funcionam a busca, os filtros, as ordens e a seleção de sempre, e nada muda sozinho: o que for renomeado ou apagado continua aparecendo como estava. As pastas fora da busca e as de rede não valem para ela.
+
+Quem lê o arquivo e responde às buscas é o `snout-cli`, chamado por essa janela, com o mesmo motor do serviço e um canal em que só a pessoa entra. O serviço não abre arquivo de ninguém, e a memória da lista vai embora quando a janela fecha.
+
+### Pelo navegador
+
+"Busca pelo navegador", em Opções ou em Arquivo > Fora da janela, faz o Snout responder também em `http://127.0.0.1:8321/`, com a mesma busca, os filtros e a ordem por coluna. Vem desligada. Serve para procurar um arquivo do computador pelo celular, ou para outro programa fazer perguntas: com `&json=1` no endereço a resposta vem em JSON, com os nomes que o servidor do Everything usa (`search`, `offset`, `count`, `sort`, `ascending`).
+
+Só saem nomes, pastas, tamanhos e datas. Não há como baixar nada, e as buscas que dependem de abrir os arquivos, como `conteúdo:`, são recusadas, porque dizer quais têm uma palavra já seria contar o que há neles. As páginas não têm nenhum programa dentro.
+
+De fábrica só este computador é atendido, e uma página da internet aberta no mesmo navegador não consegue ler a lista. As outras contas dele conseguem, porque sem senha não há como saber quem pergunta. Por isso, sem senha a resposta nunca traz as pastas de rede, que são só de quem as pôs na busca. Com a senha elas aparecem, para quem a souber. Para atender os outros aparelhos da rede é obrigatório criar uma senha, e o firewall do Windows pergunta uma vez se pode. No registro fica só o resultado de uma conta demorada feita com ela, de onde a senha não volta, e uma senha errada custa um segundo a quem tenta. A conexão não é cifrada: numa rede de outras pessoas alguém poderia ver a senha passar, então isto é para a rede de casa.
+
+Quem atende é um processo na conta da pessoa, de 1,8 MB na versão de desenvolvimento, que só existe com a opção ligada. O serviço, que roda como SYSTEM, não chega perto da rede.
+
 ### Histórico
 
 ![As últimas buscas, abertas embaixo da seta do campo](docs/janela-historico.png)
@@ -164,6 +204,12 @@ Quando a digitação para um instante, as buscas guardadas que continuam o que e
 A lista muda a cada letra, então guardar todo texto encheria o histórico de pedaços de palavra. Entra a busca que levou a abrir, copiar ou mexer em algum item, e a que ficou dois segundos na tela com resultados. Esta segunda só é guardada quando a pessoa passa para outra busca ou fecha a janela, porque uma pausa no meio da palavra também dura dois segundos. Uma busca repetida volta para o começo da lista em vez de aparecer duas vezes.
 
 Só o texto é guardado, sem o filtro da barra nem o que estiver ligado em "Comparar os nomes". Ele fica no registro do Windows, em `HKCU\Software\Snout`, na conta de quem buscou e sem criptografia. No mesmo menu dá para limpar tudo ou parar de guardar, e parar não apaga o que já estava lá. Desinstalar apaga o histórico de quem desinstalou.
+
+### O que já foi aberto
+
+O Snout conta quantas vezes cada item foi aberto por ele, e quando foi a última. "Aberturas" e "Aberto em" ficam em "Mais colunas…", e clicar no título de uma delas traz para cima o que mais se usa. Na busca, `aberturas:>3` e `aberto:hoje`. Só conta o que foi aberto pelo Snout, porque o que se abre pelo Explorer ou por outro programa ele não vê.
+
+A conta fica no registro de cada pessoa, e não no índice, que é do computador inteiro. Ela guarda até 5 mil itens e, quando enche, solta os que ficaram mais tempo sem abrir. Renomear pelo Snout leva a conta junto. No menu Pesquisar, em Histórico, dá para zerar ou parar de contar, e desinstalar apaga tudo.
 
 ### Favoritos
 
@@ -220,6 +266,45 @@ A seleção funciona como no Explorer: Ctrl e Shift com o clique ou com as setas
 A lista muda sozinha quando o disco muda, e a seleção não pode escorregar para o vizinho. A janela guarda só as posições, em trechos, então selecionar setecentos mil itens pesa quase o mesmo que selecionar um. Quem sabe qual arquivo está em cada posição é o serviço, e é ele que leva a seleção de uma lista para a seguinte. Um arquivo renomeado ou movido no mesmo disco continua selecionado, e um apagado sai da seleção em vez de dar o lugar a outro.
 
 Mandar mais de um item para a Lixeira pergunta antes, com os nomes e o tamanho, e abrir muitos de uma vez também. Cada ação aceita até 50 mil itens, e o menu do Windows até mil, porque ele examina um por um.
+
+### Renomear vários
+
+F2 com um item troca o nome ali mesmo, na lista. Com vários, abre uma tela com o antes e o depois de cada um, que se refaz enquanto se digita.
+
+O nome novo é um modelo: `praia <001>` numera os itens na ordem da lista, `<data> <nome>` põe a data de modificação na frente, e `<nome:1-8>`, `<nome:-4>` e `<nome:minúsculas>` ficam com um pedaço do nome ou mudam as letras. O botão Inserir mostra as partes que existem. Dá também para só trocar um trecho por outro, com expressão regular se for o caso, e aí `$1` é o que o primeiro grupo achou. A extensão fica como está, a não ser que o modelo diga `<ext>` ou que a troca seja pedida nela também.
+
+O botão só acende quando todos os nomes valem. Um nome que o Windows não aceita, que já existe na pasta ou que ficaria igual ao de outro escolhido ganha um aviso, e a linha de baixo diz qual é o problema. Trocar `a` por `b` e `b` por `a` funciona: um deles passa por um nome provisório.
+
+Quem troca é o Explorer, numa operação só, então um Ctrl+Z lá desfaz tudo de uma vez. Se um item não puder mudar, porque está aberto em outro programa, por exemplo, os que já tinham mudado voltam ao nome de antes. São até 5 mil itens de cada vez.
+
+Nenhum arquivo é substituído. O nome pode ser ocupado depois de a tela conferir, e o Explorer, mandado não perguntar nada, poria um por cima do outro. Por isso a troca pede um nome livre em caso de choque: se o que ficou não é o pedido, ela para ali, devolve todos e diz em qual parou.
+
+### No terminal
+
+O `snout-cli.exe` faz a mesma busca num terminal e termina. O instalador o coloca junto dos outros, em `C:\Program Files\Snout`. Para chamá-lo só pelo nome, ligue "“snout-cli” em qualquer terminal", em Opções ou em Arquivo > Fora da janela, e abra um terminal novo:
+
+```powershell
+snout-cli ext:pdf "nota fiscal" -sort date -n 10
+snout-cli -path . -filter imagens -name -size -width
+snout-cli tamanho:>1gb -export-csv grandes.csv
+snout-cli conteúdo:contrato -json | ConvertFrom-Json
+snout-cli -path E:\ -export-efu hd-externo.efu
+snout-cli -filelist hd-externo.efu ext:mkv
+```
+
+Os nomes das opções são os do `es.exe` do Everything onde ele tem uma igual, e `snout-cli -help` mostra todas. A lista sai em texto, CSV, TSV ou JSON, com as mesmas propriedades que a janela sabe mostrar. As pastas fora da busca continuam fora, a não ser com `-all`. O código de saída é 0 quando deu certo, 6 quando não entendeu o pedido e 8 quando o serviço está parado. Não achar nada só é um erro com `-no-result-error`, e aí ele é 9.
+
+A saída segue a página de código do terminal, que é a que o PowerShell e o `cmd` esperam de um programa, e `-utf8` troca isso. O `>`, o `<` e o `|` têm sentido próprio no `cmd`, então lá uma busca com eles vai entre aspas.
+
+Aquela opção põe a pasta do Snout no PATH da conta de quem ligou, e o do computador inteiro não muda. Ela vem desligada, e desligar ou desinstalar tira só o que ela pôs: quem já tinha a pasta lá continua com ela.
+
+A janela aceita as mesmas opções de busca: `snout.exe -path C:\Fotos -filter imagens -sort size praia` abre já com isso, ou entrega à que estiver aberta. Com `-new-tab` a busca vai para uma aba nova dela, e com `-new-window` para outra janela. O `-sort` aceita também as propriedades, como `-sort width`, mesmo sem a coluna delas na lista.
+
+### No Explorer
+
+Em Opções, ou em Arquivo > Fora da janela, dá para pôr uma linha "Pesquisar aqui com o Snout" no botão direito das pastas, dos discos e do espaço vazio dentro de uma pasta. Ela vem desligada, vale só para quem ligou e sai junto com o Snout. No Windows 11 ela fica em "Mostrar mais opções", porque o menu curto só aceita programas instalados de outro jeito.
+
+É só um registro que o Explorer lê ao montar o menu, sem nada do Snout carregado dentro dele.
 
 ### Miniaturas
 
@@ -280,7 +365,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar. O histórico e os favoritos quase não pesam, porque são lidos do registro na hora: abrir mais de mil vezes o menu de um ou do outro, cheio, somou no máximo 0,2 MB à janela.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 1,07 MB, o serviço 1,31 MB e o índice cerca de 24 MB, dos quais 7 são das datas de criação e de acesso, dos atributos e da última mudança. Ele é um arquivo mapeado, então o que não está sendo lido não precisa ficar na memória, e a privada do serviço não mudou. O instalador, com os dois dentro, tem 2,6 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem TAMANHO1 MB, o serviço TAMANHO2, o `snout-cli` TAMANHO3 e o índice cerca de 24, dos quais 7 são das datas de criação e de acesso, dos atributos e da última mudança. Ele é um arquivo mapeado, então o que não está sendo lido não precisa ficar na memória, e a privada do serviço não mudou. O instalador, com os três programas dentro, tem TAMANHO4 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -303,6 +388,9 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Um item renomeado num disco sem diário, ou numa pasta de rede, sai da seleção: sem o diário não dá para saber que ele é o mesmo.
 - CDs e imagens ISO ficam de fora. Um disco em ReFS é lido pasta por pasta, como um em exFAT: ele tem um diário, mas com números de arquivo de outro tamanho e sem a MFT para saber de quem eles são.
 - Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
+- A busca no conteúdo não lê texto em imagens nem em PDF digitalizado. O `|` não mistura `conteúdo:` nem as propriedades com um pedaço do nome. Quando o disco muda, o que mudou é lido de novo a cada 5 segundos ou mais, e uma lista ordenada por propriedade é lida toda de novo.
+- A conta de aberturas é pelo caminho. Um item movido, ou renomeado fora do Snout, começa de novo do zero.
+- As colunas de "Mais colunas" ficam sempre depois das outras, na ordem em que foram marcadas, e a exportação delas demora o que demorar abrir cada arquivo.
 - O painel de pastas mostra até 5 mil pastas por nível e não acompanha as que são criadas com o nível aberto. Ele limita a busca a uma pasta por vez, e não tem menu do botão direito.
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Do que o Everything pergunta sobre os parentes de um item, ficou de fora o que depende do que o índice não guarda, como quantas vezes um deles foi aberto (`child-run-count:`) e o número interno da pasta (`parent-frn:`). As listas numeradas (`child-file-list-0:`) também: `contém:<nomes:"a|b">` faz o mesmo. Uma busca olha até quatro parentes.
@@ -310,7 +398,12 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - As expressões regulares não têm `\1`, `(?=`, `(?<=` nem `\p{}`. Uma busca aceita até 16 delas, contando os termos com `maiusculas:`, `palavra:` e parecidos.
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`.
-- Renomear e "Abrir com" valem para um item por vez.
+- No terminal, `-sort` por uma propriedade e as colunas dela abrem os arquivos um a um, e numa lista grande isso demora.
+- Uma lista guardada não leva as colunas de "Mais colunas", nem a data de acesso, porque o formato do Everything não tem onde pôr.
+- A busca pelo navegador não tem HTTPS nem usuários diferentes, e um programa de outro aparelho precisa entrar pela página da senha antes de pedir o JSON. Os servidores FTP e ETP do Everything não foram feitos.
+- "Abrir com" vale para um item por vez.
+- "Copiar a linha" só leva uma coluna de "Mais colunas…" quando ela já foi lida em todas as linhas escolhidas, o que acontece com as que passaram pela tela. Copiar pela metade pareceria que o arquivo não tem aquele dado.
+- Ao renomear vários numa pasta de rede, um nome que já existe só aparece na hora da troca, que aí não muda nenhum, porque perguntar ao servidor a cada letra travaria a tela. Nas expressões regulares dessa tela não há como olhar para a frente ou para trás, dar nome a um grupo nem repetir o que um grupo achou dentro da própria expressão.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
 - "Copiar para" e "Mover para" não valem para um disco inteiro e vêm sem atalho de teclado.
 - O atalho vai sempre para a área de trabalho. Para criar um ao lado do arquivo, há o "Criar atalho" do Explorer, em "Mais opções do Windows".
@@ -341,7 +434,7 @@ O `snout-setup.exe` que sai daí é um arquivo só. Ele copia os programas para 
 
 A janela do instalador roda como a pessoa que a abriu, e só a cópia pede administrador. Assim o Snout que abre no fim não herda o privilégio. Para instalar sem janela, `snout-setup.exe --apply` num terminal de administrador.
 
-Remover apaga o programa, o serviço, o índice, o histórico, os favoritos e as opções. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
+Remover apaga o programa, o serviço, o índice, o histórico, os favoritos e as opções, e desfaz o que a pessoa ligou em Arquivo > Fora da janela. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
 
 ## Como usar
 
@@ -380,10 +473,18 @@ O que mais se usa no campo de busca. A lista completa está em [docs/busca.md](d
 | `irmão:*.psd` | o que tem um desses na mesma pasta. `pai:<…>`, `ancestral:<…>` e `descendente:` olham para cima e para baixo |
 | `dentro:c:\fotos` | só o que está direto nessa pasta |
 | `máximo:50` | só os primeiros da lista |
+| `conteúdo:"nota fiscal"` | arquivos com esse texto dentro, lidos um a um entre os que o resto da busca achou |
+| `largura:>1920` | fotos e vídeos por `largura:`, `altura:` ou `dimensões:1920x1080` |
+| `duração:>10min` | também `1h30min`, `2:30`, e com `>`, `<` ou `..`; `taxadebits:>192kbps` e `fps:60` |
+| `artista:caetano` | também `álbum:`, `título:`, `gênero:`, `ano:`, `faixa:`, `compositor:`, `autor:`, `assunto:`, `tag:` e `comentário:` |
+| `câmera:canon` | também `lente:`, `iso:>800`, `abertura:`, `orientação:` e `tirada:2024`, que aceita o mesmo que `data:` |
+| `aberturas:>3` | o que foi aberto mais de 3 vezes pelo Snout, e `aberto:hoje`, que aceita o mesmo que `data:` |
+| `md5:9001…` | o arquivo com essa soma; também `crc32:`, `sha1:` e `sha256:` |
+| `prop:System.Author:ana` | qualquer propriedade do Windows, pelo nome que aparece em "Mais colunas" |
 | `\\servidor\ contrato` | só nas pastas de rede desse servidor |
 | `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
 
-`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `created:` ou `dc:`, `accessed:` ou `da:`, `changed:` ou `rc:`, `attributes:` ou `attrib:`, `file:`, `folder:` e `repeated:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`. Os jeitos de comparar são `case:`, `diacritics:`, `ascii:`, `wholeword:` ou `ww:`, `prefix:`, `suffix:`, `startwith:`, `endwith:`, `wfn:` ou `exact:`, `path:` e `regex:`.
+`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `created:` ou `dc:`, `accessed:` ou `da:`, `changed:` ou `rc:`, `attributes:` ou `attrib:`, `file:`, `folder:`, `content:`, `repeated:`, `width:`, `height:`, `dimensions:`, `duration:`, `bitrate:`, `artist:`, `album:`, `title:`, `genre:`, `year:`, `camera:`, `datetaken:`, `runcount:` e `daterun:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`. Os jeitos de comparar são `case:`, `diacritics:`, `ascii:`, `wholeword:` ou `ww:`, `prefix:`, `suffix:`, `startwith:`, `endwith:`, `wfn:` ou `exact:`, `path:` e `regex:`.
 
 As teclas que vêm de fábrica, e que se trocam em [Atalhos de teclado](#atalhos-de-teclado):
 
@@ -398,7 +499,7 @@ As teclas que vêm de fábrica, e que se trocam em [Atalhos de teclado](#atalhos
 | Ctrl+C | copia o arquivo e o caminho: o Explorer cola um, um editor de texto cola o outro |
 | Ctrl+Shift+C | copia só o caminho |
 | Ctrl+X | recorta o arquivo |
-| F2 | renomeia |
+| F2 | renomeia, e com vários itens abre a tela do antes e depois |
 | Del, com a lista em foco | manda para a Lixeira |
 | Shift+Del, com a lista em foco | exclui de vez, depois de perguntar |
 | Alt+Enter | abre as propriedades |
@@ -422,6 +523,7 @@ As teclas que vêm de fábrica, e que se trocam em [Atalhos de teclado](#atalhos
 | Ctrl+Tab e Ctrl+Shift+Tab | passa para a próxima aba ou para a anterior |
 | Ctrl+N | abre outra janela |
 | Ctrl+S | exporta a lista |
+| Ctrl+O | abre uma lista guardada |
 | Ctrl+P | abre as opções |
 | Tab | passa pela busca, pelos filtros, pelas pastas, pela lista e pelo texto do painel |
 | F1 | mostra a ajuda, com exemplos para clicar |
@@ -454,6 +556,16 @@ O mesmo disco falso testa o serviço, com a conversa passando por um pipe de ver
 
 O mesmo disco falso também faz o papel do que não tem diário: ele muda ao acaso, é relido inteiro e comparado com o índice, entra e sai enquanto o outro segue em dia, e o resultado passa pela mesma conferência direta. A rede é testada com duas pessoas ligadas ao mesmo serviço: o que uma pôs não pode aparecer para a outra em busca nenhuma, uma lista estragada não derruba a que já valia, e religar o serviço não perde nada.
 
+A leitura do conteúdo é testada com documentos de verdade, em cada codificação e com o texto cortado bem na divisa entre dois pedaços, e o processo preso é cobrado de fora: ele não pode gravar, abrir outro programa nem sobrar depois do fim. As propriedades são lidas de uma foto e de um som de verdade, por esse mesmo processo, e as somas são conferidas com os valores publicados de cada conta.
+
+Renomear vários é testado com arquivos de verdade: dois que trocam de nome entre si, uma fila em que cada um fica com o nome do seguinte, e um arquivo preso no meio, que tem de fazer todos os outros voltarem. O nome ocupado é testado na ida e na volta, com arquivo e com pasta, e num caminho de mais de 260 letras, conferindo o conteúdo dos dois. Num caminho `\\localhost`, e com outro programa criando o arquivo durante a troca, foi conferido à mão, 300 vezes em cada lugar.
+
+O `snout-cli` é testado de fora, o programa inteiro conversando com um serviço de faz de conta sobre uma pasta criada na hora: o que ele escreve em cada formato, o código com que termina e a busca que precisa abrir os arquivos. A mudança no PATH é feita numa chave de teste, e confere que o resto do valor fica como estava e que só sai o que o Snout pôs. O aviso que o Windows espalha depois dela não tem teste.
+
+Uma lista guardada é escrita por ele e lida de volta sem o serviço e com um dos arquivos já apagado, e tem de responder igual. As datas são mudadas em arquivos de verdade, conferindo que só mudam as pedidas, e o texto delas é lido de volta em seis regiões.
+
+A busca pelo navegador é testada com conexões de verdade, só neste computador: o que chega torto é recusado, um endereço de fora não lê nada, um nome de arquivo com código não vira código na página, e com senha nada aparece antes dela, e sem senha uma pasta de rede que está no índice não aparece de jeito nenhum. Atender outros aparelhos não foi testado, porque abriria a pergunta do firewall. Também ficaram para conferir à mão a escolha da lista na janela de abrir arquivo, o terminal que se abre na pasta e colar numa planilha a linha copiada.
+
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 
 A lista das mudanças recentes também sai do disco falso, e é comparada com o que alguém que soubesse de cor cada pasta contaria, inclusive depois de um registro apagado passar a ser de outra pasta. Duas pastas de verdade, uma aberta e uma que não deixa olhar dentro, conferem que a permissão perguntada é a da pessoa e não a do serviço.
@@ -476,7 +588,7 @@ Com `-refs` no fim, o disco virtual é um só, em ReFS, do jeito que o Windows 1
 
 As pastas de rede foram conferidas à mão no programa instalado, com um caminho `\\localhost` deste mesmo computador: entrar, sumir, um arquivo novo aparecer no minuto seguinte, renomear pela janela e deixar de fora uma pasta de dentro. Um pendrive de verdade, com um pedaço em exFAT e outro em FAT, também foi conferido no programa instalado: as contagens bateram com as do Windows, um arquivo criado ou apagado por fora apareceu em até 2 segundos, um renomeado por fora levou 15, e com a janela aberta o Windows conseguiu reservar o disco, que é o que ele precisa para ejetar. Foi ejetando esse pendrive que apareceu que ele continuava na lista. A correção foi conferida com ele ainda encaixado, reiniciando o serviço, e o teste automático usa um aparelho de mentira para a mídia que sai com o serviço no ar. Faltou testar com outro computador na rede e com um servidor que cai no meio da leitura. O painel, a exportação e os repetidos foram vistos nos dois temas ou nos dois idiomas, e o painel também a 150%.
 
-Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, apertar a combinação de teclas, o seletor de pastas e o desenho das janelas. Copiar e mover pelo Explorer têm testes com arquivos de verdade, e o que envolve o seletor foi conferido à mão: um item, vários e 3 mil de uma vez, a mesma pasta, nomes repetidos, uma pasta para dentro dela mesma e o Snout fechado no meio de uma cópia de 6 GB. Faltou ver o pedido de administrador ao levar algo para uma pasta protegida, e o Ctrl+Z depois de uma cópia ou de um atalho. Os atalhos foram conferidos com um, seis e 300 itens, com o Snout fechado logo depois de pedir e com uma pasta que não aceita gravação. Os menus, os filtros, as buscas por tamanho e data, o histórico, os favoritos, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. A estrela e a seta do campo, e os botões, a lista e as caixas de marcar das opções, que acendem com o mouse em cima, foram vistos com o mouse de verdade nos dois temas. As linhas dos menus também, e neles foram conferidos as letras, as setas, Enter e Esc, um menu mais alto que o monitor, a troca de tema e de escala com a janela aberta e o que o Windows entrega a um leitor de tela, que é igual ao de antes. As telas também foram vistas a 125% e a 150%, e as páginas do instalador, com o andamento e o erro, num programa à parte que só fingia instalar. A tela de organizar os favoritos foi usada só pelo teclado e pelos botões, até esvaziar a lista, e aberta 25 vezes seguidas sem deixar memória para trás. As opções também foram conferidas, com o índice real, a combinação apertada com o Snout fechado e minimizado, e o instalador atualizando com ela em uso. Faltou reiniciar o computador para ver a espera começar com o Windows. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
+Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, apertar a combinação de teclas, o seletor de pastas e o desenho das janelas. Copiar e mover pelo Explorer têm testes com arquivos de verdade, e o que envolve o seletor foi conferido à mão. Guardar uma planilha e uma lista, abrir a lista de volta e desistir de cada pergunta também. Copiar e mover foram vistos com um item, vários e 3 mil de uma vez, a mesma pasta, nomes repetidos, uma pasta para dentro dela mesma e o Snout fechado no meio de uma cópia de 6 GB. Faltou ver o pedido de administrador ao levar algo para uma pasta protegida, e o Ctrl+Z depois de uma cópia ou de um atalho. Os atalhos foram conferidos com um, seis e 300 itens, com o Snout fechado logo depois de pedir e com uma pasta que não aceita gravação. Os menus, os filtros, as buscas por tamanho e data, o histórico, os favoritos, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. A estrela e a seta do campo, e os botões, a lista e as caixas de marcar das opções, que acendem com o mouse em cima, foram vistos com o mouse de verdade nos dois temas. As linhas dos menus também, e neles foram conferidos as letras, as setas, Enter e Esc, um menu mais alto que o monitor, a troca de tema e de escala com a janela aberta e o que o Windows entrega a um leitor de tela, que é igual ao de antes. As telas também foram vistas a 125% e a 150%, e as páginas do instalador, com o andamento e o erro, num programa à parte que só fingia instalar. A tela de organizar os favoritos foi usada só pelo teclado e pelos botões, até esvaziar a lista, e aberta 25 vezes seguidas sem deixar memória para trás. As opções também foram conferidas, com o índice real, a combinação apertada com o Snout fechado e minimizado, e o instalador atualizando com ela em uso. Faltou reiniciar o computador para ver a espera começar com o Windows. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
 
 A instalação foi conferida à mão em 28/12/2026, pela janela e em silêncio: instalar, atualizar com o serviço no ar, remover com a busca aberta sem deixar pasta, atalho nem registro, e derrubar o serviço para ver o Windows religá-lo em 5 segundos. Não foi testado responder "Não" ao pedido de administrador, que o Windows daqui está configurado para não fazer, nem um monitor com outra escala. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
 

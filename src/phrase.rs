@@ -5,6 +5,7 @@
 use crate::fold::folded;
 use crate::how::How;
 use crate::terms::{self, Head, Kin, Same, What};
+use std::cell::OnceCell;
 use std::ops::Range;
 
 /// Grupos dentro de grupos. Ninguém chega perto disso escrevendo, e sem um limite um texto feito só de `<` esgotaria a pilha.
@@ -91,13 +92,14 @@ impl Term {
     }
 
     /// Se a palavra seguinte ainda faz parte deste termo, como em `tamanho:> 1 gb`.
-    fn goes_on(&self, next: &str) -> bool {
+    pub(crate) fn goes_on(&self, next: &str) -> bool {
         let is_open = self.text.ends_with([':', '>', '<', '=']) || self.text.ends_with("..");
         match self.what {
             Some(What::Size) => {
                 let ends_in_number = self.text.ends_with(|c: char| c.is_ascii_digit());
                 is_open || (ends_in_number && terms::is_unit(&simple(next)))
             }
+            Some(What::Local(_)) => is_open || self.text.len() == self.start,
             Some(what) if what.compares() => is_open,
             Some(
                 What::Inside
@@ -203,6 +205,22 @@ struct Reader<'a> {
     is_or: bool,
     is_not: bool,
     from: Option<usize>,
+    /// Onde há um termo que só quem abre os arquivos responde. Só se procura quando aparece um parêntese.
+    locals: OnceCell<Vec<usize>>,
+}
+
+/// Os lugares do texto, fora das aspas, em que começa um termo desses.
+fn locals(text: &str) -> Vec<usize> {
+    let (mut out, mut is_quoted, mut before) = (Vec::new(), false, ' ');
+    for (at, letter) in text.char_indices() {
+        let is_start = before.is_whitespace() || "(<!|".contains(before);
+        if is_start && !is_quoted && terms::is_local(&text[at..]) {
+            out.push(at);
+        }
+        is_quoted ^= letter == '"';
+        before = letter;
+    }
+    out
 }
 
 impl Reader<'_> {
@@ -332,6 +350,13 @@ impl Reader<'_> {
                 break;
             }
         }
+        // Nome nenhum tem o `:` de um `conteúdo:`, então os parênteses em volta de um não são parte de um nome.
+        let locals = self.locals.get_or_init(|| locals(self.text));
+        let next = locals.partition_point(|at| *at <= self.at);
+        let until = self.at + 1 + end.unwrap_or(rest.len());
+        if locals.get(next).is_some_and(|at| *at < until) {
+            return true;
+        }
         // Ainda sem o fim, só o `|` diz que é um grupo.
         let Some(end) = end else {
             return has_option;
@@ -417,7 +442,9 @@ impl Reader<'_> {
             let is_end = |c: char| c.is_whitespace() || "|\"<>)!".contains(c);
             let len = signs + bare.find(is_end).unwrap_or(bare.len());
             let compares = term.what.is_some_and(What::compares);
-            if len == 0 || (signs > 0 && !compares) || !term.goes_on(&next[..len]) {
+            let is_quoted = matches!(term.what, Some(What::Local(_))) && next.starts_with('"');
+            let is_over = len == 0 && !is_quoted;
+            if is_over || (signs > 0 && !compares) || !term.goes_on(&next[..len]) {
                 break;
             }
             self.at += rest.len() - next.len();
@@ -433,7 +460,7 @@ impl Reader<'_> {
 
     /// Lê até onde a palavra acaba. A primeira letra é sempre dela.
     fn word(&mut self, term: &mut Term) {
-        if term.how.regex && matches!(term.what, None | Some(What::Files | What::Folders)) {
+        if term.how.regex && term.what.is_none_or(What::takes_regex) {
             return self.expression(term);
         }
         let start = self.at;

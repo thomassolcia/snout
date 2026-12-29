@@ -3,7 +3,7 @@
 //! O valor `Window`, que guarda o tamanho e as colunas da janela, tem os campos em posições fixas, e uma versão antiga recusa um que cresceu. Separadas, uma versão que não conhece uma preferência passa por ela sem ver, e a que conhece encontra tudo no lugar.
 
 use crate::pipe::wide;
-use crate::setup::WINDOW;
+use crate::setup::{LIST_WINDOW, WINDOW};
 use std::io;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND};
 use windows_sys::Win32::System::Registry::{
@@ -66,20 +66,27 @@ pub fn write(key: &str, name: &str, kind: u32, data: Option<&[u8]>) -> io::Resul
     }
 }
 
-/// Conta a todas as janelas de busca abertas que uma preferência mudou. A desta thread já fica sabendo antes de a chamada voltar.
+/// Conta a todas as janelas abertas que uma preferência mudou. A desta thread já fica sabendo antes de a chamada voltar.
 pub fn announce() {
-    let mut window: HWND = std::ptr::null_mut();
-    loop {
-        // SAFETY: a classe é constante, a janela anterior nula quer dizer começar do início, e o aviso não leva endereço.
-        unsafe {
-            window = FindWindowExW(std::ptr::null_mut(), window, WINDOW, std::ptr::null());
-            if window.is_null() {
-                return;
-            }
-            if GetWindowThreadProcessId(window, std::ptr::null_mut()) == GetCurrentThreadId() {
-                SendMessageW(window, RELOAD, 0, 0);
-            } else {
-                PostMessageW(window, RELOAD, 0, 0);
+    tell_all(RELOAD);
+}
+
+/// Manda um aviso sem dados a todas as janelas abertas, também às das listas guardadas, que são de outros processos.
+pub fn tell_all(message: u32) {
+    for class in [WINDOW, LIST_WINDOW] {
+        let mut window: HWND = std::ptr::null_mut();
+        loop {
+            // SAFETY: a classe é constante, a janela anterior nula quer dizer começar do início, e o aviso não leva endereço.
+            unsafe {
+                window = FindWindowExW(std::ptr::null_mut(), window, class, std::ptr::null());
+                if window.is_null() {
+                    break;
+                }
+                if GetWindowThreadProcessId(window, std::ptr::null_mut()) == GetCurrentThreadId() {
+                    SendMessageW(window, message, 0, 0);
+                } else {
+                    PostMessageW(window, message, 0, 0);
+                }
             }
         }
     }
@@ -88,7 +95,61 @@ pub fn announce() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::Registry::{REG_SZ, RegDeleteTreeW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassExW, UnregisterClassW,
+        WNDCLASSEXW, WS_POPUP,
+    };
+
+    /// Um número que nenhuma versão do Snout usa, porque uma janela da pessoa também o recebe.
+    const NOTHING: u32 = WM_APP + 999;
+    static HEARD: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "system" fn hear(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if message == NOTHING {
+            HEARD.fetch_add(1, Relaxed);
+        }
+        // SAFETY: a mensagem é a que o Windows entregou.
+        unsafe { DefWindowProcW(window, message, w, l) }
+    }
+
+    #[test]
+    fn aviso_chega_nas_janelas_de_busca_e_nas_de_lista() {
+        for class in [WINDOW, LIST_WINDOW] {
+            let new = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(hear),
+                lpszClassName: class,
+                ..Default::default()
+            };
+            let none = std::ptr::null_mut();
+            HEARD.store(0, Relaxed);
+            // SAFETY: a classe e a janela são deste teste, que as desfaz no fim, e a janela nem chega a aparecer.
+            unsafe {
+                RegisterClassExW(&new);
+                let window = CreateWindowExW(
+                    0,
+                    class,
+                    std::ptr::null(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    none,
+                    none,
+                    none,
+                    std::ptr::null(),
+                );
+                tell_all(NOTHING);
+                DestroyWindow(window);
+                UnregisterClassW(class, none);
+            }
+            assert_eq!(HEARD.load(Relaxed), 1);
+        }
+    }
 
     #[test]
     fn numero_vai_e_volta_e_some_quando_volta_ao_de_fabrica() {

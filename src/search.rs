@@ -969,7 +969,8 @@ impl Query {
         };
         Some(match term.what {
             None | Some(What::Files | What::Folders) => return self.name_or_path(term, &value),
-            Some(What::Unknown | What::Kin(_)) => return None,
+            // Um termo que abre os arquivos não pode passar calado por quem não os abre.
+            Some(What::Unknown | What::Kin(_) | What::Local(_)) => return None,
             Some(What::Extension) => terms::extensions(&value)?.map(Test::Extension),
             Some(What::Size) => terms::sizes(&value)?.map(Test::Size),
             Some(What::Modified) => moment(Moment::Modified)?,

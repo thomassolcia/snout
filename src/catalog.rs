@@ -161,6 +161,18 @@ impl Catalog {
         self.recent.len() + self.changed.len() + self.moved.len()
     }
 
+    /// Tira da busca as pastas com registro daqui em diante. O caminho de quem está dentro delas continua o mesmo.
+    pub fn hide(&mut self, from: u32) {
+        let v = self.index.view();
+        for (at, record) in v.record.iter().enumerate() {
+            if *record >= from {
+                let item = v.folder_item(v.record_folder.get(at) as usize);
+                self.removed[item >> 6] |= 1 << (item & 63);
+            }
+        }
+        self.version += 1;
+    }
+
     /// Muda sempre que algo na lista muda. Igual ao de antes, uma busca já feita continua valendo.
     pub fn version(&self) -> u64 {
         self.version
@@ -186,6 +198,11 @@ impl Catalog {
     /// Se a referência tirada de uma lista feita em `version` ainda é do mesmo item.
     pub fn is_same(&self, item: u32, version: u64) -> bool {
         self.is_alive(item) && self.recent_at(item).is_none_or(|r| r.born <= version)
+    }
+
+    /// Se o item sumiu e voltou depois de `version`. Quem voltou pode ser outro arquivo com o mesmo nome.
+    pub(crate) fn came_back(&self, item: u32, version: u64) -> bool {
+        self.revived.get(&item).is_some_and(|at| *at > version)
     }
 
     /// Os itens que uma lista feita em `version` conhece por outra referência, porque trocaram de nome ou de pasta depois dela: a de antes e a de agora. Se outro arquivo já ocupou o nome antigo, é ele que vale para [`Catalog::is_same`], e o par não aparece aqui.

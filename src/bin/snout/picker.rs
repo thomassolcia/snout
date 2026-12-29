@@ -4,9 +4,10 @@
 
 use crate::actions::bytes_of;
 use crate::excluded;
-use crate::export::{self, List};
+use crate::export::{self, Extra, List};
 use crate::format::Local;
-use crate::shell::{self, NewFile, Question, Transfer};
+use crate::shell::{self, AnyFile, Question, Transfer};
+use snout::efu;
 use snout::panel::{Page, Panel, explain};
 use snout::pipe::wide;
 use snout::protocol::PIPE;
@@ -20,7 +21,8 @@ use windows_sys::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MB_ICONWARNING, PostMessageW, SendMessageW, WM_APP, WM_COPYDATA,
+    MB_ICONWARNING, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SendMessageW, WM_APP,
+    WM_COPYDATA,
 };
 use windows_sys::core::GUID;
 
@@ -39,6 +41,11 @@ pub const LINKED: u32 = WM_APP + 5;
 /// A exportação terminou. A mensagem leva quantos itens foram e, depois, se deu certo.
 pub const EXPORTED: u32 = WM_APP + 6;
 
+/// Quantos itens a exportação já leu, e de quantos. A janela responde se é para parar.
+pub const EXPORTING: u32 = WM_APP + 9;
+/// Uma janela ocupada demais para responder não segura a exportação mais do que isto, em milésimos.
+const REPLY_IN: u32 = 1000;
+
 /// Um arquivo mudou de lugar ou de nome, ou sumiu, por ordem da janela. Onde não há diário, só relendo dá para ver.
 pub const CHANGED: u32 = WM_APP + 8;
 
@@ -53,16 +60,19 @@ pub enum Purpose {
     Link,
     /// Guarda a lista num arquivo.
     Export,
+    /// Pergunta qual lista guardada abrir.
+    List,
 }
 
 impl Purpose {
     /// Na ordem em que são declarados, que é o número de cada um na linha de comando.
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Folder,
         Self::Copy,
         Self::Move,
         Self::Link,
         Self::Export,
+        Self::List,
     ];
 }
 
@@ -75,22 +85,27 @@ pub struct Request {
     /// A janela que recebe a resposta e a que fica por baixo do seletor.
     pub reply: HWND,
     pub owner: HWND,
+    /// De quem é a lista que vai para o arquivo: do serviço ou de uma lista guardada.
+    pub pipe: String,
 }
 
 impl Request {
     pub fn arguments(&self) -> String {
         let (reply, owner) = (self.reply as isize, self.owner as isize);
         let purpose = self.purpose as usize;
-        format!("{ARGUMENT} {purpose} {} {reply} {owner}", self.count)
+        let (count, pipe) = (self.count, &self.pipe);
+        format!("{ARGUMENT} {purpose} {count} {reply} {owner} {pipe}")
     }
 
     fn read(mut words: impl Iterator<Item = String>) -> Option<Self> {
-        let mut next = || words.next()?.parse::<isize>().ok();
+        let mut number = || words.next()?.parse::<isize>().ok();
+        let mut next = || number();
         Some(Self {
             purpose: *Purpose::ALL.get(usize::try_from(next()?).ok()?)?,
             count: usize::try_from(next()?).ok()?,
             reply: next()? as HWND,
             owner: next()? as HWND,
+            pipe: words.next().unwrap_or_else(|| PIPE.to_owned()),
         })
     }
 
@@ -100,15 +115,28 @@ impl Request {
             Purpose::Copy => (t.copy_into, Some(t.copy_here), DESTINATIONS),
             Purpose::Move => (t.move_into, Some(t.move_here), DESTINATIONS),
             Purpose::Export => (t.export_title, None, LISTS),
+            Purpose::List => (t.open_list_title, None, LISTS),
         };
-        let file = (self.purpose == Purpose::Export).then(|| NewFile {
-            name: wide(&format!("{}.csv", t.export_name)),
-            extension: wide("csv"),
-            types: vec![
-                [wide(t.export_sheet), wide("*.csv")],
-                [wide(t.export_paths), wide("*.txt")],
-            ],
-        });
+        let efu = |name| [wide(name), wide(&format!("*.{}", efu::EXTENSION))];
+        let file = match self.purpose {
+            Purpose::Export => Some(AnyFile {
+                is_new: true,
+                name: wide(&format!("{}.csv", t.export_name)),
+                extension: wide("csv"),
+                types: vec![
+                    [wide(t.export_sheet), wide("*.csv")],
+                    [wide(t.export_paths), wide("*.txt")],
+                    efu(t.export_efu),
+                ],
+            }),
+            Purpose::List => Some(AnyFile {
+                is_new: false,
+                name: wide(""),
+                extension: wide(efu::EXTENSION),
+                types: vec![efu(t.list_types)],
+            }),
+            _ => None,
+        };
         let items = if self.count == 1 { t.item } else { t.items };
         let count = Local::current().count(self.count as u64);
         Question {
@@ -135,7 +163,7 @@ fn unpack(bytes: &[u8]) -> Vec<Vec<u16>> {
 pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
     let request = Request::read(words).ok_or(io::ErrorKind::InvalidInput)?;
     let mut bytes = Vec::new();
-    if request.purpose != Purpose::Folder {
+    if ![Purpose::Folder, Purpose::List].contains(&request.purpose) {
         io::stdin().read_to_end(&mut bytes)?;
     }
     shell::start();
@@ -147,11 +175,11 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
     let question = request.question(text());
     let folder = shell::pick(request.owner, &question)?.ok_or_else(gave_up)?;
     let is_move = match request.purpose {
-        Purpose::Folder => return answer(request.reply, &folder),
+        Purpose::Folder | Purpose::List => return answer(request.reply, &folder),
         Purpose::Export => {
-            let list = List::unpack(&bytes).ok_or(io::ErrorKind::InvalidInput)?;
+            let (extras, list) = export::unpack(&bytes).ok_or(io::ErrorKind::InvalidInput)?;
             answer(request.reply, &folder)?;
-            return export(&request, &folder, &list);
+            return export(&request, &folder, &extras, &list);
         }
         purpose => purpose == Purpose::Move,
     };
@@ -185,13 +213,26 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
 }
 
 /// Escreve o arquivo e conta à janela como foi. Ela já voltou a responder, porque a lista inteira do computador leva alguns segundos.
-fn export(request: &Request, path: &Path, list: &List) -> io::Result<()> {
-    let result = export::save(path, list, PIPE);
+fn export(request: &Request, path: &Path, extras: &[Extra], list: &List) -> io::Result<()> {
+    // Um número de janela pode ir para outra thread, mas o tipo dele não sabe disso.
+    let (reply, count) = (request.reply as isize, request.count as isize);
+    let tell = |done: usize| {
+        let mut is_over = 0;
+        // SAFETY: a chamada só leva dois números, e uma janela que já fechou não responde.
+        unsafe {
+            let how = SMTO_ABORTIFHUNG;
+            let to = reply as HWND;
+            SendMessageTimeoutW(to, EXPORTING, done, count, how, REPLY_IN, &mut is_over);
+        }
+        is_over != 0
+    };
+    let result = export::save(path, extras, list, &request.pipe, &tell);
     let count = *result.as_ref().unwrap_or(&0);
     // SAFETY: a chamada só manda dois números, que uma janela que já fechou não recebe.
     unsafe { PostMessageW(request.reply, EXPORTED, count, result.is_ok() as isize) };
     let Err(trouble) = result else { return Ok(()) };
     let why = match trouble {
+        export::Trouble::Stopped => return Ok(()),
         export::Trouble::Service => text().export_lost.to_owned(),
         export::Trouble::File(error) => explain(&error),
     };
@@ -286,6 +327,7 @@ mod tests {
             reply: 0x1234 as HWND,
             // Um número de janela pode vir negativo.
             owner: -56_isize as HWND,
+            pipe: PIPE.into(),
         }
     }
 
@@ -298,7 +340,14 @@ mod tests {
             assert_eq!(words.next().as_deref(), Some(ARGUMENT));
             assert_eq!(Request::read(words), Some(sent));
         }
-        for wrong in ["", "1 2 3", "5 1 1 1", "-1 1 1 1", "copy 1 1 1", "1 -1 1 1"] {
+        for wrong in [
+            "",
+            "1 2 3",
+            "9 1 1 1 x",
+            "-1 1 1 1 x",
+            "copy 1 1 1 x",
+            "1 -1 1 1 x",
+        ] {
             let words = wrong.split(' ').map(str::to_owned);
             assert_eq!(Request::read(words), None, "{wrong}");
         }
@@ -322,7 +371,9 @@ mod tests {
             // Só a exportação pergunta por um arquivo, e o nome sugerido já traz a extensão.
             assert!(request(Purpose::Copy, 1).question(t).file.is_none());
             let file = request(Purpose::Export, 1).question(t).file.unwrap();
-            assert!(file.name.ends_with(&wide(".csv")) && file.types.len() == 2);
+            assert!(file.name.ends_with(&wide(".csv")) && file.types.len() == 3 && file.is_new);
+            let file = request(Purpose::List, 0).question(t).file.unwrap();
+            assert!(!file.is_new && file.types.len() == 1);
         }
     }
 

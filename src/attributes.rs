@@ -37,7 +37,7 @@ pub const KEPT: u32 = {
 };
 
 /// Com os que não são guardados de volta ao lugar.
-fn full(kept: u32, is_dir: bool) -> u32 {
+pub fn full(kept: u32, is_dir: bool) -> u32 {
     match (kept, is_dir) {
         (kept, true) => kept | DIRECTORY,
         (0, false) => NORMAL,

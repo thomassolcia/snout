@@ -43,15 +43,53 @@ enum Block {
     /// Uma escolha entre várias, lado a lado.
     Choice(fn(&Text) -> &'static str, &'static [Command]),
     /// O que tem uma tela só para si, com uma linha que diz o que há nela e o botão que a abre.
+    Another(Another),
+}
+
+#[derive(Clone, Copy)]
+enum Another {
     Shortcuts,
     Drives,
+    Web,
+}
+
+impl Another {
+    #[cfg(test)]
+    const ALL: [Self; 3] = [Self::Shortcuts, Self::Drives, Self::Web];
+
+    /// O título, o que há na tela e o que o botão diz.
+    fn words(self, t: &Text) -> [&'static str; 3] {
+        match self {
+            Self::Shortcuts => [t.shortcuts_title, t.shortcuts_about, t.shortcuts_change],
+            Self::Drives => [t.drives_title, t.drives_about, t.drives_open],
+            Self::Web => [t.web_title, t.web_about, t.shortcuts_change],
+        }
+    }
+
+    fn id(self) -> usize {
+        match self {
+            Self::Shortcuts => SHORTCUTS,
+            Self::Drives => DRIVES,
+            Self::Web => WEB,
+        }
+    }
+
+    /// O que abre a mesma tela pelo menu.
+    #[cfg(test)]
+    fn command(self) -> Command {
+        match self {
+            Self::Shortcuts => Command::Shortcuts,
+            Self::Drives => Command::Drives,
+            Self::Web => Command::Web,
+        }
+    }
 }
 
 /// O que há em cada parte, na ordem de `Text::parts`.
-const PARTS: [&[Block]; 5] = [
+const PARTS: [&[Block]; 6] = [
     &[
         Block::Key,
-        Block::Shortcuts,
+        Block::Another(Another::Shortcuts),
         Block::Choice(
             |t| t.theme,
             &[
@@ -110,7 +148,11 @@ const PARTS: [&[Block]; 5] = [
     &[
         Block::Boxes(
             |t| t.history,
-            &[Command::KeepHistory, Command::Taste(Taste::Suggest)],
+            &[
+                Command::KeepHistory,
+                Command::Taste(Taste::Suggest),
+                Command::KeepRuns,
+            ],
         ),
         Block::Boxes(
             |t| t.comparing_title,
@@ -122,9 +164,16 @@ const PARTS: [&[Block]; 5] = [
                 Command::Compare(Manner::Regex),
             ],
         ),
-        Block::Drives,
+        Block::Another(Another::Drives),
     ],
     &[Block::Folders(Which::Out), Block::Folders(Which::Network)],
+    &[
+        Block::Boxes(
+            |t| t.outside_title,
+            &[Command::InExplorer, Command::InTerminal],
+        ),
+        Block::Another(Another::Web),
+    ],
 ];
 
 /// Medidas em pixels de uma tela a 100%. Cada bloco começa onde o de cima acaba: um título, uma explicação, o controle e o que aconteceu com ele.
@@ -144,7 +193,7 @@ impl Block {
             Self::Folders(_) => LISTS_NEWS + LINE,
             Self::Boxes(_, all) => TITLE + ROW * all.len() as i32,
             Self::Choice(..) => TITLE + ROW,
-            Self::Shortcuts | Self::Drives => TITLE + BUTTON,
+            Self::Another(_) => TITLE + BUTTON,
         }
     }
 }
@@ -181,6 +230,7 @@ const PARTS_LIST: usize = 10;
 const SHORTCUTS: usize = 11;
 /// Abre a tela dos discos.
 const DRIVES: usize = 12;
+const WEB: usize = 13;
 const FIRST_SWITCH: usize = 20;
 /// Cada lista de pastas, na ordem em que aparecem.
 #[derive(Clone, Copy, PartialEq)]
@@ -337,12 +387,13 @@ impl Maker<'_> {
         [key, forget, self.line("", INSIDE + BUTTON + TIGHT)]
     }
 
-    fn door(&mut self, title: &str, about: &str, open: &str, id: usize) {
+    fn another(&mut self, which: Another, t: &Text) {
+        let [title, about, open] = which.words(t);
         self.title(title);
         let about = self.form.line(about);
         let wide = ROOM - BUTTON_WIDTH - SMALL;
         self.put(about, [LEFT, self.top + TITLE, wide, BUTTON]);
-        self.button(open, id, TITLE);
+        self.button(open, which.id(), TITLE);
     }
 
     fn folders(&mut self, which: Which, t: &Text) -> Folders {
@@ -431,6 +482,10 @@ fn reason(t: &Text, flaw: &Flaw, name: &str) -> String {
 impl App {
     /// Abre a tela e só volta quando ela fecha.
     pub fn options(&self) {
+        if self.shelf.is_some() {
+            // As pastas que ela muda são as do computador, e esta janela só tem uma lista.
+            return super::warn_if(true);
+        }
         super::warn_if(Options::show(self).is_err());
     }
 
@@ -487,15 +542,7 @@ impl<'a> Options<'a> {
                     Block::Folders(which) => folders.push(maker.folders(*which, t)),
                     Block::Boxes(title, all) => maker.switches(title(t), all, false, t),
                     Block::Choice(title, all) => maker.switches(title(t), all, true, t),
-                    Block::Shortcuts => maker.door(
-                        t.shortcuts_title,
-                        t.shortcuts_about,
-                        t.shortcuts_change,
-                        SHORTCUTS,
-                    ),
-                    Block::Drives => {
-                        maker.door(t.drives_title, t.drives_about, t.drives_open, DRIVES);
-                    }
+                    Block::Another(which) => maker.another(*which, t),
                 }
                 maker.top += block.tall() + LARGE;
             }
@@ -718,6 +765,7 @@ impl<'a> Options<'a> {
             CLOSE => self.form.close(),
             SHORTCUTS => self.app.shortcuts(self.form.window),
             DRIVES => self.app.drives(self.form.window),
+            WEB => self.app.web(self.form.window),
             _ if id < PARTS_LIST => {
                 for folders in &self.folders {
                     let [_, add, take] = LISTS[folders.which as usize];
@@ -929,14 +977,12 @@ mod tests {
             for flaw in [Flaw::Key, Flaw::Few, Flaw::Types("ß".into()), Flaw::Taken] {
                 fits(&reason(t, &flaw, &name), ROOM);
             }
-            for (title, about) in [
-                (t.shortcuts_title, t.shortcuts_about),
-                (t.drives_title, t.drives_about),
-            ] {
+            for [title, about, open] in Another::ALL.map(|which| which.words(t)) {
                 ruler.fits(title, Letter::Strong, ROOM);
                 fits(about, ROOM - BUTTON_WIDTH - SMALL);
+                fits(open, BUTTON_WIDTH - LARGE);
             }
-            for label in [t.add, t.take, t.close, t.shortcuts_change, t.drives_open] {
+            for label in [t.add, t.take, t.close] {
                 fits(label, BUTTON_WIDTH - LARGE);
             }
             for block in PARTS.into_iter().flatten() {
@@ -968,7 +1014,7 @@ mod tests {
             }
         }
         assert!(!seen.is_empty());
-        for command in [Command::Shortcuts, Command::Drives] {
+        for command in Another::ALL.map(Another::command) {
             assert!(menu::is_listed(command), "{command:?}");
         }
     }

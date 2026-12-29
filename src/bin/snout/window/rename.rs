@@ -4,6 +4,7 @@
 
 use super::{App, Column, send};
 use crate::actions;
+use crate::batch::{FORBIDDEN, tidy};
 use crate::tastes::Taste;
 use snout::design::{NAME_LEAST, TIGHT};
 use snout::fold::to_utf16;
@@ -16,9 +17,6 @@ use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-
-/// O que o Windows não aceita em nome de arquivo.
-const FORBIDDEN: &str = "\\/:*?\"<>|";
 
 /// Quantas letras do nome vêm marcadas: sem a extensão, que quase nunca é o que se quer trocar.
 fn stem(row: &Row) -> usize {
@@ -33,8 +31,8 @@ fn stem(row: &Row) -> usize {
 
 /// O nome que vale depois da edição, ou `None` se não há o que mudar. O Windows ignora espaço e ponto no fim, e com eles o nome pareceria outro.
 fn new_name(old: &[u16], typed: &str) -> Option<String> {
-    let name = typed.trim_start().trim_end_matches([' ', '.']);
-    let is_same = name.encode_utf16().eq(old.iter().copied());
+    let name = tidy(typed);
+    let is_same = name == String::from_utf16_lossy(old);
     (!name.is_empty() && !is_same).then(|| name.to_owned())
 }
 
@@ -204,5 +202,9 @@ mod tests {
         assert_eq!(new_name(&old, "..."), None);
         assert_eq!(new_name(&old, " Nota.txt"), Some("Nota.txt".into()));
         assert_eq!(new_name(&old, ".env"), Some(".env".into()));
+        // Metade de um par de UTF-16 volta do campo como outra letra, sem ninguém ter escrito nada.
+        let odd = [u16::from(b'a'), 0xD800];
+        assert_eq!(new_name(&odd, &String::from_utf16_lossy(&odd)), None);
+        assert_eq!(new_name(&odd, "a"), Some("a".into()));
     }
 }

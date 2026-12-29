@@ -45,6 +45,16 @@ pub enum Within {
     Folders,
 }
 
+/// Uma palavra da lista de [`crate::local`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Local {
+    pub at: u8,
+    /// O valor pode ser um texto, e aí uma expressão regular vale nele.
+    pub is_text: bool,
+    /// Ou um número ou uma data, com um sinal antes.
+    pub compares: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
     Size,
@@ -90,6 +100,8 @@ pub enum What {
     Type,
     /// Um nome entre vários.
     List,
+    /// O que só se sabe abrindo o arquivo, e que por isso o serviço nunca responde.
+    Local(Local),
     /// Uma palavra seguida de `:` que não é nenhuma das conhecidas. Nome nenhum tem isso, então só pode ser um engano.
     Unknown,
 }
@@ -109,6 +121,15 @@ impl What {
                 | Self::Depth
                 | Self::Among(..)
                 | Self::Copies
+                | Self::Local(Local { compares: true, .. })
+        )
+    }
+
+    /// O valor pode ser uma expressão regular.
+    pub(crate) fn takes_regex(self) -> bool {
+        matches!(
+            self,
+            Self::Files | Self::Folders | Self::Local(Local { is_text: true, .. })
         )
     }
 }
@@ -225,7 +246,7 @@ impl Same {
     }
 }
 
-const NAMES: [(&str, What); 111] = [
+const NAMES: [(&str, What); 110] = [
     ("tamanho", What::Size),
     ("size", What::Size),
     ("data", What::Modified),
@@ -253,7 +274,6 @@ const NAMES: [(&str, What); 111] = [
     ("porgrupo", What::PerGroup),
     ("dupecount", What::PerGroup),
     ("len", What::Length),
-    ("length", What::Length),
     ("namelen", What::Length),
     ("namelength", What::Length),
     ("filenamelen", What::Length),
@@ -354,9 +374,36 @@ const NAMES: [(&str, What); 111] = [
     ("atributos", What::Attributes),
 ];
 
+#[cfg(test)]
+pub(crate) fn names() -> impl Iterator<Item = &'static str> {
+    NAMES.iter().map(|n| n.0)
+}
+
 fn known(name: &str) -> Option<What> {
     let known = NAMES.iter().find(|n| n.0 == name).map(|n| n.1);
-    known.or_else(|| Same::implied(name).map(|_| What::Repeated))
+    known
+        .or_else(|| local(name))
+        .or_else(|| Same::implied(name).map(|_| What::Repeated))
+}
+
+#[cfg(windows)]
+fn local(name: &str) -> Option<What> {
+    crate::local::known(name).map(What::Local)
+}
+
+#[cfg(not(windows))]
+fn local(_: &str) -> Option<What> {
+    None
+}
+
+/// Se o texto começa com uma palavra que só quem abre o arquivo responde.
+pub(crate) fn is_local(text: &str) -> bool {
+    // As palavras cabem com folga nisto, e um texto enorme sem nenhum espaço seria lido de novo a cada letra.
+    let near = text.floor_char_boundary(100);
+    matches!(
+        head(&text[..near], How::default()).what,
+        Some(What::Local(_))
+    )
 }
 
 /// As palavras de parentesco. Sozinhas, elas valem para o termo ou o grupo seguinte. Com outra palavra grudada, como em `childsize:` ou `pai-data:`, é ela que diz o que olhar no parente.
@@ -694,7 +741,7 @@ pub fn counts(value: &str) -> Option<Option<Limits>> {
 }
 
 /// Um valor escrito, como `10mb` ou `06/2024`.
-pub(crate) struct Point {
+pub struct Point {
     /// Para comparar com `>` e `<` e para as pontas de uma faixa.
     pub exact: Range<u64>,
     /// Para o valor sozinho.
@@ -702,7 +749,7 @@ pub(crate) struct Point {
 }
 
 /// O que `value` aceita, do primeiro número até antes do segundo. O primeiro `None` quer dizer que não deu para entender, e o de dentro que a pessoa ainda não escreveu o valor.
-fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Option<Range<u64>>> {
+pub fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Option<Range<u64>>> {
     if let Some((from, to)) = value.split_once("..") {
         let read = |text: &str| match text {
             "" => Some(None),
@@ -735,7 +782,7 @@ fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Option<
 }
 
 /// Os algarismos, e quantos deles vêm depois da vírgula. Um separador seguido de três algarismos é de milhar, como a lista mostra.
-pub(crate) fn number(text: &str) -> Option<(u64, u32)> {
+pub fn number(text: &str) -> Option<(u64, u32)> {
     let groups: Vec<&str> = text
         .trim_end_matches(['.', ','])
         .split(['.', ','])

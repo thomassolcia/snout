@@ -403,7 +403,9 @@ impl App {
 
     /// Cria ou desfaz o painel, conforme o que a pessoa escolheu.
     pub fn show_tree(&self) {
-        let (is_on, tree) = (self.tastes.get().has(Taste::Folders), &self.tree);
+        // As pastas são as dos discos, e as de uma lista guardada podem ser de outro computador.
+        let is_on = self.shelf.is_none() && self.tastes.get().has(Taste::Folders);
+        let tree = &self.tree;
         if is_on == tree.window().is_some() {
             return;
         }

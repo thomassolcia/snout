@@ -4,6 +4,7 @@
 
 use snout::kind::Kind;
 use snout::pipe::wide;
+use snout::property::LONGEST;
 use snout::protocol::MAX_TEXT;
 use snout::search::Order;
 use snout::setup::{WINDOW, show_window};
@@ -39,6 +40,8 @@ pub struct Start {
     pub kind: Option<Kind>,
     /// Sem nenhuma, vale a última que a pessoa usou.
     pub order: Option<(Order, bool)>,
+    /// A propriedade que ordena a lista no lugar de `order`, e se é da maior para a menor.
+    pub by: Option<(String, bool)>,
     pub place: Place,
     /// Já com a tela de opções aberta.
     pub options: bool,
@@ -113,7 +116,7 @@ impl Start {
         }
     }
 
-    /// Quatro números numa linha, com zero para o que não foi dito, e a busca depois dela.
+    /// Quatro números numa linha, com zero para o que não foi dito, a propriedade que ordena, se houver uma, e a busca depois dela.
     fn pack(&self) -> Vec<u8> {
         let place = self.place as usize;
         let kind = self.kind.map_or(0, |kind| kind as usize + 1);
@@ -121,16 +124,26 @@ impl Start {
             (order as usize) * 2 + is_descending as usize + 1
         });
         let options = self.options as u8;
-        format!("{place} {kind} {order} {options}\n{}", self.text).into_bytes()
+        let by = self
+            .by
+            .as_ref()
+            .map_or(String::new(), |(field, is_descending)| {
+                format!(" {}{field}", if *is_descending { '-' } else { '+' })
+            });
+        format!("{place} {kind} {order} {options}{by}\n{}", self.text).into_bytes()
     }
 
     /// Qualquer programa pode mandar uma mensagem destas, então o que não fizer sentido é recusado inteiro.
     fn unpack(raw: &[u8]) -> Option<Self> {
         let (head, text) = std::str::from_utf8(raw).ok()?.split_once('\n')?;
-        let mut numbers = head.split(' ').map(str::parse::<usize>);
-        let mut next = || numbers.next()?.ok();
+        let mut parts = head.split(' ');
+        let mut next = || parts.next()?.parse::<usize>().ok();
         let (place, kind, order) = (next()?, next()?, next()?);
         let options = next()? != 0;
+        let by = match parts.next() {
+            Some(by) => Some(property(by)?),
+            None => None,
+        };
         let kind = match kind.checked_sub(1) {
             Some(at) => Some(*Kind::ALL.get(at)?),
             None => None,
@@ -143,10 +156,20 @@ impl Start {
             text: text.replace(char::is_control, " "),
             kind,
             order,
+            by,
             place: *Place::ALL.get(place)?,
             options,
         })
     }
+}
+
+/// O sinal da ordem e o nome de uma propriedade, que nunca é mais do que letras, números e pontos.
+fn property(by: &str) -> Option<(String, bool)> {
+    let is_descending = by.starts_with('-');
+    let field = by.strip_prefix(['-', '+'])?;
+    let is_name = |c: char| c.is_ascii_alphanumeric() || ".-_".contains(c);
+    let is_good = !field.is_empty() && field.len() <= LONGEST && field.chars().all(is_name);
+    is_good.then(|| (field.to_owned(), is_descending))
 }
 
 /// O título da janela, que é como ela se chama na barra de tarefas. Com várias abertas, é a busca que diz qual é qual.
@@ -173,8 +196,18 @@ mod tests {
                 text: "ação \"nota fiscal\" 🎉".into(),
                 kind: Some(Kind::Picture),
                 order: Some((Order::Size, true)),
+                by: None,
                 place: Place::Window,
                 options: true,
+            },
+            Start {
+                text: "praia".into(),
+                by: Some(("Snout.Width".into(), true)),
+                ..Start::default()
+            },
+            Start {
+                by: Some(("System.Music.Artist".into(), false)),
+                ..Start::default()
             },
             Start {
                 kind: Some(Kind::ALL[0]),
@@ -196,6 +229,9 @@ mod tests {
             b"0 99 0 0\nfoto",
             b"0 0 99 0\nfoto",
             b"-1 0 0 0\nfoto",
+            b"0 0 0 0 Snout.Width\nfoto",
+            b"0 0 0 0 +\nfoto",
+            b"0 0 0 0 +a/b\nfoto",
             b"0 0 0 0\n\xFF",
         ] {
             assert_eq!(Start::unpack(bad), None, "{bad:?}");

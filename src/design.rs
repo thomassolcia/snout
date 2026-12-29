@@ -73,6 +73,10 @@ pub const OPTIONS_WIDE: i32 = 560;
 /// A lista das partes, à esquerda do que há em cada uma.
 pub const PARTS_WIDE: i32 = 168;
 pub const ORGANIZE_WIDE: i32 = 620;
+pub const MORE_WIDE: i32 = 620;
+pub const RENAME_WIDE: i32 = 720;
+pub const DATES_WIDE: i32 = 460;
+pub const WEB_WIDE: i32 = 560;
 pub const HELP_WIDE: i32 = 880;
 pub const LATEST_WIDE: i32 = 880;
 /// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
@@ -115,6 +119,8 @@ pub mod sign {
     pub const REVEAL: u16 = 0xE838;
     pub const LINK: u16 = 0xE71B;
     pub const RENAME: u16 = 0xE8AC;
+    /// Um calendário com um relógio.
+    pub const DATES: u16 = 0xEC92;
     pub const DELETE: u16 = 0xE74D;
     /// Do que apaga sem volta.
     pub const ERASE: u16 = 0xE75C;
@@ -128,7 +134,14 @@ pub mod sign {
     /// Uma etiqueta para o nome, e um `C:\` para o caminho.
     pub const COPY_NAME: u16 = 0xE8EC;
     pub const COPY_PATH: u16 = 0xE756;
+    /// Uma prancheta com linhas.
+    pub const COPY_MORE: u16 = 0xF0E3;
+    /// Uma janela com ferramentas.
+    pub const TERMINAL: u16 = 0xEC7A;
     pub const EXPORT: u16 = 0xEDE1;
+    pub const STOP: u16 = 0xE71A;
+    /// Livros numa estante, para uma lista guardada.
+    pub const SAVED: u16 = 0xE8F1;
     pub const SELECT_ALL: u16 = 0xE8B3;
     pub const INVERT: u16 = 0xE746;
     pub const OPTIONS: u16 = 0xE713;
@@ -180,6 +193,11 @@ pub mod sign {
     pub const SIZE: u16 = 0xED5E;
     pub const DATE: u16 = 0xE787;
     pub const REPEATED: u16 = 0xE81E;
+    /// Uma folha com uma lupa.
+    pub const INSIDE: u16 = 0xE8BC;
+    pub const WARNING: u16 = 0xE7BA;
+    /// Uma janela saindo para fora.
+    pub const OUTSIDE: u16 = 0xE8A7;
     pub const HISTORY: u16 = 0xE81C;
     pub const COMPARING: u16 = 0xE8D2;
     pub const STAR_OFF: u16 = 0xE8D9;
@@ -309,7 +327,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 26] = [
+    const FOLLOWERS: [&str; 31] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -317,6 +335,8 @@ mod tests {
         "bin/snout/window/bar.rs",
         "bin/snout/window/choice.rs",
         "bin/snout/window/columns.rs",
+        "bin/snout/window/dates.rs",
+        "bin/snout/window/extras.rs",
         "bin/snout/window/field.rs",
         "bin/snout/window/filters.rs",
         "bin/snout/window/drives.rs",
@@ -326,15 +346,18 @@ mod tests {
         "bin/snout/window/help.rs",
         "bin/snout/window/latest.rs",
         "bin/snout/window/hints.rs",
+        "bin/snout/window/more.rs",
         "bin/snout/window/options.rs",
         "bin/snout/window/organize.rs",
         "bin/snout/window/popup.rs",
         "bin/snout/window/press.rs",
         "bin/snout/window/preview.rs",
         "bin/snout/window/rename.rs",
+        "bin/snout/window/rename_many.rs",
         "bin/snout/window/shortcuts.rs",
         "bin/snout/window/strip.rs",
         "bin/snout/window/tree.rs",
+        "bin/snout/window/web.rs",
         "bin/snout/window/zoom.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.

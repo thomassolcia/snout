@@ -36,6 +36,8 @@ use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 
 /// Quem está usando o computador pode conversar, mas não criar outra ponta do canal: com isso um programa comum se passaria pelo serviço. Só o sistema, administradores e quem abriu o canal podem.
 const ACCESS: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12008b;;;IU)";
+/// O mesmo sem as outras pessoas, para o que só interessa a quem abriu o canal.
+const PRIVATE: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)";
 const BUFFER: u32 = 64 << 10;
 
 pub fn wide(text: &str) -> Vec<u16> {
@@ -92,8 +94,17 @@ pub struct Listener {
 impl Listener {
     /// Falha se o canal já existir, seja de outro serviço igual ou de um impostor.
     pub fn new(name: &str) -> io::Result<Self> {
+        Self::with(name, ACCESS)
+    }
+
+    /// Um canal em que ninguém mais do computador entra.
+    pub fn private(name: &str) -> io::Result<Self> {
+        Self::with(name, PRIVATE)
+    }
+
+    fn with(name: &str, access: &str) -> io::Result<Self> {
         let name = wide(name);
-        let access = Access::new(ACCESS)?;
+        let access = Access::new(access)?;
         let next = create(&name, &access, FILE_FLAG_FIRST_PIPE_INSTANCE)?;
         Ok(Self { name, access, next })
     }
