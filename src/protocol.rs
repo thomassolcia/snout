@@ -5,6 +5,7 @@
 //! O disco muda sozinho, e com ele a posição dos itens. Por isso cada lista tem um número, e quem fala de posições diz também de que lista elas são.
 
 use crate::calendar::Habits;
+use crate::changes::{Event, News};
 use crate::chosen::{Chosen, MAX_RANGES, Selection};
 use crate::how::Manners;
 use crate::kind::Kind;
@@ -30,6 +31,8 @@ pub const MAX_SHARED: usize = 10;
 /// Quanto da lista de uma delas vai em cada pedido.
 pub const PIECE: usize = 256 << 10;
 const _: () = assert!(4 + (32 << 10) * 3 + PIECE < MAX_RANGES * 8);
+/// Linhas na lista do que mudou por último.
+pub const MAX_NEWS: u32 = 1000;
 /// Um caminho do Windows tem até 32 mil letras, e a resposta precisa caber mesmo que todas as linhas sejam assim.
 pub const MAX_REPLY: usize = 64 << 20;
 
@@ -84,6 +87,11 @@ pub enum Ask {
         is_last: bool,
         /// Quanto tempo a leitura levou, em milésimos.
         cost: u32,
+    },
+    /// O que mudou por último, com todas estas palavras no nome ou na pasta e fora das pastas `without`. Só `count` vale aqui.
+    News {
+        words: String,
+        without: Vec<String>,
     },
 }
 
@@ -142,6 +150,8 @@ pub enum Reply {
     /// Quais das pastas de rede já está na hora de ler, na ordem em que vieram.
     Due(Vec<bool>),
     Done,
+    /// Da mais nova para a mais antiga.
+    News(Vec<News>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -182,6 +192,29 @@ impl<'a> Reader<'a> {
     fn text(&mut self) -> Option<Vec<u8>> {
         let len = self.u32()? as usize;
         self.bytes(len).map(<[u8]>::to_vec)
+    }
+
+    /// O texto de uma busca, que é o que vem no fim do pedido.
+    fn words(&mut self) -> Option<String> {
+        let text = std::mem::take(&mut self.0);
+        let is_short = text.len() <= MAX_TEXT;
+        String::from_utf8(is_short.then_some(text)?.to_vec()).ok()
+    }
+
+    fn news(&mut self) -> Option<News> {
+        let event = *Event::ALL.get(self.u8()? as usize)?;
+        let marks = self.u8()?;
+        Some(News {
+            event,
+            is_dir: marks & 1 != 0,
+            time: self.u32()?,
+            name: self.text()?,
+            folder: self.text()?,
+            before: match marks & 2 {
+                0 => None,
+                _ => Some((self.text()?, self.text()?)),
+            },
+        })
     }
 
     fn folder(&mut self) -> Option<String> {
@@ -243,6 +276,18 @@ fn put_text(out: &mut Vec<u8>, text: &[u8]) {
     out.extend(text);
 }
 
+fn put_news(out: &mut Vec<u8>, news: &News) {
+    let marks = news.is_dir as u8 | (news.before.is_some() as u8) << 1;
+    out.extend([news.event as u8, marks]);
+    out.extend(news.time.to_le_bytes());
+    put_text(out, &news.name);
+    put_text(out, &news.folder);
+    if let Some((name, folder)) = &news.before {
+        put_text(out, name);
+        put_text(out, folder);
+    }
+}
+
 fn put_folders(out: &mut Vec<u8>, folders: &[String]) {
     out.push(folders.len() as u8);
     for folder in folders {
@@ -296,6 +341,7 @@ impl Request {
             Ask::Share {
                 is_first, is_last, ..
             } => vec![5, *is_first as u8, *is_last as u8, 0],
+            Ask::News { .. } => vec![10, 0, 0, 0],
         };
         out.extend(self.list.to_le_bytes());
         out.extend(self.first.to_le_bytes());
@@ -320,6 +366,10 @@ impl Request {
                 put_text(&mut out, folder.as_bytes());
                 out.extend(bytes);
             }
+            Ask::News { words, without } => {
+                put_folders(&mut out, without);
+                out.extend(words.as_bytes());
+            }
         }
         out
     }
@@ -334,10 +384,7 @@ impl Request {
             0 => Ask::Search(Search {
                 habits: Habits::decode(from.u8()?)?,
                 without: from.folders(MAX_WITHOUT)?,
-                text: match from.0 {
-                    text if text.len() > MAX_TEXT => return None,
-                    text => std::str::from_utf8(text).ok()?.to_owned(),
-                },
+                text: from.words()?,
                 kind: match only {
                     0 => None,
                     n => Some(*Kind::ALL.get(n as usize - 1)?),
@@ -359,6 +406,10 @@ impl Request {
                 bytes: from.0.to_vec(),
                 is_first: order != 0,
                 is_last: descending != 0,
+            },
+            10 => Ask::News {
+                without: from.folders(MAX_WITHOUT)?,
+                words: from.words()?,
             },
             _ => return None,
         };
@@ -399,6 +450,12 @@ impl Reply {
                 out
             }
             Self::Done => vec![6],
+            Self::News(news) => {
+                let mut out = vec![10];
+                out.extend((news.len() as u32).to_le_bytes());
+                news.iter().for_each(|one| put_news(&mut out, one));
+                out
+            }
         }
     }
 
@@ -423,6 +480,13 @@ impl Reply {
                 Self::Due(from.bytes(count)?.iter().map(|b| *b != 0).collect())
             }
             6 => Self::Done,
+            10 => {
+                let count = from.u32()?;
+                if count > MAX_NEWS {
+                    return None;
+                }
+                Self::News((0..count).map(|_| from.news()).collect::<Option<_>>()?)
+            }
             _ => return None,
         })
     }
@@ -519,6 +583,14 @@ mod tests {
                 is_last: false,
                 cost: 70_000,
             },
+            Ask::News {
+                words: "São João".into(),
+                without: vec![r"C:\Windows".into()],
+            },
+            Ask::News {
+                words: String::new(),
+                without: Vec::new(),
+            },
         ]
         .into_iter()
         .chain(kinds)
@@ -543,6 +615,14 @@ mod tests {
             attributes: 0x22,
             name: name.into(),
             folder: folder.into(),
+        };
+        let news = |before, is_dir| News {
+            event: Event::Moved,
+            is_dir,
+            time: 1_700_000_000,
+            name: "ação.txt".into(),
+            folder: "C:".into(),
+            before,
         };
         let rows = vec![
             row("C:", "", true),
@@ -569,6 +649,11 @@ mod tests {
             Reply::Gone,
             Reply::Due(vec![true, false]),
             Reply::Done,
+            Reply::News(Vec::new()),
+            Reply::News(vec![
+                news(None, false),
+                news(Some(("b".into(), "D:".into())), true),
+            ]),
         ]
     }
 

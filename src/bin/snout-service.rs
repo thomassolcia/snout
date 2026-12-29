@@ -38,6 +38,8 @@ fn main() {
 #[cfg(windows)]
 mod cli {
     use snout::catalog::Catalog;
+    use snout::changes::{Latest, REASONS};
+    use snout::protocol::MAX_NEWS;
     use snout::search::{Order, Query};
     use snout::volume::{Volume, index_volumes};
     use std::io::{self, BufRead, Write};
@@ -52,7 +54,7 @@ mod cli {
   snout-service index <index> <letters...>   read the volumes and write the index (administrator)
   snout-service search <index> <terms...>    search a written index
   snout-service watch <index>                follow changes and answer searches typed here (administrator)
-                                             :order name|path|size|date   :memory   :merge   :quit";
+                                             :order name|path|size|date   :news [words...]   :memory   :merge   :quit";
 
     const SHOWN: usize = 20;
     /// Acima disso as mudanças em memória pesam mais que o custo de gravar um índice novo.
@@ -189,6 +191,21 @@ mod cli {
                 Some(":order accessed") => order = Order::Accessed,
                 Some(":order changed") => order = Order::Seen,
                 Some(":order attributes") => order = Order::Attributes,
+                Some(text) if text.starts_with(":news") => {
+                    let start = Instant::now();
+                    let latest = Latest::read(&catalog, |volume, read| {
+                        let at = letters.iter().position(|l| *l as u32 == volume.letter);
+                        at.map_or(Ok(()), |at| disks[at].recent(REASONS, read))
+                    });
+                    let news = latest.tell(&text[5..], &[], MAX_NEWS as usize, |_| true);
+                    let time = start.elapsed();
+                    for one in news.iter().take(SHOWN) {
+                        let folder = String::from_utf8_lossy(&one.folder);
+                        let name = String::from_utf8_lossy(&one.name);
+                        println!("{:?}  {folder}\\{name}", one.event);
+                    }
+                    println!("{} changes in {time:.2?}", news.len());
+                }
                 Some(text) if text.starts_with(':') => println!("{USAGE}"),
                 Some(text) => answer(&catalog, text, order)?,
             }

@@ -1,7 +1,7 @@
 //! O canal entre a janela e o serviço: um pipe com nome, que só existe dentro desta máquina.
 
 use crate::build::hash;
-use crate::server::Caller;
+use crate::server::{Caller, Sight};
 use std::fs::File;
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
@@ -15,11 +15,15 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{
-    GetLengthSid, GetTokenInformation, PSECURITY_DESCRIPTOR, RevertToSelf, SECURITY_ATTRIBUTES,
-    TOKEN_QUERY, TOKEN_USER, TokenUser,
+    AccessCheck, DACL_SECURITY_INFORMATION, GENERIC_MAPPING, GROUP_SECURITY_INFORMATION,
+    GetKernelObjectSecurity, GetLengthSid, GetTokenInformation, OWNER_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, RevertToSelf, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_WRITE_DATA, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
+    FILE_ALL_ACCESS, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_FIRST_PIPE_INSTANCE,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    FILE_LIST_DIRECTORY, FILE_WRITE_DATA, PIPE_ACCESS_DUPLEX, READ_CONTROL,
+    SECURITY_IDENTIFICATION,
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
@@ -138,27 +142,82 @@ fn create(name: &[u16], access: &Access, flags: u32) -> io::Result<File> {
     Ok(File::from(unsafe { OwnedHandle::from_raw_handle(handle) }))
 }
 
-impl Caller for File {
-    /// O número sai da conta do Windows com que a janela foi aberta, e quem o diz é o próprio Windows, não ela.
-    fn owner(&self) -> Option<u64> {
-        let mut token = std::ptr::null_mut();
-        // SAFETY: o identificador é válido. Entre as duas chamadas esta thread se passa pela outra ponta, só para o Windows dizer quem ela é.
-        let ok = unsafe {
-            if ImpersonateNamedPipeClient(self.as_raw_handle()) == 0 {
-                return None;
-            }
-            let ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token);
-            // Continuar no lugar de outra pessoa seria pior do que parar.
-            if RevertToSelf() == 0 {
-                std::process::abort();
-            }
-            ok
-        };
-        if ok == 0 {
+/// Com que conta e com que direitos a outra ponta foi aberta. Quem diz é o próprio Windows, não ela.
+fn token(pipe: &File) -> Option<OwnedHandle> {
+    let mut token = std::ptr::null_mut();
+    // SAFETY: o identificador é válido. Entre as duas chamadas esta thread se passa pela outra ponta, só para o Windows dizer quem ela é.
+    let ok = unsafe {
+        if ImpersonateNamedPipeClient(pipe.as_raw_handle()) == 0 {
             return None;
         }
-        // SAFETY: o identificador acabou de ser criado e ninguém mais é dono dele.
-        let token = unsafe { OwnedHandle::from_raw_handle(token) };
+        let ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token);
+        // Continuar no lugar de outra pessoa seria pior do que parar.
+        if RevertToSelf() == 0 {
+            std::process::abort();
+        }
+        ok
+    };
+    // SAFETY: o identificador acabou de ser criado e ninguém mais é dono dele.
+    (ok != 0).then(|| unsafe { OwnedHandle::from_raw_handle(token) })
+}
+
+/// Se quem tem este `token` pode ver o que há nesta pasta. A pasta é aberta só para ler as permissões dela, e uma que não abre nem para isso não é mostrada a ninguém.
+fn can_list(token: &OwnedHandle, folder: &str) -> bool {
+    let far = folder
+        .strip_prefix(r"\\")
+        .map(|rest| format!(r"\\?\UNC\{rest}\"));
+    let path = far.unwrap_or_else(|| format!(r"\\?\{folder}\"));
+    let opened = File::options()
+        .access_mode(READ_CONTROL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path);
+    let Ok(opened) = opened else {
+        return false;
+    };
+    let what = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+    let (mut len, none) = (0, std::ptr::null_mut());
+    // SAFETY: a primeira chamada só diz o tamanho, e a segunda preenche um buffer que o tem.
+    let security = unsafe {
+        GetKernelObjectSecurity(opened.as_raw_handle(), what, none, 0, &mut len);
+        let mut security = vec![0u64; (len as usize).div_ceil(8)];
+        let to = security.as_mut_ptr().cast();
+        if GetKernelObjectSecurity(opened.as_raw_handle(), what, to, len, &mut len) == 0 {
+            return false;
+        }
+        security
+    };
+    let rights = GENERIC_MAPPING {
+        GenericRead: FILE_GENERIC_READ,
+        GenericWrite: FILE_GENERIC_WRITE,
+        GenericExecute: FILE_GENERIC_EXECUTE,
+        GenericAll: FILE_ALL_ACCESS,
+    };
+    let mut used = [0u64; 16];
+    let (mut used_len, mut granted, mut is_fine) = (size_of_val(&used) as u32, 0, 0);
+    // SAFETY: as permissões vieram do Windows, o token é de quem se passa por alguém, e os tamanhos são os dos buffers.
+    let ok = unsafe {
+        AccessCheck(
+            security.as_ptr().cast_mut().cast(),
+            token.as_raw_handle(),
+            FILE_LIST_DIRECTORY,
+            &rights,
+            used.as_mut_ptr().cast(),
+            &mut used_len,
+            &mut granted,
+            &mut is_fine,
+        )
+    };
+    ok != 0 && is_fine != 0
+}
+
+impl Caller for File {
+    fn sight(&self) -> Option<Sight> {
+        let token = token(self)?;
+        Some(Box::new(move |folder| can_list(&token, folder)))
+    }
+
+    fn owner(&self) -> Option<u64> {
+        let token = token(self)?;
         // Cabe a maior conta que existe, de 68 bytes, depois da estrutura.
         let mut out = [0u64; 16];
         let mut len = 0;
@@ -205,6 +264,41 @@ pub fn connect(name: &str) -> io::Result<File> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    /// Quem não pode abrir uma pasta não pode saber por nós o que aconteceu nela, nem que seja o dono de outra.
+    #[test]
+    fn pasta_fechada_nao_e_vista_por_quem_nao_pode() {
+        use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+        let base = std::env::temp_dir().join(format!("snout-vista-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("aberta")).unwrap();
+        let closed = base.join("fechada");
+        let access = Access::new("D:P(A;;GA;;;SY)(A;;0x130000;;;AU)").unwrap();
+        // SAFETY: o caminho termina em zero e as permissões vivem durante a chamada.
+        let ok = unsafe {
+            CreateDirectoryW(
+                wide(closed.to_str().unwrap()).as_ptr(),
+                &access.attributes(),
+            )
+        };
+        assert_ne!(ok, 0);
+
+        let name = format!(r"\\.\pipe\snout-teste-vista-{}", std::process::id());
+        let mut listener = Listener::new(&name).unwrap();
+        let mut window = connect(&name).unwrap();
+        let mut stream = listener.accept().unwrap();
+        window.write_all(&[1]).unwrap();
+        stream.read_exact(&mut [0]).unwrap();
+        let sees = stream.sight().unwrap();
+        let path = |name: &str| base.join(name).to_str().unwrap().to_owned();
+        assert!(sees(&path("aberta")));
+        assert!(!sees(&path("fechada")));
+        assert!(!sees(&path("que não existe")));
+        assert!(sees(&std::env::var("SystemDrive").unwrap()));
+        // Uma de cada vez, porque nem o teste pode olhar dentro da fechada.
+        for folder in [base.join("aberta"), closed, base] {
+            std::fs::remove_dir(folder).unwrap();
+        }
+    }
 
     #[test]
     fn duas_janelas_ao_mesmo_tempo_e_um_dono_so() {

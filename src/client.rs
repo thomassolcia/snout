@@ -2,12 +2,13 @@
 //!
 //! Assim a janela nunca trava esperando, nem com o serviço parado ou lendo os discos. Se a pessoa digita mais rápido do que as respostas chegam, só a última busca é enviada.
 
+use crate::changes::News;
 use crate::chosen::{Chosen, Selection};
 use crate::listing::Listing;
 use crate::pipe::connect;
 use crate::protocol::{
-    Ask, MAX_REPLY, MAX_ROWS, MAX_TEXT, PIECE, Reply, Request, Results, Row, Search, read_message,
-    write_message,
+    Ask, MAX_NEWS, MAX_REPLY, MAX_ROWS, MAX_TEXT, PIECE, Reply, Request, Results, Row, Search,
+    read_message, write_message,
 };
 use std::fs::File;
 use std::io;
@@ -390,9 +391,8 @@ impl Shared {
                 }
                 view
             }
-            Ok(Reply::Taken(_) | Reply::Gone | Reply::Due(_) | Reply::Done) | Err(_) => {
-                empty(Status::Offline)
-            }
+            Ok(Reply::Taken(_) | Reply::Gone | Reply::Due(_) | Reply::Done | Reply::News(_))
+            | Err(_) => empty(Status::Offline),
         };
         let is_new = *wish.view != view;
         wish.view = Arc::new(view);
@@ -458,6 +458,32 @@ pub fn each_piece(
         request.first += MAX_ROWS;
     }
     Ok(())
+}
+
+/// O que mudou por último, do mais novo para o mais antigo. Só o que aconteceu nas pastas que esta pessoa pode ver, fora das que estão em `without`.
+pub fn news(pipe: &str, words: &str, without: &[String]) -> io::Result<Vec<News>> {
+    let mut stream = connect(pipe)?;
+    let mut end = words.len().min(MAX_TEXT);
+    while !words.is_char_boundary(end) {
+        end -= 1;
+    }
+    let request = Request {
+        ask: Ask::News {
+            words: words[..end].to_owned(),
+            without: without.to_vec(),
+        },
+        list: 0,
+        first: 0,
+        count: MAX_NEWS,
+    };
+    for _ in 0..TRIES {
+        match talk(&mut stream, &request)? {
+            Reply::News(news) => return Ok(news),
+            Reply::Busy => std::thread::sleep(RETRY),
+            _ => break,
+        }
+    }
+    Err(io::ErrorKind::TimedOut.into())
 }
 
 /// Acerta com o serviço as pastas de rede desta pessoa e lê as que já estão na hora. O serviço não alcança essas pastas, porque a permissão de entrar nelas é da conta de quem está usando o computador.

@@ -5,6 +5,7 @@
 use crate::build::{Builder, Data, EPOCH, Entry, Moment};
 use crate::calendar::{self, Calendar, Day, Habits};
 use crate::catalog::{Catalog, Fresh, State};
+use crate::changes::News;
 #[cfg(windows)]
 use crate::chosen::{Chosen, Selection};
 use crate::fold::{cmp_names, folded};
@@ -18,11 +19,11 @@ use crate::kind::{Kind, extension};
 use crate::listing::{self, Listing};
 use crate::mft::fake;
 use crate::protocol::{
-    Ask, MAX_REPLY, Reply, Request, Results, Search, read_message, write_message,
+    Ask, MAX_NEWS, MAX_REPLY, Reply, Request, Results, Search, read_message, write_message,
 };
 use crate::scan::Scanner;
 use crate::search::{Hits, Order, Query};
-use crate::server::{Caller, Engine, Source, Turn};
+use crate::server::{Caller, Engine, Sight, Source, Turn};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Read, Write};
@@ -89,6 +90,8 @@ struct Disk {
     nodes: BTreeMap<u32, Node>,
     sequences: HashMap<u32, u16>,
     journal: Vec<Change>,
+    /// Tudo o que já passou pelo diário, e a sequência que o registro da pasta tinha na hora.
+    past: Vec<(Change, u16)>,
     /// A data da última linha do diário já entregue sobre cada registro e sequência.
     seen: HashMap<(u32, u16), u32>,
     seed: u64,
@@ -127,6 +130,7 @@ impl Disk {
             nodes: BTreeMap::from([(ROOT, root)]),
             sequences: HashMap::new(),
             journal: Vec::new(),
+            past: Vec::new(),
             seen: HashMap::new(),
             seed: seed * 2 + 1,
             clock: START,
@@ -155,7 +159,7 @@ impl Disk {
             }
         }
         let node = &self.nodes[&record];
-        self.journal.push(Change {
+        let change = Change {
             record,
             sequence: node.sequence,
             parent,
@@ -163,7 +167,10 @@ impl Disk {
             time: (self.clock - EPOCH) as u32,
             is_dir: node.is_dir,
             name: name.as_bytes().to_vec(),
-        });
+        };
+        let folder = self.nodes.get(&parent).map_or(0, |folder| folder.sequence);
+        self.past.push((change.clone(), folder));
+        self.journal.push(change);
     }
 
     /// As próximas linhas do diário.
@@ -2125,6 +2132,9 @@ fn indice_truncado_ou_adulterado_e_recusado() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// As pastas com este nome no caminho não são vistas por ninguém.
+const UNSEEN: &str = "node_modules";
+
 /// Discos simulados no lugar dos de verdade, como o serviço os enxerga.
 #[derive(Clone)]
 struct Disks {
@@ -2242,6 +2252,14 @@ impl Source for Disks {
     fn turn(&mut self, _: &Catalog) -> Option<Turn> {
         self.turns.lock().unwrap().pop()
     }
+
+    fn recent(&mut self, volume: &VolumeInfo, read: &mut dyn FnMut(&[Change])) -> io::Result<()> {
+        let disks = self.disks.lock().unwrap();
+        let past = &disks[volume.serial as usize].past;
+        let lines: Vec<Change> = past.iter().map(|(line, _)| line.clone()).collect();
+        lines.chunks(7).for_each(read);
+        Ok(())
+    }
 }
 
 /// Uma conversa inteira de uma pessoa com o serviço, sem o canal: os pedidos já escritos e as respostas que vierem.
@@ -2271,6 +2289,11 @@ impl Caller for Talk {
     fn owner(&self) -> Option<u64> {
         self.owner
     }
+
+    fn sight(&self) -> Option<Sight> {
+        self.owner?;
+        Some(Box::new(|folder| !folder.contains(UNSEEN)))
+    }
 }
 
 fn talk(engine: &Engine<Disks>, owner: Option<u64>, asks: Vec<Ask>) -> Vec<Reply> {
@@ -2280,7 +2303,7 @@ fn talk(engine: &Engine<Disks>, owner: Option<u64>, asks: Vec<Ask>) -> Vec<Reply
             ask,
             list: 0,
             first: 0,
-            count: 200,
+            count: MAX_NEWS,
         };
         write_message(&mut asked, &request.encode()).unwrap();
     }
@@ -2294,6 +2317,106 @@ fn talk(engine: &Engine<Disks>, owner: Option<u64>, asks: Vec<Ask>) -> Vec<Reply
     let next = || read_message(&mut heard, MAX_REPLY).unwrap();
     let replies = std::iter::from_fn(next);
     replies.map(|raw| Reply::decode(&raw).unwrap()).collect()
+}
+
+/// O que a lista do que mudou por último deve dizer, tirado de quem sabe qual pasta era cada uma. Tudo aqui leva horas, então nada parece um temporário nem um arquivo só salvo.
+fn told(disk: &Disk) -> Vec<(u32, String)> {
+    let place = |(parent, sequence): (u32, u16), name: &[u8]| {
+        let folder = disk.nodes.get(&parent)?;
+        let is_here = folder.sequence == sequence && folder.links[0].0 != HIDDEN;
+        let path = is_here.then(|| match parent {
+            ROOT => disk.label.to_owned(),
+            _ => disk.path(folder.links[0].0, &folder.links[0].1),
+        })?;
+        (!path.contains(UNSEEN)).then(|| (path, String::from_utf8(name.to_vec()).unwrap()))
+    };
+    let mut out = Vec::new();
+    let mut left = HashMap::new();
+    for (line, folder) in &disk.past {
+        let here = place((line.parent, *folder), &line.name);
+        let who = (line.record, line.sequence);
+        let what = match line.reason {
+            FILE_CREATE => here.map(|(folder, name)| format!("Created {folder}|{name}")),
+            FILE_DELETE => here.map(|(folder, name)| format!("Deleted {folder}|{name}")),
+            RENAME_OLD_NAME => {
+                left.insert(who, here);
+                None
+            }
+            RENAME_NEW_NAME => match (left.remove(&who).flatten(), here) {
+                (Some((old, was)), Some((new, name))) => {
+                    let how = if old == new { "Renamed" } else { "Moved" };
+                    Some(format!("{how} {new}|{name} de {old}|{was}"))
+                }
+                (Some((old, was)), None) => Some(format!("Deleted {old}|{was}")),
+                (None, Some((new, name))) => Some(format!("Created {new}|{name}")),
+                (None, None) => None,
+            },
+            _ => None,
+        };
+        out.extend(what.map(|what| (line.time, what)));
+    }
+    out
+}
+
+fn shown(news: &News) -> (u32, String) {
+    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+    let mut line = format!(
+        "{:?} {}|{}",
+        news.event,
+        text(&news.folder),
+        text(&news.name)
+    );
+    if let Some((name, folder)) = &news.before {
+        line += &format!(" de {}|{}", text(folder), text(name));
+    }
+    (news.time, line)
+}
+
+#[test]
+fn lista_do_que_mudou_conta_o_que_houve_em_cada_pasta() {
+    let count = std::env::var("SNOUT_SEMENTES").map_or(40, |n| n.parse().unwrap());
+    for seed in 0..count {
+        let disks = Disks::new(9000 + seed);
+        let path = temp_index();
+        let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+        let ask = |owner, words: &str, without: &[&str]| {
+            let ask = Ask::News {
+                words: words.into(),
+                without: without.iter().map(|f| f.to_string()).collect(),
+            };
+            talk(&engine, owner, vec![ask]).pop().unwrap()
+        };
+        assert_eq!(ask(Some(1), "", &[]), Reply::Busy);
+        engine.tick();
+        disks.change(40);
+        // Sem saber quem é não dá para saber o que ele pode ver.
+        assert_eq!(ask(None, "", &[]), Reply::Gone);
+        let news = |words: &str, without: &[&str]| {
+            let Reply::News(news) = ask(Some(1), words, without) else {
+                panic!("esperava a lista");
+            };
+            assert!(news.is_sorted_by(|a, b| a.time >= b.time));
+            let mut lines: Vec<(u32, String)> = news.iter().map(shown).collect();
+            lines.sort();
+            lines
+        };
+        let all: Vec<Vec<(u32, String)>> = disks.disks.lock().unwrap().iter().map(told).collect();
+        let mut wanted = all.concat();
+        wanted.sort();
+        assert_eq!(news("", &[]), wanted, "semente {seed}");
+        assert_eq!(news("", &[r"c:\"]).len(), all[1].len(), "semente {seed}");
+        // Uma pasta que não se pode abrir ainda aparece pelo nome, porque ele está à vista na pasta de cima.
+        for word in ["RELATÓRIO", "node_modules"] {
+            let finder = folded(word.as_bytes());
+            let has =
+                |line: &str| memchr::memmem::find(&folded(line.as_bytes()), &finder).is_some();
+            let mut few = wanted.clone();
+            few.retain(|(_, line)| has(line));
+            assert_eq!(news(word, &[]), few, "semente {seed}");
+        }
+        drop(engine);
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 /// As pastas de rede são de quem as pôs na busca: foi com a permissão dela que elas foram lidas.

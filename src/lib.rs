@@ -5,6 +5,7 @@ pub mod bits;
 pub mod build;
 pub mod calendar;
 pub mod catalog;
+pub mod changes;
 pub mod chosen;
 #[cfg(windows)]
 pub mod client;

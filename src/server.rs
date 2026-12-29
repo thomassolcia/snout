@@ -5,12 +5,14 @@
 use crate::build::hash;
 use crate::calendar::{self, Calendar, Day};
 use crate::catalog::{Catalog, Fresh};
+use crate::changes::Latest;
 use crate::chosen::{Chosen, MAX_RANGES, Selection};
 use crate::index::VolumeInfo;
+use crate::journal::Change;
 use crate::listing::{LARGEST, Listing};
 use crate::protocol::{
-    Ask, MAX_REQUEST, MAX_ROWS, MAX_SHARED, Reply, Request, Results, Row, Search, read_message,
-    write_message,
+    Ask, MAX_NEWS, MAX_REQUEST, MAX_ROWS, MAX_SHARED, Reply, Request, Results, Row, Search,
+    read_message, write_message,
 };
 use crate::search::{Hits, Order, Query};
 use std::collections::HashMap;
@@ -58,6 +60,11 @@ pub trait Source: Send {
 
     /// A janela acabou de mexer num arquivo.
     fn hurry(&mut self) {}
+
+    /// Entrega o fim do diário deste volume, um pedaço de cada vez, do mais antigo para o mais novo. Quem não tem diário não entrega nada.
+    fn recent(&mut self, _: &VolumeInfo, _: &mut dyn FnMut(&[Change])) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Uma troca de volumes no catálogo.
@@ -95,10 +102,16 @@ impl Reading {
     }
 }
 
+/// Diz se uma pessoa pode ver o que há nesta pasta.
+pub type Sight = Box<dyn Fn(&str) -> bool>;
+
 /// Quem está do outro lado do canal.
 pub trait Caller: Read + Write {
     /// Um número só desta pessoa, ou nada se não der para saber. Só pode ser perguntado depois da primeira mensagem.
     fn owner(&self) -> Option<u64>;
+
+    /// Quem diz se esta pessoa pode ver o que há numa pasta deste computador. Também só depois da primeira mensagem.
+    fn sight(&self) -> Option<Sight>;
 }
 
 struct State<S> {
@@ -382,7 +395,11 @@ impl<S: Source> Engine<S> {
                 session.owner = stream.owner();
                 is_known = true;
             }
-            let reply = session.answer(self, request).encode();
+            let reply = match &request.ask {
+                Ask::News { words, without } => self.news(stream, words, without, request.count),
+                _ => session.answer(self, request),
+            };
+            let reply = reply.encode();
             if let Err(e) = write_message(stream, &reply) {
                 break Err(e);
             }
@@ -449,6 +466,38 @@ impl<S: Source> Engine<S> {
         state.shared.insert((owner, folder), Reading::done(cost));
         self.has_searched.store(true, Ordering::Relaxed);
         Reply::Done
+    }
+}
+
+impl<S: Source> Engine<S> {
+    /// O que mudou por último, a tempo de quem pede saber do que acabou de acontecer.
+    fn latest(&self) -> Option<Latest> {
+        let mut state = self.lock();
+        state.follow(self, true);
+        let State {
+            catalog: Some(catalog),
+            source: Some(source),
+            ..
+        } = &mut *state
+        else {
+            self.hurry();
+            return None;
+        };
+        self.has_searched.store(true, Ordering::Relaxed);
+        Some(Latest::read(catalog, |volume, read| {
+            source.recent(volume, read)
+        }))
+    }
+
+    /// O que esta pessoa pode saber do que mudou. Olhar as permissões vai até o disco, e as buscas dos outros não esperam por isso.
+    fn news(&self, stream: &impl Caller, words: &str, without: &[String], most: u32) -> Reply {
+        let Some(sees) = stream.sight() else {
+            return Reply::Gone;
+        };
+        let most = most.min(MAX_NEWS) as usize;
+        self.latest().map_or(Reply::Busy, |latest| {
+            Reply::News(latest.tell(words, without, most, sees))
+        })
     }
 }
 
@@ -752,7 +801,7 @@ impl Session {
                 let items = found.take(catalog, &chosen, range, descending);
                 return Reply::Taken(items.into_iter().map(|i| row(catalog, i)).collect());
             }
-            Ask::Shared { .. } | Ask::Share { .. } => return Reply::Gone,
+            Ask::Shared { .. } | Ask::Share { .. } | Ask::News { .. } => return Reply::Gone,
         }
 
         let is_current = self

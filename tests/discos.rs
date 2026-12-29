@@ -6,7 +6,7 @@
 
 use snout::disks::Disks;
 use snout::protocol::{Ask, MAX_REPLY, Reply, Request, Row, Search, read_message, write_message};
-use snout::server::{Caller, Engine};
+use snout::server::{Caller, Engine, Sight};
 use std::fs::File;
 use std::io::{self, Cursor, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
@@ -38,6 +38,10 @@ impl Write for Talk {
 
 impl Caller for Talk {
     fn owner(&self) -> Option<u64> {
+        None
+    }
+
+    fn sight(&self) -> Option<Sight> {
         None
     }
 }

@@ -487,6 +487,11 @@ impl Catalog {
         self.is_alive(item).then_some(item)
     }
 
+    /// O caminho da pasta que tem este registro agora.
+    pub fn folder_path(&self, volume: u8, record: u32) -> Option<Vec<u8>> {
+        self.folder(volume, record).map(|folder| self.path(folder))
+    }
+
     /// Se a pasta é a deste registro, mesmo que já esteja marcada como apagada.
     fn is_record(&self, folder: u32, volume: u8, record: u32) -> bool {
         if let Some(r) = self.recent_at(folder) {

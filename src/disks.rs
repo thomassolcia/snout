@@ -5,7 +5,9 @@
 //! Nenhum disco fica aberto entre uma consulta e outra. Um HD externo costuma se apresentar como disco fixo, e com ele aberto o tempo todo o Windows não deixaria removê-lo com segurança.
 
 use crate::catalog::{Catalog, Fresh};
+use crate::changes::REASONS;
 use crate::index::VolumeInfo;
+use crate::journal::Change;
 use crate::listing::Listing;
 use crate::pipe::wide;
 use crate::server::{Reading, Source, Turn};
@@ -487,6 +489,15 @@ impl Source for Disks {
             gone,
             new: ready.map(|(_, new)| new),
         })
+    }
+
+    fn recent(&mut self, info: &VolumeInfo, read: &mut dyn FnMut(&[Change])) -> io::Result<()> {
+        match self.disk_of(info) {
+            Some(disk) if disk.way == Way::Journal => {
+                Volume::open(disk.letter)?.recent(REASONS, read)
+            }
+            _ => Ok(()),
+        }
     }
 
     fn hurry(&mut self) {

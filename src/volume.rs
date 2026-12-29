@@ -28,6 +28,8 @@ const CHUNK: usize = 1 << 20;
 const PAGE: usize = 4096;
 /// Quanto do diário anterior à varredura é relido depois dela.
 const OVERLAP: i64 = 8 << 20;
+/// Quanto do diário entra na lista do que mudou por último.
+const TAIL: i64 = 16 << 20;
 /// Tamanho do diário criado em um volume que ainda não tem, e quanto ele cresce de cada vez. O Windows usa o mesmo no disco do sistema.
 const JOURNAL_SIZE: u64 = 32 << 20;
 const JOURNAL_STEP: u64 = 8 << 20;
@@ -51,9 +53,14 @@ impl Journal {
     ///
     /// A varredura lê o disco, e o Windows demora alguns segundos para gravar nele as mudanças da MFT. Um arquivo criado logo antes pode não estar lá, embora o diário já tenha passado por ele. Reler um trecho resolve, porque cada linha é conferida pelo estado atual do arquivo.
     fn rewind(&self) -> i64 {
+        self.back(OVERLAP)
+    }
+
+    /// Um ponto do diário a `bytes` do fim.
+    fn back(&self, bytes: i64) -> i64 {
         // Uma linha nunca atravessa duas páginas do diário, então o começo de uma página é sempre um ponto válido.
         let page = PAGE as i64;
-        ((self.next - OVERLAP) / page * page).max(self.first)
+        ((self.next - bytes) / page * page).max(self.first)
     }
 }
 
@@ -256,6 +263,21 @@ impl Volume {
             }
             other => other.map(|_| ()),
         }
+    }
+
+    /// Entrega o fim do diário, um pedaço de cada vez.
+    pub fn recent(&self, mask: u32, read: &mut dyn FnMut(&[Change])) -> io::Result<()> {
+        let journal = self.journal()?;
+        let mut from = journal.back(TAIL);
+        while from < journal.next {
+            let (next, changes) = self.changes(journal.id, from, mask)?;
+            if next <= from {
+                break;
+            }
+            read(&changes);
+            from = next;
+        }
+        Ok(())
     }
 
     /// Lê as mudanças a partir de `from`. Devolve também de onde continuar.
