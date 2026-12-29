@@ -40,6 +40,9 @@ Os espaços andam de quatro em quatro, em pixels de uma tela a 100%.
 | `ROW` | 28 | linha de qualquer lista ou menu, filtro, caixa de marcar e rodapé |
 | `FIELD` | 38 | campo de busca |
 | `BUTTON`, `BUTTON_WIDTH` | 34, 112 | botão com texto, e a altura do campo ao lado dele |
+| `PANE`, `PANE_LEAST` | 320, 200 | largura do painel ao lado da lista, a de quem nunca mexeu nela e a menor |
+| `LIST_LEAST` | 320 | o que o painel tem de deixar para a lista |
+| `PANE_ICON` | 96 | o ícone no painel, quando não há o que mostrar |
 | `HEAD`, `TITLE`, `LINE` | 36, 28, 24 | título de um aviso, título de uma parte da tela, linha de texto |
 
 A linha da lista tem 28 porque a janela serve para ver muitos resultados de uma vez. Deixá-la mais alta ficaria mais bonito numa foto e pior no uso.
@@ -47,6 +50,10 @@ A linha da lista tem 28 porque a janela serve para ver muitos resultados de uma 
 Numa tela, cada parte começa onde a de cima acaba: as posições são somas dessas medidas, e a altura da janela é o que sobra da conta. Mudar uma medida move o resto junto.
 
 O fundo `field` é só do que recebe texto. Listas e botões ficam sobre o fundo da janela, com um contorno em volta, e por isso o mouse em cima deles aparece com o mesmo tom em toda parte.
+
+A tela mais alta é a de Opções, e ela precisa caber num monitor de 1080 linhas a 150%, já sem a barra de tarefas e o título. O próprio arquivo dela recusa compilar se passar disso.
+
+O painel ao lado da lista fica sobre o fundo da janela, separado só por uma linha. O arquivo é o que importa ali: o nome vem embaixo, na cor do texto, e o resto dos dados, apagado.
 
 ## Cantos e traços
 

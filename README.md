@@ -25,6 +25,10 @@ O índice foi desenhado em volta da memória:
 
 O arquivo de índice não é alterado. O que muda depois fica numa lista pequena em memória, e de tempos em tempos tudo é gravado num índice novo.
 
+Pendrives e HDs em FAT32 ou exFAT não têm nem a tabela nem o diário, e lá só resta abrir pasta por pasta. O serviço relê um disco desses enquanto houver uma janela aberta, no máximo a cada 15 segundos, ou logo em seguida se o espaço livre mudou ou se foi o próprio Snout que mexeu num arquivo, e acerta no índice só o que está diferente. Uma leitura demorada descansa mais, para não ocupar o disco. Com a janela fechada ou minimizada ninguém relê nada.
+
+Um disco que chega é lido à parte e somado ao índice pronto, e um que sai é retirado dele, sem reler os outros. Aqui um exFAT com 20 mil arquivos apareceu na busca 1,3 segundo depois de encaixado, e sumiu em menos de um depois de sair. Se há vários itens selecionados nessa hora, a troca espera até dois minutos, para quem escolheu os arquivos e só então encaixou o pendrive não perder a seleção.
+
 Uma linha do diário nunca é aplicada pelo que ela diz: o motor pergunta ao NTFS como o arquivo está naquele momento. Fica mais simples do que simular cada renomeação, e reler uma linha não causa problema.
 
 ### O serviço e a janela
@@ -36,6 +40,7 @@ Ler um volume direto exige privilégio, e o serviço roda como SYSTEM. Isso peso
 - O executável fica em Arquivos de Programas e o índice numa pasta ao lado, fechada para usuários comuns.
 - O serviço abre mão dos privilégios que não usa.
 - Qualquer usuário do computador pode perguntar, mas só o sistema e administradores podem abrir a outra ponta do canal. Assim um programa comum não se passa pelo serviço. O canal não aceita conexão de outra máquina.
+- As [pastas de rede](#opções) quem lê é a janela, com a permissão de quem a abriu, e o serviço só mostra cada uma para essa pessoa. Quem diz quem está do outro lado do canal é o Windows, não a janela.
 - Cada volume é aberto só na hora da consulta. Com ele aberto o tempo todo, o Windows não deixaria remover um HD externo com segurança.
 
 A janela usa os controles do próprio Windows, sem navegador embutido nem biblioteca de interface.
@@ -66,6 +71,14 @@ O `*` não atravessa pastas. `fotos\*.jpg` acha o que está direto em `fotos`, e
 
 Num ponto o Snout é diferente de propósito. Quem escreve `foto|` ou `foto !` ainda está no meio da frase, e até a palavra seguinte chegar a lista continua mostrando `foto`. O Everything mostraria tudo num caso e nada no outro.
 
+### Arquivos repetidos
+
+![Os arquivos da pasta de demonstração que têm uma cópia em outra pasta](docs/janela-repetidos.png)
+
+`repetidos:` deixa na lista só os arquivos que têm outro com o mesmo nome e o mesmo tamanho. Ele vale dentro do resto da busca: `repetidos: ext:jpg` compara só as fotos, e `repetidos: downloads\` só o que está em Downloads. O menu Pesquisar liga e desliga o termo. Com `repetidos:nome` ou `repetidos:tamanho` só um dos dois precisa ser igual.
+
+O Snout compara nome e tamanho e não abre os arquivos, então dois repetidos quase sempre são cópias, mas isso não é garantia. Vale olhar antes de apagar.
+
 ### Tamanho e data
 
 ![A lista só com os arquivos de mais de 50 MB da pasta de demonstração](docs/janela-tamanho.png)
@@ -77,6 +90,18 @@ As palavras valem em português e em inglês, com o Windows em qualquer idioma, 
 Um valor sozinho vale o arredondado: `tamanho:10mb` acha de 9,5 a 10,5 MB. Se o termo não fizer sentido, a lista fica vazia e diz qual foi. Ignorar o erro mostraria arquivos que a pessoa pediu para não ver.
 
 O tamanho de uma pasta é a soma do que há nela, então `tamanho:>1gb` traz também as pastas grandes. `arquivo:` deixa só os arquivos.
+
+### Ver sem abrir
+
+![O painel ao lado da lista, com a foto selecionada](docs/janela-painel.png)
+
+Ctrl+Shift+P, ou o menu Exibir, abre um painel ao lado da lista com o arquivo selecionado: fotos, um quadro do vídeo, o começo de um texto ou de um código e as páginas de um PDF, que passam com a roda do mouse. A borda do painel muda a largura dele. O texto pode ser marcado e copiado, e só os primeiros 64 KB aparecem.
+
+As imagens vêm do mesmo lugar das miniaturas. O PDF usa o leitor que já vem no Windows, num processo que desenha uma página e termina, porque dentro da janela ele deixaria uns 75 MB para trás. Com o painel aberto a janela fica entre 5 e 7 MB. O que o Windows não sabe desenhar aparece com o ícone e os dados do arquivo, e um documento do Word só tem visualização com o Office instalado. Um arquivo que está só na nuvem não é baixado para isso.
+
+### Exportar a lista
+
+Ctrl+S guarda o que a busca achou num arquivo: uma planilha CSV, com nome, pasta, tipo, tamanho e data, ou um texto com um caminho por linha. Com vários itens selecionados vão só eles. Quem escreve é um processo à parte, em pedaços, então dá para continuar buscando: a lista inteira daqui, com 755 mil itens, deu 113 MB e levou uns 9 segundos na versão de desenvolvimento.
 
 ### Histórico
 
@@ -104,13 +129,15 @@ Eles ficam no mesmo lugar do histórico e também são apagados ao desinstalar.
 
 ### Opções
 
-![A tela de opções, com Ctrl + Alt + S para abrir o Snout e duas pastas fora da busca](docs/janela-opcoes.png)
+![A tela de opções, com Ctrl + Alt + S para abrir o Snout, duas pastas fora da busca e duas de rede](docs/janela-opcoes.png)
 
 Ctrl+P ou o menu Arquivo abrem as opções. Não há botão de salvar: cada mudança vale na hora, e a busca atrás da tela já mostra o efeito.
 
 Uma combinação de teclas abre o Snout de qualquer lugar. O Windows já oferece isso nos atalhos do menu Iniciar, sem gastar memória, mas quem atende a tecla é o Explorer, e nas seis vezes em que medi ele levou três segundos para abrir o programa. Por isso quem escolhe uma combinação fica com um processo de cerca de 1,5 MB esperando por ela, que começa junto com o Windows, e a janela aparece em cerca de 60 ms. Quem não escolhe não fica com processo nenhum. O Snout recusa uma combinação que já tem dono e as que o teclado usa para escrever: no brasileiro, Ctrl+Alt+Q é a barra.
 
 As pastas fora da busca somem dos resultados com tudo o que há dentro, só para quem as escolheu. O índice é de todos os usuários do computador e continua inteiro, então isto serve para limpar a lista e não para economizar memória: cada busca leva cerca de 1 ms a mais. O rodapé diz quantas pastas estão de fora, porque sem esse aviso um arquivo dentro delas pareceria não existir.
+
+As pastas de rede entram na busca por aqui, até dez, pela letra de uma unidade mapeada ou pelo nome do servidor. O serviço não tem como lê-las, porque quem tem a permissão é a conta de quem está usando o computador. Então é a janela que lê cada uma e manda a lista para ele: ao abrir, a cada minuto enquanto está à vista e logo depois de mexer num arquivo. Os nomes só aparecem para quem pôs a pasta. Se o servidor estiver desligado, continua valendo a última leitura.
 
 O seletor de pastas é o do Windows, aberto num processo só para ele, o mesmo de "Copiar para". Dentro da janela, ele deixava 5 MB para trás até ela fechar.
 
@@ -162,7 +189,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar. O histórico e os favoritos quase não pesam, porque são lidos do registro na hora: abrir mais de mil vezes o menu de um ou do outro, cheio, somou no máximo 0,2 MB à janela.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 681 KB, o serviço 923 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,9 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 856 KB, o serviço 1,02 MB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 2,2 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -177,11 +204,15 @@ Os 3.007 itens a mais do Everything não existem mais no disco. Na amostra que o
 
 Nas buscas por tamanho e data o Everything é mais rápido, de 0,4 a 2,6 ms, porque mantém listas prontas nessas ordens e o Snout não. Em 14 buscas desse tipo, as quantidades diferentes vinham de arquivos que já não existiam ou de tamanhos e datas que o Everything ainda não tinha atualizado. A única exceção foi um arquivo com data de 1601, que é como o Windows mostra um arquivo sem data. O Snout deixa esses fora de qualquer busca por data.
 
-Durante a leitura completa ou a gravação de um índice novo, a memória do serviço sobe para 75 a 90 MB por cerca de um segundo e volta.
+Durante a leitura completa ou a gravação de um índice novo, que também acontece quando um disco chega ou sai, a memória do serviço sobe para 75 a 95 MB por cerca de um segundo e volta.
 
 ## Limites conhecidos
 
-- Só discos fixos em NTFS. exFAT, FAT, ReFS, pendrives e rede ficam de fora.
+- Num disco sem diário, uma mudança pode levar 15 segundos para aparecer, e mais num disco grande e lento. Numa pasta de rede, um minuto. Com a janela fechada nada disso é relido, e ao abrir a lista começa pela última leitura.
+- Um item renomeado num disco sem diário, ou numa pasta de rede, sai da seleção: sem o diário não dá para saber que ele é o mesmo.
+- CDs e imagens ISO ficam de fora. ReFS deve funcionar como o exFAT, mas não foi testado.
+- Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
+- Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - A busca não tem parênteses para juntar termos, nem expressões regulares, nem um jeito de diferenciar maiúsculas e acentos.
@@ -232,9 +263,11 @@ No campo de busca:
 | `tamanho:>1gb` | também `<`, `>=`, `<=`, faixas como `1mb..5mb`, e `b`, `kb`, `mb`, `gb` ou `tb` |
 | `data:hoje` | também `ontem`, `semana`, `mês`, `ano` e `7dias`, que conta com hoje |
 | `data:15/06/2024` | também `06/2024`, `2024`, `2024-06-15`, `15/06`, e com `>`, `<` ou `..` como no tamanho |
+| `repetidos:` | os que têm outro com o mesmo nome e tamanho, dentro do resto da busca |
+| `\\servidor\ contrato` | só nas pastas de rede desse servidor |
 | `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
 
-`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:` e `folder:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
+`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:` e `repeated:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
 
 | Tecla | O que faz |
 |---|---|
@@ -254,13 +287,15 @@ No campo de busca:
 | Ctrl+1 a Ctrl+9 | troca o filtro, na ordem da barra |
 | Ctrl+Shift+1, 2 e 3 | mostra miniaturas enormes, grandes e médias |
 | Ctrl+Shift+6 | volta para a lista com detalhes |
+| Ctrl+Shift+P | mostra ou esconde o painel de visualização |
 | Ctrl com a roda do mouse | passa pelos tamanhos |
 | Ctrl+F | volta para o campo de busca |
 | Alt+↓ | mostra as últimas buscas |
 | Ctrl+D | põe a busca atual nos favoritos, ou tira |
 | Ctrl+Shift+D | organiza os favoritos |
+| Ctrl+S | exporta a lista |
 | Ctrl+P | abre as opções |
-| Tab | passa pela busca, pelos filtros e pela lista |
+| Tab | passa pela busca, pelos filtros, pela lista e pelo texto do painel |
 | F1 | mostra a ajuda |
 | Esc | limpa a busca, depois o filtro, e por fim fecha |
 
@@ -289,11 +324,21 @@ O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz ha
 
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes, e quem só trocou de nome ou de pasta tem de continuar lá. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
 
+O mesmo disco falso também faz o papel do que não tem diário: ele muda ao acaso, é relido inteiro e comparado com o índice, entra e sai enquanto o outro segue em dia, e o resultado passa pela mesma conferência direta. A rede é testada com duas pessoas ligadas ao mesmo serviço: o que uma pôs não pode aparecer para a outra em busca nenhuma, uma lista estragada não derruba a que já valia, e religar o serviço não perde nada.
+
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 
 O começo dos dias é conferido no fuso deste computador, um a cada três de 1995 a 2038, contra a data que o Windows mostra, porque com horário de verão a meia-noite pode nem existir. E toda data que a lista mostra, em cinco regiões, tem de achar o próprio arquivo quando copiada para a busca.
 
 Os menus, os atalhos, as colunas, as preferências, o histórico, os favoritos e o menu do Explorer têm testes próprios. O do histórico escreve e apaga texto com um relógio falso, para conferir o que conta como busca. O dos favoritos enche a lista, muda nomes e ordem, estraga o registro e confere que nada se perdeu, nem uma linha gravada por outra versão. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação. As pastas fora da busca entram na simulação do disco, contra uma conferência direta do caminho de cada item, e o processo que espera a combinação de teclas é aberto e fechado de verdade. Os atalhos também passam pelo processo deles, com outra pasta no lugar da área de trabalho. A dica do campo de busca é conferida ponto a ponto num campo de verdade, que recebe cliques, teclas e o mouse, porque ele se redesenha sozinho e já a apagou uma vez. O texto marcado passa pela mesma conferência: nada do azul do Windows pode sobrar, e as letras não podem andar. Outro teste recusa medida ou cor escrita direto em qualquer arquivo que desenhe, fora das regras do visual, e os botões, os campos e as caixas de marcar têm os estados conferidos: com o teclado, com o mouse, apertado e apagado, conforme o caso. Nos menus, os testes conferem que o texto continua dentro de cada linha, que nenhum ícone se repete no mesmo menu e que todos existem no Windows 10 e no 11.
+
+Os discos de verdade têm um teste que precisa de administrador, e por isso fica fora do `cargo test` comum. Ele cria um disco virtual com um pedaço em exFAT, um em FAT32 e um em NTFS, mexe nos três ao mesmo tempo, tira cada um e confere que o serviço não releu os discos do computador nem deixou nenhum preso:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tests\disco-virtual.ps1
+```
+
+As pastas de rede foram conferidas à mão no programa instalado, com um caminho `\\localhost` deste mesmo computador: entrar, sumir, um arquivo novo aparecer no minuto seguinte, renomear pela janela e deixar de fora uma pasta de dentro. Faltou testar com um pendrive de verdade, com outro computador na rede e com um servidor que cai no meio da leitura. O painel, a exportação e os repetidos foram vistos nos dois temas ou nos dois idiomas, e o painel também a 150%.
 
 Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, apertar a combinação de teclas, o seletor de pastas e o desenho das janelas. Copiar e mover pelo Explorer têm testes com arquivos de verdade, e o que envolve o seletor foi conferido à mão: um item, vários e 3 mil de uma vez, a mesma pasta, nomes repetidos, uma pasta para dentro dela mesma e o Snout fechado no meio de uma cópia de 6 GB. Faltou ver o pedido de administrador ao levar algo para uma pasta protegida, e o Ctrl+Z depois de uma cópia ou de um atalho. Os atalhos foram conferidos com um, seis e 300 itens, com o Snout fechado logo depois de pedir e com uma pasta que não aceita gravação. Os menus, os filtros, as buscas por tamanho e data, o histórico, os favoritos, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. A estrela e a seta do campo, e os botões, a lista e as caixas de marcar das opções, que acendem com o mouse em cima, foram vistos com o mouse de verdade nos dois temas. As linhas dos menus também, e neles foram conferidos as letras, as setas, Enter e Esc, um menu mais alto que o monitor, a troca de tema e de escala com a janela aberta e o que o Windows entrega a um leitor de tela, que é igual ao de antes. As telas também foram vistas a 125% e a 150%, e as páginas do instalador, com o andamento e o erro, num programa à parte que só fingia instalar. A tela de organizar os favoritos foi usada só pelo teclado e pelos botões, até esvaziar a lista, e aberta 25 vezes seguidas sem deixar memória para trás. As opções também foram conferidas, com o índice real, a combinação apertada com o Snout fechado e minimizado, e o instalador atualizando com ela em uso. Faltou reiniciar o computador para ver a espera começar com o Windows. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
 
@@ -304,4 +349,4 @@ cargo run --release --bin snout-service -- index C:\index.snout C D
 cargo run --release --example comparar -- tudo C:\index.snout
 ```
 
-Ele confere item por item, cria e apaga arquivos numa pasta de teste ao lado do índice e compara o índice acompanhado com uma leitura nova do disco. Quando os dois programas discordam, quem decide é o próprio Windows. Com `buscas` no lugar de `tudo` ele confere só as buscas. As 17 com curingas, `ext:`, `|` e `!` que estão na lista acharam os mesmos itens nos dois, fora os que o Everything ainda mostrava e já não existiam no disco.
+Ele confere item por item, cria e apaga arquivos numa pasta de teste ao lado do índice e compara o índice acompanhado com uma leitura nova do disco. Quando os dois programas discordam, quem decide é o próprio Windows. Com `buscas` no lugar de `tudo` ele confere só as buscas. As 17 com curingas, `ext:`, `|` e `!` que estão na lista acharam os mesmos itens nos dois, fora os que o Everything ainda mostrava e já não existiam no disco. Das quatro de repetidos, três bateram e uma ficou 21 arquivos atrás em 350 mil: são esses mesmos fantasmas, e nomes como `GMT-0` e `GMT0`, que o Everything trata como iguais e o Snout não.
