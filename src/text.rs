@@ -154,6 +154,9 @@ pub struct Text {
     pub windows: &'static str,
     pub tabs_title: &'static str,
     pub tabs: [&'static str; 5],
+    /// O que se liga e desliga, na ordem de `Taste`, e o nome da lista de sugestões para um leitor de tela.
+    pub tastes: [&'static str; 1],
+    pub hints_title: &'static str,
 
     pub help_title: &'static str,
     /// Como se busca e o que fazer com os exemplos.
@@ -412,6 +415,8 @@ static PORTUGUESE: Text = Text {
         "&Próxima aba",
         "Aba &anterior",
     ],
+    tastes: ["&Sugerir ao digitar"],
+    hints_title: "Buscas do histórico",
 
     help_title: "Como buscar",
     help_notes: [
@@ -701,6 +706,8 @@ static ENGLISH: Text = Text {
         "Ne&xt tab",
         "&Previous tab",
     ],
+    tastes: ["&Suggest while typing"],
+    hints_title: "Past searches",
 
     help_title: "How to search",
     help_notes: [

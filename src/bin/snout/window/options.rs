@@ -8,6 +8,7 @@ use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::menu::{self, Command};
 use super::{App, is_down, send};
 use crate::picker::Purpose;
+use crate::tastes::Taste;
 use crate::{excluded, network};
 use snout::design::*;
 use snout::fold::to_utf16;
@@ -57,7 +58,10 @@ const PARTS: [&[Block]; 3] = [
         ),
         Block::Boxes(|t| t.window_title, &[Command::FilterBar, Command::OnTop]),
     ],
-    &[Block::Boxes(|t| t.history, &[Command::KeepHistory])],
+    &[Block::Boxes(
+        |t| t.history,
+        &[Command::KeepHistory, Command::Taste(Taste::Suggest)],
+    )],
     &[Block::Folders(Which::Out), Block::Folders(Which::Network)],
 ];
 

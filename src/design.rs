@@ -74,6 +74,8 @@ pub const EXAMPLE_WIDE: i32 = 148;
 
 /// Uma aba, enquanto houver lugar para todas.
 pub const TAB_WIDE: i32 = 200;
+/// A lista das buscas sugeridas. Mais estreita que o campo, para não tapar a lista toda.
+pub const HINTS_WIDE: i32 = 440;
 
 /// A coluna mais estreita que ainda se lê, a dica mais larga que ainda se lê sem perder a linha, e o menor campo para renomear.
 pub const COLUMN_LEAST: i32 = 160;
@@ -280,7 +282,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 19] = [
+    const FOLLOWERS: [&str; 20] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -293,6 +295,7 @@ mod tests {
         "bin/snout/window/form.rs",
         "bin/snout/window/grid.rs",
         "bin/snout/window/help.rs",
+        "bin/snout/window/hints.rs",
         "bin/snout/window/options.rs",
         "bin/snout/window/organize.rs",
         "bin/snout/window/popup.rs",

@@ -109,6 +109,8 @@ Ctrl+S guarda o que a busca achou num arquivo: uma planilha CSV, com nome, pasta
 
 A seta no fim do campo, Alt+↓ e o menu Pesquisar mostram as últimas 20 buscas. Escolher uma escreve o texto no campo, e Ctrl+Z traz de volta o que estava lá.
 
+Quando a digitação para um instante, as buscas guardadas que continuam o que está escrito aparecem embaixo do campo. As setas escolhem uma, Enter ou Tab a escrevem, e Esc as dispensa até o campo ser esvaziado. Sem nenhuma escolhida, o Enter abre o primeiro resultado como sempre, e quem digita sem parar nem chega a vê-las. Dá para desligar em Opções ou no menu do histórico.
+
 A lista muda a cada letra, então guardar todo texto encheria o histórico de pedaços de palavra. Entra a busca que levou a abrir, copiar ou mexer em algum item, e a que ficou dois segundos na tela com resultados. Esta segunda só é guardada quando a pessoa passa para outra busca ou fecha a janela, porque uma pausa no meio da palavra também dura dois segundos. Uma busca repetida volta para o começo da lista em vez de aparecer duas vezes.
 
 Só o texto é guardado, sem o filtro da barra. Ele fica no registro do Windows, em `HKCU\Software\Snout`, na conta de quem buscou e sem criptografia. No mesmo menu dá para limpar tudo ou parar de guardar, e parar não apaga o que já estava lá. Desinstalar apaga o histórico de quem desinstalou.
@@ -235,7 +237,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - O atalho vai sempre para a área de trabalho, e o comando também não tem tecla própria. Para criar um ao lado do arquivo, há o "Criar atalho" do Explorer, em "Mais opções do Windows".
 - Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
 - A busca por data olha só a data de modificação, e por dia. Não há hora, nem data de criação ou de acesso.
-- O histórico não sugere nada enquanto se digita, e só dá para limpar todo de uma vez.
+- Só dá para limpar o histórico todo de uma vez.
 - A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e não há pastas para agrupá-los. Para mudar a busca de um, é preciso tirar e guardar outra.
 - São até 30 pastas fora da busca, e elas são guardadas pelo caminho: uma que mude de nome ou de lugar volta a aparecer. O tamanho mostrado nas pastas que as contêm não muda.
 - Se outro programa ficar com a combinação de teclas antes do Snout, só a tela de opções avisa.

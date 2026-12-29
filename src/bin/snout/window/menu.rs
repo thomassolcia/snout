@@ -14,6 +14,7 @@ use crate::favorites::{self, Favorite};
 use crate::history;
 use crate::shell::{self, ShellMenu};
 use crate::start::Start;
+use crate::tastes::{Taste, Tastes};
 use snout::design::{SEARCH as LENS, STAR, sign};
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
@@ -70,6 +71,7 @@ pub enum Command {
     Text(Zoom),
     NewWindow,
     Tab(Tabbing),
+    Taste(Taste),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -261,15 +263,16 @@ const fn limits(what: What) -> [Entry; 8] {
 const HISTORY: &[Entry] = &history();
 
 /// Um lugar para cada busca que pode estar guardada, e depois as linhas fixas.
-const fn history() -> [Entry; history::MOST + 3] {
-    let mut out = [Line; history::MOST + 3];
+const fn history() -> [Entry; history::MOST + 4] {
+    let mut out = [Line; history::MOST + 4];
     let mut at = 0;
     while at < history::MOST {
         out[at] = Item(Again(at));
         at += 1;
     }
     out[history::MOST + 1] = Item(KeepHistory);
-    out[history::MOST + 2] = Item(ClearHistory);
+    out[history::MOST + 2] = Item(Command::Taste(Taste::Suggest));
+    out[history::MOST + 3] = Item(ClearHistory);
     out
 }
 
@@ -391,6 +394,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Command::Text(zoom) => t.zooms[zoom as usize],
         NewWindow => t.new_window,
         Tab(how) => t.tabs[how as usize],
+        Command::Taste(taste) => t.tastes[taste as usize],
     }
 }
 
@@ -404,7 +408,9 @@ fn mark(command: Command) -> Mark {
         | As(_)
         | Command::Favorite(_)
         | Colors(_) => Mark::Dot,
-        Show(_) | Repeated | FilterBar | Preview | OnTop | KeepHistory => Mark::Check,
+        Show(_) | Repeated | FilterBar | Preview | OnTop | KeepHistory | Command::Taste(_) => {
+            Mark::Check
+        }
         _ => Mark::Never,
     }
 }
@@ -476,6 +482,7 @@ fn symbol(command: Command) -> u16 {
         Limit(..)
         | Again(_)
         | KeepHistory
+        | Command::Taste(Taste::Suggest)
         | ClearHistory
         | Command::Favorite(_)
         | Sort(_)
@@ -751,6 +758,7 @@ impl App {
             Preview => self.pane.is_on(),
             OnTop => self.is_on_top.get(),
             KeepHistory => self.keeps_history.get(),
+            Command::Taste(taste) => self.tastes.get().has(taste),
             Colors(theme) => Theme::load() == theme,
             Command::Favorite(at) if self.star.get() == Some(true) => {
                 let all = favorites::load(SETTINGS).unwrap_or_default();
@@ -924,6 +932,11 @@ impl App {
             Command::Text(zoom) => self.zoom(zoom),
             NewWindow => self.new_window(Start::window()),
             Tab(how) => self.tab(how),
+            Command::Taste(taste) => {
+                let is_on = self.tastes.get().has(taste);
+                super::warn_if(Tastes::keep(SETTINGS, taste, !is_on).is_err());
+                prefs::announce();
+            }
         }
     }
 

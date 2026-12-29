@@ -14,6 +14,7 @@ mod form;
 mod grid;
 mod help;
 mod highlight;
+mod hints;
 mod keys;
 mod menu;
 mod options;
@@ -41,6 +42,7 @@ use columns::Column;
 pub use columns::kind_name;
 use field::Field;
 use grid::{Cells, Icons, Look, PICTURED};
+use hints::{Hints, PAUSE};
 use menu::Command;
 use preview::{LATE, PREVIEWED, Pane};
 use snout::calendar::Calendar;
@@ -232,6 +234,7 @@ struct App {
     dpi: Cell<u32>,
     tastes: Cell<Tastes>,
     tabs: Tabs,
+    hints: Hints,
 }
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
@@ -477,6 +480,7 @@ fn open(start: Start) -> io::Result<()> {
             dpi: Cell::new(dpi_of(window)),
             tastes: Cell::new(Tastes::load(SETTINGS)),
             tabs: Tabs::default(),
+            hints: Hints::default(),
         }));
         let app: &App = &*raw;
         app.prepare();
@@ -504,6 +508,7 @@ fn open(start: Start) -> io::Result<()> {
         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
             let is_mouse = (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&message.message);
             app.by_mouse.set(is_mouse);
+            app.hints.hear(&message);
             if !app.key(&message) {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
@@ -1474,6 +1479,7 @@ impl App {
                 self.note();
             }
             WM_TIMER if w == LATE => self.pane_is_late(),
+            WM_TIMER if w == PAUSE => self.show_hints(),
             WM_TIMER if w == AGAIN => self.rounds.start(false),
             CHANGED => self.rounds.start(true),
             RELOAD => self.reload(),
@@ -1482,7 +1488,13 @@ impl App {
                     self.focus_search();
                 }
             }
+            // Um menu, outra janela na frente ou esta mudando de lugar: a lista é de quem está digitando, e não acompanha.
+            WM_MOVE | WM_ENTERMENULOOP | WM_ACTIVATE => {
+                self.close_hints();
+                return None;
+            }
             WM_SIZE => {
+                self.close_hints();
                 let is_hidden = w as u32 == SIZE_MINIMIZED;
                 self.client.pause(is_hidden);
                 self.watch_network(is_hidden);
@@ -1541,8 +1553,15 @@ impl App {
             WM_ENDSESSION if w != 0 => self.save(),
             WM_COMMAND if l == self.edit as isize => match (w >> 16) as u32 {
                 EN_CHANGE if self.tabs.is_moving() => {}
-                EN_CHANGE => self.search(),
-                EN_SETFOCUS | EN_KILLFOCUS => self.repaint_field(),
+                EN_CHANGE => {
+                    self.search();
+                    self.text_typed();
+                }
+                EN_SETFOCUS => self.repaint_field(),
+                EN_KILLFOCUS => {
+                    self.close_hints();
+                    self.repaint_field();
+                }
                 _ => return None,
             },
             WM_LBUTTONDOWN if self.is_on_grip(l) => self.start_pull(l),
@@ -2196,6 +2215,9 @@ impl App {
         let Some(pressed) = pressed(message) else {
             return false;
         };
+        if in_edit && self.hint_key(&pressed) {
+            return true;
+        }
         let HotKey { ctrl, shift, .. } = pressed;
         // O botão "Mais" abre a lista de filtros.
         if pressed.key == VK_RETURN && message.hwnd == self.filters[filters::COUNT] {

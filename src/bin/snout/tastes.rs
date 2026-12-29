@@ -10,22 +10,56 @@ const SIZES: [u32; 8] = [80, 90, NORMAL, 115, 130, 150, 175, 200];
 pub const NORMAL: u32 = 100;
 const TEXT: &str = "TextSize";
 
+/// O que se liga e desliga.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Taste {
+    /// Mostrar as buscas do histórico que começam com o que está sendo digitado.
+    Suggest,
+}
+
+impl Taste {
+    const ALL: [Self; 1] = [Self::Suggest];
+
+    /// O nome no registro, e como ele vem de fábrica.
+    fn about(self) -> (&'static str, bool) {
+        match self {
+            Self::Suggest => ("SuggestSearches", true),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tastes {
     /// O tamanho do texto da lista, sempre um dos que existem.
     pub text: u32,
+    /// Um bit para cada `Taste`.
+    on: u32,
 }
 
 impl Tastes {
     pub fn load(key: &str) -> Self {
         let text = prefs::number(key, TEXT).unwrap_or(NORMAL);
+        let on = Taste::ALL.into_iter().filter(|taste| {
+            let (name, factory) = taste.about();
+            prefs::number(key, name).map_or(factory, |value| value != 0)
+        });
         Self {
+            on: on.fold(0, |all, taste| all | 1 << taste as u32),
             // O registro é da pessoa, e pode ter qualquer número.
             text: *SIZES
                 .iter()
                 .min_by_key(|size| size.abs_diff(text))
                 .unwrap_or(&NORMAL),
         }
+    }
+
+    pub fn has(self, taste: Taste) -> bool {
+        self.on >> taste as u32 & 1 == 1
+    }
+
+    pub fn keep(key: &str, taste: Taste, is_on: bool) -> io::Result<()> {
+        let (name, factory) = taste.about();
+        prefs::keep(key, name, (is_on != factory).then_some(is_on as u32))
     }
 
     pub fn keep_text(key: &str, size: u32) -> io::Result<()> {
@@ -67,5 +101,24 @@ mod tests {
         assert_eq!(Tastes::load(key).text, 200);
         Tastes::keep_text(key, NORMAL).unwrap();
         assert_eq!(prefs::number(key, TEXT), None);
+    }
+
+    #[test]
+    fn cada_gosto_liga_e_desliga_sozinho_e_o_de_fabrica_nao_fica_guardado() {
+        let key = &TestKey::new("gostos-ligados").0;
+        for taste in Taste::ALL {
+            let factory = Tastes::load(key);
+            let (name, is_on) = taste.about();
+            assert_eq!(factory.has(taste), is_on);
+            Tastes::keep(key, taste, !is_on).unwrap();
+            let now = Tastes::load(key);
+            for other in Taste::ALL {
+                assert_eq!(now.has(other) != factory.has(other), other == taste);
+            }
+            Tastes::keep(key, taste, is_on).unwrap();
+            assert_eq!(prefs::number(key, name), None);
+        }
+        let names: std::collections::HashSet<_> = Taste::ALL.map(|t| t.about().0).into();
+        assert_eq!(names.len(), Taste::ALL.len());
     }
 }

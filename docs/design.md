@@ -50,6 +50,7 @@ Os espaços andam de quatro em quatro, em pixels de uma tela a 100%.
 | `LIST_LEAST` | 320 | o que o painel tem de deixar para a lista |
 | `PARTS_WIDE` | 168 | a lista das partes em Opções |
 | `TAB_WIDE` | 200 | uma aba, enquanto houver lugar para todas |
+| `HINTS_WIDE` | 440 | a lista das buscas sugeridas |
 | `PANE_ICON` | 96 | o ícone no painel, quando não há o que mostrar |
 | `HEAD`, `TITLE`, `LINE` | 36, 28, 24 | título de um aviso, título de uma parte da tela, linha de texto |
 
@@ -94,6 +95,8 @@ O ícone serve para achar o comando sem ler. Num menu, ou todas as linhas têm u
 A linha apontada usa `chosen`, e não `hover`, porque num menu o mouse e o teclado movem a mesma marca, e quem usa o teclado precisa vê-la de longe. Uma linha apagada não muda de cor, e só ganha o contorno âmbar quando é o teclado que está nela.
 
 "Mais opções do Windows" fica com o desenho do Windows. O que há ali é posto pelo Explorer e por outros programas, às vezes com desenho próprio, e pintar por cima misturaria os dois.
+
+As buscas sugeridas embaixo do campo têm o desenho de um menu, com o relógio na coluna da lupa e o texto na coluna do que se digita. A linha apontada também usa `chosen`. Elas não ocupam a largura do campo inteiro, porque estão na frente dos resultados, e é neles que a pessoa está de olho.
 
 ## Estados
 

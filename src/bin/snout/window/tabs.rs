@@ -244,6 +244,7 @@ impl App {
 
     /// Troca a aba da frente pela que `pick` devolver depois de guardar o estado da janela.
     fn swap_tab(&self, pick: impl FnOnce(&mut Shelf, Tab) -> Option<Tab>) {
+        self.close_hints();
         let in_list = self.end_rename();
         let now = self.as_tab();
         let next = pick(&mut self.tabs.shelf.borrow_mut(), now);
