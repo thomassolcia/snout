@@ -91,6 +91,8 @@ O motor é do próprio Snout. As bibliotecas comuns tentam um caminho de cada ve
 
 `contém:*.rs` acha as pastas que têm um arquivo desses, `vazia:` as que não têm nada, `quantositens:>1000` as cheias demais, `dentro:c:\fotos` só o que está direto numa pasta e `comprimento-do-caminho:>259` os caminhos que muitos programas não conseguem abrir. Nada disso fica guardado no índice. Quando uma busca pede, o serviço dá uma volta pelas pastas, conta e joga fora no fim, o que leva de 4 a 16 ms na lista inteira. Guardar as contas prontas custaria memória o tempo todo por uma pergunta que quase nunca é feita.
 
+A mesma volta responde sobre o que há em volta de qualquer item. `irmão:package.json` acha o que tem um desses ao lado, `descendente:*.psd` as pastas que têm um em qualquer nível, `pai:<data:hoje>` o que está numa pasta mexida hoje e `ancestral:<…>` o mesmo com todas as de cima. Outra palavra pode vir grudada para dizer o que olhar no parente, e é assim que `parent-size:`, `child-dm:`, `ancestor-name:` e as outras do Everything valem aqui, sem uma lista de cada uma: `pai-tamanho:>1gb` é o mesmo que `pai:<tamanho:>1gb>`.
+
 `imagem:`, `vídeo:`, `documento:` e as outras são os filtros da barra escritos no texto, e por isso cabem num favorito, num grupo ou depois de um `!`. A lista completa, com os nomes em inglês do Everything, está em [docs/busca.md](docs/busca.md), e um teste confere que ela não esqueceu nenhuma palavra.
 
 ### Arquivos repetidos
@@ -98,6 +100,8 @@ O motor é do próprio Snout. As bibliotecas comuns tentam um caminho de cada ve
 ![Os arquivos da pasta de demonstração que têm uma cópia em outra pasta](docs/janela-repetidos.png)
 
 `repetidos:` deixa na lista só os arquivos que têm outro com o mesmo nome e o mesmo tamanho. Ele vale dentro do resto da busca: `repetidos: ext:jpg` compara só as fotos, e `repetidos: downloads\` só o que está em Downloads. O menu Pesquisar liga e desliga o termo. Com `repetidos:nome` basta o nome ser igual, e dá para escolher outras coisas: `repetidos:tamanho;ext` acha cópias que mudaram de nome. Só pelo tamanho também vale, mas quase todo arquivo pequeno tem outro do mesmo tamanho. O `dupe:` do Everything e as variações dele funcionam e, como lá, sozinho ele olha só o nome.
+
+`únicos:` é o contrário, os que não têm outro igual, e `distintos:` deixa um de cada. Junto de `repetidos:`, `cópias:>2` pede os grupos com mais de dois iguais, `cópia-em:d:\backup` os que têm um dos iguais ali e `porgrupo:1` mostra só um de cada grupo. Um arquivo só é comparado com o que o resto da busca acha, então as duas pastas precisam estar nela: `<downloads\|d:\backup\> cópia-em:d:\backup`.
 
 O Snout compara nome e tamanho e não abre os arquivos, então dois repetidos quase sempre são cópias, mas isso não é garantia. Vale olhar antes de apagar.
 
@@ -301,6 +305,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
 - O painel de pastas mostra até 5 mil pastas por nível e não acompanha as que são criadas com o nível aberto. Ele limita a busca a uma pasta por vez, e não tem menu do botão direito.
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
+- Do que o Everything pergunta sobre os parentes de um item, ficou de fora o que depende do que o índice não guarda, como quantas vezes um deles foi aberto (`child-run-count:`) e o número interno da pasta (`parent-frn:`). As listas numeradas (`child-file-list-0:`) também: `contém:<nomes:"a|b">` faz o mesmo. Uma busca olha até quatro parentes.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - As expressões regulares não têm `\1`, `(?=`, `(?<=` nem `\p{}`. Uma busca aceita até 16 delas, contando os termos com `maiusculas:`, `palavra:` e parecidos.
@@ -372,6 +377,7 @@ O que mais se usa no campo de busca. A lista completa está em [docs/busca.md](d
 | `repetidos:` | os que têm outro com o mesmo nome e tamanho, dentro do resto da busca |
 | `imagem:`, `vídeo:`, `documento:` | só esse tipo, como nos filtros da barra |
 | `contém:*.psd` | pastas que têm um arquivo desses. `vazia:` acha as que não têm nada |
+| `irmão:*.psd` | o que tem um desses na mesma pasta. `pai:<…>`, `ancestral:<…>` e `descendente:` olham para cima e para baixo |
 | `dentro:c:\fotos` | só o que está direto nessa pasta |
 | `máximo:50` | só os primeiros da lista |
 | `\\servidor\ contrato` | só nas pastas de rede desse servidor |

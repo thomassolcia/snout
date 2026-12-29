@@ -9,6 +9,42 @@ use crate::pattern::Pattern;
 use crate::phrase::{self, Piece, simple};
 use std::ops::Range;
 
+/// O parentesco entre um item e o outro de que o termo fala.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kin {
+    /// O que está direto numa pasta.
+    Child,
+    /// O que está nela, em qualquer nível.
+    Descendant,
+    /// A pasta em que o item está.
+    Parent,
+    /// Ela e todas as de cima.
+    Ancestor,
+    /// O que está na mesma pasta, menos o próprio item.
+    Sibling,
+}
+
+impl Kin {
+    /// A palavra mais comum de cada um.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Child => "contém",
+            Self::Descendant => "descendente",
+            Self::Parent => "pai",
+            Self::Ancestor => "ancestral",
+            Self::Sibling => "irmão",
+        }
+    }
+}
+
+/// O que contar entre os parentes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Within {
+    All,
+    Files,
+    Folders,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
     Size,
@@ -22,6 +58,18 @@ pub enum What {
     Folders,
     Extension,
     Repeated,
+    /// Arquivos que não têm outro igual.
+    Unique,
+    /// Só o primeiro de cada grupo de iguais.
+    Distinct,
+    /// Quantos iguais há ao todo: a conta, o mínimo e o máximo.
+    Copies,
+    CopiesFrom,
+    CopiesUpTo,
+    /// A pasta em que um dos iguais precisa estar.
+    CopyIn,
+    /// Quantos aparecem de cada grupo de iguais.
+    PerGroup,
     /// Quantas letras o nome tem.
     Length,
     /// Quantas letras o caminho inteiro tem.
@@ -30,11 +78,12 @@ pub enum What {
     Depth,
     /// Só o que está direto numa pasta.
     Inside,
-    /// Pastas que têm dentro o que o valor acha.
-    Child,
-    ChildCount,
-    ChildFiles,
-    ChildFolders,
+    /// Tudo o que há abaixo dela.
+    Under,
+    /// Itens que têm como parente o que o termo seguinte acha.
+    Kin(Kin),
+    /// Quantos parentes o item tem.
+    Among(Kin, Within),
     /// Quantos dos achados aparecem.
     Count,
     /// O que a coluna Tipo diz.
@@ -58,16 +107,15 @@ impl What {
                 | Self::Length
                 | Self::Reach
                 | Self::Depth
-                | Self::ChildCount
-                | Self::ChildFiles
-                | Self::ChildFolders
+                | Self::Among(..)
+                | Self::Copies
         )
     }
 }
 
 /// No que dois arquivos precisam ser iguais para um ser a repetição do outro, um bit para cada coisa.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Same(u8);
+pub struct Same(u16);
 
 impl Same {
     pub const NAME: Self = Self(1);
@@ -79,11 +127,15 @@ impl Same {
     pub const CREATED: Self = Self(32);
     pub const ACCESSED: Self = Self(64);
     pub const ATTRIBUTES: Self = Self(128);
+    /// A pasta em que os dois estão.
+    pub const FOLDER: Self = Self(256);
     /// Tudo o que não sai do nome.
-    pub const DATA: Self = Self(2 | 16 | 32 | 64 | 128);
+    pub const DATA: Self = Self(2 | 16 | 32 | 64 | 128 | 256);
+    /// O nome e o tamanho, que é o que `repetidos:` compara sem mais nada escrito.
+    pub const USUAL: Self = Self(1 | 2);
 
     /// Os primeiros são os que [`Same::plain`] escreve.
-    const NAMES: [(&str, Self); 32] = [
+    const NAMES: [(&str, Self); 35] = [
         ("nome", Self::NAME),
         ("tamanho", Self::SIZE),
         ("parte", Self::PART),
@@ -92,6 +144,9 @@ impl Same {
         ("criacao", Self::CREATED),
         ("acesso", Self::ACCESSED),
         ("atributos", Self::ATTRIBUTES),
+        ("pasta", Self::FOLDER),
+        ("path", Self::FOLDER),
+        ("location", Self::FOLDER),
         ("name", Self::NAME),
         ("size", Self::SIZE),
         ("namepart", Self::PART),
@@ -116,6 +171,16 @@ impl Same {
         ("attribute", Self::ATTRIBUTES),
         ("attributes", Self::ATTRIBUTES),
         ("atributo", Self::ATTRIBUTES),
+    ];
+
+    /// As palavras do Everything, que sem mais nada comparam só o nome.
+    const BY_NAME: [&str; 6] = [
+        "dupe",
+        "finddupes",
+        "duplicated",
+        "duplicates",
+        "unique",
+        "distinct",
     ];
 
     pub fn has(self, one: Self) -> bool {
@@ -147,20 +212,20 @@ impl Same {
             return (asked == Self::default()).then_some(implied);
         }
         Some(match asked {
-            Self(0) if word == "dupe" => Self::NAME,
-            Self(0) => Self::NAME.with(Self::SIZE),
+            Self(0) if Self::BY_NAME.contains(&word) => Self::NAME,
+            Self(0) => Self::USUAL,
             asked => asked,
         })
     }
 
     /// Sempre igual para o mesmo pedido, seja como for que ele tenha sido escrito.
     pub(crate) fn plain(self) -> String {
-        let names = Self::NAMES[..8].iter().filter(|n| self.has(n.1));
+        let names = Self::NAMES[..9].iter().filter(|n| self.has(n.1));
         names.map(|n| n.0).collect::<Vec<_>>().join(";")
     }
 }
 
-const NAMES: [(&str, What); 83] = [
+const NAMES: [(&str, What); 111] = [
     ("tamanho", What::Size),
     ("size", What::Size),
     ("data", What::Modified),
@@ -172,6 +237,21 @@ const NAMES: [(&str, What); 83] = [
     ("repetidos", What::Repeated),
     ("repeated", What::Repeated),
     ("dupe", What::Repeated),
+    ("finddupes", What::Repeated),
+    ("duplicated", What::Repeated),
+    ("duplicates", What::Repeated),
+    ("duplicados", What::Repeated),
+    ("unicos", What::Unique),
+    ("unique", What::Unique),
+    ("distintos", What::Distinct),
+    ("distinct", What::Distinct),
+    ("copias", What::Copies),
+    ("dupemin", What::CopiesFrom),
+    ("dupemax", What::CopiesUpTo),
+    ("copiaem", What::CopyIn),
+    ("dupefrom", What::CopyIn),
+    ("porgrupo", What::PerGroup),
+    ("dupecount", What::PerGroup),
     ("len", What::Length),
     ("length", What::Length),
     ("namelen", What::Length),
@@ -192,22 +272,50 @@ const NAMES: [(&str, What); 83] = [
     ("profundidade", What::Depth),
     ("nivel", What::Depth),
     ("parent", What::Inside),
+    ("parentfullpath", What::Inside),
+    ("pai", What::Inside),
     ("infolder", What::Inside),
     ("nosubfolders", What::Inside),
     ("napasta", What::Inside),
     ("dentro", What::Inside),
     ("semsubpastas", What::Inside),
-    ("child", What::Child),
-    ("childname", What::Child),
-    ("filho", What::Child),
-    ("contem", What::Child),
-    ("childcount", What::ChildCount),
-    ("quantositens", What::ChildCount),
-    ("itens", What::ChildCount),
-    ("childfilecount", What::ChildFiles),
-    ("quantosarquivos", What::ChildFiles),
-    ("childfoldercount", What::ChildFolders),
-    ("quantaspastas", What::ChildFolders),
+    ("ancestor", What::Under),
+    ("ancestral", What::Under),
+    ("abaixo", What::Under),
+    ("childcount", What::Among(Kin::Child, Within::All)),
+    ("quantositens", What::Among(Kin::Child, Within::All)),
+    ("itens", What::Among(Kin::Child, Within::All)),
+    ("childfilecount", What::Among(Kin::Child, Within::Files)),
+    ("quantosarquivos", What::Among(Kin::Child, Within::Files)),
+    ("childfoldercount", What::Among(Kin::Child, Within::Folders)),
+    ("quantaspastas", What::Among(Kin::Child, Within::Folders)),
+    ("descendantcount", What::Among(Kin::Descendant, Within::All)),
+    ("quantosabaixo", What::Among(Kin::Descendant, Within::All)),
+    (
+        "descendantfilecount",
+        What::Among(Kin::Descendant, Within::Files),
+    ),
+    (
+        "arquivosabaixo",
+        What::Among(Kin::Descendant, Within::Files),
+    ),
+    (
+        "descendantfoldercount",
+        What::Among(Kin::Descendant, Within::Folders),
+    ),
+    (
+        "pastasabaixo",
+        What::Among(Kin::Descendant, Within::Folders),
+    ),
+    ("siblingcount", What::Among(Kin::Sibling, Within::All)),
+    ("quantosirmaos", What::Among(Kin::Sibling, Within::All)),
+    ("siblingfilecount", What::Among(Kin::Sibling, Within::Files)),
+    ("arquivosirmaos", What::Among(Kin::Sibling, Within::Files)),
+    (
+        "siblingfoldercount",
+        What::Among(Kin::Sibling, Within::Folders),
+    ),
+    ("pastasirmas", What::Among(Kin::Sibling, Within::Folders)),
     ("count", What::Count),
     ("maxcount", What::Count),
     ("maximo", What::Count),
@@ -251,6 +359,52 @@ fn known(name: &str) -> Option<What> {
     known.or_else(|| Same::implied(name).map(|_| What::Repeated))
 }
 
+/// As palavras de parentesco. Sozinhas, elas valem para o termo ou o grupo seguinte. Com outra palavra grudada, como em `childsize:` ou `pai-data:`, é ela que diz o que olhar no parente.
+const KINS: [(&str, Kin); 11] = [
+    ("contem", Kin::Child),
+    ("filho", Kin::Child),
+    ("child", Kin::Child),
+    ("descendente", Kin::Descendant),
+    ("descendant", Kin::Descendant),
+    ("pai", Kin::Parent),
+    ("parent", Kin::Parent),
+    ("ancestral", Kin::Ancestor),
+    ("ancestor", Kin::Ancestor),
+    ("irmao", Kin::Sibling),
+    ("sibling", Kin::Sibling),
+];
+
+/// O parentesco de que uma palavra fala, e as palavras com `:` que ela põe antes do termo.
+fn related(name: &str) -> Option<(Kin, String)> {
+    // Uma palavra de verdade não chega à metade disto, e sem um limite uma feita só de `child` repetido esgotaria a pilha.
+    if name.len() > 100 {
+        return None;
+    }
+    let (rest, kin) = KINS
+        .iter()
+        .find_map(|(word, kin)| Some((name.strip_prefix(word)?, *kin)))?;
+    let is_name = |rest: &str| ["", "name", "nome"].contains(&rest);
+    let speaks = |rest: &str| {
+        let what = known(rest).filter(|what| *what != What::Count);
+        what.is_some() || How::default().twist(rest).is_some()
+    };
+    if is_name(rest) {
+        return Some((kin, String::new()));
+    }
+    if speaks(rest) || related(rest).is_some() {
+        return Some((kin, format!("{rest}:")));
+    }
+    // Só arquivos ou só pastas, e o que olhar neles, como em `childfilesize`.
+    let sides = ["file", "folder", "arquivo", "pasta"];
+    let (side, rest) = sides
+        .iter()
+        .find_map(|side| Some((side, rest.strip_prefix(side)?)))?;
+    if is_name(rest) {
+        return Some((kin, format!("{side}:")));
+    }
+    speaks(rest).then(|| (kin, format!("{side}:{rest}:")))
+}
+
 const UNITS: [(&str, u64); 10] = [
     ("", 1),
     ("b", 1),
@@ -271,6 +425,8 @@ pub(crate) struct Head {
     pub how: How,
     /// Onde elas acabam e o valor começa.
     pub len: usize,
+    /// Num parentesco, as que ainda vêm antes do termo seguinte.
+    pub then: String,
 }
 
 /// Lê as palavras com `:` do começo de um texto. `how` é o que já vale para o grupo em que ele está.
@@ -285,11 +441,17 @@ pub(crate) fn head(text: &str, how: How) -> Head {
             Some(Twist::Files) => Some(What::Files),
             Some(Twist::Folders) => Some(What::Folders),
             Some(_) => head.what,
-            None => known(&name).or_else(|| {
-                // Uma letra só é um disco.
-                let is_word = name.len() > 1 && name.chars().all(char::is_alphanumeric);
-                (is_word && head.len == 0).then_some(What::Unknown)
-            }),
+            None => known(&name)
+                .or_else(|| {
+                    let (kin, then) = related(&name)?;
+                    head.then = then;
+                    Some(What::Kin(kin))
+                })
+                .or_else(|| {
+                    // Uma letra só é um disco.
+                    let is_word = name.len() > 1 && name.chars().all(char::is_alphanumeric);
+                    (is_word && head.len == 0).then_some(What::Unknown)
+                }),
         };
         if twist.is_none() && what.is_none() {
             break;
@@ -355,7 +517,7 @@ fn within_child(pieces: &[Piece]) -> Vec<bool> {
     let mut depth = 0;
     let each = pieces.iter().map(|piece| {
         match piece {
-            Piece::Open(open) if depth > 0 || open.child.is_some() => depth += 1,
+            Piece::Open(open) if depth > 0 || open.kin.is_some() => depth += 1,
             Piece::Close(_) if depth > 0 => {
                 depth -= 1;
                 return true;
@@ -930,6 +1092,7 @@ mod tests {
         let page = include_str!("../docs/busca.md").replace("\\|", "|");
         let codes: Vec<&str> = page.split('`').skip(1).step_by(2).collect();
         let known = NAMES.iter().map(|n| n.0).chain(crate::how::names());
+        let known = known.chain(KINS.iter().map(|n| n.0));
         for name in known {
             let is_cited = |code: &&str| name_at(code).is_some_and(|(cited, _)| cited == name);
             assert!(codes.iter().any(is_cited), "{name}");
@@ -945,6 +1108,55 @@ mod tests {
             assert!(examples.clone().count() > 0, "{line}");
             let wrong = examples.find(|text| Query::parse(text).unclear().is_some());
             assert_eq!(wrong, None);
+        }
+    }
+
+    #[test]
+    fn palavra_de_parentesco_se_junta_com_as_outras() {
+        let read = |name: &str| related(&simple(name).replace('-', ""));
+        for (name, kin, then) in [
+            ("child", Kin::Child, ""),
+            ("contém", Kin::Child, ""),
+            ("Child-Name", Kin::Child, ""),
+            ("sibling-file-name", Kin::Sibling, "file:"),
+            ("child-file-name", Kin::Child, "file:"),
+            ("child-filename", Kin::Child, "file:"),
+            ("child-folder", Kin::Child, "folder:"),
+            ("childfilesize", Kin::Child, "file:size:"),
+            ("child-folder-dm", Kin::Child, "folder:dm:"),
+            ("child-filelist", Kin::Child, "filelist:"),
+            ("pai-tamanho", Kin::Parent, "tamanho:"),
+            ("parent-path", Kin::Parent, "path:"),
+            ("parent-date-created", Kin::Parent, "datecreated:"),
+            ("ancestor-attributes", Kin::Ancestor, "attributes:"),
+            ("ancestor-sibling-folder", Kin::Ancestor, "siblingfolder:"),
+            ("irmão-imagem", Kin::Sibling, "imagem:"),
+            ("descendente-arquivo", Kin::Descendant, "arquivo:"),
+        ] {
+            assert_eq!(read(name), Some((kin, then.to_owned())), "{name}");
+        }
+        for name in [
+            "paisagem",
+            "parental",
+            "parentalrating",
+            "childish",
+            "contemplar",
+            "filefolder",
+            "childcount5",
+            "childmaxcount",
+            "pai1",
+            "",
+        ] {
+            assert_eq!(read(name), None, "{name}");
+        }
+        // As que já queriam dizer outra coisa continuam com ela.
+        for (name, what) in [
+            ("parents:", What::Depth),
+            ("parentcount:", What::Depth),
+            ("parent:", What::Inside),
+            ("childcount:", What::Among(Kin::Child, Within::All)),
+        ] {
+            assert_eq!(head(name, How::default()).what, Some(what), "{name}");
         }
     }
 

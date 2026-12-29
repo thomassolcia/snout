@@ -14,9 +14,9 @@ use crate::listing::parts;
 use crate::pattern::Pattern;
 use crate::phrase::{self, Piece, Term};
 use crate::regex::{Edges, Look, Memory, Place, Regex, is_letter};
-use crate::terms::{self, Limits, Same, What};
+use crate::terms::{self, Kin, Limits, Same, What, Within};
 use crate::text::BOTH as BOTH_TEXTS;
-use crate::tree::{Needs, Tree, Within};
+use crate::tree::{Needs, Tree};
 use memchr::memmem::Finder;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -34,10 +34,11 @@ pub struct Query {
     late: Vec<Need>,
     paths: Vec<PathTerm>,
     texts: Vec<Arc<TextTerm>>,
-    /// O que cada `contém:` procura dentro das pastas.
-    children: Vec<Query>,
-    /// No que são iguais os repetidos de cada termo que fala deles.
-    sames: Vec<Same>,
+    /// O que cada termo de parentesco procura em volta dos itens.
+    relatives: Vec<(Kin, Query)>,
+    /// No que são iguais os repetidos de cada termo que fala deles, e quais de cada grupo contam.
+    sames: Vec<(Same, Pick)>,
+    copies: Copies,
     /// Quantos dos achados aparecem, no máximo.
     most: Option<u32>,
     /// Só os itens deste tipo.
@@ -49,6 +50,32 @@ pub struct Query {
     without: Vec<String>,
     /// Pastas que quem busca nem pode saber que existem, na numeração do catálogo.
     hidden: Vec<usize>,
+}
+
+/// Quais arquivos de cada grupo de iguais contam para um termo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pick {
+    /// Os que [`Copies`] deixa.
+    Asked,
+    Every,
+    /// Todos menos o primeiro.
+    Later,
+}
+
+/// Que grupos de iguais contam como repetidos, e quantos aparecem de cada um. Sem nada aqui, todos.
+#[derive(Default)]
+struct Copies {
+    /// Quantos iguais há ao todo.
+    counts: Vec<Limits>,
+    /// Em cada uma destas pastas precisa haver um.
+    places: Vec<String>,
+    each: Option<usize>,
+}
+
+impl Copies {
+    fn asks(&self) -> bool {
+        !self.counts.is_empty() || !self.places.is_empty() || self.each.is_some()
+    }
 }
 
 /// Arquivo, pasta ou os dois, um bit para cada.
@@ -190,15 +217,17 @@ enum Test {
     Attributes(Wanted),
     /// A posição em [`Query::sames`].
     Repeated(usize),
+    /// O contrário, mas também só para arquivos.
+    Alone(usize),
     Kind(Kind),
     /// Em letras, do jeito que o Windows as conta.
     Length(Limits),
     /// O mesmo, do caminho inteiro.
     Reach(Limits),
     Depth(Limits),
-    Within(Within, Limits),
-    /// A posição em [`Query::children`].
-    Child(usize),
+    Among(Kin, Within, Limits),
+    /// O parentesco e a posição em [`Query::relatives`].
+    Kin(Kin, usize),
     Type(Box<TypeTerm>),
     List(Vec<Pattern>),
 }
@@ -261,10 +290,11 @@ impl Clause {
             | Test::Moment(..)
             | Test::Attributes(_)
             | Test::Repeated(_)
+            | Test::Alone(_)
             | Test::Depth(_)
             | Test::Reach(_)
-            | Test::Within(..)
-            | Test::Child(_)
+            | Test::Among(..)
+            | Test::Kin(..)
             | Test::Type(_) => None,
         }
     }
@@ -291,10 +321,14 @@ impl Clause {
                 Test::Moment(which, limits) => limits.has(item.facts.moment(*which) as u64),
                 Test::Attributes(wanted) => wanted.has(item.facts.attributes(), item.is_dir),
                 Test::Repeated(at) => item.facts.is_repeated(*at),
+                Test::Alone(at) => !item.facts.is_repeated(*at),
                 Test::Depth(limits) => limits.has(item.facts.depth()),
                 Test::Reach(limits) => limits.has(item.facts.above() + units(item.name.raw)),
-                Test::Within(what, limits) => limits.has(item.facts.count(*what)),
-                Test::Child(at) => item.facts.holds(*at),
+                Test::Among(kin, what, limits) => {
+                    let count = item.facts.count(*kin, *what, item.is_dir);
+                    count.is_some_and(|count| limits.has(count))
+                }
+                Test::Kin(_, at) => item.facts.is_related(*at),
                 Test::Type(term) => term.has(item.name.fold, item.is_dir),
                 Test::Text(text) => match text.on_name(item.name) {
                     Some(fits) => fits,
@@ -328,9 +362,10 @@ trait Facts {
     fn depth(&self) -> u64;
     /// Quantas letras o caminho dele tem antes do nome.
     fn above(&self) -> u64;
-    /// Só para pastas: quantos itens há direto nela, e se um deles é o que [`Query::children`] pede nesta posição.
-    fn count(&self, what: Within) -> u64;
-    fn holds(&self, at: usize) -> bool;
+    /// Quantos parentes ele tem. Filhos e descendentes, só para pastas, e irmãos, só para o que está numa.
+    fn count(&self, kin: Kin, what: Within, is_dir: bool) -> Option<u64>;
+    /// Se um parente dele é o que [`Query::relatives`] pede nesta posição.
+    fn is_related(&self, at: usize) -> bool;
 }
 
 /// De onde saem as respostas sobre os itens de um mesmo nome.
@@ -350,17 +385,6 @@ struct Scene<'a> {
 struct Known<'a> {
     scene: &'a Scene<'a>,
     item: u32,
-}
-
-impl Known<'_> {
-    /// O lugar desta pasta na numeração única.
-    fn slot(&self) -> usize {
-        let v = self.scene.catalog.view();
-        match Catalog::as_recent(self.item) {
-            Some(at) => v.folders + at,
-            None => v.folder.rank(self.item as usize),
-        }
-    }
 }
 
 impl Facts for Known<'_> {
@@ -425,12 +449,28 @@ impl Facts for Known<'_> {
         self.scene.tree.length(up) + 1
     }
 
-    fn count(&self, what: Within) -> u64 {
-        self.scene.tree.count(self.slot(), what)
+    fn count(&self, kin: Kin, what: Within, is_dir: bool) -> Option<u64> {
+        let Scene { catalog, tree, .. } = self.scene;
+        if kin != Kin::Sibling {
+            return Some(tree.count(catalog.slot(self.item), kin, what));
+        }
+        if self.scene.is_root {
+            return None;
+        }
+        let all = tree.count(catalog.parent_slot(self.item), Kin::Child, what);
+        let is_counted = match what {
+            Within::All => true,
+            Within::Files => !is_dir,
+            Within::Folders => is_dir,
+        };
+        // Um item apagado também passa por aqui, e já não está na conta.
+        Some(all.saturating_sub(is_counted as u64))
     }
 
-    fn holds(&self, at: usize) -> bool {
-        self.scene.tree.holds(self.slot(), at)
+    fn is_related(&self, at: usize) -> bool {
+        let Scene { catalog, tree, .. } = self.scene;
+        let up = (!self.scene.is_root).then(|| catalog.parent_slot(self.item));
+        tree.is_related(at, self.item, || catalog.slot(self.item), up)
     }
 }
 
@@ -778,7 +818,7 @@ impl PathTerm {
     }
 }
 
-/// Buscas dentro de uma, que são os `contém:`. Cada uma custa o mesmo que a de fora.
+/// Buscas dentro de uma, que são os `contém:` e os outros parentescos. Cada uma custa o mesmo que a de fora.
 const MAX_SEARCHES: usize = 5;
 /// Expressões numa busca só, e o tamanho delas somado. Cada uma ocupa memória em todas as threads.
 const MAX_TEXTS: usize = 16;
@@ -808,9 +848,15 @@ impl Query {
         let is_late = |need: &Need| {
             let mut clauses = Vec::new();
             need.clauses(&mut clauses);
-            clauses.iter().any(|c| matches!(c.test, Test::Repeated(_)))
+            let mut tests = clauses.iter().map(|clause| &clause.test);
+            tests.any(|test| matches!(test, Test::Repeated(_) | Test::Alone(_)))
         };
         (self.late, self.needs) = needs.into_iter().partition(is_late);
+        // Quem diz quantos iguais quer já está pedindo os repetidos.
+        if self.copies.asks() && !self.sames.iter().any(|(_, pick)| *pick == Pick::Asked) {
+            let test = Test::Repeated(self.same(Same::USUAL, Pick::Asked));
+            self.late.extend(self.asked(How::default(), test));
+        }
         // Quem não passa por uma exigência barata nem chega às outras.
         self.needs.sort_by_key(Need::is_slow);
     }
@@ -826,8 +872,8 @@ impl Query {
                 Piece::Close(_) => break,
                 Piece::Term(term) => self.term(term, calendar),
                 Piece::Open(open) => {
-                    let inside = if let Some(how) = open.child {
-                        self.child(how, pieces, calendar)
+                    let inside = if let Some((kin, how)) = open.kin {
+                        self.relative(kin, how, pieces, calendar)
                     } else {
                         Need::one(self.group(pieces, calendar), Need::All)
                     };
@@ -842,9 +888,10 @@ impl Query {
         needs.filter_map(|n| Need::one(n, Need::Any)).collect()
     }
 
-    /// Uma pasta que tem dentro o que estes pedaços procuram.
-    fn child(
+    /// Um item que tem como parente o que estes pedaços procuram.
+    fn relative(
         &mut self,
+        kin: Kin,
         how: How,
         pieces: &mut dyn Iterator<Item = Piece>,
         calendar: &Calendar,
@@ -855,20 +902,21 @@ impl Query {
         if inside.needs.is_empty() && inside.late.is_empty() {
             return None;
         }
-        self.children.push(inside);
+        self.relatives.push((kin, inside));
         if self.searches() > MAX_SEARCHES {
-            self.unclear.get_or_insert("contém:".to_owned());
+            self.unclear.get_or_insert(format!("{}:", kin.name()));
             return None;
         }
-        self.asked(how, Test::Child(self.children.len() - 1))
+        self.asked(how, Test::Kin(kin, self.relatives.len() - 1))
     }
 
     /// Este teste e o que mais as palavras antes dele pedem.
     fn asked(&self, how: How, test: Test) -> Option<Need> {
         let mut sides = how.only_folders.map_or(BOTH, side);
         match test {
-            Test::Extension(_) | Test::Repeated(_) => sides &= FILE,
-            Test::Within(..) | Test::Child(_) => sides &= FOLDER,
+            Test::Extension(_) | Test::Repeated(_) | Test::Alone(_) => sides &= FILE,
+            Test::Among(Kin::Child | Kin::Descendant, ..)
+            | Test::Kin(Kin::Child | Kin::Descendant, _) => sides &= FOLDER,
             _ => {}
         }
         let mut tests = vec![(sides, test)];
@@ -881,7 +929,7 @@ impl Query {
             tests.push((BOTH, Test::Depth(zero.clone())));
         }
         if how.is_empty {
-            tests.push((FOLDER, Test::Within(Within::All, zero)));
+            tests.push((FOLDER, Test::Among(Kin::Child, Within::All, zero)));
         }
         let clause = |(sides, test)| {
             Need::One(Clause {
@@ -895,7 +943,8 @@ impl Query {
 
     /// Quantas buscas esta faz, contando as de dentro das pastas.
     fn searches(&self) -> usize {
-        1 + self.children.iter().map(Self::searches).sum::<usize>()
+        let inside = self.relatives.iter().map(|(_, query)| query.searches());
+        1 + inside.sum::<usize>()
     }
 
     /// O que um termo pede. Nada, se ainda falta o valor ou se não deu para entender.
@@ -920,7 +969,7 @@ impl Query {
         };
         Some(match term.what {
             None | Some(What::Files | What::Folders) => return self.name_or_path(term, &value),
-            Some(What::Unknown | What::Child) => return None,
+            Some(What::Unknown | What::Kin(_)) => return None,
             Some(What::Extension) => terms::extensions(&value)?.map(Test::Extension),
             Some(What::Size) => terms::sizes(&value)?.map(Test::Size),
             Some(What::Modified) => moment(Moment::Modified)?,
@@ -931,17 +980,15 @@ impl Query {
             Some(What::Length) => counts()?.map(Test::Length),
             Some(What::Depth) => counts()?.map(Test::Depth),
             Some(What::Reach) => counts()?.map(Test::Reach),
-            Some(What::ChildCount) => counts()?.map(|n| Test::Within(Within::All, n)),
-            Some(What::ChildFiles) => counts()?.map(|n| Test::Within(Within::Files, n)),
-            Some(What::ChildFolders) => counts()?.map(|n| Test::Within(Within::Folders, n)),
-            Some(What::Repeated) => {
-                let same = term.same()?;
-                let known = self.sames.iter().position(|old| *old == same);
-                let at = known.unwrap_or_else(|| {
-                    self.sames.push(same);
-                    self.sames.len() - 1
-                });
-                Some(Test::Repeated(at))
+            Some(What::Among(kin, what)) => counts()?.map(|n| Test::Among(kin, what, n)),
+            Some(What::Repeated) => Some(Test::Repeated(self.same(term.same()?, Pick::Asked))),
+            Some(What::Unique) => Some(Test::Alone(self.same(term.same()?, Pick::Every))),
+            Some(What::Distinct) => Some(Test::Alone(self.same(term.same()?, Pick::Later))),
+            Some(
+                What::Copies | What::CopiesFrom | What::CopiesUpTo | What::CopyIn | What::PerGroup,
+            ) => {
+                self.limit_copies(term, &value)?;
+                term.how.asks().then_some(Test::Any)
             }
             Some(What::Count) => {
                 if !value.is_empty() {
@@ -954,6 +1001,16 @@ impl Query {
                 let folder = value.trim_end_matches('\\');
                 (!folder.is_empty()).then(|| self.path(&format!(r"{folder}\*")))
             }
+            Some(What::Under) => {
+                let folder = value.trim_end_matches('\\');
+                (!folder.is_empty()).then(|| {
+                    self.paths.push(PathTerm {
+                        goes_in: true,
+                        ..PathTerm::new(&format!(r"{folder}\*"))
+                    });
+                    Test::Path(self.paths.len() - 1)
+                })
+            }
             Some(What::Type) => {
                 (!value.is_empty()).then(|| Test::Type(Box::new(TypeTerm::new(&value))))
             }
@@ -965,6 +1022,47 @@ impl Query {
                     .map(Test::List)
             }
         })
+    }
+
+    /// A posição deste jeito de comparar em [`Query::sames`].
+    fn same(&mut self, same: Same, pick: Pick) -> usize {
+        let this = (same, pick);
+        let known = self.sames.iter().position(|old| *old == this);
+        known.unwrap_or_else(|| {
+            self.sames.push(this);
+            self.sames.len() - 1
+        })
+    }
+
+    /// O que um termo diz dos grupos de iguais. `None` se não der para entender.
+    fn limit_copies(&mut self, term: &Term, value: &str) -> Option<()> {
+        if value.is_empty() {
+            return Some(());
+        }
+        // Ele vale para a busca toda, e o contrário dele não teria a que se aplicar.
+        if term.is_not {
+            return None;
+        }
+        let limit = |sign: &str| {
+            let is_plain = value.bytes().all(|b| b.is_ascii_digit());
+            is_plain.then(|| terms::counts(&format!("{sign}{value}")))?
+        };
+        match term.what {
+            Some(What::CopyIn) => {
+                // Os acentos fazem outra pasta, e o valor já vem sem eles.
+                let folder = term.raw();
+                let is_full = folder.contains(':') || is_far(folder);
+                self.copies.places.push(is_full.then(|| folder.to_owned())?);
+            }
+            Some(What::PerGroup) => {
+                let each: usize = value.parse().ok()?;
+                self.copies.each = Some(self.copies.each.map_or(each, |old| old.min(each)));
+            }
+            Some(What::CopiesFrom) => self.copies.counts.extend(limit(">=")?),
+            Some(What::CopiesUpTo) => self.copies.counts.extend(limit("<=")?),
+            _ => self.copies.counts.extend(terms::counts(value)?),
+        }
+        Some(())
     }
 
     /// O mesmo que o de cima, para um termo que não tem nenhuma função.
@@ -1106,8 +1204,8 @@ impl Query {
     /// Esta busca e as que há dentro dela. O que uma não pode ver as outras também não podem: um `contém:repetidos:` diria que existe um igual lá.
     fn each_inside(&mut self, change: &mut dyn FnMut(&mut Self)) {
         change(self);
-        for child in &mut self.children {
-            child.each_inside(change);
+        for (_, query) in &mut self.relatives {
+            query.each_inside(change);
         }
     }
 
@@ -1118,7 +1216,7 @@ impl Query {
 
     #[cfg(test)]
     pub(crate) fn tire(&self) {
-        self.children.iter().for_each(Self::tire);
+        self.relatives.iter().for_each(|(_, query)| query.tire());
         self.texts.iter().for_each(|text| text.regex.tire());
     }
 
@@ -1132,7 +1230,7 @@ impl Query {
         let clauses = self.clauses();
         let mut tests = clauses.iter().map(|clause| &clause.test);
         tests.any(|test| matches!(test, Test::Moment(..)))
-            || self.children.iter().any(Self::has_date)
+            || self.relatives.iter().any(|(_, query)| query.has_date())
     }
 
     /// E mesmo no mesmo dia, porque um dos termos conta o tempo a partir de agora.
@@ -1256,6 +1354,43 @@ fn tidy(mut marks: Vec<Range<usize>>) -> Vec<Range<usize>> {
         }
     }
     out
+}
+
+/// Quem escolhe, em cada grupo de iguais, os que contam como repetidos.
+struct Keeper<'a> {
+    catalog: &'a Catalog,
+    copies: &'a Copies,
+    /// Uma para cada pasta de [`Copies::places`].
+    places: Vec<Covered>,
+}
+
+impl Keeper<'_> {
+    /// Marca os que contam deste grupo, que vem por ordem de nome e pode ser de um só.
+    fn keep<T>(&self, group: &[T], item: impl Fn(&T) -> u32, pick: Pick, out: &Marker) {
+        if group.len() < 2 {
+            return;
+        }
+        let kept = match pick {
+            Pick::Every => group,
+            Pick::Later => &group[1..],
+            Pick::Asked => {
+                let has_one = |place: &Covered| {
+                    let mut folders = group.iter().map(|one| self.catalog.parent_slot(item(one)));
+                    folders.any(|folder| place.has(folder))
+                };
+                let count = group.len() as u64;
+                let counts = &self.copies.counts;
+                if !counts.iter().all(|c| c.has(count)) || !self.places.iter().all(has_one) {
+                    return;
+                }
+                &group[..self
+                    .copies
+                    .each
+                    .map_or(group.len(), |each| each.min(group.len()))]
+            }
+        };
+        kept.iter().for_each(|one| out.add(item(one)));
+    }
 }
 
 /// O que cada pasta casa em cada termo de caminho, na numeração única de pastas do catálogo.
@@ -1581,14 +1716,16 @@ impl Catalog {
         let marks = self.marks(query);
         let clauses = query.clauses();
         let has = |is_it: fn(&Test) -> bool| clauses.iter().any(|clause| is_it(&clause.test));
-        let inside: Vec<Hits> = query.children.iter().map(|q| self.search(q)).collect();
+        let relatives = query.relatives.iter();
+        let inside: Vec<(Kin, Hits)> = relatives.map(|(kin, q)| (*kin, self.search(q))).collect();
         let needs = Needs {
             depth: has(|test| matches!(test, Test::Depth(_))),
             length: has(|test| matches!(test, Test::Reach(_))),
-            counts: has(|test| matches!(test, Test::Within(..))),
+            counts: has(|test| matches!(test, Test::Among(..))),
+            below: has(|test| matches!(test, Test::Among(Kin::Descendant, ..))),
         };
         let tree = self.tree(needs, &inside);
-        let is_lost = marks.is_lost || inside.iter().any(|hits| hits.is_lost);
+        let is_lost = marks.is_lost || inside.iter().any(|(_, hits)| hits.is_lost);
         drop(inside);
         let Found {
             mut words,
@@ -1606,7 +1743,7 @@ impl Catalog {
         }
         if !query.late.is_empty() {
             let found = Found { words, recent };
-            let repeated = self.repeated(&found, &query.sames);
+            let repeated = self.repeated(&found, query);
             let more = self.pass(query, &query.late, &marks, &tree, &repeated);
             Found { words, recent } = found;
             words.iter_mut().zip(more.words).for_each(|(w, m)| *w &= m);
@@ -1802,28 +1939,36 @@ impl Catalog {
     }
 
     /// Quais dos achados são arquivos com outro igual entre os próprios achados, para cada jeito de ser igual.
-    fn repeated(&self, found: &Found, sames: &[Same]) -> Vec<Found> {
-        let named: Vec<(Same, Marker)> = sames
-            .iter()
-            .filter(|same| same.has(Same::NAME))
-            .map(|same| (*same, Marker::like(found)))
+    fn repeated(&self, found: &Found, query: &Query) -> Vec<Found> {
+        let copies = &query.copies;
+        let covered = |path| self.all_in(self.folders_at(std::slice::from_ref(path)));
+        let keeper = Keeper {
+            catalog: self,
+            copies,
+            places: copies.places.iter().map(covered).collect(),
+        };
+        let sames = query.sames.iter();
+        let named: Vec<(Same, Pick, Marker)> = sames
+            .clone()
+            .filter(|(same, _)| same.has(Same::NAME))
+            .map(|(same, pick)| (*same, *pick, Marker::like(found)))
             .collect();
         if !named.is_empty() {
-            self.repeated_names(found, &named);
+            self.repeated_names(found, &keeper, &named);
         }
         let mut named = named.into_iter();
-        let each = sames.iter().map(|same| {
+        let each = sames.map(|(same, pick)| {
             if same.has(Same::NAME) {
-                named.next().unwrap().1.done()
+                named.next().unwrap().2.done()
             } else {
-                self.repeated_apart(found, *same)
+                self.repeated_apart(found, &keeper, *same, *pick)
             }
         });
         each.collect()
     }
 
     /// O que precisa ser igual além do nome.
-    fn same_data(&self, same: Same, item: u32) -> (u64, [u32; 4]) {
+    fn same_data(&self, same: Same, item: u32) -> (u64, [u32; 5]) {
         let (size, modified) = self.data(item);
         let when = |one: Same, value: &dyn Fn() -> u32| if same.has(one) { value() } else { 0 };
         (
@@ -1833,12 +1978,13 @@ impl Catalog {
                 when(Same::CREATED, &|| self.moment(item, Moment::Created)),
                 when(Same::ACCESSED, &|| self.moment(item, Moment::Accessed)),
                 when(Same::ATTRIBUTES, &|| self.attributes(item)),
+                when(Same::FOLDER, &|| self.parent_slot(item) as u32),
             ],
         )
     }
 
     /// Os repetidos que podem ter nomes diferentes. Os iguais estão espalhados pelo índice, e o que os junta é um número tirado de tudo o que se compara. A chave dele é sorteada a cada busca, para ninguém poder criar um arquivo que passe por repetição de outro.
-    fn repeated_apart(&self, found: &Found, same: Same) -> Found {
+    fn repeated_apart(&self, found: &Found, keeper: &Keeper, same: Same, pick: Pick) -> Found {
         let v = self.view();
         let keys = RandomState::new();
         let key = |name: &[u8], item: u32| {
@@ -1871,40 +2017,41 @@ impl Catalog {
         }
         parallel_sort(&mut all, |a, b| a.cmp(b));
         let out = Marker::like(found);
-        for group in all.chunk_by(|a, b| a.0 == b.0).filter(|g| g.len() > 1) {
-            group.iter().for_each(|(_, item)| out.add(*item));
+        for group in all.chunk_by(|a, b| a.0 == b.0) {
+            keeper.keep(group, |one| one.1, pick, &out);
         }
         out.done()
     }
 
     /// Os repetidos que têm o mesmo nome. Eles são vizinhos no índice, então basta juntar os grupos conforme eles passam.
-    fn repeated_names(&self, found: &Found, sames: &[(Same, Marker)]) {
+    fn repeated_names(&self, found: &Found, keeper: &Keeper, sames: &[(Same, Pick, Marker)]) {
         let v = self.view();
         // Os recentes não estão na ordem do índice, e cada um entra no seu grupo pelo nome.
-        let mut recent: HashMap<Vec<u8>, Vec<u32>> = HashMap::new();
+        let mut recent: HashMap<Vec<u8>, (Vec<u32>, AtomicBool)> = HashMap::new();
         for (i, r) in self.recent.iter().enumerate() {
             if found.recent[i] && !r.is_dir {
                 let group = recent.entry(folded(&r.name)).or_default();
-                group.push(Self::recent_ref(i));
+                group.0.push(Self::recent_ref(i));
             }
         }
         let settle = |name: &[u8], group: &mut Vec<u32>| {
-            if !recent.is_empty() {
-                group.extend(recent.get(name).into_iter().flatten());
+            if let Some((more, is_done)) = recent.get(name) {
+                group.extend(more);
+                is_done.store(true, Relaxed);
             }
             if group.len() < 2 {
                 return;
             }
-            for (same, marker) in sames {
+            for (same, pick, marker) in sames {
                 if !same.has(Same::DATA) {
-                    group.iter().for_each(|item| marker.add(*item));
+                    keeper.keep(group, |item| *item, *pick, marker);
                     continue;
                 }
                 let data = |item: &u32| (self.same_data(*same, *item), *item);
                 let mut all: Vec<_> = group.iter().map(data).collect();
                 all.sort_unstable();
-                for equal in all.chunk_by(|a, b| a.0 == b.0).filter(|e| e.len() > 1) {
-                    equal.iter().for_each(|(_, item)| marker.add(*item));
+                for equal in all.chunk_by(|a, b| a.0 == b.0) {
+                    keeper.keep(equal, |one| one.1, *pick, marker);
                 }
             }
         };
@@ -1948,14 +2095,22 @@ impl Catalog {
             }
         }
         settle(&last.0, &mut last.1);
-        // E os que só se repetem entre os recentes.
-        recent.keys().for_each(|name| settle(name, &mut Vec::new()));
+        // E os que só existem entre os recentes.
+        let left = recent
+            .iter()
+            .filter(|(_, (_, is_done))| !is_done.load(Relaxed));
+        left.for_each(|(name, _)| settle(name, &mut Vec::new()));
     }
 
     /// As pastas que ficam fora desta busca e tudo o que há dentro delas.
     fn outside(&self, query: &Query) -> Covered {
         let mut found = self.folders_at(&query.without);
         found.extend(&query.hidden);
+        self.all_in(found)
+    }
+
+    /// Estas pastas e tudo o que há dentro delas.
+    fn all_in(&self, found: Vec<usize>) -> Covered {
         if found.is_empty() {
             return Covered(None);
         }

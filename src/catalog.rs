@@ -315,7 +315,7 @@ impl Catalog {
     }
 
     /// Posição de uma pasta numa numeração única: primeiro as do arquivo de índice, depois os recentes.
-    fn slot(&self, folder: u32) -> usize {
+    pub(crate) fn slot(&self, folder: u32) -> usize {
         let v = self.view();
         if folder & RECENT != 0 {
             return v.folders + (folder & !RECENT) as usize;

@@ -4,7 +4,7 @@
 
 use crate::fold::folded;
 use crate::how::How;
-use crate::terms::{self, Same, What};
+use crate::terms::{self, Head, Kin, Same, What};
 use std::ops::Range;
 
 /// Grupos dentro de grupos. Ninguém chega perto disso escrevendo, e sem um limite um texto feito só de `<` esgotaria a pilha.
@@ -23,8 +23,8 @@ pub enum Piece {
 pub struct Open {
     pub is_not: bool,
     pub is_or: bool,
-    /// Ele diz o que uma pasta precisa ter dentro, e o que mais se pede dela.
-    pub child: Option<How>,
+    /// Ele fala de um parente do item. Com o que mais se pede do próprio item.
+    pub kin: Option<(Kin, How)>,
     /// Do `!` até o `<`, ou até os dois-pontos de um `contém:`.
     place: Range<usize>,
 }
@@ -81,7 +81,10 @@ impl Term {
 
     /// No que os repetidos deste termo são iguais. `None` se ele não fala disso, ou se não deu para entender.
     pub fn same(&self) -> Option<Same> {
-        let is_repeated = self.what == Some(What::Repeated);
+        let is_repeated = matches!(
+            self.what,
+            Some(What::Repeated | What::Unique | What::Distinct)
+        );
         let words = simple(&self.text[..self.start]).replace('-', "");
         let word = words.trim_end_matches(':').rsplit(':').next()?;
         is_repeated.then(|| Same::read(word, &simple(self.raw())))?
@@ -96,11 +99,19 @@ impl Term {
                 is_open || (ends_in_number && terms::is_unit(&simple(next)))
             }
             Some(what) if what.compares() => is_open,
-            Some(What::Inside | What::Count | What::Type | What::List) => {
-                self.text.len() == self.start
-            }
+            Some(
+                What::Inside
+                | What::Under
+                | What::CopyIn
+                | What::CopiesFrom
+                | What::CopiesUpTo
+                | What::PerGroup
+                | What::Count
+                | What::Type
+                | What::List,
+            ) => self.text.len() == self.start,
             Some(What::Extension) => self.text.ends_with([':', ';', ',']),
-            Some(What::Repeated) => self.text.ends_with([';', ',']),
+            Some(What::Repeated | What::Unique | What::Distinct) => self.text.ends_with([';', ',']),
             _ => false,
         }
     }
@@ -174,7 +185,7 @@ enum Bracket {
     Round,
     /// Um parêntese que é parte de um nome. Lembrar dele faz o seu par também ser.
     Letter,
-    /// Um `contém:`, que acaba sozinho depois do primeiro termo ou do primeiro grupo.
+    /// Um `contém:` ou outro parentesco, que acaba sozinho depois do primeiro termo ou do primeiro grupo.
     Child,
 }
 
@@ -276,7 +287,7 @@ impl Reader<'_> {
         self.out.push(Piece::Open(Open {
             is_not: self.is_not,
             is_or: self.is_or,
-            child: None,
+            kin: None,
             place: start..self.at,
         }));
         self.open.push(if is_angle {
@@ -337,18 +348,49 @@ impl Reader<'_> {
     fn term(&mut self) {
         let start = self.from.unwrap_or(self.at);
         let head = terms::head(&self.text[self.at..], self.how());
-        let words = &self.text[self.at..self.at + head.len];
+        let words = self.text[self.at..self.at + head.len].to_owned();
         self.at += head.len;
-        if head.what == Some(What::Child) && self.ways.len() < MAX_DEPTH {
+        self.rest(start, words, head);
+    }
+
+    /// O que vem depois das palavras com `:`. Elas podem não estar no texto, quando é uma de parentesco que as põe ali.
+    fn rest(&mut self, start: usize, words: String, head: Head) {
+        let kin = match head.what {
+            Some(What::Kin(kin)) => Some(kin),
+            // Elas esperam um caminho. Antes de um grupo, o que vem é como a pasta precisa ser.
+            Some(What::Inside) if self.starts_group() => Some(Kin::Parent),
+            Some(What::Under) if self.starts_group() => Some(Kin::Ancestor),
+            _ => None,
+        };
+        if let Some(kin) = kin
+            && self.ways.len() < MAX_DEPTH
+        {
             self.ways.push(head.how.inside());
             self.open.push(Bracket::Child);
             self.out.push(Piece::Open(Open {
                 is_not: self.is_not,
                 is_or: self.is_or,
-                child: Some(head.how),
+                kin: Some((kin, head.how)),
                 place: start..self.at,
             }));
-            return self.forget_signs();
+            self.forget_signs();
+            if !head.then.is_empty() {
+                let (start, mut words) = (self.at, head.then);
+                let mut next = terms::head(&words, self.how());
+                if matches!(next.what, None | Some(What::Files | What::Folders)) {
+                    // Estas ainda podem vir juntas de outras, como em `childfile:tamanho:0`.
+                    let more = terms::head(&self.text[self.at..], next.how);
+                    words += &self.text[self.at..self.at + more.len];
+                    self.at += more.len;
+                    next = Head {
+                        what: more.what.or(next.what),
+                        len: words.len(),
+                        ..more
+                    };
+                }
+                self.rest(start, words, next);
+            }
+            return;
         }
         let is_whole_group = matches!(head.what, None | Some(What::Files | What::Folders));
         if head.len > 0 && is_whole_group && !head.how.regex && self.starts_group() {
@@ -357,7 +399,7 @@ impl Reader<'_> {
             return self.enter(head.how);
         }
         let mut term = Term {
-            text: words.to_owned(),
+            text: words,
             what: head.what,
             how: head.how,
             start: head.len,
@@ -465,7 +507,7 @@ mod tests {
             match piece {
                 Piece::Term(t) => format!("{}{}", sign(t.is_or, t.is_not), t.text),
                 Piece::Open(o) => {
-                    let child = if o.child.is_some() { "contém:" } else { "" };
+                    let child = if o.kin.is_some() { "contém:" } else { "" };
                     format!("{}{child}<", sign(o.is_or, o.is_not))
                 }
                 Piece::Close(_) => ">".to_owned(),
@@ -645,8 +687,22 @@ mod tests {
             ("child:(1 b", "contém:< (1 > b"),
             ("<child:a>|b", "< contém:< a > > | b"),
             ("(child:a|b)|c", "< contém:< a > | b > | c"),
+            ("childsize:<1gb b", "contém:< size:<1gb > b"),
+            ("child-size:> 1 gb b", "contém:< size:>1gb > b"),
+            ("pai-data:hoje|a", "contém:< data:hoje > | a"),
+            ("!siblingfile:a b", "!contém:< file:a > b"),
+            ("child-file:<a b> c", "contém:< < a b > > c"),
+            ("childfile:tamanho:0 b", "contém:< file:tamanho:0 > b"),
+            ("ancestorchildfile:a b", "contém:< contém:< file:a > > b"),
+            ("parent:<a|b> c", "contém:< < a | b > > c"),
+            ("ancestor:(a|b) c", "contém:< < a | b > > c"),
+            ("parent:a b", "parent:a b"),
+            ("dentro: c:\\a b", "dentro:c:\\a b"),
+            ("dupe-from: c:\\a b", "dupe-from:c:\\a b"),
             // Ainda sem o que pedir.
             ("child:", "contém:< >"),
+            ("childsize:", "contém:< size: >"),
+            ("childsize: > a", "contém:< size:>a >"),
             ("child:|a", "contém:< > | a"),
             ("<child:> a", "< contém:< > > a"),
             ("(child:|b)|c", "< contém:< > | b > | c"),
@@ -657,7 +713,7 @@ mod tests {
         let Piece::Open(open) = &read[0] else {
             panic!("{read:?}");
         };
-        let how = open.child.unwrap();
+        let how = open.kin.unwrap().1;
         assert!(how.is_root && how.case);
         assert_eq!(open.place, 0.."case:raiz:contém:".len());
         let hows = read.iter().filter_map(|piece| match piece {
@@ -682,6 +738,8 @@ mod tests {
         texts.push("tamanho:".to_owned() + &"<".repeat(5000));
         texts.push("child:".repeat(5000));
         texts.push("child:<".repeat(5000));
+        texts.push("child".repeat(5000) + ":a");
+        texts.push("ancestorchild:parentsibling:".repeat(3000));
         for text in texts {
             let (mut depth, mut end) = (0, 0);
             for piece in read(&text) {

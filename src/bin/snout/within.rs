@@ -198,7 +198,7 @@ mod tests {
                     "{} {:?} {:?} {} {}",
                     t.text, t.what, t.how, t.is_not, t.is_or
                 ),
-                Piece::Open(open) => format!("{} {} {:?}", open.is_not, open.is_or, open.child),
+                Piece::Open(open) => format!("{} {} {:?}", open.is_not, open.is_or, open.kin),
                 Piece::Close(_) => ">".to_owned(),
             };
             pieces.iter().map(show).collect()

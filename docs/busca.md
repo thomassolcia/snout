@@ -100,22 +100,34 @@ O que pode vir depois delas:
 
 | Escrevendo | Acha |
 |---|---|
-| `dentro:c:\fotos` | o que está direto na pasta, sem o que há nas de dentro. Também `napasta:`, `semsubpastas:`, `parent:`, `infolder:` e `nosubfolders:` |
+| `dentro:c:\fotos` | o que está direto na pasta, sem o que há nas de dentro. Também `napasta:`, `semsubpastas:`, `pai:`, `parent:`, `parentfullpath:`, `infolder:` e `nosubfolders:` |
+| `abaixo:c:\fotos`, `abaixo:fotos` | tudo o que há abaixo da pasta, em qualquer nível. Sem o caminho, vale para toda pasta com esse nome inteiro. Também `ancestral:` e `ancestor:` |
 | `comprimento-do-caminho:>259` | quantas letras o caminho inteiro tem, com o nome. Os que passam de 259 são os que muitos programas não conseguem abrir. Também `full-path-len:`, `full-path-length:`, `path-and-name-len:`, `path-and-name-length:`, `path-name-len:` e `path-name-length:` |
 | `profundidade:1` | quantas pastas há acima do item: 0 é o próprio disco. Também `nivel:`, `depth:`, `parents:` e `parentcount:` |
 | `raiz:` | os discos. Também `root:` |
 
-## O que há dentro das pastas
+## O que há em volta de um item
 
-Só pastas aparecem, e conta só o que está direto nelas.
+Estas palavras olham os parentes de um item: os filhos e os descendentes de uma pasta, o pai e os ancestrais de qualquer coisa e os irmãos, que são o que está na mesma pasta. O termo ou o grupo que vem depois diz o que o parente precisa ser. Cabem quatro numa busca.
 
 | Escrevendo | Acha |
 |---|---|
-| `contém:*.rs` | as que têm algo que atenda ao termo ou ao grupo seguinte, como em `contém:<foto !*.tmp>`. Também `filho:`, `child:` e `childname:`. Cabem quatro numa busca |
-| `quantositens:>100` | pela quantidade de itens. Também `itens:` e `childcount:` |
+| `contém:*.rs` | as pastas que têm, direto nelas, algo que atenda ao termo ou ao grupo seguinte, como em `contém:<foto !*.tmp>`. Também `filho:`, `child:` e `childname:` |
+| `descendente:*.rs` | as que têm isso em qualquer nível. Também `descendant:` |
+| `irmão:package.json` | o que tem isso ao lado, na mesma pasta. O próprio item não conta. Também `sibling:` |
+| `pai:<tamanho:>1gb>` | o que está direto numa pasta que atenda ao grupo. Também `parent:<…>` e `dentro:<…>`. Sem o grupo, elas esperam o nome inteiro ou o caminho |
+| `ancestral:<data:hoje>` | o que está em qualquer nível abaixo de uma dessas. Também `ancestor:<…>` e `abaixo:<…>` |
+
+Grudada numa delas, outra palavra diz o que olhar no parente, com ou sem hífen: `pai-tamanho:>1gb`, `filho-data:hoje`, `irmão-arquivo:foto`, `pai-nome:foto`. É assim que valem as do Everything, como `parent-size:`, `child-dm:`, `child-file-size:`, `sibling-folder:`, `descendant-file:`, `ancestor-name:`, `parent-sibling:` e `ancestor-child:`.
+
+| Escrevendo | Acha |
+|---|---|
+| `quantositens:>100` | pastas pela quantidade de itens direto nelas. Também `itens:` e `childcount:` |
 | `quantosarquivos:0` | só pela de arquivos. Também `childfilecount:` |
 | `quantaspastas:>10` | só pela de pastas. Também `childfoldercount:` |
-| `vazia:` | as que não têm nada. Também `empty:` |
+| `quantosabaixo:>10000` | contando todos os níveis. Também `descendantcount:`. Só os arquivos com `arquivosabaixo:` ou `descendantfilecount:`, e só as pastas com `pastasabaixo:` ou `descendantfoldercount:` |
+| `quantosirmãos:0` | pela quantidade do que há ao lado, sem contar o próprio item. Também `siblingcount:`, e `arquivosirmãos:`, `siblingfilecount:`, `pastasirmãs:` e `siblingfoldercount:` |
+| `vazia:` | as pastas que não têm nada. Também `empty:` |
 
 ## Repetidos
 
@@ -123,10 +135,17 @@ Valem dentro do resto da busca, e só para arquivos: `repetidos: ext:jpg` compar
 
 | Escrevendo | Acha |
 |---|---|
-| `repetidos:` | os que têm outro com o mesmo nome e tamanho. Também `repeated:` |
-| `dupe:` | o mesmo, só pelo nome, como no Everything |
-| `repetidos:tamanho;ext` | iguais em cada coisa da lista: `nome`, `parte` (o nome sem a extensão), `ext`, `tamanho`, `data`, `criação`, `acesso` e `atributos`. Em inglês, `name`, `namepart`, `ext`, `size`, `dm`, `dc`, `da` e `attrib` |
-| `sizedupe:`, `namepartdupe:`, `dmdupe:`, `dcdupe:`, `dadupe:`, `attribdupe:` | o mesmo com uma coisa só, como no Everything |
+| `repetidos:` | os que têm outro com o mesmo nome e tamanho. Também `duplicados:` e `repeated:` |
+| `dupe:` | o mesmo, só pelo nome, como no Everything. Também `find-dupes:`, `duplicated:` e `duplicates:` |
+| `repetidos:tamanho;ext` | iguais em cada coisa da lista: `nome`, `parte` (o nome sem a extensão), `ext`, `tamanho`, `data`, `criação`, `acesso`, `atributos` e `pasta` (estão na mesma). Em inglês, `name`, `namepart`, `ext`, `size`, `dm`, `dc`, `da`, `attrib` e `path` |
+| `sizedupe:`, `namepartdupe:`, `dmdupe:`, `dcdupe:`, `dadupe:`, `attribdupe:`, `pathdupe:` | o mesmo com uma coisa só, como no Everything |
+| `únicos:tamanho` | os que não têm outro igual. Também `unique:`, que sem mais nada olha só o nome |
+| `distintos:tamanho` | um de cada, tirando as cópias. Também `distinct:`, do mesmo jeito |
+| `cópias:>2` | só os grupos com essa quantidade de iguais. Também `dupemin:3` e `dupemax:5` |
+| `cópia-em:d:\backup` | só os que têm um dos iguais nesta pasta ou abaixo dela. Também `dupefrom:` |
+| `porgrupo:1` | quantos aparecem de cada grupo. Também `dupecount:` |
+
+As três últimas mudam os `repetidos:` ou o `dupe:` que estiver na mesma busca, como em `repetidos:tamanho cópia-em:d:\backup`. Sozinhas, valem para os de mesmo nome e tamanho.
 
 ## Quantos aparecem
 

@@ -1035,8 +1035,31 @@ fn check_inside(catalog: &Catalog, expected: &[Row], context: &str) {
         all.filter(|r| is_it(r)).count()
     };
     let any = |r: &Row, is_it: &dyn Fn(&Row) -> bool| r.1 && count(r, is_it) > 0;
+    let below = |r: &Row, is_it: &dyn Fn(&Row) -> bool| {
+        let start = format!("{}\\", r.0);
+        let all = expected.iter().filter(|other| other.0.starts_with(&start));
+        all.filter(|r| is_it(r)).count()
+    };
+    let under = |r: &Row, is_it: &dyn Fn(&Row) -> bool| r.1 && below(r, is_it) > 0;
+    let homes: HashMap<&str, &Row> = expected.iter().map(|r| (r.0.as_str(), r)).collect();
+    let home = |r: &Row| r.0.rsplit_once('\\').map(|(folder, _)| homes[folder]);
+    let is_home = |r: &Row, is_it: &dyn Fn(&Row) -> bool| home(r).is_some_and(is_it);
+    let is_above = |r: &Row, is_it: &dyn Fn(&Row) -> bool| {
+        let mut up = std::iter::successors(home(r), |r| home(r));
+        up.any(is_it)
+    };
+    let beside = |r: &Row, is_it: &dyn Fn(&Row) -> bool| {
+        let all = |home: &Row| {
+            let all = inside[home.0.as_str()].iter();
+            all.filter(|other| other.0 != r.0 && is_it(other)).count()
+        };
+        home(r).map(all)
+    };
+    let has_mate = |r: &Row, is_it: &dyn Fn(&Row) -> bool| beside(r, is_it).is_some_and(|n| n > 0);
+    let is_named = |name: &str, r: &Row| folded(raw(r).as_bytes()) == name.as_bytes();
+    let is_new = |time: u32| calendar::date((time / 86_400) as Day) >= (2024, 1, 10);
     type Rule<'a> = &'a dyn Fn(&Row) -> bool;
-    let queries: [(&str, Rule); 17] = [
+    let queries: [(&str, Rule); 47] = [
         ("vazia:", &|r| r.1 && count(r, &|_| true) == 0),
         ("!empty:", &|r| !(r.1 && count(r, &|_| true) == 0)),
         ("quantositens:0", &|r| r.1 && count(r, &|_| true) == 0),
@@ -1065,6 +1088,64 @@ fn check_inside(catalog: &Catalog, expected: &[Row], context: &str) {
             let is_empty = |r: &Row| r.1 && count(r, &|_| true) == 0;
             is_empty(r) || any(r, &is_empty)
         }),
+        ("filho-data:>=10/01/2024", &|r| any(r, &|r| is_new(r.3))),
+        ("child-dc:>=10/01/2024", &|r| any(r, &|r| is_new(r.4[0]))),
+        ("child-file-size:1234", &|r| {
+            any(r, &|r| !r.1 && r.2 == 1234)
+        }),
+        ("contém-pasta:b*", &|r| any(r, &|r| r.1 && has("b", r))),
+        ("childfoldername:<foto*|b*>", &|r| {
+            any(r, &|r| r.1 && (has("foto", r) || has("b", r)))
+        }),
+        ("descendente:foto*", &|r| under(r, &|r| has("foto", r))),
+        ("!descendant-file:foto*", &|r| {
+            !under(r, &|r| !r.1 && has("foto", r))
+        }),
+        ("raiz:descendantsize:>4000", &|r| {
+            r.0.len() == 2 && under(r, &|r| r.2 > 4000)
+        }),
+        ("quantosabaixo:0", &|r| r.1 && below(r, &|_| true) == 0),
+        ("descendant-count:>5", &|r| r.1 && below(r, &|_| true) > 5),
+        ("arquivos-abaixo:1..4", &|r| {
+            r.1 && (1..=4).contains(&below(r, &|r| !r.1))
+        }),
+        ("!pastas-abaixo:>1", &|r| !r.1 || below(r, &|r| r.1) <= 1),
+        ("pai:a", &|r| is_home(r, &|r| is_named("a", r))),
+        ("pai-nome:a", &|r| {
+            is_home(r, &|r| folded(raw(r).as_bytes()).contains(&b'a'))
+        }),
+        ("parent:<foto*|b*>", &|r| {
+            is_home(r, &|r| has("foto", r) || has("b", r))
+        }),
+        ("parent-size:>4000", &|r| is_home(r, &|r| r.2 > 4000)),
+        ("arquivo:parentdm:>=10/01/2024", &|r| {
+            !r.1 && is_home(r, &|r| is_new(r.3))
+        }),
+        ("!pai-atributos:h", &|r| !is_home(r, &|r| r.4[3] & 2 != 0)),
+        ("ancestral:b", &|r| is_above(r, &|r| is_named("b", r))),
+        ("abaixo:c:\\a", &|r| {
+            is_above(r, &|r| r.0.eq_ignore_ascii_case("c:\\a"))
+        }),
+        ("ancestor-name:foto*", &|r| is_above(r, &|r| has("foto", r))),
+        ("ancestor:<foto*|tamanho:0>", &|r| {
+            is_above(r, &|r| has("foto", r) || r.2 == 0)
+        }),
+        ("ancestor-child-file:foto*", &|r| {
+            is_above(r, &|r| any(r, &|r| !r.1 && has("foto", r)))
+        }),
+        ("irmao:foto*", &|r| has_mate(r, &|r| has("foto", r))),
+        ("!sibling:foto*", &|r| !has_mate(r, &|r| has("foto", r))),
+        ("pasta:sibling-file:tamanho:1234", &|r| {
+            r.1 && has_mate(r, &|r| !r.1 && r.2 == 1234)
+        }),
+        ("parent-sibling:b*", &|r| {
+            is_home(r, &|r| has_mate(r, &|r| has("b", r)))
+        }),
+        ("quantosirmaos:0", &|r| beside(r, &|_| true) == Some(0)),
+        ("sibling-file-count:>1", &|r| {
+            beside(r, &|r| !r.1).is_some_and(|n| n > 1)
+        }),
+        ("!pastas-irmãs:1", &|r| beside(r, &|r| r.1) != Some(1)),
     ];
     for (text, rule) in queries {
         let query = Query::read(text, &thursday());
@@ -1283,7 +1364,10 @@ fn check_alike(catalog: &Catalog, context: &str) {
     let name = |r: &Row| folded(raw(r).as_bytes());
     let none = Vec::new;
     type Way<'a> = (&'a str, &'a dyn Fn(&Row) -> Key);
-    let ways: [Way; 13] = [
+    let home = |r: &Row| split(&r.0).0.join("\\").into_bytes();
+    let ways: [Way; 15] = [
+        ("pathdupe:", &|r| (home(r), none(), 0, 0)),
+        ("dupe:path;size", &|r| (home(r), none(), r.2, 0)),
         ("dupe:size", &|r| (none(), none(), r.2, 0)),
         ("sizedupe:", &|r| (none(), none(), r.2, 0)),
         ("namepartdupe:", &|r| (part(r), none(), 0, 0)),
@@ -1325,6 +1409,77 @@ fn check_alike(catalog: &Catalog, context: &str) {
     }
 }
 
+/// Quais grupos de iguais aparecem e quantos de cada um, contra os grupos feitos à mão.
+fn check_groups(catalog: &Catalog, expected: &[Row], context: &str) {
+    type Key = (Vec<u8>, u64);
+    let name = |r: &Row| folded(raw(r).as_bytes());
+    type Way<'a> = (&'a str, &'a dyn Fn(&Row) -> Key);
+    let ways: [Way; 3] = [
+        ("nome", &|r| (name(r), 0)),
+        ("size", &|r| (Vec::new(), r.2)),
+        ("name;tamanho", &|r| (name(r), r.2)),
+    ];
+    let search = |text: &str| {
+        let query = Query::read(text, &thursday());
+        assert_eq!(query.unclear(), None, "{text}");
+        let hits = catalog.search(&query);
+        let items = hits.page(0..hits.len()).into_iter();
+        items.map(|i| row(catalog, i)).collect::<Vec<Row>>()
+    };
+    let seed = expected.len() + catalog.pending();
+    let place = &some_folders(expected, seed)[0][0];
+    let place = &place.trim_end_matches('\\');
+    for (same, key) in ways {
+        for rest in ["", "!ext:jpg"] {
+            let mut among = search(rest);
+            among.retain(|r| !r.1);
+            let mut groups: HashMap<Key, Vec<&Row>> = HashMap::new();
+            among
+                .iter()
+                .for_each(|r| groups.entry(key(r)).or_default().push(r));
+            let size = |r: &Row| groups[&key(r)].len();
+            let has_copy = |r: &Row| groups[&key(r)].iter().any(|r| is_under(&r.0, place));
+            type Rule<'a> = &'a dyn Fn(&Row) -> bool;
+            let rules: [(String, Rule); 6] = [
+                (format!("únicos:{same}"), &|r| size(r) == 1),
+                (format!("!unique:{same} arquivo:"), &|r| size(r) > 1),
+                (format!("repetidos:{same} cópias:>2"), &|r| size(r) > 2),
+                (format!("dupe-min:2 dupe:{same} dupe-max:3"), &|r| {
+                    (2..=3).contains(&size(r))
+                }),
+                (format!("dupe:{same} cópia-em:\"{place}\""), &|r| {
+                    size(r) > 1 && has_copy(r)
+                }),
+                (
+                    format!("dupe:{same} dupe-from:\"{place}\\\" cópias:2"),
+                    &|r| size(r) == 2 && has_copy(r),
+                ),
+            ];
+            for (text, rule) in rules {
+                let wanted: Vec<&Row> = among.iter().filter(|r| rule(r)).collect();
+                let found = search(&format!("{rest} {text}"));
+                assert!(found.iter().eq(wanted), "{context}, {text} {rest}");
+            }
+            // Qual dos iguais fica é escolha da busca, mas é sempre um de cada grupo.
+            let repeated = groups.values().filter(|group| group.len() > 1).count();
+            for (text, count) in [
+                (format!("distintos:{same}"), groups.len()),
+                (format!("repetidos:{same} por-grupo:1"), repeated),
+            ] {
+                let found = search(&format!("{rest} {text}"));
+                let keys: HashSet<Key> = found.iter().map(key).collect();
+                assert_eq!(
+                    (found.len(), keys.len()),
+                    (count, count),
+                    "{context}, {text}"
+                );
+                assert!(found.iter().all(|r| among.contains(r)), "{text}");
+            }
+        }
+    }
+    assert_eq!(search("cópias:>2"), search("repetidos: cópias:>2"));
+}
+
 /// Confere tudo e devolve quantos grupos de repetidos havia.
 fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
     let mut expected: Vec<Row> = disks.iter().flat_map(Disk::rows).collect();
@@ -1349,6 +1504,7 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
     check_manners(catalog, &expected, context);
     check_without(catalog, &expected, context);
     check_alike(catalog, context);
+    check_groups(catalog, &expected, context);
     let repeated = check_repeated(catalog, &expected, context);
 
     let queries = [
@@ -2840,7 +2996,7 @@ fn escondido_nao_aparece_nem_pelo_que_ha_em_volta() {
 }
 
 /// Cada busca, e se o que há num disco muda o que ela acha no outro.
-const LOOKING_AROUND: [(&str, bool); 10] = [
+const LOOKING_AROUND: [(&str, bool); 22] = [
     ("", false),
     ("repetidos:", true),
     ("!dupe:", true),
@@ -2851,6 +3007,18 @@ const LOOKING_AROUND: [(&str, bool); 10] = [
     ("childcount:>2", false),
     ("vazia:|a", false),
     ("<dupe:|b> !\"x y\"", true),
+    ("únicos:", true),
+    ("distintos:", false),
+    ("cópias:2 dupe:name", true),
+    ("sizedupe: cópia-em:d:\\cofre", true),
+    ("irmao:<sizedupe:|b>", true),
+    ("pai:<child:repetidos:>", true),
+    ("ancestor:<child-name:fundo child:child:dupe:>", true),
+    ("descendente:repetidos:", true),
+    ("quantosabaixo:>3", false),
+    ("quantosirmaos:0", false),
+    ("ancestor-name:cofre", false),
+    ("abaixo:c:\\cofre", false),
 ];
 
 /// Uma janela ligada ao serviço por um canal de verdade.
