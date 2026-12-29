@@ -159,7 +159,7 @@ struct App {
     order: Cell<(Order, bool)>,
     /// O tipo de arquivo mostrado. `None` mostra todos.
     kind: Cell<Option<Kind>>,
-    /// O que está ligado para a busca inteira.
+    /// Os jeitos de comparar ligados na aba da frente.
     manners: Cell<Manners>,
     columns: RefCell<Vec<Column>>,
     /// Largura de cada coluna numa tela a 100%, também das que não estão aparecendo.
@@ -2229,9 +2229,9 @@ impl App {
         self.show_search(&this.search, this.kind);
     }
 
-    /// Escreve uma busca que veio pronta. O que ela precisa ligado já está escrito nela, e o que estiver ligado aqui mudaria o que ela acha.
+    /// Escreve uma busca que veio pronta.
     fn write_whole(&self, search: &str) {
-        self.manners.set(Manners::NONE);
+        self.manners.set(self.manners.get().before(search));
         self.write(search);
     }
 

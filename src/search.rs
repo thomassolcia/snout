@@ -2319,6 +2319,7 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::how::Manner;
 
     /// Os trechos grifados, como texto: os da pasta, uma barra e os do nome.
     fn marked(query: &str, folder: &str, name: &str) -> String {
@@ -2421,6 +2422,28 @@ mod tests {
             ("nopath:fotos", " | fotos"),
         ] {
             assert_eq!(marked(query, folder, name), wanted, "{query}");
+        }
+    }
+
+    /// É assim que o painel de pastas limita a busca, com o que a pessoa tiver ligado no menu.
+    #[test]
+    fn pasta_escrita_inteira_prende_com_qualquer_jeito_de_comparar() {
+        let all = [Manner::Case, Manner::Accents, Manner::Words, Manner::Path];
+        for bits in 0..16_u8 {
+            let on = all.into_iter().filter(|m| bits >> *m as u8 & 1 == 1);
+            let manners = on.fold(Manners::NONE, Manners::toggled);
+            for folder in [r"C:\Ação (1)", r"\\nas\Fotos do Rio", r"D:\a"] {
+                let query = format!("\"{folder}\\\"");
+                let query = Query::read_as(&query, manners, &Calendar::now(Habits::default()));
+                let has = |place: &str| {
+                    let [folder, name] = query.marks(place.as_bytes(), b"x.jpg");
+                    !folder.is_empty() || !name.is_empty()
+                };
+                assert!(has(folder), "{bits} {folder}");
+                assert!(has(&format!(r"{folder}\dentro")), "{bits} {folder}");
+                assert!(!has(&format!("{folder}2")), "{bits} {folder}");
+                assert!(!has(r"E:\outra"), "{bits} {folder}");
+            }
         }
     }
 

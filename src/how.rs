@@ -97,6 +97,15 @@ impl Manners {
         Manner::ALL.into_iter().filter(move |m| self.has(*m))
     }
 
+    /// O que continua ligado quando chega uma busca pronta, de um favorito, de um exemplo ou de fora. O que ela precisa já está escrito nela, e o que estivesse ligado mudaria o que ela acha. Uma vazia ainda vai ser escrita, e fica com o jeito de antes.
+    pub fn before(self, search: &str) -> Self {
+        if search.trim().is_empty() {
+            self
+        } else {
+            Self::NONE
+        }
+    }
+
     pub(crate) fn how(self) -> How {
         let words = self.has(Manner::Words).then_some(Edge::Word);
         How {
@@ -352,6 +361,15 @@ mod tests {
             spelled(&[Manner::Regex], "^\"a b\"$"),
             r#"regex:"^\x22a b\x22$""#
         );
+    }
+
+    #[test]
+    fn busca_pronta_nao_herda_o_que_estava_ligado() {
+        let on = Manners::NONE.toggled(Manner::Regex);
+        assert_eq!(on.before(r"c:\fotos\"), Manners::NONE);
+        assert_eq!(on.before(&on.spelled("^a b")), Manners::NONE);
+        assert_eq!(on.before(""), on);
+        assert_eq!(on.before("  "), on);
     }
 
     #[test]

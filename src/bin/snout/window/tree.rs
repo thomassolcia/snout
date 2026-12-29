@@ -13,6 +13,7 @@ use crate::within;
 use snout::design::*;
 use snout::fold::to_utf16;
 use snout::hotkey::HotKey;
+use snout::how::Manner;
 use snout::memory::give_back;
 use snout::paint::{self, Ink};
 use snout::pipe::wide;
@@ -577,7 +578,9 @@ impl App {
         if tree.window().is_none() {
             return;
         }
-        let goal = within::folder(&self.asked.borrow());
+        // Com o campo inteiro sendo uma expressão, um caminho ali é só um pedaço dela.
+        let is_regex = self.manners.get().has(Manner::Regex);
+        let goal = within::folder(&self.asked.borrow()).filter(|_| !is_regex);
         let is_same = within::is_same(goal.as_deref(), tree.goal.borrow().as_deref());
         if !is_same || tree.is_going.get() {
             tree.goal.replace(goal);
@@ -606,7 +609,9 @@ impl App {
     /// A pessoa escolheu uma pasta: o limite antigo sai do campo e o novo entra.
     fn pick_folder(&self, item: HTREEITEM) {
         let folder = self.tree.path(item);
-        let text = within::with(&self.asked.borrow(), folder.as_deref());
+        let now = within::held(&self.asked.borrow(), self.manners.get(), folder.as_deref());
+        let (text, manners) = now;
+        self.manners.set(manners);
         self.tree.goal.replace(folder);
         self.tree.is_going.set(false);
         self.tree.bring(item);

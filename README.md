@@ -77,7 +77,9 @@ Num ponto o Snout é diferente de propósito. Quem escreve `foto|` ou `foto !` a
 
 Maiúsculas e acentos não fazem diferença, e um termo pode estar em qualquer pedaço do nome. Uma palavra com `:` na frente muda isso só para ele: `maiusculas:Foto`, `acentos:avó`, `palavra:rio`, que não acha `horário`, ou `comeca:` e `termina:`. Elas se juntam, como em `arquivo:maiusculas:Foto`, e valem para um grupo inteiro em `maiusculas:<Foto Praia>`. Com `no` ou `sem` na frente, desligam. São as mesmas do Everything, também com o nome em português.
 
-O submenu "Comparar os nomes", em Pesquisar, liga as cinco mais comuns para a busca inteira, quase todas com as teclas do Everything, e a janela lembra delas. Um jeito de comparar esquecido ligado esconderia arquivos sem dizer por quê, então o rodapé mostra os que estão valendo. Um favorito guarda o que estava ligado no próprio texto dele.
+O submenu "Comparar os nomes", em Pesquisar, liga as cinco mais comuns para a busca inteira, quase todas com as teclas do Everything. O que está ligado é da aba, como o filtro: uma pode ler o campo como expressão enquanto a do lado diferencia maiúsculas, e cada uma continua como estava ao trocar de aba ou ao reabrir uma fechada. Uma aba ou uma janela nova começa como a que estava na frente, e o Snout aberto outra vez, como a última que fechou. Um jeito de comparar esquecido ligado esconderia arquivos sem dizer por quê, então o rodapé mostra os que estão valendo.
+
+Uma busca que já vem pronta não herda nada disso. Um favorito guarda no próprio texto o que estava ligado, e um exemplo da ajuda ou uma busca aberta de fora acham sempre a mesma coisa. Quem escolhe uma pasta no painel com o campo lido como expressão também não a perde: ela passa a estar escrita, com `regex:` e aspas, e a pasta entra ao lado.
 
 ### Expressões regulares
 
@@ -157,7 +159,7 @@ Quando a digitação para um instante, as buscas guardadas que continuam o que e
 
 A lista muda a cada letra, então guardar todo texto encheria o histórico de pedaços de palavra. Entra a busca que levou a abrir, copiar ou mexer em algum item, e a que ficou dois segundos na tela com resultados. Esta segunda só é guardada quando a pessoa passa para outra busca ou fecha a janela, porque uma pausa no meio da palavra também dura dois segundos. Uma busca repetida volta para o começo da lista em vez de aparecer duas vezes.
 
-Só o texto é guardado, sem o filtro da barra. Ele fica no registro do Windows, em `HKCU\Software\Snout`, na conta de quem buscou e sem criptografia. No mesmo menu dá para limpar tudo ou parar de guardar, e parar não apaga o que já estava lá. Desinstalar apaga o histórico de quem desinstalou.
+Só o texto é guardado, sem o filtro da barra nem o que estiver ligado em "Comparar os nomes". Ele fica no registro do Windows, em `HKCU\Software\Snout`, na conta de quem buscou e sem criptografia. No mesmo menu dá para limpar tudo ou parar de guardar, e parar não apaga o que já estava lá. Desinstalar apaga o histórico de quem desinstalou.
 
 ### Favoritos
 
@@ -239,7 +241,7 @@ Nada disso muda para quem não escolher, e nada é carregado a mais.
 
 ### Abas e janelas
 
-Ctrl+T abre uma aba, e cada uma tem a sua busca, o seu filtro, a sua ordem, a rolagem e o que estava selecionado. Ctrl+Tab passa para a próxima, o botão do meio do mouse ou Ctrl+W fecha, e Ctrl+Shift+T traz de volta a última fechada, até dez. Com uma aba só a tira não aparece, e ninguém perde uma linha da lista por causa dela.
+Ctrl+T abre uma aba, e cada uma tem a sua busca, o seu filtro, o seu [jeito de comparar](#como-um-termo-é-comparado), a sua ordem, a rolagem e o que estava selecionado. Ctrl+Tab passa para a próxima, o botão do meio do mouse ou Ctrl+W fecha, e Ctrl+Shift+T traz de volta a última fechada, até dez. Com uma aba só a tira não aparece, e ninguém perde uma linha da lista por causa dela.
 
 Só a aba da frente tem lista. As outras guardam o texto e pouco mais, e a busca é refeita na volta, em milissegundos: vinte abas somaram 0,5 MB. A seleção volta se os itens ainda forem os mesmos e não passarem de mil, ou se for a lista inteira.
 

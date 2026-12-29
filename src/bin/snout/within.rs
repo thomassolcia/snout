@@ -2,7 +2,7 @@
 //!
 //! Só conta como limite o caminho que está solto. Dentro de um grupo, depois de um `!`, de uma palavra com `:` ou ao lado de um `|` ele faz parte de alguma coisa que a pessoa montou, e dali não é lido nem trocado. Quem separa o texto é a leitura da própria busca, para as duas nunca discordarem.
 
-use snout::how::How;
+use snout::how::{How, Manner, Manners};
 use snout::phrase::{self, Piece};
 use snout::terms;
 use std::ops::Range;
@@ -75,6 +75,17 @@ pub fn with(text: &str, path: Option<&str>) -> String {
         .all(|c| c.is_alphanumeric() || r"\:._-".contains(c));
     let quote = if is_simple { "" } else { "\"" };
     terms::added(&out, &format!("{quote}{path}{quote}")) + " "
+}
+
+/// O mesmo, com o que está ligado para a busca inteira. Se forem as expressões, o campo todo é uma só, e o caminho seria um pedaço dela. Então ela passa a estar escrita no texto, e o que estava ligado sai.
+pub fn held(text: &str, manners: Manners, path: Option<&str>) -> (String, Manners) {
+    match path {
+        Some(_) if manners.has(Manner::Regex) => {
+            (with(&manners.spelled(text), path), Manners::NONE)
+        }
+        None if manners.has(Manner::Regex) => (text.to_owned(), manners),
+        _ => (with(text, path), manners),
+    }
 }
 
 #[cfg(test)]
@@ -230,6 +241,26 @@ mod tests {
                 assert!(!last.is_not && !last.is_or, "{text}");
             }
         }
+    }
+
+    #[test]
+    fn expressao_no_campo_inteiro_continua_valendo_dentro_da_pasta() {
+        let (regex, case) = (Manner::Regex, Manner::Case);
+        let on = |all: &[Manner]| all.iter().fold(Manners::NONE, |now, m| now.toggled(*m));
+        let docs = Some(r"C:\Docs\");
+        let now = held(r"^img (a|b)\\", on(&[regex, case]), docs);
+        assert_eq!(now.0, r#"case:regex:"^img (a|b)\\" C:\Docs\ "#);
+        assert_eq!(now.1, Manners::NONE);
+        assert_eq!(folder(&now.0).as_deref(), docs);
+        assert_eq!(
+            held("", on(&[regex]), docs),
+            (r"C:\Docs\ ".into(), Manners::NONE)
+        );
+        // Sem pasta nenhuma para pôr, a expressão fica como está.
+        let bare = held(r"C:\\Docs\\", on(&[regex]), None);
+        assert_eq!(bare, (r"C:\\Docs\\".into(), on(&[regex])));
+        let other = held("Praia", on(&[case]), docs);
+        assert_eq!(other, (r"Praia C:\Docs\ ".into(), on(&[case])));
     }
 
     #[test]
