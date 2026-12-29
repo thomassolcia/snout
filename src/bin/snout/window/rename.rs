@@ -45,7 +45,7 @@ unsafe extern "system" fn procedure(
     _: usize,
     app: usize,
 ) -> LRESULT {
-    // SAFETY: `app` é o endereço de um `App` que nunca é liberado, e em WM_WINDOWPOSCHANGING `l` aponta para a estrutura que o Windows vai ler.
+    // SAFETY: `app` é o endereço de um `App`, que só sai da memória depois de todas as janelas dele, e em WM_WINDOWPOSCHANGING `l` aponta para a estrutura que o Windows vai ler.
     unsafe {
         let app = &*(app as *const App);
         match message {
@@ -90,7 +90,7 @@ impl App {
         let field = send(self.list, LVM_GETEDITCONTROL, 0, 0) as HWND;
         let end = stem(&row);
         self.renaming.replace(Some((place, row)));
-        // SAFETY: o campo é um controle da nossa lista, e o `App` nunca é liberado.
+        // SAFETY: o campo é um controle da nossa lista, e o `App` só sai da memória depois dela.
         unsafe {
             SetWindowSubclass(field, Some(procedure), 1, self as *const _ as usize);
             // Logo depois deste aviso a lista marca o nome inteiro, então a nossa marca precisa vir depois.

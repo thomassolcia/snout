@@ -6,6 +6,7 @@ use super::choice::Trouble;
 use super::grid::Look;
 use super::keys;
 use super::popup::{self, Mark, Piece};
+use super::tabs::Tabbing;
 use super::zoom::Zoom;
 use super::{App, Column, send};
 use crate::actions::Action;
@@ -68,6 +69,7 @@ pub enum Command {
     /// O tamanho do texto da lista.
     Text(Zoom),
     NewWindow,
+    Tab(Tabbing),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,8 +91,9 @@ pub enum Sub {
     Looks,
     Theme,
     Text,
-    /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
     Windows,
+    /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
+    Explorer,
 }
 
 use Command::*;
@@ -107,7 +110,7 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Erase)),
     Item(Act(Action::Properties)),
     Line,
-    Item(NewWindow),
+    Sub(Sub::Windows),
     Item(Export),
     Item(Options),
     Item(Exit),
@@ -181,7 +184,7 @@ const ITEM: &[Entry] = &[
     Item(Act(Action::Delete)),
     Item(Act(Action::Properties)),
     Line,
-    Sub(Sub::Windows),
+    Sub(Sub::Explorer),
     Sub(Sub::Sort),
 ];
 /// O botão direito na área vazia.
@@ -226,6 +229,18 @@ const TEXTS: &[Entry] = &[
     Item(Command::Text(Zoom::Larger)),
     Item(Command::Text(Zoom::Smaller)),
     Item(Command::Text(Zoom::Normal)),
+];
+
+/// O mesmo menu abre com o botão direito numa aba.
+const WINDOWS: &[Entry] = &[
+    Item(NewWindow),
+    Item(Tab(Tabbing::New)),
+    Line,
+    Item(Tab(Tabbing::Close)),
+    Item(Tab(Tabbing::Reopen)),
+    Line,
+    Item(Tab(Tabbing::Next)),
+    Item(Tab(Tabbing::Previous)),
 ];
 
 const SIZES: &[Entry] = &limits(What::Size);
@@ -286,6 +301,7 @@ fn looks() -> &'static [Entry] {
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
     FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, THEMES, TEXTS,
+    WINDOWS,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -374,6 +390,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Colors(theme) => t.themes[theme as usize],
         Command::Text(zoom) => t.zooms[zoom as usize],
         NewWindow => t.new_window,
+        Tab(how) => t.tabs[how as usize],
     }
 }
 
@@ -450,6 +467,11 @@ fn symbol(command: Command) -> u16 {
         Command::Text(Zoom::Smaller) => sign::TEXT_DOWN,
         Command::Text(Zoom::Normal) => sign::TEXT_BACK,
         NewWindow => sign::NEW_WINDOW,
+        Tab(Tabbing::New) => sign::NEW_TAB,
+        Tab(Tabbing::Close) => sign::CLOSE,
+        Tab(Tabbing::Reopen) => sign::REOPEN,
+        Tab(Tabbing::Next) => sign::FORTH,
+        Tab(Tabbing::Previous) => sign::BACK,
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
         | Again(_)
@@ -479,7 +501,8 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Looks => (t.show_as, sign::VIEW, looks()),
         Sub::Theme => (t.theme, sign::THEME, THEMES),
         Sub::Text => (t.text_size, sign::TEXT_SIZE, TEXTS),
-        Sub::Windows => (t.more, sign::MORE, &[Line]),
+        Sub::Windows => (t.windows, sign::TABS, WINDOWS),
+        Sub::Explorer => (t.more, sign::MORE, &[Line]),
     }
 }
 
@@ -616,7 +639,7 @@ impl App {
                 }
                 Sub(sub) => {
                     let (title, symbol, inside) = about(t, *sub);
-                    let inside = if *sub == Sub::Windows {
+                    let inside = if *sub == Sub::Explorer {
                         // O que entra aqui é de outros programas, e continua com o desenho do Windows.
                         self.bare(inside)
                     } else {
@@ -624,7 +647,7 @@ impl App {
                     };
                     match sub {
                         Sub::History => self.past.set(inside),
-                        Sub::Windows => self.more.set(inside),
+                        Sub::Explorer => self.more.set(inside),
                         _ => {}
                     }
                     let piece = Piece {
@@ -755,6 +778,7 @@ impl App {
             // A grade não tem colunas.
             Show(_) => !self.look.get().is_grid(),
             Command::Text(zoom) => zoom.from(self.tastes.get().text).is_some(),
+            Tab(how) => self.tabs.can(how),
             _ => true,
         };
         (can, is_on)
@@ -899,6 +923,7 @@ impl App {
             }
             Command::Text(zoom) => self.zoom(zoom),
             NewWindow => self.new_window(Start::window()),
+            Tab(how) => self.tab(how),
         }
     }
 
@@ -970,6 +995,11 @@ impl App {
 
     pub fn background_menu(&self) {
         let picked = self.track(BACKGROUND, cursor());
+        self.picked(picked);
+    }
+
+    pub fn tabs_menu(&self) {
+        let picked = self.track(WINDOWS, cursor());
         self.picked(picked);
     }
 
@@ -1120,6 +1150,7 @@ mod tests {
             looks(),
             THEMES,
             TEXTS,
+            WINDOWS,
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
             let bar = std::iter::once(t.bar.to_vec());

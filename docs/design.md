@@ -49,6 +49,7 @@ Os espaços andam de quatro em quatro, em pixels de uma tela a 100%.
 | `PANE`, `PANE_LEAST` | 320, 200 | largura do painel ao lado da lista, a de quem nunca mexeu nela e a menor |
 | `LIST_LEAST` | 320 | o que o painel tem de deixar para a lista |
 | `PARTS_WIDE` | 168 | a lista das partes em Opções |
+| `TAB_WIDE` | 200 | uma aba, enquanto houver lugar para todas |
 | `PANE_ICON` | 96 | o ícone no painel, quando não há o que mostrar |
 | `HEAD`, `TITLE`, `LINE` | 36, 28, 24 | título de um aviso, título de uma parte da tela, linha de texto |
 
@@ -63,6 +64,8 @@ Opções é dividida em partes, com a lista delas à esquerda (`PARTS_WIDE`), po
 As telas mais altas são a de Opções e a ajuda, e elas precisam caber num monitor de 1080 linhas a 150%, já sem a barra de tarefas e o título. A de Opções recusa compilar se passar disso, e na ajuda, que muda de altura com os exemplos, quem confere é um teste. Uma tela abre no meio da janela do Snout, mas nunca passa da borda do monitor.
 
 O painel ao lado da lista fica sobre o fundo da janela, separado só por uma linha. O arquivo é o que importa ali: o nome vem embaixo, na cor do texto, e o resto dos dados, apagado.
+
+As abas ficam em cima do campo de busca, porque tudo o que está abaixo muda com elas, e só aparecem quando há mais de uma. A da frente usa `chosen`, como o filtro marcado, e o botão de fechar só existe nela e na que está sob o mouse. Quando faltam lugares elas encolhem por igual, sem setas de rolar. O texto encosta na esquerda, e não no meio como nos filtros, para o começo da busca nunca sumir.
 
 ## Cantos e traços
 

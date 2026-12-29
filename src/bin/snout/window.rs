@@ -21,6 +21,8 @@ mod organize;
 mod popup;
 mod preview;
 mod rename;
+mod strip;
+mod tabs;
 mod zoom;
 
 use crate::actions::{self, Action};
@@ -67,6 +69,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use tabs::{Tabbing, Tabs};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, DC_BRUSH, DeleteObject, EndPaint, ExcludeClipRect, GetDC, GetMonitorInfoW,
@@ -228,6 +231,7 @@ struct App {
     is_past_open: Cell<bool>,
     dpi: Cell<u32>,
     tastes: Cell<Tastes>,
+    tabs: Tabs,
 }
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
@@ -472,6 +476,7 @@ fn open(start: Start) -> io::Result<()> {
             is_past_open: Cell::new(false),
             dpi: Cell::new(dpi_of(window)),
             tastes: Cell::new(Tastes::load(SETTINGS)),
+            tabs: Tabs::default(),
         }));
         let app: &App = &*raw;
         app.prepare();
@@ -512,7 +517,7 @@ fn open(start: Start) -> io::Result<()> {
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // SAFETY: o endereço guardado é o de um `App` que nunca é liberado. Antes de ele existir, o valor é nulo. As estruturas de WM_NOTIFY são do tipo que o código do aviso diz.
+    // SAFETY: o endereço guardado é o de um `App` que só sai da memória depois de a janela sumir. Antes de ele existir, o valor é nulo. As estruturas de WM_NOTIFY são do tipo que o código do aviso diz.
     unsafe {
         let app = (GetWindowLongPtrW(window, GWLP_USERDATA) as *const App).as_ref();
         if let Some(app) = app
@@ -564,7 +569,7 @@ unsafe extern "system" fn list_procedure(
     _: usize,
     app: usize,
 ) -> LRESULT {
-    // SAFETY: `app` é o endereço de um `App` que nunca é liberado, e o aviso é do tipo que o código dele diz.
+    // SAFETY: `app` é o endereço de um `App`, que só sai da memória depois de todas as janelas dele, e o aviso é do tipo que o código dele diz.
     unsafe {
         let app = &*(app as *const App);
         match message {
@@ -621,7 +626,7 @@ impl App {
             style as usize,
             style as isize,
         );
-        // SAFETY: as janelas são nossas, e o `App` nunca é liberado.
+        // SAFETY: as janelas são nossas, e o `App` só sai da memória depois delas.
         unsafe {
             SetWindowSubclass(
                 self.list,
@@ -755,7 +760,11 @@ impl App {
             return self.new_window(start);
         }
         self.come_forward();
-        self.begin(&start);
+        if start.place == Place::Tab && self.tabs.can(Tabbing::New) {
+            self.new_tab(&start);
+        } else {
+            self.begin(&start);
+        }
     }
 
     fn remember(&self, search: Option<String>) {
@@ -815,6 +824,7 @@ impl App {
         palette.control(self.list);
         palette.control(self.pane.text_window());
         palette.control(send(self.list, LVM_GETTOOLTIPS, 0, 0) as HWND);
+        self.dress_strip();
         for (message, color) in [
             (LVM_SETBKCOLOR, palette.back),
             (LVM_SETTEXTBKCOLOR, palette.back),
@@ -881,11 +891,12 @@ impl App {
 
     fn field(&self) -> RECT {
         let area = client_area(self.window);
+        let top = self.strip_height() + self.scale(TIGHT);
         RECT {
             left: self.scale(MARGIN),
-            top: self.scale(TIGHT),
+            top,
             right: area.right - self.scale(MARGIN),
-            bottom: self.scale(TIGHT + FIELD),
+            bottom: top + self.scale(FIELD),
         }
     }
 
@@ -1354,7 +1365,11 @@ impl App {
         let new = [small, big, symbols(large), symbols(tiny), listed];
         let old = self.fonts.replace(new);
         send(self.list, WM_SETFONT, listed as usize, 1);
-        for window in [self.foot].iter().chain(&self.filters) {
+        for window in [self.foot]
+            .iter()
+            .chain(&self.filters)
+            .chain(&self.strip_stop())
+        {
             send(*window, WM_SETFONT, small as usize, 1);
         }
         send(self.edit, WM_SETFONT, big as usize, 1);
@@ -1369,11 +1384,12 @@ impl App {
 
     /// Onde a lista começa, abaixo do campo e dos filtros.
     fn list_top(&self) -> i32 {
-        self.scale(if self.has_filters.get() {
+        let under = if self.has_filters.get() {
             UNDER_FILTERS
         } else {
             UNDER_FIELD
-        })
+        };
+        self.strip_height() + self.scale(under)
     }
 
     fn arrange(&self) {
@@ -1383,7 +1399,8 @@ impl App {
         self.with_dc(self.edit, |dc| {
             self.with_font(dc, 1, || tall = paint::height(dc));
         });
-        self.place_filters(self.scale(UNDER_FIELD));
+        self.place_strip();
+        self.place_filters(self.strip_height() + self.scale(UNDER_FIELD));
         let top = self.list_top();
         let right = self.pane_area().map_or(area.right, |pane| pane.left);
         let list = (area.bottom - foot - 1 - top).max(0);
@@ -1486,6 +1503,12 @@ impl App {
                 return Some(self.folder_sent(w, l) as LRESULT);
             }
             WM_COMMAND if l == 0 => self.picked((w & 0xFFFF) as u32),
+            WM_COMMAND if self.is_plus(l as HWND) => {
+                if (w >> 16) as u32 != BN_CLICKED {
+                    return None;
+                }
+                self.tab(Tabbing::New);
+            }
             WM_COMMAND if self.is_filter(l as HWND) => {
                 if (w >> 16) as u32 != BN_CLICKED {
                     return None;
@@ -1517,6 +1540,7 @@ impl App {
             bar::DRAW_TITLE => return unsafe { self.draw_title(l) },
             WM_ENDSESSION if w != 0 => self.save(),
             WM_COMMAND if l == self.edit as isize => match (w >> 16) as u32 {
+                EN_CHANGE if self.tabs.is_moving() => {}
                 EN_CHANGE => self.search(),
                 EN_SETFOCUS | EN_KILLFOCUS => self.repaint_field(),
                 _ => return None,
@@ -1614,7 +1638,7 @@ impl App {
                 return Some(self.draw_filter(&*(l as *const NMCUSTOMDRAW)));
             }
             if header.hwndFrom != self.list {
-                return None;
+                return self.strip_notice(l);
             }
             match header.code {
                 NM_CUSTOMDRAW => {
@@ -1707,6 +1731,7 @@ impl App {
         self.check_star();
         // SAFETY: a janela é nossa e o texto termina em zero.
         unsafe { SetWindowTextW(self.window, title(&text).as_ptr()) };
+        self.name_tab();
         let (order, descending) = self.order.get();
         self.serial.set(self.client.search(Search {
             text,
@@ -1755,6 +1780,7 @@ impl App {
             if view.total > 0 {
                 send(self.list, LVM_ENSUREVISIBLE, 0, 0);
             }
+            self.restore_tab();
         } else if old.list != view.list {
             self.follow_choice(&view);
         }
@@ -2104,6 +2130,7 @@ impl App {
         stops.extend(self.filter_stop());
         stops.push(self.list);
         stops.extend(self.pane.text());
+        stops.extend(self.strip_stop());
         let is_here = |w: &HWND| *w == from || (self.is_filter(*w) && self.is_filter(from));
         let at = stops.iter().position(is_here).unwrap_or(0);
         let step = if is_back { stops.len() - 1 } else { 1 };
@@ -2151,10 +2178,11 @@ impl App {
     fn key(&self, message: &MSG) -> bool {
         let in_edit = message.hwnd == self.edit;
         let in_filter = self.is_filter(message.hwnd);
+        let in_strip = self.is_strip(message.hwnd);
         if message.hwnd == self.pane.text_window() {
             return self.pane_key(message);
         }
-        if !in_edit && !in_filter && message.hwnd != self.list {
+        if !in_edit && !in_filter && !in_strip && message.hwnd != self.list {
             return false;
         }
         if message.message == WM_CHAR && !in_edit && message.wParam > b' ' as usize {
@@ -2192,6 +2220,8 @@ impl App {
         match pressed.key {
             VK_LEFT | VK_UP if in_filter => self.step_filter(-1),
             VK_RIGHT | VK_DOWN if in_filter => self.step_filter(1),
+            VK_LEFT if in_strip => self.step_tab(false),
+            VK_RIGHT if in_strip => self.step_tab(true),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {
                 self.walk(message.wParam as VIRTUAL_KEY);
             }
@@ -2207,7 +2237,7 @@ impl App {
                     } else if self.kind.get().is_some() {
                         self.filter(None);
                     } else {
-                        DestroyWindow(self.window);
+                        self.close_tab(self.tabs.current());
                     }
                 }
             }

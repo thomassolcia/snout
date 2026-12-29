@@ -150,6 +150,10 @@ pub struct Text {
     /// Aumentar, diminuir e voltar ao normal.
     pub zooms: [&'static str; 3],
     pub new_window: &'static str,
+    /// O submenu das janelas e das abas, o nome da tira para um leitor de tela e os comandos dela.
+    pub windows: &'static str,
+    pub tabs_title: &'static str,
+    pub tabs: [&'static str; 5],
 
     pub help_title: &'static str,
     /// Como se busca e o que fazer com os exemplos.
@@ -399,6 +403,15 @@ static PORTUGUESE: Text = Text {
     text_size: "Tamanho do te&xto",
     zooms: ["&Aumentar", "&Diminuir", "&Normal"],
     new_window: "Nova &janela",
+    windows: "&Janelas e abas",
+    tabs_title: "Abas",
+    tabs: [
+        "&Nova aba",
+        "&Fechar aba",
+        "&Reabrir aba fechada",
+        "&Próxima aba",
+        "Aba &anterior",
+    ],
 
     help_title: "Como buscar",
     help_notes: [
@@ -678,7 +691,16 @@ static ENGLISH: Text = Text {
     themes: ["Same as &Windows", "&Light", "&Dark"],
     text_size: "Te&xt size",
     zooms: ["&Larger", "&Smaller", "&Normal"],
-    new_window: "&New window",
+    new_window: "New &window",
+    windows: "Wi&ndows and tabs",
+    tabs_title: "Tabs",
+    tabs: [
+        "&New tab",
+        "&Close tab",
+        "&Reopen closed tab",
+        "Ne&xt tab",
+        "&Previous tab",
+    ],
 
     help_title: "How to search",
     help_notes: [

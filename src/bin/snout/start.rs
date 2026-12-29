@@ -25,11 +25,12 @@ pub enum Place {
     /// No lugar da que está lá.
     #[default]
     Here,
+    Tab,
     Window,
 }
 
 impl Place {
-    const ALL: [Self; 2] = [Self::Here, Self::Window];
+    const ALL: [Self; 3] = [Self::Here, Self::Tab, Self::Window];
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

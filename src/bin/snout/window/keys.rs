@@ -4,6 +4,7 @@
 
 use super::grid::Look;
 use super::menu::Command::{self, *};
+use super::tabs::Tabbing;
 use super::zoom::Zoom;
 use crate::actions::Action;
 use snout::hotkey::HotKey;
@@ -67,6 +68,12 @@ pub const FACTORY: &[(Command, HotKey)] = &[
     (Export, on(CTRL, VK_S)),
     (Exit, on(ALT, VK_F4)),
     (NewWindow, on(CTRL, VK_N)),
+    (Tab(Tabbing::New), on(CTRL, VK_T)),
+    (Tab(Tabbing::Close), on(CTRL, VK_W)),
+    (Tab(Tabbing::Close), on(CTRL, VK_F4)),
+    (Tab(Tabbing::Reopen), on(CTRL | SHIFT, VK_T)),
+    (Tab(Tabbing::Next), on(CTRL, VK_TAB)),
+    (Tab(Tabbing::Previous), on(CTRL | SHIFT, VK_TAB)),
 ];
 
 /// Pôr e tirar dos favoritos é o mesmo gesto, e por isso a mesma tecla.

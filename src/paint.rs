@@ -11,9 +11,10 @@ use crate::theme::Palette;
 use std::ops::Range;
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LRESULT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, ETO_CLIPPED, ETO_OPAQUE, ExtTextOutW,
-    GetTextExtentExPointW, GetTextMetricsW, HDC, SelectObject, SetBkColor, SetBkMode,
-    SetDIBitsToDevice, SetTextColor, TEXTMETRICW, TRANSPARENT,
+    BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, ETO_CLIPPED, ETO_OPAQUE, EndPaint, ExtTextOutW,
+    GetTextExtentExPointW, GetTextMetricsW, HDC, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkColor,
+    SetBkMode, SetDIBitsToDevice, SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
@@ -22,7 +23,7 @@ use windows_sys::Win32::UI::Controls::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowTextW, HICON, SendMessageW, UISF_HIDEFOCUS, WM_GETFONT, WM_QUERYUISTATE,
+    GetClientRect, GetWindowTextW, HICON, SendMessageW, UISF_HIDEFOCUS, WM_GETFONT, WM_QUERYUISTATE,
 };
 
 /// Número do ícone nos recursos do programa.
@@ -38,6 +39,25 @@ pub fn load_icon(side: i32) -> HICON {
         LoadIconWithScaleDown(program, ICON, side, side, &mut icon);
     }
     icon
+}
+
+/// Atende um WM_PAINT desenhando numa folha à parte e passando tudo de uma vez para a tela, para nada piscar.
+pub fn buffered(window: HWND, draw: impl FnOnce(HDC, &RECT)) {
+    let (mut area, mut job) = (RECT::default(), PAINTSTRUCT::default());
+    // SAFETY: as folhas e a imagem são devolvidas aqui, depois de a folha receber de volta a imagem que tinha.
+    unsafe {
+        GetClientRect(window, &mut area);
+        let screen = BeginPaint(window, &mut job);
+        let dc = CreateCompatibleDC(screen);
+        let paper = CreateCompatibleBitmap(screen, area.right, area.bottom);
+        let old = SelectObject(dc, paper);
+        draw(dc, &area);
+        BitBlt(screen, 0, 0, area.right, area.bottom, dc, 0, 0, SRCCOPY);
+        SelectObject(dc, old);
+        DeleteObject(paper);
+        DeleteDC(dc);
+        EndPaint(window, &job);
+    }
 }
 
 pub fn fill(dc: HDC, area: &RECT, color: COLORREF) {

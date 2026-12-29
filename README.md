@@ -165,7 +165,11 @@ Os ícones de programas e atalhos saem direto dos arquivos. Pedir ao Explorer se
 
 Ctrl com a roda do mouse, Ctrl++ e Ctrl+- mudam o texto da lista, de 80% a 200% do tamanho que ele tem no Windows, e Ctrl+0 volta ao normal. As linhas e as colunas de tamanho, tipo e data acompanham, e o que estava na tela continua nela. Depois do maior tamanho, a roda passa para as miniaturas, e girando de volta a lista reaparece como estava. O tamanho fica guardado e vale para todas as janelas.
 
-### Várias janelas
+### Abas e janelas
+
+Ctrl+T abre uma aba, e cada uma tem a sua busca, o seu filtro, a sua ordem, a rolagem e o que estava selecionado. Ctrl+Tab passa para a próxima, o botão do meio do mouse ou Ctrl+W fecha, e Ctrl+Shift+T traz de volta a última fechada, até dez. Com uma aba só a tira não aparece, e ninguém perde uma linha da lista por causa dela.
+
+Só a aba da frente tem lista. As outras guardam o texto e pouco mais, e a busca é refeita na volta, em milissegundos: vinte abas somaram 0,5 MB. A seleção volta se os itens ainda forem os mesmos e não passarem de mil, ou se for a lista inteira.
 
 Ctrl+N abre outra janela, com a busca vazia e o jeito da que estava na frente, e cada uma tem a sua busca, o seu filtro e a sua ordem. O título traz a busca, para dar para saber qual é qual na barra de tarefas. Todas ficam no mesmo processo: medido aqui, a segunda somou 0,2 MB, e num processo só dela somaria outros 4,4. O que se muda em Opções, nos favoritos ou no tema vale para todas na hora. Quem prefere abrir uma janela nova por fora, num atalho por exemplo, usa `snout.exe --new`.
 
@@ -306,12 +310,14 @@ Tudo o que o campo de busca entende:
 | Alt+↓ | mostra as últimas buscas |
 | Ctrl+D | põe a busca atual nos favoritos, ou tira |
 | Ctrl+Shift+D | organiza os favoritos |
+| Ctrl+T, Ctrl+W e Ctrl+Shift+T | abre uma aba, fecha a da frente e reabre a última fechada |
+| Ctrl+Tab e Ctrl+Shift+Tab | passa para a próxima aba ou para a anterior |
 | Ctrl+N | abre outra janela |
 | Ctrl+S | exporta a lista |
 | Ctrl+P | abre as opções |
 | Tab | passa pela busca, pelos filtros, pela lista e pelo texto do painel |
 | F1 | mostra a ajuda, com exemplos para clicar |
-| Esc | limpa a busca, depois o filtro, e por fim fecha |
+| Esc | limpa a busca, depois o filtro, e por fim fecha a aba ou a janela |
 
 No campo de busca, Del apaga letras e nunca arquivos, e Ctrl+A seleciona o texto. Para excluir pelo teclado, a lista precisa estar em foco e com algum item selecionado.
 

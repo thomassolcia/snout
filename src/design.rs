@@ -72,6 +72,9 @@ pub const HELP_WIDE: i32 = 880;
 /// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
 pub const EXAMPLE_WIDE: i32 = 148;
 
+/// Uma aba, enquanto houver lugar para todas.
+pub const TAB_WIDE: i32 = 200;
+
 /// A coluna mais estreita que ainda se lê, a dica mais larga que ainda se lê sem perder a linha, e o menor campo para renomear.
 pub const COLUMN_LEAST: i32 = 160;
 pub const TIP: i32 = 420;
@@ -131,6 +134,12 @@ pub mod sign {
     pub const TEXT_DOWN: u16 = 0xE8E7;
     pub const TEXT_BACK: u16 = 0xE8D2;
     pub const NEW_WINDOW: u16 = 0xE78B;
+    pub const TABS: u16 = 0xE7C4;
+    pub const NEW_TAB: u16 = 0xE710;
+    pub const CLOSE: u16 = 0xE711;
+    pub const REOPEN: u16 = 0xE7A7;
+    pub const FORTH: u16 = 0xE72A;
+    pub const BACK: u16 = 0xE72B;
 
     pub const EVERYTHING: u16 = 0xE71D;
     pub const FOLDER: u16 = 0xE8B7;
@@ -271,7 +280,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 18] = [
+    const FOLLOWERS: [&str; 19] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -289,6 +298,7 @@ mod tests {
         "bin/snout/window/popup.rs",
         "bin/snout/window/preview.rs",
         "bin/snout/window/rename.rs",
+        "bin/snout/window/strip.rs",
         "bin/snout/window/zoom.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.
