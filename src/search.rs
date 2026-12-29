@@ -1094,13 +1094,21 @@ impl Query {
 
     /// Deixa de fora as pastas nestes caminhos. O que não existir não muda nada.
     pub fn without(mut self, folders: &[String]) -> Self {
-        self.without = folders.to_vec();
+        self.each_inside(&mut |query| query.without = folders.to_vec());
         self
     }
 
     pub(crate) fn hiding(mut self, folders: Vec<usize>) -> Self {
-        self.hidden = folders;
+        self.each_inside(&mut |query| query.hidden = folders.clone());
         self
+    }
+
+    /// Esta busca e as que há dentro dela. O que uma não pode ver as outras também não podem: um `contém:repetidos:` diria que existe um igual lá.
+    fn each_inside(&mut self, change: &mut dyn FnMut(&mut Self)) {
+        change(self);
+        for child in &mut self.children {
+            child.each_inside(change);
+        }
     }
 
     /// O termo de tamanho, de data ou de extensão que não deu para entender, como foi escrito. Com ele a busca não acha nada, em vez de fingir que ele não está ali.

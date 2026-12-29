@@ -61,6 +61,7 @@ const NAMES: &[&str] = &[
     "z",
 ];
 
+#[derive(Clone)]
 struct Node {
     sequence: u16,
     is_dir: bool,
@@ -2785,6 +2786,72 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
     drop(engine);
     std::fs::remove_file(path).unwrap();
 }
+
+/// O que é de outra pessoa não muda a resposta de ninguém, nem por um termo que olha em volta dos achados: a busca acha o mesmo que acharia se aquilo não existisse. E uma pasta deixada de fora também não conta.
+#[test]
+fn escondido_nao_aparece_nem_pelo_que_ha_em_volta() {
+    let mut disks = [Disk::new("C:", 71), Disk::new("D:", 72)];
+    for disk in &mut disks {
+        (0..150).for_each(|_| disk.create());
+        // Um arquivo de nome e tamanho únicos no disco dele, numa pasta em que não há mais nada.
+        let mut add = |record: u32, is_dir, parent, name: &str| {
+            let mut node = disk.nodes[&ROOT].clone();
+            node.links = vec![(parent, name.to_owned())];
+            (node.is_dir, node.size) = (is_dir, if is_dir { 0 } else { 98_765 });
+            disk.nodes.insert(record, node);
+        };
+        add(9000, true, ROOT, "cofre");
+        add(9001, true, 9000, "fundo");
+        add(9002, false, 9001, "segredo.jpg");
+    }
+    let mut open = |count: usize| {
+        let (path, mut builder) = (temp_index(), Builder::default());
+        for (volume, disk) in disks[..count].iter_mut().enumerate() {
+            disk.scan(&mut builder, volume as u8);
+        }
+        builder.finish(&path).unwrap();
+        (Catalog::open(&path).unwrap(), path)
+    };
+    let ((alone, first), (both, second)) = (open(1), open(2));
+    let root = both.volumes()[1].root as usize;
+    for (text, tells) in LOOKING_AROUND {
+        let rows = |catalog: &Catalog, query: Query| -> Vec<Row> {
+            assert_eq!(query.unclear(), None, "{text}");
+            let hits = catalog.search(&query);
+            let items = hits.page(0..hits.len()).into_iter();
+            items.map(|item| row(catalog, item)).collect()
+        };
+        let query = || Query::read(text, &thursday());
+        let wanted = rows(&alone, query());
+        assert_eq!(rows(&both, query().hiding(vec![root])), wanted, "{text}");
+        assert_eq!(
+            rows(&both, query().without(&["D:".into()])),
+            wanted,
+            "{text}"
+        );
+        let mut all = rows(&both, query());
+        all.retain(|row| row.0.starts_with("C:"));
+        // O que não muda nem com tudo à vista não provaria nada.
+        assert_eq!(all != wanted, tells, "{text}");
+    }
+    drop((alone, both));
+    std::fs::remove_file(first).unwrap();
+    std::fs::remove_file(second).unwrap();
+}
+
+/// Cada busca, e se o que há num disco muda o que ela acha no outro.
+const LOOKING_AROUND: [(&str, bool); 10] = [
+    ("", false),
+    ("repetidos:", true),
+    ("!dupe:", true),
+    ("child:dupe:", true),
+    ("child:<repetidos:tamanho ext:jpg>", true),
+    ("!child:dupe:", true),
+    ("child:child:sizedupe:", true),
+    ("childcount:>2", false),
+    ("vazia:|a", false),
+    ("<dupe:|b> !\"x y\"", true),
+];
 
 /// Uma janela ligada ao serviço por um canal de verdade.
 #[cfg(windows)]
