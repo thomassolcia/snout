@@ -62,6 +62,11 @@ pub const PANE: i32 = 320;
 pub const PANE_LEAST: i32 = 200;
 pub const LIST_LEAST: i32 = 320;
 pub const PANE_ICON: i32 = 96;
+/// A árvore de pastas do outro lado da lista: a largura na primeira vez, a menor, a maior que se guarda e o passo de um nível para o seguinte.
+pub const TREE_WIDE: i32 = 240;
+pub const TREE_LEAST: i32 = 160;
+pub const MOST_WIDE: u32 = 4000;
+pub const INDENT: i32 = 18;
 /// Um aviso, que só cresce se o texto precisar, e a largura das outras telas, que têm a altura do que há nelas.
 pub const PANEL_SIZE: (i32, i32) = (500, 264);
 pub const OPTIONS_WIDE: i32 = 560;
@@ -147,6 +152,9 @@ pub mod sign {
     pub const BACK: u16 = 0xE72B;
     pub const FRAME: u16 = 0xE737;
     pub const KEYBOARD: u16 = 0xE765;
+    pub const TREE: u16 = 0xE90C;
+    pub const DISK: u16 = 0xEDA2;
+    pub const SERVER: u16 = 0xE968;
 
     pub const EVERYTHING: u16 = 0xE71D;
     pub const FOLDER: u16 = 0xE8B7;
@@ -287,7 +295,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 23] = [
+    const FOLLOWERS: [&str; 24] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -310,6 +318,7 @@ mod tests {
         "bin/snout/window/rename.rs",
         "bin/snout/window/shortcuts.rs",
         "bin/snout/window/strip.rs",
+        "bin/snout/window/tree.rs",
         "bin/snout/window/zoom.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.

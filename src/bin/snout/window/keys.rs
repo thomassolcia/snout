@@ -13,6 +13,7 @@ use super::tabs::Tabbing;
 use super::zoom::Zoom;
 use crate::actions::Action;
 use crate::lists;
+use crate::tastes::Taste;
 use snout::hotkey::HotKey;
 use snout::kind::Kind;
 use snout::text::Text;
@@ -60,6 +61,7 @@ pub const FACTORY: &[(Command, HotKey)] = &[
     (As(Look::Large), on(CTRL | SHIFT, VK_2)),
     (As(Look::Huge), on(CTRL | SHIFT, VK_1)),
     (Preview, on(CTRL | SHIFT, VK_P)),
+    (Command::Taste(Taste::Folders), on(CTRL, VK_B)),
     // Com o Shift, para quem tem o + em cima do =, e os do teclado numérico.
     (Text(Zoom::Larger), on(CTRL, VK_OEM_PLUS)),
     (Text(Zoom::Larger), on(CTRL | SHIFT, VK_OEM_PLUS)),
@@ -313,7 +315,8 @@ mod tests {
         Limit(Modified, 1); Limit(Modified, 2); Limit(Modified, 3); Limit(Modified, 4); Limit(Modified, 5); \
         Limit(Modified, 6); KeepHistory; Taste(Suggest); ClearHistory; AddFavorite; Organize; \
         Colors(Windows); Colors(Light); Colors(Dark); Text(Larger); Text(Smaller); Text(Normal); NewWindow; \
-        Tab(New); Tab(Close); Tab(Reopen); Tab(Next); Tab(Previous); Taste(Icon); Taste(CloseToIcon)";
+        Tab(New); Tab(Close); Tab(Reopen); Tab(Next); Tab(Previous); Taste(Icon); Taste(CloseToIcon); \
+        Taste(Folders)";
 
     #[test]
     fn cada_tecla_tem_um_comando_so_e_todos_estao_nos_menus() {

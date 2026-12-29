@@ -149,6 +149,7 @@ const VIEW: &[Entry] = &[
     Item(As(Look::Huge)),
     Line,
     Item(Preview),
+    Item(Command::Taste(Taste::Folders)),
     Item(FilterBar),
     Sub(Sub::Columns),
     Sub(Sub::Sort),
@@ -546,6 +547,7 @@ fn symbol(command: Command) -> u16 {
         Tab(Tabbing::Next) => sign::FORTH,
         Tab(Tabbing::Previous) => sign::BACK,
         Shortcuts => sign::KEYBOARD,
+        Command::Taste(Taste::Folders) => sign::TREE,
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
         | Again(_)
@@ -831,7 +833,7 @@ impl App {
         })
     }
 
-    /// As buscas guardadas, logo abaixo da seta.    /// As buscas guardadas, logo abaixo da seta.
+    /// As buscas guardadas, logo abaixo da seta.
     pub fn past_menu(&self, by_key: bool) {
         let (mut at, side) = under(&self.past_button());
         // SAFETY: o menu é criado e destruído aqui, e as mensagens são para a nossa janela.
@@ -1338,6 +1340,7 @@ mod tests {
             THEMES,
             TEXTS,
             WINDOWS,
+            FRAME,
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
             let bar = std::iter::once(t.bar.to_vec());

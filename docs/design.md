@@ -47,7 +47,9 @@ Os espaços andam de quatro em quatro, em pixels de uma tela a 100%.
 | `FIELD` | 38 | campo de busca |
 | `BUTTON`, `BUTTON_WIDTH` | 34, 112 | botão com texto, e a altura do campo ao lado dele |
 | `PANE`, `PANE_LEAST` | 320, 200 | largura do painel ao lado da lista, a de quem nunca mexeu nela e a menor |
-| `LIST_LEAST` | 320 | o que o painel tem de deixar para a lista |
+| `TREE_WIDE`, `TREE_LEAST` | 240, 160 | o mesmo para o painel de pastas, do outro lado |
+| `INDENT` | 18 | de um nível de pastas para o seguinte |
+| `LIST_LEAST` | 320 | o que os dois painéis têm de deixar para a lista |
 | `PARTS_WIDE` | 168 | a lista das partes em Opções |
 | `TAB_WIDE` | 200 | uma aba, enquanto houver lugar para todas |
 | `HINTS_WIDE` | 440 | a lista das buscas sugeridas |
@@ -70,6 +72,8 @@ O campo que recebe uma combinação de teclas parece um de texto, mas é um bot�
 As telas mais altas são a de Opções e a ajuda, e elas precisam caber num monitor de 1080 linhas a 150%, já sem a barra de tarefas e o título. A de Opções recusa compilar se passar disso, e na ajuda, que muda de altura com os exemplos, quem confere é um teste. Uma tela abre no meio da janela do Snout, mas nunca passa da borda do monitor.
 
 O painel ao lado da lista fica sobre o fundo da janela, separado só por uma linha. O arquivo é o que importa ali: o nome vem embaixo, na cor do texto, e o resto dos dados, apagado.
+
+O painel de pastas é a mesma coisa do lado esquerdo. As linhas têm a altura e as cores das da lista, mas com os símbolos dos menus no lugar dos ícones coloridos, para o olho ir primeiro aos arquivos. A pasta marcada é sempre a que está escrita no campo. Se ela não existe, ou se o que está escrito não é uma pasta, nenhuma linha fica marcada.
 
 As abas ficam em cima do campo de busca, porque tudo o que está abaixo muda com elas, e só aparecem quando há mais de uma. A da frente usa `chosen`, como o filtro marcado, e o botão de fechar só existe nela e na que está sob o mouse. Quando faltam lugares elas encolhem por igual, sem setas de rolar. O texto encosta na esquerda, e não no meio como nos filtros, para o começo da busca nunca sumir.
 

@@ -395,6 +395,7 @@ impl App {
         if self.rounds.change(folders) {
             self.watch_network(false);
             self.rounds.start(false);
+            self.reread_roots();
             prefs::announce();
         }
     }

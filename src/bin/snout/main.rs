@@ -5,6 +5,8 @@
 #[cfg(windows)]
 mod actions;
 #[cfg(windows)]
+mod branches;
+#[cfg(windows)]
 mod excluded;
 #[cfg(windows)]
 mod export;
@@ -44,6 +46,8 @@ mod tray;
 mod uninstall;
 #[cfg(windows)]
 mod window;
+#[cfg(windows)]
+mod within;
 
 #[cfg(windows)]
 use snout::{hotkey, setup};

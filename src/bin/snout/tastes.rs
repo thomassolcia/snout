@@ -19,10 +19,12 @@ pub enum Taste {
     Icon,
     /// Fechar só esconde a última janela, que volta pelo ícone como estava.
     CloseToIcon,
+    /// A árvore de pastas ao lado da lista.
+    Folders,
 }
 
 impl Taste {
-    const ALL: [Self; 3] = [Self::Suggest, Self::Icon, Self::CloseToIcon];
+    const ALL: [Self; 4] = [Self::Suggest, Self::Icon, Self::CloseToIcon, Self::Folders];
 
     /// O nome no registro, e como ele vem de fábrica.
     fn about(self) -> (&'static str, bool) {
@@ -30,6 +32,7 @@ impl Taste {
             Self::Suggest => ("SuggestSearches", true),
             Self::Icon => (hotkey::ICON, false),
             Self::CloseToIcon => ("CloseToTray", false),
+            Self::Folders => ("FolderPane", false),
         }
     }
 }

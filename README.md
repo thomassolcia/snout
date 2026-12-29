@@ -99,6 +99,14 @@ Ctrl+Shift+P, ou o menu Exibir, abre um painel ao lado da lista com o arquivo se
 
 As imagens vêm do mesmo lugar das miniaturas. O PDF usa o leitor que já vem no Windows, num processo que desenha uma página e termina, porque dentro da janela ele deixaria uns 75 MB para trás. Com o painel aberto a janela fica entre 5 e 7 MB. O que o Windows não sabe desenhar aparece com o ícone e os dados do arquivo, e um documento do Word só tem visualização com o Office instalado. Um arquivo que está só na nuvem não é baixado para isso.
 
+### Painel de pastas
+
+Ctrl+B, ou o menu Exibir, abre à esquerda a árvore dos discos e das pastas de rede. Escolher uma pasta escreve o caminho dela no campo, com uma barra no fim, e a busca passa a valer só ali dentro. O que já estava escrito continua, e a pasta seguinte entra no lugar da anterior. "Todas as pastas", na primeira linha, tira o limite. O caminho também funciona no outro sentido: quem o digita, cola ou abre num favorito vê a árvore se abrir até a pasta.
+
+As setas andam pelas pastas, Enter passa para a lista, e começar a digitar volta para o campo. Um nível só é lido quando se abre, e é esquecido quando se fecha, então abrir de novo mostra o que há no disco naquela hora. Quem lê é a própria janela, com as permissões de quem está usando, e um disco lento não a deixa parada. As pastas que o Windows esconde de todos e as que só apontam para outro lugar ficam de fora. Numa janela estreita demais para a árvore, a lista e a visualização, quem sai é a árvore, e o limite continua escrito no campo.
+
+O controle é o do Windows, criado quando o painel abre e desfeito quando fecha. Com dez níveis abertos, a janela foi de 4,4 para 4,8 MB.
+
 ### Exportar a lista
 
 Ctrl+S guarda o que a busca achou num arquivo: uma planilha CSV, com nome, pasta, tipo, tamanho e data, ou um texto com um caminho por linha. Com vários itens selecionados vão só eles. Quem escreve é um processo à parte, em pedaços, então dá para continuar buscando: a lista inteira daqui, com 755 mil itens, deu 113 MB e levou uns 9 segundos na versão de desenvolvimento.
@@ -243,6 +251,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Um item renomeado num disco sem diário, ou numa pasta de rede, sai da seleção: sem o diário não dá para saber que ele é o mesmo.
 - CDs e imagens ISO ficam de fora. ReFS deve funcionar como o exFAT, mas não foi testado.
 - Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
+- O painel de pastas mostra até 5 mil pastas por nível e não acompanha as que são criadas com o nível aberto. Ele limita a busca a uma pasta por vez, e não tem menu do botão direito.
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
@@ -326,6 +335,7 @@ As teclas que vêm de fábrica, e que se trocam em [Atalhos de teclado](#atalhos
 | Ctrl+Shift+1, 2 e 3 | mostra miniaturas enormes, grandes e médias |
 | Ctrl+Shift+6 | volta para a lista com detalhes |
 | Ctrl+Shift+P | mostra ou esconde o painel de visualização |
+| Ctrl+B | mostra ou esconde o painel de pastas |
 | Ctrl com a roda do mouse | passa pelos tamanhos do texto e das miniaturas |
 | Ctrl++, Ctrl+- e Ctrl+0 | aumenta, diminui e volta ao normal o texto da lista |
 | Ctrl+F | volta para o campo de busca |
@@ -337,7 +347,7 @@ As teclas que vêm de fábrica, e que se trocam em [Atalhos de teclado](#atalhos
 | Ctrl+N | abre outra janela |
 | Ctrl+S | exporta a lista |
 | Ctrl+P | abre as opções |
-| Tab | passa pela busca, pelos filtros, pela lista e pelo texto do painel |
+| Tab | passa pela busca, pelos filtros, pelas pastas, pela lista e pelo texto do painel |
 | F1 | mostra a ajuda, com exemplos para clicar |
 | Esc | limpa a busca, depois o filtro, e por fim fecha a aba ou a janela |
 

@@ -26,6 +26,7 @@ mod rename;
 mod shortcuts;
 mod strip;
 mod tabs;
+mod tree;
 mod zoom;
 
 use crate::actions::{self, Action};
@@ -75,6 +76,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tabs::{Tabbing, Tabs};
+use tree::{FOLDED, GROWN, Tree};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, DC_BRUSH, DeleteObject, EndPaint, ExcludeClipRect, GetDC, GetMonitorInfoW,
@@ -239,6 +241,7 @@ struct App {
     keys: RefCell<Keys>,
     tabs: Tabs,
     hints: Hints,
+    tree: Tree,
 }
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
@@ -498,6 +501,7 @@ fn open(start: Start) -> io::Result<()> {
             keys: RefCell::new(Keys::load(SETTINGS).unwrap_or_default()),
             tabs: Tabs::default(),
             hints: Hints::default(),
+            tree: Tree::default(),
         }));
         let app: &App = &*raw;
         app.prepare();
@@ -506,6 +510,7 @@ fn open(start: Start) -> io::Result<()> {
         app.set_bar();
         app.appear(&saved);
         app.arrange();
+        app.show_tree();
         if app.look.get().is_grid() {
             app.apply_look();
         }
@@ -622,7 +627,7 @@ unsafe extern "system" fn list_procedure(
             }
             WM_NCPAINT => {
                 let result = DefSubclassProc(window, message, w, l);
-                app.cover_corner();
+                app.cover_corner(window);
                 return result;
             }
             _ => {}
@@ -846,6 +851,7 @@ impl App {
     fn fit_dpi(&self) {
         self.set_fonts();
         self.fit_rows();
+        self.fit_tree();
         self.drop_pictures();
         // SAFETY: os ícones antigos só são apagados depois de trocados.
         unsafe {
@@ -874,6 +880,7 @@ impl App {
         palette.control(self.pane.text_window());
         palette.control(send(self.list, LVM_GETTOOLTIPS, 0, 0) as HWND);
         self.dress_strip();
+        self.dress_tree();
         for (message, color) in [
             (LVM_SETBKCOLOR, palette.back),
             (LVM_SETTEXTBKCOLOR, palette.back),
@@ -914,6 +921,7 @@ impl App {
             self.fit_text(old.text);
         }
         self.follow_keys();
+        self.show_tree();
     }
 
     fn dress_field(&self) {
@@ -1107,6 +1115,13 @@ impl App {
                 ..area
             };
             paint::fill(dc, &line, p.line);
+            if let Some(tree) = self.tree_area() {
+                let edge = RECT {
+                    left: tree.right - 1,
+                    ..tree
+                };
+                paint::fill(dc, &edge, p.line);
+            }
             EndPaint(self.window, &job);
         }
     }
@@ -1452,7 +1467,7 @@ impl App {
         self.place_strip();
         self.place_filters(self.strip_height() + self.scale(UNDER_FIELD));
         let top = self.list_top();
-        let right = self.pane_area().map_or(area.right, |pane| pane.left);
+        let [tree, pane] = self.flanks();
         let list = (area.bottom - foot - 1 - top).max(0);
         let left = self.lens().right + self.scale(SMALL);
         // SAFETY: as janelas são nossas.
@@ -1465,11 +1480,12 @@ impl App {
                 tall,
                 1,
             );
-            MoveWindow(self.list, 0, top, right, list, 1);
+            MoveWindow(self.list, tree, top, area.right - tree - pane, list, 1);
             let wide = area.right - margin * 2;
             MoveWindow(self.foot, margin, area.bottom - foot, wide, foot, 1);
             InvalidateRect(self.window, std::ptr::null(), 0);
         }
+        self.place_tree();
         self.place_text();
         self.fit_columns();
         self.lay_out();
@@ -1528,6 +1544,8 @@ impl App {
             WM_TIMER if w == AGAIN => self.rounds.start(false),
             CHANGED => self.rounds.start(true),
             RELOAD => self.reload(),
+            GROWN => self.grown(),
+            FOLDED => self.folded(),
             CALLED => {
                 if self.come_forward() {
                     self.focus_search();
@@ -1614,7 +1632,18 @@ impl App {
             WM_LBUTTONDOWN if self.is_on_grip(l) => self.start_pull(l),
             WM_MOUSEMOVE if self.pane.is_pulling() => self.pull(l),
             WM_LBUTTONUP if self.pane.is_pulling() => self.end_pull(),
-            WM_CAPTURECHANGED => self.pulled(),
+            WM_LBUTTONDOWN if self.is_on_tree_grip(l) => self.start_tree_pull(l),
+            WM_MOUSEMOVE if self.tree.is_pulling() => self.pull_tree(l),
+            WM_LBUTTONUP if self.tree.is_pulling() => self.end_pull(),
+            WM_CAPTURECHANGED => {
+                self.pulled();
+                self.tree_pulled();
+            }
+            // Um disco chegou ou saiu.
+            WM_DEVICECHANGE => {
+                self.reread_roots();
+                return None;
+            }
             WM_MOUSEWHEEL if self.turn_page(w, l) => {}
             WM_LBUTTONDOWN => match self.spot(l) {
                 Spot::Past => self.past_menu(false),
@@ -1634,7 +1663,8 @@ impl App {
                 unsafe {
                     GetCursorPos(&mut at);
                     ScreenToClient(self.window, &mut at);
-                    let cursor = if self.is_on_grip(packed(at)) {
+                    let cursor = if self.is_on_grip(packed(at)) || self.is_on_tree_grip(packed(at))
+                    {
                         IDC_SIZEWE
                     } else if self.spot(packed(at)) == Spot::Text {
                         IDC_IBEAM
@@ -1702,6 +1732,9 @@ impl App {
             let header = &*(l as *const NMHDR);
             if self.is_filter(header.hwndFrom) && header.code == NM_CUSTOMDRAW {
                 return Some(self.draw_filter(&*(l as *const NMCUSTOMDRAW)));
+            }
+            if self.tree.window() == Some(header.hwndFrom) {
+                return self.tree_notice(l);
             }
             if header.hwndFrom != self.list {
                 return self.strip_notice(l);
@@ -1814,6 +1847,7 @@ impl App {
             habits: Local::current().habits,
             without: self.without.borrow().clone(),
         }));
+        self.follow_tree();
     }
 
     fn arrived(&self) {
@@ -2081,6 +2115,12 @@ impl App {
     /// Troca o que está no campo de busca e deixa o cursor no fim. Diferente de trocar o texto do controle, isto pode ser desfeito com Ctrl+Z.
     fn write(&self, search: &str) {
         self.focus_search();
+        self.rewrite(search);
+    }
+
+    /// O mesmo, com o teclado continuando onde está.
+    fn rewrite(&self, search: &str) {
+        send(self.edit, EM_SETSEL, 0, -1);
         send(self.edit, EM_REPLACESEL, 1, wide(search).as_ptr() as isize);
     }
 
@@ -2201,10 +2241,11 @@ impl App {
         }
     }
 
-    /// O Tab passa pelo campo de busca, pela barra de filtros, pela lista e pelo texto do painel. Dentro da barra andam as setas.
+    /// O Tab passa pelo campo de busca, pela barra de filtros, pela árvore de pastas, pela lista e pelo texto do painel. Dentro da barra andam as setas.
     fn next_stop(&self, from: HWND, is_back: bool) {
         let mut stops = vec![self.edit];
         stops.extend(self.filter_stop());
+        stops.extend(self.tree.stop());
         stops.push(self.list);
         stops.extend(self.pane.text());
         stops.extend(self.strip_stop());
@@ -2263,7 +2304,8 @@ impl App {
         if message.hwnd == self.pane.text_window() {
             return self.pane_key(message);
         }
-        if !in_edit && !in_filter && !in_strip && message.hwnd != self.list {
+        let in_tree = self.tree.window() == Some(message.hwnd);
+        if !in_edit && !in_filter && !in_strip && !in_tree && message.hwnd != self.list {
             return false;
         }
         if message.message == WM_CHAR && !in_edit && message.wParam > b' ' as usize {
@@ -2274,11 +2316,18 @@ impl App {
             send(self.edit, WM_CHAR, message.wParam, message.lParam);
             return true;
         }
+        // O que sobra são o Enter, o Tab e o espaço, com que a árvore só faria barulho.
+        if message.message == WM_CHAR && in_tree {
+            return true;
+        }
         let Some(pressed) = pressed(message) else {
             return false;
         };
         if in_edit && self.hint_key(&pressed) {
             return true;
+        }
+        if in_tree {
+            return self.tree_key(message, pressed);
         }
         let HotKey { ctrl, shift, .. } = pressed;
         // O botão "Mais" abre a lista de filtros.
