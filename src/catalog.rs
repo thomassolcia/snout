@@ -179,6 +179,11 @@ impl Catalog {
         self.is_alive(item) && self.recent_at(item).is_none_or(|r| r.born <= version)
     }
 
+    /// Se o item sumiu e voltou depois de `version`. Quem voltou pode ser outro arquivo com o mesmo nome.
+    pub(crate) fn came_back(&self, item: u32, version: u64) -> bool {
+        self.revived.get(&item).is_some_and(|at| *at > version)
+    }
+
     /// Os itens que uma lista feita em `version` conhece por outra referência, porque trocaram de nome ou de pasta depois dela: a de antes e a de agora. Se outro arquivo já ocupou o nome antigo, é ele que vale para [`Catalog::is_same`], e o par não aparece aqui.
     pub(crate) fn renamed_since(&self, version: u64) -> impl Iterator<Item = (u32, u32)> {
         self.renamed
