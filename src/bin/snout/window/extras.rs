@@ -99,6 +99,13 @@ impl Gather {
     }
 }
 
+impl Drop for Gather {
+    /// A janela fechou, mas com outra aberta o processo continua, e a leitura do que era desta não pode continuar com ele.
+    fn drop(&mut self) {
+        self.reset(Vec::new());
+    }
+}
+
 /// O Windows já escreveu as propriedades dele. As datas nossas saem como as outras da janela.
 fn shown(fact: Fact) -> String {
     match fact.value {
@@ -345,6 +352,21 @@ mod tests {
         assert_eq!(gather.of(&newer, none), None);
         gather.reset(Vec::new());
         assert!(gather.0.0.lock().unwrap().known.is_empty());
+    }
+
+    #[test]
+    fn fechar_a_janela_encerra_a_leitura() {
+        let gather = Gather::default();
+        gather.reset(vec!["System.Title".into()]);
+        // Como se já houvesse alguém trabalhando, para a fila continuar cheia.
+        gather.0.0.lock().unwrap().is_working = true;
+        gather.of(&row("a.mp3"), std::ptr::null_mut());
+        let desk = gather.0.clone();
+        let round = desk.0.lock().unwrap().round;
+        drop(gather);
+        let desk = desk.0.lock().unwrap();
+        assert_ne!(desk.round, round);
+        assert!(desk.waiting.is_empty());
     }
 
     #[test]
