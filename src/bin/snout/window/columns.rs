@@ -8,6 +8,7 @@ use snout::design::COLUMN_LEAST;
 use snout::fold::folded;
 use snout::kind::{Kind, extension};
 use snout::pipe::wide;
+use snout::property;
 use snout::protocol::Row;
 use snout::search::Order;
 use snout::text::{plain, text};
@@ -61,6 +62,12 @@ impl Column {
     /// Se é esta coluna que mostra a ordem em uso. A extensão aparece dentro do tipo.
     pub fn shows(self, order: Order) -> bool {
         self.order() == order || (self == Self::Kind && order == Order::Extension)
+    }
+
+    /// A coluna que mostra o mesmo que esta propriedade do Windows.
+    pub fn of_field(field: &str) -> Option<Self> {
+        let order = property::in_index(field)?;
+        Self::ALL.into_iter().find(|column| column.order() == order)
     }
 
     pub fn title(self) -> String {

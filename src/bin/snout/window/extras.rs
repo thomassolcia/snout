@@ -2,6 +2,7 @@
 //!
 //! Os valores são lidos só para as linhas que aparecem, por um processo preso que termina pouco depois de a pessoa parar de rolar. A janela guarda os últimos, já em texto.
 
+use super::columns::{self, Column};
 use super::{App, repaint, send};
 use crate::export;
 use crate::extras::{self, Extra};
@@ -15,6 +16,7 @@ use snout::prefs;
 use snout::property::{self, Fact, Value};
 use snout::protocol::Row;
 use snout::runs;
+use snout::search::Order;
 use snout::setup::SETTINGS;
 use snout::sieve;
 use std::collections::{HashMap, VecDeque};
@@ -157,10 +159,39 @@ fn work(shared: &(Mutex<Desk>, Condvar), round: u64, window: isize) {
     give_back();
 }
 
+/// Tira das colunas a mais as que hoje são do índice, e devolve as que entram no lugar delas e a ordem, se era por uma.
+fn settle(
+    extras: &mut Vec<Extra>,
+    order: &mut extras::Order,
+) -> (Vec<Column>, Option<(Order, bool)>) {
+    let mut columns = Vec::new();
+    extras.retain(|extra| match Column::of_field(&extra.field) {
+        Some(column) => {
+            columns.push(column);
+            false
+        }
+        None => true,
+    });
+    let by = order.as_ref().and_then(|(field, is_descending)| {
+        Some((Column::of_field(field)?.order(), *is_descending))
+    });
+    if by.is_some() {
+        *order = None;
+    }
+    (columns, by)
+}
+
 impl App {
     pub fn load_extras(&self) {
         // Se não der para ler, a lista abre só com as colunas de sempre, e nada é gravado por cima até a pessoa mexer nelas.
-        let (extras, order) = extras::load(SETTINGS).unwrap_or_default();
+        let (mut extras, mut order) = extras::load(SETTINGS).unwrap_or_default();
+        let (columns, by) = settle(&mut extras, &mut order);
+        let shown = columns::bits(&self.columns.borrow());
+        let shown = columns.iter().fold(shown, |all, c| all | 1 << *c as u32);
+        self.columns.replace(columns::chosen_columns(shown));
+        if let Some(by) = by {
+            self.order.set(by);
+        }
         self.gather.reset(fields(&extras));
         self.extra_order.replace(order);
         self.extras.replace(extras);
@@ -347,6 +378,25 @@ mod tests {
     }
 
     /// O ajudante destes testes é o próprio programa deles, que não conhece o argumento e termina. A linha tem de ficar com o valor vazio, e não esperando para sempre.
+    #[test]
+    fn coluna_que_virou_do_indice_troca_de_lugar_sem_sumir() {
+        let mut extras = vec![
+            Extra::new("System.DateCreated", "Data da criação"),
+            Extra::new("System.Author", "Autores"),
+            Extra::new("System.FileAttributes", "Atributos"),
+        ];
+        let mut order = Some(("System.DateCreated".to_owned(), true));
+        let (columns, by) = settle(&mut extras, &mut order);
+        assert_eq!(columns, [Column::Created, Column::Attributes]);
+        assert_eq!(by, Some((Order::Created, true)));
+        assert_eq!((extras.len(), &*extras[0].field), (1, "System.Author"));
+        assert_eq!(order, None);
+
+        let mut order = Some(("System.Author".to_owned(), false));
+        assert_eq!(settle(&mut extras, &mut order), (Vec::new(), None));
+        assert_eq!(order, Some(("System.Author".to_owned(), false)));
+    }
+
     #[test]
     fn linha_que_ninguem_leu_nao_e_pedida_para_sempre() {
         let gather = Gather::default();

@@ -85,7 +85,7 @@ impl App {
     }
 }
 
-/// As que já aparecem vêm primeiro, na ordem delas. Depois as nossas e as do Windows, menos as que têm o mesmo nome de uma nossa: a largura do Windows é só a das fotos, e a nossa vale também para os vídeos.
+/// As que já aparecem vêm primeiro, na ordem delas. Depois as nossas e as do Windows, menos as que têm o mesmo nome de uma nossa: a largura do Windows é só a das fotos, e a nossa vale também para os vídeos. As que o índice já tem ficam no menu Colunas, e aqui apareceriam pela segunda vez.
 fn gather(t: &Text, extras: &[Extra], names: &[(String, String)]) -> Vec<Choice> {
     let mut out: Vec<Choice> = extras
         .iter()
@@ -98,7 +98,9 @@ fn gather(t: &Text, extras: &[Extra], names: &[(String, String)]) -> Vec<Choice>
         let same = |field: &&str| property::own_name(t, field) == Some(label);
         !property::OWN.iter().any(same)
     };
-    let names = names.iter().filter(|(_, label)| is_new(label));
+    let is_new =
+        |(field, label): &&(String, String)| is_new(label) && property::in_index(field).is_none();
+    let names = names.iter().filter(is_new);
     let names = names.map(|(field, label)| (&**field, &**label));
     for (field, label) in own.chain(names) {
         if !extras.iter().any(|extra| extra.field == field) {
@@ -440,9 +442,12 @@ mod tests {
             let mut names = names.to_vec();
             let width = property::own_name(t, property::WIDTH).unwrap();
             names.push(("System.Image.HorizontalSize".into(), width.into()));
+            // Estas duas já são colunas do índice.
+            names.push(("System.DateCreated".into(), "Data da criação".into()));
+            names.push(("System.Size".into(), "Tamanho".into()));
             let all = gather(t, &extras, &names);
             assert_eq!(all[0].field, "System.Title");
-            assert_eq!(all.len(), names.len() - 1 + property::OWN.len());
+            assert_eq!(all.len(), names.len() - 3 + property::OWN.len());
             let found = |find: &str| -> Vec<String> {
                 let at = matching(&all, find);
                 at.into_iter().map(|at| all[at].label.clone()).collect()

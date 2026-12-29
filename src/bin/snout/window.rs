@@ -652,6 +652,7 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
         format::list_in(app.tastes.get().units);
         app.load_extras();
         if start.order.is_some() || start.by.is_some() {
+            app.order.set(order);
             app.extra_order.replace(start.by.clone());
         }
         app.prepare();

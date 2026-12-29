@@ -267,7 +267,17 @@ fn plain(word: &str) -> Vec<u8> {
 
 fn column(word: &str) -> Option<Column> {
     if word.starts_with("system.") && word.len() <= property::LONGEST {
-        return Some(Column::Field(word.to_owned()));
+        return Some(match property::in_index(word) {
+            Some(Order::Name) => Column::Name,
+            Some(Order::Path) => Column::Folder,
+            Some(Order::Kind) => Column::Kind,
+            Some(Order::Size) => Column::Size,
+            Some(Order::Modified) => Column::Modified,
+            Some(Order::Created) => Column::Created,
+            Some(Order::Accessed) => Column::Accessed,
+            Some(Order::Attributes) => Column::Attributes,
+            _ => Column::Field(word.to_owned()),
+        });
     }
     Some(match &*plain(word) {
         b"path" | b"caminho" | b"fullpathandname" | b"filename" | b"filenamecolumn" => Column::Path,
@@ -899,6 +909,11 @@ mod tests {
         assert_eq!(asked("-dc -da -rc -attribs").shown(), index);
         let words = "criação,date-accessed,date-recently-changed,atributos,caminho";
         assert_eq!(asked(&format!("-columns {words}")).shown(), index);
+        // O nome do Windows para o que o índice já sabe não faz abrir arquivo nenhum.
+        let words = "system.datecreated,system.dateaccessed,rc,system.fileattributes,path";
+        assert_eq!(asked(&format!("-columns {words}")).shown(), index);
+        let sort = asked("-sort System.Size").sort;
+        assert_eq!(sort, Some((Sort::By(Order::Size), true)));
     }
 
     #[test]
