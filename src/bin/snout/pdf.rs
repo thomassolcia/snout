@@ -39,7 +39,7 @@ pub struct Page {
     pub count: u32,
 }
 
-/// Pede a página `at`, ou a última se não houver tantas, do tamanho que couber em `wide` por `tall`. O caminho termina em zero.
+/// Pede a página `at`, ou a última se não houver tantas, do tamanho que couber em `wide` por `tall`. O caminho vem sem o zero do fim.
 pub fn page(path: &[u16], at: u32, wide: i32, tall: i32) -> io::Result<Page> {
     let mut child = Command::new(std::env::current_exe()?)
         .args([ARGUMENT, &at.to_string()])
