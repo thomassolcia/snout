@@ -2,7 +2,6 @@
 //!
 //! O teclado, os submenus e os leitores de tela continuam com o Windows: cada linha é uma linha comum de menu, com o texto dentro, e só a pintura dela é nossa. No alto contraste nem isso, porque lá quem escolhe as cores é a pessoa.
 
-use super::App;
 use snout::design::*;
 use snout::paint::{self, Brush};
 use snout::pipe::wide;
@@ -11,9 +10,10 @@ use std::cell::Cell;
 use std::ops::RangeInclusive;
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    DRAW_TEXT_FORMAT, DT_CALCRECT, DT_HIDEPREFIX, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
-    DeleteObject, DrawTextW, ExcludeClipRect, GetWindowDC, HDC, MapWindowPoints, OffsetRect,
-    ReleaseDC, RestoreDC, SaveDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    DRAW_TEXT_FORMAT, DT_CALCRECT, DT_HIDEPREFIX, DT_NOCLIP, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
+    DT_VCENTER, DeleteObject, DrawTextW, ExcludeClipRect, GetDC, GetWindowDC, HBRUSH, HDC, HFONT,
+    MapWindowPoints, OffsetRect, ReleaseDC, RestoreDC, SaveDC, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Controls::{
@@ -214,7 +214,8 @@ fn write(dc: HDC, area: &RECT, units: &[u16], color: COLORREF, how: DRAW_TEXT_FO
         return;
     }
     let mut area = *area;
-    let how = how | DT_SINGLELINE | DT_VCENTER;
+    // A última letra de um texto forte passa um pouco da largura que o Windows calcula, e sem isto perderia a beirada.
+    let how = how | DT_SINGLELINE | DT_VCENTER | DT_NOCLIP;
     // SAFETY: o texto tem o tamanho informado, e a área vive durante a chamada.
     unsafe {
         SetTextColor(dc, color);
@@ -403,14 +404,45 @@ fn draw_arrows(dc: HDC, brush: &Brush, strips: [RECT; 2], hidden: [bool; 2]) {
     }
 }
 
-impl App {
-    /// Diz ao Windows o tamanho de uma linha nossa.
-    pub fn measure_line(&self, item: &mut MEASUREITEMSTRUCT) -> bool {
+/// Põe um fundo atrás das linhas, que precisa existir enquanto o menu existir.
+pub fn paper(menu: HMENU, back: HBRUSH) {
+    let info = MENUINFO {
+        cbSize: size_of::<MENUINFO>() as u32,
+        fMask: MIM_BACKGROUND,
+        hbrBack: back,
+        ..Default::default()
+    };
+    // SAFETY: a estrutura vive durante a chamada.
+    unsafe { SetMenuInfo(menu, &info) };
+}
+
+/// Com o que as linhas são medidas e desenhadas. A janela que recebe os avisos do menu é quem o tem.
+pub struct Sheet {
+    pub window: HWND,
+    pub brush: Brush,
+    /// A letra do texto, a dos símbolos e a das setas.
+    pub fonts: [HFONT; 3],
+}
+
+impl Sheet {
+    fn scale(&self, n: i32) -> i32 {
+        self.brush.scale(n)
+    }
+
+    fn with_font(&self, dc: HDC, which: usize, draw: impl FnOnce()) {
+        // SAFETY: a letra é de quem fez a folha e existe enquanto o menu existir. A de antes volta para o lugar.
+        unsafe {
+            let old = SelectObject(dc, self.fonts[which]);
+            draw();
+            SelectObject(dc, old);
+        }
+    }
+
+    /// Diz ao Windows o tamanho de uma linha nossa. O aviso não conta de que menu ela é, mas só vem quando um acabou de abrir, e é esse `menu`.
+    pub fn measure(&self, menu: HMENU, item: &mut MEASUREITEMSTRUCT) -> bool {
         let Some(tag) = Tag::read(item.itemData) else {
             return false;
         };
-        // Este aviso não diz de que menu é a linha, mas só vem quando um acabou de abrir.
-        let menu = self.opening.get();
         let line = Line::read(menu, tag);
         if line.is_rule {
             item.itemHeight = (self.scale(SMALL) + self.scale(HAIR).max(1)) as u32;
@@ -418,29 +450,32 @@ impl App {
         }
         let [_, _, text] = Sides::of(menu).places();
         let mut wide = self.scale(text + MARGIN);
-        self.with_dc(self.window, |dc| {
+        // SAFETY: a folha é devolvida no fim.
+        unsafe {
+            let dc = GetDC(self.window);
             self.with_line_font(dc, line.is_default, || wide += wide_of(dc, &line.label, 0));
             if !line.keys.is_empty() {
                 wide += self.scale(EDGE);
                 self.with_font(dc, 0, || wide += wide_of(dc, &line.keys, DT_NOPREFIX));
             }
-        });
+            ReleaseDC(self.window, dc);
+        }
         if line.opens {
             wide += self.scale(EDGE + SYMBOL_SMALL);
         }
         // O Windows soma por conta própria o lugar do visto dele, que não usamos.
         // SAFETY: a chamada só consulta.
-        let spare = unsafe { GetSystemMetricsForDpi(SM_CXMENUCHECK, self.dpi.get()) };
+        let spare = unsafe { GetSystemMetricsForDpi(SM_CXMENUCHECK, self.brush.dpi) };
         item.itemWidth = (wide - spare).max(0) as u32;
         item.itemHeight = self.scale(ROW) as u32;
         true
     }
 
-    pub fn draw_line(&self, item: &DRAWITEMSTRUCT) -> bool {
+    pub fn draw(&self, item: &DRAWITEMSTRUCT) -> bool {
         let Some(tag) = Tag::read(item.itemData) else {
             return false;
         };
-        let (brush, dc, menu) = (self.brush(), item.hDC, item.hwndItem as HMENU);
+        let (brush, dc, menu) = (&self.brush, item.hDC, item.hwndItem as HMENU);
         let (p, area, state) = (brush.palette, item.rcItem, item.itemState);
         let line = Line::read(menu, tag);
         let tight = brush.scale(TIGHT);
@@ -474,7 +509,7 @@ impl App {
                 right: left + brush.scale(side),
                 ..area
             };
-            self.with_font(dc, 2, || {
+            self.with_font(dc, 1, || {
                 if state & ODS_CHECKED != 0 {
                     let sign = if tag.mark == Mark::Dot { DOT } else { CHECK };
                     paint::symbol(dc, &cell(places[0], SYMBOL), sign, mark);
@@ -485,7 +520,7 @@ impl App {
             });
             if line.opens {
                 let arrow = cell(right - brush.scale(SYMBOL_SMALL), SYMBOL_SMALL);
-                self.with_font(dc, 3, || paint::symbol(dc, &arrow, NEXT, symbol));
+                self.with_font(dc, 2, || paint::symbol(dc, &arrow, NEXT, symbol));
             }
             // O risco embaixo da letra só aparece para quem está usando o teclado.
             let hide = if state & ODS_NOACCEL != 0 {
@@ -517,7 +552,7 @@ impl App {
         if !is_default {
             return self.with_font(dc, 0, draw);
         }
-        let font = letter(self.dpi.get(), LIST_TEXT, true);
+        let font = letter(self.brush.dpi, LIST_TEXT, true);
         // SAFETY: a letra é criada e apagada aqui, depois de a anterior voltar ao lugar.
         unsafe {
             let old = SelectObject(dc, font);

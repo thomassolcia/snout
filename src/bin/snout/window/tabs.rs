@@ -14,7 +14,9 @@ use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use windows_sys::Win32::UI::Controls::EM_SETSEL;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
-use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SetWindowTextW, WM_CLOSE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    PostMessageW, SC_CLOSE, SetWindowTextW, WM_SYSCOMMAND,
+};
 
 /// Mais que isto numa janela e os nomes já não se leem. Quem precisa de mais abre outra janela.
 const MOST: usize = 20;
@@ -229,11 +231,11 @@ impl App {
         }
     }
 
-    /// Fecha uma aba. Fechar a única fecha a janela, como num navegador.
+    /// Fecha uma aba. Fechar a única é o mesmo que apertar o X da janela.
     pub fn close_tab(&self, at: usize) {
         if self.tabs.count() == 1 {
             // SAFETY: a janela é nossa.
-            unsafe { PostMessageW(self.window, WM_CLOSE, 0, 0) };
+            unsafe { PostMessageW(self.window, WM_SYSCOMMAND, SC_CLOSE as usize, 0) };
         } else if at == self.tabs.current() {
             self.swap_tab(Shelf::close);
         } else if at < self.tabs.count() {

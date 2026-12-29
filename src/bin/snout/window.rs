@@ -19,7 +19,7 @@ mod keys;
 mod menu;
 mod options;
 mod organize;
-mod popup;
+pub mod popup;
 mod preview;
 mod rename;
 mod strip;
@@ -36,7 +36,7 @@ use crate::picker::{CHANGED, EXPORTED, LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
 use crate::start::{Place, Start, title};
-use crate::tastes::{NORMAL, Tastes};
+use crate::tastes::{NORMAL, Taste, Tastes};
 use crate::thumbs::Thumbs;
 use columns::Column;
 pub use columns::kind_name;
@@ -280,6 +280,18 @@ pub fn run(start: Start) -> io::Result<()> {
     result
 }
 
+/// Se há outra janela de busca além desta.
+fn has_sisters(window: HWND) -> bool {
+    let mut other = std::ptr::null_mut();
+    loop {
+        // SAFETY: a classe é constante, e a janela anterior nula quer dizer começar do início.
+        other = unsafe { FindWindowExW(std::ptr::null_mut(), other, WINDOW, std::ptr::null()) };
+        if other.is_null() || other != window {
+            return !other.is_null();
+        }
+    }
+}
+
 /// Abre mais uma janela neste mesmo processo.
 fn open_another(start: Start) {
     let window = std::thread::spawn(|| {
@@ -503,6 +515,9 @@ fn open(start: Start) -> io::Result<()> {
         app.rounds.start(false);
         app.watch_network(false);
         SetFocus(edit);
+        if start.options {
+            app.options_soon();
+        }
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
@@ -756,6 +771,27 @@ impl App {
         self.show_search(&start.text, start.kind);
     }
 
+    /// Guarda a última janela no ícone perto do relógio em vez de fechá-la, se a pessoa quis assim. Sem o ícone na tela ela ficaria perdida, então fecha como sempre.
+    fn tuck_away(&self) -> bool {
+        let tastes = self.tastes.get();
+        let is_wanted = tastes.has(Taste::Icon) && tastes.has(Taste::CloseToIcon);
+        if !is_wanted || has_sisters(self.window) || !hotkey::has_icon() {
+            return false;
+        }
+        self.save();
+        // SAFETY: a janela é nossa.
+        unsafe { ShowWindow(self.window, SW_HIDE) };
+        self.go_quiet(true);
+        snout::memory::give_back();
+        true
+    }
+
+    /// Para de acompanhar os discos enquanto ninguém está vendo a janela, ou volta a acompanhar.
+    fn go_quiet(&self, is_hidden: bool) {
+        self.client.pause(is_hidden);
+        self.watch_network(is_hidden);
+    }
+
     /// Um pedido de quem abriu o Snout de novo.
     fn asked_from_outside(&self, start: Start) {
         // SAFETY: a chamada só consulta.
@@ -765,6 +801,9 @@ impl App {
             return self.new_window(start);
         }
         self.come_forward();
+        if start.options {
+            return self.options_soon();
+        }
         if start.place == Place::Tab && self.tabs.can(Tabbing::New) {
             self.new_tab(&start);
         } else {
@@ -1496,8 +1535,7 @@ impl App {
             WM_SIZE => {
                 self.close_hints();
                 let is_hidden = w as u32 == SIZE_MINIMIZED;
-                self.client.pause(is_hidden);
-                self.watch_network(is_hidden);
+                self.go_quiet(is_hidden);
                 if !is_hidden {
                     self.arrange();
                 }
@@ -1535,9 +1573,10 @@ impl App {
                 // SAFETY: em cada um destes avisos `l` aponta para a estrutura que o método espera.
                 let is_ours = unsafe {
                     if message == WM_DRAWITEM {
-                        self.draw_line(&*(l as *const DRAWITEMSTRUCT))
+                        self.sheet().draw(&*(l as *const DRAWITEMSTRUCT))
                     } else {
-                        self.measure_line(&mut *(l as *mut MEASUREITEMSTRUCT))
+                        let item = &mut *(l as *mut MEASUREITEMSTRUCT);
+                        self.sheet().measure(self.opening.get(), item)
                     }
                 };
                 if !is_ours {
@@ -1550,6 +1589,8 @@ impl App {
             bar::DRAW_BAR => return unsafe { self.draw_bar(l) },
             // SAFETY: como no aviso acima.
             bar::DRAW_TITLE => return unsafe { self.draw_title(l) },
+            // O X, o Alt+F4 e a barra de tarefas passam por aqui. Quem precisa que o programa termine manda direto um WM_CLOSE.
+            WM_SYSCOMMAND if w as u32 & 0xFFF0 == SC_CLOSE && self.tuck_away() => {}
             WM_ENDSESSION if w != 0 => self.save(),
             WM_COMMAND if l == self.edit as isize => match (w >> 16) as u32 {
                 EN_CHANGE if self.tabs.is_moving() => {}
@@ -2084,6 +2125,10 @@ impl App {
             if IsWindowEnabled(self.window) == 0 {
                 SetForegroundWindow(GetLastActivePopup(self.window));
                 return false;
+            }
+            if IsWindowVisible(self.window) == 0 {
+                ShowWindow(self.window, SW_SHOW);
+                self.go_quiet(false);
             }
             if IsIconic(self.window) != 0 {
                 ShowWindow(self.window, SW_RESTORE);

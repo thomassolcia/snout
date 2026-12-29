@@ -40,6 +40,8 @@ pub struct Start {
     /// Sem nenhuma, vale a última que a pessoa usou.
     pub order: Option<(Order, bool)>,
     pub place: Place,
+    /// Já com a tela de opções aberta.
+    pub options: bool,
 }
 
 impl Start {
@@ -47,6 +49,14 @@ impl Start {
     pub fn window() -> Self {
         Self {
             place: Place::Window,
+            ..Self::default()
+        }
+    }
+
+    /// A janela com a tela de opções por cima, sem mexer na busca que estiver nela.
+    pub fn options() -> Self {
+        Self {
+            options: true,
             ..Self::default()
         }
     }
@@ -103,14 +113,15 @@ impl Start {
         }
     }
 
-    /// Três números numa linha, com zero para o que não foi dito, e a busca depois dela.
+    /// Quatro números numa linha, com zero para o que não foi dito, e a busca depois dela.
     fn pack(&self) -> Vec<u8> {
         let place = self.place as usize;
         let kind = self.kind.map_or(0, |kind| kind as usize + 1);
         let order = self.order.map_or(0, |(order, is_descending)| {
             (order as usize) * 2 + is_descending as usize + 1
         });
-        format!("{place} {kind} {order}\n{}", self.text).into_bytes()
+        let options = self.options as u8;
+        format!("{place} {kind} {order} {options}\n{}", self.text).into_bytes()
     }
 
     /// Qualquer programa pode mandar uma mensagem destas, então o que não fizer sentido é recusado inteiro.
@@ -119,6 +130,7 @@ impl Start {
         let mut numbers = head.split(' ').map(str::parse::<usize>);
         let mut next = || numbers.next()?.ok();
         let (place, kind, order) = (next()?, next()?, next()?);
+        let options = next()? != 0;
         let kind = match kind.checked_sub(1) {
             Some(at) => Some(*Kind::ALL.get(at)?),
             None => None,
@@ -132,6 +144,7 @@ impl Start {
             kind,
             order,
             place: *Place::ALL.get(place)?,
+            options,
         })
     }
 }
@@ -155,11 +168,13 @@ mod tests {
         for start in [
             Start::default(),
             Start::window(),
+            Start::options(),
             Start {
                 text: "ação \"nota fiscal\" 🎉".into(),
                 kind: Some(Kind::Picture),
                 order: Some((Order::Size, true)),
                 place: Place::Window,
+                options: true,
             },
             Start {
                 kind: Some(Kind::ALL[0]),
@@ -175,18 +190,18 @@ mod tests {
     fn pedido_estragado_e_recusado() {
         for bad in [
             &b""[..],
-            b"0 0 0",
-            b"0 0\nfoto",
-            b"9 0 0\nfoto",
-            b"0 99 0\nfoto",
-            b"0 0 99\nfoto",
-            b"-1 0 0\nfoto",
-            b"0 0 0\n\xFF",
+            b"0 0 0 0",
+            b"0 0 0\nfoto",
+            b"9 0 0 0\nfoto",
+            b"0 99 0 0\nfoto",
+            b"0 0 99 0\nfoto",
+            b"-1 0 0 0\nfoto",
+            b"0 0 0 0\n\xFF",
         ] {
             assert_eq!(Start::unpack(bad), None, "{bad:?}");
         }
         // Uma quebra de linha no meio não cabe num campo de uma linha só.
-        assert_eq!(Start::unpack(b"0 0 0\na\nb").unwrap().text, "a b");
+        assert_eq!(Start::unpack(b"0 0 0 0\na\nb").unwrap().text, "a b");
     }
 
     #[test]

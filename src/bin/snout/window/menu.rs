@@ -5,7 +5,7 @@
 use super::choice::Trouble;
 use super::grid::Look;
 use super::keys;
-use super::popup::{self, Mark, Piece};
+use super::popup::{self, Mark, Piece, Sheet};
 use super::tabs::Tabbing;
 use super::zoom::Zoom;
 use super::{App, Column, send};
@@ -16,6 +16,7 @@ use crate::shell::{self, ShellMenu};
 use crate::start::Start;
 use crate::tastes::{Taste, Tastes};
 use snout::design::{SEARCH as LENS, STAR, TIGHT, sign};
+use snout::hotkey;
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
 use snout::prefs;
@@ -94,6 +95,8 @@ pub enum Sub {
     Theme,
     Text,
     Windows,
+    /// O que se escolhe sobre a própria janela.
+    Frame,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
     Explorer,
 }
@@ -151,6 +154,7 @@ const VIEW: &[Entry] = &[
     Item(OnTop),
     Sub(Sub::Theme),
     Sub(Sub::Text),
+    Sub(Sub::Frame),
 ];
 const SEARCH: &[Entry] = &[
     Item(Search),
@@ -253,6 +257,11 @@ const WINDOWS: &[Entry] = &[
     Item(Tab(Tabbing::Previous)),
 ];
 
+const FRAME: &[Entry] = &[
+    Item(Command::Taste(Taste::Icon)),
+    Item(Command::Taste(Taste::CloseToIcon)),
+];
+
 const SIZES: &[Entry] = &limits(What::Size);
 const DATES: &[Entry] = &limits(What::Modified);
 
@@ -312,7 +321,7 @@ fn looks() -> &'static [Entry] {
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
     FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, THEMES, TEXTS,
-    WINDOWS,
+    WINDOWS, FRAME,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -490,7 +499,7 @@ fn symbol(command: Command) -> u16 {
         Limit(..)
         | Again(_)
         | KeepHistory
-        | Command::Taste(Taste::Suggest)
+        | Command::Taste(_)
         | ClearHistory
         | Command::Favorite(_)
         | Sort(_)
@@ -517,6 +526,7 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Theme => (t.theme, sign::THEME, THEMES),
         Sub::Text => (t.text_size, sign::TEXT_SIZE, TEXTS),
         Sub::Windows => (t.windows, sign::TABS, WINDOWS),
+        Sub::Frame => (t.frame, sign::FRAME, FRAME),
         Sub::Explorer => (t.more, sign::MORE, &[Line]),
     }
 }
@@ -609,14 +619,7 @@ impl App {
         if self.palette.get().is_system {
             return;
         }
-        let info = MENUINFO {
-            cbSize: size_of::<MENUINFO>() as u32,
-            fMask: MIM_BACKGROUND,
-            hbrBack: self.menu_back.get(),
-            ..Default::default()
-        };
-        // SAFETY: a estrutura vive durante a chamada, e o fundo, até a barra ser refeita.
-        unsafe { SetMenuInfo(menu, &info) };
+        popup::paper(menu, self.menu_back.get());
     }
 
     fn put(&self, menu: HMENU, piece: Piece) {
@@ -852,9 +855,20 @@ impl App {
             Show(_) => !self.look.get().is_grid(),
             Command::Text(zoom) => zoom.from(self.tastes.get().text).is_some(),
             Tab(how) => self.tabs.can(how),
+            Command::Taste(Taste::CloseToIcon) => self.tastes.get().has(Taste::Icon),
             _ => true,
         };
         (can, is_on)
+    }
+
+    /// Com o que desenhar as linhas dos menus desta janela.
+    pub fn sheet(&self) -> Sheet {
+        let [common, _, symbols, arrows, _] = self.fonts.get();
+        Sheet {
+            window: self.window,
+            brush: self.brush(),
+            fonts: [common, symbols, arrows],
+        }
     }
 
     /// Acerta os vistos e o que está apagado logo antes de um menu aparecer.
@@ -999,7 +1013,12 @@ impl App {
             Tab(how) => self.tab(how),
             Command::Taste(taste) => {
                 let is_on = self.tastes.get().has(taste);
-                super::warn_if(Tastes::keep(SETTINGS, taste, !is_on).is_err());
+                let mut done = Tastes::keep(SETTINGS, taste, !is_on);
+                if taste == Taste::Icon {
+                    // Quem mostra o ícone é outro processo, que só faz o que lhe pedem ao começar.
+                    done = done.and_then(|()| hotkey::renew());
+                }
+                super::warn_if(done.is_err());
                 prefs::announce();
             }
         }
@@ -1015,6 +1034,12 @@ impl App {
         if let Ok(panel) = Panel::open_over(self.window) {
             panel.ask(&page);
         }
+    }
+
+    /// Pede à própria janela para abrir a tela de opções depois que esta mensagem acabar.
+    pub fn options_soon(&self) {
+        // SAFETY: a janela é nossa.
+        unsafe { PostMessageW(self.window, WM_COMMAND, number(Options) as usize, 0) };
     }
 
     /// Mostra um menu e devolve o número da linha escolhida, ou zero.

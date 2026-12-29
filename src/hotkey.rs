@@ -1,15 +1,18 @@
 //! A combinação de teclas que abre o Snout de qualquer lugar.
 //!
+//! O mesmo processo mostra o ícone perto do relógio, para quem o ligou nas opções. Os dois precisam de alguém parado esperando, e um só basta.
+//!
 //! O Windows aceita uma tecla de atalho em qualquer item do menu Iniciar, e isso não custaria memória nenhuma. Só que quem atende essa tecla é o Explorer, e ele levou três segundos para abrir o programa em todas as tentativas. Então quem escolhe uma combinação fica com um processo do Snout parado esperando por ela, e quem não escolhe não fica com nada.
 
 use crate::pipe::wide;
 use crate::prefs;
 use crate::process::Process;
 use crate::setup;
+use std::ffi::c_void;
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::REG_SZ;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
@@ -19,11 +22,23 @@ use windows_sys::core::{PCWSTR, w};
 
 /// O que faz o programa esperar a tecla em vez de abrir a janela. A combinação vem logo depois.
 pub const ARGUMENT: &str = "--key";
+/// Vem depois da combinação, para mostrar também o ícone. Uma versão de antes dele não conhece esta palavra e fica só com a combinação.
+pub const WITH_ICON: &str = "--icon";
+/// No lugar da combinação de quem só quer o ícone. Nenhuma tem este número, então uma versão antiga termina na hora.
+const NO_KEY: &str = "0";
 /// Classe da janela invisível de quem está esperando. Ela só existe depois que o Windows aceitou a combinação.
 const WAITER: PCWSTR = w!("snout_key");
 const NAME: &str = "HotKey";
-/// Os programas que o Windows abre quando esta pessoa entra.
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Se a pessoa quer o ícone perto do relógio.
+pub const ICON: &str = "TrayIcon";
+/// O que a janela de quem está esperando diz de si: a combinação não ficou com ele, e ele mostra o ícone. Um de antes disto não diz nada, e só existia com a combinação.
+const LOST_KEY: isize = 1;
+const HAS_ICON: isize = 2;
+/// Os programas que o Windows abre quando esta pessoa entra. Uma versão de teste escreve onde ele não procura.
+const RUN: &str = match option_env!("SNOUT_CHAVE") {
+    Some(other) if cfg!(debug_assertions) => other,
+    _ => r"Software\Microsoft\Windows\CurrentVersion\Run",
+};
 const RUN_NAME: &str = "Snout";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -216,10 +231,29 @@ fn save(key: &str, chosen: Option<HotKey>) -> io::Result<()> {
     prefs::keep(key, NAME, chosen.map(HotKey::code))
 }
 
-/// Faz o Windows começar a esperar a combinação quando a pessoa entrar, ou deixar de fazer isso.
-fn save_start(key: &str, program: &Path, chosen: Option<HotKey>) -> io::Result<()> {
-    let line = chosen.map(|chosen| {
-        let line = format!("\"{}\" {ARGUMENT} {}", program.display(), chosen.code());
+/// Com o que abrir quem espera. `None` se não há nada por que esperar.
+fn arguments(chosen: Option<HotKey>, has_icon: bool) -> Option<String> {
+    let code = match chosen {
+        Some(chosen) => chosen.code().to_string(),
+        None if has_icon => NO_KEY.to_owned(),
+        None => return None,
+    };
+    let icon = if has_icon { WITH_ICON } else { "" };
+    Some(format!("{ARGUMENT} {code} {icon}").trim_end().to_owned())
+}
+
+fn wanted(key: &str) -> Option<String> {
+    arguments(load(key), wants_icon(key))
+}
+
+pub fn wants_icon(key: &str) -> bool {
+    prefs::number(key, ICON).is_some_and(|value| value != 0)
+}
+
+/// Faz o Windows começar a esperar quando a pessoa entrar, ou deixar de fazer isso.
+fn save_start(key: &str, program: &Path, arguments: Option<&str>) -> io::Result<()> {
+    let line = arguments.map(|arguments| {
+        let line = format!("\"{}\" {arguments}", program.display());
         let units = wide(&line).into_iter();
         units.flat_map(u16::to_le_bytes).collect::<Vec<u8>>()
     });
@@ -228,9 +262,14 @@ fn save_start(key: &str, program: &Path, chosen: Option<HotKey>) -> io::Result<(
 
 /// Passa a valer esta combinação, ou nenhuma. Quem chama já conferiu se ela serve.
 pub fn change(chosen: Option<HotKey>) -> io::Result<()> {
-    let program = std::env::current_exe()?;
     save(setup::SETTINGS, chosen)?;
-    save_start(RUN, &program, chosen)?;
+    renew()
+}
+
+/// Troca quem está esperando por um que faça o que a pessoa quer agora, ou por ninguém.
+pub fn renew() -> io::Result<()> {
+    let program = std::env::current_exe()?;
+    save_start(RUN, &program, wanted(setup::SETTINGS).as_deref())?;
     stop();
     start(&program);
     Ok(())
@@ -246,50 +285,74 @@ fn waiter() -> HWND {
     unsafe { FindWindowExW(HWND_MESSAGE, std::ptr::null_mut(), WAITER, std::ptr::null()) }
 }
 
+/// O que quem está esperando diz de si, se houver alguém.
+fn said() -> Option<isize> {
+    let window = waiter();
+    // SAFETY: a chamada só consulta, e este número pode ser lido de outro processo.
+    (!window.is_null()).then(|| unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) })
+}
+
 /// Se há alguém esperando a combinação agora.
 pub fn is_waiting() -> bool {
-    !waiter().is_null()
+    said().is_some_and(|said| said & LOST_KEY == 0)
+}
+
+/// Se o ícone está perto do relógio agora.
+pub fn has_icon() -> bool {
+    said().is_some_and(|said| said & HAS_ICON != 0)
+}
+
+/// Se há alguém parado, pela combinação ou pelo ícone.
+pub fn is_there() -> bool {
+    said().is_some()
 }
 
 pub fn stop() {
     setup::close(waiter);
 }
 
-/// Começa a esperar a combinação escolhida, se houver uma e ninguém estiver esperando. Devolve se há alguém esperando no fim.
+/// Deixa alguém esperando a combinação ou mostrando o ícone, se a pessoa quer um dos dois e ainda não há ninguém. Devolve se há alguém no fim.
 pub fn start(program: &Path) -> bool {
-    let Some(chosen) = load(setup::SETTINGS) else {
+    let Some(arguments) = wanted(setup::SETTINGS) else {
         return false;
     };
-    if is_waiting() {
+    if is_there() {
         return true;
     }
-    let Ok(child) = Process::start(program, &format!("{ARGUMENT} {}", chosen.code())) else {
+    let Ok(child) = Process::start(program, &arguments) else {
         return false;
     };
     let start = Instant::now();
-    // Quem não consegue a combinação sai na hora.
-    while !is_waiting() && start.elapsed() < Duration::from_secs(2) {
+    // Quem não consegue a combinação, e não tem o ícone para mostrar, sai na hora.
+    while !is_there() && start.elapsed() < Duration::from_secs(2) {
         if child.result().is_some() {
             return false;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    is_waiting()
+    is_there()
 }
 
-/// O processo que espera. Fica parado aqui até a pessoa sair do Windows ou mudar a opção.
-pub fn wait(code: &str) -> io::Result<()> {
+/// O processo que espera. Fica parado aqui até a pessoa sair do Windows ou mudar a opção. Quem mostra o ícone continua mesmo sem a combinação.
+pub fn wait(code: &str, has_icon: bool) -> io::Result<()> {
     let chosen = code.parse().ok().and_then(HotKey::from_code);
-    let chosen = chosen.ok_or(io::ErrorKind::InvalidInput)?;
-    if !chosen.register() {
+    if chosen.is_none() && !has_icon {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let has_key = chosen.is_some_and(HotKey::register);
+    if !has_key && !has_icon {
         return Err(io::Error::last_os_error());
+    }
+    let mut said = if has_icon { HAS_ICON } else { 0 };
+    if !has_key {
+        said |= LOST_KEY;
     }
     // SAFETY: chamadas comuns da interface do Windows, todas nesta thread. A classe usa o procedimento padrão do sistema.
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(DefWindowProcW),
+            lpfnWndProc: Some(starting),
             hInstance: instance,
             lpszClassName: WAITER,
             ..Default::default()
@@ -307,13 +370,12 @@ pub fn wait(code: &str) -> io::Result<()> {
             HWND_MESSAGE,
             std::ptr::null_mut(),
             instance,
-            std::ptr::null(),
+            said as *const c_void,
         );
         if window.is_null() {
             return Err(io::Error::last_os_error());
         }
-        // Daqui em diante quase nada disto é usado, então o Windows pode ficar com as páginas até a tecla ser apertada.
-        SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        rest();
         let mut message = MSG::default();
         // O WM_CLOSE desfaz a janela, e sem ela não há mais por que esperar.
         while IsWindow(window) != 0 && GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
@@ -326,12 +388,34 @@ pub fn wait(code: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Traz a janela de busca, ou abre uma. O Windows deixa quem recebeu a tecla passar a vez de aparecer na frente.
-fn call() {
-    if setup::show_window() {
-        return;
+/// A janela já nasce dizendo o que faz, porque quem procura por ela pode achá-la no mesmo instante.
+unsafe extern "system" fn starting(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: neste aviso `l` aponta para o que foi passado ao criar a janela, e o número vai e volta sem ser usado como endereço.
+    unsafe {
+        if message == WM_NCCREATE {
+            let said = (*(l as *const CREATESTRUCTW)).lpCreateParams as isize;
+            SetWindowLongPtrW(window, GWLP_USERDATA, said);
+        }
+        DefWindowProcW(window, message, w, l)
     }
-    let child = std::env::current_exe().and_then(|program| Process::start(&program, ""));
+}
+
+/// Daqui em diante quase nada do que foi carregado é usado, então o Windows pode ficar com as páginas até alguém chamar.
+pub fn rest() {
+    // SAFETY: a chamada só muda quanto deste processo fica na memória.
+    unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+}
+
+/// Traz a janela de busca, ou abre uma.
+pub fn call() {
+    if !setup::show_window() {
+        open("");
+    }
+}
+
+/// Abre o Snout com estas palavras. O Windows deixa quem recebeu a tecla ou o clique passar a vez de aparecer na frente.
+pub fn open(arguments: &str) {
+    let child = std::env::current_exe().and_then(|program| Process::start(&program, arguments));
     if let Ok(child) = child {
         // SAFETY: a chamada só recebe o número do processo.
         unsafe { AllowSetForegroundWindow(child.id) };
@@ -341,6 +425,7 @@ fn call() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prefs::keep;
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW, RegGetValueW};
 
     fn of(marks: &str, key: VIRTUAL_KEY) -> HotKey {
@@ -429,7 +514,8 @@ mod tests {
             (result == 0).then(|| String::from_utf16_lossy(&units[..size as usize / 2 - 1]))
         };
         let program = Path::new(r"C:\Program Files\Snout\snout.exe");
-        save_start(&key, program, Some(of("ca", VK_S))).unwrap();
+        let call = arguments(Some(of("ca", VK_S)), false);
+        save_start(&key, program, call.as_deref()).unwrap();
         // As aspas importam: sem elas o Windows tentaria abrir C:\Program.
         let line = r#""C:\Program Files\Snout\snout.exe" --key 851"#;
         assert_eq!(read().as_deref(), Some(line));
@@ -437,6 +523,25 @@ mod tests {
         assert_eq!(read(), None);
         // SAFETY: o nome termina em zero e a chave é só deste teste.
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&key).as_ptr()) };
+    }
+
+    /// Uma versão antiga lê a combinação e para ali, e o zero ela recusa em vez de abrir uma janela cada vez que a pessoa entra no Windows.
+    #[test]
+    fn quem_espera_e_aberto_com_o_que_a_pessoa_quer() {
+        let key = of("ca", VK_S);
+        assert_eq!(arguments(None, false), None);
+        assert_eq!(arguments(Some(key), false).unwrap(), "--key 851");
+        assert_eq!(arguments(Some(key), true).unwrap(), "--key 851 --icon");
+        assert_eq!(arguments(None, true).unwrap(), "--key 0 --icon");
+        assert_eq!(HotKey::from_code(0), None);
+        let place = format!(r"Software\snout-teste-icone-{}", std::process::id());
+        assert_eq!(wanted(&place), None);
+        keep(&place, ICON, Some(1)).unwrap();
+        assert_eq!(wanted(&place).unwrap(), "--key 0 --icon");
+        save(&place, Some(key)).unwrap();
+        assert_eq!(wanted(&place).unwrap(), "--key 851 --icon");
+        // SAFETY: o nome termina em zero e a chave é só deste teste.
+        unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&place).as_ptr()) };
     }
 
     #[test]

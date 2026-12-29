@@ -142,6 +142,7 @@ pub mod sign {
     pub const REOPEN: u16 = 0xE7A7;
     pub const FORTH: u16 = 0xE72A;
     pub const BACK: u16 = 0xE72B;
+    pub const FRAME: u16 = 0xE737;
 
     pub const EVERYTHING: u16 = 0xE71D;
     pub const FOLDER: u16 = 0xE8B7;
@@ -282,7 +283,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 20] = [
+    const FOLLOWERS: [&str; 21] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -294,6 +295,7 @@ mod tests {
         "bin/snout/window/filters.rs",
         "bin/snout/window/form.rs",
         "bin/snout/window/grid.rs",
+        "bin/snout/tray.rs",
         "bin/snout/window/help.rs",
         "bin/snout/window/hints.rs",
         "bin/snout/window/options.rs",

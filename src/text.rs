@@ -155,7 +155,7 @@ pub struct Text {
     pub tabs_title: &'static str,
     pub tabs: [&'static str; 5],
     /// O que se liga e desliga, na ordem de `Taste`, e o nome da lista de sugestões para um leitor de tela.
-    pub tastes: [&'static str; 1],
+    pub tastes: [&'static str; 3],
     pub hints_title: &'static str,
     /// As pastas de favoritos. O asterisco é o lugar do nome da pasta, na frase que um leitor de tela diz.
     pub folder_button: &'static str,
@@ -166,6 +166,13 @@ pub struct Text {
     pub folder_note: &'static str,
     pub folder_taken: &'static str,
     pub folder_undone: &'static str,
+    /// O submenu do que se escolhe sobre a janela, e o que há em volta do ícone perto do relógio.
+    pub frame: &'static str,
+    pub icon_title: &'static str,
+    pub icon_open: &'static str,
+    pub icon_new: &'static str,
+    pub icon_options: &'static str,
+    pub icon_exit: &'static str,
 
     pub help_title: &'static str,
     /// Como se busca e o que fazer com os exemplos.
@@ -424,7 +431,11 @@ static PORTUGUESE: Text = Text {
         "&Próxima aba",
         "Aba &anterior",
     ],
-    tastes: ["&Sugerir ao digitar"],
+    tastes: [
+        "&Sugerir ao digitar",
+        "Í&cone perto do relógio",
+        "&Fechar guarda a janela no ícone",
+    ],
     hints_title: "Buscas do histórico",
     folder_button: "Pasta…",
     no_folder: "&Fora de pastas",
@@ -434,6 +445,12 @@ static PORTUGUESE: Text = Text {
     folder_note: "A pasta some quando o último favorito sai dela.",
     folder_taken: "Já existe uma pasta com esse nome.",
     folder_undone: "A pasta saiu, e os favoritos dela ficaram.",
+    frame: "&Janela",
+    icon_title: "Perto do relógio",
+    icon_open: "&Abrir o Snout",
+    icon_new: "&Nova janela",
+    icon_options: "&Opções…",
+    icon_exit: "&Sair",
 
     help_title: "Como buscar",
     help_notes: [
@@ -723,7 +740,11 @@ static ENGLISH: Text = Text {
         "Ne&xt tab",
         "&Previous tab",
     ],
-    tastes: ["&Suggest while typing"],
+    tastes: [
+        "&Suggest while typing",
+        "&Icon near the clock",
+        "&Closing keeps the window in the icon",
+    ],
     hints_title: "Past searches",
     folder_button: "Folder…",
     no_folder: "N&ot in a folder",
@@ -733,6 +754,12 @@ static ENGLISH: Text = Text {
     folder_note: "The folder goes away when its last favorite leaves it.",
     folder_taken: "There is already a folder with that name.",
     folder_undone: "The folder is gone, and its favorites are still here.",
+    frame: "&Window",
+    icon_title: "Near the clock",
+    icon_open: "&Open Snout",
+    icon_new: "&New window",
+    icon_options: "O&ptions…",
+    icon_exit: "E&xit",
 
     help_title: "How to search",
     help_notes: [

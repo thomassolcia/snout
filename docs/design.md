@@ -100,6 +100,8 @@ As buscas sugeridas embaixo do campo têm o desenho de um menu, com o relógio n
 
 Numa lista com pastas, como a de Organizar favoritos, a pasta é uma linha comum com o símbolo na frente, e o que está nela começa onde começa o nome dela. Quem não enxerga o recuo ouve o nome da pasta no fim da linha.
 
+O menu do ícone perto do relógio é igual aos da janela, feito com a mesma folha (`Sheet`, em `popup.rs`), e a linha que o clique no ícone faria vem em negrito.
+
 ## Estados
 
 Tudo o que se clica responde ao mouse antes do clique, com um fundo (`hover` ou, dentro do campo, `chosen`). O botão principal escurece um pouco, e mais quando apertado. O que está apagado não responde, e o contorno dele quase some. Um botão que abriu um menu continua aceso até o menu fechar. O contorno âmbar de foco só aparece quando a cor da linha não basta para dizer onde o teclado está. Num botão ele tem 2, porque o contorno comum já tem 1, e no botão principal vai por dentro e escuro, porque âmbar sobre âmbar não se vê.

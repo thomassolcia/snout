@@ -57,6 +57,13 @@ const PARTS: [&[Block]; 3] = [
             ],
         ),
         Block::Boxes(|t| t.window_title, &[Command::FilterBar, Command::OnTop]),
+        Block::Boxes(
+            |t| t.icon_title,
+            &[
+                Command::Taste(Taste::Icon),
+                Command::Taste(Taste::CloseToIcon),
+            ],
+        ),
     ],
     &[Block::Boxes(
         |t| t.history,

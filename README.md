@@ -10,7 +10,7 @@ O nome é focinho em inglês: ele fareja o arquivo e aponta onde está.
 
 ## Como funciona
 
-São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não fica escondida na bandeja. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar. A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar a última janela encerra o processo.
+São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não precisa ficar escondida esperando. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar, ou um [ícone perto do relógio](#ícone-perto-do-relógio). A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar a última janela encerra o processo.
 
 ### O índice
 
@@ -145,6 +145,12 @@ As pastas de rede entram na busca por aqui, até dez, pela letra de uma unidade 
 
 O seletor de pastas é o do Windows, aberto num processo só para ele, o mesmo de "Copiar para". Dentro da janela, ele deixava 5 MB para trás até ela fechar.
 
+### Ícone perto do relógio
+
+Vem desligado, e se liga em Opções ou em Exibir > Janela. Um clique nele traz a janela, e o botão direito também abre outra, abre as opções ou sai de tudo. Quem mostra o ícone é o mesmo processo que espera a combinação de teclas, para não haver dois, e ele começa com o Windows. Só com o ícone são 1,8 MB, contra 1,5 só com a combinação. Sair tira o ícone até a próxima vez que o Snout for aberto. O Windows 11 costuma pôr os ícones novos na setinha ao lado do relógio, e basta arrastá-lo para fora.
+
+Fechar a janela continua encerrando o processo dela, e o ícone fica. Quem prefere encontrá-la como estava, com as abas e a busca, liga "Fechar guarda a janela no ícone": o X só esconde a última janela, que para de acompanhar os discos mas continua ocupando os 4,4 MB. Arquivo > Sair fecha de verdade.
+
 ### Vários itens de uma vez
 
 ![Três arquivos selecionados na lista, com a soma deles no rodapé](docs/janela-selecao.png)
@@ -197,6 +203,7 @@ Medido em 28/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ry
 | Privada, com a grade cheia de imagens | 10,7 MB | não medi |
 | Privada, com a janela fechada | 1,7 a 3,3 MB | não medi |
 | Privada, a mais com uma combinação de teclas | 1,3 a 1,5 MB | não medi |
+| Privada, a mais com o ícone perto do relógio | 1,8 MB | não medi |
 | Conjunto de trabalho, com a janela aberta | 36 a 52 MB | 132,2 MB |
 
 O conjunto de trabalho varia porque inclui as páginas do índice que o Windows deixou na memória, e ele as retira quando precisa.

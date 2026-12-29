@@ -2,7 +2,7 @@
 //!
 //! As janelas abertas ficam todas iguais: quem muda um gosto grava e avisa, e cada uma relê os seus.
 
-use snout::prefs;
+use snout::{hotkey, prefs};
 use std::io;
 
 /// Os tamanhos do texto da lista, em centésimos do tamanho que a letra do Windows tem.
@@ -15,15 +15,21 @@ const TEXT: &str = "TextSize";
 pub enum Taste {
     /// Mostrar as buscas do histórico que começam com o que está sendo digitado.
     Suggest,
+    /// O ícone perto do relógio.
+    Icon,
+    /// Fechar só esconde a última janela, que volta pelo ícone como estava.
+    CloseToIcon,
 }
 
 impl Taste {
-    const ALL: [Self; 1] = [Self::Suggest];
+    const ALL: [Self; 3] = [Self::Suggest, Self::Icon, Self::CloseToIcon];
 
     /// O nome no registro, e como ele vem de fábrica.
     fn about(self) -> (&'static str, bool) {
         match self {
             Self::Suggest => ("SuggestSearches", true),
+            Self::Icon => (hotkey::ICON, false),
+            Self::CloseToIcon => ("CloseToTray", false),
         }
     }
 }
