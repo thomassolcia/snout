@@ -177,6 +177,7 @@ impl<'a> Latest<'a> {
             form,
         };
         send(latest.find, EM_SETLIMITTEXT, LONGEST, 0);
+        app.give_menu(latest.find);
         Form::prepare(&latest);
         latest.show_list(Vec::new(), t.latest_reading);
         latest.ask();
@@ -406,7 +407,7 @@ impl Screen for Latest<'_> {
                     if header.code != NM_CUSTOMDRAW || header.hwndFrom != self.all {
                         return None;
                     }
-                    return Some(self.form.draw_tick(&*(l as *const NMCUSTOMDRAW)));
+                    return Some(self.form.draw_tick(&*(l as *const NMCUSTOMDRAW), false));
                 }
             }
             _ => return None,

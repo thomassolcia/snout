@@ -39,7 +39,8 @@ impl Piece {
         }
     }
 
-    pub(crate) fn place(&self) -> &Range<usize> {
+    /// Onde ele está no texto, com os sinais e as aspas.
+    pub fn place(&self) -> &Range<usize> {
         match self {
             Self::Term(term) => &term.place,
             Self::Open(open) => &open.place,

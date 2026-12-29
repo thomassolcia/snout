@@ -73,7 +73,7 @@ impl Column {
         match self {
             Self::Name | Self::Folder => String::new(),
             Self::Kind => kind_name(row),
-            Self::Size => local.size(row.size),
+            Self::Size => local.listed(row.size),
             Self::Modified => local.date(row.modified),
             Self::Created => local.date(row.created),
             Self::Accessed => local.date(row.accessed),

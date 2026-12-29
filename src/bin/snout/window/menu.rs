@@ -4,21 +4,32 @@
 
 use super::choice::Trouble;
 use super::grid::Look;
-use super::popup::{self, Mark, Piece};
+use super::keys::Keys;
+use super::popup::{self, Mark, Piece, Sheet};
+use super::tabs::Tabbing;
+use super::typing::{Typing, WRITING};
+use super::zoom::Zoom;
 use super::{App, Column, send};
 use crate::actions::Action;
 use crate::favorites::{self, Favorite};
+use crate::format::Units;
 use crate::history;
 use crate::shell::{self, ShellMenu};
-use snout::design::{SEARCH as LENS, STAR, sign};
+use crate::start::Start;
+use crate::tastes::{Taste, Tastes};
+use snout::design::{SEARCH as LENS, STAR, TIGHT, sign};
+use snout::hotkey;
 use snout::how::Manner;
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
+use snout::prefs;
 use snout::protocol::Row;
 use snout::search::Order;
 use snout::setup::SETTINGS;
 use snout::terms::{What, says};
 use snout::text::{Text, plain, text};
+use snout::theme::Theme;
+use std::cell::Cell;
 use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush, DeleteObject};
@@ -65,6 +76,20 @@ pub enum Command {
     Drives,
     Export,
     Exit,
+    /// O que se faz com o texto de um campo.
+    Type(Typing),
+    /// As cores da janela.
+    Colors(Theme),
+    /// O tamanho do texto da lista.
+    Text(Zoom),
+    NewWindow,
+    Tab(Tabbing),
+    Taste(Taste),
+    /// A tela que dá uma tecla a cada comando.
+    Shortcuts,
+    FullScreen,
+    /// Como a coluna do tamanho escreve os números.
+    Units(Units),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,8 +116,24 @@ pub enum Sub {
     Comparing,
     Columns,
     Looks,
-    /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
+    Theme,
+    Text,
     Windows,
+    /// O que se escolhe sobre a própria janela.
+    Frame,
+    /// O que se escolhe sobre a lista.
+    List,
+    Units,
+    /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
+    Explorer,
+}
+
+/// O destino escolhido para um favorito.
+#[derive(Debug, PartialEq)]
+pub enum Folder {
+    Out,
+    In(String),
+    New,
 }
 
 use Command::*;
@@ -109,6 +150,7 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Erase)),
     Item(Act(Action::Properties)),
     Line,
+    Sub(Sub::Windows),
     Item(Export),
     Item(Options),
     Item(Drives),
@@ -133,11 +175,17 @@ const VIEW: &[Entry] = &[
     Item(As(Look::Huge)),
     Line,
     Item(Preview),
+    Item(Command::Taste(Taste::Folders)),
     Item(FilterBar),
     Sub(Sub::Columns),
     Sub(Sub::Sort),
     Line,
     Item(OnTop),
+    Item(FullScreen),
+    Sub(Sub::Theme),
+    Sub(Sub::Text),
+    Sub(Sub::List),
+    Sub(Sub::Frame),
 ];
 const SEARCH: &[Entry] = &[
     Item(Search),
@@ -161,7 +209,7 @@ const SEARCH: &[Entry] = &[
     Sub(Sub::History),
     Item(Latest),
 ];
-const HELP: &[Entry] = &[Item(Help), Item(About)];
+const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(About)];
 /// Os favoritos mudam, então o menu deles só é preenchido ao abrir. Sem nada dentro o Windows nem o abriria.
 const BAR: [&[Entry]; 6] = [FILE, EDIT, VIEW, SEARCH, &[Line], HELP];
 const FAVORITES_IN_BAR: i32 = 4;
@@ -184,7 +232,7 @@ const ITEM: &[Entry] = &[
     Item(Act(Action::Delete)),
     Item(Act(Action::Properties)),
     Line,
-    Sub(Sub::Windows),
+    Sub(Sub::Explorer),
     Sub(Sub::Sort),
 ];
 /// O botão direito na área vazia.
@@ -225,6 +273,8 @@ const COLUMNS: &[Entry] = &[
     Item(Show(Column::Accessed)),
     Item(Show(Column::Seen)),
     Item(Show(Column::Attributes)),
+    Line,
+    Sub(Sub::Units),
 ];
 
 const COMPARING: &[Entry] = &[
@@ -233,6 +283,54 @@ const COMPARING: &[Entry] = &[
     Item(Compare(Manner::Words)),
     Item(Compare(Manner::Path)),
     Item(Compare(Manner::Regex)),
+];
+
+const THEMES: &[Entry] = &[
+    Item(Colors(Theme::Windows)),
+    Item(Colors(Theme::Light)),
+    Item(Colors(Theme::Dark)),
+];
+
+const TEXTS: &[Entry] = &[
+    Item(Command::Text(Zoom::Larger)),
+    Item(Command::Text(Zoom::Smaller)),
+    Item(Command::Text(Zoom::Normal)),
+];
+
+/// O mesmo menu abre com o botão direito numa aba.
+const WINDOWS: &[Entry] = &[
+    Item(NewWindow),
+    Item(Tab(Tabbing::New)),
+    Line,
+    Item(Tab(Tabbing::Close)),
+    Item(Tab(Tabbing::Reopen)),
+    Line,
+    Item(Tab(Tabbing::Next)),
+    Item(Tab(Tabbing::Previous)),
+];
+
+const FRAME: &[Entry] = &[
+    Item(Command::Taste(Taste::MenuBar)),
+    Item(Command::Taste(Taste::Foot)),
+    Line,
+    Item(Command::Taste(Taste::Clear)),
+    Item(Command::Taste(Taste::Icon)),
+    Item(Command::Taste(Taste::CloseToIcon)),
+];
+
+const LIST: &[Entry] = &[
+    Item(Command::Taste(Taste::Stripes)),
+    Item(Command::Taste(Taste::HideAll)),
+    Line,
+    Item(Command::Taste(Taste::OneClick)),
+    Item(Command::Taste(Taste::OpenFolder)),
+];
+
+const UNITS: &[Entry] = &[
+    Item(Command::Units(Units::Automatic)),
+    Item(Command::Units(Units::Bytes)),
+    Item(Command::Units(Units::Kilo)),
+    Item(Command::Units(Units::Mega)),
 ];
 
 const SIZES: &[Entry] = &limits(What::Size);
@@ -263,15 +361,16 @@ const fn limits(what: What) -> [Entry; 8] {
 const HISTORY: &[Entry] = &history();
 
 /// Um lugar para cada busca que pode estar guardada, e depois as linhas fixas.
-const fn history() -> [Entry; history::MOST + 3] {
-    let mut out = [Line; history::MOST + 3];
+const fn history() -> [Entry; history::MOST + 4] {
+    let mut out = [Line; history::MOST + 4];
     let mut at = 0;
     while at < history::MOST {
         out[at] = Item(Again(at));
         at += 1;
     }
     out[history::MOST + 1] = Item(KeepHistory);
-    out[history::MOST + 2] = Item(ClearHistory);
+    out[history::MOST + 2] = Item(Command::Taste(Taste::Suggest));
+    out[history::MOST + 3] = Item(ClearHistory);
     out
 }
 
@@ -303,7 +402,7 @@ fn looks() -> &'static [Entry] {
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
     FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, COMPARING,
-    CREATED, ACCESSED, SEEN, ATTRIBUTES,
+    CREATED, ACCESSED, SEEN, ATTRIBUTES, THEMES, TEXTS, WINDOWS, FRAME, LIST, UNITS, WRITING,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -323,6 +422,64 @@ fn number(command: Command) -> u32 {
 
 fn command(number: u32) -> Option<Command> {
     commands().nth(number.checked_sub(1)? as usize)
+}
+
+/// Os comandos que podem ter uma tecla. As buscas e os favoritos guardados mudam de lugar, tirar um favorito é a mesma tecla de pôr, e as de um campo de texto são do próprio campo.
+pub fn choosable() -> impl Iterator<Item = Command> {
+    commands().filter(|c| {
+        !matches!(
+            c,
+            Again(_) | Command::Favorite(_) | RemoveFavorite | Type(_)
+        )
+    })
+}
+
+/// Um comando com o nome dele e o caminho até lá pelos menus, sem as marcas do teclado.
+pub struct Place {
+    pub command: Command,
+    pub name: String,
+    pub path: String,
+}
+
+/// Todos os que podem ter uma tecla, na ordem dos menus.
+pub fn places(t: &Text) -> Vec<Place> {
+    fn walk(t: &Text, entries: &[Entry], path: &str, all: &mut Vec<Place>) {
+        for entry in entries {
+            match entry {
+                Line => {}
+                Item(command) => all.push(Place {
+                    command: *command,
+                    name: plain(label(t, *command)),
+                    path: path.to_owned(),
+                }),
+                Sub(sub) => {
+                    let (title, _, inside) = about(t, *sub);
+                    let inside = match sub {
+                        Sub::History => &HISTORY[history::MOST..],
+                        _ => inside,
+                    };
+                    walk(t, inside, &format!("{path} › {}", plain(title)), all);
+                }
+            }
+        }
+    }
+    let mut all = Vec::new();
+    for (at, (title, entries)) in t.bar.into_iter().zip(BAR).enumerate() {
+        let entries = if at == FAVORITES_IN_BAR as usize {
+            &FAVORITES[..3]
+        } else {
+            entries
+        };
+        walk(t, entries, &plain(title), &mut all);
+    }
+    all.retain(|place| place.command != RemoveFavorite);
+    all
+}
+
+/// Se o comando está em algum menu.
+#[cfg(test)]
+pub fn is_listed(command: Command) -> bool {
+    number(command) != 0
 }
 
 /// A posição de cada filtro nos textos e na barra: primeiro "Tudo", depois os tipos.
@@ -389,57 +546,45 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Drives => t.drives,
         Export => t.export,
         Exit => t.exit,
-    }
-}
-
-fn shortcut(command: Command) -> &'static str {
-    match command {
-        Act(Action::Open) => "Enter",
-        Act(Action::Reveal) => "Ctrl+Enter",
-        Act(Action::Cut) => "Ctrl+X",
-        Act(Action::Copy) => "Ctrl+C",
-        Act(Action::CopyPath) => "Ctrl+Shift+C",
-        Act(Action::Rename) => "F2",
-        Act(Action::Delete) => "Del",
-        Act(Action::Erase) => "Shift+Del",
-        Act(Action::Properties) => "Alt+Enter",
-        SelectAll => "Ctrl+A",
-        Only(kind) => {
-            const KEYS: [&str; 9] = [
-                "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8",
-                "Ctrl+9",
-            ];
-            KEYS[filter_place(kind)]
-        }
-        // Os números do Explorer.
-        As(Look::Details) => "Ctrl+Shift+6",
-        As(Look::Medium) => "Ctrl+Shift+3",
-        As(Look::Large) => "Ctrl+Shift+2",
-        As(Look::Huge) => "Ctrl+Shift+1",
-        Preview => "Ctrl+Shift+P",
-        // As teclas do Everything.
-        Compare(Manner::Case) => "Ctrl+I",
-        Compare(Manner::Accents) => "Ctrl+M",
-        Compare(Manner::Words) => "Ctrl+B",
-        Compare(Manner::Path) => "Ctrl+U",
-        Compare(Manner::Regex) => "Ctrl+R",
-        Search => "Ctrl+F",
-        Latest => "Ctrl+J",
-        AddFavorite | RemoveFavorite => "Ctrl+D",
-        Organize => "Ctrl+Shift+D",
-        Help => "F1",
-        Options => "Ctrl+P",
-        Export => "Ctrl+S",
-        Exit => "Alt+F4",
-        _ => "",
+        Type(typing) => match typing {
+            Typing::Undo => t.undo,
+            Typing::Cut => t.cut,
+            Typing::Copy => t.copy,
+            Typing::Paste => t.paste,
+            Typing::Clear => t.clear,
+            Typing::All => t.select_all,
+        },
+        Colors(theme) => t.themes[theme as usize],
+        Command::Text(zoom) => t.zooms[zoom as usize],
+        NewWindow => t.new_window,
+        Tab(how) => t.tabs[how as usize],
+        Command::Taste(taste) => t.tastes[taste as usize],
+        Shortcuts => t.shortcuts,
+        FullScreen => t.full_screen,
+        Command::Units(units) => t.units[units as usize],
     }
 }
 
 /// Os comandos que valem um por vez ganham uma bolinha, e os que se liga e desliga, um visto.
 fn mark(command: Command) -> Mark {
     match command {
-        Only(_) | Limit(..) | Sort(_) | Descending(_) | As(_) | Command::Favorite(_) => Mark::Dot,
-        Show(_) | Repeated | Compare(_) | FilterBar | Preview | OnTop | KeepHistory => Mark::Check,
+        Only(_)
+        | Limit(..)
+        | Sort(_)
+        | Descending(_)
+        | As(_)
+        | Command::Favorite(_)
+        | Command::Units(_)
+        | Colors(_) => Mark::Dot,
+        Show(_)
+        | Repeated
+        | Compare(_)
+        | FilterBar
+        | Preview
+        | OnTop
+        | FullScreen
+        | KeepHistory
+        | Command::Taste(_) => Mark::Check,
         _ => Mark::Never,
     }
 }
@@ -500,16 +645,39 @@ fn symbol(command: Command) -> u16 {
         Drives => sign::DRIVES,
         Export => sign::EXPORT,
         Exit => sign::EXIT,
+        Type(typing) => match typing {
+            Typing::Undo => sign::UNDO,
+            Typing::Cut => sign::CUT,
+            Typing::Copy => sign::COPY,
+            Typing::Paste => sign::PASTE,
+            Typing::Clear => sign::ERASE,
+            Typing::All => sign::SELECT_ALL,
+        },
+        Command::Text(Zoom::Larger) => sign::TEXT_UP,
+        Command::Text(Zoom::Smaller) => sign::TEXT_DOWN,
+        Command::Text(Zoom::Normal) => sign::TEXT_BACK,
+        NewWindow => sign::NEW_WINDOW,
+        Tab(Tabbing::New) => sign::NEW_TAB,
+        Tab(Tabbing::Close) => sign::CLOSE,
+        Tab(Tabbing::Reopen) => sign::REOPEN,
+        Tab(Tabbing::Next) => sign::FORTH,
+        Tab(Tabbing::Previous) => sign::BACK,
+        Shortcuts => sign::KEYBOARD,
+        FullScreen => sign::FULL_SCREEN,
+        Command::Taste(Taste::Folders) => sign::TREE,
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
         | Again(_)
         | Compare(_)
         | KeepHistory
+        | Command::Taste(_)
         | ClearHistory
         | Command::Favorite(_)
         | Sort(_)
         | Descending(_)
-        | Show(_) => 0,
+        | Show(_)
+        | Command::Units(_)
+        | Colors(_) => 0,
     }
 }
 
@@ -533,7 +701,14 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Comparing => (t.comparing, sign::COMPARING, COMPARING),
         Sub::Columns => (t.show_columns, sign::COLUMNS, COLUMNS),
         Sub::Looks => (t.show_as, sign::VIEW, looks()),
-        Sub::Windows => (t.more, sign::MORE, &[Line]),
+        Sub::Theme => (t.theme, sign::THEME, THEMES),
+        Sub::Text => (t.text_size, sign::TEXT_SIZE, TEXTS),
+        Sub::Windows => (t.windows, sign::TABS, WINDOWS),
+        Sub::Frame => (t.frame, sign::FRAME, FRAME),
+        Sub::List => (t.list, sign::LIST, LIST),
+        // Fica no menu das colunas, que não tem símbolos.
+        Sub::Units => (t.unit, 0, UNITS),
+        Sub::Explorer => (t.more, sign::MORE, &[Line]),
     }
 }
 
@@ -578,9 +753,10 @@ fn favorite_line(t: &Text, this: &Favorite) -> String {
     }
 }
 
+/// Tira tudo do menu, com os submenus que ele tiver.
 fn clear(menu: HMENU) {
     // SAFETY: a chamada recusa um menu que não existe.
-    unsafe { while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {} }
+    unsafe { while DeleteMenu(menu, 0, MF_BYPOSITION) != 0 {} }
 }
 impl App {
     /// Monta a barra de cima. As linhas guardam o tamanho e o jeito de se desenhar, então ela é refeita quando muda o tema ou a escala do monitor.
@@ -601,7 +777,9 @@ impl App {
                 title.add(bar, false);
             }
             self.stars.set(GetSubMenu(bar, FAVORITES_IN_BAR));
-            swap_bar(self.window, bar);
+            // Sem a moldura da janela o Windows desenha a barra dele, clara em qualquer tema.
+            let is_shown = self.tastes.get().has(Taste::MenuBar) && !self.is_full();
+            put_bar(self.window, &self.spare_bar, bar, is_shown);
             DeleteObject(old_back);
         }
     }
@@ -624,14 +802,7 @@ impl App {
         if self.palette.get().is_system {
             return;
         }
-        let info = MENUINFO {
-            cbSize: size_of::<MENUINFO>() as u32,
-            fMask: MIM_BACKGROUND,
-            hbrBack: self.menu_back.get(),
-            ..Default::default()
-        };
-        // SAFETY: a estrutura vive durante a chamada, e o fundo, até a barra ser refeita.
-        unsafe { SetMenuInfo(menu, &info) };
+        popup::paper(menu, self.menu_back.get());
     }
 
     fn put(&self, menu: HMENU, piece: Piece) {
@@ -650,14 +821,18 @@ impl App {
     }
 
     fn fill_menu(&self, menu: HMENU, entries: &[Entry]) {
-        let t = text();
+        let (t, keys) = (text(), self.keys.borrow());
         for entry in entries {
             match entry {
                 Line => self.put(menu, Piece::default()),
                 Item(command) => {
-                    let (mut line, keys) = (label(t, *command).to_owned(), shortcut(*command));
-                    if !keys.is_empty() {
-                        line = format!("{line}\t{keys}");
+                    let mut line = label(t, *command).to_owned();
+                    let key = match command {
+                        Type(typing) => Some(typing.key()),
+                        _ => keys.first(*command),
+                    };
+                    if let Some(key) = key {
+                        line = format!("{line}\t{}", key.short(t.space_bar));
                     }
                     let piece = Piece {
                         label: &line,
@@ -670,7 +845,7 @@ impl App {
                 }
                 Sub(sub) => {
                     let (title, symbol, inside) = about(t, *sub);
-                    let inside = if *sub == Sub::Windows {
+                    let inside = if *sub == Sub::Explorer {
                         // O que entra aqui é de outros programas, e continua com o desenho do Windows.
                         self.bare(inside)
                     } else {
@@ -678,7 +853,7 @@ impl App {
                     };
                     match sub {
                         Sub::History => self.past.set(inside),
-                        Sub::Windows => self.more.set(inside),
+                        Sub::Explorer => self.more.set(inside),
                         _ => {}
                     }
                     let piece = Piece {
@@ -723,17 +898,106 @@ impl App {
             Ok(all) => all,
             Err(_) => return self.put_note(menu, text().failed, NOTE),
         };
-        for (at, this) in all.iter().take(favorites::MOST).enumerate() {
-            let command = Command::Favorite(at);
+        let mut at = 0;
+        for group in all.chunk_by(Favorite::is_beside) {
+            let folder = &group[0].folder;
+            let inside = (!folder.is_empty()).then(|| self.popup(&[]));
+            for this in group {
+                let command = Command::Favorite(at);
+                let piece = Piece {
+                    label: &favorite_line(text(), this),
+                    id: number(command),
+                    symbol: this.kind.map_or(LENS, |kind| kind_symbol(Some(kind))),
+                    mark: mark(command),
+                    ..Piece::default()
+                };
+                self.put(inside.unwrap_or(menu), piece);
+                at += 1;
+            }
+            if inside.is_some() {
+                let piece = Piece {
+                    label: &as_line(folder),
+                    sub: inside,
+                    symbol: sign::FOLDER,
+                    ..Piece::default()
+                };
+                self.put(menu, piece);
+            }
+        }
+    }
+
+    /// Pergunta em que pasta pôr um favorito, embaixo do botão da tela que está aberta. `now` é a pasta em que ele está. `None` se a pessoa desistiu.
+    pub fn folder_menu(&self, button: HWND, folders: &[String], now: &str) -> Option<Folder> {
+        let t = text();
+        let menu = self.popup(&[]);
+        // Depois dos números dos comandos, senão a abertura do menu tomaria estas linhas por eles.
+        let first = commands().count() as u32 + 1;
+        let put = |label: &str, at: usize, mark: Mark, is_on: bool| {
             let piece = Piece {
-                label: &favorite_line(text(), this),
-                id: number(command),
-                symbol: this.kind.map_or(LENS, |kind| kind_symbol(Some(kind))),
-                mark: mark(command),
+                label,
+                id: first + at as u32,
+                mark,
+                is_on,
                 ..Piece::default()
             };
             self.put(menu, piece);
+        };
+        put(t.no_folder, 0, Mark::Dot, now.is_empty());
+        for (at, folder) in folders.iter().enumerate() {
+            put(&as_line(folder), at + 1, Mark::Dot, folder == now);
         }
+        self.put(menu, Piece::default());
+        put(t.new_folder, folders.len() + 1, Mark::Never, false);
+        let mut area = RECT::default();
+        // SAFETY: a chamada só preenche o retângulo, e o menu foi criado aqui.
+        let picked = unsafe {
+            GetWindowRect(button, &mut area);
+            let at = POINT {
+                x: area.left,
+                y: area.bottom + self.scale(TIGHT),
+            };
+            let picked = self.show(menu, at, TPM_LEFTALIGN);
+            DestroyMenu(menu);
+            picked
+        };
+        let at = picked.checked_sub(first)? as usize;
+        Some(match at.checked_sub(1) {
+            None => Folder::Out,
+            Some(at) => folders.get(at).cloned().map_or(Folder::New, Folder::In),
+        })
+    }
+
+    /// Os menus da barra num só, embaixo do campo, para a tela cheia. Com a letra de um deles, ele já se abre.
+    pub fn whole_menu(&self, bar: HMENU, letter: usize) {
+        let menu = self.popup(&[]);
+        let field = self.field();
+        let mut at = POINT {
+            x: field.left,
+            y: field.bottom + self.scale(TIGHT),
+        };
+        // SAFETY: o menu é criado e destruído aqui, depois de devolver os submenus, que são da barra. As mensagens são para a nossa janela.
+        let picked = unsafe {
+            for (place, title) in text().bar.into_iter().enumerate() {
+                let piece = Piece {
+                    label: title,
+                    sub: Some(GetSubMenu(bar, place as i32)),
+                    ..Piece::default()
+                };
+                self.put(menu, piece);
+            }
+            ClientToScreen(self.window, &mut at);
+            let (message, key) = if letter == 0 {
+                (WM_KEYDOWN, VK_DOWN as usize)
+            } else {
+                (WM_CHAR, letter)
+            };
+            PostMessageW(self.window, message, key, 0);
+            let picked = self.show(menu, at, TPM_LEFTALIGN);
+            while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {}
+            DestroyMenu(menu);
+            picked
+        };
+        self.picked(picked);
     }
 
     /// As buscas guardadas, logo abaixo da seta.
@@ -783,6 +1047,10 @@ impl App {
             Preview => self.pane.is_on(),
             OnTop => self.is_on_top.get(),
             KeepHistory => self.keeps_history.get(),
+            Command::Taste(taste) => self.tastes.get().has(taste),
+            Colors(theme) => Theme::load() == theme,
+            Command::Units(units) => self.tastes.get().units == units,
+            FullScreen => self.is_full(),
             Command::Favorite(at) if self.star.get() == Some(true) => {
                 let all = favorites::load(SETTINGS).unwrap_or_default();
                 let this = self.favorite();
@@ -810,9 +1078,23 @@ impl App {
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
             // A grade não tem colunas.
             Show(_) => !self.look.get().is_grid(),
+            Type(typing) => typing.suits(self.writing.get()),
+            Command::Text(zoom) => zoom.from(self.tastes.get().text).is_some(),
+            Tab(how) => self.tabs.can(how),
+            Command::Taste(Taste::CloseToIcon) => self.tastes.get().has(Taste::Icon),
             _ => true,
         };
         (can, is_on)
+    }
+
+    /// Com o que desenhar as linhas dos menus desta janela.
+    pub fn sheet(&self) -> Sheet {
+        let [common, _, symbols, arrows, _] = self.fonts.get();
+        Sheet {
+            window: self.window,
+            brush: self.brush(),
+            fonts: [common, symbols, arrows],
+        }
     }
 
     /// Acerta os vistos e o que está apagado logo antes de um menu aparecer.
@@ -909,7 +1191,10 @@ impl App {
                     self.write(search);
                 }
             }
-            KeepHistory => self.keeps_history.set(!self.keeps_history.get()),
+            KeepHistory => {
+                self.keeps_history.set(!self.keeps_history.get());
+                self.spread();
+            }
             ClearHistory => history::clear(SETTINGS),
             AddFavorite | RemoveFavorite => self.toggle_favorite(),
             Organize => self.organize(),
@@ -930,6 +1215,7 @@ impl App {
             FilterBar => {
                 self.has_filters.set(!self.has_filters.get());
                 self.arrange();
+                self.spread();
             }
             Preview => self.toggle_pane(),
             OnTop => self.keep_on_top(!self.is_on_top.get()),
@@ -943,9 +1229,33 @@ impl App {
             Options => self.options(),
             Drives => self.drives(self.window),
             Export => self.export(),
+            Type(typing) => typing.act(self.writing.get()),
             Exit => {
                 // SAFETY: a janela é nossa.
                 unsafe { PostMessageW(self.window, WM_CLOSE, 0, 0) };
+            }
+            Colors(theme) => {
+                super::warn_if(theme.save().is_err());
+                prefs::announce();
+            }
+            Command::Text(zoom) => self.zoom(zoom),
+            NewWindow => self.new_window(Start::window()),
+            Tab(how) => self.tab(how),
+            Command::Taste(taste) => {
+                let is_on = self.tastes.get().has(taste);
+                let mut done = Tastes::keep(SETTINGS, taste, !is_on);
+                if taste == Taste::Icon {
+                    // Quem mostra o ícone é outro processo, que só faz o que lhe pedem ao começar.
+                    done = done.and_then(|()| hotkey::renew());
+                }
+                super::warn_if(done.is_err());
+                prefs::announce();
+            }
+            Shortcuts => self.shortcuts(self.window),
+            FullScreen => self.toggle_full(),
+            Command::Units(units) => {
+                super::warn_if(Tastes::keep_units(SETTINGS, units).is_err());
+                prefs::announce();
             }
         }
     }
@@ -962,8 +1272,24 @@ impl App {
         }
     }
 
+    /// Pede à própria janela para abrir a tela de opções depois que esta mensagem acabar.
+    pub fn options_soon(&self) {
+        // SAFETY: a janela é nossa.
+        unsafe { PostMessageW(self.window, WM_COMMAND, number(Options) as usize, 0) };
+    }
+
+    /// Relê as teclas e, se mudaram, refaz os menus, que as mostram ao lado de cada linha.
+    pub fn follow_keys(&self) {
+        let new = Keys::load(SETTINGS).unwrap_or_default();
+        if *self.keys.borrow() != new {
+            self.keys.replace(new);
+            self.set_bar();
+            super::repaint(self.list);
+        }
+    }
+
     /// Mostra um menu e devolve o número da linha escolhida, ou zero.
-    fn track(&self, entries: &[Entry], at: POINT) -> u32 {
+    pub fn track(&self, entries: &[Entry], at: POINT) -> u32 {
         let menu = self.popup(entries);
         let picked = self.show(menu, at, TPM_LEFTALIGN);
         // SAFETY: o menu foi criado aqui e já fechou.
@@ -1021,6 +1347,11 @@ impl App {
         self.picked(picked);
     }
 
+    pub fn tabs_menu(&self) {
+        let picked = self.track(WINDOWS, cursor());
+        self.picked(picked);
+    }
+
     pub fn column_menu(&self) {
         let picked = self.track(COLUMNS, cursor());
         self.picked(picked);
@@ -1073,6 +1404,15 @@ fn swap_bar(window: HWND, bar: HMENU) {
         SetMenu(window, bar);
         DestroyMenu(old);
     }
+}
+
+/// Põe uma barra nova no lugar da antiga. Quem não quer a barra à mostra fica com ela guardada em `spare`, para o Alt ter o que mostrar.
+fn put_bar(window: HWND, spare: &Cell<HMENU>, bar: HMENU, is_shown: bool) {
+    let none = std::ptr::null_mut();
+    let (here, aside) = if is_shown { (bar, none) } else { (none, bar) };
+    swap_bar(window, here);
+    // SAFETY: a guardada não está em janela nenhuma. Se o Alt a estava mostrando, ela já saiu na linha de cima, e a chamada recusa.
+    unsafe { DestroyMenu(spare.replace(aside)) };
 }
 
 /// Onde abre o menu de um botão que fica na ponta direita: embaixo dele, com as duas pontas alinhadas, e não na outra ponta da janela.
@@ -1148,6 +1488,28 @@ mod tests {
         }
     }
 
+    /// A tela de atalhos precisa mostrar todos, e o nome sozinho às vezes não diz qual é.
+    #[test]
+    fn cada_comando_que_pode_ter_tecla_tem_nome_e_caminho() {
+        for t in snout::text::BOTH {
+            let all = places(t);
+            let mut seen = HashSet::new();
+            for place in &all {
+                assert!(!place.name.is_empty() && !place.name.contains('&'));
+                assert!(
+                    seen.insert((&place.name, &place.path)),
+                    "{} em {} aparece duas vezes",
+                    place.name,
+                    place.path
+                );
+            }
+            assert_eq!(all.len(), choosable().count());
+            for command in choosable() {
+                assert!(all.iter().any(|p| p.command == command), "{command:?}");
+            }
+        }
+    }
+
     /// Duas linhas com a mesma letra fazem o teclado só andar entre elas, em vez de escolher.
     #[test]
     fn letras_dos_menus_nao_se_repetem() {
@@ -1172,6 +1534,13 @@ mod tests {
             &HISTORY[history::MOST..],
             &FAVORITES[..3],
             looks(),
+            WRITING,
+            THEMES,
+            TEXTS,
+            WINDOWS,
+            FRAME,
+            LIST,
+            UNITS,
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
             let bar = std::iter::once(t.bar.to_vec());
@@ -1246,7 +1615,8 @@ mod tests {
         // Uma lista de escolhas não mistura as duas marcas.
         let limits = [SIZES, DATES, CREATED, ACCESSED, SEEN, ATTRIBUTES];
         let others = [SORT, COLUMNS, COMPARING, filters(), looks()];
-        for list in limits.into_iter().chain(others) {
+        let tastes = [THEMES, FRAME, LIST, UNITS];
+        for list in limits.into_iter().chain(others).chain(tastes) {
             let marks = list.iter().filter_map(|entry| match entry {
                 Item(command) => Some(mark(*command)),
                 _ => None,
@@ -1290,8 +1660,18 @@ mod tests {
                 assert_eq!(GetMenu(window), bar);
             }
             assert_eq!(bars.map(|bar| IsMenu(bar)), [0, 0, 1]);
+            // Escondida, a barra continua inteira fora da janela, e volta para ela ou sai da memória quando chega outra.
+            let spare = Cell::new(none);
+            let bars = [CreateMenu(), CreateMenu(), CreateMenu(), CreateMenu()];
+            for (bar, is_shown) in bars.into_iter().zip([true, false, false, true]) {
+                put_bar(window, &spare, bar, is_shown);
+                assert_eq!(GetMenu(window), if is_shown { bar } else { none });
+                assert_eq!(spare.get(), if is_shown { none } else { bar });
+                assert_eq!(IsMenu(bar), 1);
+            }
+            assert_eq!(bars.map(|bar| IsMenu(bar)), [0, 0, 0, 1]);
             DestroyWindow(window);
-            assert_eq!(IsMenu(bars[2]), 0);
+            assert_eq!(IsMenu(bars[3]), 0);
         }
     }
 

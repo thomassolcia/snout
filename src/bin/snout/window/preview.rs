@@ -97,7 +97,7 @@ struct Parts {
 }
 
 /// A largura que o painel pode ter numa janela com `room` de largura, sem espremer a lista.
-fn fit(wanted: i32, room: i32, least: i32, list: i32) -> i32 {
+pub fn fit(wanted: i32, room: i32, least: i32, list: i32) -> i32 {
     wanted.min(room - list).max(least)
 }
 
@@ -144,14 +144,12 @@ impl App {
         if !self.pane.is_on() {
             return None;
         }
-        let area = client_area(self.window);
-        let (least, list) = (self.scale(PANE_LEAST), self.scale(LIST_LEAST));
-        let wanted = self.scale(self.pane.width());
+        let (area, [_, wide]) = (client_area(self.window), self.flanks());
         Some(RECT {
-            left: area.right - fit(wanted, area.right, least, list),
+            left: area.right - wide,
             top: self.list_top(),
             right: area.right,
-            bottom: area.bottom - self.scale(ROW) - 1,
+            bottom: area.bottom - self.foot_height(),
         })
     }
 
@@ -364,6 +362,7 @@ impl App {
         let style = (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32;
         let field = child(w!("EDIT"), WS_VSCROLL | WS_TABSTOP | style);
         self.pane.text.set(field);
+        self.give_menu(field);
         self.palette.get().control(field);
         self.set_pane_font();
         self.place_text();
@@ -501,7 +500,8 @@ impl App {
         };
         let room = client_area(self.window).right;
         let (least, list) = (self.scale(PANE_LEAST), self.scale(LIST_LEAST));
-        let wide = fit(room - unpacked(l).x + from, room, least, list);
+        let [tree, _] = self.flanks();
+        let wide = fit(room - unpacked(l).x + from, room - tree, least, list);
         let dpi = self.dpi.get() as i32;
         let width = (wide * 96 + dpi / 2) / dpi;
         if self.pane.width.replace(width) != width {

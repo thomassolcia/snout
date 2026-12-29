@@ -7,6 +7,7 @@
 mod bar;
 mod choice;
 mod columns;
+mod display;
 mod drives;
 mod errand;
 mod field;
@@ -16,28 +17,41 @@ mod form;
 mod grid;
 mod help;
 mod highlight;
+mod hints;
+mod keys;
 mod latest;
 mod menu;
 mod options;
 mod organize;
-mod popup;
+pub mod popup;
+mod press;
 mod preview;
 mod rename;
+mod shortcuts;
+mod strip;
+mod tabs;
+mod tree;
+mod typing;
+mod zoom;
 
 use crate::actions::{self, Action};
 use crate::excluded;
 use crate::favorites::{self, Change, Favorite, Lost};
-use crate::format::Local;
+use crate::format::{self, Local};
 use crate::history::{self, Trail};
 use crate::network::{self, Rounds};
 use crate::picker::{CHANGED, EXPORTED, LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
+use crate::start::{Place, Start, title};
+use crate::tastes::{NORMAL, Taste, Tastes};
 use crate::thumbs::Thumbs;
 use columns::Column;
 pub use columns::kind_name;
 use field::Field;
 use grid::{Cells, Icons, Look, PICTURED};
+use hints::{Hints, PAUSE};
+use keys::Keys;
 use menu::Command;
 use preview::{LATE, PREVIEWED, Pane};
 use snout::calendar::Calendar;
@@ -45,15 +59,16 @@ use snout::chosen::Selection;
 use snout::client::{Client, Status, View};
 use snout::design::*;
 use snout::fold::to_utf16;
-use snout::hotkey;
+use snout::hotkey::{self, HotKey};
 use snout::how::{Manner, Manners};
 use snout::kind::Kind;
 use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
 use snout::pipe::wide;
+use snout::prefs::{self, RELOAD};
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
 use snout::server::SHARED_REST;
-use snout::setup::{self, CALLED, SETTINGS, WINDOW};
+use snout::setup::{CALLED, SETTINGS, WINDOW};
 use snout::terms::{self, What};
 use snout::text::{Text, plain, text};
 use snout::theme::{self, Palette};
@@ -63,19 +78,24 @@ use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use tabs::{Tabbing, Tabs};
+use tree::{FOLDED, GROWN, Tree};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, DC_BRUSH, DeleteObject, EndPaint, ExcludeClipRect, GetDC, GetStockObject, HBRUSH,
-    HDC, HFONT, InvalidateRect, MapWindowPoints, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE,
-    RDW_INVALIDATE, RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor,
-    SetDCBrushColor, SetTextColor,
+    BeginPaint, DC_BRUSH, DeleteObject, EndPaint, ExcludeClipRect, GetDC, GetMonitorInfoW,
+    GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MapWindowPoints, MonitorFromWindow, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
+    RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetDCBrushColor,
+    SetTextColor,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::{MK_CONTROL, SS_CENTERIMAGE, SS_NOPREFIX};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -85,7 +105,7 @@ use windows_sys::Win32::UI::Shell::{
     SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use windows_sys::core::w;
+use windows_sys::core::{BOOL, w};
 
 /// Chegou resultado novo da thread que fala com o serviço.
 const ARRIVED: u32 = WM_APP + 1;
@@ -118,6 +138,9 @@ const FIRST: Settings = Settings {
     preview: PANE,
     manners: Manners::NONE,
 };
+
+/// O lugar da letra da lista entre as outras. É a única que muda com o zoom.
+const LISTED: usize = 4;
 
 /// Onde começa a barra de filtros, e onde começa a lista com ela à mostra.
 const UNDER_FIELD: i32 = TIGHT + FIELD + SMALL;
@@ -190,6 +213,8 @@ struct App {
     asked: RefCell<String>,
     /// A dica do campo de busca.
     typing: Rc<Field>,
+    /// O campo em que o menu de texto está aberto.
+    writing: Cell<HWND>,
     query: RefCell<Query>,
     /// O caminho até a busca atual, para saber quais valem guardar.
     trail: RefCell<Trail>,
@@ -217,12 +242,25 @@ struct App {
     /// Uma imagem vazia. A altura dela é o que dá a altura das linhas, e a largura guarda o lugar do ícone.
     spacer: Cell<HIMAGELIST>,
     badges: Cell<[HICON; 2]>,
-    /// A comum, a do campo de busca, a dos símbolos e a das setas.
-    fonts: Cell<[HFONT; 4]>,
+    /// A comum, a do campo de busca, a dos símbolos, a das setas e a da lista.
+    fonts: Cell<[HFONT; 5]>,
     /// A parte do campo que está sob o mouse, quando é um botão.
     hot: Cell<Spot>,
     is_past_open: Cell<bool>,
     dpi: Cell<u32>,
+    tastes: Cell<Tastes>,
+    /// O lugar da janela antes de ela tomar a tela toda. `None` fora da tela cheia.
+    before: Cell<Option<WINDOWPLACEMENT>>,
+    /// A barra de menus de quem não a quer à mostra, até o Alt chamar.
+    spare_bar: Cell<HMENU>,
+    /// O número da última busca sem nada escrito, para quem só quer ver a lista depois de escrever.
+    unseen: Cell<u64>,
+    /// Quem está abrindo a edição do nome é o comando, e não um clique.
+    renames: Cell<bool>,
+    keys: RefCell<Keys>,
+    tabs: Tabs,
+    hints: Hints,
+    tree: Tree,
 }
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
@@ -247,12 +285,96 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key as i32) < 0 }
 }
 
-pub fn run() -> io::Result<()> {
-    // SAFETY: chamadas comuns da interface do Windows, todas na thread principal. Os textos de `w!` são constantes.
-    unsafe {
-        if setup::show_window() {
-            return Ok(());
+/// As janelas abertas a partir de outra, cada uma na thread dela.
+static OTHERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// Abre a primeira janela, ou entrega o pedido à que já estiver aberta, e só volta quando a última fechar.
+pub fn run(start: Start) -> io::Result<()> {
+    if start.hand_over() {
+        return Ok(());
+    }
+    // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
+    std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
+    let result = open(start);
+    loop {
+        // Uma delas pode abrir mais uma enquanto se espera, e por isso a lista não fica presa durante a espera.
+        let other = OTHERS.lock().unwrap().pop();
+        let Some(other) = other else { break };
+        _ = other.join();
+    }
+    actions::finish();
+    result
+}
+
+/// Se há outra janela de busca além desta.
+fn has_sisters(window: HWND) -> bool {
+    let mut other = std::ptr::null_mut();
+    loop {
+        // SAFETY: a classe é constante, e a janela anterior nula quer dizer começar do início.
+        other = unsafe { FindWindowExW(std::ptr::null_mut(), other, WINDOW, std::ptr::null()) };
+        if other.is_null() || other != window {
+            return !other.is_null();
         }
+    }
+}
+
+/// Abre mais uma janela neste mesmo processo.
+fn open_another(start: Start) {
+    let window = std::thread::spawn(|| {
+        warn_if(open(start).is_err());
+        // Com outra janela aberta o processo continua, e o que era desta não precisa continuar com ele.
+        snout::memory::give_back();
+    });
+    let mut others = OTHERS.lock().unwrap();
+    others.retain(|other| !other.is_finished());
+    others.push(window);
+}
+
+/// Onde pôr uma janela para ela não cobrir a que está na frente: um passo para baixo e para o lado ou, sem lugar na tela, de volta ao canto.
+fn cascade(front: RECT, step: i32, screen: RECT) -> [i32; 4] {
+    let (wide, tall) = (front.right - front.left, front.bottom - front.top);
+    let (mut left, mut top) = (front.left + step, front.top + step);
+    if left + wide > screen.right {
+        left = screen.left;
+    }
+    if top + tall > screen.bottom {
+        top = screen.top;
+    }
+    [left, top, left + wide, top + tall]
+}
+
+/// O lugar da próxima janela, se já houver uma.
+fn beside_front() -> Option<[i32; 4]> {
+    let mut now = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    let mut screen = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a classe é constante e as estruturas têm o tamanho informado. Uma janela que feche no meio só faz as chamadas falharem.
+    unsafe {
+        let front = FindWindowW(WINDOW, std::ptr::null());
+        let monitor = MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST);
+        if GetWindowPlacement(front, &mut now) == 0 || GetMonitorInfoW(monitor, &mut screen) == 0 {
+            return None;
+        }
+        let step = (EDGE + SMALL) * dpi_of(front) as i32 / 96;
+        let mut area = now.rcNormalPosition;
+        if GetWindowLongW(front, GWL_STYLE) as u32 & WS_THICKFRAME == 0 {
+            // A da frente está na tela cheia, e o lugar que ela tinha antes é o que ficou guardado.
+            area = Settings::area(Settings::load(SETTINGS)?.place?);
+        }
+        Some(cascade(area, step, screen.rcWork))
+    }
+}
+
+/// Uma janela, do começo ao fim. Tudo o que é dela fica nesta thread e sai da memória quando ela fecha.
+fn open(start: Start) -> io::Result<()> {
+    let place = beside_front();
+    // SAFETY: chamadas comuns da interface do Windows, todas nesta thread. Os textos de `w!` são constantes.
+    unsafe {
         theme::follow_in_menus();
         // Também vale para a lista de ícones do sistema.
         shell::start();
@@ -271,9 +393,8 @@ pub fn run() -> io::Result<()> {
             lpszClassName: WINDOW,
             ..Default::default()
         };
-        if RegisterClassExW(&class) == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        // Da segunda janela em diante a classe já existe, e se faltar de verdade quem reclama é a linha seguinte.
+        RegisterClassExW(&class);
         let window = CreateWindowExW(
             0,
             WINDOW,
@@ -328,10 +449,14 @@ pub fn run() -> io::Result<()> {
         if filters.contains(&std::ptr::null_mut()) {
             return Err(io::Error::last_os_error());
         }
-        let saved = Settings::load(SETTINGS).unwrap_or(FIRST);
-        let order = Order::ALL.get(saved.order as usize);
+        let mut saved = Settings::load(SETTINGS).unwrap_or(FIRST);
+        if place.is_some() {
+            (saved.place, saved.is_maximized) = (place, false);
+        }
+        let order = *Order::ALL.get(saved.order as usize).unwrap_or(&Order::Name);
+        let order = start.order.unwrap_or((order, saved.is_descending));
         let target = window as isize;
-        let app = Box::leak(Box::new(App {
+        let raw = Box::into_raw(Box::new(App {
             window,
             edit,
             list,
@@ -342,7 +467,7 @@ pub fn run() -> io::Result<()> {
             }),
             view: RefCell::default(),
             serial: Cell::new(1),
-            order: Cell::new((*order.unwrap_or(&Order::Name), saved.is_descending)),
+            order: Cell::new(order),
             kind: Cell::new(None),
             manners: Cell::new(saved.manners),
             columns: RefCell::new(columns::chosen_columns(saved.shown)),
@@ -376,6 +501,7 @@ pub fn run() -> io::Result<()> {
             has_blank: Cell::new(false),
             asked: RefCell::default(),
             typing: Rc::new(Field::new(text().hint)),
+            writing: Cell::new(std::ptr::null_mut()),
             query: RefCell::default(),
             trail: RefCell::default(),
             keeps_history: Cell::new(saved.keeps_history),
@@ -393,21 +519,38 @@ pub fn run() -> io::Result<()> {
             icons: RefCell::default(),
             spacer: Cell::new(0),
             badges: Cell::new([std::ptr::null_mut(); 2]),
-            fonts: Cell::new([std::ptr::null_mut(); 4]),
+            fonts: Cell::new([std::ptr::null_mut(); 5]),
             hot: Cell::new(Spot::Outside),
             is_past_open: Cell::new(false),
             dpi: Cell::new(dpi_of(window)),
+            tastes: Cell::new(Tastes::load(SETTINGS)),
+            before: Cell::new(None),
+            spare_bar: Cell::new(std::ptr::null_mut()),
+            unseen: Cell::new(0),
+            renames: Cell::new(false),
+            keys: RefCell::new(Keys::load(SETTINGS).unwrap_or_default()),
+            tabs: Tabs::default(),
+            hints: Hints::default(),
+            tree: Tree::default(),
         }));
+        let app: &App = &*raw;
+        format::list_in(app.tastes.get().units);
         app.prepare();
         SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *app) as isize);
         popup::follow_frames();
         app.set_bar();
         app.appear(&saved);
         app.arrange();
+        app.show_tree();
         if app.look.get().is_grid() {
             app.apply_look();
         }
-        if app.order.get() != (Order::Name, false) || !app.without.borrow().is_empty() {
+        if start.kind.is_some() || !start.text.is_empty() {
+            app.begin(&start);
+        } else if app.order.get() != (Order::Name, false)
+            || !app.without.borrow().is_empty()
+            || app.tastes.get().has(Taste::HideAll)
+        {
             // A thread que fala com o serviço começa sozinha por tudo, na ordem dos nomes.
             app.search();
         }
@@ -416,26 +559,29 @@ pub fn run() -> io::Result<()> {
         app.rounds.start(false);
         app.watch_network(false);
         SetFocus(edit);
-        // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
-        std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
+        if start.options {
+            app.options_soon();
+        }
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
             let is_mouse = (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&message.message);
             app.by_mouse.set(is_mouse);
+            app.hints.hear(&message);
             if !app.key(&message) {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
         }
+        // A janela já não existe, e com ela foi embora quem ainda poderia usar este endereço.
+        drop(Box::from_raw(raw));
     }
     shell::stop();
-    actions::finish();
     Ok(())
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // SAFETY: o endereço guardado é o de um `App` que nunca é liberado. Antes de ele existir, o valor é nulo. As estruturas de WM_NOTIFY são do tipo que o código do aviso diz.
+    // SAFETY: o endereço guardado é o de um `App` que só sai da memória depois de a janela sumir. Antes de ele existir, o valor é nulo. As estruturas de WM_NOTIFY são do tipo que o código do aviso diz.
     unsafe {
         let app = (GetWindowLongPtrW(window, GWLP_USERDATA) as *const App).as_ref();
         if let Some(app) = app
@@ -458,6 +604,27 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
     }
 }
 
+impl Drop for App {
+    fn drop(&mut self) {
+        // SAFETY: as janelas e os menus que usavam tudo isto já foram destruídos, e as chamadas recusam o que nunca chegou a ser criado.
+        unsafe {
+            for font in self.fonts.get() {
+                DeleteObject(font);
+            }
+            for icon in self.badges.get() {
+                DestroyIcon(icon);
+            }
+            for images in [self.spacer.get(), self.blank.get()] {
+                if images != 0 {
+                    ImageList_Destroy(images);
+                }
+            }
+            DeleteObject(self.menu_back.get());
+            DestroyMenu(self.spare_bar.get());
+        }
+    }
+}
+
 /// Fica na frente da lista para desenhar o título das colunas, que só avisa a ela.
 unsafe extern "system" fn list_procedure(
     window: HWND,
@@ -467,7 +634,7 @@ unsafe extern "system" fn list_procedure(
     _: usize,
     app: usize,
 ) -> LRESULT {
-    // SAFETY: `app` é o endereço de um `App` que nunca é liberado, e o aviso é do tipo que o código dele diz.
+    // SAFETY: `app` é o endereço de um `App`, que só sai da memória depois de todas as janelas dele, e o aviso é do tipo que o código dele diz.
     unsafe {
         let app = &*(app as *const App);
         match message {
@@ -481,8 +648,15 @@ unsafe extern "system" fn list_procedure(
             },
             // O campo em que se edita o nome.
             WM_CTLCOLOREDIT => return app.color_control(w as HDC, l as HWND),
+            // O título das colunas e o campo em que se edita o nome também passam por aqui.
+            WM_SETCURSOR
+                if w as HWND == window && l as u32 & 0xFFFF == HTCLIENT && app.is_on_link() =>
+            {
+                SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_HAND));
+                return 1;
+            }
             WM_MOUSEWHEEL if w as u32 & MK_CONTROL != 0 => {
-                app.zoom((w >> 16) as i16 as i32);
+                app.turn((w >> 16) as i16 as i32);
                 return 0;
             }
             // Um leitor de tela, ou a edição do nome, que também começa por um relógio depois do segundo clique.
@@ -495,7 +669,7 @@ unsafe extern "system" fn list_procedure(
             }
             WM_NCPAINT => {
                 let result = DefSubclassProc(window, message, w, l);
-                app.cover_corner();
+                app.cover_corner(window);
                 return result;
             }
             _ => {}
@@ -524,7 +698,7 @@ impl App {
             style as usize,
             style as isize,
         );
-        // SAFETY: as janelas são nossas, e o `App` nunca é liberado.
+        // SAFETY: as janelas são nossas, e o `App` só sai da memória depois delas.
         unsafe {
             SetWindowSubclass(
                 self.list,
@@ -533,6 +707,7 @@ impl App {
                 self as *const _ as usize,
             );
             self.typing.follow(self.edit);
+            self.give_menu(self.edit);
             // Desliga as sugestões, mas de quebra faz o Ctrl+Backspace apagar uma palavra em vez de escrever um quadradinho.
             SHAutoComplete(
                 self.edit,
@@ -587,13 +762,18 @@ impl App {
     }
 
     fn save(&self) {
+        self.save_settings();
+        let last = self
+            .trail
+            .borrow_mut()
+            .closed(self.has_results(), Instant::now());
+        self.remember(last);
+    }
+
+    /// Guarda como a janela está agora.
+    fn save_settings(&self) {
         self.keep_widths();
-        let mut now = WINDOWPLACEMENT {
-            length: size_of::<WINDOWPLACEMENT>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: a estrutura tem o tamanho informado e só é preenchida.
-        unsafe { GetWindowPlacement(self.window, &mut now) };
+        let now = self.placement();
         let area = now.rcNormalPosition;
         let (order, is_descending) = self.order.get();
         let settings = Settings {
@@ -616,11 +796,71 @@ impl App {
             manners: self.manners.get(),
         };
         settings.save(SETTINGS);
-        let last = self
-            .trail
-            .borrow_mut()
-            .closed(self.has_results(), Instant::now());
-        self.remember(last);
+    }
+
+    /// Guarda o que vale para todas as janelas e avisa as outras.
+    fn spread(&self) {
+        self.save_settings();
+        prefs::announce();
+    }
+
+    /// Mais uma janela, com o jeito desta.
+    fn new_window(&self, start: Start) {
+        self.save_settings();
+        open_another(start);
+    }
+
+    /// Faz a busca que veio de fora.
+    fn begin(&self, start: &Start) {
+        if let Some(order) = start.order
+            && self.order.replace(order) != order
+        {
+            self.mark_order();
+        }
+        self.show_search(&start.text, start.kind);
+    }
+
+    /// Guarda a última janela no ícone perto do relógio em vez de fechá-la, se a pessoa quis assim. Sem o ícone na tela ela ficaria perdida, então fecha como sempre.
+    fn tuck_away(&self) -> bool {
+        let tastes = self.tastes.get();
+        let is_wanted = tastes.has(Taste::Icon) && tastes.has(Taste::CloseToIcon);
+        if !is_wanted || has_sisters(self.window) || !hotkey::has_icon() {
+            return false;
+        }
+        self.save();
+        if tastes.has(Taste::Clear) {
+            self.clear_search();
+        }
+        // SAFETY: a janela é nossa.
+        unsafe { ShowWindow(self.window, SW_HIDE) };
+        self.go_quiet(true);
+        snout::memory::give_back();
+        true
+    }
+
+    /// Para de acompanhar os discos enquanto ninguém está vendo a janela, ou volta a acompanhar.
+    fn go_quiet(&self, is_hidden: bool) {
+        self.client.pause(is_hidden);
+        self.watch_network(is_hidden);
+    }
+
+    /// Um pedido de quem abriu o Snout de novo.
+    fn asked_from_outside(&self, start: Start) {
+        // SAFETY: a chamada só consulta.
+        let is_busy = unsafe { IsWindowEnabled(self.window) == 0 };
+        // Com outra tela aberta por cima, trocar a busca por baixo dela passaria sem ninguém ver.
+        if start.place == Place::Window || is_busy {
+            return self.new_window(start);
+        }
+        self.come_forward();
+        if start.options {
+            return self.options_soon();
+        }
+        if start.place == Place::Tab && self.tabs.can(Tabbing::New) {
+            self.new_tab(&start);
+        } else {
+            self.begin(&start);
+        }
     }
 
     fn remember(&self, search: Option<String>) {
@@ -652,19 +892,11 @@ impl App {
     /// Tudo o que depende da escala do monitor.
     fn fit_dpi(&self) {
         self.set_fonts();
+        self.fit_rows();
+        self.fit_tree();
         self.drop_pictures();
-        // SAFETY: os ícones e a imagem antigos só são apagados depois de trocados.
+        // SAFETY: os ícones antigos só são apagados depois de trocados.
         unsafe {
-            let (mut wide, mut tall) = (0, 0);
-            ImageList_GetIconSize(self.images.get(), &mut wide, &mut tall);
-            let height = self.scale(ROW).max(tall + 2);
-            let spacer = ImageList_Create(wide + self.scale(SMALL), height, ILC_COLOR32, 1, 0);
-            let kind = LVSIL_SMALL as usize;
-            send(self.list, LVM_SETIMAGELIST, kind, spacer);
-            let old = self.spacer.replace(spacer);
-            if old != 0 {
-                ImageList_Destroy(old);
-            }
             let badge = |metric| {
                 let side = GetSystemMetricsForDpi(metric, self.dpi.get());
                 load_icon(side)
@@ -689,6 +921,8 @@ impl App {
         palette.control(self.list);
         palette.control(self.pane.text_window());
         palette.control(send(self.list, LVM_GETTOOLTIPS, 0, 0) as HWND);
+        self.dress_strip();
+        self.dress_tree();
         for (message, color) in [
             (LVM_SETBKCOLOR, palette.back),
             (LVM_SETTEXTBKCOLOR, palette.back),
@@ -702,6 +936,31 @@ impl App {
             RedrawWindow(self.window, std::ptr::null(), std::ptr::null_mut(), all);
             DrawMenuBar(self.window);
         }
+    }
+
+    /// Relê as preferências, que podem ter mudado nesta janela ou em outra.
+    fn reload(&self) {
+        theme::follow_in_menus();
+        if Palette::current() != self.palette.get() {
+            // O mesmo aviso que o Windows manda quando o tema é o dele, para a tela que estiver aberta por cima também trocar de roupa.
+            // SAFETY: as janelas são desta thread, e o aviso não leva endereço.
+            unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(theme_changed), 0) };
+        }
+        if let Some(saved) = Settings::load(SETTINGS) {
+            self.keeps_history.set(saved.keeps_history);
+            if self.has_filters.replace(saved.has_filters) != saved.has_filters {
+                self.arrange();
+            }
+        }
+        self.check_star();
+        self.leave_out(&excluded::load(SETTINGS).unwrap_or_default());
+        if let Ok(folders) = network::load(SETTINGS) {
+            self.share(&folders);
+        }
+        let old = self.tastes.replace(Tastes::load(SETTINGS));
+        self.follow_tastes(old);
+        self.follow_keys();
+        self.show_tree();
     }
 
     fn dress_field(&self) {
@@ -729,11 +988,12 @@ impl App {
 
     fn field(&self) -> RECT {
         let area = client_area(self.window);
+        let top = self.strip_height() + self.scale(TIGHT);
         RECT {
             left: self.scale(MARGIN),
-            top: self.scale(TIGHT),
+            top,
             right: area.right - self.scale(MARGIN),
-            bottom: self.scale(TIGHT + FIELD),
+            bottom: top + self.scale(FIELD),
         }
     }
 
@@ -887,13 +1147,22 @@ impl App {
             self.with_font(dc, 3, || {
                 self.draw_field_button(dc, &self.past_face(), DOWN, Spot::Past, p.muted);
             });
-            let top = area.bottom - self.scale(ROW) - 1;
-            let line = RECT {
-                top,
-                bottom: top + 1,
-                ..area
-            };
-            paint::fill(dc, &line, p.line);
+            if self.has_foot() {
+                let top = area.bottom - self.foot_height();
+                let line = RECT {
+                    top,
+                    bottom: top + 1,
+                    ..area
+                };
+                paint::fill(dc, &line, p.line);
+            }
+            if let Some(tree) = self.tree_area() {
+                let edge = RECT {
+                    left: tree.right - 1,
+                    ..tree
+                };
+                paint::fill(dc, &edge, p.line);
+            }
             EndPaint(self.window, &job);
         }
     }
@@ -1026,7 +1295,7 @@ impl App {
             _ => SMALL,
         });
         area.right -= self.scale(SMALL);
-        self.with_font(dc, 0, || {
+        self.with_font(dc, LISTED, || {
             let wide = paint::width(dc, &units);
             let (side, gap) = (self.scale(SYMBOL_SMALL), self.scale(TIGHT));
             if column == Column::Size {
@@ -1078,6 +1347,8 @@ impl App {
             p.chosen
         } else if is_hot {
             p.hover
+        } else if at % 2 == 1 && self.tastes.get().has(Taste::Stripes) {
+            p.stripe
         } else {
             p.back
         };
@@ -1122,7 +1393,7 @@ impl App {
             on_mark: p.on_mark,
         };
         let [in_folder, in_name] = self.query.borrow().marks(&item.folder, &item.name);
-        self.with_font(dc, 0, || {
+        self.with_font(dc, LISTED, || {
             let mut left = area.left;
             for (place, column) in self.columns.borrow().iter().enumerate() {
                 let wide = self.width_at(place);
@@ -1196,9 +1467,17 @@ impl App {
             letter(dpi, FIELD_TEXT, false),
         );
         let (large, tiny) = (self.scale(SYMBOL), self.scale(SYMBOL_SMALL));
-        let new = [small, big, symbols(large), symbols(tiny)];
+        let (up, down) = LIST_TEXT;
+        let size = self.tastes.get().text as i32;
+        let listed = letter(dpi, (up * size, down * NORMAL as i32), false);
+        let new = [small, big, symbols(large), symbols(tiny), listed];
         let old = self.fonts.replace(new);
-        for window in [self.list, self.foot].iter().chain(&self.filters) {
+        send(self.list, WM_SETFONT, listed as usize, 1);
+        for window in [self.foot]
+            .iter()
+            .chain(&self.filters)
+            .chain(&self.strip_stop())
+        {
             send(*window, WM_SETFONT, small as usize, 1);
         }
         send(self.edit, WM_SETFONT, big as usize, 1);
@@ -1213,11 +1492,12 @@ impl App {
 
     /// Onde a lista começa, abaixo do campo e dos filtros.
     fn list_top(&self) -> i32 {
-        self.scale(if self.has_filters.get() {
+        let under = if self.has_filters.get() {
             UNDER_FILTERS
         } else {
             UNDER_FIELD
-        })
+        };
+        self.strip_height() + self.scale(under)
     }
 
     fn arrange(&self) {
@@ -1227,10 +1507,11 @@ impl App {
         self.with_dc(self.edit, |dc| {
             self.with_font(dc, 1, || tall = paint::height(dc));
         });
-        self.place_filters(self.scale(UNDER_FIELD));
+        self.place_strip();
+        self.place_filters(self.strip_height() + self.scale(UNDER_FIELD));
         let top = self.list_top();
-        let right = self.pane_area().map_or(area.right, |pane| pane.left);
-        let list = (area.bottom - foot - 1 - top).max(0);
+        let [tree, pane] = self.flanks();
+        let list = (area.bottom - self.foot_height() - top).max(0);
         let left = self.lens().right + self.scale(SMALL);
         // SAFETY: as janelas são nossas.
         unsafe {
@@ -1242,11 +1523,14 @@ impl App {
                 tall,
                 1,
             );
-            MoveWindow(self.list, 0, top, right, list, 1);
+            MoveWindow(self.list, tree, top, area.right - tree - pane, list, 1);
             let wide = area.right - margin * 2;
             MoveWindow(self.foot, margin, area.bottom - foot, wide, foot, 1);
+            let how = if self.has_foot() { SW_SHOWNA } else { SW_HIDE };
+            ShowWindow(self.foot, how);
             InvalidateRect(self.window, std::ptr::null(), 0);
         }
+        self.place_tree();
         self.place_text();
         self.fit_columns();
         self.lay_out();
@@ -1301,37 +1585,51 @@ impl App {
                 self.note();
             }
             WM_TIMER if w == LATE => self.pane_is_late(),
+            WM_TIMER if w == PAUSE => self.show_hints(),
             WM_TIMER if w == AGAIN => self.rounds.start(false),
             CHANGED => self.rounds.start(true),
+            RELOAD => self.reload(),
+            GROWN => self.grown(),
+            FOLDED => self.folded(),
             CALLED => {
-                // SAFETY: a janela é nossa.
-                unsafe {
-                    if IsWindowEnabled(self.window) == 0 {
-                        // Há outra aberta por cima, e é ela que espera uma resposta.
-                        SetForegroundWindow(GetLastActivePopup(self.window));
-                        return Some(0);
-                    }
-                    if IsIconic(self.window) != 0 {
-                        ShowWindow(self.window, SW_RESTORE);
-                    }
-                    SetForegroundWindow(self.window);
+                if self.come_forward() {
+                    self.focus_search();
                 }
-                self.focus_search();
+            }
+            // Um menu, outra janela na frente ou esta mudando de lugar: a lista é de quem está digitando, e não acompanha.
+            WM_MOVE | WM_ENTERMENULOOP | WM_ACTIVATE => {
+                self.close_hints();
+                return None;
             }
             WM_SIZE => {
+                self.close_hints();
                 let is_hidden = w as u32 == SIZE_MINIMIZED;
-                self.client.pause(is_hidden);
-                self.watch_network(is_hidden);
                 if !is_hidden {
                     self.arrange();
+                } else if self.tastes.get().has(Taste::Clear) {
+                    self.clear_search();
                 }
+                self.go_quiet(is_hidden);
             }
             WM_SETFOCUS => {
                 // SAFETY: a janela é nossa.
                 unsafe { SetFocus(self.edit) };
             }
-            WM_COPYDATA => return Some(self.folder_sent(w, l) as LRESULT),
+            WM_COPYDATA => {
+                // SAFETY: esta é a mensagem de onde ele tira o pedido.
+                if let Some(start) = unsafe { Start::received(l) } {
+                    self.asked_from_outside(start);
+                    return Some(1);
+                }
+                return Some(self.folder_sent(w, l) as LRESULT);
+            }
             WM_COMMAND if l == 0 => self.picked((w & 0xFFFF) as u32),
+            WM_COMMAND if self.is_plus(l as HWND) => {
+                if (w >> 16) as u32 != BN_CLICKED {
+                    return None;
+                }
+                self.tab(Tabbing::New);
+            }
             WM_COMMAND if self.is_filter(l as HWND) => {
                 if (w >> 16) as u32 != BN_CLICKED {
                     return None;
@@ -1346,9 +1644,10 @@ impl App {
                 // SAFETY: em cada um destes avisos `l` aponta para a estrutura que o método espera.
                 let is_ours = unsafe {
                     if message == WM_DRAWITEM {
-                        self.draw_line(&*(l as *const DRAWITEMSTRUCT))
+                        self.sheet().draw(&*(l as *const DRAWITEMSTRUCT))
                     } else {
-                        self.measure_line(&mut *(l as *mut MEASUREITEMSTRUCT))
+                        let item = &mut *(l as *mut MEASUREITEMSTRUCT);
+                        self.sheet().measure(self.opening.get(), item)
                     }
                 };
                 if !is_ours {
@@ -1361,16 +1660,39 @@ impl App {
             bar::DRAW_BAR => return unsafe { self.draw_bar(l) },
             // SAFETY: como no aviso acima.
             bar::DRAW_TITLE => return unsafe { self.draw_title(l) },
+            // O X e a barra de tarefas passam por aqui. O Sair, que é também o Alt+F4, e quem precisa que o programa termine mandam direto um WM_CLOSE.
+            WM_SYSCOMMAND if w as u32 & 0xFFF0 == SC_CLOSE && self.tuck_away() => {}
+            WM_SYSCOMMAND if w as u32 & 0xFFF0 == SC_KEYMENU && self.menu_by_alt(w, l) => {}
+            WM_DISPLAYCHANGE if self.is_full() => self.cover_screen(),
             WM_ENDSESSION if w != 0 => self.save(),
             WM_COMMAND if l == self.edit as isize => match (w >> 16) as u32 {
-                EN_CHANGE => self.search(),
-                EN_SETFOCUS | EN_KILLFOCUS => self.repaint_field(),
+                EN_CHANGE if self.tabs.is_moving() => {}
+                EN_CHANGE => {
+                    self.search();
+                    self.text_typed();
+                }
+                EN_SETFOCUS => self.repaint_field(),
+                EN_KILLFOCUS => {
+                    self.close_hints();
+                    self.repaint_field();
+                }
                 _ => return None,
             },
             WM_LBUTTONDOWN if self.is_on_grip(l) => self.start_pull(l),
             WM_MOUSEMOVE if self.pane.is_pulling() => self.pull(l),
             WM_LBUTTONUP if self.pane.is_pulling() => self.end_pull(),
-            WM_CAPTURECHANGED => self.pulled(),
+            WM_LBUTTONDOWN if self.is_on_tree_grip(l) => self.start_tree_pull(l),
+            WM_MOUSEMOVE if self.tree.is_pulling() => self.pull_tree(l),
+            WM_LBUTTONUP if self.tree.is_pulling() => self.end_pull(),
+            WM_CAPTURECHANGED => {
+                self.pulled();
+                self.tree_pulled();
+            }
+            // Um disco chegou ou saiu.
+            WM_DEVICECHANGE => {
+                self.reread_roots();
+                return None;
+            }
             WM_MOUSEWHEEL if self.turn_page(w, l) => {}
             WM_LBUTTONDOWN => match self.spot(l) {
                 Spot::Past => self.past_menu(false),
@@ -1390,7 +1712,8 @@ impl App {
                 unsafe {
                     GetCursorPos(&mut at);
                     ScreenToClient(self.window, &mut at);
-                    let cursor = if self.is_on_grip(packed(at)) {
+                    let cursor = if self.is_on_grip(packed(at)) || self.is_on_tree_grip(packed(at))
+                    {
                         IDC_SIZEWE
                     } else if self.spot(packed(at)) == Spot::Text {
                         IDC_IBEAM
@@ -1425,12 +1748,14 @@ impl App {
             WM_DPICHANGED => {
                 self.keep_widths();
                 self.dpi.set((w & 0xFFFF) as u32);
-                for (at, column) in self.columns.borrow().iter().enumerate() {
-                    let width = self.scale(self.widths.get()[*column as usize]);
-                    send(self.list, LVM_SETCOLUMNWIDTH, at, width as isize);
-                }
+                self.put_widths();
                 self.fit_dpi();
                 self.set_bar();
+                if self.is_full() {
+                    self.cover_screen();
+                    self.arrange();
+                    return Some(0);
+                }
                 // SAFETY: nesta mensagem `l` aponta para o retângulo sugerido pelo Windows.
                 unsafe {
                     let to = *(l as *const RECT);
@@ -1462,8 +1787,11 @@ impl App {
             if self.is_filter(header.hwndFrom) && header.code == NM_CUSTOMDRAW {
                 return Some(self.draw_filter(&*(l as *const NMCUSTOMDRAW)));
             }
+            if self.tree.window() == Some(header.hwndFrom) {
+                return self.tree_notice(l);
+            }
             if header.hwndFrom != self.list {
-                return None;
+                return self.strip_notice(l);
             }
             match header.code {
                 NM_CUSTOMDRAW => {
@@ -1495,11 +1823,8 @@ impl App {
                 LVN_ENDLABELEDITW => {
                     self.rename_closing((*(l as *const NMLVDISPINFOW)).item.pszText);
                 }
-                NM_DBLCLK => {
-                    if (*(l as *const NMITEMACTIVATE)).iItem >= 0 {
-                        self.act(Action::Open);
-                    }
-                }
+                NM_CLICK => self.list_clicked(&*(l as *const NMITEMACTIVATE), false),
+                NM_DBLCLK => self.list_clicked(&*(l as *const NMITEMACTIVATE), true),
                 NM_RCLICK => {
                     if (*(l as *const NMITEMACTIVATE)).iItem >= 0 {
                         self.item_menu(None);
@@ -1521,7 +1846,15 @@ impl App {
             Status::Starting => String::new(),
             Status::Offline => text().offline.to_owned(),
             Status::Busy => text().busy.to_owned(),
-            Status::Ready if let Some(term) = query.unclear() => text().unclear.replace('*', term),
+            Status::Ready if self.is_idle() => text().idle.to_owned(),
+            Status::Ready if let Some(term) = query.unclear() => {
+                let key = self.keys.borrow().first(Command::Help);
+                let key = key.map(|key| key.short(text().space_bar));
+                let line = key.map_or(text().unclear_bare.to_owned(), |key| {
+                    text().unclear.replace('#', &key)
+                });
+                line.replace('*', term)
+            }
             Status::Ready if kind.is_some() => {
                 let filter = text().filters[menu::filter_place(kind)];
                 text().nothing_in.replace('*', &plain(filter))
@@ -1554,7 +1887,11 @@ impl App {
             unsafe { InvalidateRect(self.edit, std::ptr::null(), 1) };
         }
         self.check_star();
+        // SAFETY: a janela é nossa e o texto termina em zero.
+        unsafe { SetWindowTextW(self.window, title(&text).as_ptr()) };
+        self.name_tab();
         let (order, descending) = self.order.get();
+        let is_blank = text.trim().is_empty() && self.kind.get().is_none();
         self.serial.set(self.client.search(Search {
             text,
             kind: self.kind.get(),
@@ -1564,6 +1901,10 @@ impl App {
             habits: Local::current().habits,
             without: self.without.borrow().clone(),
         }));
+        if is_blank && self.tastes.get().has(Taste::HideAll) {
+            self.unseen.set(self.serial.get());
+        }
+        self.follow_tree();
     }
 
     fn arrived(&self) {
@@ -1571,7 +1912,7 @@ impl App {
             return;
         }
         self.settle();
-        let view = self.client.view();
+        let view = self.seen(self.client.view());
         let is_new = self.view.borrow().serial != view.serial;
         if !is_new && self.is_early(&view) {
             return;
@@ -1603,6 +1944,7 @@ impl App {
             if view.total > 0 {
                 send(self.list, LVM_ENSUREVISIBLE, 0, 0);
             }
+            self.restore_tab();
         } else if old.list != view.list {
             self.follow_choice(&view);
         }
@@ -1646,12 +1988,14 @@ impl App {
         self.stop_saying();
         self.write_foot(line);
         self.is_saying.set(true);
+        self.follow_saying();
     }
 
     fn stop_saying(&self) {
         if self.is_saying.replace(false) {
             // SAFETY: a janela é nossa.
             unsafe { KillTimer(self.window, QUIET) };
+            self.follow_saying();
         }
     }
 
@@ -1669,6 +2013,7 @@ impl App {
             Status::Ready if many > 1 => {
                 summary_of_chosen(Local::current(), many, view.total, view.chosen_space)
             }
+            Status::Ready if self.is_idle() => self.explanation(),
             Status::Ready => {
                 let out = self.without.borrow().len();
                 let line = summary(Local::current(), view.total, view.space, out);
@@ -1689,7 +2034,7 @@ impl App {
 
     fn need(&self, from: i32, to: i32) {
         let (from, to) = (from.max(0) as u32, to.max(0) as u32 + 1);
-        let view = self.client.rows(from..to, PATIENCE);
+        let view = self.seen(self.client.rows(from..to, PATIENCE));
         // Outra lista tem outro tamanho e outras posições, e isso é assunto do aviso que já está a caminho.
         if view.serial == self.view.borrow().serial && view.list == self.view.borrow().list {
             self.view.replace(view);
@@ -1801,15 +2146,6 @@ impl App {
         send(self.list, LVM_ENSUREVISIBLE, to as usize, 0);
     }
 
-    /// Ctrl com a roda do mouse troca o tamanho das miniaturas, como no Explorer. Um touchpad manda a volta da roda em pedaços.
-    fn zoom(&self, by: i32) {
-        let turned = self.wheel.get() + by;
-        self.wheel.set(turned % WHEEL_DELTA as i32);
-        if turned.abs() >= WHEEL_DELTA as i32 {
-            self.set_look(self.look.get().next(turned > 0));
-        }
-    }
-
     /// Estende a escolha a partir do campo de busca. Daí em diante quem anda é a lista, com o foco nela.
     fn stretch(&self, message: &MSG) {
         self.settle();
@@ -1846,6 +2182,12 @@ impl App {
     /// Troca o que está no campo de busca e deixa o cursor no fim. Diferente de trocar o texto do controle, isto pode ser desfeito com Ctrl+Z.
     fn write(&self, search: &str) {
         self.focus_search();
+        self.rewrite(search);
+    }
+
+    /// O mesmo, com o teclado continuando onde está.
+    fn rewrite(&self, search: &str) {
+        send(self.edit, EM_SETSEL, 0, -1);
         send(self.edit, EM_REPLACESEL, 1, wide(search).as_ptr() as isize);
     }
 
@@ -1873,7 +2215,7 @@ impl App {
         };
         let change = favorites::toggle(SETTINGS, &this, &mut self.lost.borrow_mut());
         match change {
-            Ok(Change::Added | Change::Removed) => self.check_star(),
+            Ok(Change::Added | Change::Removed) => prefs::announce(),
             Ok(Change::Full) => {
                 let most = favorites::MOST.to_string();
                 let title = text().full_favorites.replace('*', &most);
@@ -1884,15 +2226,43 @@ impl App {
     }
 
     fn open_favorite(&self, this: &Favorite) {
+        self.show_search(&this.search, this.kind);
+    }
+
+    /// Escreve uma busca que veio pronta. O que ela precisa ligado já está escrito nela, e o que estiver ligado aqui mudaria o que ela acha.
+    fn write_whole(&self, search: &str) {
+        self.manners.set(Manners::NONE);
+        self.write(search);
+    }
+
+    fn show_search(&self, text: &str, kind: Option<Kind>) {
         let old = self.serial.get();
-        self.mark_filter(this.kind);
-        // O que estava ligado quando ele foi guardado já está escrito nele.
-        self.manners.set(Manners::default());
-        self.write(&this.search);
+        self.mark_filter(kind);
+        self.write_whole(text);
         // Um campo que já estava vazio e continua vazio não avisa que mudou, e aí só o filtro é novo.
         if self.serial.get() == old {
             self.search();
         }
+    }
+
+    /// Traz a janela para a frente. Devolve se é ela que fica com o teclado, e não outra tela aberta por cima, que ainda espera uma resposta.
+    fn come_forward(&self) -> bool {
+        // SAFETY: a janela é nossa.
+        unsafe {
+            if IsWindowEnabled(self.window) == 0 {
+                SetForegroundWindow(GetLastActivePopup(self.window));
+                return false;
+            }
+            if IsWindowVisible(self.window) == 0 {
+                ShowWindow(self.window, SW_SHOW);
+                self.go_quiet(false);
+            }
+            if IsIconic(self.window) != 0 {
+                ShowWindow(self.window, SW_RESTORE);
+            }
+            SetForegroundWindow(self.window);
+        }
+        true
     }
 
     fn focus_search(&self) {
@@ -1945,12 +2315,14 @@ impl App {
         }
     }
 
-    /// O Tab passa pelo campo de busca, pela barra de filtros, pela lista e pelo texto do painel. Dentro da barra andam as setas.
+    /// O Tab passa pelo campo de busca, pela barra de filtros, pela árvore de pastas, pela lista e pelo texto do painel. Dentro da barra andam as setas.
     fn next_stop(&self, from: HWND, is_back: bool) {
         let mut stops = vec![self.edit];
         stops.extend(self.filter_stop());
+        stops.extend(self.tree.stop());
         stops.push(self.list);
         stops.extend(self.pane.text());
+        stops.extend(self.strip_stop());
         let is_here = |w: &HWND| *w == from || (self.is_filter(*w) && self.is_filter(from));
         let at = stops.iter().position(is_here).unwrap_or(0);
         let step = if is_back { stops.len() - 1 } else { 1 };
@@ -1967,39 +2339,48 @@ impl App {
 
     /// No texto do painel o Windows cuida das setas e do que está marcado. Os atalhos dos itens ficam de fora, para um Delete ali não apagar o arquivo.
     fn pane_key(&self, message: &MSG) -> bool {
-        if message.message != WM_KEYDOWN || is_down(VK_MENU) {
+        let Some(pressed) = pressed(message) else {
             return false;
-        }
-        let (ctrl, shift) = (is_down(VK_CONTROL), is_down(VK_SHIFT));
-        match message.wParam as VIRTUAL_KEY {
-            VK_TAB => self.next_stop(message.hwnd, shift),
+        };
+        let is_ctrl = pressed.ctrl && !pressed.alt && !pressed.shift;
+        match pressed.key {
+            VK_TAB if !pressed.ctrl && !pressed.alt => self.next_stop(message.hwnd, pressed.shift),
             // SAFETY: a janela é nossa.
             VK_ESCAPE => _ = unsafe { SetFocus(self.list) },
-            VK_A if ctrl => self.select_pane_text(),
-            VK_F if ctrl => self.focus_search(),
-            VK_P if ctrl && shift => self.toggle_pane(),
-            _ => return false,
+            VK_A if is_ctrl => self.select_pane_text(),
+            _ if keys::is_text(pressed, true, false) => return false,
+            _ => match self.command_of(pressed) {
+                None | Some(Command::Act(_)) => return false,
+                Some(command) => self.press(command),
+            },
         }
         true
+    }
+
+    fn command_of(&self, pressed: HotKey) -> Option<Command> {
+        self.keys.borrow().command_of(pressed)
+    }
+
+    /// Um comando pelo teclado. Uma ação sem nada escolhido fica com o primeiro da lista, e é ela que decide isso.
+    fn press(&self, command: Command) {
+        if matches!(command, Command::Act(_)) || self.state(command).0 {
+            self.run(command);
+        } else {
+            warn_if(true);
+        }
     }
 
     /// Atalhos que valem em qualquer lugar da janela. Devolve se a tecla já foi atendida.
     fn key(&self, message: &MSG) -> bool {
         let in_edit = message.hwnd == self.edit;
         let in_filter = self.is_filter(message.hwnd);
+        let in_strip = self.is_strip(message.hwnd);
         if message.hwnd == self.pane.text_window() {
             return self.pane_key(message);
         }
-        if !in_edit && !in_filter && message.hwnd != self.list {
+        let in_tree = self.tree.window() == Some(message.hwnd);
+        if !in_edit && !in_filter && !in_strip && !in_tree && message.hwnd != self.list {
             return false;
-        }
-        if message.message == WM_SYSKEYDOWN && message.wParam == VK_RETURN as usize {
-            self.act(Action::Properties);
-            return true;
-        }
-        if message.message == WM_SYSKEYDOWN && message.wParam == VK_DOWN as usize {
-            self.past_menu(true);
-            return true;
         }
         if message.message == WM_CHAR && !in_edit && message.wParam > b' ' as usize {
             // Começar a digitar com a lista em foco continua a busca.
@@ -2009,60 +2390,45 @@ impl App {
             send(self.edit, WM_CHAR, message.wParam, message.lParam);
             return true;
         }
-        if message.message != WM_KEYDOWN {
-            return false;
+        // O que sobra são o Enter, o Tab e o espaço, com que a árvore só faria barulho.
+        if message.message == WM_CHAR && in_tree {
+            return true;
         }
-        let (ctrl, shift) = (is_down(VK_CONTROL), is_down(VK_SHIFT));
-        // AltGr chega como Ctrl+Alt e serve para digitar, não para atalho.
-        if ctrl && is_down(VK_MENU) {
+        let Some(pressed) = pressed(message) else {
             return false;
+        };
+        if in_edit && self.hint_key(&pressed) {
+            return true;
         }
-        match message.wParam as VIRTUAL_KEY {
-            // O botão "Mais" abre a lista de filtros.
-            VK_RETURN if message.hwnd == self.filters[filters::COUNT] => {
-                send(message.hwnd, BM_CLICK, 0, 0);
+        if in_tree {
+            return self.tree_key(message, pressed);
+        }
+        let HotKey { ctrl, shift, .. } = pressed;
+        // O botão "Mais" abre a lista de filtros.
+        if pressed.key == VK_RETURN && message.hwnd == self.filters[filters::COUNT] {
+            send(message.hwnd, BM_CLICK, 0, 0);
+            return true;
+        }
+        let is_empty = self.asked.borrow().is_empty();
+        if !(in_edit && keys::is_text(pressed, self.has_selected_text(), is_empty))
+            && let Some(command) = self.command_of(pressed)
+        {
+            self.press(command);
+            return true;
+        }
+        if pressed.alt {
+            // AltGr chega como Ctrl+Alt e serve para digitar, não para atalho.
+            let is_past = pressed.key == VK_DOWN && !ctrl;
+            if is_past {
+                self.past_menu(true);
             }
+            return is_past;
+        }
+        match pressed.key {
             VK_LEFT | VK_UP if in_filter => self.step_filter(-1),
             VK_RIGHT | VK_DOWN if in_filter => self.step_filter(1),
-            number @ VK_1..=VK_9 if ctrl && !shift => {
-                self.filter(filters::kind_at((number - VK_1) as usize));
-            }
-            VK_1 if ctrl && shift => self.set_look(Look::Huge),
-            VK_2 if ctrl && shift => self.set_look(Look::Large),
-            VK_3 if ctrl && shift => self.set_look(Look::Medium),
-            VK_6 if ctrl && shift => self.set_look(Look::Details),
-            VK_F1 => self.run(Command::Help),
-            VK_F2 => self.act(Action::Rename),
-            // No campo de busca, Delete apaga letras, e nunca arquivos.
-            VK_DELETE if !in_edit && shift => self.act(Action::Erase),
-            VK_DELETE if !in_edit => self.act(Action::Delete),
-            VK_X if ctrl && !(in_edit && self.has_selected_text()) => self.act(Action::Cut),
-            VK_RETURN if ctrl => self.act(Action::Reveal),
-            VK_RETURN => self.act(Action::Open),
-            VK_C if ctrl && shift => self.act(Action::CopyPath),
-            VK_C if ctrl && !(in_edit && self.has_selected_text()) => self.act(Action::Copy),
-            // Com o campo vazio não há letra para marcar.
-            VK_A if ctrl && !shift && (!in_edit || self.asked.borrow().is_empty()) => {
-                self.select_all();
-            }
-            VK_F if ctrl => self.focus_search(),
-            VK_I if ctrl && !shift => self.compare(Manner::Case),
-            VK_M if ctrl && !shift => self.compare(Manner::Accents),
-            VK_B if ctrl && !shift => self.compare(Manner::Words),
-            VK_U if ctrl && !shift => self.compare(Manner::Path),
-            VK_R if ctrl && !shift => self.compare(Manner::Regex),
-            VK_D if ctrl && !shift => self.toggle_favorite(),
-            VK_D if ctrl => {
-                if self.state(Command::Organize).0 {
-                    self.organize();
-                } else {
-                    warn_if(true);
-                }
-            }
-            VK_P if ctrl && !shift => self.options(),
-            VK_P if ctrl => self.toggle_pane(),
-            VK_S if ctrl && !shift => self.export(),
-            VK_J if ctrl && !shift => self.latest(),
+            VK_LEFT if in_strip => self.step_tab(false),
+            VK_RIGHT if in_strip => self.step_tab(true),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {
                 self.walk(message.wParam as VIRTUAL_KEY);
             }
@@ -2078,7 +2444,7 @@ impl App {
                     } else if self.kind.get().is_some() {
                         self.filter(None);
                     } else {
-                        DestroyWindow(self.window);
+                        self.close_tab(self.tabs.current());
                     }
                 }
             }
@@ -2086,6 +2452,21 @@ impl App {
         }
         true
     }
+}
+
+unsafe extern "system" fn theme_changed(window: HWND, _: LPARAM) -> BOOL {
+    send(window, WM_THEMECHANGED, 0, 0);
+    1
+}
+
+/// A tecla que acabou de descer, com as de apoio que estão apertadas junto.
+fn pressed(message: &MSG) -> Option<HotKey> {
+    matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN).then(|| HotKey {
+        ctrl: is_down(VK_CONTROL),
+        alt: is_down(VK_MENU),
+        shift: is_down(VK_SHIFT),
+        key: message.wParam as VIRTUAL_KEY,
+    })
 }
 
 /// O ponto que veio numa mensagem do mouse.
@@ -2271,6 +2652,26 @@ mod tests {
             next_order(newest, Order::Modified),
             (Order::Modified, false)
         );
+    }
+
+    #[test]
+    fn janela_nova_nao_cobre_a_da_frente() {
+        let rect = |[left, top, right, bottom]: [i32; 4]| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let screen = rect([0, 0, 1920, 1040]);
+        let next = |front| cascade(rect(front), 32, screen);
+        assert_eq!(next([100, 100, 1200, 760]), [132, 132, 1232, 792]);
+        // Sem lugar embaixo ou do lado, volta ao começo da tela nessa direção.
+        assert_eq!(next([100, 360, 1200, 1020]), [132, 0, 1232, 660]);
+        assert_eq!(next([800, 100, 1900, 760]), [0, 132, 1100, 792]);
+        // Num monitor à esquerda do principal, continua nele.
+        let left = rect([-1920, 0, 0, 1040]);
+        let front = rect([-1110, 390, -10, 1040]);
+        assert_eq!(cascade(front, 32, left), [-1920, 0, -820, 650]);
     }
 
     #[test]

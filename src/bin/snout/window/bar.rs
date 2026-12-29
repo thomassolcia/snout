@@ -6,7 +6,7 @@ use super::App;
 use snout::design::ROUND_SMALL;
 use snout::paint::{self, Round};
 use snout::theme::Palette;
-use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     DT_CENTER, DT_HIDEPREFIX, DT_SINGLELINE, DT_VCENTER, DrawTextW, GetWindowDC, HDC,
     MapWindowPoints, OffsetRect, ReleaseDC, SetBkMode, SetTextColor, TRANSPARENT,
@@ -145,26 +145,26 @@ impl App {
         }
     }
 
-    /// Onde as duas barras de rolagem da lista se encontram, o Windows deixa um quadrado claro mesmo no tema escuro.
-    pub fn cover_corner(&self) {
+    /// Onde as duas barras de rolagem de uma lista se encontram, o Windows deixa um quadrado claro mesmo no tema escuro.
+    pub fn cover_corner(&self, list: HWND) {
         let p = self.palette.get();
         if p.is_system {
             return;
         }
-        let mut inner = super::client_area(self.list);
+        let mut inner = super::client_area(list);
         let mut outer = RECT::default();
         // SAFETY: como na função acima.
         unsafe {
             let points = (&raw mut inner).cast::<POINT>();
-            MapWindowPoints(self.list, std::ptr::null_mut(), points, 2);
-            GetWindowRect(self.list, &mut outer);
+            MapWindowPoints(list, std::ptr::null_mut(), points, 2);
+            GetWindowRect(list, &mut outer);
             let Some(mut area) = corner(&outer, &inner) else {
                 return;
             };
             OffsetRect(&mut area, -outer.left, -outer.top);
-            let dc = GetWindowDC(self.list);
+            let dc = GetWindowDC(list);
             paint::fill(dc, &area, p.back);
-            ReleaseDC(self.list, dc);
+            ReleaseDC(list, dc);
         }
     }
 }

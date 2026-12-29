@@ -379,23 +379,39 @@ pub fn replaced(text: &str, what: What, term: &str) -> String {
         let is_apart = out.is_empty() || out.ends_with(' ');
         out.push_str(if is_apart { after.trim_start() } else { &after });
     }
-    let is_quoted = !text.matches('"').count().is_multiple_of(2);
-    // Com uma aspa ainda aberta, o termo novo cairia dentro dela.
-    if is_quoted && !term.is_empty() {
-        out.push('"');
+    if !term.is_empty() {
+        return added(&out, term);
     }
     out.truncate(out.trim_end().len());
-    if !is_quoted {
+    if out.matches('"').count().is_multiple_of(2) {
         drop_loose_end(&mut out);
     }
-    if !term.is_empty() {
-        out.push_str(&phrase::missing_ends(&out));
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(term);
-    }
     out
+}
+
+/// O mesmo texto com mais um termo, que vale para ele inteiro. O que ficou pela metade é fechado ou sai, para não passar a valer para o termo novo.
+pub fn added(text: &str, term: &str) -> String {
+    let mut out = text.to_owned();
+    if text.matches('"').count().is_multiple_of(2) {
+        drop_loose_end(&mut out);
+    } else {
+        // Com uma aspa ainda aberta, ele cairia dentro dela.
+        out.push('"');
+    }
+    out.push_str(&phrase::missing_ends(&out));
+    if out.is_empty() {
+        return term.to_owned();
+    }
+    let at_end = format!("{out} {term}");
+    let own = out.len() + 1..at_end.len();
+    // Um `tamanho:` sem o número ou um `contém:` sem o termo tomaria para si o que viesse depois.
+    let pieces = phrase::read(&at_end);
+    let last = pieces.last();
+    if last.is_some_and(|last| matches!(last, Piece::Term(_)) && *last.place() == own) {
+        at_end
+    } else {
+        format!("{term} {out}")
+    }
 }
 
 /// O mesmo texto com `<` e `>` nos grupos que falam de `what`. Sem um dos termos, os parênteses deles poderiam virar parte de um nome.

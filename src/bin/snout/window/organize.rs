@@ -4,7 +4,7 @@
 
 use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
-use super::menu::{favorite_detail, favorite_title};
+use super::menu::{Folder, favorite_detail, favorite_title};
 use super::{App, repaint, send};
 use crate::favorites::{self, Favorite, LONGEST_NAME};
 use snout::design::*;
@@ -12,6 +12,7 @@ use snout::fold::to_utf16;
 use snout::paint;
 use snout::panel::explain;
 use snout::pipe::wide;
+use snout::prefs;
 use snout::setup::SETTINGS;
 use snout::text::{Text, text};
 use std::cell::{Cell, RefCell};
@@ -39,7 +40,7 @@ const NOTE_TOP: i32 = FIELD_TOP + BUTTON + TIGHT;
 const HEIGHT: i32 = NOTE_TOP + LINE + EDGE;
 
 /// Os botões ao lado da lista não passam dela. O campo e a linha abaixo dele acabam antes do botão de fechar, que divide a altura com eles.
-const _: () = assert!(BUTTON * 3 + SMALL * 2 <= LIST_TALL);
+const _: () = assert!(BUTTON * 4 + SMALL * 3 <= LIST_TALL);
 /// Número de cada controle nos avisos do Windows.
 const LIST: usize = 1;
 const UP: usize = 2;
@@ -47,6 +48,55 @@ const DOWN: usize = 3;
 const TAKE: usize = 4;
 const NAME: usize = 5;
 const CLOSE: usize = 6;
+const FILE: usize = 7;
+
+/// Uma linha da lista, com o lugar do favorito dela. A de uma pasta fica em cima dos favoritos que estão nela, e o lugar é o do primeiro.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Row {
+    Folder(usize),
+    One(usize),
+}
+
+/// `all` já vem com os de cada pasta juntos.
+fn rows(all: &[Favorite]) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(all.len());
+    let mut at = 0;
+    for group in all.chunk_by(Favorite::is_beside) {
+        if !group[0].folder.is_empty() {
+            rows.push(Row::Folder(at));
+        }
+        rows.extend((at..).take(group.len()).map(Row::One));
+        at += group.len();
+    }
+    rows
+}
+
+/// Se a linha pode subir e se pode descer. Um favorito de uma pasta só anda dentro dela.
+fn ways(all: &[Favorite], row: Row) -> [bool; 2] {
+    let (Row::Folder(at) | Row::One(at)) = row;
+    let mut start = 0;
+    for group in all.chunk_by(Favorite::is_beside) {
+        let end = start + group.len();
+        if at < end {
+            let is_inside = row == Row::One(at) && !group[0].folder.is_empty();
+            return if is_inside {
+                [at > start, at + 1 < end]
+            } else {
+                [start > 0, end < all.len()]
+            };
+        }
+        start = end;
+    }
+    [false; 2]
+}
+
+/// Um nome que nenhuma pasta tem ainda.
+fn new_folder(t: &Text, all: &[Favorite]) -> String {
+    let is_free = |name: &String| all.iter().all(|this| this.folder != *name);
+    let first = std::iter::once(t.new_folder_name.to_owned());
+    let mut names = first.chain((2..).map(|n| format!("{} {n}", t.new_folder_name)));
+    names.find(is_free).unwrap_or_default()
+}
 
 struct Organizer<'a> {
     app: &'a App,
@@ -56,6 +106,7 @@ struct Organizer<'a> {
     up: HWND,
     down: HWND,
     take: HWND,
+    file: HWND,
     /// As teclas que servem aqui ou, se algo falhou, o motivo.
     news: HWND,
     name_title: HWND,
@@ -71,17 +122,24 @@ impl App {
     /// Abre a tela, já no favorito que está na janela, e só volta quando ela fecha.
     pub fn organize(&self) {
         super::warn_if(Organizer::show(self).is_err());
+        // A estrela das outras janelas pode ter mudado.
+        prefs::announce();
     }
 }
 
 /// A linha como um leitor de tela a diz.
-fn spoken(t: &Text, this: &Favorite) -> String {
-    let (title, detail) = (favorite_title(t, this), favorite_detail(t, this));
-    if detail.is_empty() {
-        title
-    } else {
-        format!("{title}, {detail}")
+fn spoken(t: &Text, all: &[Favorite], row: Row) -> String {
+    let folder = |this: &Favorite| t.folder_row.replace('*', &this.folder);
+    let this = match row {
+        Row::Folder(at) => return folder(&all[at]),
+        Row::One(at) => &all[at],
+    };
+    let mut parts = vec![favorite_title(t, this), favorite_detail(t, this)];
+    if !this.folder.is_empty() {
+        parts.push(folder(this));
     }
+    parts.retain(|part| !part.is_empty());
+    parts.join(", ")
 }
 
 impl<'a> Organizer<'a> {
@@ -100,6 +158,7 @@ impl<'a> Organizer<'a> {
             list: form.list(LIST),
             up: form.button(t.move_up, UP),
             down: form.button(t.move_down, DOWN),
+            file: form.button(t.folder_button, FILE),
             take: form.button(t.take, TAKE),
             news: form.line(""),
             name_title: form.title(t.name_title),
@@ -111,6 +170,7 @@ impl<'a> Organizer<'a> {
             form,
         };
         send(organizer.name, EM_SETLIMITTEXT, LONGEST_NAME, 0);
+        app.give_menu(organizer.name);
         // SAFETY: o campo é nosso. Isto só faz o Ctrl+Backspace apagar uma palavra em vez de escrever um quadradinho.
         unsafe {
             let how = SHACF_AUTOSUGGEST_FORCE_OFF | SHACF_AUTOAPPEND_FORCE_OFF;
@@ -122,7 +182,7 @@ impl<'a> Organizer<'a> {
         let is_now = |old: &Favorite| now.as_ref().is_some_and(|now| now.is_same(old));
         let at = organizer.all.borrow().iter().position(is_now);
         if let Some(at) = at {
-            organizer.choose(at);
+            organizer.choose_this(Row::One(at));
         }
         let first = if organizer.all.borrow().is_empty() {
             organizer.close
@@ -143,11 +203,12 @@ impl<'a> Organizer<'a> {
         let top = send(self.list, LB_GETTOPINDEX, 0, 0);
         send(self.list, WM_SETREDRAW, 0, 0);
         send(self.list, LB_RESETCONTENT, 0, 0);
-        for this in &all {
-            let line = wide(&spoken(text(), this));
+        let rows = rows(&all);
+        for row in &rows {
+            let line = wide(&spoken(text(), &all, *row));
             send(self.list, LB_ADDSTRING, 0, line.as_ptr() as isize);
         }
-        let many = all.len();
+        let many = rows.len();
         self.all.replace(all);
         send(self.list, LB_SETTOPINDEX, top as usize, 0);
         send(self.list, WM_SETREDRAW, 1, 0);
@@ -165,25 +226,69 @@ impl<'a> Organizer<'a> {
         self.picked();
     }
 
-    fn chosen(&self) -> Option<usize> {
-        let at = send(self.list, LB_GETCURSEL, 0, 0);
-        let many = self.all.borrow().len();
-        usize::try_from(at).ok().filter(|at| *at < many)
+    fn choose_this(&self, row: Row) {
+        let at = rows(&self.all.borrow()).iter().position(|r| *r == row);
+        if let Some(at) = at {
+            self.choose(at);
+        }
+    }
+
+    /// Mostra o que mudou e continua no mesmo favorito ou na mesma pasta, onde quer que estejam agora.
+    fn follow(&self, this: &Favorite, is_folder: bool) {
+        self.fill(self.place());
+        let row = {
+            let all = self.all.borrow();
+            let Some(at) = all.iter().position(|old| old.is_same(this)) else {
+                return;
+            };
+            let first = all.iter().position(|old| old.is_beside(&all[at]));
+            match first.filter(|_| is_folder) {
+                Some(first) => Row::Folder(first),
+                None => Row::One(at),
+            }
+        };
+        self.choose_this(row);
+    }
+
+    fn place(&self) -> usize {
+        send(self.list, LB_GETCURSEL, 0, 0).max(0) as usize
+    }
+
+    /// A linha escolhida e o favorito dela, que numa pasta é o primeiro.
+    fn chosen(&self) -> Option<(Row, Favorite)> {
+        let at = usize::try_from(send(self.list, LB_GETCURSEL, 0, 0)).ok()?;
+        let all = self.all.borrow();
+        let row = *rows(&all).get(at)?;
+        let (Row::Folder(at) | Row::One(at)) = row;
+        Some((row, all[at].clone()))
     }
 
     /// Outro favorito foi escolhido: acerta os botões e o campo do nome.
     fn picked(&self) {
-        let (at, many) = (self.chosen(), self.all.borrow().len());
-        let instead = if many == 0 { self.close } else { self.list };
+        let chosen = self.chosen();
+        let instead = if chosen.is_none() {
+            self.close
+        } else {
+            self.list
+        };
+        let ways = chosen
+            .as_ref()
+            .map_or([false; 2], |(row, _)| ways(&self.all.borrow(), *row));
         let enable = |control, can| self.form.enable(control, can, instead);
-        enable(self.up, at.is_some_and(|at| at > 0));
-        enable(self.down, at.is_some_and(|at| at + 1 < many));
-        enable(self.take, at.is_some());
-        enable(self.name, at.is_some());
-        let name = at.map(|at| self.all.borrow()[at].name.clone());
+        enable(self.up, ways[0]);
+        enable(self.down, ways[1]);
+        enable(self.take, chosen.is_some());
+        enable(self.name, chosen.is_some());
+        enable(self.file, matches!(chosen, Some((Row::One(_), _))));
+        let (note, name) = match chosen {
+            Some((Row::Folder(_), this)) => (text().folder_note, this.folder),
+            Some((Row::One(_), this)) => (text().name_note, this.name),
+            None => (text().name_note, String::new()),
+        };
+        self.form.tell(self.name_note, note, false);
         self.is_filling.set(true);
         // SAFETY: o campo é nosso e o texto termina em zero.
-        unsafe { SetWindowTextW(self.name, wide(&name.unwrap_or_default()).as_ptr()) };
+        unsafe { SetWindowTextW(self.name, wide(&name).as_ptr()) };
         self.is_filling.set(false);
     }
 
@@ -195,60 +300,133 @@ impl<'a> Organizer<'a> {
 
     /// A pessoa mexeu no nome.
     fn rename(&self) {
-        let Some(at) = self.chosen().filter(|_| !self.is_filling.get()) else {
+        let Some((row, this)) = self.chosen().filter(|_| !self.is_filling.get()) else {
             return;
         };
-        let this = self.all.borrow()[at].clone();
         let name = String::from_utf16_lossy(&paint::label(self.name));
-        match favorites::rename(SETTINGS, &this, &name) {
-            Ok(Some(new)) => {
-                let line = wide(&spoken(text(), &new));
-                self.all.borrow_mut()[at] = new;
-                // Trocar a linha da lista é tirar e pôr. Sem parar o desenho, ela piscaria a cada letra.
-                let top = send(self.list, LB_GETTOPINDEX, 0, 0) as usize;
-                send(self.list, WM_SETREDRAW, 0, 0);
-                send(self.list, LB_DELETESTRING, at, 0);
-                send(self.list, LB_INSERTSTRING, at, line.as_ptr() as isize);
-                send(self.list, LB_SETCURSEL, at, 0);
-                send(self.list, LB_SETTOPINDEX, top, 0);
-                send(self.list, WM_SETREDRAW, 1, 0);
-                repaint(self.list);
+        let done = match row {
+            Row::One(at) => favorites::rename(SETTINGS, &this, &name)
+                .map(|new| new.map(|new| self.all.borrow_mut()[at] = new).is_some()),
+            Row::Folder(_) => {
+                let new = Favorite {
+                    folder: name.trim().to_owned(),
+                    ..this.clone()
+                };
+                // Uma pasta sem nome não existe, então com o campo vazio ela continua com o de antes.
+                if new.folder.is_empty() {
+                    return self.tell(None);
+                }
+                let is_other = |old: &Favorite| old.is_beside(&new) && !old.is_beside(&this);
+                if self.all.borrow().iter().any(is_other) {
+                    return self.tell(Some(text().folder_taken));
+                }
+                favorites::rename_folder(SETTINGS, &this.folder, &name).inspect(|_| {
+                    let mut all = self.all.borrow_mut();
+                    for old in all.iter_mut().filter(|old| old.is_beside(&this)) {
+                        old.folder.clone_from(&new.folder);
+                    }
+                })
+            }
+        };
+        match done {
+            Ok(true) => {
+                self.rewrite();
                 self.tell(None);
             }
             // Outra janela do Snout tirou este.
-            Ok(None) => self.fill(at),
+            Ok(false) => self.fill(self.place()),
             Err(error) => self.tell(Some(&explain(&error))),
         }
+    }
+
+    /// Troca o texto das linhas, que é o que um leitor de tela diz. Isto é tirar e pôr, e sem parar o desenho elas piscariam a cada letra.
+    fn rewrite(&self) {
+        let all = self.all.borrow();
+        let top = send(self.list, LB_GETTOPINDEX, 0, 0) as usize;
+        let at = self.place();
+        send(self.list, WM_SETREDRAW, 0, 0);
+        send(self.list, LB_RESETCONTENT, 0, 0);
+        for row in rows(&all) {
+            let line = wide(&spoken(text(), &all, row));
+            send(self.list, LB_ADDSTRING, 0, line.as_ptr() as isize);
+        }
+        send(self.list, LB_SETCURSEL, at, 0);
+        send(self.list, LB_SETTOPINDEX, top, 0);
+        send(self.list, WM_SETREDRAW, 1, 0);
+        repaint(self.list);
     }
 
     fn shift(&self, is_up: bool) {
-        let many = self.all.borrow().len();
-        let to = match self.chosen() {
-            Some(at) if is_up && at > 0 => at - 1,
-            Some(at) if !is_up && at + 1 < many => at + 1,
-            _ => return,
+        let Some((row, this)) = self.chosen() else {
+            return;
         };
-        let at = if is_up { to + 1 } else { to - 1 };
-        let this = self.all.borrow()[at].clone();
-        match favorites::shift(SETTINGS, &this, is_up) {
-            Ok(()) => self.fill(to),
+        if !ways(&self.all.borrow(), row)[!is_up as usize] {
+            return;
+        }
+        let is_folder = matches!(row, Row::Folder(_));
+        let moved = if is_folder {
+            favorites::shift_folder(SETTINGS, &this, is_up)
+        } else {
+            favorites::shift(SETTINGS, &this, is_up)
+        };
+        match moved {
+            Ok(()) => self.follow(&this, is_folder),
             Err(error) => self.tell(Some(&explain(&error))),
         }
     }
 
+    /// Tira um favorito, ou desfaz uma pasta sem levar junto o que está nela.
     fn take(&self) {
-        let Some(at) = self.chosen() else {
+        let Some((row, this)) = self.chosen() else {
             return;
         };
-        let this = self.all.borrow()[at].clone();
-        match favorites::remove(SETTINGS, &this) {
+        let at = self.place();
+        let is_folder = matches!(row, Row::Folder(_));
+        let done = if is_folder {
+            favorites::rename_folder(SETTINGS, &this.folder, "").map(|_| None)
+        } else {
+            favorites::remove(SETTINGS, &this)
+        };
+        match done {
             Ok(lost) => {
                 if lost.is_some() {
                     self.app.lost.replace(lost);
                 }
                 self.fill(at);
+                if is_folder {
+                    self.form.tell(self.news, text().folder_undone, true);
+                }
             }
             Err(error) => self.tell(Some(&explain(&error))),
+        }
+    }
+
+    /// Pergunta em que pasta pôr o favorito. Uma nova já fica pronta para ganhar nome.
+    fn file(&self) {
+        let Some((Row::One(_), this)) = self.chosen() else {
+            return;
+        };
+        let mut folders: Vec<String> = Vec::new();
+        for group in self.all.borrow().chunk_by(Favorite::is_beside) {
+            folders.extend(Some(&group[0].folder).filter(|f| !f.is_empty()).cloned());
+        }
+        let choice = self.app.folder_menu(self.file, &folders, &this.folder);
+        let is_new = choice == Some(Folder::New);
+        let folder = match choice {
+            Some(Folder::Out) => String::new(),
+            Some(Folder::In(folder)) => folder,
+            Some(Folder::New) => new_folder(text(), &self.all.borrow()),
+            None => return,
+        };
+        if folder == this.folder {
+            return;
+        }
+        if let Err(error) = favorites::file(SETTINGS, &this, &folder) {
+            return self.tell(Some(&explain(&error)));
+        }
+        self.follow(&this, is_new);
+        if is_new {
+            self.edit_name();
         }
     }
 
@@ -297,10 +475,10 @@ impl<'a> Organizer<'a> {
         }
     }
 
-    /// O nome na frente e, apagado ao lado, o que ele procura.
+    /// O nome na frente e, apagado ao lado, o que ele procura. Os de uma pasta ficam embaixo dela, um pouco para dentro.
     fn draw_favorite(&self, item: &DRAWITEMSTRUCT) {
         let all = self.all.borrow();
-        let Some(this) = all.get(item.itemID as usize) else {
+        let Some(row) = rows(&all).get(item.itemID as usize).copied() else {
             return;
         };
         let p = self.form.palette.get();
@@ -315,8 +493,25 @@ impl<'a> Organizer<'a> {
             self.form
                 .write(item.hDC, area, &units, Letter::Normal, color);
         };
+        let symbol = RECT {
+            right: area.left + self.form.scale(SYMBOL),
+            ..area
+        };
+        let inside = RECT {
+            left: symbol.right + self.form.scale(SMALL),
+            ..area
+        };
+        let this = match row {
+            Row::Folder(at) => {
+                self.form.with_letter(item.hDC, Letter::Symbol, || {
+                    paint::symbol(item.hDC, &symbol, sign::FOLDER, muted);
+                });
+                return write(&inside, &all[at].folder, front);
+            }
+            Row::One(at) => &all[at],
+        };
+        let mut title = if this.folder.is_empty() { area } else { inside };
         let detail = favorite_detail(text(), this);
-        let mut title = area;
         if !detail.is_empty() {
             let half = RECT {
                 left: (area.left + area.right) / 2,
@@ -348,7 +543,8 @@ impl Screen for Organizer<'_> {
         self.form.place_list(self.list, &self.list_area());
         let side = s(WIDTH - EDGE - BUTTON_WIDTH);
         let button = |window, top| place(window, side, s(top), s(BUTTON_WIDTH), s(BUTTON));
-        for (window, at) in [(self.up, 0), (self.down, 1), (self.take, 2)] {
+        let column = [self.up, self.down, self.file, self.take];
+        for (window, at) in column.into_iter().zip(0..) {
             button(window, LIST_TOP + (BUTTON + SMALL) * at);
         }
         button(self.close, HEIGHT - EDGE - BUTTON);
@@ -386,6 +582,7 @@ impl Screen for Organizer<'_> {
                 }
                 (UP | DOWN, BN_CLICKED) => self.shift(w & 0xFFFF == UP),
                 (TAKE, BN_CLICKED) => self.take(),
+                (FILE, BN_CLICKED) => self.file(),
                 (CLOSE, BN_CLICKED) => self.form.close(),
                 _ => return None,
             },
@@ -418,13 +615,18 @@ mod tests {
         let ruler = Ruler::new();
         for t in BOTH {
             ruler.fits(t.name_title, Letter::Strong, LIST_WIDTH);
-            for line in [t.organize_note, t.organize_keys] {
+            for line in [
+                t.organize_note,
+                t.organize_keys,
+                t.folder_taken,
+                t.folder_undone,
+            ] {
                 ruler.fits(line, Letter::Normal, ROOM);
             }
-            for line in [t.name_note, t.no_favorites] {
+            for line in [t.name_note, t.folder_note, t.no_favorites] {
                 ruler.fits(line, Letter::Normal, LIST_WIDTH);
             }
-            for label in [t.move_up, t.move_down, t.take, t.close] {
+            for label in [t.move_up, t.move_down, t.take, t.folder_button, t.close] {
                 ruler.fits(label, Letter::Normal, BUTTON_WIDTH - LARGE);
             }
         }
@@ -433,14 +635,67 @@ mod tests {
     #[test]
     fn leitor_de_tela_ouve_o_nome_e_o_que_ele_procura() {
         for t in BOTH {
+            let of = |this: &Favorite| spoken(t, std::slice::from_ref(this), Row::One(0));
             let mut this = Favorite::new("fotos & praia", Some(Kind::Picture)).unwrap();
             let filter = favorite_detail(t, &this);
-            assert_eq!(spoken(t, &this), format!("fotos & praia, {filter}"));
+            assert_eq!(of(&this), format!("fotos & praia, {filter}"));
             this.name = "Férias".into();
             let line = format!("Férias, fotos & praia · {filter}");
-            assert_eq!(spoken(t, &this), line);
+            assert_eq!(of(&this), line);
             let plain = Favorite::new("contrato", None).unwrap();
-            assert_eq!(spoken(t, &plain), "contrato");
+            assert_eq!(of(&plain), "contrato");
+            // Quem não vê a linha mais para dentro precisa ouvir de que pasta ela é.
+            this.folder = "2025".into();
+            let folder = spoken(t, std::slice::from_ref(&this), Row::Folder(0));
+            assert!(folder.ends_with("2025") && folder != "2025");
+            assert_eq!(of(&this), format!("{line}, {folder}"));
+        }
+    }
+
+    fn all(places: &[&str]) -> Vec<Favorite> {
+        let one = |(at, folder): (usize, &&str)| Favorite {
+            folder: (*folder).to_owned(),
+            ..Favorite::new(&at.to_string(), None).unwrap()
+        };
+        places.iter().enumerate().map(one).collect()
+    }
+
+    #[test]
+    fn pasta_ganha_uma_linha_em_cima_dos_favoritos_dela() {
+        let all = all(&["", "a", "a", "", "b"]);
+        let expected = [
+            Row::One(0),
+            Row::Folder(1),
+            Row::One(1),
+            Row::One(2),
+            Row::One(3),
+            Row::Folder(4),
+            Row::One(4),
+        ];
+        assert_eq!(rows(&all), expected);
+        assert_eq!(rows(&[]), []);
+        for (row, can) in expected.into_iter().zip([
+            [false, true],
+            [true, true],
+            // Dentro da pasta, só até as pontas dela.
+            [false, true],
+            [true, false],
+            [true, true],
+            [true, false],
+            [false, false],
+        ]) {
+            assert_eq!(ways(&all, row), can, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn pasta_nova_nao_repete_nome() {
+        for t in BOTH {
+            let first = new_folder(t, &[]);
+            assert_eq!(first, t.new_folder_name);
+            let second = new_folder(t, &all(&["", &first]));
+            assert_eq!(second, format!("{first} 2"));
+            assert_eq!(new_folder(t, &all(&[&second])), first);
         }
     }
 }

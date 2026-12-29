@@ -13,7 +13,9 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, POINTL, WPARAM};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
-use windows_sys::Win32::System::Ole::{DROPEFFECT_LINK, OleFlushClipboard, OleInitialize};
+use windows_sys::Win32::System::Ole::{
+    DROPEFFECT_LINK, OleFlushClipboard, OleInitialize, OleUninitialize,
+};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegCloseKey, RegOpenKeyExW,
 };
@@ -48,14 +50,17 @@ const GAVE_UP: HRESULT = 0x8027_0000_u32 as HRESULT;
 /// Prepara a thread da janela para conversar com o Explorer.
 pub fn start() {
     // Só o COM não basta: sem o OLE, copiar e recortar pelo menu do Explorer não fazem nada.
-    // SAFETY: a chamada não recebe nada, e a thread da janela dura até o fim do programa.
+    // SAFETY: a chamada não recebe nada, e quem a desfaz é `stop`, na mesma thread.
     unsafe { OleInitialize(std::ptr::null()) };
 }
 
 /// O Explorer só entrega o que foi copiado pelo menu dele na hora de colar, e aí esta janela pode já ter fechado. Aqui a cópia passa a ser do Windows.
 pub fn stop() {
-    // SAFETY: a chamada não recebe nada, e não faz nada se a cópia for de outro programa.
-    unsafe { OleFlushClipboard() };
+    // SAFETY: as chamadas não recebem nada, e a primeira não faz nada se a cópia for de outro programa.
+    unsafe {
+        OleFlushClipboard();
+        OleUninitialize();
+    }
 }
 
 /// `path` termina em zero.

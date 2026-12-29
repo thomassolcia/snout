@@ -6,13 +6,18 @@ use snout::hotkey::{self, Flaw, HotKey};
 use snout::pipe::wide;
 #[cfg(debug_assertions)]
 use std::io::Write;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::process::Command;
 #[cfg(debug_assertions)]
 use std::process::Stdio;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{GENERIC_ALL, HWND, WAIT_OBJECT_0};
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
+use windows_sys::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop};
+use windows_sys::Win32::System::Threading::{
+    CreateProcessW, GetExitCodeProcess, PROCESS_INFORMATION, STARTUPINFOW, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_F23;
 use windows_sys::Win32::UI::Shell::ExtractIconExW;
@@ -103,6 +108,83 @@ fn quem_espera_a_tecla_fica_com_ela_ate_ser_fechado() {
     unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
     assert!(first.wait().unwrap().success());
     assert_eq!(key.check(), Ok(()));
+}
+
+/// Abre o programa numa área de trabalho que ninguém vê, para o ícone não aparecer perto do relógio de quem roda os testes, e procura lá a janela de quem espera.
+fn on_hidden_desktop(job: impl FnOnce(&dyn Fn(&str) -> OwnedHandle) + Send + 'static) {
+    let run = move || {
+        let name = wide(&format!("snout-teste-{}", std::process::id()));
+        // SAFETY: os textos terminam em zero e as estruturas têm o tamanho informado. A área de trabalho é desta thread até o fim dela, e some com o último que a usa.
+        unsafe {
+            let none = std::ptr::null();
+            let desktop = CreateDesktopW(
+                name.as_ptr(),
+                none,
+                none.cast(),
+                0,
+                GENERIC_ALL,
+                none.cast(),
+            );
+            assert!(!desktop.is_null());
+            assert_ne!(SetThreadDesktop(desktop), 0);
+            job(&|arguments: &str| {
+                let mut line = wide(&format!("\"{}\" {arguments}", PROGRAMS[0].0));
+                let mut place = name.clone();
+                let setup = STARTUPINFOW {
+                    cb: size_of::<STARTUPINFOW>() as u32,
+                    lpDesktop: place.as_mut_ptr(),
+                    ..Default::default()
+                };
+                let mut out = PROCESS_INFORMATION::default();
+                let (line, none) = (line.as_mut_ptr(), std::ptr::null());
+                let ok = CreateProcessW(
+                    none,
+                    line,
+                    none.cast(),
+                    none.cast(),
+                    0,
+                    0,
+                    none.cast(),
+                    none,
+                    &setup,
+                    &mut out,
+                );
+                assert_ne!(ok, 0);
+                drop(OwnedHandle::from_raw_handle(out.hThread));
+                OwnedHandle::from_raw_handle(out.hProcess)
+            });
+        }
+    };
+    std::thread::spawn(run).join().unwrap();
+}
+
+/// Com que número o processo terminou, ou `None` se em dez segundos ele não terminou.
+fn end_of(process: &OwnedHandle) -> Option<u32> {
+    let mut code = 0;
+    // SAFETY: o processo é nosso, e o número só é preenchido.
+    unsafe {
+        let ended = WaitForSingleObject(process.as_raw_handle(), 10_000) == WAIT_OBJECT_0;
+        GetExitCodeProcess(process.as_raw_handle(), &mut code);
+        ended.then_some(code)
+    }
+}
+
+#[test]
+fn icone_perto_do_relogio_tem_um_dono_so_e_nao_depende_da_combinacao() {
+    on_hidden_desktop(|open| {
+        let first = open("--key 0 --icon");
+        let start = Instant::now();
+        while !hotkey::has_icon() {
+            assert!(start.elapsed() < Duration::from_secs(10), "não ficou lá");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Ele está lá só pelo ícone, e a tela de opções não pode dizer que há uma combinação valendo.
+        assert!(hotkey::is_there() && !hotkey::is_waiting());
+        assert_eq!(end_of(&open("--key 0 --icon")), Some(1));
+        hotkey::stop();
+        assert_eq!(end_of(&first), Some(0));
+        assert!(!hotkey::is_there());
+    });
 }
 
 /// O pedido da janela, o processo à parte e o aviso de volta. Só na versão de desenvolvimento dá para trocar a área de trabalho por outra pasta, e a de quem roda os testes não pode encher de atalhos.
