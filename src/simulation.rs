@@ -3751,6 +3751,62 @@ fn renomear_mantem_a_escolha() {
     });
 }
 
+/// O NTFS dá à pasta nova o registro da que acabou de ser apagada. Um arquivo de mesmo nome dentro dela tomava o lugar do escolhido, e o "Excluir" apagaria o errado.
+#[cfg(windows)]
+#[test]
+fn escolha_nao_passa_para_a_pasta_que_herdou_o_registro() {
+    with_service(89, |engine, disks, open| {
+        let put = |disk: &mut Disk, record: u32, sequence: u16, parent: u32, name: &str| {
+            disk.clock += TICK;
+            let time = disk.clock;
+            let node = Node {
+                sequence,
+                is_dir: record != 9002,
+                size: 0,
+                modified: time,
+                created: time,
+                accessed: time,
+                attributes: 0x20,
+                links: vec![(parent, name.to_owned())],
+            };
+            disk.nodes.insert(record, node);
+            disk.log(record, parent, name, FILE_CREATE);
+        };
+        let build = |disk: &mut Disk, sequence: u16, folder: &str| {
+            put(disk, 9000, sequence, ROOT, folder);
+            put(disk, 9001, sequence, 9000, "dentro");
+            put(disk, 9002, sequence, 9000, "nota.txt");
+        };
+        build(&mut disks.disks.lock().unwrap()[0], 1, "pasta antiga");
+        engine.tick();
+        // Os itens precisam estar no arquivo de índice, que não guarda o registro de um arquivo.
+        engine.merge_after(0);
+        engine.tick();
+        let mut window = open();
+        let before = window.search("", Order::Name, false);
+        let old = window.list;
+        let at = |path: &str| before.iter().position(|r| r.0 == path).unwrap() as u32;
+        let mut both = [r"C:\pasta antiga\nota.txt", r"C:\pasta antiga\dentro"].map(at);
+        both.sort();
+        let mut selection = Selection {
+            focus: Some(both[0]),
+            anchor: Some(both[1]),
+            ..Default::default()
+        };
+        both.iter().for_each(|at| selection.items.push(*at));
+        window.ask(Ask::Refresh(selection.clone()), 0, 7);
+
+        {
+            let disk = &mut disks.disks.lock().unwrap()[0];
+            disk.delete_tree(9000);
+            build(disk, 2, "pasta nova");
+        }
+        let results = window.renewed(old, &selection, "pasta nova");
+        assert_eq!(window.take(old, &selection.items), []);
+        assert_eq!(results.selection, Selection::default());
+    });
+}
+
 /// Gravar o índice troca a numeração dos itens, então espera um pouco por quem está escolhendo.
 #[cfg(windows)]
 #[test]

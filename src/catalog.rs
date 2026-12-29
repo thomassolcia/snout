@@ -107,6 +107,8 @@ pub struct Catalog {
     renamed: HashMap<u32, Before>,
     /// Itens do arquivo de índice que voltaram depois de apagados, e quando. Quem voltou pode ser outro arquivo com o mesmo nome.
     revived: HashMap<u32, u64>,
+    /// Número da pasta no arquivo de índice → quando ela foi apagada do disco pela última vez. O registro dela pode já ser de outra pasta.
+    buried: HashMap<u32, u64>,
     /// Registros que ainda não têm onde ficar: a pasta deles não chegou, ou ainda está dentro deles.
     waiting: BTreeMap<(u8, u32), u32>,
     version: u64,
@@ -143,6 +145,7 @@ impl Catalog {
             by_record: BTreeSet::new(),
             renamed: HashMap::new(),
             revived: HashMap::new(),
+            buried: HashMap::new(),
             waiting: BTreeMap::new(),
             version: 0,
         })
@@ -197,7 +200,18 @@ impl Catalog {
 
     /// Se a referência tirada de uma lista feita em `version` ainda é do mesmo item.
     pub fn is_same(&self, item: u32, version: u64) -> bool {
-        self.is_alive(item) && self.recent_at(item).is_none_or(|r| r.born <= version)
+        self.is_alive(item)
+            && match self.recent_at(item) {
+                Some(r) => r.born <= version,
+                // Quem voltou com o mesmo nome na mesma pasta ocupa o lugar do que saiu, como quando um editor salva. Numa pasta que só herdou o registro da outra, não.
+                None => !(self.came_back(item, version) && self.is_in_heir(item, version)),
+            }
+    }
+
+    /// Se a pasta em que este item do arquivo de índice estava foi apagada do disco depois de `version`.
+    fn is_in_heir(&self, item: u32, version: u64) -> bool {
+        let folder = self.view().parent.get(item as usize) as u32;
+        self.buried.get(&folder).is_some_and(|at| *at > version)
     }
 
     /// Se o item sumiu e voltou depois de `version`. Quem voltou pode ser outro arquivo com o mesmo nome.
@@ -722,15 +736,21 @@ impl Catalog {
         for item in self.recents(volume, c.record) {
             self.remove(item);
         }
+        let v = self.view();
+        let folder = c
+            .is_dir
+            .then(|| v.folder_by_record(volume as usize, c.record))
+            .flatten();
         let item = if c.is_dir {
-            let v = self.view();
-            v.folder_by_record(volume as usize, c.record)
-                .map(|f| v.folder_item(f) as u32)
+            folder.map(|f| v.folder_item(f) as u32)
         } else {
             self.indexed_file(volume, c.parent, &c.name)
         };
         if let Some(item) = item {
             self.remove(item);
+        }
+        if let Some(folder) = folder {
+            self.buried.insert(folder as u32, self.version);
         }
     }
 
