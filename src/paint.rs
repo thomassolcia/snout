@@ -352,9 +352,9 @@ fn dress(p: &Palette, is_main: bool, state: u32) -> [COLORREF; 3] {
     if is(CDIS_DISABLED) {
         return [p.back, p.hover, p.off];
     }
-    if is_main && p.is_system && is(CDIS_SELECTED | CDIS_HOT) {
-        // Só há uma cor de botão, então ele responde trocando a letra e o fundo de lugar.
-        return [p.on_button, p.button, p.button];
+    // No alto contraste não há um tom entre o fundo e o escolhido. Sob o mouse, a letra e o fundo do escolhido trocam de lugar, e assim um botão comum não passa pelo principal.
+    if p.is_system && (is_main && is(CDIS_SELECTED) || is(CDIS_HOT) && !is(CDIS_SELECTED)) {
+        return [p.on_chosen, p.chosen, p.chosen];
     }
     if is_main {
         let back = if is(CDIS_SELECTED) {
@@ -366,8 +366,7 @@ fn dress(p: &Palette, is_main: bool, state: u32) -> [COLORREF; 3] {
         };
         return [back, back, p.on_button];
     }
-    // No alto contraste não há um tom entre o fundo e o escolhido.
-    if is(CDIS_SELECTED) || is(CDIS_HOT) && p.is_system {
+    if is(CDIS_SELECTED) {
         [p.chosen, p.line, p.on_chosen]
     } else if is(CDIS_HOT) {
         [p.hover, p.line, p.text]
@@ -875,6 +874,9 @@ pub mod tests {
                 }
                 assert_eq!(looks[3][2], p.off, "{name} {is_main}");
             }
+            // Numa pergunta os dois estão lado a lado, e o que está sob o mouse não pode passar pelo principal.
+            let (common, main) = (dress(&p, false, CDIS_HOT), dress(&p, true, 0));
+            assert_ne!(common[0], main[0], "{name}");
         }
     }
 

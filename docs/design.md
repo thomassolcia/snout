@@ -26,7 +26,7 @@ O grifo do trecho encontrado é o caso mais delicado, porque se repete em todas 
 
 Todo texto tem contraste de pelo menos 4,5 com o fundo em que aparece, e isso também é conferido por teste. No alto contraste do Windows as cores são as que a pessoa escolheu, e o que cabe a nós é só não juntar duas que não foram feitas uma para a outra. Um teste confere isso com os quatro temas de contraste que vêm no Windows 11.
 
-Como lá não há um tom entre o fundo e o escolhido, quem mostra o mouse e o teclado é o contorno. A linha sob o mouse ganha um da cor do texto, e o campo e a caixa de marcar, um da cor de destaque. O do teclado é da cor de destaque e, em cima de algo já pintado com ela, passa para dentro, com a cor da letra. O botão principal troca a letra e o fundo de lugar, e o que está apagado usa a cor que o Windows reserva para isso.
+Como lá não há um tom entre o fundo e o escolhido, quem mostra o mouse e o teclado é o contorno. A linha sob o mouse ganha um da cor do texto, e o campo e a caixa de marcar, um da cor de destaque. O do teclado é da cor de destaque e, em cima de algo já pintado com ela, passa para dentro, com a cor da letra. Um botão sob o mouse usa as duas cores do escolhido trocadas de lugar, porque pintado como o escolhido ele passaria pelo principal, que está ao lado. O trilho da barra de andamento vira um fio, para o pedaço que anda aparecer. O que está apagado usa a cor que o Windows reserva para isso.
 
 ## Espaços e alturas
 
