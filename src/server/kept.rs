@@ -253,7 +253,7 @@ impl Session {
         let number = engine.number();
         let new = Found::dictated(catalog, kept, items, number, descending);
         self.found = Some(new);
-        engine.has_searched.store(true, Ordering::Relaxed);
+        engine.has_leftover.store(true, Ordering::Relaxed);
         let range = first as usize..first.saturating_add(count.min(MAX_ROWS)) as usize;
         let reply = self.found.as_ref().map(|found| {
             let nothing = Selection::default();

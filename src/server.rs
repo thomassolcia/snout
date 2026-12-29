@@ -164,8 +164,8 @@ pub struct Engine<S> {
     stopping: AtomicBool,
     hurry: Mutex<bool>,
     wake: Condvar,
-    /// Houve busca desde a última vez que a memória que sobrou foi devolvida.
-    has_searched: AtomicBool,
+    /// Pode haver memória sobrando desde a última vez que ela foi devolvida, por causa de uma busca ou da leitura do diário.
+    has_leftover: AtomicBool,
     /// Há uma lista de pasta de rede chegando. Só cabe uma de cada vez, porque ela fica inteira na memória.
     receiving: Arc<AtomicBool>,
     log: fn(&str),
@@ -213,7 +213,7 @@ impl<S: Source> State<S> {
         });
         self.stuck = (!is_done).then(Instant::now);
         // O índice inteiro passou pela memória.
-        engine.has_searched.store(true, Ordering::Relaxed);
+        engine.has_leftover.store(true, Ordering::Relaxed);
     }
     /// Um disco com problema falha a cada tentativa, e repetir a mesma linha só enche o registro.
     fn complain(&mut self, log: fn(&str), text: String) {
@@ -277,7 +277,7 @@ impl<S: Source> Engine<S> {
             stopping: AtomicBool::new(false),
             hurry: Mutex::new(false),
             wake: Condvar::new(),
-            has_searched: AtomicBool::new(false),
+            has_leftover: AtomicBool::new(false),
             receiving: Arc::default(),
             log,
         }
@@ -353,12 +353,13 @@ impl<S: Source> Engine<S> {
     pub fn run(&self) {
         while !self.stopping.load(Ordering::Acquire) {
             self.tick();
+            // Seguir o diário também deixa espaço reservado para trás, e sem janela nenhuma não há busca para lembrar de devolvê-lo.
+            let is_idle = self.clients.load(Ordering::Relaxed) == 0;
+            if is_idle {
+                self.has_leftover.store(true, Ordering::Relaxed);
+            }
             self.give_back();
-            let pause = if self.clients.load(Ordering::Relaxed) > 0 {
-                BUSY_TICK
-            } else {
-                IDLE_TICK
-            };
+            let pause = if is_idle { IDLE_TICK } else { BUSY_TICK };
             let hurry = self.hurry.lock().unwrap();
             let (mut hurry, _) = self
                 .wake
@@ -375,7 +376,7 @@ impl<S: Source> Engine<S> {
 
     /// Uma busca grande é dividida entre todos os núcleos, e cada pedaço deixa espaço reservado para trás.
     fn give_back(&self) {
-        if self.has_searched.swap(false, Ordering::Relaxed) {
+        if self.has_leftover.swap(false, Ordering::Relaxed) {
             #[cfg(windows)]
             crate::memory::give_back();
         }
@@ -501,7 +502,7 @@ impl<S: Source> Engine<S> {
             state.turn(Turn { gone, new }, self);
         }
         state.shared.insert((owner, folder), Reading::done(cost));
-        self.has_searched.store(true, Ordering::Relaxed);
+        self.has_leftover.store(true, Ordering::Relaxed);
         Reply::Done
     }
 }
@@ -556,7 +557,7 @@ impl<S: Source> Engine<S> {
             self.hurry();
             return None;
         };
-        self.has_searched.store(true, Ordering::Relaxed);
+        self.has_leftover.store(true, Ordering::Relaxed);
         Some(Latest::read(catalog, |volume, read| {
             source.recent(volume, read)
         }))
@@ -928,7 +929,7 @@ impl Session {
             if is_shown(&old) {
                 self.older = old;
             }
-            engine.has_searched.store(true, Ordering::Relaxed);
+            engine.has_leftover.store(true, Ordering::Relaxed);
         }
         let Some(found) = &self.found else {
             return Reply::Busy;
