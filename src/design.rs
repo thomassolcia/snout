@@ -62,13 +62,28 @@ pub const PANE: i32 = 320;
 pub const PANE_LEAST: i32 = 200;
 pub const LIST_LEAST: i32 = 320;
 pub const PANE_ICON: i32 = 96;
+/// A árvore de pastas do outro lado da lista: a largura na primeira vez, a menor, a maior que se guarda e o passo de um nível para o seguinte.
+pub const TREE_WIDE: i32 = 240;
+pub const TREE_LEAST: i32 = 160;
+pub const MOST_WIDE: u32 = 4000;
+pub const INDENT: i32 = 18;
 /// Um aviso, que só cresce se o texto precisar, e a largura das outras telas, que têm a altura do que há nelas.
 pub const PANEL_SIZE: (i32, i32) = (500, 264);
 pub const OPTIONS_WIDE: i32 = 560;
+/// A lista das partes, à esquerda do que há em cada uma.
+pub const PARTS_WIDE: i32 = 168;
 pub const ORGANIZE_WIDE: i32 = 620;
 pub const HELP_WIDE: i32 = 880;
 /// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
 pub const EXAMPLE_WIDE: i32 = 148;
+
+/// Uma aba, enquanto houver lugar para todas.
+pub const TAB_WIDE: i32 = 200;
+/// A lista das buscas sugeridas. Mais estreita que o campo, para não tapar a lista toda.
+pub const HINTS_WIDE: i32 = 440;
+/// A tela dos atalhos, e nela a coluna do nome de cada comando. O caminho pelos menus vem depois.
+pub const SHORTCUTS_WIDE: i32 = 720;
+pub const COMMAND_WIDE: i32 = 260;
 
 /// A coluna mais estreita que ainda se lê, a dica mais larga que ainda se lê sem perder a linha, e o menor campo para renomear.
 pub const COLUMN_LEAST: i32 = 160;
@@ -125,6 +140,25 @@ pub mod sign {
     pub const COLUMNS: u16 = 0xE8C0;
     pub const PANE: u16 = 0xE90D;
     pub const PIN: u16 = 0xE718;
+    pub const THEME: u16 = 0xE790;
+    pub const TEXT_SIZE: u16 = 0xE8E9;
+    pub const TEXT_UP: u16 = 0xE8E8;
+    pub const TEXT_DOWN: u16 = 0xE8E7;
+    pub const TEXT_BACK: u16 = 0xE8D2;
+    pub const NEW_WINDOW: u16 = 0xE78B;
+    pub const TABS: u16 = 0xE7C4;
+    pub const NEW_TAB: u16 = 0xE710;
+    pub const CLOSE: u16 = 0xE711;
+    pub const REOPEN: u16 = 0xE7A7;
+    pub const FORTH: u16 = 0xE72A;
+    pub const BACK: u16 = 0xE72B;
+    pub const FRAME: u16 = 0xE737;
+    pub const LIST: u16 = 0xEA37;
+    pub const FULL_SCREEN: u16 = 0xE740;
+    pub const KEYBOARD: u16 = 0xE765;
+    pub const TREE: u16 = 0xE90C;
+    pub const DISK: u16 = 0xEDA2;
+    pub const SERVER: u16 = 0xE968;
 
     pub const EVERYTHING: u16 = 0xE71D;
     pub const FOLDER: u16 = 0xE8B7;
@@ -265,7 +299,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 17] = [
+    const FOLLOWERS: [&str; 24] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -277,12 +311,19 @@ mod tests {
         "bin/snout/window/filters.rs",
         "bin/snout/window/form.rs",
         "bin/snout/window/grid.rs",
+        "bin/snout/tray.rs",
         "bin/snout/window/help.rs",
+        "bin/snout/window/hints.rs",
         "bin/snout/window/options.rs",
         "bin/snout/window/organize.rs",
         "bin/snout/window/popup.rs",
+        "bin/snout/window/press.rs",
         "bin/snout/window/preview.rs",
         "bin/snout/window/rename.rs",
+        "bin/snout/window/shortcuts.rs",
+        "bin/snout/window/strip.rs",
+        "bin/snout/window/tree.rs",
+        "bin/snout/window/zoom.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.
     fn loose(code: &str) -> Vec<&str> {
@@ -359,7 +400,7 @@ mod tests {
 
     #[test]
     fn cada_tela_tem_um_botao_principal() {
-        for name in ["help", "options", "organize"] {
+        for name in ["help", "options", "organize", "shortcuts"] {
             let path = format!(
                 "{}/src/bin/snout/window/{name}.rs",
                 env!("CARGO_MANIFEST_DIR")

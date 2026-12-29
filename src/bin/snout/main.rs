@@ -5,6 +5,8 @@
 #[cfg(windows)]
 mod actions;
 #[cfg(windows)]
+mod branches;
+#[cfg(windows)]
 mod excluded;
 #[cfg(windows)]
 mod export;
@@ -33,11 +35,19 @@ mod settings;
 #[cfg(windows)]
 mod shell;
 #[cfg(windows)]
+mod start;
+#[cfg(windows)]
+mod tastes;
+#[cfg(windows)]
 mod thumbs;
+#[cfg(windows)]
+mod tray;
 #[cfg(windows)]
 mod uninstall;
 #[cfg(windows)]
 mod window;
+#[cfg(windows)]
+mod within;
 
 #[cfg(windows)]
 use snout::{hotkey, setup};
@@ -52,8 +62,10 @@ fn main() -> std::process::ExitCode {
             std::process::exit(picker::ask(args).map_or_else(|e| setup::code(&e), |()| 0))
         }
         Some(pdf::ARGUMENT) => pdf::answer(args),
-        Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
-        _ => window::run(),
+        Some(hotkey::ARGUMENT) => tray::wait(args),
+        Some("--new") => window::run(start::Start::window()),
+        Some("--options") => window::run(start::Start::options()),
+        _ => window::run(start::Start::default()),
     };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

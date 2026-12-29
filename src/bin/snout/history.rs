@@ -6,7 +6,8 @@
 
 use crate::lists;
 use memchr::memmem;
-use snout::fold::folded;
+use snout::fold::{folded, folded_with_places};
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 /// Quantas buscas são lembradas. Mais que isso não cabe num menu sem rolar.
@@ -91,6 +92,45 @@ pub fn load(key: &str) -> Vec<String> {
         .collect()
 }
 
+/// Quantas buscas se sugerem de uma vez, e com quantas letras a sugestão já quer dizer alguma coisa.
+const MOST_HINTS: usize = 5;
+const FEWEST: usize = 2;
+
+/// As buscas guardadas que continuam o que está sendo escrito: primeiro as que começam com ele, depois as que têm uma palavra que começa.
+pub fn suggestions(all: &[String], typed: &str) -> Vec<String> {
+    let typed = typed.trim_start();
+    if typed.trim_end().chars().count() < FEWEST {
+        return Vec::new();
+    }
+    let same = folded(typed.trim_end().as_bytes());
+    let good = |is_start: bool| {
+        let all = all.iter().filter(|text| folded(text.as_bytes()) != same);
+        all.filter(move |text| {
+            let found = found(text, typed);
+            found.first().is_some_and(|at| (at.start == 0) == is_start)
+        })
+    };
+    good(true)
+        .chain(good(false))
+        .take(MOST_HINTS)
+        .cloned()
+        .collect()
+}
+
+/// O trecho de `text` que é o que está sendo escrito, no começo dele ou de uma palavra.
+pub fn found(text: &str, typed: &str) -> Vec<Range<usize>> {
+    let (text, places) = folded_with_places(text.as_bytes());
+    let typed = folded(typed.trim_start().as_bytes());
+    if typed.is_empty() {
+        return Vec::new();
+    }
+    let is_word = |at: &usize| *at == 0 || matches!(text[at - 1], b' ' | b'"' | b'\\');
+    let at = memmem::find_iter(&text, &typed).find(is_word);
+    at.map(|at| places[at]..places[at + typed.len()])
+        .into_iter()
+        .collect()
+}
+
 /// Não conseguir guardar uma busca não vale interromper ninguém.
 pub fn add(key: &str, text: &str) {
     _ = lists::save(key, NAME, &with(load(key), text));
@@ -103,6 +143,48 @@ pub fn clear(key: &str) {
 mod tests {
     use super::*;
     use crate::lists::TestKey;
+
+    #[test]
+    fn sugere_o_que_continua_a_digitacao() {
+        let all = [
+            "Relatório final",
+            "foto praia",
+            "final feliz",
+            "fotos",
+            "a final",
+            "fi",
+        ];
+        let all: Vec<String> = all.map(String::from).to_vec();
+        let hints = |typed| suggestions(&all, typed).join(", ");
+        // As que começam com o texto vêm antes, cada grupo na ordem do histórico.
+        assert_eq!(hints("fina"), "final feliz, Relatório final, a final");
+        assert_eq!(hints("FOTO"), "foto praia, fotos");
+        assert_eq!(hints("foto "), "foto praia");
+        assert_eq!(hints("relatorio"), "Relatório final");
+        // A própria busca não se sugere, e nem um pedaço do meio de uma palavra.
+        assert_eq!(hints("fotos"), "");
+        assert_eq!(hints("raia"), "");
+        // Uma letra só serviria para quase tudo.
+        assert_eq!(hints("f"), "");
+        assert_eq!(hints("  "), "");
+        assert_eq!(
+            suggestions(&vec!["foto 1".into(); 9], "foto").len(),
+            MOST_HINTS
+        );
+    }
+
+    #[test]
+    fn trecho_sugerido_e_o_do_texto_original() {
+        let part = |text: &str, typed: &str| {
+            found(text, typed)
+                .first()
+                .map(|at| text[at.clone()].to_owned())
+        };
+        assert_eq!(part("Ação e reação", "acao").as_deref(), Some("Ação"));
+        assert_eq!(part("Relatório FINAL", "final").as_deref(), Some("FINAL"));
+        assert_eq!(part("reação", "acao"), None);
+        assert_eq!(part("tudo", ""), None);
+    }
 
     /// Escreve cada texto depois de deixar o anterior na tela por tantos milissegundos, e fecha a janela. Devolve o que foi guardado, na ordem.
     fn kept(steps: &[(&str, u64)]) -> Vec<String> {

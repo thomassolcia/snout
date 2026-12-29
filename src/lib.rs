@@ -33,6 +33,8 @@ pub mod pattern;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
+pub mod prefs;
+#[cfg(windows)]
 pub mod process;
 pub mod protocol;
 pub mod scan;

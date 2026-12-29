@@ -286,6 +286,13 @@ impl App {
         self.settle();
     }
 
+    /// Põe de volta uma escolha que ainda vale nesta lista.
+    pub fn choose(&self, wanted: &Selection) {
+        self.mark(wanted);
+        self.unsettled.set(true);
+        self.settle();
+    }
+
     pub fn select_all(&self) {
         self.reselect(|all, _| all);
     }

@@ -1,5 +1,8 @@
-//! As cores do Snout, na versão escura e na clara, conforme o tema do Windows.
+//! As cores do Snout, na versão escura e na clara, conforme o tema do Windows ou o que a pessoa escolheu em Opções.
 
+use crate::prefs;
+use crate::setup::SETTINGS;
+use std::io;
 use windows_sys::Win32::Foundation::{COLORREF, HWND};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TEXT_COLOR,
@@ -42,6 +45,8 @@ pub struct Palette {
     /// Texto marcado num campo.
     pub select: COLORREF,
     pub on_select: COLORREF,
+    /// O fundo de uma linha sim, outra não, para quem escolheu assim.
+    pub stripe: COLORREF,
     pub hover: COLORREF,
     pub chosen: COLORREF,
     pub on_chosen: COLORREF,
@@ -70,6 +75,7 @@ pub const DARK: Palette = Palette {
     on_mark: rgb(0xFFD98C),
     select: rgb(0x5A4722),
     on_select: rgb(0xFFFFFF),
+    stripe: rgb(0x22201D),
     hover: rgb(0x282622),
     chosen: rgb(0x35322C),
     on_chosen: rgb(0xECE9E3),
@@ -93,11 +99,52 @@ pub const LIGHT: Palette = Palette {
     on_mark: rgb(0x5E3D00),
     select: rgb(0xFFE1A6),
     on_select: rgb(0x26231E),
+    stripe: rgb(0xF7F4EC),
     hover: rgb(0xF5F0E6),
     chosen: rgb(0xEEE5D3),
     on_chosen: rgb(0x26231E),
     muted_on_chosen: rgb(0x655E52),
 };
+
+/// De onde vêm as cores. O alto contraste do Windows passa na frente de qualquer escolha.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Theme {
+    /// O que o Windows estiver usando, mesmo que mude com o Snout aberto.
+    Windows,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub const ALL: [Self; 3] = [Self::Windows, Self::Light, Self::Dark];
+    const NAME: &str = "Theme";
+
+    pub fn load() -> Self {
+        Self::read(SETTINGS)
+    }
+
+    pub fn save(self) -> io::Result<()> {
+        self.write(SETTINGS)
+    }
+
+    fn read(key: &str) -> Self {
+        let place = prefs::number(key, Self::NAME).unwrap_or(0) as usize;
+        *Self::ALL.get(place).unwrap_or(&Self::Windows)
+    }
+
+    fn write(self, key: &str) -> io::Result<()> {
+        let value = (self != Self::Windows).then_some(self as u32);
+        prefs::keep(key, Self::NAME, value)
+    }
+
+    fn is_dark(self, windows: bool) -> bool {
+        match self {
+            Self::Windows => windows,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+}
 
 fn high_contrast() -> bool {
     let mut info = HIGHCONTRASTW {
@@ -216,6 +263,7 @@ fn with_system([back, text, chosen, on_chosen, hot, off]: [COLORREF; 6]) -> Pale
         on_select: on_chosen,
         mark: back,
         on_mark: hot,
+        stripe: back,
         hover: back,
         chosen,
         on_chosen,
@@ -244,7 +292,7 @@ impl Palette {
         }
         if high_contrast() {
             system()
-        } else if prefers_dark() {
+        } else if Theme::load().is_dark(prefers_dark()) {
             DARK
         } else {
             LIGHT
@@ -295,13 +343,14 @@ impl Palette {
     }
 }
 
-/// Deixa os menus acompanharem o tema escuro.
+/// Deixa os menus que o Windows desenha acompanharem o tema em uso.
 ///
 /// O Windows não documenta essas duas funções, só acessíveis pelo número, mas é o que os programas dele usam. Se um dia sumirem, os menus voltam a ser claros e nada mais muda.
 pub fn follow_in_menus() {
     const SET_PREFERRED_APP_MODE: usize = 135;
     const FLUSH_MENU_THEMES: usize = 136;
-    const ALLOW_DARK: i32 = 1;
+    /// Permitir o escuro, e só o escuro ou o claro, qualquer que seja o do Windows. No alto contraste ele não olha para isto.
+    const MODES: [i32; 3] = [1, 3, 2];
     // SAFETY: as assinaturas são as que o Windows usa desde a versão 1903, e a biblioteca vem da pasta do sistema.
     unsafe {
         let library = LoadLibraryExW(
@@ -314,7 +363,7 @@ pub fn follow_in_menus() {
         }
         if let Some(set) = GetProcAddress(library, SET_PREFERRED_APP_MODE as _) {
             let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
-            set(ALLOW_DARK);
+            set(MODES[Theme::load() as usize]);
         }
         if let Some(flush) = GetProcAddress(library, FLUSH_MENU_THEMES as _) {
             let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
@@ -349,11 +398,38 @@ pub mod tests {
         assert_eq!(rgb(0x123456), 0x563412);
     }
 
+    #[test]
+    fn tema_escolhido_vale_mais_que_o_do_windows() {
+        for windows in [false, true] {
+            assert_eq!(Theme::Windows.is_dark(windows), windows);
+            assert!(!Theme::Light.is_dark(windows));
+            assert!(Theme::Dark.is_dark(windows));
+        }
+    }
+
+    #[test]
+    fn tema_fica_guardado_e_um_desconhecido_vira_o_do_windows() {
+        use crate::pipe::wide;
+        use windows_sys::Win32::System::Registry::RegDeleteTreeW;
+        let key = format!(r"Software\snout-teste-tema-{}", std::process::id());
+        for theme in Theme::ALL.into_iter().chain([Theme::Dark]) {
+            theme.write(&key).unwrap();
+            assert_eq!(Theme::read(&key), theme);
+        }
+        // O que uma versão mais nova possa ter escrito.
+        prefs::keep(&key, Theme::NAME, Some(9)).unwrap();
+        assert_eq!(Theme::read(&key), Theme::Windows);
+        // SAFETY: o nome termina em zero e a chave é só deste teste.
+        unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&key).as_ptr()) };
+    }
+
     /// Todo texto e o fundo em que ele aparece.
-    fn texts(p: &Palette) -> [(&str, COLORREF, COLORREF); 14] {
+    fn texts(p: &Palette) -> [(&str, COLORREF, COLORREF); 16] {
         [
             ("texto", p.text, p.back),
             ("texto no campo", p.text, p.field),
+            ("texto na linha alternada", p.text, p.stripe),
+            ("secundário na linha alternada", p.muted, p.stripe),
             ("texto sob o mouse", p.text, p.hover),
             ("texto escolhido", p.on_chosen, p.chosen),
             ("secundário", p.muted, p.back),
@@ -387,8 +463,11 @@ pub mod tests {
                 "escuro={}: {steps:?}",
                 p.is_dark
             );
-            // Fraco, mas não a ponto de sumir na linha comum, na escolhida ou na do mouse.
-            for back in [p.back, p.chosen, p.hover] {
+            // A linha alternada fica no meio do caminho: dá para ver, e o mouse em cima dela também.
+            let stripe = gap(p.back, p.stripe).min(gap(p.stripe, p.hover));
+            assert!(stripe >= 6, "escuro={}: {stripe}", p.is_dark);
+            // Fraco, mas não a ponto de sumir na linha comum, na alternada, na escolhida ou na do mouse.
+            for back in [p.back, p.stripe, p.chosen, p.hover] {
                 let gap = gap(p.mark, back);
                 assert!(gap >= 20, "grifo, escuro={}: {gap}", p.is_dark);
             }
