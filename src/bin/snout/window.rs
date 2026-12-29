@@ -7,6 +7,7 @@
 mod bar;
 mod choice;
 mod columns;
+mod dates;
 mod extras;
 mod field;
 mod filters;
@@ -1415,6 +1416,7 @@ impl App {
             WM_TIMER if w == AGAIN => self.rounds.start(false),
             CHANGED => self.rounds.start(true),
             actions::RENAMED => self.renamed_many(w),
+            actions::DATED => self.dated(w),
             CALLED => {
                 // SAFETY: a janela é nossa.
                 unsafe {
@@ -2225,6 +2227,8 @@ impl App {
             }
         } else if action == Action::CopyTo {
             self.transfer(Purpose::Copy, rows);
+        } else if action == Action::Dates {
+            self.change_dates(rows);
         } else if action == Action::CopyTable {
             warn_if(self.copy_table(rows).is_err());
         } else if action == Action::MoveTo {

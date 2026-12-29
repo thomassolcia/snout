@@ -1,6 +1,7 @@
 //! O que dá para fazer com um item achado: abrir, mostrar na pasta, copiar, renomear, excluir, criar atalho.
 
 use crate::batch::{self, Step};
+use crate::dates::{self, Dates, Missed};
 use crate::picker::CHANGED;
 use crate::shell::{self, Bin};
 use snout::fold::to_utf16;
@@ -53,6 +54,8 @@ pub enum Action {
     /// Um atalho na área de trabalho.
     Link,
     Rename,
+    /// Mudar as datas que o disco guarda.
+    Dates,
     Delete,
     /// Excluir sem passar pela Lixeira.
     Erase,
@@ -69,6 +72,7 @@ impl Action {
                 | Self::MoveTo
                 | Self::Link
                 | Self::Rename
+                | Self::Dates
                 | Self::Delete
                 | Self::Erase
         )
@@ -153,9 +157,12 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
             Ok(())
         }
         // Precisam do nome novo, que vem da edição na lista, do processo de `picker` ou das colunas da janela.
-        Action::CopyTable | Action::Rename | Action::CopyTo | Action::MoveTo | Action::Link => {
-            Err(io::ErrorKind::InvalidInput.into())
-        }
+        Action::CopyTable
+        | Action::Dates
+        | Action::Rename
+        | Action::CopyTo
+        | Action::MoveTo
+        | Action::Link => Err(io::ErrorKind::InvalidInput.into()),
     }
 }
 
@@ -330,6 +337,28 @@ pub fn rename_many(rows: &[Row], names: &[String], window: HWND) {
         unsafe {
             PostMessageW(window, CHANGED, 0, 0);
             PostMessageW(window, RENAMED, changed.count(), 0);
+        }
+    });
+}
+
+/// As datas terminaram de mudar. `w` é em quantos.
+pub const DATED: u32 = WM_APP + 23;
+
+static MISSED: Mutex<Option<Missed>> = Mutex::new(None);
+
+pub fn missed_dates() -> Option<Missed> {
+    MISSED.lock().unwrap().take()
+}
+
+pub fn change_dates(rows: &[Row], dates: Dates, window: HWND) {
+    let (rows, window) = (rows.to_vec(), window as isize);
+    in_background(move || {
+        let (done, missed) = dates::write_all(&rows, dates);
+        *MISSED.lock().unwrap() = missed;
+        // SAFETY: as chamadas só deixam recados, e uma janela que já fechou não os recebe.
+        unsafe {
+            PostMessageW(window as HWND, CHANGED, 0, 0);
+            PostMessageW(window as HWND, DATED, done, 0);
         }
     });
 }
@@ -510,7 +539,13 @@ mod tests {
         for action in [Action::Open, Action::Reveal, Action::Copy, Action::CopyPath] {
             assert!(action.may_guess(), "{action:?}");
         }
-        let risky = [Action::Cut, Action::Rename, Action::Delete, Action::Erase];
+        let risky = [
+            Action::Cut,
+            Action::Rename,
+            Action::Dates,
+            Action::Delete,
+            Action::Erase,
+        ];
         let others = [Action::CopyTo, Action::MoveTo, Action::Link];
         for action in risky.into_iter().chain(others) {
             assert!(!action.may_guess(), "{action:?}");

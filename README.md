@@ -57,6 +57,8 @@ O botão direito traz as ações do dia a dia. Renomear acontece na própria lis
 
 "Copiar para" e "Mover para" perguntam a pasta e levam os itens até ela, um ou vários, de qualquer lugar. Quem pergunta e quem copia é um processo à parte, que abre nessa hora e some quando termina. Dentro da janela, a cópia deixava quase 3 MB que só saíam ao fechar. Assim também dá para fechar o Snout no meio de uma cópia grande. O andamento e as perguntas sobre nomes repetidos são os do Explorer.
 
+"Mudar as datas…", no menu Arquivo, troca quando um item foi modificado, criado e aberto pela última vez, em um ou em vários de uma vez. O que ficar em branco não muda. Fica fora do botão direito de propósito: é raro, e o Ctrl+Z do Explorer não desfaz, como a própria tela avisa.
+
 "Copiar outros dados" leva para a área de transferência a pasta de cada item, uma vez só mesmo que vários estejam nela, o nome sem a extensão ou a linha inteira, com o título das colunas, pronta para colar numa planilha. "Abrir o terminal aqui" abre o Terminal do Windows na pasta do item, ou o PowerShell se ele não estiver instalado.
 
 "Criar atalho na área de trabalho" põe lá um atalho para cada item selecionado, com o nome que o Explorer daria. O rodapé avisa quando eles ficam prontos, porque a área de trabalho costuma estar atrás das janelas, e com mais de 15 itens o Snout pergunta antes. Eles também saem do processo à parte: feito dentro da janela, um atalho só já deixava 1,5 MB nela.

@@ -10,6 +10,7 @@ mod asked;
 mod batch;
 #[cfg(windows)]
 mod captures;
+mod dates;
 #[cfg(windows)]
 mod excluded;
 #[cfg(windows)]

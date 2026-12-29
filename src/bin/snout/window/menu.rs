@@ -108,6 +108,7 @@ const FILE: &[Entry] = &[
     Line,
     Item(Act(Action::Link)),
     Item(Act(Action::Rename)),
+    Item(Act(Action::Dates)),
     Item(Act(Action::Delete)),
     Item(Act(Action::Erase)),
     Item(Act(Action::Properties)),
@@ -347,6 +348,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
             Action::Terminal => t.terminal,
             Action::Link => t.link,
             Action::Rename => t.rename,
+            Action::Dates => t.dates_line,
             Action::Delete => t.delete,
             Action::Erase => t.erase,
             Action::Properties => t.properties,
@@ -468,6 +470,7 @@ fn symbol(command: Command) -> u16 {
             Action::Terminal => sign::TERMINAL,
             Action::Link => sign::LINK,
             Action::Rename => sign::RENAME,
+            Action::Dates => sign::DATES,
             Action::Delete => sign::DELETE,
             Action::Erase => sign::ERASE,
             Action::Properties => sign::PROPERTIES,
@@ -1132,9 +1135,13 @@ impl Action {
             // O serviço manda sem nome o item que deixou de existir.
             _ if row.name.is_empty() => false,
             Self::OpenWith => !row.is_dir,
-            Self::Cut | Self::CopyTo | Self::MoveTo | Self::Rename | Self::Delete | Self::Erase => {
-                !row.folder.is_empty()
-            }
+            Self::Cut
+            | Self::CopyTo
+            | Self::MoveTo
+            | Self::Rename
+            | Self::Dates
+            | Self::Delete
+            | Self::Erase => !row.folder.is_empty(),
             _ => true,
         };
         match rows {

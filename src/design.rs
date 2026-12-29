@@ -68,6 +68,7 @@ pub const OPTIONS_WIDE: i32 = 560;
 pub const ORGANIZE_WIDE: i32 = 620;
 pub const MORE_WIDE: i32 = 620;
 pub const RENAME_WIDE: i32 = 720;
+pub const DATES_WIDE: i32 = 460;
 pub const HELP_WIDE: i32 = 880;
 /// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
 pub const EXAMPLE_WIDE: i32 = 148;
@@ -95,6 +96,8 @@ pub mod sign {
     pub const REVEAL: u16 = 0xE838;
     pub const LINK: u16 = 0xE71B;
     pub const RENAME: u16 = 0xE8AC;
+    /// Um calendário com um relógio.
+    pub const DATES: u16 = 0xEC92;
     pub const DELETE: u16 = 0xE74D;
     /// Do que apaga sem volta.
     pub const ERASE: u16 = 0xE75C;
@@ -276,7 +279,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 20] = [
+    const FOLLOWERS: [&str; 21] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -284,6 +287,7 @@ mod tests {
         "bin/snout/window/bar.rs",
         "bin/snout/window/choice.rs",
         "bin/snout/window/columns.rs",
+        "bin/snout/window/dates.rs",
         "bin/snout/window/extras.rs",
         "bin/snout/window/field.rs",
         "bin/snout/window/filters.rs",

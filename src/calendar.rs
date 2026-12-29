@@ -136,14 +136,95 @@ pub fn date(day: Day) -> (i64, i64, i64) {
     )
 }
 
+/// Um relógio de parede: ano, mês, dia, hora, minuto e segundo.
+pub type Clock = [u16; 6];
+
+/// Lê uma data com a hora do jeito que ela aparece na região da pessoa, ou com o ano na frente em qualquer uma. Sem hora, é o começo do dia. Fora dos anos que a lista sabe mostrar, não vale.
+pub fn read_clock(text: &str, habits: Habits) -> Option<Clock> {
+    let text = text.trim().to_lowercase();
+    let (mut numbers, mut half) = (Vec::new(), None);
+    for word in text.split(|c: char| c.is_whitespace() || "/-.:,".contains(c)) {
+        // O `T` que o formato internacional põe entre a data e a hora.
+        for word in word.split('t').filter(|word| !word.is_empty()) {
+            match word {
+                "am" | "a" if half.is_none() => half = Some(0),
+                "pm" | "p" if half.is_none() => half = Some(12),
+                "m" if half.is_some() => {}
+                word if word.len() <= 4 && half.is_none() => {
+                    let is_number = word.bytes().all(|b| b.is_ascii_digit());
+                    numbers.push((is_number.then(|| word.parse::<u16>().ok())??, word.len()));
+                }
+                _ => return None,
+            }
+        }
+    }
+    let ([a, b, c], rest) = numbers.split_first_chunk()?;
+    let [year, month, day_at] = match (a.1, habits.month_first) {
+        (4, _) => [a, b, c],
+        (_, true) => [c, a, b],
+        (_, false) => [c, b, a],
+    };
+    if year.1 != 4 || !(1970..2106).contains(&year.0) {
+        return None;
+    }
+    day(year.0 as i64, month.0 as i64, day_at.0 as i64)?;
+    let mut hour = [0; 3];
+    if rest.len() > hour.len() || (rest.len() < 2 && (!rest.is_empty() || half.is_some())) {
+        return None;
+    }
+    for (place, number) in hour.iter_mut().zip(rest) {
+        *place = number.0;
+    }
+    if let Some(half) = half {
+        if !(1..=12).contains(&hour[0]) {
+            return None;
+        }
+        hour[0] = hour[0] % 12 + half;
+    }
+    let is_real = hour[0] < 24 && hour[1] < 60 && hour[2] < 60;
+    is_real.then_some([year.0, month.0, day_at.0, hour[0], hour[1], hour[2]])
+}
+
 #[cfg(windows)]
-pub use here::local_time;
+pub use here::{clock_of, local_time, ticks_of};
 
 #[cfg(windows)]
 mod here {
+    use super::Clock;
     use crate::build::EPOCH;
     use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    use windows_sys::Win32::System::Time::{
+        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
+        TzSpecificLocalTimeToSystemTime,
+    };
+
+    /// A hora deste computador num instante do disco, que conta de 100 em 100 nanossegundos desde 1601.
+    pub fn clock_of(ticks: u64) -> Option<Clock> {
+        let at = local_time((ticks / 10_000_000).checked_sub(EPOCH)?)?;
+        Some([
+            at.wYear, at.wMonth, at.wDay, at.wHour, at.wMinute, at.wSecond,
+        ])
+    }
+
+    /// O instante do disco em que o relógio deste computador marcava isto, com o horário de verão da época.
+    pub fn ticks_of([year, month, day, hour, minute, second]: Clock) -> Option<u64> {
+        let at = SYSTEMTIME {
+            wYear: year,
+            wMonth: month,
+            wDay: day,
+            wHour: hour,
+            wMinute: minute,
+            wSecond: second,
+            ..Default::default()
+        };
+        let (mut utc, mut file) = (SYSTEMTIME::default(), FILETIME::default());
+        // SAFETY: as funções só leem uma estrutura e preenchem a outra, e fuso nulo quer dizer o deste computador.
+        let ok = unsafe {
+            TzSpecificLocalTimeToSystemTime(std::ptr::null(), &at, &mut utc) != 0
+                && SystemTimeToFileTime(&utc, &mut file) != 0
+        };
+        ok.then_some((file.dwHighDateTime as u64) << 32 | file.dwLowDateTime as u64)
+    }
 
     /// O relógio deste computador num instante, em segundos desde 1970.
     pub fn local_time(seconds: u64) -> Option<SYSTEMTIME> {
@@ -185,6 +266,63 @@ fn local_day(seconds: u64) -> Day {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_com_hora_e_lida_como_a_regiao_escreve() {
+        let month_first = Habits {
+            month_first: true,
+            ..Default::default()
+        };
+        let here = Habits::default();
+        for (text, habits, wanted) in [
+            ("15/06/2024 14:30:05", here, Some([2024, 6, 15, 14, 30, 5])),
+            (" 5.6.2024  9:07 ", here, Some([2024, 6, 5, 9, 7, 0])),
+            ("15/06/2024", here, Some([2024, 6, 15, 0, 0, 0])),
+            (
+                "6/15/2024 2:30 PM",
+                month_first,
+                Some([2024, 6, 15, 14, 30, 0]),
+            ),
+            (
+                "6/15/2024 12:05 a. m.",
+                month_first,
+                Some([2024, 6, 15, 0, 5, 0]),
+            ),
+            (
+                "2024-06-15T14:30:05",
+                month_first,
+                Some([2024, 6, 15, 14, 30, 5]),
+            ),
+            ("29/02/2023", here, None),
+            ("31/12/1969", here, None),
+            ("01/01/2106", here, None),
+            ("15/06/24", here, None),
+            ("15/06", here, None),
+            ("15/06/2024 14", here, None),
+            ("15/06/2024 24:00", here, None),
+            ("15/06/2024 14:30 pm", here, None),
+            ("15/06/2024 pm", here, None),
+            ("15/06/2024 14:60", here, None),
+            ("15/06/2024 1:2:3:4", here, None),
+            ("15/06/99999", here, None),
+            ("amanhã", here, None),
+            ("", here, None),
+        ] {
+            assert_eq!(read_clock(text, habits), wanted, "{text}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hora_daqui_vira_instante_e_volta() {
+        for clock in [
+            [1970, 1, 3, 0, 0, 0],
+            [2024, 6, 15, 14, 30, 5],
+            [2105, 12, 30, 23, 59, 59],
+        ] {
+            assert_eq!(clock_of(ticks_of(clock).unwrap()), Some(clock));
+        }
+    }
 
     #[test]
     fn dias_vao_e_voltam() {
