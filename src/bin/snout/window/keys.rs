@@ -66,6 +66,7 @@ pub const FACTORY: &[(Command, HotKey)] = &[
     (Options, on(CTRL, VK_P)),
     (Export, on(CTRL, VK_S)),
     (Exit, on(ALT, VK_F4)),
+    (NewWindow, on(CTRL, VK_N)),
 ];
 
 /// Pôr e tirar dos favoritos é o mesmo gesto, e por isso a mesma tecla.

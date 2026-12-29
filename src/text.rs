@@ -149,6 +149,7 @@ pub struct Text {
     pub text_size: &'static str,
     /// Aumentar, diminuir e voltar ao normal.
     pub zooms: [&'static str; 3],
+    pub new_window: &'static str,
 
     pub help_title: &'static str,
     /// Como se busca e o que fazer com os exemplos.
@@ -397,6 +398,7 @@ static PORTUGUESE: Text = Text {
     themes: ["O do &Windows", "&Claro", "&Escuro"],
     text_size: "Tamanho do te&xto",
     zooms: ["&Aumentar", "&Diminuir", "&Normal"],
+    new_window: "Nova &janela",
 
     help_title: "Como buscar",
     help_notes: [
@@ -676,6 +678,7 @@ static ENGLISH: Text = Text {
     themes: ["Same as &Windows", "&Light", "&Dark"],
     text_size: "Te&xt size",
     zooms: ["&Larger", "&Smaller", "&Normal"],
+    new_window: "&New window",
 
     help_title: "How to search",
     help_notes: [

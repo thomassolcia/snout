@@ -10,7 +10,7 @@ O nome é focinho em inglês: ele fareja o arquivo e aponta onde está.
 
 ## Como funciona
 
-São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não fica escondida na bandeja. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar. A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar encerra o processo.
+São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não fica escondida na bandeja. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar. A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar a última janela encerra o processo.
 
 ### O índice
 
@@ -165,6 +165,10 @@ Os ícones de programas e atalhos saem direto dos arquivos. Pedir ao Explorer se
 
 Ctrl com a roda do mouse, Ctrl++ e Ctrl+- mudam o texto da lista, de 80% a 200% do tamanho que ele tem no Windows, e Ctrl+0 volta ao normal. As linhas e as colunas de tamanho, tipo e data acompanham, e o que estava na tela continua nela. Depois do maior tamanho, a roda passa para as miniaturas, e girando de volta a lista reaparece como estava. O tamanho fica guardado e vale para todas as janelas.
 
+### Várias janelas
+
+Ctrl+N abre outra janela, com a busca vazia e o jeito da que estava na frente, e cada uma tem a sua busca, o seu filtro e a sua ordem. O título traz a busca, para dar para saber qual é qual na barra de tarefas. Todas ficam no mesmo processo: medido aqui, a segunda somou 0,2 MB, e num processo só dela somaria outros 4,4. O que se muda em Opções, nos favoritos ou no tema vale para todas na hora. Quem prefere abrir uma janela nova por fora, num atalho por exemplo, usa `snout.exe --new`.
+
 ### O visual
 
 As cores são grafite e âmbar. O âmbar cheio marca só onde a pessoa está e o que ela escolheu, e o trecho buscado aparece grifado no nome e na pasta num tom mais fraco, porque se repete em todas as linhas. As medidas, os cantos, as cores e o porquê de cada regra estão em [docs/design.md](docs/design.md). Elas valem para todas as telas e para o instalador. Nos menus só a pintura é nossa: o texto, o teclado e os submenus continuam com o Windows, e o "Mais opções do Windows" fica inteiro com ele, porque o conteúdo é de outros programas. O tema acompanha o do Windows ou fica sempre no claro ou no escuro, conforme o que se escolhe em Opções ou em Exibir > Tema, e no alto contraste valem as cores que a pessoa escolheu lá. Nesse modo os menus são desenhados pelo próprio Windows e ficam sem ícones. A janela principal, a grade, a ajuda, as opções, a tela de organizar favoritos, os avisos, o instalador e o menu Editar foram conferidos com ele ligado, no tema Aquático, inclusive ligando e desligando com o Snout aberto. Os textos ficam em português quando o Windows está em português e em inglês nos demais.
@@ -302,6 +306,7 @@ Tudo o que o campo de busca entende:
 | Alt+↓ | mostra as últimas buscas |
 | Ctrl+D | põe a busca atual nos favoritos, ou tira |
 | Ctrl+Shift+D | organiza os favoritos |
+| Ctrl+N | abre outra janela |
 | Ctrl+S | exporta a lista |
 | Ctrl+P | abre as opções |
 | Tab | passa pela busca, pelos filtros, pela lista e pelo texto do painel |

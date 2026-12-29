@@ -33,6 +33,8 @@ mod settings;
 #[cfg(windows)]
 mod shell;
 #[cfg(windows)]
+mod start;
+#[cfg(windows)]
 mod tastes;
 #[cfg(windows)]
 mod thumbs;
@@ -55,7 +57,8 @@ fn main() -> std::process::ExitCode {
         }
         Some(pdf::ARGUMENT) => pdf::answer(args),
         Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
-        _ => window::run(),
+        Some("--new") => window::run(start::Start::window()),
+        _ => window::run(start::Start::default()),
     };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

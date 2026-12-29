@@ -12,6 +12,7 @@ use snout::fold::to_utf16;
 use snout::paint;
 use snout::panel::explain;
 use snout::pipe::wide;
+use snout::prefs;
 use snout::setup::SETTINGS;
 use snout::text::{Text, text};
 use std::cell::{Cell, RefCell};
@@ -71,6 +72,8 @@ impl App {
     /// Abre a tela, já no favorito que está na janela, e só volta quando ela fecha.
     pub fn organize(&self) {
         super::warn_if(Organizer::show(self).is_err());
+        // A estrela das outras janelas pode ter mudado.
+        prefs::announce();
     }
 }
 

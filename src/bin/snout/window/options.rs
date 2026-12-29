@@ -15,6 +15,7 @@ use snout::hotkey::{self, Flaw, HotKey};
 use snout::paint;
 use snout::panel::explain;
 use snout::pipe::wide;
+use snout::prefs;
 use snout::setup::SETTINGS;
 use snout::text::{Text, plain, text};
 use snout::theme::Theme;
@@ -363,18 +364,20 @@ impl App {
     }
 
     /// Relê as pastas que ficam de fora e, se mudaram, refaz a busca.
-    fn leave_out(&self, folders: &[String]) {
+    pub fn leave_out(&self, folders: &[String]) {
         if *self.without.borrow() != folders {
             self.without.replace(folders.to_vec());
             self.search();
+            prefs::announce();
         }
     }
 
     /// Passa a acompanhar estas pastas de rede. As que saíram somem da busca na mesma rodada.
-    fn share(&self, folders: &[String]) {
+    pub fn share(&self, folders: &[String]) {
         if self.rounds.change(folders) {
             self.watch_network(false);
             self.rounds.start(false);
+            prefs::announce();
         }
     }
 }

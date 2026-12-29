@@ -12,6 +12,7 @@ use crate::actions::Action;
 use crate::favorites::{self, Favorite};
 use crate::history;
 use crate::shell::{self, ShellMenu};
+use crate::start::Start;
 use snout::design::{SEARCH as LENS, STAR, sign};
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
@@ -66,6 +67,7 @@ pub enum Command {
     Colors(Theme),
     /// O tamanho do texto da lista.
     Text(Zoom),
+    NewWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,6 +107,7 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Erase)),
     Item(Act(Action::Properties)),
     Line,
+    Item(NewWindow),
     Item(Export),
     Item(Options),
     Item(Exit),
@@ -370,6 +373,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Exit => t.exit,
         Colors(theme) => t.themes[theme as usize],
         Command::Text(zoom) => t.zooms[zoom as usize],
+        NewWindow => t.new_window,
     }
 }
 
@@ -445,6 +449,7 @@ fn symbol(command: Command) -> u16 {
         Command::Text(Zoom::Larger) => sign::TEXT_UP,
         Command::Text(Zoom::Smaller) => sign::TEXT_DOWN,
         Command::Text(Zoom::Normal) => sign::TEXT_BACK,
+        NewWindow => sign::NEW_WINDOW,
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
         | Again(_)
@@ -848,7 +853,10 @@ impl App {
                     self.write(search);
                 }
             }
-            KeepHistory => self.keeps_history.set(!self.keeps_history.get()),
+            KeepHistory => {
+                self.keeps_history.set(!self.keeps_history.get());
+                self.spread();
+            }
             ClearHistory => history::clear(SETTINGS),
             AddFavorite | RemoveFavorite => self.toggle_favorite(),
             Organize => self.organize(),
@@ -869,6 +877,7 @@ impl App {
             FilterBar => {
                 self.has_filters.set(!self.has_filters.get());
                 self.arrange();
+                self.spread();
             }
             Preview => self.toggle_pane(),
             OnTop => self.keep_on_top(!self.is_on_top.get()),
@@ -889,6 +898,7 @@ impl App {
                 prefs::announce();
             }
             Command::Text(zoom) => self.zoom(zoom),
+            NewWindow => self.new_window(Start::window()),
         }
     }
 

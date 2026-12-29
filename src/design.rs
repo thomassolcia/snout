@@ -130,6 +130,7 @@ pub mod sign {
     pub const TEXT_UP: u16 = 0xE8E8;
     pub const TEXT_DOWN: u16 = 0xE8E7;
     pub const TEXT_BACK: u16 = 0xE8D2;
+    pub const NEW_WINDOW: u16 = 0xE78B;
 
     pub const EVERYTHING: u16 = 0xE71D;
     pub const FOLDER: u16 = 0xE8B7;

@@ -32,6 +32,7 @@ use crate::network::{self, Rounds};
 use crate::picker::{CHANGED, EXPORTED, LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
+use crate::start::{Place, Start, title};
 use crate::tastes::{NORMAL, Tastes};
 use crate::thumbs::Thumbs;
 use columns::Column;
@@ -49,11 +50,11 @@ use snout::hotkey::{self, HotKey};
 use snout::kind::Kind;
 use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
 use snout::pipe::wide;
-use snout::prefs::RELOAD;
+use snout::prefs::{self, RELOAD};
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
 use snout::server::SHARED_REST;
-use snout::setup::{self, CALLED, SETTINGS, WINDOW};
+use snout::setup::{CALLED, SETTINGS, WINDOW};
 use snout::terms::{self, What};
 use snout::text::{Text, plain, text};
 use snout::theme::{self, Palette};
@@ -63,14 +64,16 @@ use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, DC_BRUSH, DeleteObject, EndPaint, ExcludeClipRect, GetDC, GetStockObject, HBRUSH,
-    HDC, HFONT, InvalidateRect, MapWindowPoints, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE,
-    RDW_INVALIDATE, RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor,
-    SetDCBrushColor, SetTextColor,
+    BeginPaint, DC_BRUSH, DeleteObject, EndPaint, ExcludeClipRect, GetDC, GetMonitorInfoW,
+    GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MapWindowPoints, MonitorFromWindow, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
+    RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetDCBrushColor,
+    SetTextColor,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
@@ -249,12 +252,79 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key as i32) < 0 }
 }
 
-pub fn run() -> io::Result<()> {
-    // SAFETY: chamadas comuns da interface do Windows, todas na thread principal. Os textos de `w!` são constantes.
+/// As janelas abertas a partir de outra, cada uma na thread dela.
+static OTHERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// Abre a primeira janela, ou entrega o pedido à que já estiver aberta, e só volta quando a última fechar.
+pub fn run(start: Start) -> io::Result<()> {
+    if start.hand_over() {
+        return Ok(());
+    }
+    // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
+    std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
+    let result = open(start);
+    loop {
+        // Uma delas pode abrir mais uma enquanto se espera, e por isso a lista não fica presa durante a espera.
+        let other = OTHERS.lock().unwrap().pop();
+        let Some(other) = other else { break };
+        _ = other.join();
+    }
+    actions::finish();
+    result
+}
+
+/// Abre mais uma janela neste mesmo processo.
+fn open_another(start: Start) {
+    let window = std::thread::spawn(|| {
+        warn_if(open(start).is_err());
+        // Com outra janela aberta o processo continua, e o que era desta não precisa continuar com ele.
+        snout::memory::give_back();
+    });
+    let mut others = OTHERS.lock().unwrap();
+    others.retain(|other| !other.is_finished());
+    others.push(window);
+}
+
+/// Onde pôr uma janela para ela não cobrir a que está na frente: um passo para baixo e para o lado ou, sem lugar na tela, de volta ao canto.
+fn cascade(front: RECT, step: i32, screen: RECT) -> [i32; 4] {
+    let (wide, tall) = (front.right - front.left, front.bottom - front.top);
+    let (mut left, mut top) = (front.left + step, front.top + step);
+    if left + wide > screen.right {
+        left = screen.left;
+    }
+    if top + tall > screen.bottom {
+        top = screen.top;
+    }
+    [left, top, left + wide, top + tall]
+}
+
+/// O lugar da próxima janela, se já houver uma.
+fn beside_front() -> Option<[i32; 4]> {
+    let mut now = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    let mut screen = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a classe é constante e as estruturas têm o tamanho informado. Uma janela que feche no meio só faz as chamadas falharem.
     unsafe {
-        if setup::show_window() {
-            return Ok(());
+        let front = FindWindowW(WINDOW, std::ptr::null());
+        let monitor = MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST);
+        if GetWindowPlacement(front, &mut now) == 0 || GetMonitorInfoW(monitor, &mut screen) == 0 {
+            return None;
         }
+        let step = (EDGE + SMALL) * dpi_of(front) as i32 / 96;
+        Some(cascade(now.rcNormalPosition, step, screen.rcWork))
+    }
+}
+
+/// Uma janela, do começo ao fim. Tudo o que é dela fica nesta thread e sai da memória quando ela fecha.
+fn open(start: Start) -> io::Result<()> {
+    let place = beside_front();
+    // SAFETY: chamadas comuns da interface do Windows, todas nesta thread. Os textos de `w!` são constantes.
+    unsafe {
         theme::follow_in_menus();
         // Também vale para a lista de ícones do sistema.
         shell::start();
@@ -273,9 +343,8 @@ pub fn run() -> io::Result<()> {
             lpszClassName: WINDOW,
             ..Default::default()
         };
-        if RegisterClassExW(&class) == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        // Da segunda janela em diante a classe já existe, e se faltar de verdade quem reclama é a linha seguinte.
+        RegisterClassExW(&class);
         let window = CreateWindowExW(
             0,
             WINDOW,
@@ -330,10 +399,14 @@ pub fn run() -> io::Result<()> {
         if filters.contains(&std::ptr::null_mut()) {
             return Err(io::Error::last_os_error());
         }
-        let saved = Settings::load(SETTINGS).unwrap_or(FIRST);
-        let order = Order::ALL.get(saved.order as usize);
+        let mut saved = Settings::load(SETTINGS).unwrap_or(FIRST);
+        if place.is_some() {
+            (saved.place, saved.is_maximized) = (place, false);
+        }
+        let order = *Order::ALL.get(saved.order as usize).unwrap_or(&Order::Name);
+        let order = start.order.unwrap_or((order, saved.is_descending));
         let target = window as isize;
-        let app = Box::leak(Box::new(App {
+        let raw = Box::into_raw(Box::new(App {
             window,
             edit,
             list,
@@ -344,7 +417,7 @@ pub fn run() -> io::Result<()> {
             }),
             view: RefCell::default(),
             serial: Cell::new(1),
-            order: Cell::new((*order.unwrap_or(&Order::Name), saved.is_descending)),
+            order: Cell::new(order),
             kind: Cell::new(None),
             columns: RefCell::new(columns::chosen_columns(saved.shown)),
             widths: Cell::new(saved.widths),
@@ -400,6 +473,7 @@ pub fn run() -> io::Result<()> {
             dpi: Cell::new(dpi_of(window)),
             tastes: Cell::new(Tastes::load(SETTINGS)),
         }));
+        let app: &App = &*raw;
         app.prepare();
         SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *app) as isize);
         popup::follow_frames();
@@ -409,7 +483,9 @@ pub fn run() -> io::Result<()> {
         if app.look.get().is_grid() {
             app.apply_look();
         }
-        if app.order.get() != (Order::Name, false) || !app.without.borrow().is_empty() {
+        if start.kind.is_some() || !start.text.is_empty() {
+            app.begin(&start);
+        } else if app.order.get() != (Order::Name, false) || !app.without.borrow().is_empty() {
             // A thread que fala com o serviço começa sozinha por tudo, na ordem dos nomes.
             app.search();
         }
@@ -418,8 +494,6 @@ pub fn run() -> io::Result<()> {
         app.rounds.start(false);
         app.watch_network(false);
         SetFocus(edit);
-        // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
-        std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
@@ -430,9 +504,10 @@ pub fn run() -> io::Result<()> {
                 DispatchMessageW(&message);
             }
         }
+        // A janela já não existe, e com ela foi embora quem ainda poderia usar este endereço.
+        drop(Box::from_raw(raw));
     }
     shell::stop();
-    actions::finish();
     Ok(())
 }
 
@@ -457,6 +532,26 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             app.cover_line();
         }
         result
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // SAFETY: as janelas e os menus que usavam tudo isto já foram destruídos, e as chamadas recusam o que nunca chegou a ser criado.
+        unsafe {
+            for font in self.fonts.get() {
+                DeleteObject(font);
+            }
+            for icon in self.badges.get() {
+                DestroyIcon(icon);
+            }
+            for images in [self.spacer.get(), self.blank.get()] {
+                if images != 0 {
+                    ImageList_Destroy(images);
+                }
+            }
+            DeleteObject(self.menu_back.get());
+        }
     }
 }
 
@@ -589,6 +684,16 @@ impl App {
     }
 
     fn save(&self) {
+        self.save_settings();
+        let last = self
+            .trail
+            .borrow_mut()
+            .closed(self.has_results(), Instant::now());
+        self.remember(last);
+    }
+
+    /// Guarda como a janela está agora.
+    fn save_settings(&self) {
         self.keep_widths();
         let mut now = WINDOWPLACEMENT {
             length: size_of::<WINDOWPLACEMENT>() as u32,
@@ -617,11 +722,40 @@ impl App {
             preview: self.pane.width(),
         };
         settings.save(SETTINGS);
-        let last = self
-            .trail
-            .borrow_mut()
-            .closed(self.has_results(), Instant::now());
-        self.remember(last);
+    }
+
+    /// Guarda o que vale para todas as janelas e avisa as outras.
+    fn spread(&self) {
+        self.save_settings();
+        prefs::announce();
+    }
+
+    /// Mais uma janela, com o jeito desta.
+    fn new_window(&self, start: Start) {
+        self.save_settings();
+        open_another(start);
+    }
+
+    /// Faz a busca que veio de fora.
+    fn begin(&self, start: &Start) {
+        if let Some(order) = start.order
+            && self.order.replace(order) != order
+        {
+            self.mark_order();
+        }
+        self.show_search(&start.text, start.kind);
+    }
+
+    /// Um pedido de quem abriu o Snout de novo.
+    fn asked_from_outside(&self, start: Start) {
+        // SAFETY: a chamada só consulta.
+        let is_busy = unsafe { IsWindowEnabled(self.window) == 0 };
+        // Com outra tela aberta por cima, trocar a busca por baixo dela passaria sem ninguém ver.
+        if start.place == Place::Window || is_busy {
+            return self.new_window(start);
+        }
+        self.come_forward();
+        self.begin(&start);
     }
 
     fn remember(&self, search: Option<String>) {
@@ -703,6 +837,17 @@ impl App {
             // O mesmo aviso que o Windows manda quando o tema é o dele, para a tela que estiver aberta por cima também trocar de roupa.
             // SAFETY: as janelas são desta thread, e o aviso não leva endereço.
             unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(theme_changed), 0) };
+        }
+        if let Some(saved) = Settings::load(SETTINGS) {
+            self.keeps_history.set(saved.keeps_history);
+            if self.has_filters.replace(saved.has_filters) != saved.has_filters {
+                self.arrange();
+            }
+        }
+        self.check_star();
+        self.leave_out(&excluded::load(SETTINGS).unwrap_or_default());
+        if let Ok(folders) = network::load(SETTINGS) {
+            self.share(&folders);
         }
         let new = Tastes::load(SETTINGS);
         let old = self.tastes.replace(new);
@@ -1316,19 +1461,9 @@ impl App {
             CHANGED => self.rounds.start(true),
             RELOAD => self.reload(),
             CALLED => {
-                // SAFETY: a janela é nossa.
-                unsafe {
-                    if IsWindowEnabled(self.window) == 0 {
-                        // Há outra aberta por cima, e é ela que espera uma resposta.
-                        SetForegroundWindow(GetLastActivePopup(self.window));
-                        return Some(0);
-                    }
-                    if IsIconic(self.window) != 0 {
-                        ShowWindow(self.window, SW_RESTORE);
-                    }
-                    SetForegroundWindow(self.window);
+                if self.come_forward() {
+                    self.focus_search();
                 }
-                self.focus_search();
             }
             WM_SIZE => {
                 let is_hidden = w as u32 == SIZE_MINIMIZED;
@@ -1342,7 +1477,14 @@ impl App {
                 // SAFETY: a janela é nossa.
                 unsafe { SetFocus(self.edit) };
             }
-            WM_COPYDATA => return Some(self.folder_sent(w, l) as LRESULT),
+            WM_COPYDATA => {
+                // SAFETY: esta é a mensagem de onde ele tira o pedido.
+                if let Some(start) = unsafe { Start::received(l) } {
+                    self.asked_from_outside(start);
+                    return Some(1);
+                }
+                return Some(self.folder_sent(w, l) as LRESULT);
+            }
             WM_COMMAND if l == 0 => self.picked((w & 0xFFFF) as u32),
             WM_COMMAND if self.is_filter(l as HWND) => {
                 if (w >> 16) as u32 != BN_CLICKED {
@@ -1563,6 +1705,8 @@ impl App {
             unsafe { InvalidateRect(self.edit, std::ptr::null(), 1) };
         }
         self.check_star();
+        // SAFETY: a janela é nossa e o texto termina em zero.
+        unsafe { SetWindowTextW(self.window, title(&text).as_ptr()) };
         let (order, descending) = self.order.get();
         self.serial.set(self.client.search(Search {
             text,
@@ -1864,7 +2008,7 @@ impl App {
         };
         let change = favorites::toggle(SETTINGS, &this, &mut self.lost.borrow_mut());
         match change {
-            Ok(Change::Added | Change::Removed) => self.check_star(),
+            Ok(Change::Added | Change::Removed) => prefs::announce(),
             Ok(Change::Full) => {
                 let most = favorites::MOST.to_string();
                 let title = text().full_favorites.replace('*', &most);
@@ -1875,13 +2019,33 @@ impl App {
     }
 
     fn open_favorite(&self, this: &Favorite) {
+        self.show_search(&this.search, this.kind);
+    }
+
+    fn show_search(&self, text: &str, kind: Option<Kind>) {
         let old = self.serial.get();
-        self.mark_filter(this.kind);
-        self.write(&this.search);
+        self.mark_filter(kind);
+        self.write(text);
         // Um campo que já estava vazio e continua vazio não avisa que mudou, e aí só o filtro é novo.
         if self.serial.get() == old {
             self.search();
         }
+    }
+
+    /// Traz a janela para a frente. Devolve se é ela que fica com o teclado, e não outra tela aberta por cima, que ainda espera uma resposta.
+    fn come_forward(&self) -> bool {
+        // SAFETY: a janela é nossa.
+        unsafe {
+            if IsWindowEnabled(self.window) == 0 {
+                SetForegroundWindow(GetLastActivePopup(self.window));
+                return false;
+            }
+            if IsIconic(self.window) != 0 {
+                ShowWindow(self.window, SW_RESTORE);
+            }
+            SetForegroundWindow(self.window);
+        }
+        true
     }
 
     fn focus_search(&self) {
@@ -2243,6 +2407,26 @@ mod tests {
             next_order(newest, Order::Modified),
             (Order::Modified, false)
         );
+    }
+
+    #[test]
+    fn janela_nova_nao_cobre_a_da_frente() {
+        let rect = |[left, top, right, bottom]: [i32; 4]| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let screen = rect([0, 0, 1920, 1040]);
+        let next = |front| cascade(rect(front), 32, screen);
+        assert_eq!(next([100, 100, 1200, 760]), [132, 132, 1232, 792]);
+        // Sem lugar embaixo ou do lado, volta ao começo da tela nessa direção.
+        assert_eq!(next([100, 360, 1200, 1020]), [132, 0, 1232, 660]);
+        assert_eq!(next([800, 100, 1900, 760]), [0, 132, 1100, 792]);
+        // Num monitor à esquerda do principal, continua nele.
+        let left = rect([-1920, 0, 0, 1040]);
+        let front = rect([-1110, 390, -10, 1040]);
+        assert_eq!(cascade(front, 32, left), [-1920, 0, -820, 650]);
     }
 
     #[test]
