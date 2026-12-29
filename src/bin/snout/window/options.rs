@@ -6,7 +6,8 @@
 
 use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::menu::{self, Command};
-use super::{App, is_down, send};
+use super::press::{self, Press};
+use super::{App, send};
 use crate::picker::Purpose;
 use crate::tastes::Taste;
 use crate::{excluded, network};
@@ -42,12 +43,15 @@ enum Block {
     Boxes(fn(&Text) -> &'static str, &'static [Command]),
     /// Uma escolha entre várias, lado a lado.
     Choice(fn(&Text) -> &'static str, &'static [Command]),
+    /// O que tem uma tela só para si, com uma linha que diz o que há nela e o botão que a abre.
+    Shortcuts,
 }
 
 /// O que há em cada parte, na ordem de `Text::parts`.
 const PARTS: [&[Block]; 3] = [
     &[
         Block::Key,
+        Block::Shortcuts,
         Block::Choice(
             |t| t.theme,
             &[
@@ -89,6 +93,7 @@ impl Block {
             Self::Folders(_) => LISTS_NEWS + LINE,
             Self::Boxes(_, all) => TITLE + ROW * all.len() as i32,
             Self::Choice(..) => TITLE + ROW,
+            Self::Shortcuts => TITLE + BUTTON,
         }
     }
 }
@@ -122,6 +127,7 @@ const CLOSE: usize = 3;
 /// A lista, o botão de pôr e o de tirar, primeiro da parte de cima.
 const LISTS: [[usize; 3]; 2] = [[4, 5, 6], [7, 8, 9]];
 const PARTS_LIST: usize = 10;
+const SHORTCUTS: usize = 11;
 const FIRST_SWITCH: usize = 20;
 /// Cada lista de pastas, na ordem em que aparecem.
 #[derive(Clone, Copy, PartialEq)]
@@ -278,6 +284,14 @@ impl Maker<'_> {
         [key, forget, self.line("", INSIDE + BUTTON + TIGHT)]
     }
 
+    fn shortcuts(&mut self, t: &Text) {
+        self.title(t.shortcuts_title);
+        let about = self.form.line(t.shortcuts_about);
+        let wide = ROOM - BUTTON_WIDTH - SMALL;
+        self.put(about, [LEFT, self.top + TITLE, wide, BUTTON]);
+        self.button(t.shortcuts_change, SHORTCUTS, TITLE);
+    }
+
     fn folders(&mut self, which: Which, t: &Text) -> Folders {
         let [list, add, take] = LISTS[which as usize];
         self.title(which.title(t));
@@ -361,13 +375,6 @@ fn reason(t: &Text, flaw: &Flaw, name: &str) -> String {
     }
 }
 
-/// As teclas de apoio que estão apertadas, enquanto falta a principal.
-fn held(ctrl: bool, alt: bool, shift: bool) -> String {
-    let marks = [(ctrl, "Ctrl + "), (alt, "Alt + "), (shift, "Shift + ")];
-    let marks = marks.iter().filter(|m| m.0).map(|m| m.1);
-    marks.chain(["…"]).collect()
-}
-
 impl App {
     /// Abre a tela e só volta quando ela fecha.
     pub fn options(&self) {
@@ -426,6 +433,7 @@ impl<'a> Options<'a> {
                     Block::Folders(which) => folders.push(maker.folders(*which, t)),
                     Block::Boxes(title, all) => maker.switches(title(t), all, false, t),
                     Block::Choice(title, all) => maker.switches(title(t), all, true, t),
+                    Block::Shortcuts => maker.shortcuts(t),
                 }
                 maker.top += block.tall() + LARGE;
             }
@@ -471,35 +479,21 @@ impl<'a> Options<'a> {
         }
         super::repaint(self.form.window);
     }
-    /// Uma tecla com o campo da combinação em foco. As que servem para andar pela tela continuam servindo.
+    /// Uma tecla com o campo da combinação em foco. Devolve se ela já foi atendida.
     fn catch(&self, message: u32, key: VIRTUAL_KEY, l: LPARAM) -> bool {
-        let (ctrl, alt, shift) = (is_down(VK_CONTROL), is_down(VK_MENU), is_down(VK_SHIFT));
-        match message {
-            WM_KEYDOWN | WM_SYSKEYDOWN => {}
-            WM_KEYUP | WM_SYSKEYUP => {
+        match press::read(message, key, l) {
+            Press::Pass => return false,
+            Press::Again => {}
+            Press::Released { is_ours } => {
                 self.write_key();
-                // Soltar o Alt sozinho abriria o menu da janela.
-                return message == WM_SYSKEYUP || key == VK_MENU;
+                return is_ours;
             }
-            _ => return false,
-        }
-        let is_plain = !ctrl && !alt;
-        match key {
-            VK_TAB | VK_ESCAPE | VK_RETURN if is_plain => return false,
-            VK_F4 if alt && !ctrl && !shift => return false,
-            VK_BACK | VK_DELETE if is_plain => self.change_key(None),
-            VK_CONTROL | VK_MENU | VK_SHIFT => {
+            Press::Clear => self.change_key(None),
+            Press::Held(line) => {
                 // SAFETY: o campo é nosso e o texto termina em zero.
-                unsafe { SetWindowTextW(self.key, wide(&held(ctrl, alt, shift)).as_ptr()) };
+                unsafe { SetWindowTextW(self.key, wide(&line).as_ptr()) };
             }
-            // A tecla continua apertada, e isto é só a repetição dela.
-            _ if l >> 30 & 1 == 1 => {}
-            _ => self.try_key(HotKey {
-                ctrl,
-                alt,
-                shift,
-                key,
-            }),
+            Press::Key(key) => self.try_key(key),
         }
         true
     }
@@ -660,6 +654,7 @@ impl<'a> Options<'a> {
                 self.change_key(None);
             }
             CLOSE => self.form.close(),
+            SHORTCUTS => self.app.shortcuts(self.form.window),
             _ if id < PARTS_LIST => {
                 for folders in &self.folders {
                     let [_, add, take] = LISTS[folders.which as usize];
@@ -708,27 +703,6 @@ impl<'a> Options<'a> {
             EndPaint(self.form.window, &job);
         }
     }
-    /// O campo da combinação, com a mesma cara de um campo de texto. Por dentro é um botão, que recebe o teclado sem deixar escrever.
-    fn draw_key(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
-        if !paint::is_time(draw) {
-            return CDRF_DODEFAULT as LRESULT;
-        }
-        let p = self.form.palette.get();
-        let (dc, mut area) = (draw.hdc, draw.rc);
-        // SAFETY: as chamadas só consultam. O botão ao lado só fica aceso com uma combinação valendo.
-        let (has_focus, is_set) =
-            unsafe { (GetFocus() == self.key, IsWindowEnabled(self.forget) != 0) };
-        self.form
-            .brush()
-            .field(dc, &area, has_focus, paint::is_hot(draw));
-        area.left += self.form.scale(MARGIN);
-        area.right -= self.form.scale(MARGIN);
-        let color = if is_set { p.text } else { p.muted };
-        self.form
-            .write(dc, &area, &paint::label(self.key), Letter::Normal, color);
-        CDRF_SKIPDEFAULT as LRESULT
-    }
-
     /// Uma linha da lista das partes ou de uma das de pastas.
     fn draw_line(&self, item: &DRAWITEMSTRUCT) {
         let at = item.itemID as usize;
@@ -872,7 +846,9 @@ impl Screen for Options<'_> {
                     }
                     let draw = &*(l as *const NMCUSTOMDRAW);
                     if header.hwndFrom == self.key {
-                        return Some(self.draw_key(draw));
+                        // O botão ao lado só fica aceso com uma combinação valendo.
+                        let is_set = IsWindowEnabled(self.forget) != 0;
+                        return Some(self.form.draw_keys(draw, is_set));
                     }
                     let mut switches = self.switches.iter();
                     let switch = switches.find(|switch| switch.window == header.hwndFrom);
@@ -932,7 +908,9 @@ mod tests {
             for flaw in [Flaw::Key, Flaw::Few, Flaw::Types("ß".into()), Flaw::Taken] {
                 fits(&reason(t, &flaw, &name), ROOM);
             }
-            for label in [t.add, t.take, t.close] {
+            ruler.fits(t.shortcuts_title, Letter::Strong, ROOM);
+            fits(t.shortcuts_about, ROOM - BUTTON_WIDTH - SMALL);
+            for label in [t.add, t.take, t.close, t.shortcuts_change] {
                 fits(label, BUTTON_WIDTH - LARGE);
             }
             for block in PARTS.into_iter().flatten() {
@@ -964,6 +942,7 @@ mod tests {
             }
         }
         assert!(!seen.is_empty());
+        assert!(menu::is_listed(Command::Shortcuts));
     }
     #[test]
     fn motivo_diz_a_combinacao_e_nao_deixa_marcas() {
@@ -975,7 +954,5 @@ mod tests {
             }
             assert!(reason(t, &Flaw::Types("₢".into()), "x").contains('₢'));
         }
-        assert_eq!(held(true, true, false), "Ctrl + Alt + …");
-        assert_eq!(held(false, false, false), "…");
     }
 }

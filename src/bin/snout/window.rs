@@ -20,8 +20,10 @@ mod menu;
 mod options;
 mod organize;
 pub mod popup;
+mod press;
 mod preview;
 mod rename;
+mod shortcuts;
 mod strip;
 mod tabs;
 mod zoom;
@@ -43,6 +45,7 @@ pub use columns::kind_name;
 use field::Field;
 use grid::{Cells, Icons, Look, PICTURED};
 use hints::{Hints, PAUSE};
+use keys::Keys;
 use menu::Command;
 use preview::{LATE, PREVIEWED, Pane};
 use snout::calendar::Calendar;
@@ -233,6 +236,7 @@ struct App {
     is_past_open: Cell<bool>,
     dpi: Cell<u32>,
     tastes: Cell<Tastes>,
+    keys: RefCell<Keys>,
     tabs: Tabs,
     hints: Hints,
 }
@@ -491,6 +495,7 @@ fn open(start: Start) -> io::Result<()> {
             is_past_open: Cell::new(false),
             dpi: Cell::new(dpi_of(window)),
             tastes: Cell::new(Tastes::load(SETTINGS)),
+            keys: RefCell::new(Keys::load(SETTINGS).unwrap_or_default()),
             tabs: Tabs::default(),
             hints: Hints::default(),
         }));
@@ -908,6 +913,7 @@ impl App {
         if new.text != old.text {
             self.fit_text(old.text);
         }
+        self.follow_keys();
     }
 
     fn dress_field(&self) {
@@ -1756,7 +1762,14 @@ impl App {
             Status::Starting => String::new(),
             Status::Offline => text().offline.to_owned(),
             Status::Busy => text().busy.to_owned(),
-            Status::Ready if let Some(term) = query.unclear() => text().unclear.replace('*', term),
+            Status::Ready if let Some(term) = query.unclear() => {
+                let key = self.keys.borrow().first(Command::Help);
+                let key = key.map(|key| key.short(text().space_bar));
+                let line = key.map_or(text().unclear_bare.to_owned(), |key| {
+                    text().unclear.replace('#', &key)
+                });
+                line.replace('*', term)
+            }
             Status::Ready if kind.is_some() => {
                 let filter = text().filters[menu::filter_place(kind)];
                 text().nothing_in.replace('*', &plain(filter))
@@ -2221,12 +2234,16 @@ impl App {
             VK_ESCAPE => _ = unsafe { SetFocus(self.list) },
             VK_A if is_ctrl => self.select_pane_text(),
             _ if keys::is_text(pressed, true, false) => return false,
-            _ => match keys::command_of(pressed) {
+            _ => match self.command_of(pressed) {
                 None | Some(Command::Act(_)) => return false,
                 Some(command) => self.press(command),
             },
         }
         true
+    }
+
+    fn command_of(&self, pressed: HotKey) -> Option<Command> {
+        self.keys.borrow().command_of(pressed)
     }
 
     /// Um comando pelo teclado. Uma ação sem nada escolhido fica com o primeiro da lista, e é ela que decide isso.
@@ -2271,7 +2288,7 @@ impl App {
         }
         let is_empty = self.asked.borrow().is_empty();
         if !(in_edit && keys::is_text(pressed, self.has_selected_text(), is_empty))
-            && let Some(command) = keys::command_of(pressed)
+            && let Some(command) = self.command_of(pressed)
         {
             self.press(command);
             return true;

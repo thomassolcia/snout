@@ -71,6 +71,11 @@ impl HotKey {
 
     /// `None` se o número não for de uma combinação que a tela de opções aceitaria.
     pub fn from_code(code: u32) -> Option<Self> {
+        Self::unpack(code).filter(|this| this.shape().is_ok())
+    }
+
+    /// O contrário de `code`, para qualquer tecla. `None` se o número não for de nenhuma.
+    pub fn unpack(code: u32) -> Option<Self> {
         let has = |bit: u32| code & 1 << bit != 0;
         let this = Self {
             alt: has(8),
@@ -78,7 +83,7 @@ impl HotKey {
             shift: has(10),
             key: code as u8 as VIRTUAL_KEY,
         };
-        (this.code() == code && this.shape().is_ok()).then_some(this)
+        (this.code() == code && this.key != 0).then_some(this)
     }
 
     fn shape(self) -> Result<(), Flaw> {
@@ -99,7 +104,7 @@ impl HotKey {
     /// Se dá para usar esta combinação agora, neste computador e com este teclado.
     pub fn check(self) -> Result<(), Flaw> {
         self.shape()?;
-        if let Some(typed) = self.typed() {
+        if let Some(typed) = self.types() {
             return Err(Flaw::Types(typed));
         }
         // SAFETY: sem janela, o registro é desta thread, e é desfeito em seguida.
@@ -112,7 +117,8 @@ impl HotKey {
         Ok(())
     }
 
-    fn typed(self) -> Option<String> {
+    /// O que a combinação escreve neste teclado, quando o AltGr faz dela uma letra.
+    pub fn types(self) -> Option<String> {
         if !(self.ctrl && self.alt) {
             return None;
         }
@@ -561,16 +567,16 @@ mod tests {
     fn combinacao_que_escreve_um_caractere_e_reconhecida() {
         // Sem Ctrl e Alt juntos não há AltGr, em teclado nenhum.
         for key in (VK_0..=VK_9).chain(VK_A..=VK_Z) {
-            assert_eq!(of("cs", key).typed(), None);
+            assert_eq!(of("cs", key).types(), None);
         }
         // SAFETY: a chamada só consulta o teclado desta thread.
         let layout = unsafe { GetKeyboardLayout(0) } as usize;
         if layout & 0xFFFF == 0x0416 {
             // Os dois teclados brasileiros escrevem ² e ₢ com o AltGr, e nada com o S.
-            assert_eq!(of("ca", VK_2).typed().as_deref(), Some("²"));
-            assert_eq!(of("ca", VK_C).typed().as_deref(), Some("₢"));
-            assert_eq!(of("ca", VK_S).typed(), None);
-            assert_eq!(of("ca", VK_SPACE).typed(), None);
+            assert_eq!(of("ca", VK_2).types().as_deref(), Some("²"));
+            assert_eq!(of("ca", VK_C).types().as_deref(), Some("₢"));
+            assert_eq!(of("ca", VK_S).types(), None);
+            assert_eq!(of("ca", VK_SPACE).types(), None);
         } else {
             eprintln!(
                 "teclado {layout:#x}: os caracteres do AltGr só são conferidos no brasileiro"

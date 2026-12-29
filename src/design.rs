@@ -76,6 +76,9 @@ pub const EXAMPLE_WIDE: i32 = 148;
 pub const TAB_WIDE: i32 = 200;
 /// A lista das buscas sugeridas. Mais estreita que o campo, para não tapar a lista toda.
 pub const HINTS_WIDE: i32 = 440;
+/// A tela dos atalhos, e nela a coluna do nome de cada comando. O caminho pelos menus vem depois.
+pub const SHORTCUTS_WIDE: i32 = 720;
+pub const COMMAND_WIDE: i32 = 260;
 
 /// A coluna mais estreita que ainda se lê, a dica mais larga que ainda se lê sem perder a linha, e o menor campo para renomear.
 pub const COLUMN_LEAST: i32 = 160;
@@ -143,6 +146,7 @@ pub mod sign {
     pub const FORTH: u16 = 0xE72A;
     pub const BACK: u16 = 0xE72B;
     pub const FRAME: u16 = 0xE737;
+    pub const KEYBOARD: u16 = 0xE765;
 
     pub const EVERYTHING: u16 = 0xE71D;
     pub const FOLDER: u16 = 0xE8B7;
@@ -283,7 +287,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 21] = [
+    const FOLLOWERS: [&str; 23] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -301,8 +305,10 @@ mod tests {
         "bin/snout/window/options.rs",
         "bin/snout/window/organize.rs",
         "bin/snout/window/popup.rs",
+        "bin/snout/window/press.rs",
         "bin/snout/window/preview.rs",
         "bin/snout/window/rename.rs",
+        "bin/snout/window/shortcuts.rs",
         "bin/snout/window/strip.rs",
         "bin/snout/window/zoom.rs",
     ];
@@ -381,7 +387,7 @@ mod tests {
 
     #[test]
     fn cada_tela_tem_um_botao_principal() {
-        for name in ["help", "options", "organize"] {
+        for name in ["help", "options", "organize", "shortcuts"] {
             let path = format!(
                 "{}/src/bin/snout/window/{name}.rs",
                 env!("CARGO_MANIFEST_DIR")

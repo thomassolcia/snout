@@ -12,6 +12,8 @@ pub struct Text {
     pub nothing_in: &'static str,
     /// Um termo como `tamanho:` ou `data:` escrito de um jeito que o Snout não conhece.
     pub unclear: &'static str,
+    /// Para quem tirou a tecla da ajuda.
+    pub unclear_bare: &'static str,
 
     /// Arquivo, Editar, Exibir, Pesquisar, Favoritos e Ajuda.
     pub bar: [&'static str; 6],
@@ -173,6 +175,27 @@ pub struct Text {
     pub icon_new: &'static str,
     pub icon_options: &'static str,
     pub icon_exit: &'static str,
+    /// A tela dos atalhos. O asterisco é a tecla, e o `#`, o comando que já a tem.
+    pub shortcuts: &'static str,
+    pub shortcuts_title: &'static str,
+    pub shortcuts_about: &'static str,
+    pub shortcuts_change: &'static str,
+    pub shortcuts_find: &'static str,
+    pub shortcuts_none: &'static str,
+    pub shortcuts_unset: &'static str,
+    pub shortcuts_hint: &'static str,
+    pub shortcuts_factory: &'static str,
+    pub shortcuts_factory_none: &'static str,
+    pub shortcuts_also: &'static str,
+    pub shortcuts_used: &'static str,
+    /// Aqui o asterisco é o comando que ficou sem.
+    pub shortcuts_lost: &'static str,
+    pub shortcuts_plain: &'static str,
+    pub shortcuts_fixed: &'static str,
+    pub restore: &'static str,
+    pub restore_all: &'static str,
+    pub restore_ask: &'static str,
+    pub restore_body: &'static str,
 
     pub help_title: &'static str,
     /// Como se busca e o que fazer com os exemplos.
@@ -180,6 +203,7 @@ pub struct Text {
     /// Dois grupos para cada coluna da tela, e um que junta vários termos.
     pub lessons: [Lesson; 5],
     pub help_keys: &'static str,
+    pub help_keys_bare: &'static str,
     pub about_body: &'static str,
 
     pub item: &'static str,
@@ -244,7 +268,8 @@ static PORTUGUESE: Text = Text {
     busy: "Lendo os discos…",
     nothing: "Nada encontrado.",
     nothing_in: "Nada encontrado em *.",
-    unclear: "Não entendi “*”. Aperte F1 para ver exemplos.",
+    unclear: "Não entendi “*”. Aperte # para ver exemplos.",
+    unclear_bare: "Não entendi “*”. Há exemplos no menu Ajuda.",
 
     bar: [
         "&Arquivo",
@@ -451,6 +476,25 @@ static PORTUGUESE: Text = Text {
     icon_new: "&Nova janela",
     icon_options: "&Opções…",
     icon_exit: "&Sair",
+    shortcuts: "&Atalhos de teclado…",
+    shortcuts_title: "Atalhos de teclado",
+    shortcuts_about: "Cada comando dos menus pode ter a tecla que você quiser.",
+    shortcuts_change: "Mudar…",
+    shortcuts_find: "Procurar um comando",
+    shortcuts_none: "Nenhum comando com esse nome",
+    shortcuts_unset: "Sem atalho",
+    shortcuts_hint: "Clique no campo e aperte as teclas juntas.",
+    shortcuts_factory: "De fábrica: *.",
+    shortcuts_factory_none: "De fábrica ele não tem atalho.",
+    shortcuts_also: "Também vale *.",
+    shortcuts_used: "* já é de “#”. Aperte de novo para trocar.",
+    shortcuts_lost: "“*” ficou sem atalho.",
+    shortcuts_plain: "* serve para digitar. Junte Ctrl ou Alt.",
+    shortcuts_fixed: "* já tem outra função, que não muda.",
+    restore: "Restaurar",
+    restore_all: "Restaurar todos",
+    restore_ask: "Restaurar todos os atalhos?",
+    restore_body: "Cada comando volta à tecla que veio de fábrica, e as que você escolheu se perdem.",
 
     help_title: "Como buscar",
     help_notes: [
@@ -504,7 +548,8 @@ static PORTUGUESE: Text = Text {
             )],
         },
     ],
-    help_keys: "Alt+↓ mostra as últimas buscas, e Ctrl+D guarda a atual nos favoritos.",
+    help_keys: "Alt+↓ mostra as últimas buscas, e * guarda a atual nos favoritos.",
+    help_keys_bare: "Alt+↓ mostra as últimas buscas.",
     about_body: "Encontra qualquer arquivo enquanto você digita.\n\nVersão *\nFeito por Thomas Solcia",
 
     item: "item",
@@ -560,7 +605,8 @@ static ENGLISH: Text = Text {
     busy: "Reading your disks…",
     nothing: "Nothing found.",
     nothing_in: "Nothing found in *.",
-    unclear: "I don't understand “*”. Press F1 to see examples.",
+    unclear: "I don't understand “*”. Press # to see examples.",
+    unclear_bare: "I don't understand “*”. The Help menu has examples.",
 
     bar: ["&File", "&Edit", "&View", "&Search", "F&avorites", "&Help"],
     open: "&Open",
@@ -760,6 +806,25 @@ static ENGLISH: Text = Text {
     icon_new: "&New window",
     icon_options: "O&ptions…",
     icon_exit: "E&xit",
+    shortcuts: "&Keyboard shortcuts…",
+    shortcuts_title: "Keyboard shortcuts",
+    shortcuts_about: "Every command in the menus can have the key you want.",
+    shortcuts_change: "Change…",
+    shortcuts_find: "Find a command",
+    shortcuts_none: "No command with that name",
+    shortcuts_unset: "No shortcut",
+    shortcuts_hint: "Click the box and press the keys together.",
+    shortcuts_factory: "Originally *.",
+    shortcuts_factory_none: "Originally it had no shortcut.",
+    shortcuts_also: "* works too.",
+    shortcuts_used: "* belongs to “#”. Press it again to move it.",
+    shortcuts_lost: "“*” now has no shortcut.",
+    shortcuts_plain: "* is for typing. Add Ctrl or Alt.",
+    shortcuts_fixed: "* already has a job that can't change.",
+    restore: "Restore",
+    restore_all: "Restore all",
+    restore_ask: "Restore all shortcuts?",
+    restore_body: "Every command goes back to its original key, and the ones you chose are lost.",
 
     help_title: "How to search",
     help_notes: [
@@ -813,7 +878,8 @@ static ENGLISH: Text = Text {
             )],
         },
     ],
-    help_keys: "Alt+↓ shows your latest searches, and Ctrl+D adds this one to favorites.",
+    help_keys: "Alt+↓ shows your latest searches, and * adds this one to favorites.",
+    help_keys_bare: "Alt+↓ shows your latest searches.",
     about_body: "Finds any file as you type.\n\nVersion *\nMade by Thomas Solcia",
 
     item: "item",

@@ -151,6 +151,14 @@ Vem desligado, e se liga em Opções ou em Exibir > Janela. Um clique nele traz 
 
 Fechar a janela continua encerrando o processo dela, e o ícone fica. Quem prefere encontrá-la como estava, com as abas e a busca, liga "Fechar guarda a janela no ícone": o X só esconde a última janela, que para de acompanhar os discos mas continua ocupando os 4,4 MB. Arquivo > Sair fecha de verdade.
 
+### Atalhos de teclado
+
+Qualquer comando dos menus pode ter a tecla que a pessoa quiser, inclusive os que não vêm com nenhuma. A tela abre por Opções ou pelo menu Ajuda, acha um comando pelo nome ou pelo menu em que ele fica, e a mudança vale na hora em todas as janelas. Os menus e a ajuda passam a mostrar a tecla nova.
+
+Se a tecla já é de outro comando, a tela diz de qual e pede para apertar de novo, e aí ela troca de dono. Não dá para escolher uma que serve para escrever, como uma letra sozinha ou, no teclado brasileiro, Ctrl+Alt+Q, nem as que a janela usa para andar e editar. "Restaurar" devolve a um comando a tecla de fábrica, mesmo que ela esteja com outro.
+
+Só o que mudou fica guardado. Quem não mudou nada não carrega nada a mais, e quem mudou recebe as novidades das próximas versões sem perder as suas escolhas.
+
 ### Vários itens de uma vez
 
 ![Três arquivos selecionados na lista, com a soma deles no rodapé](docs/janela-selecao.png)
@@ -242,14 +250,15 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`. O `**` do Everything, que atravessa pastas, vale aqui o mesmo que um `*`.
 - Renomear e "Abrir com" valem para um item por vez.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
-- "Copiar para" e "Mover para" não valem para um disco inteiro e não têm atalho de teclado próprio.
-- O atalho vai sempre para a área de trabalho, e o comando também não tem tecla própria. Para criar um ao lado do arquivo, há o "Criar atalho" do Explorer, em "Mais opções do Windows".
+- "Copiar para" e "Mover para" não valem para um disco inteiro e vêm sem atalho de teclado.
+- O atalho vai sempre para a área de trabalho. Para criar um ao lado do arquivo, há o "Criar atalho" do Explorer, em "Mais opções do Windows".
 - Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
 - A busca por data olha só a data de modificação, e por dia. Não há hora, nem data de criação ou de acesso.
 - Só dá para limpar o histórico todo de uma vez.
 - A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e uma pasta não tem outra dentro. Para mudar a busca de um, é preciso tirar e guardar outra.
 - São até 30 pastas fora da busca, e elas são guardadas pelo caminho: uma que mude de nome ou de lugar volta a aparecer. O tamanho mostrado nas pastas que as contêm não muda.
 - Se outro programa ficar com a combinação de teclas antes do Snout, só a tela de opções avisa.
+- Cada comando tem um atalho só entre os que a pessoa escolhe, de um aperto só, e ele não vale com outra tela do Snout aberta. As teclas das setas, do Tab, do Esc e as de editar texto não mudam.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
 - Num volume sem diário, o serviço liga um de até 32 MB. Esse caso não foi testado, porque os dois discos daqui já tinham.
 
@@ -295,6 +304,8 @@ Tudo o que o campo de busca entende:
 | `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
 
 `ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:` e `repeated:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
+
+As teclas que vêm de fábrica, e que se trocam em [Atalhos de teclado](#atalhos-de-teclado):
 
 | Tecla | O que faz |
 |---|---|

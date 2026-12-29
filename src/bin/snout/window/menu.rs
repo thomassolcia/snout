@@ -4,7 +4,7 @@
 
 use super::choice::Trouble;
 use super::grid::Look;
-use super::keys;
+use super::keys::Keys;
 use super::popup::{self, Mark, Piece, Sheet};
 use super::tabs::Tabbing;
 use super::zoom::Zoom;
@@ -73,6 +73,8 @@ pub enum Command {
     NewWindow,
     Tab(Tabbing),
     Taste(Taste),
+    /// A tela que dá uma tecla a cada comando.
+    Shortcuts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,7 +177,7 @@ const SEARCH: &[Entry] = &[
     Line,
     Sub(Sub::History),
 ];
-const HELP: &[Entry] = &[Item(Help), Item(About)];
+const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(About)];
 /// Os favoritos mudam, então o menu deles só é preenchido ao abrir. Sem nada dentro o Windows nem o abriria.
 const BAR: [&[Entry]; 6] = [FILE, EDIT, VIEW, SEARCH, &[Line], HELP];
 const FAVORITES_IN_BAR: i32 = 4;
@@ -343,6 +345,53 @@ fn command(number: u32) -> Option<Command> {
     commands().nth(number.checked_sub(1)? as usize)
 }
 
+/// Os comandos que podem ter uma tecla. As buscas e os favoritos guardados mudam de lugar, e tirar um favorito é a mesma tecla de pôr.
+pub fn choosable() -> impl Iterator<Item = Command> {
+    commands().filter(|c| !matches!(c, Again(_) | Command::Favorite(_) | RemoveFavorite))
+}
+
+/// Um comando com o nome dele e o caminho até lá pelos menus, sem as marcas do teclado.
+pub struct Place {
+    pub command: Command,
+    pub name: String,
+    pub path: String,
+}
+
+/// Todos os que podem ter uma tecla, na ordem dos menus.
+pub fn places(t: &Text) -> Vec<Place> {
+    fn walk(t: &Text, entries: &[Entry], path: &str, all: &mut Vec<Place>) {
+        for entry in entries {
+            match entry {
+                Line => {}
+                Item(command) => all.push(Place {
+                    command: *command,
+                    name: plain(label(t, *command)),
+                    path: path.to_owned(),
+                }),
+                Sub(sub) => {
+                    let (title, _, inside) = about(t, *sub);
+                    let inside = match sub {
+                        Sub::History => &HISTORY[history::MOST..],
+                        _ => inside,
+                    };
+                    walk(t, inside, &format!("{path} › {}", plain(title)), all);
+                }
+            }
+        }
+    }
+    let mut all = Vec::new();
+    for (at, (title, entries)) in t.bar.into_iter().zip(BAR).enumerate() {
+        let entries = if at == FAVORITES_IN_BAR as usize {
+            &FAVORITES[..3]
+        } else {
+            entries
+        };
+        walk(t, entries, &plain(title), &mut all);
+    }
+    all.retain(|place| place.command != RemoveFavorite);
+    all
+}
+
 /// Se o comando está em algum menu.
 #[cfg(test)]
 pub fn is_listed(command: Command) -> bool {
@@ -412,6 +461,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         NewWindow => t.new_window,
         Tab(how) => t.tabs[how as usize],
         Command::Taste(taste) => t.tastes[taste as usize],
+        Shortcuts => t.shortcuts,
     }
 }
 
@@ -495,6 +545,7 @@ fn symbol(command: Command) -> u16 {
         Tab(Tabbing::Reopen) => sign::REOPEN,
         Tab(Tabbing::Next) => sign::FORTH,
         Tab(Tabbing::Previous) => sign::BACK,
+        Shortcuts => sign::KEYBOARD,
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
         | Again(_)
@@ -638,13 +689,13 @@ impl App {
     }
 
     fn fill_menu(&self, menu: HMENU, entries: &[Entry]) {
-        let t = text();
+        let (t, keys) = (text(), self.keys.borrow());
         for entry in entries {
             match entry {
                 Line => self.put(menu, Piece::default()),
                 Item(command) => {
                     let mut line = label(t, *command).to_owned();
-                    if let Some(key) = keys::key_of(*command) {
+                    if let Some(key) = keys.first(*command) {
                         line = format!("{line}\t{}", key.short(t.space_bar));
                     }
                     let piece = Piece {
@@ -1021,6 +1072,7 @@ impl App {
                 super::warn_if(done.is_err());
                 prefs::announce();
             }
+            Shortcuts => self.shortcuts(self.window),
         }
     }
 
@@ -1040,6 +1092,16 @@ impl App {
     pub fn options_soon(&self) {
         // SAFETY: a janela é nossa.
         unsafe { PostMessageW(self.window, WM_COMMAND, number(Options) as usize, 0) };
+    }
+
+    /// Relê as teclas e, se mudaram, refaz os menus, que as mostram ao lado de cada linha.
+    pub fn follow_keys(&self) {
+        let new = Keys::load(SETTINGS).unwrap_or_default();
+        if *self.keys.borrow() != new {
+            self.keys.replace(new);
+            self.set_bar();
+            super::repaint(self.list);
+        }
     }
 
     /// Mostra um menu e devolve o número da linha escolhida, ou zero.
@@ -1229,6 +1291,28 @@ mod tests {
         for entry in ITEM.iter().chain(BACKGROUND) {
             if let Item(command) = entry {
                 assert_ne!(number(*command), 0, "{command:?}");
+            }
+        }
+    }
+
+    /// A tela de atalhos precisa mostrar todos, e o nome sozinho às vezes não diz qual é.
+    #[test]
+    fn cada_comando_que_pode_ter_tecla_tem_nome_e_caminho() {
+        for t in snout::text::BOTH {
+            let all = places(t);
+            let mut seen = HashSet::new();
+            for place in &all {
+                assert!(!place.name.is_empty() && !place.name.contains('&'));
+                assert!(
+                    seen.insert((&place.name, &place.path)),
+                    "{} em {} aparece duas vezes",
+                    place.name,
+                    place.path
+                );
+            }
+            assert_eq!(all.len(), choosable().count());
+            for command in choosable() {
+                assert!(all.iter().any(|p| p.command == command), "{command:?}");
             }
         }
     }

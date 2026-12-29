@@ -4,7 +4,7 @@ O Snout desenha a própria janela, então nada impede que cada tela saia com uma
 
 O tema é o do Windows ou o que a pessoa escolher em Opções, e vale para o Snout inteiro, com os menus e as barras de rolagem que o Windows desenha. O alto contraste passa na frente da escolha.
 
-As regras valem para a janela principal, os menus, a ajuda, Opções, Organizar favoritos, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
+As regras valem para a janela principal, os menus, a ajuda, Opções, Organizar favoritos, Atalhos de teclado, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
 
 ## Uma cor só chama atenção
 
@@ -51,6 +51,7 @@ Os espaços andam de quatro em quatro, em pixels de uma tela a 100%.
 | `PARTS_WIDE` | 168 | a lista das partes em Opções |
 | `TAB_WIDE` | 200 | uma aba, enquanto houver lugar para todas |
 | `HINTS_WIDE` | 440 | a lista das buscas sugeridas |
+| `SHORTCUTS_WIDE`, `COMMAND_WIDE` | 720, 260 | a tela dos atalhos, e nela a coluna dos nomes |
 | `PANE_ICON` | 96 | o ícone no painel, quando não há o que mostrar |
 | `HEAD`, `TITLE`, `LINE` | 36, 28, 24 | título de um aviso, título de uma parte da tela, linha de texto |
 
@@ -61,6 +62,10 @@ Numa tela, cada parte começa onde a de cima acaba: as posições são somas des
 O fundo `field` é só do que recebe texto. Listas e botões ficam sobre o fundo da janela, com um contorno em volta, e por isso o mouse em cima deles aparece com o mesmo tom em toda parte.
 
 Opções é dividida em partes, com a lista delas à esquerda (`PARTS_WIDE`), porque tudo numa folha só não caberia num monitor pequeno. Uma opção nova entra na parte do assunto dela, num bloco com título: caixas de marcar, uma por linha, para o que se liga e desliga, e bolinhas lado a lado para uma escolha entre até quatro coisas. Tudo o que está ali também está num menu, e um teste confere.
+
+O que não cabe num bloco ganha uma tela própria, que Opções abre por um botão ao lado de uma linha que diz o que há nela. É o caso dos atalhos de teclado: a lista em cima, com um campo para procurar, e embaixo o que se muda no comando escolhido. Na lista, a tecla que a pessoa escolheu fica na cor do texto, e a de fábrica, apagada, para se ver de relance o que mudou.
+
+O campo que recebe uma combinação de teclas parece um de texto, mas é um botão por dentro (`press.rs`). Enter, Tab e Esc sozinhos continuam andando pela tela, senão quem só usa o teclado não sairia dele. Uma escolha que tira a tecla de outro comando não abre um aviso: a linha de baixo diz de quem ela é, e apertar de novo confirma.
 
 As telas mais altas são a de Opções e a ajuda, e elas precisam caber num monitor de 1080 linhas a 150%, já sem a barra de tarefas e o título. A de Opções recusa compilar se passar disso, e na ajuda, que muda de altura com os exemplos, quem confere é um teste. Uma tela abre no meio da janela do Snout, mas nunca passa da borda do monitor.
 
