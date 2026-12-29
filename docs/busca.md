@@ -1,6 +1,6 @@
 # A linguagem de busca
 
-Tudo o que o campo de busca entende. Os exemplos mais comuns estão no F1, e o porquê das escolhas, no [README](../README.md).
+Tudo o que o campo de busca entende. Os exemplos mais comuns estão no F1, e o porquê das escolhas, em [O que o Snout faz](recursos.md).
 
 As palavras com `:` são as do Everything, e cada uma tem também um nome em português. As duas valem com o Windows em qualquer idioma, com ou sem acento, em maiúsculas ou não, e com um hífen no meio se a pessoa preferir: `child-count:` é o mesmo que `childcount:`. Se um termo não fizer sentido, a lista fica vazia e diz qual foi.
 
@@ -23,6 +23,7 @@ As palavras com `:` são as do Everything, e cada uma tem também um nome em por
 | `fotos\praia` | um pedaço do caminho. Um termo com `\` ou `:` olha as pastas também |
 | `c:\projetos\*.toml` | só o que está direto na pasta, porque o `*` não passa de uma barra |
 | `c:\projetos\**\*.toml` | o que está em qualquer nível abaixo dela |
+| `d: contrato`, `\\servidor\ contrato` | só nesse disco, ou só nas pastas de rede desse servidor |
 | `ext:pdf;docx`, `extensão:doc*` | arquivos com uma dessas extensões. Também `extension:` |
 | `nomes:"notas.txt\|tarefas.txt"` | o nome inteiro, entre vários. Também `lista:` e `filelist:` |
 | `comprimento:>100` | quantas letras o nome tem, contando a extensão. Também `len:`, `namelen:`, `namelength:`, `filenamelen:` e `filenamelength:` |

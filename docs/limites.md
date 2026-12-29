@@ -1,0 +1,38 @@
+# Limites conhecidos
+
+- Num disco sem diário, uma mudança pode levar 15 segundos para aparecer, e mais num disco grande e lento. Numa pasta de rede, um minuto. Com a janela fechada nada disso é relido, e ao abrir a lista começa pela última leitura.
+- Um item renomeado num disco sem diário, ou numa pasta de rede, sai da seleção: sem o diário não dá para saber que ele é o mesmo.
+- CDs e imagens ISO ficam de fora. Um disco em ReFS é lido pasta por pasta, como um em exFAT: ele tem um diário, mas com números de arquivo de outro tamanho e sem a MFT para saber de quem eles são.
+- Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
+- A busca no conteúdo não lê texto em imagens nem em PDF digitalizado. `conteúdo:` e as propriedades não se misturam com um pedaço do nome num `|` ou num grupo com `!`, nem valem depois de `contém:` ou junto de `repetidos:` e `máximo:`. Quando o disco muda, o que mudou é lido de novo a cada 5 segundos ou mais, e uma lista ordenada por propriedade é lida toda de novo.
+- A conta de aberturas é pelo caminho. Um item movido, ou renomeado fora do Snout, começa de novo do zero.
+- As colunas de "Mais colunas" ficam sempre depois das outras, na ordem em que foram marcadas, e a exportação delas demora o que demorar abrir cada arquivo.
+- O painel de pastas mostra até 5 mil pastas por nível e não acompanha as que são criadas com o nível aberto. Ele limita a busca a uma pasta por vez, e não tem menu do botão direito.
+- Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
+- Com a lista ordenada por uma coluna de "Mais colunas", `máximo:50` fica com os 50 primeiros pelo nome, porque a coluna só é lida depois.
+- Do que o Everything pergunta sobre os parentes de um item, ficou de fora o que depende do que o índice não guarda, como quantas vezes um deles foi aberto (`child-run-count:`) e o número interno da pasta (`parent-frn:`). As listas numeradas (`child-file-list-0:`) também: `contém:<nomes:"a|b">` faz o mesmo. Uma busca olha até quatro parentes.
+- Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
+- O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
+- As expressões regulares não têm `\1`, `(?=`, `(?<=` nem `\p{}`. Uma busca aceita até 16 delas, contando os termos com `maiusculas:`, `palavra:` e parecidos.
+- `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`.
+- No terminal, `-sort` por uma propriedade e as colunas dela abrem os arquivos um a um, e numa lista grande isso demora.
+- Uma lista guardada não leva as colunas de "Mais colunas", nem a data de acesso, porque o formato do Everything não tem onde pôr.
+- A busca pelo navegador não tem HTTPS nem usuários diferentes, e um programa de outro aparelho precisa entrar pela página da senha antes de pedir o JSON. Os servidores FTP e ETP do Everything não foram feitos.
+- "Abrir com" vale para um item por vez.
+- "Copiar a linha" só leva uma coluna de "Mais colunas…" quando ela já foi lida em todas as linhas escolhidas, o que acontece com as que passaram pela tela. Copiar pela metade pareceria que o arquivo não tem aquele dado.
+- Ao renomear vários numa pasta de rede, um nome que já existe só aparece na hora da troca, que aí não muda nenhum, porque perguntar ao servidor a cada letra travaria a tela. Nas expressões regulares dessa tela não há como olhar para a frente ou para trás, dar nome a um grupo nem repetir o que um grupo achou dentro da própria expressão.
+- Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
+- "Copiar para" e "Mover para" não valem para um disco inteiro e vêm sem atalho de teclado.
+- O atalho vai sempre para a área de trabalho. Para criar um ao lado do arquivo, há o "Criar atalho" do Explorer, em "Mais opções do Windows".
+- Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
+- A data do último acesso só se atualiza no índice quando o arquivo muda ou o disco é lido de novo, e a da última mudança começa quase vazia: ela só existe para o que mudou depois que o índice foi feito, ou um pouco antes.
+- Com o rodapé escondido, nada diz que há pastas fora da busca ou um jeito de comparar ligado.
+- "Limpar a busca ao fechar ou minimizar" limpa a aba da frente, e as outras ficam como estavam.
+- Só dá para limpar o histórico todo de uma vez.
+- A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e uma pasta não tem outra dentro. Para mudar a busca de um, é preciso tirar e guardar outra.
+- São até 30 pastas fora da busca, e elas são guardadas pelo caminho: uma que mude de nome ou de lugar volta a aparecer. O tamanho mostrado nas pastas que as contêm não muda.
+- Não dá para tirar da busca o único disco que resta. Se os outros é que saírem do computador depois, a lista fica vazia, diz por quê, e o disco de fora continua podendo voltar. Um disco de fora que não está ligado não aparece na tela dos discos: para o pôr de volta, é preciso ligá-lo.
+- Se outro programa ficar com a combinação de teclas antes do Snout, só a tela de opções avisa.
+- Cada comando tem um atalho só entre os que a pessoa escolhe, de um aperto só, e ele não vale com outra tela do Snout aberta. As teclas das setas, do Tab, do Esc e as de editar texto não mudam.
+- O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
+- Num volume sem diário, o serviço liga um de até 32 MB. Esse caso não foi testado, porque os dois discos daqui já tinham.
