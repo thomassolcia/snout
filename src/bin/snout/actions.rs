@@ -9,7 +9,7 @@ use snout::kind::extension;
 use snout::pipe::wide;
 use snout::protocol::Row;
 use snout::runs;
-use snout::setup::SETTINGS;
+use snout::setup::{SETTINGS, known_folder, units};
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Mutex;
@@ -26,8 +26,9 @@ use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_MOVE};
 use windows_sys::Win32::UI::Shell::{
-    CFSTR_PREFERREDDROPEFFECT, DROPFILES, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST,
-    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+    CFSTR_PREFERREDDROPEFFECT, DROPFILES, FOLDERID_LocalAppData, FOLDERID_System,
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+    ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, SW_SHOWNORMAL, WM_APP};
@@ -135,10 +136,11 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
         Action::CopyStem => copy(window, &lines(rows.iter().map(stem)), None),
         Action::Terminal => {
             let folder = with_zero(&terminal_place(&rows[0]));
-            // O Terminal do Windows pode ter sido removido, e o PowerShell vem com todo Windows.
             in_background(move || {
-                let is_open = start_in(&folder, w!("wt.exe"), w!("-d ."), SW_SHOWNORMAL, true)
-                    || start_in(&folder, w!("powershell.exe"), w!(""), SW_SHOWNORMAL, false);
+                let is_open = terminals().is_ok_and(|[first, last]| {
+                    start_in(&folder, &first, w!("-d ."), SW_SHOWNORMAL, true)
+                        || start_in(&folder, &last, w!(""), SW_SHOWNORMAL, false)
+                });
                 if !is_open {
                     // SAFETY: a chamada só toca um som.
                     unsafe { MessageBeep(MB_ICONWARNING) };
@@ -252,13 +254,23 @@ fn terminal_place(row: &Row) -> Vec<u8> {
     place
 }
 
-/// Abre um programa com esta pasta como a de trabalho, e diz se ele abriu. A pasta não vai na linha de comando, onde um `;` ou uma barra no fim mudariam o sentido.
-fn start_in(folder: &[u16], program: PCWSTR, words: PCWSTR, show: i32, is_quiet: bool) -> bool {
+/// O Terminal do Windows, que pode ter sido removido, e o PowerShell, que vem com todo Windows. Sempre o caminho inteiro: só com o nome, o Windows procura primeiro na pasta aberta, e um programa que alguém deixou lá rodaria no lugar deles.
+fn terminals() -> io::Result<[Vec<u16>; 2]> {
+    let [apps, system] = [
+        (&FOLDERID_LocalAppData, r"Microsoft\WindowsApps\wt.exe"),
+        (&FOLDERID_System, r"WindowsPowerShell\v1.0\powershell.exe"),
+    ]
+    .map(|(folder, program)| known_folder(folder).map(|folder| units(&folder.join(program))));
+    Ok([apps?, system?])
+}
+
+/// Abre um programa com esta pasta como a de trabalho, e diz se ele abriu. `program` é o caminho inteiro dele. A pasta não vai na linha de comando, onde um `;` ou uma barra no fim mudariam o sentido.
+fn start_in(folder: &[u16], program: &[u16], words: PCWSTR, show: i32, is_quiet: bool) -> bool {
     let quiet = if is_quiet { SEE_MASK_FLAG_NO_UI } else { 0 };
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | quiet,
-        lpFile: program,
+        lpFile: program.as_ptr(),
         lpParameters: words,
         lpDirectory: folder.as_ptr(),
         nShow: show,
@@ -678,7 +690,7 @@ mod tests {
         let raw = wide(folder.to_str().unwrap());
         assert!(start_in(
             &raw,
-            w!("cmd.exe"),
+            &units(&known_folder(&FOLDERID_System).unwrap().join("cmd.exe")),
             w!("/c echo aqui> marca.txt"),
             0,
             true
@@ -694,12 +706,56 @@ mod tests {
         }
         assert!(!start_in(
             &raw,
-            w!("snout-que-nao-existe.exe"),
+            &wide("snout-que-nao-existe.exe"),
             w!(""),
             0,
             true
         ));
         // O programa ainda pode estar saindo da pasta.
+        while std::fs::remove_dir_all(&folder).is_err() && start.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Quem põe um `powershell.exe` numa pasta que a pessoa baixou não pode ganhar a vez do verdadeiro.
+    #[test]
+    fn terminal_nao_e_um_programa_que_esteja_na_pasta() {
+        let folder = std::env::temp_dir().join(format!("snout-plantado-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let raw = wide(folder.to_str().unwrap());
+        let mark = folder.join("marca.txt");
+        // O programa plantado é o `cmd`. O PowerShell de verdade não entende este `if`, e sai sem fazer nada.
+        let shell = std::env::var_os("ComSpec").unwrap();
+        let words = w!("/nop /c if exist . echo x> marca.txt");
+        let run = |program: &[u16]| {
+            let start = std::time::Instant::now();
+            let is_open = start_in(&raw, program, words, 0, true);
+            while is_open && !mark.exists() && start.elapsed().as_secs() < 2 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // Ele aparece antes de estar escrito, e até lá não sai.
+            while mark.exists() && std::fs::remove_file(&mark).is_err() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            is_open && start.elapsed().as_secs() < 2
+        };
+        for name in ["hostname.exe", "wt.exe", "powershell.exe"] {
+            std::fs::copy(&shell, folder.join(name)).unwrap();
+        }
+        // É isto que acontece com quem chama só pelo nome.
+        assert!(run(&wide("hostname.exe")));
+        let [first, last] = terminals().unwrap();
+        assert!(!run(&last), "rodou o programa da pasta");
+        // Sem o Terminal do Windows instalado, o da pasta também não serve no lugar dele. O verdadeiro abriria uma janela.
+        let gone = String::from_utf16(&first)
+            .unwrap()
+            .replace("Local", "Sumiu");
+        assert!(!run(&wide(gone.trim_end_matches('\0'))));
+        for program in [first, last] {
+            let path = std::path::PathBuf::from(String::from_utf16(&program).unwrap());
+            assert!(path.is_absolute(), "{path:?}");
+        }
+        let start = std::time::Instant::now();
         while std::fs::remove_dir_all(&folder).is_err() && start.elapsed().as_secs() < 20 {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }

@@ -102,7 +102,8 @@ fn check_registry(result: u32) -> io::Result<()> {
     }
 }
 
-fn units(path: &Path) -> Vec<u16> {
+/// Um caminho terminado em zero.
+pub fn units(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
