@@ -4,7 +4,7 @@
 
 use crate::build::threads;
 use crate::catalog::Catalog;
-use crate::search::Hits;
+use crate::search::{Hits, units};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// O que contar dentro de uma pasta.
@@ -15,9 +15,19 @@ pub(crate) enum Within {
     Folders,
 }
 
+/// O que uma busca pergunta sobre as pastas.
+#[derive(Default)]
+pub(crate) struct Needs {
+    pub depth: bool,
+    pub length: bool,
+    pub counts: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Tree {
     depths: Vec<u32>,
+    /// O comprimento do caminho de cada pasta.
+    lengths: Vec<u32>,
     files: Vec<u32>,
     folders: Vec<u32>,
     /// Para cada `contém:` da busca, as pastas que têm o que ele pede.
@@ -28,6 +38,11 @@ impl Tree {
     /// Quantas pastas há acima do que está nesta.
     pub fn depth_in(&self, slot: usize) -> u64 {
         self.depths[slot] as u64 + 1
+    }
+
+    /// Quantas letras tem o caminho desta pasta.
+    pub fn length(&self, slot: usize) -> u64 {
+        self.lengths[slot] as u64
     }
 
     pub fn count(&self, slot: usize, what: Within) -> u64 {
@@ -45,12 +60,19 @@ impl Tree {
 }
 
 impl Catalog {
-    pub(crate) fn tree(&self, needs_depth: bool, needs_counts: bool, inside: &[Hits]) -> Tree {
+    pub(crate) fn tree(&self, needs: Needs, inside: &[Hits]) -> Tree {
         let mut out = Tree::default();
-        if needs_depth {
-            out.depths = depths(&self.ups());
+        if needs.depth {
+            out.depths = summed(&self.ups(), |_, is_root| !is_root as u32);
         }
-        if needs_counts {
+        if needs.length {
+            let mut name = Vec::new();
+            out.lengths = summed(&self.ups(), |slot, is_root| {
+                self.read_name(self.slot_ref(slot), &mut name);
+                units(&name) as u32 + !is_root as u32
+            });
+        }
+        if needs.counts {
             (out.files, out.folders) = self.counts();
         }
         out.holders = inside.iter().map(|hits| self.holders(hits)).collect();
@@ -108,8 +130,8 @@ impl Catalog {
     }
 }
 
-/// Quantas pastas há acima de cada uma. A raiz está em si mesma.
-fn depths(up: &[u32]) -> Vec<u32> {
+/// Soma, para cada pasta, o que ela e as de cima valem. `own` recebe a pasta e se ela é uma raiz, que está em si mesma.
+fn summed(up: &[u32], mut own: impl FnMut(usize, bool) -> u32) -> Vec<u32> {
     const NOT_YET: u32 = u32::MAX;
     let mut out = vec![NOT_YET; up.len()];
     let mut climb = Vec::new();
@@ -117,16 +139,16 @@ fn depths(up: &[u32]) -> Vec<u32> {
         let mut slot = start;
         while out[slot] == NOT_YET {
             if up[slot] as usize == slot {
-                out[slot] = 0;
+                out[slot] = own(slot, true);
                 break;
             }
             climb.push(slot);
             slot = up[slot] as usize;
         }
-        let mut depth = out[slot];
+        let mut sum = out[slot];
         while let Some(slot) = climb.pop() {
-            depth += 1;
-            out[slot] = depth;
+            sum += own(slot, false);
+            out[slot] = sum;
         }
     }
     out
@@ -136,6 +158,10 @@ fn depths(up: &[u32]) -> Vec<u32> {
 mod tests {
     use super::*;
 
+    fn depths(up: &[u32]) -> Vec<u32> {
+        summed(up, |_, is_root| !is_root as u32)
+    }
+
     #[test]
     fn profundidade_conta_as_pastas_de_cima() {
         //    1 é raiz, 0 está nela, 3 em 0 e 2 em 3; 4 é outra raiz.
@@ -143,5 +169,8 @@ mod tests {
         assert_eq!(depths(&[]), []);
         let chain: Vec<u32> = (0..100_000u32).map(|i| i.saturating_sub(1)).collect();
         assert_eq!(depths(&chain)[99_999], 99_999);
+        let names = [5, 2, 1, 3, 9];
+        let lengths = summed(&[1, 1, 3, 0, 4], |slot, _| names[slot]);
+        assert_eq!(lengths, [7, 2, 11, 10, 9]);
     }
 }

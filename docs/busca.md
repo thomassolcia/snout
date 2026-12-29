@@ -101,6 +101,7 @@ O que pode vir depois delas:
 | Escrevendo | Acha |
 |---|---|
 | `dentro:c:\fotos` | o que está direto na pasta, sem o que há nas de dentro. Também `napasta:`, `semsubpastas:`, `parent:`, `infolder:` e `nosubfolders:` |
+| `comprimento-do-caminho:>259` | quantas letras o caminho inteiro tem, com o nome. Os que passam de 259 são os que muitos programas não conseguem abrir. Também `full-path-len:`, `full-path-length:`, `path-and-name-len:`, `path-and-name-length:`, `path-name-len:` e `path-name-length:` |
 | `profundidade:1` | quantas pastas há acima do item: 0 é o próprio disco. Também `nivel:`, `depth:`, `parents:` e `parentcount:` |
 | `raiz:` | os discos. Também `root:` |
 

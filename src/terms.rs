@@ -24,6 +24,8 @@ pub enum What {
     Repeated,
     /// Quantas letras o nome tem.
     Length,
+    /// Quantas letras o caminho inteiro tem.
+    Reach,
     /// Quantas pastas há acima do item.
     Depth,
     /// Só o que está direto numa pasta.
@@ -54,6 +56,7 @@ impl What {
                 | Self::Accessed
                 | Self::Seen
                 | Self::Length
+                | Self::Reach
                 | Self::Depth
                 | Self::ChildCount
                 | Self::ChildFiles
@@ -157,7 +160,7 @@ impl Same {
     }
 }
 
-const NAMES: [(&str, What); 76] = [
+const NAMES: [(&str, What); 83] = [
     ("tamanho", What::Size),
     ("size", What::Size),
     ("data", What::Modified),
@@ -176,6 +179,13 @@ const NAMES: [(&str, What); 76] = [
     ("filenamelen", What::Length),
     ("filenamelength", What::Length),
     ("comprimento", What::Length),
+    ("fullpathlen", What::Reach),
+    ("fullpathlength", What::Reach),
+    ("pathandnamelen", What::Reach),
+    ("pathandnamelength", What::Reach),
+    ("pathnamelen", What::Reach),
+    ("pathnamelength", What::Reach),
+    ("comprimentodocaminho", What::Reach),
     ("depth", What::Depth),
     ("parents", What::Depth),
     ("parentcount", What::Depth),

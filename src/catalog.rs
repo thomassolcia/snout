@@ -340,7 +340,7 @@ impl Catalog {
         }
     }
 
-    fn slot_ref(&self, slot: usize) -> u32 {
+    pub(crate) fn slot_ref(&self, slot: usize) -> u32 {
         let v = self.view();
         match slot.checked_sub(v.folders) {
             Some(at) => Self::recent_ref(at),

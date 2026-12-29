@@ -16,7 +16,7 @@ use crate::phrase::{self, Piece, Term};
 use crate::regex::{Edges, Look, Memory, Place, Regex, is_letter};
 use crate::terms::{self, Limits, Same, What};
 use crate::text::BOTH as BOTH_TEXTS;
-use crate::tree::{Tree, Within};
+use crate::tree::{Needs, Tree, Within};
 use memchr::memmem::Finder;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -193,6 +193,8 @@ enum Test {
     Kind(Kind),
     /// Em letras, do jeito que o Windows as conta.
     Length(Limits),
+    /// O mesmo, do caminho inteiro.
+    Reach(Limits),
     Depth(Limits),
     Within(Within, Limits),
     /// A posição em [`Query::children`].
@@ -233,7 +235,7 @@ impl TypeTerm {
 }
 
 /// Quantas letras de 16 bits um nome ocupa no Windows.
-fn units(name: &[u8]) -> u64 {
+pub(crate) fn units(name: &[u8]) -> u64 {
     let starts = name.iter().filter(|b| **b & 0xC0 != 0x80);
     starts.map(|b| 1 + (*b >= 0xF0) as u64).sum()
 }
@@ -260,6 +262,7 @@ impl Clause {
             | Test::Attributes(_)
             | Test::Repeated(_)
             | Test::Depth(_)
+            | Test::Reach(_)
             | Test::Within(..)
             | Test::Child(_)
             | Test::Type(_) => None,
@@ -289,6 +292,7 @@ impl Clause {
                 Test::Attributes(wanted) => wanted.has(item.facts.attributes(), item.is_dir),
                 Test::Repeated(at) => item.facts.is_repeated(*at),
                 Test::Depth(limits) => limits.has(item.facts.depth()),
+                Test::Reach(limits) => limits.has(item.facts.above() + units(item.name.raw)),
                 Test::Within(what, limits) => limits.has(item.facts.count(*what)),
                 Test::Child(at) => item.facts.holds(*at),
                 Test::Type(term) => term.has(item.name.fold, item.is_dir),
@@ -322,6 +326,8 @@ trait Facts {
     fn is_repeated(&self, at: usize) -> bool;
     /// Quantas pastas há acima dele.
     fn depth(&self) -> u64;
+    /// Quantas letras o caminho dele tem antes do nome.
+    fn above(&self) -> u64;
     /// Só para pastas: quantos itens há direto nela, e se um deles é o que [`Query::children`] pede nesta posição.
     fn count(&self, what: Within) -> u64;
     fn holds(&self, at: usize) -> bool;
@@ -409,6 +415,14 @@ impl Facts for Known<'_> {
         }
         let up = self.scene.catalog.parent_slot(self.item);
         self.scene.tree.depth_in(up)
+    }
+
+    fn above(&self) -> u64 {
+        if self.scene.is_root {
+            return 0;
+        }
+        let up = self.scene.catalog.parent_slot(self.item);
+        self.scene.tree.length(up) + 1
     }
 
     fn count(&self, what: Within) -> u64 {
@@ -916,6 +930,7 @@ impl Query {
             Some(What::Attributes) => attributes::wanted(&value)?.map(Test::Attributes),
             Some(What::Length) => counts()?.map(Test::Length),
             Some(What::Depth) => counts()?.map(Test::Depth),
+            Some(What::Reach) => counts()?.map(Test::Reach),
             Some(What::ChildCount) => counts()?.map(|n| Test::Within(Within::All, n)),
             Some(What::ChildFiles) => counts()?.map(|n| Test::Within(Within::Files, n)),
             Some(What::ChildFolders) => counts()?.map(|n| Test::Within(Within::Folders, n)),
@@ -1559,11 +1574,12 @@ impl Catalog {
         let clauses = query.clauses();
         let has = |is_it: fn(&Test) -> bool| clauses.iter().any(|clause| is_it(&clause.test));
         let inside: Vec<Hits> = query.children.iter().map(|q| self.search(q)).collect();
-        let tree = self.tree(
-            has(|test| matches!(test, Test::Depth(_))),
-            has(|test| matches!(test, Test::Within(..))),
-            &inside,
-        );
+        let needs = Needs {
+            depth: has(|test| matches!(test, Test::Depth(_))),
+            length: has(|test| matches!(test, Test::Reach(_))),
+            counts: has(|test| matches!(test, Test::Within(..))),
+        };
+        let tree = self.tree(needs, &inside);
         let is_lost = marks.is_lost || inside.iter().any(|hits| hits.is_lost);
         drop(inside);
         let Found {

@@ -807,7 +807,7 @@ fn raw(row: &Row) -> &str {
 /// Buscas montadas ao acaso com `|`, `!`, grupos, curingas e extensões, contra a conferência direta de cada termo.
 fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
     type Rule = fn(&Row, &[&str], &str) -> bool;
-    let terms: [(&str, Rule); 94] = [
+    let terms: [(&str, Rule); 96] = [
         ("a", |_, _, name| name.contains('a')),
         ("É", |_, _, name| name.contains('e')),
         ("\"x y\"", |_, _, name| name.contains("x y")),
@@ -910,6 +910,8 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
         ("arquivo:len:!=5", |r, _, _| !r.1 && units(r) != 5),
         ("raiz:", |_, path, _| path.len() == 1),
         ("root:d:", |_, path, _| path == ["d:"]),
+        ("full-path-len:<30", |r, _, _| reach(r) < 30),
+        ("comprimentodocaminho:>45", |r, _, _| reach(r) > 45),
         ("depth:0", |_, path, _| path.len() == 1),
         ("profundidade:2", |_, path, _| path.len() == 3),
         ("parents:>2", |_, path, _| path.len() > 3),
@@ -1005,6 +1007,11 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
             "{text}"
         );
     }
+}
+
+/// Quantas o caminho inteiro tem.
+fn reach(row: &Row) -> usize {
+    row.0.encode_utf16().count()
 }
 
 /// Quantas letras de 16 bits o nome tem.
