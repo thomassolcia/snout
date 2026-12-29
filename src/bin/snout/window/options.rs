@@ -45,14 +45,36 @@ enum Block {
     /// Uma escolha entre várias, lado a lado.
     Choice(fn(&Text) -> &'static str, &'static [Command]),
     /// O que tem uma tela só para si, com uma linha que diz o que há nela e o botão que a abre.
+    Another(Another),
+}
+
+#[derive(Clone, Copy)]
+enum Another {
     Shortcuts,
+    Web,
+}
+
+impl Another {
+    fn words(self, t: &Text) -> [&'static str; 2] {
+        match self {
+            Self::Shortcuts => [t.shortcuts_title, t.shortcuts_about],
+            Self::Web => [t.web_title, t.web_about],
+        }
+    }
+
+    fn id(self) -> usize {
+        match self {
+            Self::Shortcuts => SHORTCUTS,
+            Self::Web => WEB,
+        }
+    }
 }
 
 /// O que há em cada parte, na ordem de `Text::parts`.
-const PARTS: [&[Block]; 5] = [
+const PARTS: [&[Block]; 6] = [
     &[
         Block::Key,
-        Block::Shortcuts,
+        Block::Another(Another::Shortcuts),
         Block::Choice(
             |t| t.theme,
             &[
@@ -110,9 +132,20 @@ const PARTS: [&[Block]; 5] = [
     ],
     &[Block::Boxes(
         |t| t.history,
-        &[Command::KeepHistory, Command::Taste(Taste::Suggest)],
+        &[
+            Command::KeepHistory,
+            Command::Taste(Taste::Suggest),
+            Command::KeepRuns,
+        ],
     )],
     &[Block::Folders(Which::Out), Block::Folders(Which::Network)],
+    &[
+        Block::Boxes(
+            |t| t.outside_title,
+            &[Command::InExplorer, Command::InTerminal],
+        ),
+        Block::Another(Another::Web),
+    ],
 ];
 
 /// Medidas em pixels de uma tela a 100%. Cada bloco começa onde o de cima acaba: um título, uma explicação, o controle e o que aconteceu com ele.
@@ -132,7 +165,7 @@ impl Block {
             Self::Folders(_) => LISTS_NEWS + LINE,
             Self::Boxes(_, all) => TITLE + ROW * all.len() as i32,
             Self::Choice(..) => TITLE + ROW,
-            Self::Shortcuts => TITLE + BUTTON,
+            Self::Another(_) => TITLE + BUTTON,
         }
     }
 }
@@ -167,6 +200,7 @@ const CLOSE: usize = 3;
 const LISTS: [[usize; 3]; 2] = [[4, 5, 6], [7, 8, 9]];
 const PARTS_LIST: usize = 10;
 const SHORTCUTS: usize = 11;
+const WEB: usize = 12;
 const FIRST_SWITCH: usize = 20;
 /// Cada lista de pastas, na ordem em que aparecem.
 #[derive(Clone, Copy, PartialEq)]
@@ -323,12 +357,13 @@ impl Maker<'_> {
         [key, forget, self.line("", INSIDE + BUTTON + TIGHT)]
     }
 
-    fn shortcuts(&mut self, t: &Text) {
-        self.title(t.shortcuts_title);
-        let about = self.form.line(t.shortcuts_about);
+    fn another(&mut self, which: Another, t: &Text) {
+        let [title, about] = which.words(t);
+        self.title(title);
+        let about = self.form.line(about);
         let wide = ROOM - BUTTON_WIDTH - SMALL;
         self.put(about, [LEFT, self.top + TITLE, wide, BUTTON]);
-        self.button(t.shortcuts_change, SHORTCUTS, TITLE);
+        self.button(t.shortcuts_change, which.id(), TITLE);
     }
 
     fn folders(&mut self, which: Which, t: &Text) -> Folders {
@@ -477,7 +512,7 @@ impl<'a> Options<'a> {
                     Block::Folders(which) => folders.push(maker.folders(*which, t)),
                     Block::Boxes(title, all) => maker.switches(title(t), all, false, t),
                     Block::Choice(title, all) => maker.switches(title(t), all, true, t),
-                    Block::Shortcuts => maker.shortcuts(t),
+                    Block::Another(which) => maker.another(*which, t),
                 }
                 maker.top += block.tall() + LARGE;
             }
@@ -699,6 +734,7 @@ impl<'a> Options<'a> {
             }
             CLOSE => self.form.close(),
             SHORTCUTS => self.app.shortcuts(self.form.window),
+            WEB => self.app.web(self.form.window),
             _ if id < PARTS_LIST => {
                 for folders in &self.folders {
                     let [_, add, take] = LISTS[folders.which as usize];
@@ -952,8 +988,10 @@ mod tests {
             for flaw in [Flaw::Key, Flaw::Few, Flaw::Types("ß".into()), Flaw::Taken] {
                 fits(&reason(t, &flaw, &name), ROOM);
             }
-            ruler.fits(t.shortcuts_title, Letter::Strong, ROOM);
-            fits(t.shortcuts_about, ROOM - BUTTON_WIDTH - SMALL);
+            for [title, about] in [Another::Shortcuts, Another::Web].map(|which| which.words(t)) {
+                ruler.fits(title, Letter::Strong, ROOM);
+                fits(about, ROOM - BUTTON_WIDTH - SMALL);
+            }
             for label in [t.add, t.take, t.close, t.shortcuts_change] {
                 fits(label, BUTTON_WIDTH - LARGE);
             }
@@ -987,6 +1025,7 @@ mod tests {
         }
         assert!(!seen.is_empty());
         assert!(menu::is_listed(Command::Shortcuts));
+        assert!(menu::is_listed(Command::Web));
     }
     #[test]
     fn motivo_diz_a_combinacao_e_nao_deixa_marcas() {
