@@ -50,6 +50,43 @@ fn programas_tem_icone() {
     }
 }
 
+/// As bibliotecas que o Windows carrega antes de o programa começar, tiradas do próprio arquivo.
+fn libraries(path: &str) -> Vec<String> {
+    let raw = std::fs::read(path).unwrap();
+    let long = |at: usize| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
+    let word = |at: usize| u16::from_le_bytes([raw[at], raw[at + 1]]) as usize;
+    let head = long(0x3C) + 24;
+    let sections = head + word(head - 4);
+    // Um endereço na memória e o lugar dele no arquivo.
+    let place = |address: usize| {
+        let all = (0..word(head - 18)).map(|at| sections + at * 40);
+        let mut all =
+            all.filter(|at| (long(at + 12)..long(at + 12) + long(at + 16)).contains(&address));
+        let at = all.next().unwrap();
+        address - long(at + 12) + long(at + 20)
+    };
+    // A segunda tabela do programa de 64 bits é a das importações, e o nome é o quarto número de cada uma.
+    let table = place(long(head + 120));
+    let names = (0..)
+        .map(|at| long(table + at * 20 + 12))
+        .take_while(|name| *name > 0);
+    let name = |address| {
+        let text = raw[place(address)..].split(|b| *b == 0).next().unwrap();
+        String::from_utf8(text.to_vec()).unwrap().to_lowercase()
+    };
+    names.map(name).collect()
+}
+
+/// Cada uma ocupa a janela de todo mundo, e estas só servem a quem usa certos recursos.
+#[test]
+fn janela_abre_sem_as_bibliotecas_dos_recursos_raros() {
+    let all = libraries(PROGRAMS[0].0);
+    assert!(all.iter().any(|name| name == "user32.dll"), "{all:?}");
+    for late in ["bcrypt.dll", "query.dll", "ws2_32.dll"] {
+        assert!(!all.iter().any(|name| name == late), "{late}: {all:?}");
+    }
+}
+
 /// A janela invisível deste processo, por onde ele é fechado. Quem roda os testes pode ter o seu próprio Snout esperando a tecla.
 fn waiter_of(process: u32) -> Option<HWND> {
     let mut window = std::ptr::null_mut();
