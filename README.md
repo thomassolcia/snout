@@ -25,7 +25,7 @@ O índice foi desenhado em volta da memória:
 
 O arquivo de índice não é alterado. O que muda depois fica numa lista pequena em memória, e de tempos em tempos tudo é gravado num índice novo.
 
-Pendrives e HDs em FAT32 ou exFAT não têm nem a tabela nem o diário, e lá só resta abrir pasta por pasta. O serviço relê um disco desses enquanto houver uma janela aberta, no máximo a cada 15 segundos, ou logo em seguida se o espaço livre mudou ou se foi o próprio Snout que mexeu num arquivo, e acerta no índice só o que está diferente. Uma leitura demorada descansa mais, para não ocupar o disco. Com a janela fechada ou minimizada ninguém relê nada.
+Pendrives e HDs em FAT32 ou exFAT não têm nem a tabela nem o diário, e um disco em ReFS não tem a tabela. Neles só resta abrir pasta por pasta. O serviço relê um disco desses enquanto houver uma janela aberta, no máximo a cada 15 segundos, ou logo em seguida se o espaço livre mudou ou se foi o próprio Snout que mexeu num arquivo, e acerta no índice só o que está diferente. Uma leitura demorada descansa mais, para não ocupar o disco. Com a janela fechada ou minimizada ninguém relê nada.
 
 Um disco que chega é lido à parte e somado ao índice pronto, e um que sai é retirado dele, sem reler os outros. Aqui um exFAT com 20 mil arquivos apareceu na busca 1,3 segundo depois de encaixado, e sumiu em menos de um depois de sair. Um pendrive ejetado e ainda encaixado é um caso à parte: ele mantém a letra, e o Windows continua respondendo por ele de memória. Por isso o serviço também pergunta ao aparelho, a cada 2 segundos com a janela aberta, se ainda há mídia nele. Se há vários itens selecionados nessa hora, a troca espera até dois minutos, para quem escolheu os arquivos e só então encaixou o pendrive não perder a seleção.
 
@@ -246,7 +246,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 
 - Num disco sem diário, uma mudança pode levar 15 segundos para aparecer, e mais num disco grande e lento. Numa pasta de rede, um minuto. Com a janela fechada nada disso é relido, e ao abrir a lista começa pela última leitura.
 - Um item renomeado num disco sem diário, ou numa pasta de rede, sai da seleção: sem o diário não dá para saber que ele é o mesmo.
-- CDs e imagens ISO ficam de fora. ReFS deve funcionar como o exFAT, mas não foi testado.
+- CDs e imagens ISO ficam de fora. Um disco em ReFS é lido pasta por pasta, como um em exFAT: ele tem um diário, mas com números de arquivo de outro tamanho e sem a MFT para saber de quem eles são.
 - Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
@@ -398,6 +398,8 @@ Os discos de verdade têm um teste que precisa de administrador, e por isso fica
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\disco-virtual.ps1
 ```
+
+Com `-refs` no fim, o disco virtual é um só, em ReFS, do jeito que o Windows 11 formata uma unidade de desenvolvimento. Foi ele que mostrou que um disco recém-formatado e sem nada dentro era tratado como um disco com defeito.
 
 As pastas de rede foram conferidas à mão no programa instalado, com um caminho `\\localhost` deste mesmo computador: entrar, sumir, um arquivo novo aparecer no minuto seguinte, renomear pela janela e deixar de fora uma pasta de dentro. Um pendrive de verdade, com um pedaço em exFAT e outro em FAT, também foi conferido no programa instalado: as contagens bateram com as do Windows, um arquivo criado ou apagado por fora apareceu em até 2 segundos, um renomeado por fora levou 15, e com a janela aberta o Windows conseguiu reservar o disco, que é o que ele precisa para ejetar. Foi ejetando esse pendrive que apareceu que ele continuava na lista. A correção foi conferida com ele ainda encaixado, reiniciando o serviço, e o teste automático usa um aparelho de mentira para a mídia que sai com o serviço no ar. Faltou testar com outro computador na rede e com um servidor que cai no meio da leitura. O painel, a exportação e os repetidos foram vistos nos dois temas ou nos dois idiomas, e o painel também a 150%.
 

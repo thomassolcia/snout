@@ -209,6 +209,13 @@ mod walk {
         }
     }
 
+    /// Se este erro só diz que não há nada na raiz de um disco. Toda outra pasta tem pelo menos o `.` e o `..`; a raiz não, e o Windows responde que não achou o arquivo.
+    pub(super) fn is_bare(error: &io::Error, folder: &[u16]) -> bool {
+        let folder = String::from_utf16_lossy(folder);
+        error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32)
+            && std::fs::metadata(folder + "\\").is_ok_and(|data| data.is_dir())
+    }
+
     /// Um problema só daquela pasta: ela sumiu no meio da leitura, é fechada para esta conta ou está estragada. Os outros são do disco ou da rede, e uma lista pela metade faria o resto parecer apagado.
     fn is_local(error: &io::Error) -> bool {
         const LOCAL: [u32; 9] = [
@@ -227,7 +234,7 @@ mod walk {
     }
 
     /// Com este prefixo o Windows aceita caminhos compridos e nomes que ele mesmo não deixaria criar.
-    fn literal(path: &str) -> Vec<u16> {
+    pub(super) fn literal(path: &str) -> Vec<u16> {
         let full = match path.strip_prefix(r"\\") {
             Some(rest) => format!(r"\\?\UNC\{rest}"),
             None => format!(r"\\?\{path}"),
@@ -277,10 +284,12 @@ mod walk {
                 });
             }
             let base = literal(&here);
-            out.enter(base.clone(), at, true)?;
-            // Um disco tirado no meio da leitura pode responder só que as pastas não existem.
-            Search::new(&base)?;
-            Ok(out)
+            // A segunda pergunta é porque um disco tirado no meio da leitura pode responder só que as pastas não existem.
+            let read = out.enter(base.clone(), at, true);
+            match read.and_then(|()| Search::new(&base).map(drop)) {
+                Err(e) if !is_bare(&e, &base) => Err(e),
+                _ => Ok(out),
+            }
         }
 
         fn enter(&mut self, base: Vec<u16>, at: u32, is_strict: bool) -> io::Result<()> {
@@ -444,6 +453,20 @@ mod tests {
                 is_whole
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn raiz_vazia_nao_e_um_erro() {
+        use super::walk::{is_bare, literal};
+        let error = io::Error::from_raw_os_error;
+        let folder = std::env::temp_dir();
+        let here = literal(folder.to_str().unwrap().trim_end_matches('\\'));
+        let gone = literal(folder.join("snout-nunca-existiu").to_str().unwrap());
+        assert!(is_bare(&error(2), &here));
+        // O disco que saiu responde o mesmo, mas a raiz dele também não está mais lá.
+        assert!(!is_bare(&error(2), &gone));
+        assert!(!is_bare(&error(21), &here));
     }
 
     #[cfg(windows)]
