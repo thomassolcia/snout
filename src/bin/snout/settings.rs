@@ -2,6 +2,7 @@
 //!
 //! Fica no registro, na parte de quem usa. O filtro por tipo não entra: abrir o Snout com metade dos arquivos escondida pareceria defeito.
 
+use crate::tastes::{NORMAL, Tastes};
 use snout::design::{PANE, PANE_LEAST};
 use snout::how::Manners;
 use snout::pipe::wide;
@@ -128,12 +129,23 @@ impl Settings {
         if result != 0 {
             return None;
         }
-        Self::decode(&raw[..size as usize])
+        let mut settings = Self::decode(&raw[..size as usize])?;
+        if (size as usize) < raw.len() {
+            // As colunas que ainda não existiam quando isto foi gravado nascem na medida do texto da lista, que a pessoa pode já ter aumentado.
+            let text = Tastes::load(key).text as i32;
+            for width in &mut settings.widths[FIRST_COLUMNS..] {
+                *width = *width * text / NORMAL as i32;
+            }
+        }
+        Some(settings)
     }
 
     /// Não conseguir guardar só faz a janela abrir como da primeira vez, e não vale uma mensagem.
     pub fn save(&self, key: &str) {
-        let raw = self.encode();
+        Self::write(key, &self.encode());
+    }
+
+    fn write(key: &str, raw: &[u8]) {
         // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
         unsafe {
             RegSetKeyValueW(
@@ -161,6 +173,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lists::TestKey;
     use windows_sys::Win32::System::Registry::RegDeleteTreeW;
 
     fn some() -> Settings {
@@ -274,6 +287,21 @@ mod tests {
             ..some()
         };
         assert_eq!(Settings::decode(&old), Some(expected));
+    }
+
+    /// Com o texto maior, uma data cortada seria a primeira coisa que a pessoa veria na coluna nova.
+    #[test]
+    fn coluna_nova_nasce_na_medida_do_texto_da_lista() {
+        let key = &TestKey::new("colunas-novas").0;
+        Tastes::keep_text(key, 150).unwrap();
+        let whole = some().encode();
+        Settings::write(key, &whole[..MORE_WIDTHS * 4]);
+        let read = Settings::load(key).unwrap();
+        assert_eq!(read.widths[..FIRST_COLUMNS], some().widths[..FIRST_COLUMNS]);
+        assert_eq!(read.widths[FIRST_COLUMNS..], [225, 225, 225, 135]);
+        // Depois de gravadas, elas já estão na medida certa.
+        read.save(key);
+        assert_eq!(Settings::load(key), Some(read));
     }
 
     #[test]
