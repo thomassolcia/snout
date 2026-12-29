@@ -42,11 +42,13 @@ const LISTS_NEWS: i32 = LIST_TOP + LIST_TALL + TIGHT;
 const RULE_TOP: i32 = NETWORK_TOP + LISTS_NEWS + LINE;
 const BOXES_TOP: i32 = RULE_TOP + SMALL;
 const HEIGHT: i32 = BOXES_TOP + ROW * BOXES.len() as i32 + EDGE;
+const CLOSE_TOP: i32 = HEIGHT - EDGE - BUTTON;
+const DRIVES_TOP: i32 = CLOSE_TOP - SMALL - BUTTON;
 
-/// Os botões ao lado de uma lista não passam dela, e o de fechar, ao lado das caixas de marcar, não chega na linha acima delas. A tela inteira cabe num monitor de 1080 linhas a 150%, com a barra de tarefas e o título.
+/// Os botões ao lado de uma lista não passam dela, e os que ficam ao lado das caixas de marcar não chegam na linha acima delas. A tela inteira cabe num monitor de 1080 linhas a 150%, com a barra de tarefas e o título.
 const _: () = {
     assert!(BUTTON * 2 + SMALL <= LIST_TALL);
-    assert!(HEIGHT - EDGE - BUTTON >= BOXES_TOP);
+    assert!(DRIVES_TOP >= BOXES_TOP);
     assert!(HEIGHT * 3 / 2 <= 1080 - 120);
 };
 /// O que cada caixa de marcar liga e desliga, que é o mesmo que a linha do menu faz.
@@ -58,7 +60,9 @@ const FORGET: usize = 2;
 const CLOSE: usize = 3;
 /// A lista, o botão de pôr e o de tirar, primeiro da parte de cima.
 const LISTS: [[usize; 3]; 2] = [[4, 5, 6], [7, 8, 9]];
-const FIRST_BOX: usize = 10;
+/// Abre a tela dos discos.
+const DRIVES: usize = 10;
+const FIRST_BOX: usize = 11;
 
 /// Cada lista de pastas, na ordem em que aparecem.
 #[derive(Clone, Copy, PartialEq)]
@@ -188,6 +192,7 @@ struct Options<'a> {
     key_news: HWND,
     folders: [Folders; 2],
     boxes: [HWND; BOXES.len()],
+    drives: HWND,
     close: HWND,
 }
 /// Por que a combinação não serve, para mostrar abaixo do campo.
@@ -253,6 +258,7 @@ impl<'a> Options<'a> {
                 let label = plain(super::menu::label(t, BOXES[at]));
                 form.tick(&label, FIRST_BOX + at)
             }),
+            drives: form.button(t.drives_open, DRIVES),
             close: form.main_button(t.close, CLOSE),
             form,
         };
@@ -427,6 +433,7 @@ impl<'a> Options<'a> {
                 self.change_key(None);
             }
             CLOSE => self.form.close(),
+            DRIVES => self.app.drives(self.form.window),
             _ if id < FIRST_BOX => {
                 for folders in &self.folders {
                     let [_, add, take] = LISTS[folders.which as usize];
@@ -540,7 +547,8 @@ impl Screen for Options<'_> {
             let (left, top) = (s(EDGE - TIGHT), s(BOXES_TOP + ROW * at as i32));
             place(window, left, top, wide, s(ROW));
         }
-        button(self.close, s(HEIGHT - EDGE - BUTTON));
+        button(self.drives, s(DRIVES_TOP));
+        button(self.close, s(CLOSE_TOP));
     }
     fn key(&self, message: &MSG) -> bool {
         let key = message.wParam as VIRTUAL_KEY;
@@ -646,7 +654,7 @@ mod tests {
             for flaw in [Flaw::Key, Flaw::Few, Flaw::Types("ß".into()), Flaw::Taken] {
                 fits(&reason(t, &flaw, &name), ROOM);
             }
-            for label in [t.add, t.take, t.close] {
+            for label in [t.add, t.take, t.close, t.drives_open] {
                 fits(label, BUTTON_WIDTH - LARGE);
             }
             for command in BOXES {

@@ -136,6 +136,20 @@ pub struct Text {
     pub latest_moved: &'static str,
     /// Na ordem de `Event`.
     pub latest_events: [&'static str; 6],
+    /// A tela dos discos.
+    pub drives: &'static str,
+    /// O botão das opções que abre a tela.
+    pub drives_open: &'static str,
+    pub drives_title: &'static str,
+    pub drives_notes: [&'static str; 2],
+    pub drives_put: &'static str,
+    pub drives_again: &'static str,
+    pub drives_asking: &'static str,
+    pub drives_left: &'static str,
+    pub drives_back: &'static str,
+    pub drives_reading: &'static str,
+    /// Na ordem de `Standing`.
+    pub drives_standing: [&'static str; 4],
     /// Os tipos na ordem de `Kind`, com o lugar da extensão.
     pub kinds: [&'static str; 9],
 
@@ -462,6 +476,20 @@ static PORTUGUESE: Text = Text {
         "Restaurado",
         "Apagado",
     ],
+    drives: "&Discos na busca…",
+    drives_open: "Discos…",
+    drives_title: "Discos na busca",
+    drives_notes: [
+        "O índice é um só para todos os usuários deste computador.",
+        "Por isso o Windows pede um administrador para mudar qualquer coisa aqui.",
+    ],
+    drives_put: "Pôr de volta",
+    drives_again: "Ler de novo",
+    drives_asking: "Esperando a confirmação do Windows…",
+    drives_left: "O disco saiu da busca de todos. Os arquivos dele continuam como estão.",
+    drives_back: "O disco volta para a busca assim que a leitura terminar.",
+    drives_reading: "Lendo todos os discos de novo. Até lá a busca usa o índice de antes.",
+    drives_standing: ["Na busca", "Lendo…", "Não deu para ler", "Fora da busca"],
     kinds: [
         "Pasta",
         "Documento *",
@@ -822,6 +850,20 @@ static ENGLISH: Text = Text {
     latest_events: [
         "Created", "Renamed", "Moved", "Recycled", "Restored", "Deleted",
     ],
+    drives: "D&isks in the search…",
+    drives_open: "Disks…",
+    drives_title: "Disks in the search",
+    drives_notes: [
+        "Everyone who uses this computer shares the same index.",
+        "That is why Windows asks for an administrator to change anything here.",
+    ],
+    drives_put: "Put back",
+    drives_again: "Read again",
+    drives_asking: "Waiting for Windows to confirm…",
+    drives_left: "The disk left everyone's search. Its files stay as they are.",
+    drives_back: "The disk returns to the search as soon as it has been read.",
+    drives_reading: "Reading every disk again. Until then the search uses the previous index.",
+    drives_standing: ["In the search", "Reading…", "Couldn't be read", "Left out"],
     kinds: [
         "Folder",
         "* document",

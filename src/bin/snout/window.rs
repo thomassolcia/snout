@@ -7,6 +7,8 @@
 mod bar;
 mod choice;
 mod columns;
+mod drives;
+mod errand;
 mod field;
 mod filters;
 mod folder;

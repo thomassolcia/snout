@@ -2,6 +2,7 @@
 //!
 //! Quem conta é o serviço, que lê o fim do diário dos discos na hora. A leitura fica em outra thread, para o campo não travar enquanto a pessoa escreve, e a lista só existe na memória com a tela aberta.
 
+use super::errand::{ARRIVED, Errands};
 use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::{App, is_down, repaint, send};
@@ -18,7 +19,6 @@ use snout::text::{Text, text};
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows_sys::Win32::UI::Controls::{
@@ -46,14 +46,9 @@ const ALL: usize = 2;
 const LIST: usize = 3;
 const CLOSE: usize = 4;
 
-/// Uma lista acabou de chegar da outra thread.
-const ARRIVED: u32 = WM_APP + 1;
 /// Quem escreve depressa não faz um pedido a cada letra.
 const PAUSE: u32 = 150;
 const LONGEST: usize = 120;
-
-/// A lista pedida por último, com o número do pedido.
-type Mail = Arc<Mutex<Option<(u32, io::Result<Vec<News>>)>>>;
 
 struct Latest<'a> {
     app: &'a App,
@@ -66,8 +61,7 @@ struct Latest<'a> {
     foot: HWND,
     close: HWND,
     news: RefCell<Vec<News>>,
-    mail: Mail,
-    asked: Cell<u32>,
+    errands: Errands<io::Result<Vec<News>>>,
     /// O que dizer no lugar da lista vazia.
     empty: Cell<&'static str>,
 }
@@ -178,8 +172,7 @@ impl<'a> Latest<'a> {
             foot: form.line(""),
             close: form.main_button(t.close, CLOSE),
             news: RefCell::default(),
-            mail: Mail::default(),
-            asked: Cell::new(0),
+            errands: Errands::new(form.window),
             empty: Cell::new(t.latest_reading),
             form,
         };
@@ -192,36 +185,20 @@ impl<'a> Latest<'a> {
     }
 
     fn ask(&self) {
-        let serial = self.asked.get() + 1;
-        self.asked.set(serial);
         let words = String::from_utf16_lossy(&paint::label(self.find));
         let mut without = self.app.without.borrow().clone();
         if send(self.all, BM_GETCHECK, 0, 0) == 0 {
             without.extend(busy_folders(|name| std::env::var(name).ok()));
         }
-        let (window, mail) = (self.form.window as isize, self.mail.clone());
-        std::thread::spawn(move || {
-            let news = client::news(PIPE, &words, &without);
-            {
-                let mut mail = mail.lock().unwrap();
-                if mail.as_ref().is_some_and(|old| old.0 > serial) {
-                    return;
-                }
-                *mail = Some((serial, news));
-            }
-            // SAFETY: a chamada só manda um aviso, que uma janela que já fechou não recebe.
-            unsafe { PostMessageW(window as HWND, ARRIVED, 0, 0) };
-        });
+        let job = move || client::news(PIPE, &words, &without);
+        self.errands.start(job);
     }
 
     fn arrived(&self) {
-        let mail = self.mail.lock().unwrap().take();
-        let Some((_, news)) = mail.filter(|mail| mail.0 == self.asked.get()) else {
-            return;
-        };
-        match news {
-            Ok(news) => self.show_list(news, text().latest_none),
-            Err(_) => self.show_list(Vec::new(), text().offline),
+        match self.errands.collect() {
+            None => {}
+            Some(Ok(news)) => self.show_list(news, text().latest_none),
+            Some(Err(_)) => self.show_list(Vec::new(), text().offline),
         }
     }
 

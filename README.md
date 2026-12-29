@@ -173,6 +173,8 @@ As pastas fora da busca somem dos resultados com tudo o que há dentro, só para
 
 As pastas de rede entram na busca por aqui, até dez, pela letra de uma unidade mapeada ou pelo nome do servidor. O serviço não tem como lê-las, porque quem tem a permissão é a conta de quem está usando o computador. Então é a janela que lê cada uma e manda a lista para ele: ao abrir, a cada minuto enquanto está à vista e logo depois de mexer num arquivo. Os nomes só aparecem para quem pôs a pasta. Se o servidor estiver desligado, continua valendo a última leitura.
 
+O botão "Discos…", que também é uma linha do menu Arquivo, mostra cada disco e como ele está: na busca, sendo lido, fechado para o serviço ou de fora. Dali se tira um disco inteiro do índice, se põe de volta e se manda ler todos de novo. Isso é diferente das pastas fora da busca: o índice é um só, então o que muda ali muda para todos, e fica menor de verdade. Tirar o D: daqui levou o arquivo de 24 para 15 MB. Por isso só um administrador pode. A janela não é um, então ela abre o `snout-service` pedindo a confirmação do Windows, e quem confere é o serviço, que recusa o pedido de qualquer outro programa. Um disco de fora continua de fora depois de desligado e ligado de novo, porque o que fica guardado é o número que ele ganhou ao ser formatado, e não a letra. O último não sai. Enquanto os discos são lidos de novo a busca segue com o índice de antes, e cada um troca quando fica pronto. O que se perde é a data da última mudança, que recomeça vazia.
+
 O seletor de pastas é o do Windows, aberto num processo só para ele, o mesmo de "Copiar para". Dentro da janela, ele deixava 5 MB para trás até ela fechar.
 
 ### Vários itens de uma vez
@@ -260,6 +262,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - O histórico não sugere nada enquanto se digita, e só dá para limpar todo de uma vez.
 - A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e não há pastas para agrupá-los. Para mudar a busca de um, é preciso tirar e guardar outra.
 - São até 30 pastas fora da busca, e elas são guardadas pelo caminho: uma que mude de nome ou de lugar volta a aparecer. O tamanho mostrado nas pastas que as contêm não muda.
+- Não dá para tirar da busca o único disco que resta. Um disco de fora que não está ligado não aparece na lista: para o pôr de volta, é preciso ligá-lo.
 - Se outro programa ficar com a combinação de teclas antes do Snout, só a tela de opções avisa.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
 - Num volume sem diário, o serviço liga um de até 32 MB. Esse caso não foi testado, porque os dois discos daqui já tinham.
@@ -383,6 +386,8 @@ O mesmo disco falso também faz o papel do que não tem diário: ele muda ao aca
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 
 A lista das mudanças recentes também sai do disco falso, e é comparada com o que alguém que soubesse de cor cada pasta contaria, inclusive depois de um registro apagado passar a ser de outra pasta. Duas pastas de verdade, uma aberta e uma que não deixa olhar dentro, conferem que a permissão perguntada é a da pessoa e não a do serviço.
+
+Tirar um disco, pôr de volta e ler tudo de novo também passam pelo disco falso, com alguém que é administrador e alguém que não é. Nos discos de verdade isso foi conferido à mão, com o serviço rodando num terminal: sem administrador o pedido voltou recusado, e com ele o D: saiu e voltou sem o C: ser relido.
 
 O começo dos dias é conferido no fuso deste computador, um a cada três de 1995 a 2038, contra a data que o Windows mostra, porque com horário de verão a meia-noite pode nem existir. E toda data que a lista mostra, em cinco regiões, tem de achar o próprio arquivo quando copiada para a busca.
 

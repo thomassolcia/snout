@@ -61,6 +61,8 @@ pub enum Command {
     Help,
     About,
     Options,
+    /// Quais discos estão no índice.
+    Drives,
     Export,
     Exit,
 }
@@ -109,6 +111,7 @@ const FILE: &[Entry] = &[
     Line,
     Item(Export),
     Item(Options),
+    Item(Drives),
     Item(Exit),
 ];
 const EDIT: &[Entry] = &[
@@ -383,6 +386,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Help => t.help,
         About => t.about,
         Options => t.options,
+        Drives => t.drives,
         Export => t.export,
         Exit => t.exit,
     }
@@ -493,6 +497,7 @@ fn symbol(command: Command) -> u16 {
         Help => sign::HELP,
         About => sign::ABOUT,
         Options => sign::OPTIONS,
+        Drives => sign::DRIVES,
         Export => sign::EXPORT,
         Exit => sign::EXIT,
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
@@ -936,6 +941,7 @@ impl App {
                 self.tell("Snout", &text().about_body.replace('*', version));
             }
             Options => self.options(),
+            Drives => self.drives(self.window),
             Export => self.export(),
             Exit => {
                 // SAFETY: a janela é nossa.

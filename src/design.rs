@@ -73,6 +73,9 @@ pub const EXAMPLE_WIDE: i32 = 148;
 /// O lugar do que houve e o de quando foi, na lista do que mudou por último.
 pub const EVENT_WIDE: i32 = 108;
 pub const WHEN_WIDE: i32 = 132;
+/// O sistema de arquivos de um disco e como ele está, na lista dos discos.
+pub const SYSTEM_WIDE: i32 = 72;
+pub const STANDING_WIDE: i32 = 128;
 
 /// A coluna mais estreita que ainda se lê, a dica mais larga que ainda se lê sem perder a linha, e o menor campo para renomear.
 pub const COLUMN_LEAST: i32 = 160;
@@ -146,6 +149,7 @@ pub mod sign {
     pub const STAR_OFF: u16 = 0xE8D9;
     pub const ORGANIZE: u16 = 0xE70F;
     pub const LATEST: u16 = 0xE823;
+    pub const DRIVES: u16 = 0xEDA2;
 }
 
 /// Quanto cada texto é maior que a letra do Windows, como fração: o da lista, o das telas, o do campo de busca e o título de um aviso.
@@ -269,7 +273,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 17] = [
+    const FOLLOWERS: [&str; 19] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -279,9 +283,11 @@ mod tests {
         "bin/snout/window/columns.rs",
         "bin/snout/window/field.rs",
         "bin/snout/window/filters.rs",
+        "bin/snout/window/drives.rs",
         "bin/snout/window/form.rs",
         "bin/snout/window/grid.rs",
         "bin/snout/window/help.rs",
+        "bin/snout/window/latest.rs",
         "bin/snout/window/options.rs",
         "bin/snout/window/organize.rs",
         "bin/snout/window/popup.rs",
