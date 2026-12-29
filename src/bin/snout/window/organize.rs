@@ -111,6 +111,7 @@ impl<'a> Organizer<'a> {
             form,
         };
         send(organizer.name, EM_SETLIMITTEXT, LONGEST_NAME, 0);
+        app.give_menu(organizer.name);
         // SAFETY: o campo é nosso. Isto só faz o Ctrl+Backspace apagar uma palavra em vez de escrever um quadradinho.
         unsafe {
             let how = SHACF_AUTOSUGGEST_FORCE_OFF | SHACF_AUTOAPPEND_FORCE_OFF;
