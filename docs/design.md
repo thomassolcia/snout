@@ -85,6 +85,8 @@ O ícone serve para achar o comando sem ler. Num menu, ou todas as linhas têm u
 
 A linha apontada usa `chosen`, e não `hover`, porque num menu o mouse e o teclado movem a mesma marca, e quem usa o teclado precisa vê-la de longe. Uma linha apagada não muda de cor, e só ganha o contorno âmbar quando é o teclado que está nela.
 
+Um campo de texto do Windows nasce com o menu cinza dele. Campo novo recebe o nosso com `give_menu`, em `window/typing.rs`, e um que só mostra o texto fica com copiar e selecionar tudo, porque o resto estaria sempre apagado.
+
 "Mais opções do Windows" fica com o desenho do Windows. O que há ali é posto pelo Explorer e por outros programas, às vezes com desenho próprio, e pintar por cima misturaria os dois.
 
 ## Estados
