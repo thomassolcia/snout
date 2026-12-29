@@ -77,7 +77,7 @@ Cada linha continua sendo uma linha de menu do Windows, com o texto dentro. É e
 
 Da esquerda para a direita vêm a marca do que está valendo, o ícone, o texto e o atalho. Cada menu só tem as colunas que usa, e nelas uma linha sem nada guarda o lugar, para os textos ficarem alinhados. A bolinha é de uma escolha entre várias, e o visto, do que se liga e desliga.
 
-O ícone serve para achar o comando sem ler. Num menu, ou todas as linhas têm um, ou nenhuma tem: até 28/12/2026 as que não tinham um símbolo óbvio ficavam sem, e no meio das outras isso parecia defeito. Quem não tem nenhum são os menus só de escolhas, como as colunas, a ordem e o histórico, porque ali o que se procura é a marca do que está valendo. Dois comandos do mesmo menu nunca têm o mesmo, e os testes conferem as duas regras e se todos os símbolos existem nas duas fontes do Windows.
+O ícone serve para achar o comando sem ler. Num menu, ou todas as linhas têm um, ou nenhuma tem: até 28/12/2026 as que não tinham um símbolo óbvio ficavam sem, e no meio das outras isso parecia defeito. Quem não tem nenhum são os menus só de escolhas, como as colunas, a ordem e o histórico, porque ali o que se procura é a marca do que está valendo. Dois comandos do mesmo menu nunca têm o mesmo, e os testes conferem as duas regras e se todos os símbolos existem nas duas fontes do Windows. No alto contraste nenhum menu tem ícone, porque ali quem desenha é o Windows, com as cores da pessoa.
 
 A linha apontada usa `chosen`, e não `hover`, porque num menu o mouse e o teclado movem a mesma marca, e quem usa o teclado precisa vê-la de longe. Uma linha apagada não muda de cor, e só ganha o contorno âmbar quando é o teclado que está nela.
 
