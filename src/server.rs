@@ -32,6 +32,8 @@ const IDLE_TICK: Duration = Duration::from_secs(15);
 const SCAN_REST: Duration = Duration::from_secs(10);
 /// Janelas atendidas ao mesmo tempo.
 const MAX_CLIENTS: usize = 32;
+/// De quanto em quanto tempo se refaz uma busca como `data:last2hours`, que muda com o relógio.
+const CLOCK_REST: Duration = Duration::from_secs(10);
 /// Uma busca só é refeita sozinha depois de passar este múltiplo do tempo que ela custou.
 const REST: u32 = 20;
 /// O mesmo para a leitura de um disco sem diário, quando se sabe que alguma coisa mudou nele.
@@ -423,7 +425,7 @@ impl<S: Source> Engine<S> {
         };
         let here: Vec<Option<u64>> = shared_by(catalog, owner).collect();
         if let Some(at) = here.iter().position(|here| *here == Some(folder)) {
-            catalog.refresh(at as u8, &listing);
+            catalog.refresh(at as u8, &listing, calendar::now() as u32);
         } else if here.iter().flatten().count() >= MAX_SHARED {
             return Reply::Gone;
         } else {
@@ -500,13 +502,18 @@ struct Found {
     cost: Duration,
     /// O dia em que a busca foi feita, se ela fala de datas. No dia seguinte "hoje" já é outra coisa.
     day: Option<Day>,
+    /// Ela conta o tempo a partir de agora, e a resposta envelhece mesmo com o disco parado.
+    is_rolling: bool,
 }
 
 impl Found {
     /// Se ainda vale, com o disco nesta versão. Uma busca pesada descansa um pouco antes de se repetir.
     fn is_current(&self, version: u64, today: Day) -> bool {
+        let age = self.at.elapsed();
+        let is_old = self.is_rolling && age >= CLOCK_REST.max(self.cost * REST);
         self.day.is_none_or(|day| day == today)
-            && (self.version == version || self.at.elapsed() < self.cost * REST)
+            && !is_old
+            && (self.version == version || age < self.cost * REST)
     }
 
     fn len(&self) -> usize {
@@ -882,20 +889,25 @@ impl Session {
             version: catalog.version(),
             at: Instant::now(),
             cost: start.elapsed(),
+            is_rolling: query.is_rolling(),
             day: query.has_date().then_some(calendar.today),
         }
     }
 }
 
 fn row(catalog: &Catalog, item: u32) -> Row {
-    let (size, modified) = catalog.data(item);
+    let data = catalog.facts(item);
     let parent = catalog.parent(item);
     let mut name = Vec::new();
     catalog.read_name(item, &mut name);
     Row {
         is_dir: catalog.is_dir(item),
-        size,
-        modified,
+        size: data.size,
+        modified: data.modified,
+        created: data.created,
+        accessed: data.accessed,
+        seen: data.seen,
+        attributes: data.attributes,
         name,
         folder: if parent == item {
             Vec::new()
@@ -920,11 +932,23 @@ mod tests {
             at: Instant::now(),
             cost: Duration::ZERO,
             day,
+            is_rolling: false,
         };
         assert!(found(Some(100)).is_current(7, 100));
         assert!(!found(Some(100)).is_current(7, 101));
         assert!(!found(Some(100)).is_current(8, 100));
         // Sem data na busca, só o disco importa.
         assert!(found(None).is_current(7, 101));
+
+        // As últimas duas horas são outras daqui a pouco, mas não a cada pergunta da janela.
+        let mut last = found(Some(100));
+        last.is_rolling = true;
+        assert!(last.is_current(7, 100));
+        last.at -= CLOCK_REST;
+        assert!(!last.is_current(7, 100));
+        last.cost = CLOCK_REST;
+        assert!(last.is_current(7, 100));
+        last.is_rolling = false;
+        assert!(last.is_current(7, 100));
     }
 }

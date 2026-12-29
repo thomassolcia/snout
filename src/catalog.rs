@@ -4,13 +4,13 @@
 //!
 //! Uma mudança do diário nunca é aplicada pelo que ela diz, e sim consultando como o arquivo está agora. Isso dispensa simular renomeações e hard links passo a passo, e repetir uma mudança não faz mal. Se a consulta enxergar um estado mais novo que a mudança, as próximas linhas do diário acertam o que faltar.
 
-use crate::build::{Builder, EPOCH, Entry, NONE, hash, short_time};
+use crate::build::{Builder, Data, Entry, Moment, NONE, hash};
 use crate::fold::folded;
 use crate::index::{Index, View, VolumeInfo};
 use crate::journal::{Change, ENTRY_CHANGE};
 use crate::listing::{self, Listing};
-use crate::mft::{ROOT, Record, is_internal, seconds};
-use std::collections::{BTreeSet, HashMap};
+use crate::mft::{ROOT, Record, is_internal};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -23,9 +23,7 @@ const RECENT: u32 = 1 << 31;
 pub struct State {
     pub sequence: u16,
     pub is_dir: bool,
-    pub size: u64,
-    /// Segundos desde 1601.
-    pub modified: u64,
+    pub data: Data,
     /// Registro da pasta e nome. Hard links têm mais de um.
     pub links: Vec<(u32, Vec<u8>)>,
 }
@@ -36,13 +34,12 @@ impl State {
         let mut out = Self {
             sequence: main.sequence,
             is_dir: main.is_dir,
-            size: main.size.unwrap_or(0),
-            modified: seconds(main.modified.unwrap_or(0)),
+            data: main.data(),
             links: Vec::new(),
         };
         out.add_links(main);
         for other in others.iter().filter_map(|raw| Record::parse(raw)) {
-            out.size = other.size.unwrap_or(out.size);
+            out.data.size = other.size.unwrap_or(out.data.size);
             out.add_links(&other);
         }
         out
@@ -64,14 +61,23 @@ impl State {
 pub(crate) struct Recent {
     pub name: Box<[u8]>,
     parent: u32,
-    size: u64,
-    modified: u32,
+    data: Data,
     record: u32,
     volume: u8,
     pub is_dir: bool,
     pub alive: bool,
     /// A versão do catálogo em que o item chegou aqui ou trocou de nome. O lugar de um arquivo apagado é reaproveitado, e só isto diz que quem está nele agora é outro.
     born: u64,
+}
+
+/// Os dados novos de um item do arquivo de índice. A data de criação quase nunca muda e fica à parte, para isto pesar menos.
+#[derive(Clone, Copy)]
+struct Changed {
+    size: u64,
+    modified: u32,
+    accessed: u32,
+    seen: u32,
+    attributes: u32,
 }
 
 /// Quem um item era antes de trocar de nome ou de pasta. `item` só foi este arquivo da versão `since` até a `until`: antes e depois, a mesma referência pode ter sido de outro.
@@ -90,7 +96,9 @@ pub struct Catalog {
     pub(crate) removed: Vec<u64>,
     /// Itens do arquivo de índice cujo tamanho e data atuais estão em `changed`.
     touched: Vec<u64>,
-    changed: HashMap<u32, (u64, u32)>,
+    changed: HashMap<u32, Changed>,
+    /// A data de criação dos que trocaram de uma para outra. Também estão em `changed`.
+    reborn: HashMap<u32, u32>,
     /// Número da pasta no arquivo de índice → posição dela entre os recentes.
     moved: HashMap<u32, u32>,
     pub(crate) recent: Vec<Recent>,
@@ -100,7 +108,7 @@ pub struct Catalog {
     /// Itens do arquivo de índice que voltaram depois de apagados, e quando. Quem voltou pode ser outro arquivo com o mesmo nome.
     revived: HashMap<u32, u64>,
     /// Registros que ainda não têm onde ficar: a pasta deles não chegou, ou ainda está dentro deles.
-    waiting: BTreeSet<(u8, u32)>,
+    waiting: BTreeMap<(u8, u32), u32>,
     version: u64,
 }
 
@@ -128,13 +136,14 @@ impl Catalog {
             removed: vec![0; words],
             touched: vec![0; words],
             changed: HashMap::new(),
+            reborn: HashMap::new(),
             moved: HashMap::new(),
             recent: Vec::new(),
             free: Vec::new(),
             by_record: BTreeSet::new(),
             renamed: HashMap::new(),
             revived: HashMap::new(),
-            waiting: BTreeSet::new(),
+            waiting: BTreeMap::new(),
             version: 0,
         })
     }
@@ -216,10 +225,11 @@ impl Catalog {
     /// Tamanho em bytes e data de modificação em segundos desde 1970.
     pub fn data(&self, item: u32) -> (u64, u32) {
         if let Some(r) = self.recent_at(item) {
-            return (r.size, r.modified);
+            return (r.data.size, r.data.modified);
         }
         if bit(&self.touched, item) {
-            return self.changed[&item];
+            let changed = &self.changed[&item];
+            return (changed.size, changed.modified);
         }
         let v = self.view();
         (
@@ -228,18 +238,80 @@ impl Catalog {
         )
     }
 
-    fn store(&mut self, item: u32, size: u64, modified: u32) {
-        if self.data(item) == (size, modified) {
+    pub fn size(&self, item: u32) -> u64 {
+        if item & RECENT != 0 || bit(&self.touched, item) {
+            self.data(item).0
+        } else {
+            self.view().size.get(item as usize)
+        }
+    }
+
+    /// Tudo o que se sabe do item além do nome e do lugar.
+    pub fn facts(&self, item: u32) -> Data {
+        if let Some(r) = self.recent_at(item) {
+            return r.data;
+        }
+        let v = self.view();
+        if !bit(&self.touched, item) {
+            return v.data(item as usize);
+        }
+        let new = self.changed[&item];
+        let created = self.reborn.get(&item).copied();
+        Data {
+            size: new.size,
+            modified: new.modified,
+            created: created.unwrap_or_else(|| v.created.get(item as usize) as u32),
+            accessed: new.accessed,
+            seen: new.seen,
+            attributes: new.attributes,
+        }
+    }
+
+    pub fn moment(&self, item: u32, moment: Moment) -> u32 {
+        if item & RECENT != 0 || bit(&self.touched, item) {
+            self.facts(item).at(moment)
+        } else {
+            self.view().moment(item as usize, moment)
+        }
+    }
+
+    pub fn attributes(&self, item: u32) -> u32 {
+        if item & RECENT != 0 || bit(&self.touched, item) {
+            self.facts(item).attributes
+        } else {
+            self.view().attributes(item as usize)
+        }
+    }
+
+    fn store(&mut self, item: u32, data: Data) {
+        if self.facts(item) == data {
             return;
         }
         self.version += 1;
         if item & RECENT != 0 {
-            let r = &mut self.recent[(item & !RECENT) as usize];
-            (r.size, r.modified) = (size, modified);
-        } else {
-            self.touched[item as usize >> 6] |= 1 << (item & 63);
-            self.changed.insert(item, (size, modified));
+            self.recent[(item & !RECENT) as usize].data = data;
+            return;
         }
+        self.touched[item as usize >> 6] |= 1 << (item & 63);
+        let new = Changed {
+            size: data.size,
+            modified: data.modified,
+            accessed: data.accessed,
+            seen: data.seen,
+            attributes: data.attributes,
+        };
+        self.changed.insert(item, new);
+        if self.view().created.get(item as usize) as u32 == data.created {
+            self.reborn.remove(&item);
+        } else {
+            self.reborn.insert(item, data.created);
+        }
+    }
+
+    /// O que o disco diz de uma pasta, com o tamanho que já se sabia dela.
+    fn store_folder(&mut self, folder: u32, data: Data) {
+        let size = self.data(folder).0;
+        self.store(folder, Data { size, ..data });
     }
 
     /// Posição de uma pasta numa numeração única: primeiro as do arquivo de índice, depois os recentes.
@@ -440,8 +512,9 @@ impl Catalog {
             return;
         }
         loop {
-            let (size, modified) = self.data(folder);
-            self.store(folder, size.saturating_add_signed(delta), modified);
+            let mut data = self.facts(folder);
+            data.size = data.size.saturating_add_signed(delta);
+            self.store(folder, data);
             let up = self.parent(folder);
             if up == folder || !self.is_alive(folder) {
                 return;
@@ -512,7 +585,7 @@ impl Catalog {
     fn insert(&mut self, mut new: Recent) -> u32 {
         self.version += 1;
         new.born = self.version;
-        let (parent, size) = (new.parent, new.size as i64);
+        let (parent, size) = (new.parent, new.data.size as i64);
         let key = (new.volume, new.record);
         let at = match self.free.pop() {
             Some(at) => {
@@ -548,7 +621,8 @@ impl Catalog {
                 continue;
             }
             match state(c.record)?.filter(|s| s.sequence == c.sequence) {
-                Some(s) => {
+                Some(mut s) => {
+                    s.data.seen = c.time;
                     let old = self.leaving(volume, c, &s);
                     if let Some(old) = old {
                         leaving.insert((c.record, c.sequence), old);
@@ -568,9 +642,13 @@ impl Catalog {
         // O estado lido pode estar à frente do que já foi aplicado, e aí a pasta de destino ainda não existe aqui. Cada item colocado pode abrir lugar para outro.
         loop {
             let before = self.waiting.len();
-            for (_, record) in self.waiting.clone().range((volume, 0)..=(volume, u32::MAX)) {
+            let all = self.waiting.clone();
+            for ((_, record), seen) in all.range((volume, 0)..=(volume, u32::MAX)) {
                 match state(*record)? {
-                    Some(s) => self.sync(volume, *record, &s, &mut leaving),
+                    Some(mut s) => {
+                        s.data.seen = *seen;
+                        self.sync(volume, *record, &s, &mut leaving);
+                    }
                     None => _ = self.waiting.remove(&(volume, *record)),
                 }
             }
@@ -584,7 +662,9 @@ impl Catalog {
             if let Some(folder) = self.folder(volume, parent)
                 && let Some(s) = state(parent)?
             {
-                self.store(folder, self.data(folder).0, short_time(s.modified));
+                // Não foi ela que mudou, e sim o que há nela.
+                let seen = self.moment(folder, Moment::Seen);
+                self.store_folder(folder, Data { seen, ..s.data });
             }
         }
         Ok(())
@@ -611,7 +691,7 @@ impl Catalog {
         if placed {
             self.waiting.remove(&(volume, record));
         } else {
-            self.waiting.insert((volume, record));
+            self.waiting.insert((volume, record), s.data.seen);
         }
     }
 
@@ -634,7 +714,6 @@ impl Catalog {
 
     /// Devolve `false` se algum dos nomes ficou sem lugar.
     fn sync_file(&mut self, volume: u8, record: u32, s: &State, new: &mut Vec<u32>) -> bool {
-        let modified = short_time(s.modified);
         let mut known = Vec::new();
         for item in self.recents(volume, record) {
             if self.is_dir(item) {
@@ -660,8 +739,8 @@ impl Catalog {
                     if self.revive(item) {
                         new.push(item);
                     }
-                    let delta = s.size as i64 - self.data(item).0 as i64;
-                    self.store(item, s.size, modified);
+                    let delta = s.data.size as i64 - self.data(item).0 as i64;
+                    self.store(item, s.data);
                     self.grow(folder, delta);
                     kept.push(item);
                 }
@@ -669,8 +748,7 @@ impl Catalog {
                     let item = self.insert(Recent {
                         name: name.as_slice().into(),
                         parent: folder,
-                        size: s.size,
-                        modified,
+                        data: s.data,
                         record,
                         volume,
                         is_dir: false,
@@ -689,14 +767,13 @@ impl Catalog {
 
     /// Devolve `false` se a pasta ficou sem lugar.
     fn sync_folder(&mut self, volume: u8, record: u32, s: &State, new: &mut Vec<u32>) -> bool {
-        let modified = short_time(s.modified);
         let v = self.view();
         let indexed = v.folder_by_record(volume as usize, record);
         // Uma pasta nova pode ter o registro de outra já apagada. Ela ocupa o mesmo lugar, para herdar também o que ainda falta tirar de lá.
         let place = indexed.map(|f| self.slot_ref(self.settle(f)));
         if record as u64 == ROOT {
             if let Some(root) = place {
-                self.store(root, self.data(root).0, modified);
+                self.store_folder(root, s.data);
             }
             return true;
         }
@@ -729,7 +806,7 @@ impl Catalog {
                 if self.revive(item) {
                     new.push(item);
                 }
-                self.store(item, self.data(item).0, modified);
+                self.store_folder(item, s.data);
                 return true;
             }
             if self.is_inside(parent, item) {
@@ -737,6 +814,7 @@ impl Catalog {
             }
         }
         let size = current.map_or(0, |item| self.data(item).0);
+        let data = Data { size, ..s.data };
         match current {
             Some(item) if item & RECENT != 0 => {
                 if self.is_alive(item) {
@@ -745,7 +823,7 @@ impl Catalog {
                 let r = &mut self.recent[(item & !RECENT) as usize];
                 r.parent = parent;
                 r.name = name.as_slice().into();
-                r.modified = modified;
+                r.data = data;
                 r.alive = true;
                 self.version += 1;
                 r.born = self.version;
@@ -760,8 +838,7 @@ impl Catalog {
                 let item = self.insert(Recent {
                     name: name.as_slice().into(),
                     parent,
-                    size,
-                    modified,
+                    data,
                     record,
                     volume,
                     is_dir: true,
@@ -820,7 +897,9 @@ impl Catalog {
         builder.finish(&next)?;
         let waiting = self.waiting.iter();
         let waiting = waiting
-            .filter_map(|(volume, record)| Some((numbers[*volume as usize]?, *record)))
+            .filter_map(|((volume, record), seen)| {
+                Some(((numbers[*volume as usize]?, *record), *seen))
+            })
             .collect();
         // O Windows não troca um arquivo que ainda está mapeado.
         drop(self);
@@ -892,15 +971,16 @@ impl Catalog {
 
     /// Deixa o volume como ele está na lista, que traz tudo o que há nele. Serve para os que não têm diário.
     ///
-    /// Aqui um arquivo que trocou de nome é um que sumiu e outro que apareceu: sem o registro da MFT não há como saber que é o mesmo.
-    pub fn refresh(&mut self, volume: u8, listing: &Listing) {
+    /// Aqui um arquivo que trocou de nome é um que sumiu e outro que apareceu: sem o registro da MFT não há como saber que é o mesmo. `now` fica como a data em que o Snout viu cada mudança, em segundos desde 1970.
+    pub fn refresh(&mut self, volume: u8, listing: &Listing, now: u32) {
         let root = self.volumes[volume as usize].root;
         let mut known = self.inside(volume);
         let mut place: Vec<u32> = Vec::with_capacity(listing.len() as usize);
         for item in listing.items() {
             if place.is_empty() {
                 let root = self.slot_ref(root as usize);
-                self.store(root, self.data(root).0, item.modified);
+                let seen = self.moment(root, Moment::Seen);
+                self.store_folder(root, Data { seen, ..item.data });
                 place.push(root);
                 continue;
             }
@@ -910,20 +990,28 @@ impl Catalog {
             let this = match old.filter(|old| self.is_dir(*old) == item.is_dir) {
                 Some(old) => {
                     known.remove(&key);
-                    let size = self.data(old).0;
+                    let before = self.facts(old);
+                    let mut data = item.data();
+                    let mut is_new =
+                        (data.created, data.attributes) != (before.created, before.attributes);
                     if item.is_dir {
-                        self.store(old, size, item.modified);
+                        // A data dela muda com o que entra e sai, e isso não é uma mudança dela.
+                        data.size = before.size;
                     } else {
-                        self.store(old, item.size, item.modified);
-                        self.grow(parent, item.size as i64 - size as i64);
+                        is_new |= (data.size, data.modified) != (before.size, before.modified);
                     }
+                    data.seen = if is_new { now } else { before.seen };
+                    self.store(old, data);
+                    self.grow(parent, data.size as i64 - before.size as i64);
                     old
                 }
                 None => self.insert(Recent {
                     name: item.name.into(),
                     parent,
-                    size: if item.is_dir { 0 } else { item.size },
-                    modified: item.modified,
+                    data: Data {
+                        seen: now,
+                        ..item.data()
+                    },
                     record: 0,
                     volume,
                     is_dir: item.is_dir,
@@ -970,13 +1058,15 @@ impl Catalog {
         out
     }
     fn copy(&self, builder: &mut Builder, name: &[u8], item: u32, volume: u8, record: u32) -> u32 {
-        let (size, modified) = self.data(item);
+        let mut data = self.facts(item);
         let is_dir = self.is_dir(item);
+        if is_dir {
+            data.size = 0;
+        }
         let entry = Entry {
             parent: NONE,
             is_dir,
-            size: if is_dir { 0 } else { size },
-            modified: modified as u64 + EPOCH,
+            data,
             volume,
             record,
         };

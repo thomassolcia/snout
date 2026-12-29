@@ -2,7 +2,7 @@
 //!
 //! `:` não existe em nome de arquivo, então `tamanho:` nunca atrapalha a busca de um nome. As palavras valem em português e em inglês, com o Windows em qualquer idioma: quem vem do Everything já escreve `size:` e `dm:`.
 
-use crate::calendar::{self, Calendar, Day};
+pub use crate::dates::dates;
 use crate::fold::Form;
 use crate::how::{How, Twist};
 use crate::pattern::Pattern;
@@ -13,6 +13,11 @@ use std::ops::Range;
 pub enum What {
     Size,
     Modified,
+    Created,
+    Accessed,
+    /// Quando o Snout viu a última mudança.
+    Seen,
+    Attributes,
     Files,
     Folders,
     Extension,
@@ -45,6 +50,9 @@ impl What {
             self,
             Self::Size
                 | Self::Modified
+                | Self::Created
+                | Self::Accessed
+                | Self::Seen
                 | Self::Length
                 | Self::Depth
                 | Self::ChildCount
@@ -65,13 +73,22 @@ impl Same {
     pub const PART: Self = Self(4);
     pub const EXTENSION: Self = Self(8);
     pub const MODIFIED: Self = Self(16);
+    pub const CREATED: Self = Self(32);
+    pub const ACCESSED: Self = Self(64);
+    pub const ATTRIBUTES: Self = Self(128);
+    /// Tudo o que não sai do nome.
+    pub const DATA: Self = Self(2 | 16 | 32 | 64 | 128);
 
-    const NAMES: [(&str, Self); 17] = [
+    /// Os primeiros são os que [`Same::plain`] escreve.
+    const NAMES: [(&str, Self); 32] = [
         ("nome", Self::NAME),
         ("tamanho", Self::SIZE),
         ("parte", Self::PART),
         ("ext", Self::EXTENSION),
         ("data", Self::MODIFIED),
+        ("criacao", Self::CREATED),
+        ("acesso", Self::ACCESSED),
+        ("atributos", Self::ATTRIBUTES),
         ("name", Self::NAME),
         ("size", Self::SIZE),
         ("namepart", Self::PART),
@@ -84,6 +101,18 @@ impl Same {
         ("datemodified", Self::MODIFIED),
         ("modificacao", Self::MODIFIED),
         ("modificado", Self::MODIFIED),
+        ("dc", Self::CREATED),
+        ("datecreated", Self::CREATED),
+        ("criado", Self::CREATED),
+        ("da", Self::ACCESSED),
+        ("dateaccessed", Self::ACCESSED),
+        ("acessado", Self::ACCESSED),
+        ("attrib", Self::ATTRIBUTES),
+        ("attribs", Self::ATTRIBUTES),
+        ("attr", Self::ATTRIBUTES),
+        ("attribute", Self::ATTRIBUTES),
+        ("attributes", Self::ATTRIBUTES),
+        ("atributo", Self::ATTRIBUTES),
     ];
 
     pub fn has(self, one: Self) -> bool {
@@ -123,12 +152,12 @@ impl Same {
 
     /// Sempre igual para o mesmo pedido, seja como for que ele tenha sido escrito.
     pub(crate) fn plain(self) -> String {
-        let names = Self::NAMES[..5].iter().filter(|n| self.has(n.1));
+        let names = Self::NAMES[..8].iter().filter(|n| self.has(n.1));
         names.map(|n| n.0).collect::<Vec<_>>().join(";")
     }
 }
 
-const NAMES: [(&str, What); 52] = [
+const NAMES: [(&str, What); 76] = [
     ("tamanho", What::Size),
     ("size", What::Size),
     ("data", What::Modified),
@@ -181,6 +210,30 @@ const NAMES: [(&str, What); 52] = [
     ("datemodified", What::Modified),
     ("modificado", What::Modified),
     ("modificacao", What::Modified),
+    ("dc", What::Created),
+    ("datecreated", What::Created),
+    ("created", What::Created),
+    ("criacao", What::Created),
+    ("criado", What::Created),
+    ("da", What::Accessed),
+    ("dateaccessed", What::Accessed),
+    ("accessed", What::Accessed),
+    ("acesso", What::Accessed),
+    ("acessado", What::Accessed),
+    ("rc", What::Seen),
+    ("changed", What::Seen),
+    ("recentchange", What::Seen),
+    ("daterecentlychanged", What::Seen),
+    ("recentlychanged", What::Seen),
+    ("mudou", What::Seen),
+    ("mudanca", What::Seen),
+    ("attrib", What::Attributes),
+    ("attribs", What::Attributes),
+    ("attr", What::Attributes),
+    ("attribute", What::Attributes),
+    ("attributes", What::Attributes),
+    ("atributo", What::Attributes),
+    ("atributos", What::Attributes),
 ];
 
 fn known(name: &str) -> Option<What> {
@@ -400,18 +453,24 @@ fn drop_loose_end(text: &mut String) {
     }
 }
 
-/// Os valores que um termo aceita, em faixas que não contam o próprio fim.
+/// Os valores que um termo aceita, em faixas que não contam o próprio fim. A primeira fica à mão, porque quase sempre é a única e ela é conferida em cada item do computador.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Limits(Vec<Range<u64>>);
+pub struct Limits(Range<u64>, Vec<Range<u64>>);
 
 impl Limits {
+    /// `None` sem nenhuma faixa.
+    fn new(mut ranges: Vec<Range<u64>>) -> Option<Self> {
+        (!ranges.is_empty()).then(|| Self(ranges.remove(0), ranges))
+    }
+
+    #[inline]
     pub fn has(&self, value: u64) -> bool {
-        self.0.iter().any(|range| range.contains(&value))
+        self.0.contains(&value) || self.1.iter().any(|range| range.contains(&value))
     }
 }
 
 /// Lê uma lista de valores separados por `;`, em que basta um servir, e um `!` ou `!=` antes de cada um para valer o contrário. Abaixo de `least` nada serve. As respostas são as de [`between`].
-fn limits(
+pub(crate) fn limits(
     value: &str,
     least: u64,
     point: impl Fn(&str) -> Option<Point>,
@@ -424,11 +483,14 @@ fn limits(
         };
         if rest.is_some() {
             out.extend([least..range.start, range.end..u64::MAX]);
+        } else if range == (0..1) {
+            // É o próprio zero que se quer.
+            out.push(range);
         } else {
             out.push(range.start.max(least)..range.end);
         }
     }
-    Some((!out.is_empty()).then_some(Limits(out)))
+    Some(Limits::new(out))
 }
 
 /// Um número inteiro, como em `comprimento:>200`. As respostas são as de [`sizes`].
@@ -444,11 +506,11 @@ pub fn counts(value: &str) -> Option<Option<Limits>> {
 }
 
 /// Um valor escrito, como `10mb` ou `06/2024`.
-struct Point {
+pub(crate) struct Point {
     /// Para comparar com `>` e `<` e para as pontas de uma faixa.
-    exact: Range<u64>,
+    pub exact: Range<u64>,
     /// Para o valor sozinho.
-    shown: Range<u64>,
+    pub shown: Range<u64>,
 }
 
 /// O que `value` aceita, do primeiro número até antes do segundo. O primeiro `None` quer dizer que não deu para entender, e o de dentro que a pessoa ainda não escreveu o valor.
@@ -485,7 +547,7 @@ fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Option<
 }
 
 /// Os algarismos, e quantos deles vêm depois da vírgula. Um separador seguido de três algarismos é de milhar, como a lista mostra.
-fn number(text: &str) -> Option<(u64, u32)> {
+pub(crate) fn number(text: &str) -> Option<(u64, u32)> {
     let groups: Vec<&str> = text
         .trim_end_matches(['.', ','])
         .split(['.', ','])
@@ -545,62 +607,6 @@ fn size(text: &str) -> Option<Point> {
     })
 }
 
-fn days(text: &str, calendar: &Calendar) -> Option<Range<Day>> {
-    let today = calendar.today;
-    let (this_year, this_month, _) = calendar::date(today);
-    match text {
-        "hoje" | "today" => return Some(today..today + 1),
-        "ontem" | "yesterday" => return Some(today - 1..today),
-        "semana" | "week" => return Some(calendar.week(today)),
-        "mes" | "month" => return calendar::month(this_year, this_month),
-        "ano" | "year" => return calendar::year(this_year),
-        _ => {}
-    }
-    if let Some(at) = text.find(|c: char| c.is_ascii_alphabetic()) {
-        let (count, unit) = text.split_at(at);
-        let count: Day = count.parse::<u16>().ok().filter(|n| *n > 0)?.into();
-        let is_days = ["d", "dia", "dias", "day", "days"].contains(&unit);
-        return is_days.then_some(today + 1 - count..today + 1);
-    }
-
-    let parts: Vec<&str> = text
-        .trim_end_matches(['/', '-', '.'])
-        .split(['/', '-', '.'])
-        .collect();
-    let mut numbers = [0i64; 3];
-    for (at, part) in parts.iter().enumerate() {
-        let is_plain = part.len() <= 4 && part.bytes().all(|b| b.is_ascii_digit());
-        *numbers.get_mut(at)? = part.parse().ok().filter(|_| is_plain)?;
-    }
-    let one = |day: Option<Day>| day.map(|d| d..d + 1);
-    let [a, b, c] = numbers;
-    let (day, month) = if calendar.habits.month_first {
-        (b, a)
-    } else {
-        (a, b)
-    };
-    let lengths: Vec<usize> = parts.iter().map(|p| p.len()).collect();
-    match lengths[..] {
-        [4] => calendar::year(a),
-        [4, 1 | 2] => calendar::month(a, b),
-        [1 | 2, 4] => calendar::month(b, a),
-        [4, 1 | 2, 1 | 2] => one(calendar::day(a, b, c)),
-        [1 | 2, 1 | 2, 4] => one(calendar::day(c, month, day)),
-        [1 | 2, 1 | 2, 2] => {
-            // O índice não tem data anterior a 1970.
-            let century = if c < 70 { 2000 } else { 1900 };
-            one(calendar::day(century + c, month, day))
-        }
-        // Sem o ano, é a última vez que esse dia passou. Um 29 de fevereiro pode estar alguns anos atrás.
-        [1 | 2, 1 | 2] => {
-            let years = (this_year - 8..=this_year).rev();
-            let mut found = years.filter_map(|y| calendar::day(y, month, day));
-            one(found.find(|d| *d <= today))
-        }
-        _ => None,
-    }
-}
-
 /// As extensões pedidas, separadas por `;` ou por vírgula. A resposta segue a de [`sizes`].
 pub fn extensions(value: &str) -> Option<Option<Vec<Pattern>>> {
     let bare = |text| {
@@ -627,21 +633,10 @@ pub fn sizes(value: &str) -> Option<Option<Limits>> {
     limits(value, 0, size)
 }
 
-/// Os limites de data, em segundos desde 1970. Zero fica sempre de fora, porque quer dizer que o disco não tem a data.
-pub fn dates(value: &str, calendar: &Calendar) -> Option<Option<Limits>> {
-    limits(value, 1, |text: &str| {
-        let exact = calendar.seconds(days(text, calendar)?);
-        Some(Point {
-            shown: exact.clone(),
-            exact,
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::calendar::Habits;
+    use crate::calendar::{self, Calendar, Habits};
     use crate::phrase::terms as split;
     use crate::search::Query;
 
@@ -679,15 +674,15 @@ mod tests {
             (">1.", 2..MAX),
         ];
         for (text, wanted) in cases {
-            assert_eq!(sizes(text), Some(Some(Limits(vec![wanted]))), "{text}");
+            assert_eq!(sizes(text), Some(Limits::new(vec![wanted])), "{text}");
         }
-        let two = |a, b| Some(Some(Limits(vec![a, b])));
+        let two = |a, b| Some(Limits::new(vec![a, b]));
         assert_eq!(sizes("!=0"), two(0..0, 1..MAX));
         assert_eq!(sizes("!1mb..2mb"), two(0..MB, 2 * MB + 1..MAX));
         assert_eq!(sizes("0;>=1gb"), two(0..1, GB..MAX));
         assert_eq!(sizes("vazio;medium"), two(0..1, 100 * KB + 1..MB + 1));
         let above = 128 * MB + 1..MAX;
-        assert_eq!(sizes(">enorme"), Some(Some(Limits(vec![above]))));
+        assert_eq!(sizes(">enorme"), Some(Limits::new(vec![above])));
         for text in ["", ">", "<=", ".."] {
             assert_eq!(sizes(text), Some(None), "{text}");
         }
@@ -715,7 +710,7 @@ mod tests {
             week_start: 6,
         };
         let today = calendar::day(2026, 12, 28).unwrap();
-        Calendar::fixed(today, habits, |t| (t / 86_400) as Day)
+        Calendar::fixed(today, habits)
     }
 
     fn at(year: i64, month: i64, day: i64) -> u64 {
@@ -760,11 +755,11 @@ mod tests {
         ];
         for (text, wanted) in cases {
             let found = dates(text, &calendar(false));
-            assert_eq!(found, Some(Some(Limits(vec![wanted]))), "{text}");
+            assert_eq!(found, Some(Limits::new(vec![wanted])), "{text}");
         }
         // Antes de 1970 o índice não tem data nenhuma.
         let old = dates("1960", &calendar(false)).flatten().unwrap();
-        assert!(old.0[0].is_empty());
+        assert!(old.0.is_empty());
         // Um arquivo sem data também não é "de outro dia".
         let other = dates("!hoje", &calendar(false)).flatten().unwrap();
         assert!(!other.has(0) && other.has(1) && !other.has(at(2026, 12, 28)));
@@ -795,7 +790,7 @@ mod tests {
     fn dia_e_mes_seguem_a_regiao() {
         let first = |text, month_first| {
             let found = dates(text, &calendar(month_first));
-            found.unwrap().unwrap().0[0].start
+            found.unwrap().unwrap().0.start
         };
         assert_eq!(first("06/07/2024", false), at(2024, 7, 6));
         assert_eq!(first("06/07/2024", true), at(2024, 6, 7));

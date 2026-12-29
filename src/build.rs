@@ -4,6 +4,7 @@ use crate::bits::{BitVecBuf, PackedBuf};
 use crate::fold::cmp_names;
 use crate::index::{Header, Section, VolumeInfo, write_file};
 use crate::names::NamesBuf;
+use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
@@ -67,14 +68,46 @@ impl Interner {
     }
 }
 
+/// Uma das datas de um item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moment {
+    Modified,
+    Created,
+    Accessed,
+    /// Quando o Snout viu o item mudar pela última vez.
+    Seen,
+}
+
+/// O que se guarda de um item além do nome e do lugar. As datas são segundos desde 1970, e zero quer dizer que não há.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Data {
+    pub size: u64,
+    pub modified: u32,
+    pub created: u32,
+    pub accessed: u32,
+    /// Zero também para quem não mudou desde que o índice foi feito.
+    pub seen: u32,
+    /// Só os de [`attributes::KEPT`](crate::attributes::KEPT).
+    pub attributes: u32,
+}
+
+impl Data {
+    pub fn at(&self, moment: Moment) -> u32 {
+        match moment {
+            Moment::Modified => self.modified,
+            Moment::Created => self.created,
+            Moment::Accessed => self.accessed,
+            Moment::Seen => self.seen,
+        }
+    }
+}
+
 /// Um item como ele sai do disco. `parent` é a posição de outro item deste mesmo construtor.
 #[derive(Clone, Copy, Debug)]
 pub struct Entry {
     pub parent: u32,
     pub is_dir: bool,
-    pub size: u64,
-    /// Segundos desde 1601.
-    pub modified: u64,
+    pub data: Data,
     /// Volume e registro na MFT. Só as pastas precisam disso depois.
     pub volume: u8,
     pub record: u32,
@@ -87,6 +120,14 @@ pub struct Builder {
     parent: Vec<u32>,
     size: Vec<u64>,
     modified: Vec<u32>,
+    created: Vec<u32>,
+    accessed: Vec<u32>,
+    /// A posição de cada combinação em `kinds`. São poucas no disco inteiro.
+    attributes: Vec<u16>,
+    kinds: Vec<u32>,
+    known_kinds: HashMap<u32, u16>,
+    /// Item e data, só de quem tem uma.
+    seen: Vec<(u32, u32)>,
     /// Posição e registro das pastas, em ordem de posição.
     dirs: Vec<(u32, u32, u8)>,
     volumes: Vec<VolumeInfo>,
@@ -108,12 +149,32 @@ impl Builder {
         let at = self.name.len() as u32;
         self.name.push(self.names.intern(name));
         self.parent.push(entry.parent);
-        self.size.push(entry.size);
-        self.modified.push(short_time(entry.modified));
+        self.size.push(entry.data.size);
+        self.modified.push(entry.data.modified);
+        self.created.push(entry.data.created);
+        self.accessed.push(entry.data.accessed);
+        let kind = self.kind(entry.data.attributes);
+        self.attributes.push(kind);
+        if entry.data.seen != 0 {
+            self.seen.push((at, entry.data.seen));
+        }
         if entry.is_dir {
             self.dirs.push((at, entry.record, entry.volume));
         }
         at
+    }
+
+    fn kind(&mut self, attributes: u32) -> u16 {
+        if let Some(kind) = self.known_kinds.get(&attributes) {
+            return *kind;
+        }
+        // Mais combinações do que cabem só existiriam se alguém as fizesse de propósito, e aí as que sobram ficam como a primeira.
+        let Ok(kind) = u16::try_from(self.kinds.len()) else {
+            return 0;
+        };
+        self.kinds.push(attributes);
+        self.known_kinds.insert(attributes, kind);
+        kind
     }
 
     pub fn set_parent(&mut self, item: u32, parent: u32) {
@@ -124,9 +185,8 @@ impl Builder {
         self.parent[item as usize]
     }
 
-    pub fn set_data(&mut self, item: u32, size: u64, modified: u64) {
+    pub fn set_size(&mut self, item: u32, size: u64) {
         self.size[item as usize] = size;
-        self.modified[item as usize] = short_time(modified);
     }
 
     /// Registra um volume cuja raiz já foi inserida com `parent` igual a ela mesma.
@@ -142,8 +202,14 @@ impl Builder {
             parent,
             mut size,
             modified,
+            created,
+            accessed,
+            attributes,
+            kinds,
+            seen,
             dirs,
             mut volumes,
+            ..
         } = self;
         let n = name.len();
 
@@ -266,6 +332,28 @@ impl Builder {
         drop(size);
         let times = PackedBuf::new(n, |i| modified[items[i] as usize] as u64);
         drop(modified);
+        let births = PackedBuf::new(n, |i| created[items[i] as usize] as u64);
+        drop(created);
+        let reads = PackedBuf::new(n, |i| accessed[items[i] as usize] as u64);
+        drop(accessed);
+        // A combinação mais comum fica com o número zero, e as outras com os seguintes: assim quase todas cabem em poucos bits.
+        let mut uses = vec![0usize; kinds.len()];
+        items
+            .iter()
+            .for_each(|i| uses[attributes[*i as usize] as usize] += 1);
+        let mut common: Vec<u16> = (0..kinds.len()).map(|k| k as u16).collect();
+        common.sort_by_key(|k| std::cmp::Reverse(uses[*k as usize]));
+        let mut place = vec![0u64; kinds.len()];
+        for (at, kind) in common.iter().enumerate() {
+            place[*kind as usize] = at as u64;
+        }
+        let kinds: Vec<u32> = common.iter().map(|k| kinds[*k as usize]).collect();
+        let flags = PackedBuf::new(n, |i| place[attributes[items[i] as usize] as usize]);
+        drop(attributes);
+        let changes = PackedBuf::new(n, |i| {
+            let at = seen.binary_search_by_key(&items[i], |s| s.0);
+            at.map_or(0, |at| seen[at].1 as u64)
+        });
         drop(items);
 
         // Registro na MFT → pasta, para achar a pasta citada no diário de mudanças.
@@ -304,6 +392,11 @@ impl Builder {
                 Section::Packed(&path_order),
                 Section::U32(&record),
                 Section::Packed(&record_folder),
+                Section::Packed(&births),
+                Section::Packed(&reads),
+                Section::Packed(&flags),
+                Section::U32(&kinds),
+                Section::Packed(&changes),
             ],
         )
     }

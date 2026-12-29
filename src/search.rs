@@ -2,8 +2,9 @@
 //!
 //! Os nomes repetidos existem uma vez só, então procurar neles é percorrer menos da metade dos itens. O resultado é um mapa de bits sobre os itens, que ocupa o mesmo espaço com dez ou com meio milhão de achados e já sai em ordem alfabética.
 
+use crate::attributes::{self, Wanted};
 use crate::bits::BitVecBuf;
-use crate::build::{parallel_sort, threads};
+use crate::build::{Moment, parallel_sort, threads};
 use crate::calendar::{Calendar, Habits};
 use crate::catalog::{Catalog, Recent};
 use crate::fold::{Form, cmp_names, fold_into, folded, folded_with_places};
@@ -18,7 +19,7 @@ use crate::text::BOTH as BOTH_TEXTS;
 use crate::tree::{Tree, Within};
 use memchr::memmem::Finder;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::sync::Arc;
@@ -42,6 +43,8 @@ pub struct Query {
     /// Só os itens deste tipo.
     kind: Option<Kind>,
     unclear: Option<String>,
+    /// Um dos termos conta o tempo a partir de agora.
+    is_rolling: bool,
     /// Pastas que não aparecem no resultado, nem o que há dentro delas.
     without: Vec<String>,
     /// Pastas que quem busca nem pode saber que existem, na numeração do catálogo.
@@ -183,7 +186,8 @@ enum Test {
     /// Em bytes.
     Size(Limits),
     /// Em segundos desde 1970.
-    Modified(Limits),
+    Moment(Moment, Limits),
+    Attributes(Wanted),
     /// A posição em [`Query::sames`].
     Repeated(usize),
     Kind(Kind),
@@ -252,7 +256,8 @@ impl Clause {
             Test::List(list) => Some(list.iter().any(|one| one.matches(name.fold))),
             Test::Path(_)
             | Test::Size(_)
-            | Test::Modified(_)
+            | Test::Moment(..)
+            | Test::Attributes(_)
             | Test::Repeated(_)
             | Test::Depth(_)
             | Test::Within(..)
@@ -279,8 +284,9 @@ impl Clause {
         let fits = self.sides & side(item.is_dir) != 0
             && match &self.test {
                 Test::Path(at) => item.facts.has_path(*at),
-                Test::Size(limits) => limits.has(item.facts.data().0),
-                Test::Modified(limits) => limits.has(item.facts.data().1 as u64),
+                Test::Size(limits) => limits.has(item.facts.size()),
+                Test::Moment(which, limits) => limits.has(item.facts.moment(*which) as u64),
+                Test::Attributes(wanted) => wanted.has(item.facts.attributes(), item.is_dir),
                 Test::Repeated(at) => item.facts.is_repeated(*at),
                 Test::Depth(limits) => limits.has(item.facts.depth()),
                 Test::Within(what, limits) => limits.has(item.facts.count(*what)),
@@ -309,8 +315,9 @@ trait Facts {
     fn has_path(&self, at: usize) -> bool;
     /// Se este termo aparece no caminho dele.
     fn has_text(&self, text: &TextTerm, name: &Name) -> bool;
-    /// Tamanho e data.
-    fn data(&self) -> (u64, u32);
+    fn size(&self) -> u64;
+    fn moment(&self, which: Moment) -> u32;
+    fn attributes(&self) -> u32;
     /// Se há outro igual a ele entre os achados, no que diz [`Query::sames`] nesta posição.
     fn is_repeated(&self, at: usize) -> bool;
     /// Quantas pastas há acima dele.
@@ -380,8 +387,16 @@ impl Facts for Known<'_> {
         text.regex.matches_from(shown, from, &mut memories[text.at])
     }
 
-    fn data(&self) -> (u64, u32) {
-        self.scene.catalog.data(self.item)
+    fn size(&self) -> u64 {
+        self.scene.catalog.size(self.item)
+    }
+
+    fn moment(&self, which: Moment) -> u32 {
+        self.scene.catalog.moment(self.item, which)
+    }
+
+    fn attributes(&self) -> u32 {
+        self.scene.catalog.attributes(self.item)
     }
 
     fn is_repeated(&self, at: usize) -> bool {
@@ -769,6 +784,7 @@ impl Query {
         let mut query = Self::default();
         let mut pieces = phrase::read_as(text, manners.how()).into_iter();
         query.fill(&mut pieces, calendar);
+        query.is_rolling = calendar.is_rolling();
         query
     }
 
@@ -884,12 +900,20 @@ impl Query {
     fn function(&mut self, term: &Term, calendar: &Calendar) -> Option<Option<Test>> {
         let value = term.value();
         let counts = || terms::counts(&value);
+        let moment = |which: Moment| {
+            let limits = terms::dates(&value, calendar)?;
+            Some(limits.map(|limits| Test::Moment(which, limits)))
+        };
         Some(match term.what {
             None | Some(What::Files | What::Folders) => return self.name_or_path(term, &value),
             Some(What::Unknown | What::Child) => return None,
             Some(What::Extension) => terms::extensions(&value)?.map(Test::Extension),
             Some(What::Size) => terms::sizes(&value)?.map(Test::Size),
-            Some(What::Modified) => terms::dates(&value, calendar)?.map(Test::Modified),
+            Some(What::Modified) => moment(Moment::Modified)?,
+            Some(What::Created) => moment(Moment::Created)?,
+            Some(What::Accessed) => moment(Moment::Accessed)?,
+            Some(What::Seen) => moment(Moment::Seen)?,
+            Some(What::Attributes) => attributes::wanted(&value)?.map(Test::Attributes),
             Some(What::Length) => counts()?.map(Test::Length),
             Some(What::Depth) => counts()?.map(Test::Depth),
             Some(What::ChildCount) => counts()?.map(|n| Test::Within(Within::All, n)),
@@ -1084,8 +1108,13 @@ impl Query {
     pub fn has_date(&self) -> bool {
         let clauses = self.clauses();
         let mut tests = clauses.iter().map(|clause| &clause.test);
-        tests.any(|test| matches!(test, Test::Modified(_)))
+        tests.any(|test| matches!(test, Test::Moment(..)))
             || self.children.iter().any(Self::has_date)
+    }
+
+    /// E mesmo no mesmo dia, porque um dos termos conta o tempo a partir de agora.
+    pub fn is_rolling(&self) -> bool {
+        self.is_rolling
     }
 
     fn clauses(&self) -> Vec<&Clause> {
@@ -1278,18 +1307,42 @@ pub enum Order {
     Modified,
     Extension,
     Kind,
+    Created,
+    Accessed,
+    Attributes,
+    Seen,
 }
 
 impl Order {
     /// Cada uma na posição do seu número, que é o que vai pelo canal e fica guardado no registro.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 10] = [
         Self::Name,
         Self::Path,
         Self::Size,
         Self::Modified,
         Self::Extension,
         Self::Kind,
+        Self::Created,
+        Self::Accessed,
+        Self::Attributes,
+        Self::Seen,
     ];
+
+    /// A data por que ela ordena.
+    pub fn moment(self) -> Option<Moment> {
+        Some(match self {
+            Self::Modified => Moment::Modified,
+            Self::Created => Moment::Created,
+            Self::Accessed => Moment::Accessed,
+            Self::Seen => Moment::Seen,
+            _ => return None,
+        })
+    }
+
+    /// Quem escolhe uma destas quer ver primeiro o maior ou o mais novo.
+    pub fn starts_descending(self) -> bool {
+        self == Self::Size || self.moment().is_some()
+    }
 }
 
 /// Um grupo para cada item: os do arquivo de índice pela posição, os recentes pelo lugar na lista deles.
@@ -1367,6 +1420,24 @@ impl Hits {
         }
         out
     }
+}
+
+/// Os achados já vêm por nome. Distribuir cada um no seu grupo, sem trocar a ordem entre eles, sai mais barato que ordenar.
+fn share_out(items: &[u32], groups: usize, of: impl Fn(u32) -> usize) -> Vec<u32> {
+    let mut next = vec![0; groups + 1];
+    for item in items {
+        next[of(*item) + 1] += 1;
+    }
+    for i in 1..next.len() {
+        next[i] += next[i - 1];
+    }
+    let mut sorted = vec![0; items.len()];
+    for item in items {
+        let at = &mut next[of(*item)];
+        sorted[*at] = *item;
+        *at += 1;
+    }
+    sorted
 }
 
 impl Catalog {
@@ -1599,11 +1670,21 @@ impl Catalog {
                         tree,
                         repeated,
                     };
+                    let mut add = |item: usize| {
+                        let word = item / 64 - first;
+                        if found.len() <= word {
+                            found.resize(word + 1, 0);
+                        }
+                        found[word] |= 1 << (item & 63);
+                    };
+                    if could == sure {
+                        items
+                            .filter(|item| sure & side(v.folder.get(*item)) != 0)
+                            .for_each(add);
+                        return;
+                    }
                     for item in items {
                         let is_dir = v.folder.get(item);
-                        if could & side(is_dir) == 0 {
-                            continue;
-                        }
                         let this = Item {
                             name: &name,
                             is_dir,
@@ -1612,14 +1693,11 @@ impl Catalog {
                                 item: item as u32,
                             },
                         };
-                        let is_in =
-                            sure & side(is_dir) != 0 || needs.iter().all(|need| need.holds(&this));
+                        let is_in = sure & side(is_dir) != 0
+                            || (could & side(is_dir) != 0
+                                && needs.iter().all(|need| need.holds(&this)));
                         if is_in {
-                            let word = item / 64 - first;
-                            if found.len() <= word {
-                                found.resize(word + 1, 0);
-                            }
-                            found[word] |= 1 << (item & 63);
+                            add(item);
                         }
                     }
                 });
@@ -1721,15 +1799,17 @@ impl Catalog {
     }
 
     /// O que precisa ser igual além do nome.
-    fn same_data(&self, same: Same, item: u32) -> (u64, u32) {
+    fn same_data(&self, same: Same, item: u32) -> (u64, [u32; 4]) {
         let (size, modified) = self.data(item);
+        let when = |one: Same, value: &dyn Fn() -> u32| if same.has(one) { value() } else { 0 };
         (
             if same.has(Same::SIZE) { size } else { 0 },
-            if same.has(Same::MODIFIED) {
-                modified
-            } else {
-                0
-            },
+            [
+                when(Same::MODIFIED, &|| modified),
+                when(Same::CREATED, &|| self.moment(item, Moment::Created)),
+                when(Same::ACCESSED, &|| self.moment(item, Moment::Accessed)),
+                when(Same::ATTRIBUTES, &|| self.attributes(item)),
+            ],
         )
     }
 
@@ -1792,7 +1872,7 @@ impl Catalog {
                 return;
             }
             for (same, marker) in sames {
-                if !same.has(Same::SIZE.with(Same::MODIFIED)) {
+                if !same.has(Same::DATA) {
                     group.iter().for_each(|item| marker.add(*item));
                     continue;
                 }
@@ -1911,13 +1991,21 @@ impl Catalog {
             Order::Name => {}
             Order::Size => {
                 parallel_sort(&mut out, |a, b| {
-                    self.data(*a).0.cmp(&self.data(*b).0).then(a.cmp(b))
+                    self.size(*a).cmp(&self.size(*b)).then(a.cmp(b))
                 });
             }
-            Order::Modified => {
-                parallel_sort(&mut out, |a, b| {
-                    self.data(*a).1.cmp(&self.data(*b).1).then(a.cmp(b))
-                });
+            Order::Modified | Order::Created | Order::Accessed | Order::Seen => {
+                let which = order.moment().unwrap_or(Moment::Modified);
+                let time = |item: u32| self.moment(item, which);
+                parallel_sort(&mut out, |a, b| time(*a).cmp(&time(*b)).then(a.cmp(b)));
+            }
+            Order::Attributes => {
+                let shown = |item: &u32| (self.attributes(*item), self.is_dir(*item));
+                let all: HashSet<(u32, bool)> = out.iter().map(shown).collect();
+                let mut all: Vec<_> = all.into_iter().collect();
+                all.sort_by_cached_key(|a| (attributes::letters(a.0, a.1), *a));
+                let place: HashMap<_, usize> = all.iter().copied().zip(0..).collect();
+                out = share_out(&out, all.len(), |item| place[&shown(&item)]);
             }
             Order::Path => {
                 let places = self.recent_places();
@@ -1939,21 +2027,7 @@ impl Catalog {
             }
             Order::Extension | Order::Kind => {
                 let groups = self.groups(order);
-                // Os achados já vêm por nome. Distribuir cada um no seu grupo, sem trocar a ordem entre eles, sai mais barato que ordenar.
-                let mut next = vec![0; groups.count + 1];
-                for item in &out {
-                    next[groups.of(*item) + 1] += 1;
-                }
-                for i in 1..next.len() {
-                    next[i] += next[i - 1];
-                }
-                let mut sorted = vec![0; out.len()];
-                for item in &out {
-                    let at = &mut next[groups.of(*item)];
-                    sorted[*at] = *item;
-                    *at += 1;
-                }
-                out = sorted;
+                out = share_out(&out, groups.count, |item| groups.of(item));
             }
         }
         out

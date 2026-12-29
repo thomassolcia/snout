@@ -185,6 +185,10 @@ mod cli {
                 Some(":order path") => order = Order::Path,
                 Some(":order size") => order = Order::Size,
                 Some(":order date") => order = Order::Modified,
+                Some(":order created") => order = Order::Created,
+                Some(":order accessed") => order = Order::Accessed,
+                Some(":order changed") => order = Order::Seen,
+                Some(":order attributes") => order = Order::Attributes,
                 Some(text) if text.starts_with(':') => println!("{USAGE}"),
                 Some(text) => answer(&catalog, text, order)?,
             }

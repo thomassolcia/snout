@@ -20,7 +20,7 @@ O índice foi desenhado em volta da memória:
 
 - Cada nome é guardado uma vez só, em ordem alfabética e sem repetir o começo que ele tem em comum com o anterior. Neste computador há menos nomes diferentes do que metade dos itens, então isso também deixa a busca mais curta.
 - Os itens ficam na ordem dos nomes. A posição de um item já é a ordem alfabética dele, sem lista à parte.
-- Pasta, tamanho e data usam só os bits necessários. Os poucos valores grandes demais vão para uma lista separada em vez de alargar a coluna toda.
+- Pasta, tamanho e datas usam só os bits necessários. Os poucos valores grandes demais vão para uma lista separada em vez de alargar a coluna toda. Os atributos se repetem tanto que cada combinação é guardada uma vez, e o item leva só o número dela.
 - O arquivo de índice é mapeado, não carregado. Se outro programa precisar de memória, o Windows descarta essas páginas e lê de novo quando fizer falta.
 
 O arquivo de índice não é alterado. O que muda depois fica numa lista pequena em memória, e de tempos em tempos tudo é gravado num índice novo.
@@ -47,7 +47,7 @@ A janela usa os controles do próprio Windows, sem navegador embutido nem biblio
 
 ### Filtros, ordens e menus
 
-A barra abaixo da busca mostra só um tipo de item: pastas, documentos, imagens, vídeos, áudio, compactados, programas ou código. O tipo sai da extensão, e a lista de extensões fica em `src/kind.rs`. A lista pode ser ordenada por nome, pasta, tipo, extensão, tamanho ou data, pelo título da coluna ou pelo menu, e cada coluna fora o nome pode ser escondida.
+A barra abaixo da busca mostra só um tipo de item: pastas, documentos, imagens, vídeos, áudio, compactados, programas ou código. O tipo sai da extensão, e a lista de extensões fica em `src/kind.rs`. A lista pode ser ordenada por nome, pasta, tipo, extensão, tamanho, atributos ou por qualquer uma das quatro datas, pelo título da coluna ou pelo menu. Cada coluna fora o nome pode ser escondida, e as de criação, último acesso, última mudança e atributos começam assim.
 
 O rodapé soma o tamanho do que a busca achou. Se uma pasta e um arquivo de dentro dela aparecem juntos, o arquivo conta uma vez só. É a soma dos tamanhos, e não o espaço no disco: um arquivo do OneDrive que ainda não foi baixado entra com o tamanho inteiro.
 
@@ -103,7 +103,13 @@ O Snout compara nome e tamanho e não abre os arquivos, então dois repetidos qu
 
 `tamanho:>1gb` e `data:hoje` são termos como os outros: dá para juntar com pedaços do nome, com um disco ou com um filtro. O menu Pesquisar traz os mais comuns prontos e escreve o termo no campo, em vez de guardar um filtro escondido. O que está limitando a lista fica à vista, e apagar o texto desfaz.
 
-As palavras valem em português e em inglês, com o Windows em qualquer idioma, e são as mesmas do Everything onde ele já tem uma. O dia e o mês são lidos na ordem em que a pessoa os vê na lista. Como o serviço roda em outra conta e não sabe qual é, a janela manda isso junto com a busca. Quando o dia vira, uma lista que fala de datas é refeita, mesmo com o disco parado.
+As palavras valem em português e em inglês, com o Windows em qualquer idioma, e são as mesmas do Everything onde ele já tem uma. O dia e o mês são lidos na ordem em que a pessoa os vê na lista. Como o serviço roda em outra conta e não sabe qual é, a janela manda isso junto com a busca. Quando o dia vira, uma lista que fala de datas é refeita, mesmo com o disco parado. Uma que conta horas ou minutos se refaz a cada 10 segundos.
+
+São quatro datas: `data:` é a de modificação, `criação:` a de criação, `acesso:` a do último acesso e `mudou:` a de quando o Snout viu o item ser criado, renomeado, movido ou alterado. Um dia pode levar a hora junto, como em `data:2026-12-28T14:30` ou `data:9:00..10:30`, e `mudou:2horas` conta de agora para trás. `7dias` são dias inteiros, com o de hoje, e `last7days` conta até o segundo, como no Everything. O submenu "Outras datas e atributos", em Pesquisar, traz as mais comuns.
+
+A do último acesso merece desconfiança. O Windows a desliga em muitos computadores e, onde ela vale, o NTFS só a grava se a anterior tiver mais de uma hora. Ele também não anota no diário que um arquivo foi lido, então o índice fica com a data que viu na última vez em que o arquivo mudou ou em que o disco foi lido inteiro.
+
+`atributos:oculto` ou `atributos:h` acha pelos atributos do arquivo, com as letras que o Explorer mostra. Eles também são uma coluna.
 
 Um valor sozinho vale o arredondado: `tamanho:10mb` acha de 9,5 a 10,5 MB. Se o termo não fizer sentido, a lista fica vazia e diz qual foi. Ignorar o erro mostraria arquivos que a pessoa pediu para não ver.
 
@@ -119,7 +125,7 @@ As imagens vêm do mesmo lugar das miniaturas. O PDF usa o leitor que já vem no
 
 ### Exportar a lista
 
-Ctrl+S guarda o que a busca achou num arquivo: uma planilha CSV, com nome, pasta, tipo, tamanho e data, ou um texto com um caminho por linha. Com vários itens selecionados vão só eles. Quem escreve é um processo à parte, em pedaços, então dá para continuar buscando: a lista inteira daqui, com 755 mil itens, deu 113 MB e levou uns 9 segundos na versão de desenvolvimento.
+Ctrl+S guarda o que a busca achou num arquivo: uma planilha CSV, com tudo o que as colunas mostram, até as escondidas, ou um texto com um caminho por linha. Com vários itens selecionados vão só eles. Quem escreve é um processo à parte, em pedaços, então dá para continuar buscando: a lista inteira daqui, com 755 mil itens, deu 113 MB e levou uns 9 segundos na versão de desenvolvimento.
 
 ### Histórico
 
@@ -207,7 +213,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar. O histórico e os favoritos quase não pesam, porque são lidos do registro na hora: abrir mais de mil vezes o menu de um ou do outro, cheio, somou no máximo 0,2 MB à janela.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 870 KB, o serviço 1,03 MB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 2,2 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 870 KB, o serviço 1,03 MB e o índice cerca de 24 MB, dos quais 7 são das datas de criação e de acesso, dos atributos e da última mudança. Ele é um arquivo mapeado, então o que não está sendo lido não precisa ficar na memória, e a privada do serviço não mudou. O instalador, com os dois dentro, tem 2,2 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -240,7 +246,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - "Copiar para" e "Mover para" não valem para um disco inteiro e não têm atalho de teclado próprio.
 - O atalho vai sempre para a área de trabalho, e o comando também não tem tecla própria. Para criar um ao lado do arquivo, há o "Criar atalho" do Explorer, em "Mais opções do Windows".
 - Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
-- A busca por data olha só a data de modificação, e por dia. Não há hora, nem data de criação ou de acesso.
+- A data do último acesso só se atualiza no índice quando o arquivo muda ou o disco é lido de novo, e a da última mudança começa vazia: ela só existe para o que mudou depois que o índice foi feito.
 - O histórico não sugere nada enquanto se digita, e só dá para limpar todo de uma vez.
 - A ordenação da lista não vai junto com o favorito. A ordem deles muda por botões ou pelo teclado, sem arrastar, e não há pastas para agrupá-los. Para mudar a busca de um, é preciso tirar e guardar outra.
 - São até 30 pastas fora da busca, e elas são guardadas pelo caminho: uma que mude de nome ou de lugar volta a aparecer. O tamanho mostrado nas pastas que as contêm não muda.
@@ -292,6 +298,9 @@ O que mais se usa no campo de busca. A lista completa está em [docs/busca.md](d
 | `tamanho:>1gb` | também `<`, `>=`, `<=`, faixas como `1mb..5mb`, e `b`, `kb`, `mb`, `gb` ou `tb` |
 | `data:hoje` | também `ontem`, `semana`, `mês`, `ano` e `7dias`, que conta com hoje |
 | `data:15/06/2024` | também `06/2024`, `2024`, `2024-06-15`, `15/06`, e com `>`, `<` ou `..` como no tamanho |
+| `data:ontemT14:30` | uma hora ou um minuto de um dia, e `data:9:00..10:30` de hoje. `data:2horas` conta de agora para trás |
+| `criação:hoje`, `acesso:>2024`, `mudou:1hora` | as outras datas, com os mesmos valores: a de criação, a do último acesso e a de quando o Snout viu a mudança |
+| `atributos:oculto`, `atributos:rh` | pelos atributos do arquivo |
 | `repetidos:` | os que têm outro com o mesmo nome e tamanho, dentro do resto da busca |
 | `imagem:`, `vídeo:`, `documento:` | só esse tipo, como nos filtros da barra |
 | `contém:*.psd` | pastas que têm um arquivo desses. `vazia:` acha as que não têm nada |
@@ -300,7 +309,7 @@ O que mais se usa no campo de busca. A lista completa está em [docs/busca.md](d
 | `\\servidor\ contrato` | só nas pastas de rede desse servidor |
 | `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
 
-`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:` e `repeated:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`. Os jeitos de comparar são `case:`, `diacritics:`, `ascii:`, `wholeword:` ou `ww:`, `prefix:`, `suffix:`, `startwith:`, `endwith:`, `wfn:` ou `exact:`, `path:` e `regex:`.
+`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `created:` ou `dc:`, `accessed:` ou `da:`, `changed:` ou `rc:`, `attributes:` ou `attrib:`, `file:`, `folder:` e `repeated:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`. Os jeitos de comparar são `case:`, `diacritics:`, `ascii:`, `wholeword:` ou `ww:`, `prefix:`, `suffix:`, `startwith:`, `endwith:`, `wfn:` ou `exact:`, `path:` e `regex:`.
 
 | Tecla | O que faz |
 |---|---|
@@ -354,7 +363,7 @@ O motor também funciona pela linha de comando, com `index`, `search` e `watch`.
 cargo test
 ```
 
-O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, os limites de tamanho e data, a soma do rodapé e as seis ordens têm de bater com uma conferência direta. Os curingas, o `|`, o `!`, os grupos, o `ext:` e as expressões entram em buscas montadas ao acaso, com até três exigências de até três opções cada, e cada termo tem a sua conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa. O motor de expressões também é comparado com o jeito lento de casar uma expressão, em milhares delas montadas ao acaso.
+O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, os limites de tamanho, as quatro datas, os atributos, a soma do rodapé e as dez ordens têm de bater com uma conferência direta. Os curingas, o `|`, o `!`, os grupos, o `ext:` e as expressões entram em buscas montadas ao acaso, com até três exigências de até três opções cada, e cada termo tem a sua conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa. O motor de expressões também é comparado com o jeito lento de casar uma expressão, em milhares delas montadas ao acaso.
 
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes, e quem só trocou de nome ou de pasta tem de continuar lá. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
 

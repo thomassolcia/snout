@@ -101,8 +101,8 @@ const _: () = assert!(SHARED_REST.as_millis() + 5_000 <= ROUND_AFTER as u128);
 
 /// Como a janela aparece para quem nunca a abriu.
 const FIRST: Settings = Settings {
-    shown: u32::MAX,
-    widths: Column::WIDTHS,
+    shown: settings::FIRST_SHOWN,
+    widths: settings::WIDTHS,
     order: 0,
     is_descending: false,
     has_filters: true,
@@ -2228,7 +2228,7 @@ fn next_order(now: (Order, bool), clicked: Order) -> (Order, bool) {
     if now.0 == clicked {
         (clicked, !now.1)
     } else {
-        (clicked, matches!(clicked, Order::Size | Order::Modified))
+        (clicked, clicked.starts_descending())
     }
 }
 

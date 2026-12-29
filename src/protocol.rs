@@ -100,8 +100,14 @@ pub struct Request {
 pub struct Row {
     pub is_dir: bool,
     pub size: u64,
-    /// Segundos desde 1970.
+    /// Segundos desde 1970, como as outras datas.
     pub modified: u32,
+    pub created: u32,
+    pub accessed: u32,
+    /// Quando o Snout viu a última mudança, ou zero.
+    pub seen: u32,
+    /// Os de [`attributes::KEPT`](crate::attributes::KEPT).
+    pub attributes: u32,
     pub name: Vec<u8>,
     /// Pasta em que o item está, como `C:\Pasta`. Vazia para a raiz de um disco.
     pub folder: Vec<u8>,
@@ -220,6 +226,10 @@ impl<'a> Reader<'a> {
                 is_dir: self.u8()? != 0,
                 size: self.u64()?,
                 modified: self.u32()?,
+                created: self.u32()?,
+                accessed: self.u32()?,
+                seen: self.u32()?,
+                attributes: self.u32()?,
                 name: self.text()?,
                 folder: self.text()?,
             })
@@ -260,7 +270,10 @@ fn put_rows(out: &mut Vec<u8>, rows: &[Row]) {
     for row in rows {
         out.push(row.is_dir as u8);
         out.extend(row.size.to_le_bytes());
-        out.extend(row.modified.to_le_bytes());
+        let times = [row.modified, row.created, row.accessed, row.seen];
+        for word in times.into_iter().chain([row.attributes]) {
+            out.extend(word.to_le_bytes());
+        }
         for text in [&row.name, &row.folder] {
             put_text(out, text);
         }
@@ -524,6 +537,10 @@ mod tests {
             is_dir,
             size: 9_000_000_000,
             modified: 1_700_000_000,
+            created: 1_600_000_000,
+            accessed: 1_800_000_000,
+            seen: 1,
+            attributes: 0x22,
             name: name.into(),
             folder: folder.into(),
         };

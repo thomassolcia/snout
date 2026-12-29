@@ -2,11 +2,15 @@
 //!
 //! O índice guarda segundos em UTC, e quem busca por "hoje" pensa no próprio relógio. A conta de um para o outro usa a mesma função que mostra a data na lista, para um arquivo que aparece como de ontem nunca ser achado como de hoje.
 
+use std::cell::Cell;
 use std::ops::Range;
 use std::time::SystemTime;
 
 /// Dias desde 01/01/1970.
 pub type Day = i64;
+
+/// Segundos num dia comum.
+const DAY: i64 = 86_400;
 
 /// O que muda de uma região para outra na hora de ler uma data.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -34,37 +38,49 @@ impl Habits {
 pub struct Calendar {
     pub today: Day,
     pub habits: Habits,
-    /// Em que dia do relógio daqui cai um instante, em segundos desde 1970.
-    day_of: fn(u64) -> Day,
+    /// Agora, em segundos desde 1970.
+    now: u64,
+    /// O que o relógio daqui mostra num instante, em segundos desde a meia-noite dele de 01/01/1970.
+    clock: fn(u64) -> i64,
+    /// Alguém pediu uma data contada a partir de agora.
+    is_rolling: Cell<bool>,
 }
 
 impl Calendar {
     pub fn now(habits: Habits) -> Self {
+        Self::at(now(), habits, local_clock)
+    }
+
+    fn at(now: u64, habits: Habits, clock: fn(u64) -> i64) -> Self {
         Self {
-            today: today(),
+            today: clock(now).div_euclid(DAY),
             habits,
-            day_of: local_day,
+            now,
+            clock,
+            is_rolling: Cell::new(false),
         }
     }
 
+    /// Meio-dia de `today`, em Greenwich.
     #[cfg(test)]
-    pub fn fixed(today: Day, habits: Habits, day_of: fn(u64) -> Day) -> Self {
-        Self {
-            today,
-            habits,
-            day_of,
-        }
+    pub fn fixed(today: Day, habits: Habits) -> Self {
+        Self::at((today * DAY + DAY / 2) as u64, habits, |t| t as i64)
+    }
+
+    /// Se uma data que ele deu depende da hora, e não só do dia.
+    pub fn is_rolling(&self) -> bool {
+        self.is_rolling.get()
     }
 
     /// O primeiro segundo do dia. No horário de verão a meia-noite pode nem existir, então ele é procurado em vez de calculado.
     fn start(&self, day: Day) -> u64 {
         const HOURS: i64 = 15 * 3600;
-        let guess = day.saturating_mul(86_400);
+        let guess = day.saturating_mul(DAY);
         let mut low = guess.saturating_sub(HOURS).max(0) as u64;
         let mut high = guess.saturating_add(HOURS).max(0) as u64;
         while low < high {
             let middle = low + (high - low) / 2;
-            if (self.day_of)(middle) < day {
+            if (self.clock)(middle) < guess {
                 low = middle + 1;
             } else {
                 high = middle;
@@ -77,6 +93,32 @@ impl Calendar {
         self.start(days.start)..self.start(days.end)
     }
 
+    /// O instante em que o relógio daqui marca esta hora, em segundos desde o começo do dia.
+    pub fn instant(&self, day: Day, time: u64) -> u64 {
+        let guess = self.start(day) + time;
+        // Num dia em que o relógio é adiantado ou atrasado, a conta feita a partir da meia-noite erra por essa diferença.
+        let wrong = day * DAY + time as i64 - (self.clock)(guess);
+        guess.saturating_add_signed(wrong)
+    }
+
+    /// De `seconds` atrás até o fim do dia de hoje. O que mudar daqui a pouco também conta, porque a busca só é refeita de tempos em tempos.
+    pub fn last(&self, seconds: u64) -> Range<u64> {
+        self.is_rolling.set(true);
+        self.now.saturating_sub(seconds)..self.start(self.today + 1)
+    }
+
+    /// De agora até daqui a `seconds`.
+    pub fn next(&self, seconds: u64) -> Range<u64> {
+        self.is_rolling.set(true);
+        self.now..self.now.saturating_add(seconds)
+    }
+
+    /// Quantos segundos separam agora desta mesma hora em outro dia.
+    pub fn since(&self, day: Day) -> u64 {
+        let time = self.now - self.start(self.today);
+        self.now.abs_diff(self.start(day) + time)
+    }
+
     /// Os sete dias da semana em que `day` está.
     pub fn week(&self, day: Day) -> Range<Day> {
         // 01/01/1970 foi uma quinta-feira.
@@ -86,9 +128,22 @@ impl Calendar {
     }
 }
 
-pub fn today() -> Day {
+/// Segundos desde 1970.
+pub fn now() -> u64 {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    local_day(now.map_or(0, |t| t.as_secs()))
+    now.map_or(0, |t| t.as_secs())
+}
+
+pub fn today() -> Day {
+    local_clock(now()).div_euclid(DAY)
+}
+
+/// O mesmo dia, tantos meses depois ou antes. Se o mês for mais curto, o último dele.
+pub fn moved(from: Day, months: i64) -> Option<Day> {
+    let (year, month, this) = date(from);
+    let count = year * 12 + month - 1 + months;
+    let whole = self::month(count.div_euclid(12), count.rem_euclid(12) + 1)?;
+    Some((whole.start + this - 1).min(whole.end - 1))
 }
 
 pub fn year(year: i64) -> Option<Range<Day>> {
@@ -162,12 +217,14 @@ mod here {
     }
 }
 
-fn local_day(seconds: u64) -> Day {
+fn local_clock(seconds: u64) -> i64 {
     #[cfg(windows)]
     if let Some(at) = local_time(seconds) {
-        return count(at.wYear as i64, at.wMonth as i64, at.wDay as i64);
+        let day = count(at.wYear as i64, at.wMonth as i64, at.wDay as i64);
+        let time = (at.wHour as i64 * 60 + at.wMinute as i64) * 60 + at.wSecond as i64;
+        return day * DAY + time;
     }
-    (seconds / 86_400) as Day
+    seconds as i64
 }
 
 #[cfg(test)]
@@ -208,6 +265,22 @@ mod tests {
     }
 
     #[test]
+    fn mesmo_dia_em_outro_mes() {
+        let on = |year, month, at| day(year, month, at).unwrap();
+        for (from, months, to) in [
+            (on(2026, 12, 28), -1, on(2026, 11, 28)),
+            (on(2026, 12, 28), -12, on(2025, 12, 28)),
+            (on(2026, 1, 15), -1, on(2025, 12, 15)),
+            (on(2026, 12, 1), 1, on(2027, 1, 1)),
+            (on(2026, 3, 31), -1, on(2026, 2, 28)),
+            (on(2024, 2, 29), 12, on(2025, 2, 28)),
+        ] {
+            assert_eq!(moved(from, months), Some(to), "{:?}", date(from));
+        }
+        assert_eq!(moved(on(2026, 1, 1), -12 * 3000), None);
+    }
+
+    #[test]
     fn semana_comeca_no_dia_da_regiao() {
         // 28/12/2026 é uma segunda-feira.
         let monday = day(2026, 12, 28).unwrap();
@@ -216,7 +289,7 @@ mod tests {
                 week_start,
                 ..Default::default()
             };
-            Calendar::fixed(0, habits, local_day).week(day)
+            Calendar::fixed(0, habits).week(day)
         };
         assert_eq!(week(0, monday), monday..monday + 7);
         assert_eq!(week(0, monday - 1), monday - 7..monday);
@@ -226,28 +299,33 @@ mod tests {
 
     #[test]
     fn dia_comeca_quando_o_relogio_vira() {
-        let brazil = |t: u64| (t as i64 - 3 * 3600).div_euclid(86_400);
-        let there = Calendar::fixed(0, Habits::default(), brazil);
+        let brazil = |t: u64| t as i64 - 3 * 3600;
+        let there = Calendar::at(0, Habits::default(), brazil);
         assert_eq!(there.seconds(1..2), 86_400 + 10_800..2 * 86_400 + 10_800);
         assert_eq!(there.start(-5), 0);
 
         // À meia-noite do dia 10 o relógio pula para uma da manhã, e a partir dali está uma hora adiantado.
         let summer = |t: u64| {
             let ahead = if t >= 10 * 86_400 { 3600 } else { 0 };
-            (t as i64 + ahead).div_euclid(86_400)
+            t as i64 + ahead
         };
-        let there = Calendar::fixed(0, Habits::default(), summer);
+        let there = Calendar::at(0, Habits::default(), summer);
         assert_eq!(there.seconds(10..11), 10 * 86_400..11 * 86_400 - 3600);
+        assert_eq!(there.instant(9, 3600), 9 * 86_400 + 3600);
+        assert_eq!(there.instant(10, 7200), 10 * 86_400 + 3600);
     }
 
     /// Com o fuso de verdade, o que quer que ele seja: cada dia começa num segundo que o Windows mostra como desse dia, e o anterior ainda é da véspera.
     #[test]
     fn dia_do_computador_bate_com_o_que_a_lista_mostra() {
         let here = Calendar::now(Habits::default());
+        let local_day = |t| local_clock(t).div_euclid(DAY);
         for at in (day(1995, 1, 1).unwrap()..day(2038, 1, 1).unwrap()).step_by(3) {
             let start = here.start(at);
             assert_eq!(local_day(start), at);
             assert_eq!(local_day(start - 1), at - 1, "{:?}", date(at));
+            let noon = here.instant(at, 12 * 3600);
+            assert_eq!(local_clock(noon), at * DAY + 12 * 3600);
         }
     }
 

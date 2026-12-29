@@ -58,15 +58,43 @@ Sozinhas elas deixam só os itens daquele tipo, e grudadas num termo valem para 
 | `código:` | código. Também `code:` |
 | `tipo:"imagem jpg"` | o que a coluna Tipo mostra, em qualquer um dos dois idiomas. Também `type:` |
 
-## Tamanho, data e contagens
+## Tamanho e atributos
 
-Um valor pode vir com `>`, `>=`, `<`, `<=`, `=` ou `!=`, ser uma faixa (`1mb..5mb`, com um dos lados vazio se for o caso) ou uma lista em que basta um servir (`tamanho:0;>1gb`).
+Um tamanho pode vir com `>`, `>=`, `<`, `<=`, `=` ou `!=`, ser uma faixa (`1mb..5mb`, com um dos lados vazio se for o caso) ou uma lista em que basta um servir (`tamanho:0;>1gb`).
 
 | Escrevendo | Acha |
 |---|---|
 | `tamanho:>1gb` | pelo tamanho, em `b`, `kb`, `mb`, `gb` ou `tb`. Uma pasta tem o do que há dentro dela. Também `size:` |
 | `tamanho:grande` | as faixas do Explorer: `vazio`, `minúsculo` até 10 KB, `pequeno` até 100 KB, `médio` até 1 MB, `grande` até 16 MB, `enorme` até 128 MB e `gigantesco`. Em inglês, `empty`, `tiny`, `small`, `medium`, `large`, `huge` e `gigantic` |
-| `data:hoje`, `data:06/2024` | pela data de modificação. Também `date:`, `dm:`, `datemodified:`, `modificado:` e `modificação:` |
+| `atributos:h` | pelas letras que o Explorer mostra: `r` somente leitura, `h` oculto, `s` do sistema, `a` a copiar, `c` comprimido, `e` criptografado, `l` link, `t` temporário, `o` offline, `i` fora da busca do Windows, `p` esparso ou sempre neste dispositivo, `u` só na nuvem quando não estiver em uso, `m` a baixar da nuvem, `v` e `x` do ReFS, `d` pasta e `n` nenhum. Também `atributo:`, `attrib:`, `attribs:`, `attr:`, `attribute:` e `attributes:` |
+| `atributos:rh`, `atributos:r!h`, `atributos:r;h` | as duas, uma sem a outra ou qualquer uma delas |
+| `atributos:oculto`, `atributos:0x22` | o mesmo por extenso, em português ou em inglês, ou com o número do Windows |
+
+## Datas
+
+Aceitam `>`, `<`, faixas e listas como o tamanho. A data de criação e a do último acesso são as do disco. A da última mudança é de quando o Snout viu o item ser criado, renomeado, movido ou alterado, e quem não mudou desde que o índice foi feito não tem nenhuma.
+
+| Escrevendo | Acha |
+|---|---|
+| `data:hoje` | pela data de modificação. Também `date:`, `dm:`, `datemodified:`, `modificado:` e `modificação:` |
+| `criação:ontem` | pela de criação. Também `criado:`, `created:`, `dc:` e `datecreated:` |
+| `acesso:>2024` | pela do último acesso. Também `acessado:`, `accessed:`, `da:` e `dateaccessed:` |
+| `mudou:1hora` | pela última mudança vista. Também `mudança:`, `changed:`, `rc:`, `recentchange:`, `recentlychanged:` e `daterecentlychanged:` |
+
+O que pode vir depois delas:
+
+| Escrevendo | Quer dizer |
+|---|---|
+| `data:2024`, `data:06/2024`, `data:15/06/2024`, `data:15/06` | um ano, um mês ou um dia, na ordem da região. Também `2024-06-15`, `20240615`, `junho/2024` e `jun2024` |
+| `data:2026-12-28T14:30`, `data:ontemT9` | uma hora, um minuto ou um segundo de um dia. Sem o dia, como em `data:9:00..10:30`, é o de hoje |
+| `data:hoje`, `data:ontem`, `data:segunda`, `data:dezembro` | o dia, o dia da semana ou o mês mais recente com esse nome |
+| `data:semana`, `data:estemês`, `data:thisyear` | a semana, o mês ou o ano em que se está |
+| `data:semanapassada`, `data:anopassado`, `data:prev2months` | os que vieram antes deste |
+| `data:mtd`, `data:ytd` | do começo do mês, ou do ano, até hoje |
+| `data:7dias`, `data:2semanas`, `data:3meses` | dias inteiros, contando com o de hoje |
+| `data:2horas`, `data:30min`, `data:45seg` | contando de agora para trás, e a lista se refaz conforme o tempo passa |
+| `data:last7days`, `data:últimas2horas`, `data:últimasemana` | também de agora para trás, até o segundo, como no Everything. Com `next` ou `próximas`, para a frente |
+| `mudou:desconhecida`, `mudou:!desconhecida` | os que não têm data e os que têm. Em inglês é `unknown` |
 
 ## Lugar
 
@@ -96,8 +124,8 @@ Valem dentro do resto da busca, e só para arquivos: `repetidos: ext:jpg` compar
 |---|---|
 | `repetidos:` | os que têm outro com o mesmo nome e tamanho. Também `repeated:` |
 | `dupe:` | o mesmo, só pelo nome, como no Everything |
-| `repetidos:tamanho;ext` | iguais em cada coisa da lista: `nome`, `parte` (o nome sem a extensão), `ext`, `tamanho` e `data`. Em inglês, `name`, `namepart`, `ext`, `size` e `dm` |
-| `sizedupe:`, `namepartdupe:`, `dmdupe:` | o mesmo com uma coisa só, como no Everything |
+| `repetidos:tamanho;ext` | iguais em cada coisa da lista: `nome`, `parte` (o nome sem a extensão), `ext`, `tamanho`, `data`, `criação`, `acesso` e `atributos`. Em inglês, `name`, `namepart`, `ext`, `size`, `dm`, `dc`, `da` e `attrib` |
+| `sizedupe:`, `namepartdupe:`, `dmdupe:`, `dcdupe:`, `dadupe:`, `attribdupe:` | o mesmo com uma coisa só, como no Everything |
 
 ## Quantos aparecem
 

@@ -353,7 +353,7 @@ impl Disks {
             Ok(News::Listing(listing)) => {
                 let at = catalog.volumes().iter().position(|info| disk.is(info));
                 if let Some(at) = at {
-                    catalog.refresh(at as u8, &listing);
+                    catalog.refresh(at as u8, &listing, crate::calendar::now() as u32);
                 }
             }
             Err(e) => {
@@ -517,8 +517,7 @@ mod tests {
         list.push(Item {
             parent: 0,
             is_dir: true,
-            size: 0,
-            modified: 5,
+            data: Default::default(),
             name: system.as_bytes(),
         });
         let info = VolumeInfo {

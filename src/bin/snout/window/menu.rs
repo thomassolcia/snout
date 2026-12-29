@@ -76,6 +76,12 @@ pub enum Sub {
     Filter,
     Size,
     Date,
+    /// As datas menos usadas e os atributos.
+    Others,
+    Created,
+    Accessed,
+    Seen,
+    Attributes,
     /// As buscas guardadas mudam, então este só é preenchido ao abrir.
     History,
     Comparing,
@@ -143,6 +149,7 @@ const SEARCH: &[Entry] = &[
     Line,
     Sub(Sub::Size),
     Sub(Sub::Date),
+    Sub(Sub::Others),
     Item(Repeated),
     Line,
     Sub(Sub::Comparing),
@@ -191,6 +198,10 @@ const SORT: &[Entry] = &[
     Item(Sort(Order::Extension)),
     Item(Sort(Order::Size)),
     Item(Sort(Order::Modified)),
+    Item(Sort(Order::Created)),
+    Item(Sort(Order::Accessed)),
+    Item(Sort(Order::Seen)),
+    Item(Sort(Order::Attributes)),
     Line,
     Item(Descending(false)),
     Item(Descending(true)),
@@ -204,6 +215,10 @@ const COLUMNS: &[Entry] = &[
     Item(Show(Column::Kind)),
     Item(Show(Column::Size)),
     Item(Show(Column::Modified)),
+    Item(Show(Column::Created)),
+    Item(Show(Column::Accessed)),
+    Item(Show(Column::Seen)),
+    Item(Show(Column::Attributes)),
 ];
 
 const COMPARING: &[Entry] = &[
@@ -216,6 +231,16 @@ const COMPARING: &[Entry] = &[
 
 const SIZES: &[Entry] = &limits(What::Size);
 const DATES: &[Entry] = &limits(What::Modified);
+const OTHERS: &[Entry] = &[
+    Sub(Sub::Created),
+    Sub(Sub::Accessed),
+    Sub(Sub::Seen),
+    Sub(Sub::Attributes),
+];
+const CREATED: &[Entry] = &limits(What::Created);
+const ACCESSED: &[Entry] = &limits(What::Accessed);
+const SEEN: &[Entry] = &limits(What::Seen);
+const ATTRIBUTES: &[Entry] = &limits(What::Attributes);
 
 /// Um risco separa a linha que tira o limite das que põem um.
 const fn limits(what: What) -> [Entry; 8] {
@@ -272,6 +297,7 @@ fn looks() -> &'static [Entry] {
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
     FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, COMPARING,
+    CREATED, ACCESSED, SEEN, ATTRIBUTES,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -300,10 +326,13 @@ pub fn filter_place(kind: Option<Kind>) -> usize {
 
 /// A linha do menu e o que ela escreve no campo de busca.
 fn limit(t: &Text, what: What, at: usize) -> (&'static str, &'static str) {
-    if what == What::Size {
-        t.sizes[at]
-    } else {
-        t.dates[at]
+    match what {
+        What::Size => t.sizes[at],
+        What::Created => t.created[at],
+        What::Accessed => t.accessed[at],
+        What::Seen => t.seen[at],
+        What::Attributes => t.attributes[at],
+        _ => t.dates[at],
     }
 }
 
@@ -483,6 +512,11 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Filter => (t.filter, sign::FILTER, filters()),
         Sub::Size => (t.by_size, sign::SIZE, SIZES),
         Sub::Date => (t.by_date, sign::DATE, DATES),
+        Sub::Others => (t.by_others, sign::MORE, OTHERS),
+        Sub::Created => (t.others[0], 0, CREATED),
+        Sub::Accessed => (t.others[1], 0, ACCESSED),
+        Sub::Seen => (t.others[2], 0, SEEN),
+        Sub::Attributes => (t.others[3], 0, ATTRIBUTES),
         // Um submenu sem nada dentro o Windows nem abre.
         Sub::History => (t.history, sign::HISTORY, &[Line]),
         Sub::Comparing => (t.comparing, sign::COMPARING, COMPARING),
@@ -1116,6 +1150,11 @@ mod tests {
             COLUMNS,
             SIZES,
             DATES,
+            OTHERS,
+            CREATED,
+            ACCESSED,
+            SEEN,
+            ATTRIBUTES,
             COMPARING,
             &HISTORY[history::MOST..],
             &FAVORITES[..3],
@@ -1192,7 +1231,9 @@ mod tests {
         assert_eq!(mark(Show(Column::Size)), Mark::Check);
         assert_eq!(mark(Act(Action::Open)), Mark::Never);
         // Uma lista de escolhas não mistura as duas marcas.
-        for list in [SORT, COLUMNS, SIZES, DATES, COMPARING, filters(), looks()] {
+        let limits = [SIZES, DATES, CREATED, ACCESSED, SEEN, ATTRIBUTES];
+        let others = [SORT, COLUMNS, COMPARING, filters(), looks()];
+        for list in limits.into_iter().chain(others) {
             let marks = list.iter().filter_map(|entry| match entry {
                 Item(command) => Some(mark(*command)),
                 _ => None,

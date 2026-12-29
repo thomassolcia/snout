@@ -1,5 +1,6 @@
 //! Motor de busca de arquivos: lê a MFT, monta um índice compacto e procura nele.
 
+pub mod attributes;
 pub mod bits;
 pub mod build;
 pub mod calendar;
@@ -9,6 +10,7 @@ pub mod chosen;
 pub mod client;
 #[cfg(windows)]
 pub mod com;
+pub mod dates;
 #[cfg(windows)]
 pub mod design;
 #[cfg(windows)]

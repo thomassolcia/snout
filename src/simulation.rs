@@ -2,7 +2,7 @@
 //!
 //! O disco muda ao acaso (com sementes fixas) e o catálogo acompanha em pedaços, quase sempre consultando um estado mais novo que a linha do diário em mãos, como acontece no Windows. O resultado é comparado com uma listagem direta do disco.
 
-use crate::build::{Builder, EPOCH, Entry};
+use crate::build::{Builder, Data, EPOCH, Entry, Moment};
 use crate::calendar::{self, Calendar, Day, Habits};
 use crate::catalog::{Catalog, Fresh, State};
 #[cfg(windows)]
@@ -11,8 +11,8 @@ use crate::fold::{cmp_names, folded};
 use crate::how::{Manner, Manners};
 use crate::index::VolumeInfo;
 use crate::journal::{
-    Change, DATA_EXTEND, FILE_CREATE, FILE_DELETE, HARD_LINK_CHANGE, RENAME_NEW_NAME,
-    RENAME_OLD_NAME,
+    BASIC_INFO_CHANGE, Change, DATA_EXTEND, FILE_CREATE, FILE_DELETE, HARD_LINK_CHANGE,
+    RENAME_NEW_NAME, RENAME_OLD_NAME,
 };
 use crate::kind::{Kind, extension};
 use crate::listing::{self, Listing};
@@ -64,7 +64,24 @@ struct Node {
     is_dir: bool,
     size: u64,
     modified: u64,
+    created: u64,
+    accessed: u64,
+    attributes: u32,
     links: Vec<(u32, String)>,
+}
+
+impl Node {
+    fn data(&self) -> Data {
+        let time = |time: u64| (time - EPOCH) as u32;
+        Data {
+            size: self.size,
+            modified: time(self.modified),
+            created: time(self.created),
+            accessed: time(self.accessed),
+            seen: 0,
+            attributes: self.attributes,
+        }
+    }
 }
 
 struct Disk {
@@ -72,11 +89,26 @@ struct Disk {
     nodes: BTreeMap<u32, Node>,
     sequences: HashMap<u32, u16>,
     journal: Vec<Change>,
+    /// A data da última linha do diário já entregue sobre cada registro e sequência.
+    seen: HashMap<(u32, u16), u32>,
     seed: u64,
     clock: u64,
 }
 
-type Row = (String, bool, u64, u32);
+/// Caminho, se é pasta, tamanho, data de modificação e o resto: criação, acesso, a mudança que o Snout viu e atributos.
+type Row = (String, bool, u64, u32, [u32; 4]);
+
+/// Sem diário, a mudança tem a data de quando o disco foi lido, e o disco daqui não sabe qual foi. Há um teste só para ela.
+const WALKED: &str = "E:";
+
+fn rest(path: &str, data: &Data) -> [u32; 4] {
+    let seen = if path.starts_with(WALKED) {
+        0
+    } else {
+        data.seen
+    };
+    [data.created, data.accessed, seen, data.attributes]
+}
 
 impl Disk {
     fn new(label: &'static str, seed: u64) -> Self {
@@ -85,6 +117,9 @@ impl Disk {
             is_dir: true,
             size: 0,
             modified: EPOCH + 1,
+            created: EPOCH + 1,
+            accessed: EPOCH + 1,
+            attributes: 0x6,
             links: vec![(ROOT, ".".into())],
         };
         let mut disk = Self {
@@ -92,6 +127,7 @@ impl Disk {
             nodes: BTreeMap::from([(ROOT, root)]),
             sequences: HashMap::new(),
             journal: Vec::new(),
+            seen: HashMap::new(),
             seed: seed * 2 + 1,
             clock: START,
         };
@@ -111,7 +147,7 @@ impl Disk {
 
     /// Criar, renomear ou apagar muda a data da pasta, mas o diário não traz linha nenhuma sobre ela.
     fn log(&mut self, record: u32, parent: u32, name: &str, reason: u32) {
-        if reason != DATA_EXTEND {
+        if ![DATA_EXTEND, BASIC_INFO_CHANGE].contains(&reason) {
             self.clock += TICK;
             let clock = self.clock;
             if let Some(folder) = self.nodes.get_mut(&parent) {
@@ -124,9 +160,23 @@ impl Disk {
             sequence: node.sequence,
             parent,
             reason,
+            time: (self.clock - EPOCH) as u32,
             is_dir: node.is_dir,
             name: name.as_bytes().to_vec(),
         });
+    }
+
+    /// As próximas linhas do diário.
+    fn take(&mut self, count: usize) -> Vec<Change> {
+        let out: Vec<Change> = self.journal.drain(..count).collect();
+        for c in &out {
+            self.seen.insert((c.record, c.sequence), c.time);
+        }
+        out
+    }
+
+    fn take_all(&mut self) -> Vec<Change> {
+        self.take(self.journal.len())
     }
 
     fn pick(&mut self, is_dir: bool) -> Option<u32> {
@@ -170,6 +220,7 @@ impl Disk {
             size => size,
         };
         self.clock += TICK;
+        let attributes = self.some_attributes();
         let links = vec![(parent, name.clone())];
         self.nodes.insert(
             record,
@@ -178,10 +229,37 @@ impl Disk {
                 is_dir,
                 size,
                 modified: self.clock,
+                created: self.clock,
+                accessed: self.clock,
+                attributes,
                 links,
             },
         );
         self.log(record, parent, &name, FILE_CREATE);
+    }
+
+    fn some_attributes(&mut self) -> u32 {
+        [0x20, 0x20, 0x20, 0, 0x22, 0x21, 0x27, 0x2020][self.random(8)]
+    }
+
+    /// Trocar uma data ou um atributo, sem mexer no conteúdo.
+    fn touch(&mut self) {
+        let is_dir = self.random(2) == 0;
+        let Some(record) = self.pick(is_dir) else {
+            return;
+        };
+        self.clock += TICK;
+        let attributes = self.some_attributes();
+        let what = self.random(3);
+        let clock = self.clock;
+        let node = self.nodes.get_mut(&record).unwrap();
+        match what {
+            0 => node.attributes = attributes,
+            1 => node.created = clock - 40 * TICK,
+            _ => node.accessed = clock,
+        }
+        let (parent, name) = node.links[0].clone();
+        self.log(record, parent, &name, BASIC_INFO_CHANGE);
     }
 
     fn write(&mut self) {
@@ -345,7 +423,7 @@ impl Disk {
     }
 
     fn step(&mut self) {
-        match self.random(12) {
+        match self.random(13) {
             0..3 => self.create(),
             3 => self.write(),
             4..6 => self.rename(),
@@ -353,6 +431,7 @@ impl Disk {
             7 => self.hard_link(),
             8 => self.delete_in_use(),
             9 => self.close(),
+            10 => self.touch(),
             _ => self.delete(),
         }
     }
@@ -367,8 +446,7 @@ impl Disk {
         Some(State {
             sequence: node.sequence,
             is_dir: node.is_dir,
-            size: node.size,
-            modified: node.modified,
+            data: node.data(),
             links,
         })
     }
@@ -390,7 +468,13 @@ impl Disk {
                 } else {
                     self.path(*parent, name)
                 };
-                rows.push((path, node.is_dir, node.size, (node.modified - EPOCH) as u32));
+                let seen = self.seen.get(&(*record, node.sequence));
+                let data = Data {
+                    seen: seen.copied().unwrap_or(0),
+                    ..node.data()
+                };
+                let rest = rest(&path, &data);
+                rows.push((path, node.is_dir, data.size, data.modified, rest));
             }
         }
         let files: Vec<(String, u64)> = rows
@@ -415,8 +499,7 @@ impl Disk {
         let item = |parent, name, node: &'_ Node| listing::Item {
             parent,
             is_dir: node.is_dir,
-            size: node.size,
-            modified: (node.modified - EPOCH) as u32,
+            data: node.data(),
             name,
         };
         out.push(item(0, self.label.as_bytes(), &self.nodes[&ROOT]));
@@ -440,7 +523,8 @@ impl Disk {
     }
 
     /// Registros como estariam no disco, com hard links extras num registro de continuação.
-    fn scan(&self, builder: &mut Builder, volume: u8) {
+    fn scan(&mut self, builder: &mut Builder, volume: u8) {
+        self.seen.clear();
         let mut scanner = Scanner::new(builder, volume, self.label, 100);
         // Os arquivos internos do NTFS estão na MFT como os outros e não podem aparecer.
         for (record, name, is_dir) in [
@@ -458,9 +542,10 @@ impl Disk {
             .link(HIDDEN as u64, "$RmMetadata", 3);
         scanner.record(90_000, &mut raw.on_disk());
         for (record, node) in &self.nodes {
+            let times = [node.created, node.modified, node.accessed].map(|t| t * 10_000_000);
             let mut main = fake::Builder::new(node.is_dir, 0)
                 .sequence(node.sequence)
-                .modified(node.modified * 10_000_000)
+                .about(times, node.attributes)
                 .link(node.links[0].0 as u64, &node.links[0].1, 1);
             let extra = 100_000 + record;
             if node.links.len() > 1 {
@@ -494,6 +579,14 @@ impl Disk {
     }
 }
 
+fn about(size: u64, modified: u32) -> Data {
+    Data {
+        size,
+        modified,
+        ..Data::default()
+    }
+}
+
 fn temp_index() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Atomic::Relaxed);
@@ -504,9 +597,20 @@ fn temp_index() -> PathBuf {
 }
 
 fn row(catalog: &Catalog, item: u32) -> Row {
-    let (size, modified) = catalog.data(item);
+    let data = catalog.facts(item);
+    assert_eq!(catalog.data(item), (data.size, data.modified));
+    for moment in [
+        Moment::Modified,
+        Moment::Created,
+        Moment::Accessed,
+        Moment::Seen,
+    ] {
+        assert_eq!(catalog.moment(item, moment), data.at(moment));
+    }
+    assert_eq!(catalog.attributes(item), data.attributes);
     let path = String::from_utf8(catalog.path(item)).unwrap();
-    (path, catalog.is_dir(item), size, modified)
+    let rest = rest(&path, &data);
+    (path, catalog.is_dir(item), data.size, data.modified, rest)
 }
 
 /// Pasta e nome de um caminho, para conferir a ordem.
@@ -530,7 +634,7 @@ fn cmp_folders(a: &[&str], b: &[&str]) -> Ordering {
 /// Quinta-feira, 01/02/2024, num fuso sem diferença nenhuma.
 fn thursday() -> Calendar {
     let today = calendar::day(2024, 2, 1).unwrap();
-    Calendar::fixed(today, Habits::default(), |t| (t / 86_400) as Day)
+    Calendar::fixed(today, Habits::default())
 }
 
 fn check_limits(catalog: &Catalog, expected: &[Row], context: &str) {
@@ -540,7 +644,8 @@ fn check_limits(catalog: &Catalog, expected: &[Row], context: &str) {
         name.windows(term.len()).any(|w| w == term.as_bytes())
     };
     type Rule<'a> = &'a dyn Fn(&Row) -> bool;
-    let queries: [(&str, Rule); 16] = [
+    let midnight = |month, day| calendar::day(2024, month, day).unwrap() as u32 * 86_400;
+    let queries: [(&str, Rule); 20] = [
         ("tamanho:>2kb", &|r| r.2 > 2048),
         ("a size:1kb..3kb", &|r| {
             has(r, "a") && (1024..=3072).contains(&r.2)
@@ -573,6 +678,16 @@ fn check_limits(catalog: &Catalog, expected: &[Row], context: &str) {
             day(r) == (2024, 2, 1) && r.2 < 1024
         }),
         ("a tamanho:grande", &|_| false),
+        ("data:2024-01-04T06..2024-01-09T18:30", &|r| {
+            (midnight(1, 4) + 6 * 3600..midnight(1, 9) + 18 * 3600 + 31 * 60).contains(&r.3)
+        }),
+        ("dc:last480hours", &|r| {
+            (midnight(1, 12) + 12 * 3600..midnight(2, 2)).contains(&r.4[0])
+        }),
+        ("acesso:>=2024 e", &|r| {
+            r.4[1] >= midnight(1, 1) && has(r, "e")
+        }),
+        ("mudou:2024-01-20..", &|r| r.4[2] >= midnight(1, 20)),
     ];
     for (text, rule) in queries {
         for kind in [None, Some(Kind::Folder), Some(Kind::Picture)] {
@@ -685,7 +800,7 @@ fn raw(row: &Row) -> &str {
 /// Buscas montadas ao acaso com `|`, `!`, grupos, curingas e extensões, contra a conferência direta de cada termo.
 fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
     type Rule = fn(&Row, &[&str], &str) -> bool;
-    let terms: [(&str, Rule); 83] = [
+    let terms: [(&str, Rule); 94] = [
         ("a", |_, _, name| name.contains('a')),
         ("É", |_, _, name| name.contains('e')),
         ("\"x y\"", |_, _, name| name.contains("x y")),
@@ -813,6 +928,27 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
         ("nomes:\"a|foto*|É\"", |_, _, name| {
             name == "a" || name == "e" || name.starts_with("foto")
         }),
+        ("criacao:>=10/01/2024", |r, _, _| {
+            calendar::date((r.4[0] / 86_400) as Day) >= (2024, 1, 10)
+        }),
+        ("dc:01/2024;2023", |r, _, _| {
+            calendar::date((r.4[0] / 86_400) as Day) < (2024, 2, 1) && r.4[0] > 1_600_000_000
+        }),
+        ("da:>2024", |_, _, _| false),
+        ("acesso:2024", |r, _, _| {
+            calendar::date((r.4[1] / 86_400) as Day).0 == 2024
+        }),
+        ("rc:>=2024", |r, _, _| r.4[2] > 0),
+        ("atributos:h", |r, _, _| r.4[3] & 2 != 0),
+        ("attrib:rh;n", |r, _, _| {
+            r.4[3] & 3 == 3 || (!r.1 && r.4[3] == 0)
+        }),
+        ("attr:a!i", |r, _, _| r.4[3] & 0x2020 == 0x20),
+        ("attributes:d", |r, _, _| r.1),
+        ("arquivo:atributo:!oculto", |r, _, _| {
+            !r.1 && r.4[3] & 2 == 0
+        }),
+        ("attribs:0x22", |r, _, _| r.4[3] & 0x22 == 0x22),
         ("tamanho:!=0", |r, _, _| r.2 != 0),
         ("tamanho:0;medio", |r, _, _| {
             r.2 == 0 || (100 * 1024 < r.2 && r.2 <= 1024 * 1024)
@@ -1118,6 +1254,7 @@ fn check_repeated(catalog: &Catalog, expected: &[Row], context: &str) -> usize {
 /// Os arquivos iguais em cada coisa que se pode comparar, com nomes iguais ou não.
 fn check_alike(catalog: &Catalog, context: &str) {
     type Key = (Vec<u8>, Vec<u8>, u64, u32);
+    let label = |r: &Row| r.4[3].to_string().into_bytes();
     let part = |r: &Row| {
         let (name, extension) = (folded(raw(r).as_bytes()), group(r).1);
         let end = if extension.is_empty() {
@@ -1130,13 +1267,20 @@ fn check_alike(catalog: &Catalog, context: &str) {
     let name = |r: &Row| folded(raw(r).as_bytes());
     let none = Vec::new;
     type Way<'a> = (&'a str, &'a dyn Fn(&Row) -> Key);
-    let ways: [Way; 8] = [
+    let ways: [Way; 13] = [
         ("dupe:size", &|r| (none(), none(), r.2, 0)),
         ("sizedupe:", &|r| (none(), none(), r.2, 0)),
         ("namepartdupe:", &|r| (part(r), none(), 0, 0)),
         ("repetidos:ext", &|r| (none(), group(r).1, 0, 0)),
         ("dmdupe:", &|r| (none(), none(), 0, r.3)),
         ("dupe:name;dm", &|r| (name(r), none(), 0, r.3)),
+        ("dcdupe:", &|r| (none(), none(), 0, r.4[0])),
+        ("dupe:name;da", &|r| (name(r), none(), 0, r.4[1])),
+        ("attribdupe:", &|r| (none(), label(r), 0, 0)),
+        ("dupe-attr:", &|r| (none(), label(r), 0, 0)),
+        ("repetidos:nome;atributos;criacao", &|r| {
+            (name(r), label(r), 0, r.4[0])
+        }),
         ("repetidos:tamanho;ext", &|r| (none(), group(r).1, r.2, 0)),
         ("repetidos:parte;tamanho;data", &|r| {
             (part(r), none(), r.2, r.3)
@@ -1268,6 +1412,13 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
                     Order::Path => cmp_folders(&left.0, &right.0).then_with(by_name).is_le(),
                     Order::Size => a.2 <= b.2,
                     Order::Modified => a.3 <= b.3,
+                    Order::Created => a.4[0] <= b.4[0],
+                    Order::Accessed => a.4[1] <= b.4[1],
+                    Order::Seen => a.4[2] <= b.4[2],
+                    Order::Attributes => {
+                        let key = |r: &Row| crate::attributes::letters(r.4[3], r.1);
+                        key(a).cmp(&key(b)).then_with(by_name).is_le()
+                    }
                     Order::Extension => {
                         let key = |r: &Row| (!r.1, group(r).1);
                         key(a).cmp(&key(b)).then_with(by_name).is_le()
@@ -1311,14 +1462,14 @@ fn run(seed: u64, steps: usize) {
                 disk.step();
             }
             let count = disk.random(disk.journal.len() + 1);
-            let batch: Vec<Change> = disk.journal.drain(..count).collect();
+            let batch = disk.take(count);
             catalog
                 .apply(volume as u8, &batch, |r| Ok(disk.state(r)))
                 .unwrap();
         }
         if step % 25 == 24 {
             for (volume, disk) in disks.iter_mut().enumerate() {
-                let batch = std::mem::take(&mut disk.journal);
+                let batch = disk.take_all();
                 catalog
                     .apply(volume as u8, &batch, |r| Ok(disk.state(r)))
                     .unwrap();
@@ -1360,7 +1511,7 @@ fn run_walked(seed: u64) {
                 disk.step();
             }
         }
-        let batch = std::mem::take(&mut disks[0].journal);
+        let batch = disks[0].take_all();
         let state = |r| Ok(disks[0].state(r));
         catalog.apply(0, &batch, state).unwrap();
         if step % 20 == 0 {
@@ -1368,7 +1519,7 @@ fn run_walked(seed: u64) {
             catalog = catalog.join(&[0], fresh.catalog(), &path).unwrap();
             assert_eq!(catalog.pending(), 0);
         } else {
-            catalog.refresh(1, &disks[1].listing());
+            catalog.refresh(1, &disks[1].listing(), 1);
         }
         if step % 10 == 0 {
             check(&catalog, &disks, &context);
@@ -1378,7 +1529,7 @@ fn run_walked(seed: u64) {
         }
         // Sem novidade no disco, nada muda para quem está com a lista na tela.
         let version = catalog.version();
-        catalog.refresh(1, &disks[1].listing());
+        catalog.refresh(1, &disks[1].listing(), 1);
         assert_eq!(catalog.version(), version, "{context}");
         if step % 20 == 19 {
             catalog = catalog.join(&[0], None, &path).unwrap();
@@ -1396,6 +1547,82 @@ fn disco_sem_diario_entra_muda_e_sai() {
             s.spawn(move || run_walked(seed * 7919));
         }
     });
+}
+
+/// Sem diário, o que se sabe é a hora da leitura em que a diferença apareceu.
+#[test]
+fn disco_sem_diario_diz_quando_a_mudanca_foi_vista() {
+    let list = |files: &[(&str, Data)], folder: Data| {
+        let mut out = Listing::default();
+        let mut push = |parent, is_dir, name: &str, data| {
+            out.push(listing::Item {
+                parent,
+                is_dir,
+                data,
+                name: name.as_bytes(),
+            })
+        };
+        push(0, true, "E:", about(0, 1));
+        push(0, true, "pasta", folder);
+        for (name, data) in files {
+            push(1, false, name, *data);
+        }
+        out
+    };
+    let old = about(10, 5);
+    let before = list(
+        &[
+            ("cresceu", old),
+            ("igual", old),
+            ("lido", old),
+            ("oculto", old),
+        ],
+        old,
+    );
+    let path = temp_index();
+    before.build(&path, VolumeInfo::default()).unwrap();
+    let mut catalog = Catalog::open(&path).unwrap();
+    let after = list(
+        &[
+            ("cresceu", about(11, 5)),
+            ("igual", old),
+            (
+                "lido",
+                Data {
+                    accessed: 70,
+                    ..old
+                },
+            ),
+            (
+                "oculto",
+                Data {
+                    attributes: 2,
+                    ..old
+                },
+            ),
+            ("novo", old),
+        ],
+        about(0, 60),
+    );
+    let seen = |catalog: &Catalog| {
+        let hits = catalog.search(&Query::parse("mudou:!desconhecida"));
+        let items = hits.page(0..hits.len()).into_iter();
+        let name = |i| split(&row(catalog, i).0).1.to_owned();
+        let all = items.map(|i| (name(i), catalog.moment(i, Moment::Seen)));
+        all.collect::<Vec<_>>()
+    };
+    assert_eq!(seen(&catalog), []);
+    catalog.refresh(0, &after, 100);
+    let wanted = [("cresceu", 100), ("novo", 100), ("oculto", 100)];
+    let wanted = wanted.map(|(name, at)| (name.to_owned(), at));
+    assert_eq!(seen(&catalog), wanted);
+    catalog.refresh(0, &after, 200);
+    assert_eq!(seen(&catalog), wanted);
+    // A gravação do índice não perde a data.
+    catalog = catalog.merge(&path).unwrap();
+    assert_eq!(seen(&catalog), wanted);
+    drop(catalog);
+    std::fs::remove_file(path).unwrap();
 }
 
 /// O índice do que está chegando é temporário.
@@ -1419,8 +1646,7 @@ fn repetidos_na_divisa_entre_threads() {
     let file = |record: u32, size: u64| Entry {
         parent: 0,
         is_dir: record == ROOT,
-        size,
-        modified: 0,
+        data: about(size, 0),
         volume: 0,
         record,
     };
@@ -1491,11 +1717,16 @@ fn catalogo_acompanha_o_disco() {
 /// Os discos simulados são pequenos e cabem em uma thread só. Aqui o índice é grande o bastante para a busca ser dividida.
 #[test]
 fn busca_dividida_entre_threads() {
-    let entry = |parent, is_dir, record| Entry {
+    let entry = |parent, is_dir, record: u32| Entry {
         parent,
         is_dir,
-        size: record as u64 * 7919 % 100_000,
-        modified: EPOCH + record as u64 * 104_729 % 50_000,
+        data: Data {
+            created: record * 31 % 50_000,
+            accessed: record * 17 % 50_000,
+            attributes: [0x20, 0, 0x22, 0x2021][record as usize % 4],
+            seen: if record.is_multiple_of(50) { record } else { 0 },
+            ..about(record as u64 * 7919 % 100_000, record * 104_729 % 50_000)
+        },
         volume: 0,
         record,
     };
@@ -1630,6 +1861,12 @@ fn busca_dividida_entre_threads() {
         assert!(by_kind.is_sorted_by_key(|i| group(&row(&catalog, *i))));
         let by_size = catalog.sorted(&hits, Order::Size);
         assert!(by_size.is_sorted_by_key(|i| catalog.data(*i).0));
+        for order in Order::ALL {
+            if let Some(moment) = order.moment() {
+                let sorted = catalog.sorted(&hits, order);
+                assert!(sorted.is_sorted_by_key(|i| catalog.moment(*i, moment)));
+            }
+        }
         let by_path = catalog.sorted(&hits, Order::Path);
         assert!(by_path.is_sorted_by(|a, b| {
             let (a, b) = (catalog.path(*a), catalog.path(*b));
@@ -1650,8 +1887,7 @@ fn pasta_de_fora_e_achada_como_o_windows_acharia() {
     let entry = |parent, is_dir, record| Entry {
         parent,
         is_dir,
-        size: 1,
-        modified: EPOCH + 1,
+        data: about(1, 1),
         volume: 0,
         record,
     };
@@ -1715,7 +1951,7 @@ fn pasta_de_fora_e_achada_como_o_windows_acharia() {
 fn exemplos_da_ajuda_acham_o_que_prometem() {
     const MB: u64 = 1 << 20;
     let today = calendar::day(2024, 12, 28).unwrap();
-    let calendar = Calendar::fixed(today, Habits::default(), |t| (t / 86_400) as Day);
+    let calendar = Calendar::fixed(today, Habits::default());
     let june = calendar::day(2024, 6, 15).unwrap();
     let old = calendar::day(2019, 1, 1).unwrap();
     let disk = [
@@ -1775,8 +2011,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
             let entry = Entry {
                 parent: volume as u32,
                 is_dir: true,
-                size: 0,
-                modified: 0,
+                data: about(0, 0),
                 volume: volume as u8,
                 record: ROOT,
             };
@@ -1788,8 +2023,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
             let entry = Entry {
                 parent: folders[folder],
                 is_dir: size == 0,
-                size,
-                modified: EPOCH + day as u64 * 86_400 + 1,
+                data: about(size, day as u32 * 86_400 + 1),
                 volume: path.starts_with("D:") as u8,
                 record: 100 + at as u32,
             };
@@ -1837,6 +2071,9 @@ fn pasta_de_fora_segue_a_troca_de_maiusculas() {
             is_dir,
             size: 10,
             modified: START,
+            created: START,
+            accessed: START,
+            attributes: 0,
             links: vec![(parent, name.to_owned())],
         };
         disk.nodes.insert(record, node);
@@ -1858,7 +2095,7 @@ fn pasta_de_fora_segue_a_troca_de_maiusculas() {
     };
     assert_eq!(left(&catalog, r"C:\projetos"), ["C:", r"C:\fora.txt"]);
     disk.rename_to(30, 0, ROOT, "Projetos");
-    let batch = std::mem::take(&mut disk.journal);
+    let batch = disk.take_all();
     catalog.apply(0, &batch, |r| Ok(disk.state(r))).unwrap();
     assert_eq!(left(&catalog, r"C:\projetos"), ["C:", r"C:\fora.txt"]);
     assert_eq!(left(&catalog, r"C:\Projetos"), ["C:", r"C:\fora.txt"]);
@@ -1996,7 +2233,7 @@ impl Source for Disks {
             return Ok(false);
         }
         for (volume, disk) in self.disks.lock().unwrap().iter_mut().enumerate() {
-            let batch = std::mem::take(&mut disk.journal);
+            let batch = disk.take_all();
             catalog.apply(volume as u8, &batch, |r| Ok(disk.state(r)))?;
         }
         Ok(true)
@@ -2078,8 +2315,7 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
             out.push(listing::Item {
                 parent,
                 is_dir,
-                size: if is_dir { 0 } else { 77 },
-                modified: 9,
+                data: about(if is_dir { 0 } else { 77 }, 9),
                 name: name.as_bytes(),
             })
         };
@@ -2218,7 +2454,16 @@ fn refresh() -> Ask {
 fn plain(r: &crate::protocol::Row) -> Row {
     let path = String::from_utf8(r.path()).unwrap();
     let path = path.trim_end_matches('\\').to_owned();
-    (path, r.is_dir, r.size, r.modified)
+    let data = Data {
+        size: r.size,
+        modified: r.modified,
+        created: r.created,
+        accessed: r.accessed,
+        seen: r.seen,
+        attributes: r.attributes,
+    };
+    let rest = rest(&path, &data);
+    (path, r.is_dir, r.size, r.modified, rest)
 }
 
 #[cfg(windows)]
@@ -2905,6 +3150,14 @@ fn servico_reaproveita_o_indice_ao_religar() {
     std::fs::write(&path, b"estragado").unwrap();
     start().tick();
     assert_eq!(disks.scans.load(Atomic::Relaxed), 2);
+
+    // O que uma versão anterior gravou, sem as datas e os atributos de hoje, é trocado do mesmo jeito.
+    let mut old = std::fs::read(&path).unwrap();
+    old[7] = 1;
+    std::fs::write(&path, &old).unwrap();
+    start().tick();
+    assert_eq!(disks.scans.load(Atomic::Relaxed), 3);
+    assert!(Catalog::open(&path).unwrap().view().items == disks.rows().len());
     std::fs::remove_file(path).unwrap();
 }
 

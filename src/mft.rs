@@ -2,6 +2,9 @@
 //!
 //! Aqui só há leitura de bytes: nada abre disco, o que permite testar com registros montados à mão. Os dados vêm de um volume que pode estar corrompido, então todo acesso confere os limites e devolve `None` em vez de falhar.
 
+use crate::attributes::KEPT;
+use crate::build::{Data, short_time};
+
 /// Número do registro da pasta raiz do volume.
 pub const ROOT: u64 = 5;
 /// Os primeiros registros são do próprio NTFS: a MFT, o mapa de clusters, a pasta `` e outros.
@@ -122,6 +125,10 @@ pub struct Record<'a> {
     /// Registro principal, quando este é só uma continuação.
     pub base: Option<u64>,
     pub modified: Option<u64>,
+    pub created: Option<u64>,
+    pub accessed: Option<u64>,
+    /// Sem o que diz que é uma pasta, que aqui está em `is_dir`.
+    pub attributes: u32,
     pub size: Option<u64>,
     pub links: Vec<Link<'a>>,
     pub list: Option<List<'a>>,
@@ -212,7 +219,13 @@ impl<'a> Record<'a> {
 
     fn read(&mut self, attribute: &Attribute<'a>) -> Option<()> {
         match attribute.kind {
-            STANDARD_INFORMATION => self.modified = Some(u64_at(attribute.value()?, 8)?),
+            STANDARD_INFORMATION => {
+                let value = attribute.value()?;
+                self.created = u64_at(value, 0);
+                self.modified = u64_at(value, 8);
+                self.accessed = u64_at(value, 24);
+                self.attributes = u32_at(value, 32)? & KEPT;
+            }
             ATTRIBUTE_LIST => {
                 self.list = Some(if attribute.on_disk() {
                     List::OnDisk {
@@ -244,6 +257,21 @@ impl<'a> Record<'a> {
             _ => {}
         }
         Some(())
+    }
+}
+
+impl Record<'_> {
+    /// O que este registro diz do arquivo. O tamanho pode estar num dos que o continuam.
+    pub fn data(&self) -> Data {
+        let time = |time: Option<u64>| short_time(seconds(time.unwrap_or(0)));
+        Data {
+            size: self.size.unwrap_or(0),
+            modified: time(self.modified),
+            created: time(self.created),
+            accessed: time(self.accessed),
+            seen: 0,
+            attributes: self.attributes,
+        }
     }
 }
 
@@ -318,8 +346,16 @@ pub mod fake {
         }
 
         pub fn modified(self, filetime: u64) -> Self {
+            self.about([0, filetime, 0], 0)
+        }
+
+        /// Criação, modificação e último acesso, e os atributos.
+        pub fn about(self, times: [u64; 3], attributes: u32) -> Self {
             let mut value = [0u8; 0x30];
-            value[8..16].copy_from_slice(&filetime.to_le_bytes());
+            for (at, time) in [0, 8, 24].into_iter().zip(times) {
+                value[at..at + 8].copy_from_slice(&time.to_le_bytes());
+            }
+            value[32..36].copy_from_slice(&attributes.to_le_bytes());
             self.resident(super::STANDARD_INFORMATION, &value)
         }
 
@@ -381,6 +417,7 @@ pub mod fake {
 mod tests {
     use super::fake::Builder;
     use super::*;
+    use crate::build::EPOCH;
 
     fn name(link: &Link) -> String {
         let mut out = Vec::new();
@@ -405,6 +442,29 @@ mod tests {
             (r.links[0].parent, name(&r.links[0]).as_str()),
             (40, "Relatório final.txt")
         );
+    }
+
+    #[test]
+    fn datas_e_atributos_vem_do_registro() {
+        let at = |seconds: u64| (seconds + EPOCH) * 10_000_000 + 1;
+        // O bit alto é um dos que só servem ao NTFS, e o `0x20` diz que o arquivo mudou desde a última cópia.
+        let mut raw = Builder::new(false, 0)
+            .about([at(5), at(7), at(9)], 0x1000_0023)
+            .small_data(3)
+            .on_disk();
+        restore_sectors(&mut raw);
+        let wanted = Data {
+            size: 3,
+            modified: 7,
+            created: 5,
+            accessed: 9,
+            seen: 0,
+            attributes: 0x23,
+        };
+        assert_eq!(Record::parse(&raw).unwrap().data(), wanted);
+        let mut raw = Builder::new(false, 0).on_disk();
+        restore_sectors(&mut raw);
+        assert_eq!(Record::parse(&raw).unwrap().data(), Data::default());
     }
 
     #[test]

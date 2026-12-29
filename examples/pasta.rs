@@ -20,7 +20,6 @@ mod windows {
     use snout::server::{Engine, Source};
     use std::fs::Metadata;
     use std::io;
-    use std::os::windows::fs::MetadataExt;
     use std::path::{Component, Path, PathBuf};
 
     struct Folder(PathBuf);
@@ -38,8 +37,7 @@ mod windows {
             let entry = Entry {
                 parent: parent.unwrap_or(at),
                 is_dir: data.is_dir(),
-                size: if data.is_dir() { 0 } else { data.len() },
-                modified: data.last_write_time() / 10_000_000,
+                data: data.into(),
                 volume: 0,
                 record: self.next,
             };
