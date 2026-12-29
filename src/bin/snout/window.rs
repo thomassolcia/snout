@@ -12,6 +12,7 @@ mod filters;
 mod folder;
 mod form;
 mod grid;
+mod help;
 mod menu;
 mod options;
 mod organize;

@@ -1381,6 +1381,121 @@ fn pasta_de_fora_e_achada_como_o_windows_acharia() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// Cada exemplo da ajuda acha o que a explicação ao lado dele promete, e só isso.
+#[test]
+fn exemplos_da_ajuda_acham_o_que_prometem() {
+    const MB: u64 = 1 << 20;
+    let today = calendar::day(2024, 12, 28).unwrap();
+    let calendar = Calendar::fixed(today, Habits::default(), |t| (t / 86_400) as Day);
+    let june = calendar::day(2024, 6, 15).unwrap();
+    let old = calendar::day(2019, 1, 1).unwrap();
+    let disk = [
+        (r"C:\fotos", 0, old),
+        (r"C:\fotos\foto praia.jpg", MB, old),
+        (r"C:\fotos\2024", 0, old),
+        (r"C:\fotos\2024\praia foto.jpg", 3 * MB, june),
+        (r"C:\praia.txt", 10, old),
+        (r"C:\backup foto.png", 20, old),
+        (r"C:\contrato.pdf", 30, old),
+        (r"C:\nota fiscal.txt", 40, today),
+        (r"C:\nota da loja fiscal.txt", 50, today - 1),
+        (r"C:\aula.mkv", 2048 * MB, today - 6),
+        (r"D:\contrato.docx", 60, today - 7),
+        (r"D:\aula.mkv", 2048 * MB, old),
+    ];
+    // Na ordem da tela, as linhas do disco que cada exemplo acha. Uma pasta tem o tamanho do que há dentro dela, e as duas últimas são os próprios discos.
+    const DISKS: [&str; 2] = ["C:", "D:"];
+    let expected: [&[usize]; 19] = [
+        &[1, 3],
+        &[0, 1, 3, 4, 5],
+        &[0, 5],
+        &[7],
+        &[1],
+        &[1, 2, 3],
+        &[1, 3],
+        &[1],
+        &[6],
+        &[6, 10],
+        &[0],
+        &[1, 3, 5],
+        &[9, 11],
+        &[9, 11, 12, 13],
+        &[0, 1, 2, 3],
+        &[7],
+        &[7, 8, 9],
+        &[3],
+        &[3],
+    ];
+    let english = [
+        ("fotos", "photos"),
+        ("foto", "photo"),
+        ("praia", "beach"),
+        ("contrato", "contract"),
+        ("nota fiscal", "tax return"),
+        ("nota da loja fiscal", "tax form return"),
+    ];
+    for (t, words) in crate::text::BOTH.into_iter().zip([&[][..], &english]) {
+        let said = |path: &str| {
+            let words = words.iter();
+            words.fold(path.to_owned(), |path, (from, to)| path.replace(from, to))
+        };
+        let mut builder = Builder::default();
+        let mut folders = HashMap::new();
+        for (volume, root) in DISKS.into_iter().enumerate() {
+            // A raiz de um disco é pasta de si mesma.
+            let entry = Entry {
+                parent: volume as u32,
+                is_dir: true,
+                size: 0,
+                modified: 0,
+                volume: volume as u8,
+                record: ROOT,
+            };
+            folders.insert(root.to_owned(), builder.push(root.as_bytes(), entry));
+        }
+        for (at, (path, size, day)) in disk.into_iter().enumerate() {
+            let path = said(path);
+            let (folder, name) = path.rsplit_once('\\').unwrap();
+            let entry = Entry {
+                parent: folders[folder],
+                is_dir: size == 0,
+                size,
+                modified: EPOCH + day as u64 * 86_400 + 1,
+                volume: path.starts_with("D:") as u8,
+                record: 100 + at as u32,
+            };
+            let item = builder.push(name.as_bytes(), entry);
+            folders.insert(path, item);
+        }
+        for root in DISKS {
+            builder.volume(VolumeInfo {
+                root: folders[root],
+                ..Default::default()
+            });
+        }
+        let index = temp_index();
+        builder.finish(&index).unwrap();
+        let catalog = Catalog::open(&index).unwrap();
+        let examples = t.lessons.iter().flat_map(|lesson| lesson.examples);
+        assert_eq!(examples.clone().count(), expected.len());
+        for ((example, meaning), expected) in examples.zip(expected) {
+            let hits = catalog.search(&Query::read(example, &calendar));
+            let mut found: Vec<String> = hits
+                .page(0..hits.len())
+                .into_iter()
+                .map(|item| row(&catalog, item).0)
+                .collect();
+            let paths: Vec<&str> = disk.iter().map(|line| line.0).chain(DISKS).collect();
+            let mut expected: Vec<String> = expected.iter().map(|at| said(paths[*at])).collect();
+            found.sort();
+            expected.sort();
+            assert_eq!(found, expected, "{example}: {meaning}");
+        }
+        drop(catalog);
+        std::fs::remove_file(index).unwrap();
+    }
+}
+
 /// Quem deixou `C:\projetos` de fora continua sem ver a pasta depois de renomeá-la para `Projetos`.
 #[test]
 fn pasta_de_fora_segue_a_troca_de_maiusculas() {
