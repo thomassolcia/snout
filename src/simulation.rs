@@ -613,7 +613,59 @@ fn ends_like(path: &[&str], parts: &[&str]) -> bool {
     tail.is_some_and(|tail| parts.iter().zip(tail).all(|(p, name)| is_like(p, name)))
 }
 
-/// Buscas montadas ao acaso com `|`, `!`, curingas e extensões, contra a conferência direta de cada termo.
+/// Uma busca montada ao acaso. Os termos são posições numa lista de fora.
+enum Wish {
+    Term(usize),
+    /// Exigências, cada uma com as suas opções, e as que valem ao contrário.
+    Group(Vec<Vec<(bool, Wish)>>),
+}
+
+impl Wish {
+    fn any(dice: &mut Disk, terms: usize, depth: usize) -> Self {
+        let needs = (0..1 + dice.random(3)).map(|_| {
+            let count = 1 + dice.random(3);
+            let one = |_| {
+                let wish = if depth > 0 && dice.random(4) == 0 {
+                    Self::any(dice, terms, depth - 1)
+                } else {
+                    Self::Term(dice.random(terms))
+                };
+                (dice.random(3) == 0, wish)
+            };
+            (0..count).map(one).collect()
+        });
+        Self::Group(needs.collect())
+    }
+
+    fn show(&self, term: &dyn Fn(usize) -> &'static str) -> String {
+        let one = |(is_not, wish): &(bool, Self)| {
+            let text = match wish {
+                Self::Term(at) => term(*at).to_owned(),
+                Self::Group(_) => format!("<{}>", wish.show(term)),
+            };
+            format!("{}{text}", if *is_not { "!" } else { "" })
+        };
+        match self {
+            Self::Term(at) => term(*at).to_owned(),
+            Self::Group(needs) => {
+                let joined = |need: &Vec<_>| need.iter().map(one).collect::<Vec<_>>().join(" | ");
+                needs.iter().map(joined).collect::<Vec<_>>().join(" ")
+            }
+        }
+    }
+
+    fn holds(&self, term: &dyn Fn(usize) -> bool) -> bool {
+        match self {
+            Self::Term(at) => term(*at),
+            Self::Group(needs) => needs.iter().all(|need| {
+                let mut options = need.iter();
+                options.any(|(is_not, wish)| wish.holds(term) != *is_not)
+            }),
+        }
+    }
+}
+
+/// Buscas montadas ao acaso com `|`, `!`, grupos, curingas e extensões, contra a conferência direta de cada termo.
 fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
     type Rule = fn(&Row, &[&str], &str) -> bool;
     let terms: [(&str, Rule); 27] = [
@@ -665,29 +717,19 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
         .collect();
     let mut dice = Disk::new("X:", expected.len() as u64 * 31 + catalog.pending() as u64);
     for round in 0..terms.len() + 40 {
-        // Cada termo sozinho uma vez, e depois até três exigências com até três opções.
-        let mut needs: Vec<Vec<(usize, bool)>> = Vec::new();
-        if round < terms.len() {
-            needs.push(vec![(round, false)]);
+        // Cada termo sozinho uma vez, e depois até três exigências com até três opções, algumas delas um grupo.
+        let wish = if round < terms.len() {
+            Wish::Term(round)
         } else {
-            for _ in 0..1 + dice.random(3) {
-                let count = 1 + dice.random(3);
-                let one = |_| (dice.random(terms.len()), dice.random(3) == 0);
-                needs.push((0..count).map(one).collect());
-            }
-        }
-        let show = |(at, is_not): &(usize, bool)| {
-            format!("{}{}", if *is_not { "!" } else { "" }, terms[*at].0)
+            Wish::any(&mut dice, terms.len(), 2)
         };
-        let joined = |need: &Vec<_>| need.iter().map(show).collect::<Vec<_>>().join(" | ");
-        let text = needs.iter().map(joined).collect::<Vec<_>>().join(" ");
+        let text = wish.show(&|at| terms[at].0);
         let kind = [None, None, Some(Kind::Folder), Some(Kind::Picture)][round % 4];
         let wanted = rows.iter().filter(|(r, path)| {
             let parts: Vec<&str> = path.split('\\').collect();
             let name = parts[parts.len() - 1];
-            let holds = |(at, is_not): &(usize, bool)| terms[*at].1(r, &parts, name) != *is_not;
-            kind.is_none_or(|kind| group(r).0 == kind)
-                && needs.iter().all(|need| need.iter().any(holds))
+            let holds = |at: usize| terms[at].1(r, &parts, name);
+            kind.is_none_or(|kind| group(r).0 == kind) && wish.holds(&holds)
         });
         let hits = catalog.search(&Query::read(&text, &thursday()).only(kind));
         let items = hits.page(0..hits.len()).into_iter();

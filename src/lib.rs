@@ -30,6 +30,7 @@ pub mod paint;
 #[cfg(windows)]
 pub mod panel;
 pub mod pattern;
+pub mod phrase;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]

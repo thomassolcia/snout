@@ -215,7 +215,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
-- A busca não tem parênteses para juntar termos, nem expressões regulares, nem um jeito de diferenciar maiúsculas e acentos.
+- A busca não tem expressões regulares, nem um jeito de diferenciar maiúsculas e acentos.
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`. O `**` do Everything, que atravessa pastas, vale aqui o mesmo que um `*`.
 - Renomear e "Abrir com" valem para um item por vez.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
@@ -263,6 +263,7 @@ Tudo o que o campo de busca entende:
 | `*.jpg` | o nome inteiro, com `*` no lugar de qualquer coisa e `?` no de uma letra |
 | `ext:pdf;docx` | só arquivos com uma dessas extensões, e `ext:doc*` para as parecidas |
 | `foto\|vídeo` | um ou outro |
+| `<foto praia>\|vídeo` | os que têm foto e praia, ou então vídeo. Também com parênteses: `(foto praia)\|vídeo` |
 | `!backup` | tira o que tem isso, e vale com qualquer termo: `!*.tmp`, `!c:\windows\`, `!pasta:` |
 | `tamanho:>1gb` | também `<`, `>=`, `<=`, faixas como `1mb..5mb`, e `b`, `kb`, `mb`, `gb` ou `tb` |
 | `data:hoje` | também `ontem`, `semana`, `mês`, `ano` e `7dias`, que conta com hoje |

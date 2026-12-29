@@ -10,19 +10,20 @@ use crate::fold::{cmp_names, fold_into, folded, folded_with_places};
 use crate::kind::{Kind, extension};
 use crate::listing::parts;
 use crate::pattern::Pattern;
+use crate::phrase::{self, Piece, Term};
 use crate::terms::{self, Same, What};
 use memchr::memmem::Finder;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-/// O que a pessoa escreveu. Cada termo separado por espaço é uma exigência, e um `|` põe mais de uma opção dentro da mesma: `praia foto|vídeo` pede praia, e mais foto ou vídeo. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome. Os que falam de tamanho, de data, de extensão e de ser arquivo ou pasta estão em [`terms`].
+/// O que a pessoa escreveu. Cada termo separado por espaço é uma exigência, e um `|` põe mais de uma opção dentro da mesma: `praia foto|vídeo` pede praia, e mais foto ou vídeo. `<` e `>` fazem de vários termos um só. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome. Os que falam de tamanho, de data, de extensão e de ser arquivo ou pasta estão em [`terms`].
 #[derive(Default)]
 pub struct Query {
-    /// Todas precisam ser atendidas, cada uma por pelo menos um dos termos dela.
-    needs: Vec<Vec<Clause>>,
+    /// Todas precisam ser atendidas.
+    needs: Vec<Need>,
     /// As que falam de arquivos repetidos. Elas olham só o que as outras acharam, então ficam para depois.
-    late: Vec<Vec<Clause>>,
+    late: Vec<Need>,
     paths: Vec<PathTerm>,
     /// Só os itens deste tipo.
     kind: Option<Kind>,
@@ -41,6 +42,78 @@ const BOTH: Sides = FILE | FOLDER;
 
 fn side(is_dir: bool) -> Sides {
     if is_dir { FOLDER } else { FILE }
+}
+
+/// Uma exigência: um termo só ou um grupo deles.
+enum Need {
+    One(Clause),
+    All(Vec<Need>),
+    Any(Vec<Need>),
+}
+
+impl Need {
+    fn one(mut list: Vec<Self>, group: fn(Vec<Self>) -> Self) -> Option<Self> {
+        match list.len() {
+            0 => None,
+            1 => list.pop(),
+            _ => Some(group(list)),
+        }
+    }
+
+    /// O contrário dela. O `!` desce até os termos, porque cada um já sabe valer ao contrário.
+    fn negated(self) -> Self {
+        let each = |list: Vec<Self>| list.into_iter().map(Self::negated).collect();
+        match self {
+            Self::One(clause) => Self::One(Clause {
+                is_not: !clause.is_not,
+                ..clause
+            }),
+            Self::All(list) => Self::Any(each(list)),
+            Self::Any(list) => Self::All(each(list)),
+        }
+    }
+
+    /// Em que lados um item com este nome atende com certeza, e em quais ainda depende dele.
+    fn glance(&self, name: &[u8]) -> (Sides, Sides) {
+        match self {
+            Self::One(clause) => clause.glance(name),
+            Self::All(list) => all_glance(list, name),
+            Self::Any(list) => list.iter().fold((0, 0), |(yes, maybe), need| {
+                let more = need.glance(name);
+                (yes | more.0, maybe | more.1)
+            }),
+        }
+    }
+
+    fn holds(&self, item: &Item<impl Facts>) -> bool {
+        match self {
+            Self::One(clause) => clause.holds(item),
+            Self::All(list) => list.iter().all(|need| need.holds(item)),
+            Self::Any(list) => list.iter().any(|need| need.holds(item)),
+        }
+    }
+
+    /// Os termos dela, sem os grupos.
+    fn clauses<'a>(&'a self, out: &mut Vec<&'a Clause>) {
+        match self {
+            Self::One(clause) => out.push(clause),
+            Self::All(list) | Self::Any(list) => list.iter().for_each(|n| n.clauses(out)),
+        }
+    }
+}
+
+/// O mesmo que [`Need::glance`], com todas estas exigências.
+fn all_glance(needs: &[Need], name: &[u8]) -> (Sides, Sides) {
+    let (mut could, mut sure) = (BOTH, BOTH);
+    for need in needs {
+        let (yes, maybe) = need.glance(name);
+        could &= yes | maybe;
+        sure &= yes;
+        if could == 0 {
+            return (0, 0);
+        }
+    }
+    (sure, could & !sure)
 }
 
 /// Um termo pronto para ser conferido.
@@ -321,51 +394,73 @@ impl Query {
 
     pub fn read(text: &str, calendar: &Calendar) -> Self {
         let mut query = Self::default();
-        for term in terms::split(text) {
-            if !term.is_or {
-                query.needs.push(Vec::new());
-            }
-            let value = term.value();
-            let test = match term.what {
-                None | Some(What::Files | What::Folders) => Some(Some(query.test(&value))),
-                Some(What::Extension) => {
-                    terms::extensions(&value).map(|list| list.map(Test::Extension))
-                }
-                Some(What::Size) => terms::sizes(&value).map(|limits| limits.map(Test::Size)),
-                Some(What::Modified) => {
-                    terms::dates(&value, calendar).map(|limits| limits.map(Test::Modified))
-                }
-                Some(What::Repeated) => {
-                    terms::repeated(&value).map(|same| Some(Test::Repeated(same)))
-                }
-            };
-            let clause = |test| Clause {
-                is_not: term.is_not,
-                sides: match term.what {
-                    Some(What::Files | What::Extension | What::Repeated) => FILE,
-                    Some(What::Folders) => FOLDER,
-                    _ => BOTH,
-                },
-                test,
-            };
-            match test {
-                // Ainda sem o valor, o termo não muda nada.
-                Some(test) => {
-                    let need = query.needs.last_mut();
-                    need.unwrap().extend(test.map(clause));
-                }
-                None => _ = query.unclear.get_or_insert(term.text),
-            }
-        }
-        query.needs.retain(|need| !need.is_empty());
-        let is_late = |need: &mut Vec<Clause>| {
-            let mut tests = need.iter().map(|clause| &clause.test);
-            tests.any(|test| matches!(test, Test::Repeated(_)))
+        let mut pieces = phrase::read(text).into_iter();
+        let needs = query.group(&mut pieces, calendar);
+        let is_late = |need: &Need| {
+            let mut clauses = Vec::new();
+            need.clauses(&mut clauses);
+            clauses.iter().any(|c| matches!(c.test, Test::Repeated(_)))
         };
-        query.late = query.needs.extract_if(.., is_late).collect();
+        (query.late, query.needs) = needs.into_iter().partition(is_late);
         query
     }
 
+    /// As exigências até o fim deste grupo.
+    fn group(
+        &mut self,
+        pieces: &mut impl Iterator<Item = Piece>,
+        calendar: &Calendar,
+    ) -> Vec<Need> {
+        let mut needs: Vec<Vec<Need>> = Vec::new();
+        while let Some(piece) = pieces.next() {
+            if !piece.is_or() {
+                needs.push(Vec::new());
+            }
+            let need = match piece {
+                Piece::Close(_) => break,
+                Piece::Term(term) => self.clause(term, calendar).map(Need::One),
+                Piece::Open(open) => {
+                    let inside = Need::one(self.group(pieces, calendar), Need::All);
+                    inside.map(|need| if open.is_not { need.negated() } else { need })
+                }
+            };
+            if let Some(options) = needs.last_mut() {
+                options.extend(need);
+            }
+        }
+        let needs = needs.into_iter();
+        needs.filter_map(|n| Need::one(n, Need::Any)).collect()
+    }
+
+    /// O que um termo pede. Nada, se ainda falta o valor ou se não deu para entender.
+    fn clause(&mut self, term: Term, calendar: &Calendar) -> Option<Clause> {
+        let value = term.value();
+        let test = match term.what {
+            None | Some(What::Files | What::Folders) => Some(Some(self.test(&value))),
+            Some(What::Extension) => {
+                terms::extensions(&value).map(|list| list.map(Test::Extension))
+            }
+            Some(What::Size) => terms::sizes(&value).map(|limits| limits.map(Test::Size)),
+            Some(What::Modified) => {
+                terms::dates(&value, calendar).map(|limits| limits.map(Test::Modified))
+            }
+            Some(What::Repeated) => terms::repeated(&value).map(|same| Some(Test::Repeated(same))),
+        };
+        let sides = match term.what {
+            Some(What::Files | What::Extension | What::Repeated) => FILE,
+            Some(What::Folders) => FOLDER,
+            _ => BOTH,
+        };
+        let Some(test) = test else {
+            self.unclear.get_or_insert(term.text);
+            return None;
+        };
+        Some(Clause {
+            is_not: term.is_not,
+            sides,
+            test: test?,
+        })
+    }
     /// O que um pedaço de nome ou de caminho pede.
     fn test(&mut self, value: &str) -> Test {
         let is_path = value.contains(':') || value.trim_start_matches('\\').contains('\\');
@@ -404,33 +499,28 @@ impl Query {
 
     /// A resposta pode mudar com a virada do dia, mesmo que o disco fique parado.
     pub fn has_date(&self) -> bool {
-        self.clauses().any(|c| matches!(c.test, Test::Modified(_)))
+        let clauses = self.clauses();
+        let mut tests = clauses.iter().map(|clause| &clause.test);
+        tests.any(|test| matches!(test, Test::Modified(_)))
     }
 
-    fn clauses(&self) -> impl Iterator<Item = &Clause> {
-        self.needs.iter().chain(&self.late).flatten()
+    fn clauses(&self) -> Vec<&Clause> {
+        let mut out = Vec::new();
+        let needs = self.needs.iter().chain(&self.late);
+        needs.for_each(|need| need.clauses(&mut out));
+        out
     }
 
     /// Em que lados um item com este nome ainda pode servir, e em quais já serve com certeza.
-    fn glance(&self, needs: &[Vec<Clause>], name: &[u8]) -> (Sides, Sides) {
+    fn glance(&self, needs: &[Need], name: &[u8]) -> (Sides, Sides) {
         if self.unclear.is_some() {
             return (0, 0);
         }
-        let (mut could, mut sure) = (BOTH, BOTH);
-        for need in needs {
-            let (mut yes, mut maybe) = (0, 0);
-            for clause in need {
-                let more = clause.glance(name);
-                yes |= more.0;
-                maybe |= more.1;
-            }
-            could &= yes | maybe;
-            sure &= yes;
-            if could == 0 {
-                return (0, 0);
-            }
-        }
-        // O tipo sai do nome, e nele a única dúvida é se o item é uma pasta.
+        let (sure, maybe) = all_glance(needs, name);
+        let mut could = sure | maybe;
+        if could == 0 {
+            return (0, 0);
+        } // O tipo sai do nome, e nele a única dúvida é se o item é uma pasta.
         if let Some(kind) = self.kind {
             let is_kind = |is_dir| kind == Kind::of(is_dir, extension(name));
             for is_dir in [false, true] {
@@ -442,16 +532,17 @@ impl Query {
         (could, sure & could)
     }
 
-    fn accepts(&self, needs: &[Vec<Clause>], item: &Item<impl Facts>) -> bool {
+    fn accepts(&self, needs: &[Need], item: &Item<impl Facts>) -> bool {
         let (could, sure) = self.glance(needs, item.name);
         let side = side(item.is_dir);
-        sure & side != 0 || (could & side != 0 && all_hold(needs, item))
+        sure & side != 0 || (could & side != 0 && needs.iter().all(|need| need.holds(item)))
     }
 
     /// Os trechos que os termos acharam em um item, para a janela grifar: primeiro os da pasta, depois os do nome. São posições em bytes, em ordem e sem sobreposição.
     pub fn marks(&self, folder: &[u8], name: &[u8]) -> [Vec<Range<usize>>; 2] {
         let mut found = [Vec::new(), Vec::new()];
-        let shown = || self.clauses().filter(|c| !c.is_not);
+        let clauses = self.clauses();
+        let shown = || clauses.iter().filter(|c| !c.is_not);
         let (fold, places) = folded_with_places(name);
         for clause in shown() {
             let hits = match &clause.test {
@@ -489,11 +580,6 @@ impl Query {
         }
         found.map(tidy)
     }
-}
-
-fn all_hold(needs: &[Vec<Clause>], item: &Item<impl Facts>) -> bool {
-    let mut needs = needs.iter();
-    needs.all(|need| need.iter().any(|clause| clause.holds(item)))
 }
 
 /// Põe em ordem, junta os que se encostam e descarta os vazios.
@@ -809,7 +895,7 @@ impl Catalog {
     fn pass(
         &self,
         query: &Query,
-        needs: &[Vec<Clause>],
+        needs: &[Need],
         marks: &Marks,
         repeated: Option<&Repeated>,
     ) -> Found {
@@ -847,20 +933,18 @@ impl Catalog {
                         if could & side(is_dir) == 0 {
                             continue;
                         }
-                        let is_in = sure & side(is_dir) != 0
-                            || all_hold(
-                                needs,
-                                &Item {
-                                    name,
-                                    is_dir,
-                                    facts: Known {
-                                        catalog: self,
-                                        item: item as u32,
-                                        has_path: |at| path_match(at, masks[at], item as u32),
-                                        repeated,
-                                    },
-                                },
-                            );
+                        let this = Item {
+                            name,
+                            is_dir,
+                            facts: Known {
+                                catalog: self,
+                                item: item as u32,
+                                has_path: |at| path_match(at, masks[at], item as u32),
+                                repeated,
+                            },
+                        };
+                        let is_in =
+                            sure & side(is_dir) != 0 || needs.iter().all(|need| need.holds(&this));
                         if is_in {
                             let word = item / 64 - first;
                             if found.len() <= word {
@@ -1447,6 +1531,12 @@ mod tests {
         assert_eq!(marked("sol|praia|neve", folder, name), " | praia+sol");
         assert_eq!(marked(r"!neve !c:\praia praia", folder, name), " | praia");
         assert_eq!(marked("!sol|jpg", folder, name), " | jpg");
+        assert_eq!(
+            marked("<sol neve>|<praia jpg>", folder, name),
+            " | praia+sol+jpg"
+        );
+        // Negar duas vezes é pedir.
+        assert_eq!(marked("!<sol !praia>", folder, name), " | praia");
     }
 
     #[test]

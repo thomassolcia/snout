@@ -1,10 +1,10 @@
-//! O que se escreve no campo de busca, dividido em termos, e a leitura dos que falam de tamanho, de data, de extensão, de ser arquivo ou pasta e de ter um igual.
+//! As palavras que valem no campo de busca, e a leitura das que falam de tamanho, de data, de extensão, de ser arquivo ou pasta e de ter um igual. Quem divide o texto em termos é [`crate::phrase`].
 //!
 //! `:` não existe em nome de arquivo, então `tamanho:` nunca atrapalha a busca de um nome. As palavras valem em português e em inglês, com o Windows em qualquer idioma: quem vem do Everything já escreve `size:` e `dm:`.
 
 use crate::calendar::{self, Calendar, Day};
-use crate::fold::folded;
 use crate::pattern::Pattern;
+use crate::phrase::{self, Piece, simple};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +17,13 @@ pub enum What {
     Repeated,
 }
 
+impl What {
+    /// O valor é um número ou uma data, e o `<` e o `>` antes dele são comparações.
+    pub(crate) fn compares(self) -> bool {
+        matches!(self, Self::Size | Self::Modified)
+    }
+}
+
 /// No que dois arquivos precisam ser iguais para um ser a repetição do outro.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Same {
@@ -25,7 +32,7 @@ pub enum Same {
 }
 
 /// A palavra do Everything, que sozinha olha só o nome. Quem já a usa espera por isso.
-const DUPE: &str = "dupe:";
+pub(crate) const DUPE: &str = "dupe:";
 
 const NAMES: [(&str, What); 15] = [
     ("tamanho:", What::Size),
@@ -58,56 +65,19 @@ const UNITS: [(&str, u64); 10] = [
     ("tb", 1 << 40),
 ];
 
-#[derive(Debug, PartialEq)]
-pub struct Term {
-    /// Como a pessoa escreveu, sem as aspas e sem os espaços que ficaram no meio de um tamanho ou de uma data.
-    pub text: String,
-    pub what: Option<What>,
-    /// Veio com um `!` antes, e vale o contrário do que ele diz.
-    pub is_not: bool,
-    /// Um `|` o liga ao anterior, e basta um dos dois.
-    pub is_or: bool,
-    /// Onde ele está no texto, contando o `!`.
-    place: Range<usize>,
+/// O que o começo deste texto pede, se for uma das palavras daqui.
+pub(crate) fn name_at(text: &str) -> Option<What> {
+    let end = text.find(|c: char| c == ':' || c == '"' || c.is_whitespace())?;
+    let name = simple(text.get(..=end)?);
+    NAMES.iter().find(|n| n.0 == name).map(|n| n.1)
 }
 
-impl Term {
-    /// O que vem depois do `:`, já em minúsculas e sem acento.
-    pub fn value(&self) -> String {
-        let text = simple(&self.text);
-        let value = text.split_once(':').filter(|_| self.what.is_some());
-        let value = value.map_or(text.clone(), |(_, value)| value.to_owned());
-        match self.what {
-            Some(What::Repeated) => one_way(&value, text.starts_with(DUPE)),
-            _ => value,
-        }
-    }
-
-    /// Se a palavra seguinte ainda faz parte deste termo, como em `tamanho:> 1 gb`.
-    fn goes_on(&self, next: &str) -> bool {
-        let is_open = self.text.ends_with([':', '>', '<', '=']) || self.text.ends_with("..");
-        let is_unit = || {
-            let next = simple(next);
-            next.len() == 2 && UNITS.iter().any(|u| u.0 == next)
-        };
-        match self.what {
-            Some(What::Size) => {
-                is_open || (self.text.ends_with(|c: char| c.is_ascii_digit()) && is_unit())
-            }
-            Some(What::Modified) => is_open,
-            Some(What::Extension) => self.text.ends_with([':', ';', ',']),
-            Some(What::Repeated) => self.text.ends_with([';', ',']),
-            _ => false,
-        }
-    }
+/// Uma unidade de tamanho que pode vir depois de um espaço. As de uma letra só ficam de fora, porque também são nomes.
+pub(crate) fn is_unit(text: &str) -> bool {
+    text.len() == 2 && UNITS.iter().any(|u| u.0 == text)
 }
-
-fn simple(text: &str) -> String {
-    String::from_utf8_lossy(&folded(text.as_bytes())).into_owned()
-}
-
 /// `nome` ou nada, que quer dizer nome e tamanho, para o menu reconhecer o termo escrito de qualquer jeito. O que não for nenhum dos dois fica como está.
-fn one_way(value: &str, is_dupe: bool) -> String {
+pub(crate) fn one_way(value: &str, is_dupe: bool) -> String {
     let parts = value.split([';', ',']).filter(|part| !part.is_empty());
     let (mut name, mut size) = (false, false);
     for part in parts {
@@ -128,7 +98,7 @@ fn one_way(value: &str, is_dupe: bool) -> String {
 
 const NAME: &str = "nome";
 
-/// O que [`Term::value`] diz de um termo de repetidos. Só pelo tamanho não vale: quase todo arquivo pequeno tem outro do mesmo tamanho.
+/// O que [`phrase::Term::value`] diz de um termo de repetidos. Só pelo tamanho não vale: quase todo arquivo pequeno tem outro do mesmo tamanho.
 pub fn repeated(value: &str) -> Option<Same> {
     match value {
         "" => Some(Same::NameAndSize),
@@ -137,113 +107,41 @@ pub fn repeated(value: &str) -> Option<Same> {
     }
 }
 
-/// Separa nos espaços e nos `|`, menos dentro das aspas. Um `|` ou um `!` que ainda não tem nada do outro lado não aparece no resultado: a pessoa está no meio da frase.
-pub fn split(text: &str) -> Vec<Term> {
-    let mut out: Vec<Term> = Vec::new();
-    let place = |part: &str| {
-        let start = part.as_ptr() as usize - text.as_ptr() as usize;
-        start..start + part.len()
-    };
-    // O que já se sabe do próximo termo: o `|`, o `!` e onde este começou.
-    let (mut is_or, mut is_not, mut from) = (false, false, None);
-    for (i, piece) in text.split('"').enumerate() {
-        if i % 2 == 1 {
-            if !piece.is_empty() {
-                let place = place(piece);
-                out.push(Term {
-                    text: piece.to_owned(),
-                    what: None,
-                    is_not: std::mem::take(&mut is_not),
-                    is_or: std::mem::take(&mut is_or),
-                    place: from.take().unwrap_or(place.start)..place.end,
-                });
-            }
-            continue;
-        }
-        let first = out.len();
-        for word in piece.split_whitespace() {
-            for (at, part) in word.split('|').enumerate() {
-                if at > 0 {
-                    (is_or, is_not, from) = (!out.is_empty(), false, None);
-                }
-                let bare = part.trim_start_matches('!');
-                let signs = part.len() - bare.len();
-                if signs > 0 {
-                    from.get_or_insert(place(part).start);
-                    is_not ^= signs % 2 == 1;
-                }
-                if bare.is_empty() {
-                    continue;
-                }
-                let place = place(bare);
-                if !is_or
-                    && from.is_none()
-                    && let Some(last) = out[first..].last_mut()
-                    && last.goes_on(bare)
-                {
-                    last.text.push_str(bare);
-                    last.place.end = place.end;
-                    continue;
-                }
-                let start = simple(bare);
-                let name = NAMES.iter().find(|n| start.starts_with(n.0));
-                out.push(Term {
-                    text: bare.to_owned(),
-                    what: name.map(|n| n.1),
-                    is_not: std::mem::take(&mut is_not),
-                    is_or: std::mem::take(&mut is_or),
-                    place: from.take().unwrap_or(place.start)..place.end,
-                });
-            }
-        }
-    }
-    out
-}
-
 /// Se é exatamente `term` o que o texto diz sobre `what`. Com `term` vazio, se ele não diz nada.
 pub fn says(text: &str, what: What, term: &str) -> bool {
     let values = |text: &str| -> Vec<Option<String>> {
-        let terms = split(text);
-        let is_or = |at: usize| terms.get(at).is_some_and(|t| t.is_or);
-        let found = terms.iter().enumerate().filter(|t| t.1.what == Some(what));
-        // Ao contrário, ou com outra opção ao lado, ele já não limita o que a linha do menu limita.
-        let is_plain = |at: usize, t: &Term| !t.is_not && !is_or(at) && !is_or(at + 1);
-        found
-            .map(|(at, t)| is_plain(at, t).then(|| t.value()))
-            .collect()
+        let pieces = phrase::read(text);
+        let is_or = |at: usize| pieces.get(at).is_some_and(Piece::is_or);
+        let (mut depth, mut out) = (0, Vec::new());
+        for (at, piece) in pieces.iter().enumerate() {
+            match piece {
+                Piece::Open(_) => depth += 1,
+                Piece::Close(_) => depth -= 1,
+                Piece::Term(term) if term.what == Some(what) => {
+                    // Ao contrário, dentro de um grupo ou com outra opção ao lado, ele já não limita o que a linha do menu limita.
+                    let is_plain = !term.is_not && depth == 0 && !is_or(at) && !is_or(at + 1);
+                    out.push(is_plain.then(|| term.value()));
+                }
+                Piece::Term(_) => {}
+            }
+        }
+        out
     };
     values(text) == values(term)
 }
 
 /// O mesmo texto com `term` no lugar do que ele dizia sobre `what`. Vazio só tira.
 pub fn replaced(text: &str, what: What, term: &str) -> String {
-    let is_link = |c: char| c == '|' || c.is_whitespace();
-    let mut out = String::new();
-    let mut at = 0;
-    let mut add = |part: &str| {
+    let mut out = angled(text, what);
+    while let Some(place) = place_of(&out, what) {
+        let after = out.split_off(place.end);
+        out.truncate(place.start);
+        if after.starts_with(['>', ')']) {
+            out.truncate(out.trim_end().len());
+        }
         let is_apart = out.is_empty() || out.ends_with(' ');
-        out.push_str(if is_apart { part.trim_start() } else { part });
-    };
-    let terms = split(text);
-    // Se já ficou algum termo da mesma exigência, os que um `|` liga.
-    let mut is_joined = false;
-    for (i, old) in terms.iter().enumerate() {
-        is_joined &= old.is_or;
-        if old.what != Some(what) {
-            is_joined = true;
-            continue;
-        }
-        // O `|` que o ligava a um vizinho sai junto com ele.
-        let Range { mut start, mut end } = old.place;
-        if is_joined {
-            start = text[..start].trim_end_matches(is_link).len();
-        } else if terms.get(i + 1).is_some_and(|next| next.is_or) {
-            end = text.len() - text[end..].trim_start_matches(is_link).len();
-        }
-        add(&text[at..start]);
-        at = end;
+        out.push_str(if is_apart { after.trim_start() } else { &after });
     }
-    add(&text[at..]);
     let is_quoted = !text.matches('"').count().is_multiple_of(2);
     // Com uma aspa ainda aberta, o termo novo cairia dentro dela.
     if is_quoted && !term.is_empty() {
@@ -254,6 +152,7 @@ pub fn replaced(text: &str, what: What, term: &str) -> String {
         drop_loose_end(&mut out);
     }
     if !term.is_empty() {
+        out.push_str(&phrase::missing_ends(&out));
         if !out.is_empty() {
             out.push(' ');
         }
@@ -262,6 +161,49 @@ pub fn replaced(text: &str, what: What, term: &str) -> String {
     out
 }
 
+/// O mesmo texto com `<` e `>` nos grupos que falam de `what`. Sem um dos termos, os parênteses deles poderiam virar parte de um nome.
+fn angled(text: &str, what: What) -> String {
+    let mut out = text.to_owned();
+    // Os grupos abertos: onde começam e se já apareceu o termo.
+    let mut open: Vec<(usize, bool)> = Vec::new();
+    for piece in phrase::read(text) {
+        match &piece {
+            Piece::Open(_) => open.push((piece.place().end - 1, false)),
+            Piece::Term(term) if term.what == Some(what) => {
+                open.iter_mut().for_each(|group| group.1 = true);
+            }
+            Piece::Close(end) => {
+                if let Some((start, true)) = open.pop() {
+                    out.replace_range(start..start + 1, "<");
+                    let shown = if end.is_empty() { "" } else { ">" };
+                    out.replace_range(end.clone(), shown);
+                }
+            }
+            Piece::Term(_) => {}
+        }
+    }
+    out
+}
+
+/// O que tirar do texto para ele deixar de falar de `what`: o próximo termo ou o grupo que ficou sem nada, com o `|` que o ligava a um vizinho.
+fn place_of(text: &str, what: What) -> Option<Range<usize>> {
+    let is_link = |c: char| c == '|' || c.is_whitespace();
+    let pieces = phrase::read(text);
+    let is_empty_group = |at: usize| {
+        matches!(pieces[at], Piece::Open(_)) && matches!(pieces[at + 1], Piece::Close(_))
+    };
+    let (at, len) = pieces.iter().enumerate().find_map(|(at, piece)| {
+        let is_wanted = matches!(piece, Piece::Term(term) if term.what == Some(what));
+        (is_wanted.then_some((at, 1))).or_else(|| is_empty_group(at).then_some((at, 2)))
+    })?;
+    let (mut start, mut end) = (pieces[at].place().start, pieces[at + len - 1].place().end);
+    if pieces[at].is_or() {
+        start = text[..start].trim_end_matches(is_link).len();
+    } else if pieces.get(at + len).is_some_and(Piece::is_or) {
+        end = text.len() - text[end..].trim_start_matches(is_link).len();
+    }
+    Some(start..end)
+}
 /// Tira o `|` e o `!` do fim que não têm nada depois, porque eles passariam a valer para o que fosse escrito ali.
 fn drop_loose_end(text: &mut String) {
     let is_edge = |c: char| c == '|' || c == '"' || c.is_whitespace();
@@ -277,6 +219,7 @@ fn drop_loose_end(text: &mut String) {
         text.truncate(text.len() - last.len());
     }
 }
+
 /// Um valor escrito, como `10mb` ou `06/2024`.
 struct Point {
     /// Para comparar com `>` e `<` e para as pontas de uma faixa.
@@ -459,6 +402,7 @@ pub fn dates(value: &str, calendar: &Calendar) -> Option<Option<Range<u64>>> {
 mod tests {
     use super::*;
     use crate::calendar::Habits;
+    use crate::phrase::terms as split;
 
     const KB: u64 = 1 << 10;
     const MB: u64 = 1 << 20;
@@ -649,7 +593,7 @@ mod tests {
 
     /// Os termos como ficariam escritos do jeito mais simples, com tudo separado por espaços.
     fn read(text: &str) -> String {
-        let show = |t: Term| {
+        let show = |t: phrase::Term| {
             let (or, not) = (
                 if t.is_or { "| " } else { "" },
                 if t.is_not { "!" } else { "" },
@@ -761,6 +705,10 @@ mod tests {
             assert!(!size(text, "tamanho:0") && !size(text, ""), "{text}");
         }
         assert!(size("a|b tamanho:0 !c", "tamanho:0"));
+        for text in ["<tamanho:0>", "<tamanho:0|a>", "!<a tamanho:0>"] {
+            assert!(!size(text, "tamanho:0") && !size(text, ""), "{text}");
+        }
+        assert!(size("<a|b> tamanho:0", "tamanho:0"));
     }
 
     #[test]
@@ -788,5 +736,22 @@ mod tests {
         assert_eq!(size("\"a\" !", "size:2"), "\"a\" size:2");
         assert_eq!(size("oi!", "size:2"), "oi! size:2");
         assert_eq!(size("\"a |", "size:2"), "\"a |\" size:2");
+    }
+
+    #[test]
+    fn trocar_um_termo_dentro_de_um_grupo() {
+        let size = |text, term| replaced(text, What::Size, term);
+        assert_eq!(size("<a size:1>|b", "size:2"), "<a>|b size:2");
+        assert_eq!(size("<size:1|a> b", ""), "<a> b");
+        assert_eq!(size("<size:1> b", "size:2"), "b size:2");
+        assert_eq!(size("a|<size:1>", ""), "a");
+        assert_eq!(size("a !<<size:>1gb> size:1>", ""), "a");
+        assert_eq!(size("(size:1|foto (1)) b", ""), "<foto (1)> b");
+        assert_eq!(size("(a|b) size:1", ""), "(a|b)");
+        // O termo novo vale para tudo, e não só para o grupo que ainda estava aberto.
+        assert_eq!(size("x|<a b", "size:2"), "x|<a b> size:2");
+        assert_eq!(size("x|(a|<b c |", "size:2"), "x|(a|<b c>) size:2");
+        assert_eq!(size("a <", "size:2"), "a size:2");
+        assert_eq!(size("foto (1", "size:2"), "foto (1 size:2");
     }
 }

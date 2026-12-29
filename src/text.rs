@@ -788,8 +788,9 @@ pub fn text() -> &'static Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::phrase::terms as split;
     use crate::search::Query;
-    use crate::terms::{Same, What, repeated, split};
+    use crate::terms::{Same, What, repeated};
 
     /// Um exemplo que o próprio Snout não entendesse seria pior do que exemplo nenhum.
     #[test]
