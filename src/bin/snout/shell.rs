@@ -26,9 +26,9 @@ use windows_sys::Win32::UI::Shell::{
     CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DEFCONTEXTMENU, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
     FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_ADDUNDORECORD,
     FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT, FOLDERID_Desktop,
-    FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_NOREADONLYRETURN, FOS_OVERWRITEPROMPT,
-    FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, ILClone, ILFindLastID, ILFree, ILRemoveLastID,
-    SEE_MASK_UNICODE, SHCreateDefaultContextMenu, SHCreateItemFromIDList,
+    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_NOREADONLYRETURN,
+    FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, ILClone, ILFindLastID, ILFree,
+    ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu, SHCreateItemFromIDList,
     SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHGetDesktopFolder,
     SHMultiFileProperties, SHOpenFolderAndSelectItems, SHParseDisplayName, SHSimpleIDListFromPath,
     SIGDN_FILESYSPATH,
@@ -80,11 +80,13 @@ pub struct Question {
     pub button: Option<Vec<u16>>,
     /// Com que nome o Windows lembra a última pasta escolhida.
     pub memory: Option<GUID>,
-    /// Pergunta onde guardar um arquivo novo, em vez de por uma pasta.
-    pub file: Option<NewFile>,
+    /// Pergunta por um arquivo, em vez de por uma pasta.
+    pub file: Option<AnyFile>,
 }
 
-pub struct NewFile {
+pub struct AnyFile {
+    /// Onde guardar um arquivo que ainda não existe, ou qual dos que existem abrir.
+    pub is_new: bool,
     pub name: Vec<u16>,
     /// A extensão de quem não escrever nenhuma, sem o ponto.
     pub extension: Vec<u16>,
@@ -92,7 +94,7 @@ pub struct NewFile {
     pub types: Vec<[Vec<u16>; 2]>,
 }
 
-/// Pergunta por uma pasta ou por um arquivo novo, na janela do próprio Windows. `None` se a pessoa desistiu.
+/// Pergunta por uma pasta ou por um arquivo, na janela do próprio Windows. `None` se a pessoa desistiu.
 pub fn pick(owner: HWND, question: &Question) -> io::Result<Option<PathBuf>> {
     type Show = unsafe extern "system" fn(This, HWND) -> HRESULT;
     type SetOptions = unsafe extern "system" fn(This, u32) -> HRESULT;
@@ -108,12 +110,16 @@ pub fn pick(owner: HWND, question: &Question) -> io::Result<Option<PathBuf>> {
     const CANCELLED: HRESULT = 0x8007_04C7_u32 as HRESULT;
     // SAFETY: as posições são as de IFileDialog (Show 3, SetFileTypes 4, SetOptions 9, SetFileName 15, SetTitle 17, SetOkButtonLabel 18, GetResult 20, SetDefaultExtension 22, SetClientGuid 24) e IShellItem (GetDisplayName 5) no shobjidl_core.h. Os textos dos tipos vivem até o fim da pergunta. O nome devolvido termina em zero e é liberado depois de copiado.
     unsafe {
-        let (dialog, how) = if question.file.is_some() {
+        let is_new = question.file.as_ref().map(|file| file.is_new);
+        let (dialog, how) = if is_new == Some(true) {
             let how = FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_NOREADONLYRETURN;
             (Object::create(&SAVE_DIALOG, &IFILE_SAVE_DIALOG)?, how)
         } else {
-            let dialog = Object::create(&OPEN_DIALOG, &IFILE_OPEN_DIALOG)?;
-            (dialog, FOS_PICKFOLDERS)
+            let how = match is_new {
+                Some(_) => FOS_FILEMUSTEXIST,
+                None => FOS_PICKFOLDERS,
+            };
+            (Object::create(&OPEN_DIALOG, &IFILE_OPEN_DIALOG)?, how)
         };
         let set_options: SetOptions = dialog.method(9);
         let how = how | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;

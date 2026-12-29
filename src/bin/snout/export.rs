@@ -1,4 +1,4 @@
-//! A lista de achados num arquivo: uma planilha CSV ou um caminho por linha.
+//! A lista de achados num arquivo: uma planilha CSV, um caminho por linha ou uma lista que abre de novo.
 //!
 //! Quem escreve é o processo de `picker`, com uma conversa só dele com o serviço. As linhas vão chegando e indo para o disco, então nem a lista inteira do computador passa pela memória da janela, e dá para fechar o Snout no meio.
 
@@ -6,6 +6,7 @@ use crate::format::Local;
 use crate::window::kind_name;
 use snout::calendar::moment;
 use snout::client::each_piece;
+use snout::efu;
 use snout::pipe::connect;
 use snout::protocol::{
     Ask, MAX_REPLY, MAX_ROWS, Reply, Request, Row, Search, read_message, write_message,
@@ -94,14 +95,21 @@ pub fn send(
 enum Format {
     Csv,
     Paths,
+    /// A lista de arquivos do Everything.
+    Efu,
 }
 
 impl Format {
     /// Quem escolhe é o nome do arquivo. A janela do Windows já troca a extensão junto com o tipo.
     fn of(path: &Path) -> Self {
-        let is_text = |e: &std::ffi::OsStr| e.eq_ignore_ascii_case("txt");
-        if path.extension().is_some_and(is_text) {
+        let is = |end| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(end))
+        };
+        if is("txt") {
             Self::Paths
+        } else if is(efu::EXTENSION) {
+            Self::Efu
         } else {
             Self::Csv
         }
@@ -119,7 +127,11 @@ struct Sheet<W> {
 
 impl<W: Write> Sheet<W> {
     fn new(mut out: W, format: Format, between: &'static str, t: &Text) -> io::Result<Self> {
-        out.write_all(MARK)?;
+        if format == Format::Efu {
+            write!(out, "{}\r\n", efu::HEADER)?;
+        } else {
+            out.write_all(MARK)?;
+        }
         let mut sheet = Self {
             out,
             format,
@@ -146,6 +158,7 @@ impl<W: Write> Sheet<W> {
         let words = |raw: &[u8]| String::from_utf8_lossy(raw).into_owned();
         match self.format {
             Format::Paths => write!(self.out, "{}\r\n", words(&row.path())),
+            Format::Efu => self.out.write_all(efu::line(row).as_bytes()),
             Format::Csv => self.line(&[
                 words(&row.name),
                 words(&row.folder),

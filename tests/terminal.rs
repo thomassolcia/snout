@@ -142,6 +142,43 @@ fn terminal_abre_os_arquivos_quando_a_busca_pede() {
 }
 
 #[test]
+fn lista_guardada_responde_sem_o_servico_e_sem_o_disco() {
+    let place = Place::new("lista").serve();
+    let list = place.path("lista.efu");
+    assert_eq!(
+        place.ask(&["-export-efu", &list, "/a-d"]),
+        (0, String::new())
+    );
+    let raw = std::fs::read_to_string(&list).unwrap();
+    // O Everything lê a primeira coluna pelo nome, e a marca de UTF-8 grudaria nele.
+    assert!(raw.starts_with("Filename,Size,"), "{raw}");
+    let before = place.lines(&["-csv", "/a-d"]);
+    std::fs::remove_file(place.path("praia.jpg")).unwrap();
+    let ask = |words: &[&str]| {
+        let done = Command::new(PROGRAM)
+            .args(["-utf8", "-filelist", &list])
+            .args(words)
+            .env("SNOUT_CANAL_DO_TESTE", r"\\.\pipe\canal-que-nao-existe")
+            .output()
+            .unwrap();
+        let text = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
+        (done.status.code().unwrap(), text)
+    };
+    let (code, text) = ask(&["-csv"]);
+    assert_eq!(
+        (code, text.lines().collect::<Vec<_>>()),
+        (0, before.iter().map(|l| &**l).collect())
+    );
+    assert_eq!(
+        ask(&["-get-result-count", "ext:jpg"]),
+        (0, "1\r\n".to_owned())
+    );
+    std::fs::write(&list, "qualquer coisa").unwrap();
+    let (code, text) = ask(&[]);
+    assert!(code == 1 && text.contains("lista.efu"), "{text}");
+}
+
+#[test]
 fn sem_servico_ele_diz_e_termina() {
     let place = Place::new("sozinho");
     let (code, said) = place.ask(&["foto"]);

@@ -447,6 +447,14 @@ pub fn forget_settings() -> io::Result<()> {
     remove_entry(HKEY_CURRENT_USER, SETTINGS)
 }
 
+/// As janelas de listas guardadas. São outra classe para que quem abre o Snout de novo não caia numa delas.
+pub const LIST_WINDOW: PCWSTR = w!("snout_list");
+
+fn list_window() -> HWND {
+    // SAFETY: o nome da classe é constante.
+    unsafe { FindWindowW(LIST_WINDOW, std::ptr::null()) }
+}
+
 fn search_window() -> HWND {
     // SAFETY: o nome da classe é constante.
     unsafe { FindWindowW(WINDOW, std::ptr::null()) }
@@ -469,6 +477,7 @@ pub fn show_window() -> bool {
 /// Fecha o que estiver aberto do Snout, para não ficar rodando uma versão que já saiu do disco.
 pub fn close_all() {
     close(search_window);
+    close(list_window);
     hotkey::stop();
 }
 

@@ -115,6 +115,16 @@ pub struct Text {
     pub exported_many: &'static str,
     pub export_failed: &'static str,
     pub export_lost: &'static str,
+    pub export_efu: &'static str,
+    pub open_list: &'static str,
+    pub open_list_title: &'static str,
+    pub list_types: &'static str,
+    pub list_failed: &'static str,
+    pub list_wrong: &'static str,
+    /// O que uma lista guardada diz no lugar do que se diz do computador: na dica do campo, enquanto é lida e no rodapé, com a data dela.
+    pub list_hint: &'static str,
+    pub list_busy: &'static str,
+    pub list_of: &'static str,
     pub select_all: &'static str,
     pub invert: &'static str,
     pub exit: &'static str,
@@ -364,6 +374,7 @@ O que procurar
   /ad  /a-d              só pastas, ou só arquivos
   -search <texto>        a busca inteira num texto só, como na janela
   -all                   também as pastas que as opções deixam de fora
+  -filelist <arquivo>    numa lista guardada, e não no computador
 
 Em que ordem e quantos
   -sort <coluna>         name, path, size, date, ext, type ou uma
@@ -378,8 +389,8 @@ O que mostrar
                          propriedades, como -width, -artist e -md5
   -columns <a,b,c>       as mesmas, numa lista só
   -csv -tsv -json        o formato, no lugar de texto
-  -export-csv <arquivo>  grava num arquivo; também -export-tsv, -export-json
-                         e -export-txt
+  -export-csv <arquivo>  grava num arquivo; também -export-tsv, -export-json,
+                         -export-txt e -export-efu, uma lista do Everything
   -no-header             sem a linha de títulos
   -utf8                  a saída em UTF-8, e não na página de código do
                          terminal
@@ -440,6 +451,15 @@ serviço do Snout não está rodando.
     exported_many: "* itens exportados",
     export_failed: "A lista não foi exportada",
     export_lost: "O serviço do Snout parou de responder no meio do caminho. Espere um pouco e tente de novo.",
+    export_efu: "Lista de arquivos, para abrir de novo aqui ou no Everything",
+    open_list: "Abrir uma l&ista…",
+    open_list_title: "Abrir uma lista",
+    list_types: "Lista de arquivos",
+    list_failed: "A lista não foi aberta",
+    list_wrong: "“*” não é uma lista de arquivos do Snout nem do Everything.",
+    list_hint: "Buscar em *",
+    list_busy: "Lendo a lista…",
+    list_of: "Lista guardada em *",
     select_all: "Selecionar &tudo",
     invert: "Inverter &seleção",
     exit: "&Sair",
@@ -773,6 +793,7 @@ What to look for
   /ad  /a-d              only folders, or only files
   -search <text>         the whole search as one text, as in the window
   -all                   also the folders left out in the options
+  -filelist <file>       in a saved list, not on this computer
 
 In what order and how many
   -sort <column>         name, path, size, date, ext, type or a property,
@@ -787,8 +808,8 @@ What to show
                          too, such as -width, -artist and -md5
   -columns <a,b,c>       the same, as one list
   -csv -tsv -json        the format, instead of text
-  -export-csv <file>     writes to a file; also -export-tsv, -export-json
-                         and -export-txt
+  -export-csv <file>     writes to a file; also -export-tsv, -export-json,
+                         -export-txt and -export-efu, an Everything list
   -no-header             without the line of titles
   -utf8                  output in UTF-8 rather than in the code page of the
                          terminal
@@ -842,6 +863,15 @@ request and 8 if the Snout service is not running.
     exported_many: "* items exported",
     export_failed: "The list was not exported",
     export_lost: "The Snout service stopped answering along the way. Wait a moment and try again.",
+    export_efu: "File list, to open again here or in Everything",
+    open_list: "Open a &list…",
+    open_list_title: "Open a list",
+    list_types: "File list",
+    list_failed: "The list was not opened",
+    list_wrong: "“*” is not a file list from Snout or Everything.",
+    list_hint: "Search in *",
+    list_busy: "Reading the list…",
+    list_of: "List saved on *",
     select_all: "Select &all",
     invert: "&Invert selection",
     exit: "E&xit",

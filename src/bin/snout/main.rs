@@ -65,10 +65,14 @@ fn main() -> std::process::ExitCode {
         Some(sieve::SIEVE) => sieve::sieve(),
         Some(sieve::HAND) => sieve::hand(),
         Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
-        // Uma opção que ele não conhece não pode impedir a janela de abrir.
-        _ => window::run(asked::start(
-            command::read(&command::line()).unwrap_or_default(),
-        )),
+        _ => {
+            // Uma opção que ele não conhece não pode impedir a janela de abrir.
+            let mut wish = command::read(&command::line()).unwrap_or_default();
+            match asked::list(&mut wish) {
+                Some(path) => window::show_list(&path, asked::start(wish)),
+                None => window::run(asked::start(wish)),
+            }
+        }
     };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

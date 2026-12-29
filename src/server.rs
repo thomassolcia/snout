@@ -363,6 +363,13 @@ impl<S: Source> Engine<S> {
         self.hurry();
     }
 
+    /// Para de vez e solta o índice, para quem o criou poder apagar o arquivo.
+    pub fn close(&self) {
+        self.stop();
+        let mut state = self.lock();
+        (state.catalog, state.source) = (None, None);
+    }
+
     /// Atende uma janela até ela fechar.
     pub fn serve(&self, stream: &mut impl Caller) -> io::Result<()> {
         let before = self.clients.fetch_add(1, Ordering::Relaxed);

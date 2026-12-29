@@ -6,7 +6,7 @@ use crate::export::{self, List};
 use crate::picker::{self, Purpose, Request};
 use snout::panel::explain;
 use snout::process::Process;
-use snout::protocol::Row;
+use snout::protocol::{PIPE, Row};
 use snout::text::text;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,12 @@ use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 impl App {
+    /// Quem responde às buscas desta janela.
+    fn pipe(&self) -> String {
+        let shelf = self.shelf.as_ref();
+        shelf.map_or(PIPE, |shelf| &shelf.pipe).to_owned()
+    }
+
     pub fn is_asking(&self) -> bool {
         self.asking.get() != 0
     }
@@ -48,6 +54,7 @@ impl App {
             count,
             reply: self.window,
             owner,
+            pipe: self.pipe(),
         };
         self.answer.take();
         let program = std::env::current_exe()?;
@@ -111,6 +118,7 @@ impl App {
             count: rows.len(),
             reply: self.window,
             owner: self.window,
+            pipe: self.pipe(),
         };
         let paths = picker::pack(&actions::paths(rows));
         let child = std::env::current_exe()
@@ -133,6 +141,23 @@ impl App {
         let paths = picker::pack(&paths);
         if let Err(error) = self.ask_folder(self.window, purpose, rows.len(), &paths) {
             self.tell(text().failed, &explain(&error));
+        }
+    }
+
+    /// Pergunta qual lista guardada abrir. Ela aparece em outra janela, de um processo só dela.
+    pub fn open_list(&self) {
+        let opened = self
+            .ask_folder(self.window, Purpose::List, 0, &[])
+            .and_then(|path| {
+                let Some(path) = path else { return Ok(()) };
+                let line = format!("-filelist \"{}\"", path.display());
+                let child = Process::start(&std::env::current_exe()?, &line)?;
+                // SAFETY: a chamada só recebe o número do processo.
+                unsafe { AllowSetForegroundWindow(child.id) };
+                Ok(())
+            });
+        if let Err(error) = opened {
+            self.tell(text().list_failed, &explain(&error));
         }
     }
 

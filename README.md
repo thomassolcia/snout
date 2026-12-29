@@ -119,6 +119,14 @@ As imagens vêm do mesmo lugar das miniaturas. O PDF usa o leitor que já vem no
 
 Ctrl+S guarda o que a busca achou num arquivo: uma planilha CSV, com nome, pasta, tipo, tamanho e data, ou um texto com um caminho por linha. Com vários itens selecionados vão só eles. Quem escreve é um processo à parte, em pedaços, então dá para continuar buscando: a lista inteira daqui, com 755 mil itens, deu 113 MB e levou uns 9 segundos na versão de desenvolvimento.
 
+### Listas guardadas
+
+Ctrl+S também guarda a lista como um arquivo `.efu`, o formato de listas do Everything, e Ctrl+O abre um deles, feito aqui ou lá. Serve para saber o que há num HD externo que está na gaveta, ou para comparar uma pasta com o que ela era no mês passado.
+
+A lista abre numa janela só dela, com o nome do arquivo no título e no campo de busca e a data em que foi guardada no rodapé, para não ser confundida com o disco. Ali funcionam a busca, os filtros, as ordens e a seleção de sempre, e nada muda sozinho: o que for renomeado ou apagado continua aparecendo como estava. As pastas fora da busca e as de rede não valem para ela.
+
+Quem lê o arquivo e responde às buscas é o processo dessa janela, com o mesmo motor do serviço e um canal em que só a pessoa entra. O serviço não abre arquivo de ninguém, e a memória da lista vai embora quando a janela fecha.
+
 ### Histórico
 
 ![As últimas buscas, abertas embaixo da seta do campo](docs/janela-historico.png)
@@ -192,6 +200,8 @@ snout-cli ext:pdf "nota fiscal" -sort date -n 10
 snout-cli -path . -filter imagens -name -size -width
 snout-cli tamanho:>1gb -export-csv grandes.csv
 snout-cli conteúdo:contrato -json | ConvertFrom-Json
+snout-cli -path E:\ -export-efu hd-externo.efu
+snout-cli -filelist hd-externo.efu ext:mkv
 ```
 
 Os nomes das opções são os do `es.exe` do Everything onde ele tem uma igual, e `snout-cli -help` mostra todas. A lista sai em texto, CSV, TSV ou JSON, com as mesmas propriedades que a janela sabe mostrar. As pastas fora da busca continuam fora, a não ser com `-all`. O código de saída é 0 quando deu certo, 6 quando não entendeu o pedido e 8 quando o serviço está parado. Não achar nada só é um erro com `-no-result-error`, e aí ele é 9.
@@ -276,6 +286,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - A busca não tem parênteses para juntar termos, nem expressões regulares, nem um jeito de diferenciar maiúsculas e acentos.
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`. O `**` do Everything, que atravessa pastas, vale aqui o mesmo que um `*`.
 - No terminal, `-sort` por uma propriedade e as colunas dela abrem os arquivos um a um, e numa lista grande isso demora. Para abrir a janela só valem as ordens das colunas de sempre.
+- Uma lista guardada não traz a data de criação nem os atributos, porque o índice não os tem, e na leitura de uma do Everything eles são ignorados. As colunas de "Mais colunas" também não vão para ela.
 - "Abrir com" vale para um item por vez.
 - Ao renomear vários numa pasta de rede, um nome que já existe só aparece quando o Windows tenta trocar, porque perguntar ao servidor a cada letra travaria a tela. Nas expressões regulares dessa tela não há como olhar para a frente ou para trás, dar nome a um grupo nem repetir o que um grupo achou dentro da própria expressão.
 - Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
@@ -366,6 +377,7 @@ Tudo o que o campo de busca entende:
 | Ctrl+D | põe a busca atual nos favoritos, ou tira |
 | Ctrl+Shift+D | organiza os favoritos |
 | Ctrl+S | exporta a lista |
+| Ctrl+O | abre uma lista guardada |
 | Ctrl+P | abre as opções |
 | Tab | passa pela busca, pelos filtros, pela lista e pelo texto do painel |
 | F1 | mostra a ajuda, com exemplos para clicar |

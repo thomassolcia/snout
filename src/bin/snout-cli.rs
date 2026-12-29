@@ -12,6 +12,7 @@ mod terminal {
     use snout::command::{self, Coded, Column, Format, Sheet, Show, Sort, Wish, Wrong};
     use snout::format::Local;
     use snout::protocol::{MAX_ROWS, MAX_TEXT, PIPE, Row, Search};
+    use snout::saved::{self, Saved};
     use snout::search::Order;
     use snout::seek::{Found, Trouble, seek};
     use snout::setup::SETTINGS;
@@ -19,7 +20,7 @@ mod terminal {
     use snout::{lists, process, sieve};
     use std::collections::VecDeque;
     use std::io::{self, BufWriter, IsTerminal, Write};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use windows_sys::Win32::System::Console::GetConsoleOutputCP;
 
     /// Os códigos com que ele termina, que são os do `es`.
@@ -45,7 +46,15 @@ mod terminal {
                 return BAD_OPTION;
             }
         };
-        match answer(&wish) {
+        let saved = match wish.list.as_deref().map(Saved::open).transpose() {
+            Ok(saved) => saved,
+            Err(e) => {
+                let path = wish.list.as_deref().unwrap_or(Path::new(""));
+                eprintln!("{}", saved::explain(path, &e));
+                return FAILED;
+            }
+        };
+        match answer(&wish, saved.as_ref()) {
             Ok(0) if wish.fails_empty => NOTHING,
             Ok(_) => 0,
             Err(Trouble::Offline) => {
@@ -77,8 +86,8 @@ mod terminal {
     /// Para onde a lista vai quando não é para um arquivo.
     fn output(wish: &Wish) -> Coded<impl Write + use<>> {
         let out = io::stdout();
-        // No terminal quem cuida das letras é a biblioteca, e com qualquer página de código.
-        let is_plain = out.is_terminal() || wish.is_utf8;
+        // No terminal quem cuida das letras é a biblioteca, e com qualquer página de código. Uma lista do Everything é sempre UTF-8, senão ela não abre de volta.
+        let is_plain = out.is_terminal() || wish.is_utf8 || wish.format == Format::Efu;
         Coded {
             // SAFETY: a chamada só consulta.
             page: if is_plain {
@@ -91,7 +100,7 @@ mod terminal {
     }
 
     /// Escreve o que foi pedido e devolve quantos itens foram.
-    fn answer(wish: &Wish) -> Result<u64, Trouble> {
+    fn answer(wish: &Wish, saved: Option<&Saved>) -> Result<u64, Trouble> {
         let t = text();
         let mut out = output(wish);
         match wish.show {
@@ -116,7 +125,8 @@ mod terminal {
             Some((Sort::Field(field), way)) => ((Order::Name, false), Some((field, way))),
             None => ((Order::Name, false), None),
         };
-        let without = if wish.is_whole {
+        let pipe = saved.map_or_else(pipe, |saved| saved.pipe().to_owned());
+        let without = if wish.is_whole || saved.is_some() {
             Vec::new()
         } else {
             lists::excluded(SETTINGS)?
@@ -129,7 +139,7 @@ mod terminal {
             habits: Local::current().habits,
             without,
         };
-        let found = seek(&pipe(), &program, search, field)?;
+        let found = seek(&pipe, &program, search, field)?;
         if found.unread > 0 {
             let line = if found.unread == 1 {
                 t.unread.to_owned()
@@ -166,7 +176,7 @@ mod terminal {
         let mut count = 0;
         command::save(path, |out| {
             // Num arquivo o texto é sempre UTF-8, e sem esta marca o Excel e o PowerShell trocam os acentos.
-            if wish.format != Format::Json {
+            if ![Format::Json, Format::Efu].contains(&wish.format) {
                 out.write_all("\u{feff}".as_bytes())?;
             }
             count = write(Sheet::new(out, wish, true)?, wish, found, program)?;

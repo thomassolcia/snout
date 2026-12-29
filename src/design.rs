@@ -107,6 +107,8 @@ pub mod sign {
     pub const COPY_NAME: u16 = 0xE8EC;
     pub const COPY_PATH: u16 = 0xE756;
     pub const EXPORT: u16 = 0xEDE1;
+    /// Livros numa estante, para uma lista guardada.
+    pub const SAVED: u16 = 0xE8F1;
     pub const SELECT_ALL: u16 = 0xE8B3;
     pub const INVERT: u16 = 0xE746;
     pub const OPTIONS: u16 = 0xE713;

@@ -152,6 +152,18 @@ impl Catalog {
         self.recent.len() + self.changed.len() + self.moved.len()
     }
 
+    /// Tira da busca as pastas com registro daqui em diante. O caminho de quem está dentro delas continua o mesmo.
+    pub fn hide(&mut self, from: u32) {
+        let v = self.index.view();
+        for (at, record) in v.record.iter().enumerate() {
+            if *record >= from {
+                let item = v.folder_item(v.record_folder.get(at) as usize);
+                self.removed[item >> 6] |= 1 << (item & 63);
+            }
+        }
+        self.version += 1;
+    }
+
     /// Muda sempre que algo na lista muda. Igual ao de antes, uma busca já feita continua valendo.
     pub fn version(&self) -> u64 {
         self.version

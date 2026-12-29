@@ -3,6 +3,7 @@
 //! Os nomes das opções são os do `es.exe` do Everything onde ele tem uma igual, para quem já tem um script trocar só o programa. A mesma leitura serve para abrir a janela já com uma busca.
 
 use crate::calendar::moment;
+use crate::efu;
 use crate::fold::folded;
 use crate::kind::{Kind, extension};
 use crate::local::field_of;
@@ -22,6 +23,8 @@ pub enum Format {
     Csv,
     Tsv,
     Json,
+    /// Uma lista de arquivos do Everything, que tem as colunas dela.
+    Efu,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +86,8 @@ pub struct Wish {
     pub fails_empty: bool,
     pub show: Show,
     pub place: Place,
+    /// Uma lista guardada, para procurar nela e não no computador.
+    pub list: Option<PathBuf>,
 }
 
 /// O pedaço que não deu para entender.
@@ -340,11 +345,14 @@ pub fn read(line: &str) -> Result<Wish, Wrong> {
             "csv" => wish.format = Format::Csv,
             "tsv" => wish.format = Format::Tsv,
             "json" => wish.format = Format::Json,
-            "export-txt" | "export-csv" | "export-tsv" | "export-json" => {
+            "efu" => wish.format = Format::Efu,
+            "filelist" | "f" => wish.list = Some(value()?.plain.into()),
+            "export-txt" | "export-csv" | "export-tsv" | "export-json" | "export-efu" => {
                 wish.format = match &*name {
                     "export-txt" => Format::Text,
                     "export-csv" => Format::Csv,
                     "export-tsv" => Format::Tsv,
+                    "export-efu" => Format::Efu,
                     _ => Format::Json,
                 };
                 wish.file = Some(value()?.plain.into());
@@ -386,7 +394,7 @@ impl Wish {
             return self.columns.clone();
         }
         match self.format {
-            Format::Text => vec![Column::Path],
+            Format::Text | Format::Efu => vec![Column::Path],
             _ => vec![Column::Path, Column::Kind, Column::Size, Column::Modified],
         }
     }
@@ -450,6 +458,7 @@ impl<W: Write> Sheet<W> {
                 sheet.cells(&titles)?;
             }
             Format::Json => sheet.write("[")?,
+            Format::Efu => sheet.write(&format!("{}\r\n", efu::HEADER))?,
             _ => {}
         }
         Ok(sheet)
@@ -479,6 +488,9 @@ impl<W: Write> Sheet<W> {
             return Ok(());
         }
         self.count += 1;
+        if self.format == Format::Efu {
+            return self.write(&efu::line(row));
+        }
         let mut facts = facts.iter();
         let nothing = Fact::default();
         let columns = self.columns.clone();
@@ -500,7 +512,7 @@ impl<W: Write> Sheet<W> {
                 let comma = if self.count > 1 { "," } else { "" };
                 self.write(&format!("{comma}\r\n{{{}}}", line.join(",")))
             }
-            Format::Text => {
+            _ => {
                 let mut line = String::new();
                 for (at, (column, cell)) in columns.iter().zip(&cells).enumerate() {
                     let text = cell.shown();
@@ -761,6 +773,12 @@ mod tests {
         let wish = asked(r#"-export-csv "C:\a b.csv" -new-window"#);
         assert_eq!(wish.file, Some(r"C:\a b.csv".into()));
         assert_eq!((wish.format, wish.place), (Format::Csv, Place::Window));
+        let wish = asked(r"-filelist C:\a.efu -export-efu D:\b.efu");
+        assert_eq!(wish.list, Some(r"C:\a.efu".into()));
+        assert_eq!(
+            (wish.file, wish.format),
+            (Some(r"D:\b.efu".into()), Format::Efu)
+        );
         assert_eq!(asked("-get-result-count").show, Show::Count);
         assert_eq!(asked("/?").show, Show::Help);
     }
@@ -847,6 +865,13 @@ mod tests {
         assert_eq!(
             written("-json -utf8", &[]),
             "[\r\n{\"path\":\"C:\\\\Fotos\\\\ação, 1.JPG\",\"type\":\"picture\",\"size\":1536,\"modified\":null},\r\n{\"path\":\"D:\\\\\",\"type\":\"folder\",\"size\":9,\"modified\":null}\r\n]\r\n"
+        );
+        assert_eq!(
+            written("-efu", &[]),
+            format!(
+                "{}\r\n\"C:\\Fotos\\ação, 1.JPG\",1536,,,\r\nD:\\,9,,,16\r\n",
+                efu::HEADER
+            )
         );
         let empty = Sheet::new(Vec::new(), &asked("-json"), true).unwrap();
         assert_eq!(empty.out, b"[");

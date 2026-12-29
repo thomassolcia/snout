@@ -53,11 +53,13 @@ use snout::hotkey;
 use snout::kind::Kind;
 use snout::local::{Parts, Want, divide};
 use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
+use snout::panel::{Page, Panel};
 use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
+use snout::saved::{self, Saved};
 use snout::search::{Order, Query};
 use snout::server::SHARED_REST;
-use snout::setup::{CALLED, SETTINGS, WINDOW};
+use snout::setup::{CALLED, LIST_WINDOW, SETTINGS, WINDOW};
 use snout::sieve::Job;
 use snout::terms::{self, What};
 use snout::text::{Text, plain, text};
@@ -66,10 +68,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, DC_BRUSH, DeleteObject, EndPaint, ExcludeClipRect, GetDC, GetStockObject, HBRUSH,
@@ -201,6 +203,8 @@ struct App {
     /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
     asked: RefCell<String>,
     /// A dica do campo de busca.
+    /// Se a janela é a de uma lista guardada, e não a do computador.
+    shelf: Option<Shown>,
     typing: Rc<Field>,
     query: RefCell<Query>,
     /// A busca dividida entre o que o serviço responde e o que depende de abrir os arquivos, e quem está abrindo.
@@ -264,11 +268,57 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key as i32) < 0 }
 }
 
+/// O que muda numa janela que mostra uma lista guardada.
+struct Shown {
+    pipe: String,
+    name: String,
+    /// De quando ela é, para o rodapé.
+    about: String,
+}
+
+impl Shown {
+    fn new(path: &Path, saved: &Saved) -> Self {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let changed = std::fs::metadata(path).and_then(|data| data.modified());
+        let at = changed
+            .ok()
+            .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+        let at = u32::try_from(at.map_or(0, |at| at.as_secs())).unwrap_or(0);
+        Self {
+            pipe: saved.pipe().to_owned(),
+            name: name.into_owned(),
+            about: text().list_of.replace('*', &Local::current().date(at)),
+        }
+    }
+}
+
 /// Abre a janela, ou entrega o pedido à que já estiver aberta.
 pub fn run(start: Start) -> io::Result<()> {
     if start.hand_over() {
         return Ok(());
     }
+    open(start, None)
+}
+
+/// Mostra uma lista guardada numa janela só dela. O índice da lista fica neste processo, e a memória que ele ocupa vai embora quando a janela fecha.
+pub fn show_list(path: &Path, start: Start) -> io::Result<()> {
+    match Saved::open(path) {
+        Ok(saved) => open(start, Some(Shown::new(path, &saved))),
+        Err(error) => {
+            theme::follow_in_menus();
+            let page = Page {
+                title: text().list_failed,
+                body: &saved::explain(path, &error),
+                secondary: text().close,
+                ..Page::default()
+            };
+            Panel::open()?.ask(&page);
+            Err(error)
+        }
+    }
+}
+
+fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
     // SAFETY: chamadas comuns da interface do Windows, todas na thread principal. Os textos de `w!` são constantes.
     unsafe {
         theme::follow_in_menus();
@@ -286,16 +336,20 @@ pub fn run(start: Start) -> io::Result<()> {
             hInstance: instance,
             hIcon: LoadIconW(instance, ICON),
             hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-            lpszClassName: WINDOW,
+            lpszClassName: if shelf.is_some() { LIST_WINDOW } else { WINDOW },
             ..Default::default()
         };
         if RegisterClassExW(&class) == 0 {
             return Err(io::Error::last_os_error());
         }
+        let title = match &shelf {
+            Some(shelf) => format!("{} - Snout", shelf.name),
+            None => "Snout".to_owned(),
+        };
         let window = CreateWindowExW(
             0,
-            WINDOW,
-            w!("Snout"),
+            class.lpszClassName,
+            wide(&title).as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -326,7 +380,11 @@ pub fn run(start: Start) -> io::Result<()> {
             )
         };
         // Um rótulo sem tamanho: ninguém vê, mas é dele que o leitor de tela tira o nome do campo.
-        SetWindowTextW(child(w!("STATIC"), 0, 4), wide(text().hint).as_ptr());
+        let hint = match &shelf {
+            Some(shelf) => text().list_hint.replace('*', &shelf.name),
+            None => text().hint.to_owned(),
+        };
+        SetWindowTextW(child(w!("STATIC"), 0, 4), wide(&hint).as_ptr());
         let edit = child(w!("EDIT"), WS_TABSTOP | ES_AUTOHSCROLL as u32, 1);
         let list = child(
             WC_LISTVIEWW,
@@ -347,6 +405,15 @@ pub fn run(start: Start) -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
         let saved = Settings::load(SETTINGS).unwrap_or(FIRST);
+        let pipe = shelf.as_ref().map_or(PIPE, |shelf| &shelf.pipe).to_owned();
+        // As pastas de rede e as que ficam de fora são do computador, e uma lista mostra tudo o que há nela.
+        let (without, shared) = match shelf {
+            Some(_) => Default::default(),
+            None => (
+                excluded::load(SETTINGS).unwrap_or_default(),
+                network::load(SETTINGS).unwrap_or_default(),
+            ),
+        };
         let order = Order::ALL.get(saved.order as usize);
         let target = window as isize;
         let app = Box::leak(Box::new(App {
@@ -355,7 +422,7 @@ pub fn run(start: Start) -> io::Result<()> {
             list,
             foot,
             filters,
-            client: Client::start(PIPE.to_owned(), move || {
+            client: Client::start(pipe.clone(), move || {
                 PostMessageW(target as HWND, ARRIVED, 0, 0);
             }),
             view: RefCell::default(),
@@ -395,7 +462,8 @@ pub fn run(start: Start) -> io::Result<()> {
             is_saying: Cell::default(),
             has_blank: Cell::new(false),
             asked: RefCell::default(),
-            typing: Rc::new(Field::new(text().hint)),
+            typing: Rc::new(Field::new(&hint)),
+            shelf,
             query: RefCell::default(),
             parts: RefCell::default(),
             sift: RefCell::new(None),
@@ -406,8 +474,8 @@ pub fn run(start: Start) -> io::Result<()> {
             star: Cell::new(None),
             stars: Cell::new(std::ptr::null_mut()),
             lost: RefCell::default(),
-            without: RefCell::new(excluded::load(SETTINGS).unwrap_or_default()),
-            rounds: Rounds::new(PIPE, network::load(SETTINGS).unwrap_or_default()),
+            without: RefCell::new(without),
+            rounds: Rounds::new(pipe.leak(), shared),
             is_watching: Cell::new(false),
             asking: Cell::new(0),
             answer: RefCell::default(),
@@ -445,7 +513,9 @@ pub fn run(start: Start) -> io::Result<()> {
         app.watch_network(false);
         SetFocus(edit);
         // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
-        std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
+        if app.shelf.is_none() {
+            std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
+        }
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
@@ -1577,6 +1647,7 @@ impl App {
         match self.view.borrow().status {
             Status::Starting => String::new(),
             Status::Offline => text().offline.to_owned(),
+            Status::Busy if self.shelf.is_some() => text().list_busy.to_owned(),
             Status::Busy => text().busy.to_owned(),
             Status::Ready if let Some(term) = query.unclear() => text().unclear.replace('*', term),
             Status::Ready if let Some(term) = &parts.unclear => {
@@ -1845,6 +1916,9 @@ impl App {
                     line = format!("{now} · {line}");
                 } else {
                     line += &self.left_unread().unwrap_or_default();
+                }
+                if let Some(shelf) = &self.shelf {
+                    line = format!("{} · {line}", shelf.about);
                 }
                 line
             }
@@ -2274,6 +2348,7 @@ impl App {
                 }
             }
             VK_P if ctrl && !shift => self.options(),
+            VK_O if ctrl && !shift => self.open_list(),
             VK_P if ctrl => self.toggle_pane(),
             VK_S if ctrl && !shift => self.export(),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {

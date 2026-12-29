@@ -18,6 +18,8 @@ pub mod design;
 #[cfg(windows)]
 pub mod disks;
 #[cfg(windows)]
+pub mod efu;
+#[cfg(windows)]
 pub mod explorer;
 pub mod fold;
 #[cfg(windows)]
@@ -53,6 +55,8 @@ pub mod property;
 pub mod protocol;
 #[cfg(windows)]
 pub mod runs;
+#[cfg(windows)]
+pub mod saved;
 pub mod scan;
 pub mod search;
 #[cfg(windows)]

@@ -210,6 +210,10 @@ fn held(ctrl: bool, alt: bool, shift: bool) -> String {
 impl App {
     /// Abre a tela e só volta quando ela fecha.
     pub fn options(&self) {
+        if self.shelf.is_some() {
+            // As pastas que ela muda são as do computador, e esta janela só tem uma lista.
+            return super::warn_if(true);
+        }
         super::warn_if(Options::show(self).is_err());
     }
 

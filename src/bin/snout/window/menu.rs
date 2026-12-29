@@ -68,6 +68,8 @@ pub enum Command {
     Exit,
     /// A linha no botão direito das pastas do Explorer.
     InExplorer,
+    /// Uma lista guardada, em outra janela.
+    OpenList,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,6 +110,7 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Properties)),
     Line,
     Item(Export),
+    Item(OpenList),
     Sub(Sub::Outside),
     Item(Options),
     Item(Exit),
@@ -363,6 +366,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Export => t.export,
         Exit => t.exit,
         InExplorer => t.in_explorer,
+        OpenList => t.open_list,
     }
 }
 
@@ -397,6 +401,7 @@ fn shortcut(command: Command) -> &'static str {
         Help => "F1",
         Options => "Ctrl+P",
         Export => "Ctrl+S",
+        OpenList => "Ctrl+O",
         Exit => "Alt+F4",
         _ => "",
     }
@@ -467,6 +472,7 @@ fn symbol(command: Command) -> u16 {
         About => sign::ABOUT,
         Options => sign::OPTIONS,
         Export => sign::EXPORT,
+        OpenList => sign::SAVED,
         Exit => sign::EXIT,
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
@@ -777,6 +783,7 @@ impl App {
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
             // A grade não tem colunas.
             Show(_) | MoreColumns => !self.look.get().is_grid(),
+            Options => self.shelf.is_none(),
             _ => true,
         };
         (can, is_on)
@@ -879,6 +886,7 @@ impl App {
             KeepHistory => self.keeps_history.set(!self.keeps_history.get()),
             ClearHistory => history::clear(SETTINGS),
             KeepRuns => super::warn_if(runs::turn(SETTINGS, !runs::is_on(SETTINGS)).is_err()),
+            OpenList => self.open_list(),
             InExplorer => super::warn_if(explorer::turn(!explorer::is_on()).is_err()),
             ClearRuns => {
                 super::warn_if(runs::clear(SETTINGS).is_err());
