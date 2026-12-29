@@ -131,12 +131,17 @@ fn shortcut() -> io::Result<PathBuf> {
     Ok(known_folder(&FOLDERID_CommonPrograms)?.join("Snout.lnk"))
 }
 
+/// Como se chama a versão que saiu do lugar e ainda está aberta. São várias porque o programa que espera o atalho de teclado atravessa as atualizações, e a janela pode ter vindo de outra depois dele.
+const OLD: [&str; 4] = ["old", "old2", "old3", "old4"];
+
 /// Troca o programa mesmo que ele esteja aberto: o Windows não deixa escrever por cima, mas deixa mudar o nome do que está lá.
 ///
 /// O novo é gravado inteiro antes de o antigo sair do lugar, então uma queda de energia ou um disco cheio não deixam a instalação sem programa.
 fn replace(bytes: &[u8], to: &Path) -> io::Result<()> {
-    let (new, old) = (to.with_extension("new"), to.with_extension("old"));
-    _ = std::fs::remove_file(&old);
+    let new = to.with_extension("new");
+    // Todas as sobras que já dá para apagar saem agora, e a que ainda está aberta não cede o nome.
+    let mut free = Vec::from(OLD.map(|extension| to.with_extension(extension)));
+    free.retain(|old| remove(old, std::fs::remove_file(old)).is_ok());
     if std::fs::read(to).is_ok_and(|current| current == bytes) {
         return Ok(());
     }
@@ -145,12 +150,13 @@ fn replace(bytes: &[u8], to: &Path) -> io::Result<()> {
         if std::fs::rename(&new, to).is_ok() {
             return Ok(());
         }
-        std::fs::rename(to, &old)?;
+        let old = free.first().ok_or(io::ErrorKind::ResourceBusy)?;
+        std::fs::rename(to, old)?;
         if let Err(e) = std::fs::rename(&new, to) {
-            std::fs::rename(&old, to)?;
+            std::fs::rename(old, to)?;
             return Err(e);
         }
-        _ = std::fs::remove_file(&old);
+        _ = std::fs::remove_file(old);
         Ok(())
     };
     let result = swap();
@@ -219,7 +225,7 @@ pub fn uninstall() -> io::Result<()> {
     }
     let aside = known_folder(&FOLDERID_Windows)?.join("Temp");
     for name in PROGRAMS {
-        for extension in ["exe", "old", "new"] {
+        for extension in ["exe", "new"].into_iter().chain(OLD) {
             discard(&folder.join(name).with_extension(extension), &aside)?;
         }
     }
@@ -476,6 +482,26 @@ mod tests {
         replace(b"mais novo", &to).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"mais novo");
         assert!(!old.exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Quem espera o atalho de teclado fica aberto de uma atualização para a outra, e a janela pode ser de uma versão mais nova que a dele.
+    #[test]
+    fn programa_e_trocado_com_duas_versoes_abertas() {
+        let folder = scratch("duas");
+        let to = folder.join("snout.exe");
+        let mut first = running(&to);
+        replace(b"novo", &to).unwrap();
+        let mut second = running(&to);
+        replace(b"mais novo", &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"mais novo");
+        for child in [&mut first, &mut second] {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        // Fechadas as duas, a atualização seguinte não deixa sobra de nenhuma.
+        replace(b"o ultimo", &to).unwrap();
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
