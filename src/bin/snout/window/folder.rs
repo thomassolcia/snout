@@ -2,14 +2,14 @@
 
 use super::App;
 use crate::actions;
-use crate::export::List;
+use crate::export::{self, List};
 use crate::picker::{self, Purpose, Request};
 use snout::panel::explain;
 use snout::process::Process;
 use snout::protocol::Row;
 use snout::text::text;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM, WPARAM};
 use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -27,6 +27,18 @@ impl App {
         count: usize,
         data: &[u8],
     ) -> io::Result<Option<PathBuf>> {
+        let start = |program: &Path, arguments: &str| Process::feed(program, arguments, data);
+        self.ask_with(owner, purpose, count, start)
+    }
+
+    /// O mesmo, com o processo aberto por `start`.
+    fn ask_with(
+        &self,
+        owner: HWND,
+        purpose: Purpose,
+        count: usize,
+        start: impl FnOnce(&Path, &str) -> io::Result<Process>,
+    ) -> io::Result<Option<PathBuf>> {
         // O seletor apaga a janela quando aparece, mas até lá passa um instante, e o mesmo comando pode vir de novo.
         if self.is_asking() {
             return Ok(None);
@@ -39,7 +51,7 @@ impl App {
         };
         self.answer.take();
         let program = std::env::current_exe()?;
-        let child = Process::feed(&program, &request.arguments(), data)?;
+        let child = start(&program, &request.arguments())?;
         self.asking.set(child.id);
         let result = self.wait(&child);
         self.asking.set(0);
@@ -138,15 +150,31 @@ impl App {
         if total == 0 {
             return super::warn_if(true);
         }
-        let (count, list) = if many > 1 && many < total {
+        let is_kept = self.view.borrow().is_kept;
+        let asked = if many > 1 && many < total {
             match self.chosen_rows() {
-                Ok(rows) => (rows.len(), List::These(rows)),
+                Ok(rows) => {
+                    let list = List::These(rows);
+                    let count = many as usize;
+                    self.ask_folder(self.window, Purpose::Export, count, &list.pack())
+                }
                 Err(trouble) => return self.explain(trouble),
             }
+        } else if is_kept {
+            // Fazer a busca de novo do outro lado leria todos os arquivos outra vez. As linhas saem da lista que está na tela.
+            let (helper, list) = (self.client.helper(), self.view.borrow().list);
+            let start = |program: &Path, arguments: &str| {
+                Process::pour(program, arguments, move |to| {
+                    // Se a pessoa desistir ou a lista mudar no meio, o outro lado percebe que falta um pedaço.
+                    _ = export::send(to, total, |range| helper.rows(list, range));
+                })
+            };
+            self.ask_with(self.window, Purpose::Export, total as usize, start)
         } else {
-            (total as usize, List::Whole(self.client.asked()))
+            let list = List::Whole(self.client.asked());
+            self.ask_folder(self.window, Purpose::Export, total as usize, &list.pack())
         };
-        match self.ask_folder(self.window, Purpose::Export, count, &list.pack()) {
+        match asked {
             Ok(None) => {}
             Ok(Some(_)) => self.hold(text().exporting.to_owned()),
             Err(error) => self.tell(text().export_failed, &explain(&error)),

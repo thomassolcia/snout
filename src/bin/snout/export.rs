@@ -13,6 +13,7 @@ use snout::protocol::{
 use snout::text::{Text, plain, text};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// Sem esta marca o Excel e o PowerShell trocam os acentos por outras letras.
@@ -42,11 +43,11 @@ impl List {
                 [vec![0], request.encode()].concat()
             }
             Self::These(rows) => {
-                let mut out = vec![1];
-                for piece in rows.chunks(MAX_ROWS as usize) {
-                    // Escrever num `Vec` não falha.
-                    _ = write_message(&mut out, &Reply::Taken(piece.to_vec()).encode());
-                }
+                let mut out = Vec::new();
+                // Escrever num `Vec` não falha.
+                _ = send(&mut out, rows.len() as u32, |range| {
+                    Some(rows[range.start as usize..range.end as usize].to_vec())
+                });
                 out
             }
         }
@@ -61,14 +62,31 @@ impl List {
             };
         }
         let mut out = Vec::new();
-        while let Some(piece) = read_message(&mut rest, MAX_REPLY).ok()? {
-            match Reply::decode(&piece)? {
-                Reply::Taken(rows) => out.extend(rows),
-                _ => return None,
+        while let Reply::Taken(rows) = Reply::decode(&read_message(&mut rest, MAX_REPLY).ok()??)? {
+            // Um pedaço vazio diz que a lista chegou ao fim. Sem ele, ela parou no meio.
+            if rows.is_empty() {
+                return Some(Self::These(out));
             }
+            out.extend(rows);
         }
-        Some(Self::These(out))
+        None
     }
+}
+
+/// Manda `total` linhas como uma [`List::These`], pedindo a `rows` um punhado de cada vez.
+pub fn send(
+    mut to: impl Write,
+    total: u32,
+    mut rows: impl FnMut(Range<u32>) -> Option<Vec<Row>>,
+) -> io::Result<()> {
+    to.write_all(&[1])?;
+    for start in (0..total).step_by(MAX_ROWS as usize) {
+        let piece = rows(start..total.min(start + MAX_ROWS));
+        let piece = piece.filter(|rows| !rows.is_empty());
+        let piece = piece.ok_or(io::ErrorKind::UnexpectedEof)?;
+        write_message(&mut to, &Reply::Taken(piece).encode())?;
+    }
+    write_message(&mut to, &Reply::Taken(Vec::new()).encode())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -260,10 +278,13 @@ mod tests {
                 List::unpack(&packed),
                 Some(List::These(rows(count).collect()))
             );
-            if count > 0 {
-                assert_eq!(List::unpack(&packed[..packed.len() - 1]), None);
-            }
+            assert_eq!(List::unpack(&packed[..packed.len() - 1]), None);
         }
+        // A lista mudou enquanto as linhas saíam dela, e metade dela não pode passar por inteira.
+        let mut half = Vec::new();
+        let first = |range: Range<u32>| (range.start == 0).then(|| rows(256).collect());
+        assert!(send(&mut half, 600, first).is_err());
+        assert_eq!(List::unpack(&half), None);
         let search = || Search {
             text: "relatório !backup".into(),
             descending: true,

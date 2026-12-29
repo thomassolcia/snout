@@ -227,3 +227,101 @@ fn programa_desenha_a_pagina_de_um_pdf_e_termina() {
     let gone = run(r"C:\não existe.pdf", ["--page", "0", "80", "80"]);
     assert!(!gone.status.success() && gone.stdout.is_empty());
 }
+
+/// O que o programa abrir herda dele o silêncio: um leitor que não consegue começar termina com erro em vez de pôr um aviso do Windows na frente da pessoa.
+#[test]
+fn erros_do_windows_nao_viram_aviso_na_tela() {
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_DEFAULT_ERROR_MODE;
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(
+            process: *mut std::ffi::c_void,
+            what: i32,
+            out: *mut u32,
+            size: u32,
+            used: *mut u32,
+        ) -> i32;
+    }
+    // O ProcessDefaultHardErrorMode, em que o primeiro bit ligado quer dizer mostrar os avisos.
+    const MODE: i32 = 12;
+    // Quem roda os testes pode já ter desligado os avisos, e o programa não pode depender disso. Como peneira, ele fica esperando a entrada.
+    let mut child = Command::new(PROGRAMS[0].0)
+        .arg(snout::sieve::SIEVE)
+        .stdin(std::process::Stdio::piped())
+        .creation_flags(CREATE_DEFAULT_ERROR_MODE)
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    loop {
+        let mut mode = u32::MAX;
+        // SAFETY: o processo é deste teste, e o número tem o tamanho informado.
+        let status = unsafe {
+            let process = child.as_raw_handle();
+            NtQueryInformationProcess(process, MODE, &mut mode, 4, std::ptr::null_mut())
+        };
+        assert_eq!(status, 0);
+        if mode & 1 == 0 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "modo {mode}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(child.stdin.take());
+    child.wait().unwrap();
+}
+
+/// A peneira lê os arquivos com a permissão da pessoa. O PDF e o RTF passam pelos leitores do Windows, num ajudante que ela mesma abre e que não pode escrever nada.
+#[test]
+fn peneira_acha_o_texto_dentro_dos_documentos() {
+    use snout::process::Process;
+    use snout::protocol::{Reply, Row, read_message, write_message};
+    use snout::sieve::{Job, SIEVE, Told};
+    let folder = std::env::temp_dir().join(format!("snout-dentro-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let samples = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/");
+    let page = std::fs::read(format!("{samples}texto.pdf")).unwrap();
+    let letter = std::fs::read(format!("{samples}carta.docx")).unwrap();
+    let files: [(&str, &[u8]); 6] = [
+        ("contrato.pdf", &page),
+        ("estragado.pdf", b"%PDF-1.4 contrato de aluguel"),
+        (
+            "contrato.rtf",
+            br"{\rtf1\ansi Contrato de {\b aluguel}\par}",
+        ),
+        ("carta.docx", &letter),
+        ("contrato.txt", "o CONTRATO de Aluguél".as_bytes()),
+        ("outro.txt", b"nada"),
+    ];
+    let row = |(name, data): &(&str, &[u8])| {
+        std::fs::write(folder.join(name), data).unwrap();
+        Row {
+            name: name.as_bytes().to_vec(),
+            folder: folder.to_str().unwrap().into(),
+            ..Default::default()
+        }
+    };
+    let rows: Vec<Row> = files.iter().map(row).collect();
+    let mut talk = Process::talk(PROGRAMS[0].0.as_ref(), SIEVE, false).unwrap();
+    let job = Job {
+        text: "content:\"contrato de aluguel\"|content:atenciosamente".into(),
+    };
+    write_message(&mut talk.to, &job.encode()).unwrap();
+    write_message(&mut talk.to, &Reply::Taken(rows).encode()).unwrap();
+    drop(talk.to);
+    let mut all = Told::default();
+    while let Some(raw) = read_message(&mut talk.from, 1 << 20).unwrap() {
+        let told = Told::decode(&raw).unwrap();
+        all.seen += told.seen;
+        all.unread += told.unread;
+        all.places.extend(told.places);
+    }
+    all.places.sort_unstable();
+    // O estragado o Windows não abre como PDF, e aí ele é lido como o texto que é.
+    assert_eq!(
+        (all.seen, all.unread, all.places),
+        (6, 0, vec![0, 1, 2, 3, 4])
+    );
+    std::fs::remove_dir_all(&folder).unwrap();
+}

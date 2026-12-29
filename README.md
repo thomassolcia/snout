@@ -91,6 +91,14 @@ Um valor sozinho vale o arredondado: `tamanho:10mb` acha de 9,5 a 10,5 MB. Se o 
 
 O tamanho de uma pasta é a soma do que há nela, então `tamanho:>1gb` traz também as pastas grandes. `arquivo:` deixa só os arquivos.
 
+### Texto dentro dos arquivos
+
+`conteúdo:"nota fiscal"` procura o texto dentro dos arquivos, e o comando fica no menu Pesquisar. Ele não tem índice: cada arquivo que o resto da busca achou é aberto e lido na hora, então `ext:pdf;docx conteúdo:"nota fiscal"` termina muito antes do que o termo sozinho. O rodapé mostra quantos já foram lidos, os achados entram na lista conforme aparecem, e mudar o texto interrompe a leitura. Maiúsculas e acentos não fazem diferença.
+
+O serviço nunca abre um arquivo, porque ele roda como SYSTEM e mostraria a uma pessoa o que é de outra. Quem lê é um processo à parte com a permissão de quem buscou, que termina junto com a leitura. Assim a janela fica nos mesmos 4,5 MB depois de uma busca dessas. Ele conta à janela só as posições que ficam, e ela as repassa ao serviço, que trata o resultado como qualquer outra lista.
+
+Texto puro é reconhecido em UTF-8, UTF-16 e na codificação antiga do Windows. Documentos do Word, do Excel, do PowerPoint e do LibreOffice são abertos pelo próprio Snout. PDF, RTF, e-mails e os formatos antigos do Office passam pelos leitores que o Windows tem instalados, os mesmos da pesquisa do Explorer. Como alguns vêm de outros programas, eles trabalham num segundo processo, sem permissão de gravar nem de abrir outro programa e com limite de tempo e de memória. Um leitor que trava perde só aquele arquivo, e o rodapé diz quantos não puderam ser lidos. O que está só na nuvem não é baixado.
+
 ### Ver sem abrir
 
 ![O painel ao lado da lista, com a foto selecionada](docs/janela-painel.png)
@@ -212,6 +220,7 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Um item renomeado num disco sem diário, ou numa pasta de rede, sai da seleção: sem o diário não dá para saber que ele é o mesmo.
 - CDs e imagens ISO ficam de fora. ReFS deve funcionar como o exFAT, mas não foi testado.
 - Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
+- A busca no conteúdo não lê texto em imagens nem em PDF digitalizado, e o `|` não mistura `conteúdo:` com um pedaço do nome. Quando o disco muda, o que mudou é lido de novo a cada 5 segundos ou mais.
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
@@ -268,10 +277,11 @@ Tudo o que o campo de busca entende:
 | `data:hoje` | também `ontem`, `semana`, `mês`, `ano` e `7dias`, que conta com hoje |
 | `data:15/06/2024` | também `06/2024`, `2024`, `2024-06-15`, `15/06`, e com `>`, `<` ou `..` como no tamanho |
 | `repetidos:` | os que têm outro com o mesmo nome e tamanho, dentro do resto da busca |
+| `conteúdo:"nota fiscal"` | arquivos com esse texto dentro, lidos um a um entre os que o resto da busca achou |
 | `\\servidor\ contrato` | só nas pastas de rede desse servidor |
 | `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
 
-`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:` e `repeated:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
+`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:`, `content:` e `repeated:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
 
 | Tecla | O que faz |
 |---|---|
@@ -329,6 +339,8 @@ O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz ha
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes, e quem só trocou de nome ou de pasta tem de continuar lá. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
 
 O mesmo disco falso também faz o papel do que não tem diário: ele muda ao acaso, é relido inteiro e comparado com o índice, entra e sai enquanto o outro segue em dia, e o resultado passa pela mesma conferência direta. A rede é testada com duas pessoas ligadas ao mesmo serviço: o que uma pôs não pode aparecer para a outra em busca nenhuma, uma lista estragada não derruba a que já valia, e religar o serviço não perde nada.
+
+A leitura do conteúdo é testada com documentos de verdade, em cada codificação e com o texto cortado bem na divisa entre dois pedaços, e o processo preso é cobrado de fora: ele não pode gravar, abrir outro programa nem sobrar depois do fim.
 
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 

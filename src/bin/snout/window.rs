@@ -30,6 +30,7 @@ use crate::network::{self, Rounds};
 use crate::picker::{CHANGED, EXPORTED, LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
+use crate::sift::{Over, Progress, Sift, Stage};
 use crate::thumbs::Thumbs;
 use columns::Column;
 pub use columns::kind_name;
@@ -44,12 +45,14 @@ use snout::design::*;
 use snout::fold::to_utf16;
 use snout::hotkey;
 use snout::kind::Kind;
+use snout::local::{Parts, divide};
 use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
 use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
 use snout::server::SHARED_REST;
 use snout::setup::{self, CALLED, SETTINGS, WINDOW};
+use snout::sieve::Job;
 use snout::terms::{self, What};
 use snout::text::{Text, plain, text};
 use snout::theme::{self, Palette};
@@ -87,6 +90,12 @@ use windows_sys::core::w;
 const ARRIVED: u32 = WM_APP + 1;
 /// A escolha mudou, e todos os avisos dessa mudança já passaram.
 const SETTLE: u32 = WM_APP + 3;
+/// A leitura dos arquivos andou.
+const SIFTED: u32 = WM_APP + 9;
+/// O relógio que manda ler o que mudou desde a última leitura, o descanso mínimo entre as duas, em milissegundos, e quantas vezes o custo da última ele precisa ter.
+const FRESH: usize = 4;
+const FRESH_AFTER: u32 = 5000;
+const FRESH_COST: u32 = 20;
 /// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
 const PATIENCE: Duration = Duration::from_millis(50);
 /// O relógio que devolve o rodapé à contagem dos itens, e quanto um aviso fica nele, em milissegundos.
@@ -184,6 +193,11 @@ struct App {
     /// A dica do campo de busca.
     typing: Rc<Field>,
     query: RefCell<Query>,
+    /// A busca dividida entre o que o serviço responde e o que depende de abrir os arquivos, e quem está abrindo.
+    parts: RefCell<Parts>,
+    sift: RefCell<Option<Sift>>,
+    /// O relógio que manda ler as novidades já está correndo.
+    is_due: Cell<bool>,
     /// O caminho até a busca atual, para saber quais valem guardar.
     trail: RefCell<Trail>,
     keeps_history: Cell<bool>,
@@ -369,6 +383,9 @@ pub fn run() -> io::Result<()> {
             asked: RefCell::default(),
             typing: Rc::new(Field::new(text().hint)),
             query: RefCell::default(),
+            parts: RefCell::default(),
+            sift: RefCell::new(None),
+            is_due: Cell::new(false),
             trail: RefCell::default(),
             keeps_history: Cell::new(saved.keeps_history),
             past: Cell::new(std::ptr::null_mut()),
@@ -1276,6 +1293,7 @@ impl App {
         match message {
             ARRIVED => self.arrived(),
             SETTLE => self.settle(),
+            SIFTED => self.sifted(),
             PREVIEWED => self.previewed(),
             PICTURED => self.pictured(),
             LINKED if w > 0 => self.say(linked(text(), Local::current(), w)),
@@ -1292,6 +1310,7 @@ impl App {
                 self.note();
             }
             WM_TIMER if w == LATE => self.pane_is_late(),
+            WM_TIMER if w == FRESH => self.sift_again(),
             WM_TIMER if w == AGAIN => self.rounds.start(false),
             CHANGED => self.rounds.start(true),
             CALLED => {
@@ -1508,11 +1527,17 @@ impl App {
     fn explanation(&self) -> String {
         let kind = self.kind.get();
         let query = self.query.borrow();
+        let parts = self.parts.borrow();
         match self.view.borrow().status {
             Status::Starting => String::new(),
             Status::Offline => text().offline.to_owned(),
             Status::Busy => text().busy.to_owned(),
             Status::Ready if let Some(term) = query.unclear() => text().unclear.replace('*', term),
+            Status::Ready if let Some(term) = &parts.unclear => text().mixed.replace('*', term),
+            Status::Ready if let Some(line) = self.reading() => line,
+            Status::Ready if let Some(line) = self.left_unread() => {
+                format!("{}{line}.", text().nothing_read)
+            }
             Status::Ready if kind.is_some() => {
                 let filter = text().filters[menu::filter_place(kind)];
                 text().nothing_in.replace('*', &plain(filter))
@@ -1545,15 +1570,107 @@ impl App {
             unsafe { InvalidateRect(self.edit, std::ptr::null(), 1) };
         }
         self.check_star();
+        self.stop_sifting();
+        let parts = divide(&text);
         let (order, descending) = self.order.get();
-        self.serial.set(self.client.search(Search {
-            text,
+        let search = Search {
+            text: parts.rest.clone(),
             kind: self.kind.get(),
             order,
             descending,
             habits: Local::current().habits,
             without: self.without.borrow().clone(),
-        }));
+        };
+        let is_partial = parts.wants.is_some() || parts.unclear.is_some();
+        self.parts.replace(parts);
+        self.serial.set(self.client.search_part(search, is_partial));
+    }
+
+    fn stop_sifting(&self) {
+        // SAFETY: a janela é nossa, e parar um relógio que não corre só faz a chamada falhar.
+        unsafe { KillTimer(self.window, FRESH) };
+        self.is_due.set(false);
+        self.sift.take();
+    }
+
+    /// Começa a ler os arquivos, se o serviço achou uma lista que ainda ninguém peneirou, ou marca a hora de ler o que mudou nela.
+    fn sift(&self, view: &View) {
+        let is_wanted = {
+            let parts = self.parts.borrow();
+            parts.wants.is_some() && parts.unclear.is_none() && view.serial == self.serial.get()
+        };
+        if !is_wanted || view.status != Status::Ready {
+            return;
+        }
+        if let Some(total) = view.base {
+            let is_known = |sift: &Sift| sift.list == view.list;
+            if total > 0 && !self.sift.borrow().as_ref().is_some_and(is_known) {
+                self.start_sift(view.list, Over::All(total));
+            }
+            return;
+        }
+        let (stage, cost) = {
+            let sift = self.sift.borrow();
+            let sift = sift.as_ref();
+            (sift.map(Sift::stage), sift.map(Sift::cost))
+        };
+        // Com o relógio já correndo ele não pode recomeçar, senão um disco que não para de mudar nunca seria lido.
+        if view.has_news && stage != Some(Stage::Going) && !self.is_due.replace(true) {
+            let cost = cost.unwrap_or_default().as_millis() as u32;
+            let wait = cost.saturating_mul(FRESH_COST).max(FRESH_AFTER);
+            // SAFETY: a janela é nossa.
+            unsafe { SetTimer(self.window, FRESH, wait, None) };
+        }
+    }
+
+    fn start_sift(&self, list: u64, over: Over) {
+        self.stop_sifting();
+        let job = Job {
+            text: self.asked.borrow().clone(),
+        };
+        let target = self.window as isize;
+        let notify = move || {
+            // SAFETY: a chamada só deixa um recado, e uma janela que já fechou não o recebe.
+            unsafe { PostMessageW(target as HWND, SIFTED, 0, 0) };
+        };
+        let sift = Sift::start(self.client.helper(), list, over, job, notify);
+        self.sift.replace(Some(sift));
+    }
+
+    fn sift_again(&self) {
+        // SAFETY: a janela é nossa.
+        unsafe { KillTimer(self.window, FRESH) };
+        self.is_due.set(false);
+        let view = self.client.view();
+        if view.has_news && view.serial == self.serial.get() {
+            self.start_sift(view.list, Over::News);
+        }
+    }
+
+    fn sifted(&self) {
+        self.note();
+        if self.view.borrow().total == 0 {
+            repaint(self.list);
+        }
+    }
+
+    /// O que o rodapé diz enquanto os arquivos são lidos.
+    fn reading(&self) -> Option<String> {
+        let sift = self.sift.borrow();
+        let sift = sift.as_ref()?;
+        reading(
+            text(),
+            Local::current(),
+            sift.stage(),
+            sift.is_again,
+            sift.progress(),
+        )
+    }
+
+    /// O que ele diz sobre os que não deu para ler.
+    fn left_unread(&self) -> Option<String> {
+        let sift = self.sift.borrow();
+        unread(text(), Local::current(), sift.as_ref()?.progress())
     }
 
     fn arrived(&self) {
@@ -1566,10 +1683,11 @@ impl App {
         if !is_new && self.is_early(&view) {
             return;
         }
+        self.sift(&view);
         let old = self.view.replace(view.clone());
         if is_new && view.serial == self.serial.get() {
             let calendar = Calendar::now(Local::current().habits);
-            let query = Query::read(&self.asked.borrow(), &calendar);
+            let query = Query::read(&self.parts.borrow().rest, &calendar);
             self.query.replace(query);
         }
         if is_new || old.total != view.total || old.status != view.status {
@@ -1661,7 +1779,13 @@ impl App {
             }
             Status::Ready => {
                 let out = self.without.borrow().len();
-                summary(Local::current(), view.total, view.space, out)
+                let mut line = summary(Local::current(), view.total, view.space, out);
+                if let Some(now) = self.reading() {
+                    line = format!("{now} · {line}");
+                } else {
+                    line += &self.left_unread().unwrap_or_default();
+                }
+                line
             }
             _ => self.explanation(),
         };
@@ -1824,6 +1948,21 @@ impl App {
             text.push(' ');
         }
         self.write(&text);
+    }
+
+    /// Acrescenta ao campo o termo que procura dentro dos arquivos, com o cursor entre as aspas dele. Se já houver um, a pessoa só volta para o campo.
+    fn look_inside(&self) {
+        if self.parts.borrow().wants.is_some() {
+            return self.focus_search();
+        }
+        let mut text = self.asked.borrow().trim_end().to_owned();
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(crate::window::text().inside.1);
+        self.write(&text);
+        let at = to_utf16(text.as_bytes()).len() - 1;
+        send(self.edit, EM_SETSEL, at, at as isize);
     }
 
     /// Troca o que está no campo de busca e deixa o cursor no fim. Diferente de trocar o texto do controle, isto pode ser desfeito com Ctrl+Z.
@@ -2147,6 +2286,33 @@ fn summary(local: &Local, total: u32, space: u64, out: usize) -> String {
     line
 }
 
+/// Quantos arquivos já foram lidos, ou que a leitura parou. Reler só o que mudou não precisa de aviso.
+fn reading(t: &Text, local: &Local, stage: Stage, is_again: bool, now: Progress) -> Option<String> {
+    match stage {
+        Stage::Broken => Some(t.look_failed.to_owned()),
+        Stage::Going if !is_again => Some(
+            t.looking
+                .replace('*', &local.count(now.seen as u64))
+                .replace('#', &local.count(now.total as u64)),
+        ),
+        _ => None,
+    }
+}
+
+/// O que não deu para ler. Sem isto, um arquivo sem permissão pareceria não ter o texto.
+fn unread(t: &Text, local: &Local, now: Progress) -> Option<String> {
+    let line = match now.unread {
+        0 => return None,
+        1 => t.unread.to_owned(),
+        many => t.unread_many.replace('*', &local.count(many as u64)),
+    };
+    Some(if now.is_lame {
+        format!(" · {line} ({})", t.no_reader)
+    } else {
+        format!(" · {line}")
+    })
+}
+
 /// A linha de baixo com vários itens escolhidos.
 fn summary_of_chosen(local: &Local, many: u32, total: u32, space: u64) -> String {
     let line = text()
@@ -2347,6 +2513,36 @@ mod tests {
             "{line}"
         );
         assert!(line.contains("61") && !line.contains(['*', '#']), "{line}");
+    }
+
+    #[test]
+    fn rodape_diz_quantos_arquivos_foram_lidos() {
+        for t in snout::text::BOTH {
+            let local = Local::current();
+            let now = |unread, is_lame| Progress {
+                seen: 12,
+                total: 61,
+                unread,
+                is_lame,
+            };
+            let read = |stage, is_again| reading(t, local, stage, is_again, now(0, false));
+            assert_eq!(read(Stage::Broken, false).unwrap(), t.look_failed);
+            assert_eq!(read(Stage::Broken, true).unwrap(), t.look_failed);
+            assert_eq!(read(Stage::Going, true), None);
+            assert_eq!(read(Stage::Over, false), None);
+            let line = read(Stage::Going, false).unwrap();
+            assert!(line.contains("12") && line.contains("61"), "{line}");
+            assert!(!line.contains(['*', '#']), "{line}");
+            assert_eq!(unread(t, local, now(0, true)), None);
+            assert!(unread(t, local, now(1, false)).unwrap().ends_with(t.unread));
+            assert!(
+                unread(t, local, now(1, true))
+                    .unwrap()
+                    .contains(t.no_reader)
+            );
+            let many = unread(t, local, now(7, false)).unwrap();
+            assert!(many.starts_with(" · 7 ") && !many.contains('*'), "{many}");
+        }
     }
 
     #[test]

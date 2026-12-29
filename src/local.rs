@@ -1,0 +1,430 @@
+//! Os termos da busca que o índice não sabe responder, porque dependem de abrir o arquivo: `conteúdo:contrato`, por exemplo.
+//!
+//! O serviço nunca abre um arquivo em nome de alguém. Por isso o texto da busca é dividido aqui: o que o índice responde vai para ele, e o resto vira uma [`Expr`], que um processo da própria pessoa resolve olhando só o que já foi achado.
+
+use crate::content::Coding;
+use crate::fold::folded;
+use std::ops::Range;
+
+/// Uma coisa que só se sabe abrindo o arquivo.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Want {
+    /// Ter este texto dentro, já em minúsculas e sem acento.
+    Content(Coding, Vec<u8>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expr {
+    Want(Want),
+    Not(Box<Expr>),
+    All(Vec<Expr>),
+    Any(Vec<Expr>),
+}
+
+/// O que se sabe de um arquivo sobre uma exigência.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Known {
+    /// Ainda não se olhou.
+    Pending,
+    /// Não há como saber: a pessoa não pode ler o arquivo, ou ele está só na nuvem. O contrário também não se sabe.
+    Never,
+    Yes,
+    No,
+}
+
+impl Expr {
+    /// O que já dá para dizer com o que se sabe até agora. Muitas vezes a resposta sai antes de olhar tudo.
+    pub fn judge(&self, know: &mut dyn FnMut(&Want) -> Known) -> Known {
+        let join = |all: &[Expr], ends: Known, know: &mut dyn FnMut(&Want) -> Known| {
+            let mut out = if ends == Known::No {
+                Known::Yes
+            } else {
+                Known::No
+            };
+            for part in all {
+                match part.judge(know) {
+                    end if end == ends => return ends,
+                    Known::Pending => out = Known::Pending,
+                    Known::Never if out != Known::Pending => out = Known::Never,
+                    _ => {}
+                }
+            }
+            out
+        };
+        match self {
+            Self::Want(want) => know(want),
+            Self::Not(inner) => match inner.judge(know) {
+                Known::Yes => Known::No,
+                Known::No => Known::Yes,
+                other => other,
+            },
+            Self::All(all) => join(all, Known::No, know),
+            Self::Any(any) => join(any, Known::Yes, know),
+        }
+    }
+
+    /// Cada exigência que há aqui dentro.
+    pub fn wants<'a>(&'a self, see: &mut dyn FnMut(&'a Want)) {
+        match self {
+            Self::Want(want) => see(want),
+            Self::Not(inner) => inner.wants(see),
+            Self::All(all) | Self::Any(all) => all.iter().for_each(|part| part.wants(see)),
+        }
+    }
+}
+
+/// O texto da busca separado entre quem o responde.
+#[derive(Debug, Default, PartialEq)]
+pub struct Parts {
+    /// O que vai para o serviço.
+    pub rest: String,
+    pub wants: Option<Expr>,
+    /// O trecho que não deu para entender.
+    pub unclear: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Name {
+    Content(Coding),
+}
+
+const NAMES: [(&str, Name); 8] = [
+    ("content", Name::Content(Coding::Any)),
+    ("conteudo", Name::Content(Coding::Any)),
+    ("utf8content", Name::Content(Coding::Utf8)),
+    ("utf16content", Name::Content(Coding::Utf16)),
+    ("utf16becontent", Name::Content(Coding::Utf16Big)),
+    ("ansicontent", Name::Content(Coding::Ansi)),
+    ("asciicontent", Name::Content(Coding::Ansi)),
+    ("unicodecontent", Name::Content(Coding::Utf16)),
+];
+
+/// A palavra antes do `:` no começo deste texto, se for uma das daqui, e o tamanho dela com o `:`.
+fn name_at(text: &str) -> Option<(Name, usize)> {
+    let is_other = |c: char| !c.is_alphanumeric() && c != '-' && c != '_';
+    let end = text
+        .find(is_other)
+        .filter(|end| text[*end..].starts_with(':'))?;
+    let word = folded(&text.as_bytes()[..end]);
+    let found = NAMES.iter().find(|name| name.0.as_bytes() == word)?;
+    Some((found.1, end + 1))
+}
+
+/// Um termo ou um grupo, e quem o responde.
+enum Node {
+    /// Fica no texto que vai para o serviço.
+    Other,
+    /// `None` se a pessoa ainda não escreveu o valor.
+    Local(Option<Expr>),
+    /// Um pouco de cada, e aí nenhum dos dois lados consegue responder sozinho.
+    Mixed(Range<usize>),
+}
+
+struct Scan<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+/// O que fecha um grupo.
+type End = Option<char>;
+
+impl Scan<'_> {
+    fn left(&self) -> &str {
+        &self.text[self.at..]
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.left().chars().next()
+    }
+
+    fn skip_spaces(&mut self) {
+        self.at = self.text.len() - self.left().trim_start().len();
+    }
+
+    /// Lê até o fim do texto ou do grupo. Cada exigência vem com o lugar dela no texto; as que um `|` liga são uma só.
+    fn clauses(&mut self, end: End) -> Vec<(Range<usize>, Node)> {
+        let mut out: Vec<(Range<usize>, Vec<Node>)> = Vec::new();
+        let (mut is_or, mut is_not, mut start) = (false, false, None);
+        loop {
+            self.skip_spaces();
+            let Some(c) = self.peek() else {
+                break;
+            };
+            let here = self.at;
+            if Some(c) == end {
+                self.at += 1;
+                break;
+            }
+            match c {
+                '|' => {
+                    self.at += 1;
+                    (is_or, is_not, start) = (!out.is_empty(), false, None);
+                    continue;
+                }
+                '!' => {
+                    self.at += 1;
+                    start.get_or_insert(here);
+                    is_not = !is_not;
+                    continue;
+                }
+                _ => {}
+            }
+            let node = match self.node(c, end) {
+                Node::Local(Some(expr)) if is_not => Node::Local(Some(Expr::Not(Box::new(expr)))),
+                node => node,
+            };
+            let place = start.take().unwrap_or(here)..self.at;
+            match out.last_mut().filter(|_| is_or) {
+                Some(last) => {
+                    last.0.end = place.end;
+                    last.1.push(node);
+                }
+                None => out.push((place, vec![node])),
+            }
+            (is_or, is_not) = (false, false);
+        }
+        let join = |(place, nodes)| (Range::clone(&place), any(place, nodes));
+        out.into_iter().map(join).collect()
+    }
+
+    fn node(&mut self, first: char, end: End) -> Node {
+        let close = match first {
+            '<' => Some('>'),
+            // O parêntese é uma letra comum em nome de arquivo. Aqui ele só junta quando vem antes de um termo destes.
+            '(' if self.opens_group() => Some(')'),
+            _ => None,
+        };
+        if close.is_some() {
+            let start = self.at;
+            self.at += 1;
+            let inner = self.clauses(close);
+            return all(
+                start..self.at,
+                inner.into_iter().map(|clause| clause.1).collect(),
+            );
+        }
+        if let Some((name, len)) = name_at(self.left()) {
+            self.at += len;
+            self.skip_spaces();
+            let value = self.value(end);
+            return Node::Local(read(name, &value).map(Expr::Want));
+        }
+        self.value(end);
+        Node::Other
+    }
+
+    fn opens_group(&self) -> bool {
+        let inner = |c: char| "(<!".contains(c) || c.is_whitespace();
+        name_at(self.left().trim_start_matches(inner)).is_some()
+    }
+
+    /// Uma palavra, ou o que está entre aspas. As aspas saem, e uma que não fecha vai até o fim.
+    fn value(&mut self, end: End) -> String {
+        let mut out = String::new();
+        let (mut is_quoted, mut before) = (false, ' ');
+        while let Some(c) = self.peek() {
+            // Em `<tamanho:>1gb a>` o primeiro `>` é uma comparação.
+            let is_sign = c == '>' && [':', '<', '>', '='].contains(&before);
+            let is_end = c.is_whitespace() || c == '|' || (Some(c) == end && !is_sign);
+            if is_end && !is_quoted {
+                break;
+            }
+            self.at += c.len_utf8();
+            before = c;
+            match c {
+                '"' => is_quoted = !is_quoted,
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+}
+
+fn read(name: Name, value: &str) -> Option<Want> {
+    match name {
+        Name::Content(coding) => {
+            let text = folded(value.as_bytes());
+            (!text.is_empty()).then_some(Want::Content(coding, text))
+        }
+    }
+}
+
+fn any(place: Range<usize>, nodes: Vec<Node>) -> Node {
+    join(place, nodes, Expr::Any)
+}
+
+fn all(place: Range<usize>, nodes: Vec<Node>) -> Node {
+    join(place, nodes, Expr::All)
+}
+
+fn join(place: Range<usize>, mut nodes: Vec<Node>, make: fn(Vec<Expr>) -> Expr) -> Node {
+    if nodes.len() == 1 {
+        return nodes.remove(0);
+    }
+    let mut out = Vec::new();
+    let (mut has_other, mut has_local) = (false, false);
+    for node in nodes {
+        match node {
+            Node::Other => has_other = true,
+            Node::Local(expr) => {
+                has_local = true;
+                out.extend(expr);
+            }
+            Node::Mixed(place) => return Node::Mixed(place),
+        }
+    }
+    match (has_other, has_local) {
+        (true, true) => Node::Mixed(place),
+        (_, false) => Node::Other,
+        _ => Node::Local(match out.len() {
+            0 | 1 => out.pop(),
+            _ => Some(make(out)),
+        }),
+    }
+}
+
+/// Separa o que o serviço responde do que é preciso abrir os arquivos para saber.
+pub fn divide(text: &str) -> Parts {
+    let mut scan = Scan { text, at: 0 };
+    let clauses = scan.clauses(None);
+    if clauses.iter().all(|clause| matches!(clause.1, Node::Other)) {
+        return Parts {
+            rest: text.to_owned(),
+            ..Default::default()
+        };
+    }
+    let mut out = Parts::default();
+    let mut wants = Vec::new();
+    for (place, node) in clauses {
+        match node {
+            Node::Other => {
+                if !out.rest.is_empty() {
+                    out.rest.push(' ');
+                }
+                out.rest.push_str(&text[place]);
+            }
+            Node::Local(expr) => wants.extend(expr),
+            Node::Mixed(place) => {
+                out.unclear.get_or_insert(text[place].to_owned());
+            }
+        }
+    }
+    out.wants = match wants.len() {
+        0 | 1 => wants.pop(),
+        _ => Some(Expr::All(wants)),
+    };
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A exigência escrita de um jeito só, para comparar.
+    fn show(expr: &Expr) -> String {
+        let many = |all: &[Expr], sign: &str| {
+            let all: Vec<String> = all.iter().map(show).collect();
+            format!("({})", all.join(sign))
+        };
+        match expr {
+            Expr::Want(Want::Content(coding, text)) => {
+                let text = String::from_utf8_lossy(text);
+                match coding {
+                    Coding::Any => text.into_owned(),
+                    other => format!("{other:?}:{text}"),
+                }
+            }
+            Expr::Not(inner) => format!("!{}", show(inner)),
+            Expr::All(all) => many(all, " "),
+            Expr::Any(any) => many(any, "|"),
+        }
+    }
+
+    fn parts(text: &str) -> (String, String) {
+        let parts = divide(text);
+        assert_eq!(parts.unclear, None, "{text}");
+        let wants = parts.wants.as_ref().map_or_else(String::new, show);
+        (parts.rest, wants)
+    }
+
+    #[test]
+    fn cada_termo_vai_para_quem_sabe_responder() {
+        for (text, rest, wants) in [
+            ("foto ext:jpg", "foto ext:jpg", ""),
+            ("  foto   |  x ", "  foto   |  x ", ""),
+            ("content:contrato", "", "contrato"),
+            ("Conteúdo:AÇÃO ext:txt", "ext:txt", "acao"),
+            ("a conteudo:\"duas palavras\" b", "a b", "duas palavras"),
+            ("content: solto resto", "resto", "solto"),
+            ("content:a content:b", "", "(a b)"),
+            ("content:a|content:b c", "c", "(a|b)"),
+            ("content:a | content:b | content:c", "", "(a|b|c)"),
+            ("x !content:a", "x", "!a"),
+            ("!!content:a", "", "a"),
+            ("utf8content:a utf16content:b", "", "(Utf8:a Utf16:b)"),
+            ("ansicontent:a", "", "Ansi:a"),
+            // Grupos.
+            ("<content:a content:b>|content:c d", "d", "((a b)|c)"),
+            ("!<content:a|content:b>", "", "!(a|b)"),
+            ("(content:a | content:b) d", "d", "(a|b)"),
+            ("<a|b> content:c", "<a|b>", "c"),
+            ("<size:>1gb a> content:c", "<size:>1gb a>", "c"),
+            ("foto (1).jpg content:c", "foto (1).jpg", "c"),
+            // Entre aspas é um texto, e não um termo.
+            ("\"content:a\" b", "\"content:a\" b", ""),
+            (
+                "c:\\\"program files\"\\x content:a",
+                "c:\\\"program files\"\\x",
+                "a",
+            ),
+            // A pessoa ainda está escrevendo.
+            ("a content:", "a", ""),
+            ("a !content:", "a", ""),
+            ("a content:\"dua", "a", "dua"),
+            ("content:a|", "", "a"),
+            ("content:a|content:", "", "a"),
+            ("content:\"\"", "", ""),
+            ("", "", ""),
+        ] {
+            assert_eq!(parts(text), (rest.to_owned(), wants.to_owned()), "{text}");
+        }
+    }
+
+    /// Um lado do `|` só o serviço sabe e o outro só quem abre o arquivo, e nenhum dos dois consegue juntar.
+    #[test]
+    fn opcao_que_mistura_os_dois_nao_e_entendida() {
+        for (text, wrong) in [
+            ("foto|content:a", "foto|content:a"),
+            ("x content:a | foto y", "content:a | foto"),
+            ("b <foto content:a>", "<foto content:a>"),
+        ] {
+            assert_eq!(divide(text).unclear.as_deref(), Some(wrong), "{text}");
+        }
+    }
+
+    #[test]
+    fn resposta_sai_assim_que_da_para_saber() {
+        use Known::*;
+        let judge = |text: &str, known: &[(&str, Known)]| {
+            divide(text).wants.unwrap().judge(&mut |want| {
+                let Want::Content(_, text) = want;
+                let found = known.iter().find(|k| k.0.as_bytes() == text);
+                found.map_or(Pending, |k| k.1)
+            })
+        };
+        let all = "content:a content:b";
+        assert_eq!(judge(all, &[("a", No)]), No);
+        assert_eq!(judge(all, &[("a", Yes)]), Pending);
+        assert_eq!(judge(all, &[("a", Yes), ("b", Yes)]), Yes);
+        assert_eq!(judge(all, &[("a", Never)]), Pending);
+        assert_eq!(judge(all, &[("a", Never), ("b", No)]), No);
+        assert_eq!(judge(all, &[("a", Never), ("b", Yes)]), Never);
+        let any = "content:a|content:b";
+        assert_eq!(judge(any, &[("a", Yes)]), Yes);
+        assert_eq!(judge(any, &[("a", No)]), Pending);
+        assert_eq!(judge(any, &[("a", No), ("b", No)]), No);
+        // De um arquivo que não dá para ler também não se diz que ele não tem o texto.
+        assert_eq!(judge("!content:a", &[("a", Never)]), Never);
+        assert_eq!(judge("!content:a", &[("a", No)]), Yes);
+    }
+}

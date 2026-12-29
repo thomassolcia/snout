@@ -36,6 +36,8 @@ pub enum Command {
     Limit(What, usize),
     /// Só os arquivos com outro igual, ligado e desligado pelo próprio texto da busca.
     Repeated,
+    /// Começa a busca de um texto dentro dos arquivos.
+    Inside,
     /// Repete uma busca guardada, contando da mais nova.
     Again(usize),
     KeepHistory,
@@ -140,6 +142,7 @@ const SEARCH: &[Entry] = &[
     Sub(Sub::Size),
     Sub(Sub::Date),
     Item(Repeated),
+    Item(Inside),
     Line,
     Sub(Sub::History),
 ];
@@ -317,6 +320,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Only(kind) => t.filters[filter_place(kind)],
         Limit(what, at) => limit(t, what, at).0,
         Repeated => t.repeated.0,
+        Inside => t.inside.0,
         // O texto destas é a própria busca.
         Again(_) | Command::Favorite(_) => "",
         KeepHistory => t.keep_history,
@@ -427,6 +431,7 @@ fn symbol(command: Command) -> u16 {
         RemoveFavorite => sign::STAR_OFF,
         Organize => sign::ORGANIZE,
         Repeated => sign::REPEATED,
+        Inside => sign::INSIDE,
         As(Look::Details) => sign::DETAILS,
         As(Look::Medium) => sign::MEDIUM,
         As(Look::Large) => sign::LARGE,
@@ -833,6 +838,7 @@ impl App {
                 let is_on = self.state(Repeated).1;
                 self.limit(What::Repeated, if is_on { "" } else { text().repeated.1 });
             }
+            Inside => self.look_inside(),
             Again(at) => {
                 if let Some(search) = history::load(SETTINGS).get(at) {
                     self.write(search);

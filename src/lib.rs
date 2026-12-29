@@ -22,6 +22,8 @@ pub mod index;
 pub mod journal;
 pub mod kind;
 pub mod listing;
+#[cfg(windows)]
+pub mod local;
 pub mod map;
 #[cfg(windows)]
 pub mod memory;
@@ -44,6 +46,8 @@ pub mod server;
 pub mod service;
 #[cfg(windows)]
 pub mod setup;
+#[cfg(windows)]
+pub mod sieve;
 pub mod terms;
 #[cfg(windows)]
 pub mod text;

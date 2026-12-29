@@ -12,6 +12,15 @@ pub struct Text {
     pub nothing_in: &'static str,
     /// Um termo como `tamanho:` ou `data:` escrito de um jeito que o Snout não conhece.
     pub unclear: &'static str,
+    /// Um `|` com um termo que o índice sabe responder de um lado e um que precisa abrir os arquivos do outro.
+    pub mixed: &'static str,
+    /// Enquanto os arquivos são lidos, com quantos já foram e quantos são. Depois, quantos não deu para ler.
+    pub looking: &'static str,
+    pub unread: &'static str,
+    pub unread_many: &'static str,
+    pub look_failed: &'static str,
+    pub no_reader: &'static str,
+    pub nothing_read: &'static str,
 
     /// Arquivo, Editar, Exibir, Pesquisar, Favoritos e Ajuda.
     pub bar: [&'static str; 6],
@@ -109,6 +118,7 @@ pub struct Text {
     pub sizes: [(&'static str, &'static str); 7],
     pub dates: [(&'static str, &'static str); 7],
     pub repeated: (&'static str, &'static str),
+    pub inside: (&'static str, &'static str),
     /// Os tipos na ordem de `Kind`, com o lugar da extensão.
     pub kinds: [&'static str; 9],
 
@@ -211,6 +221,13 @@ static PORTUGUESE: Text = Text {
     nothing: "Nada encontrado.",
     nothing_in: "Nada encontrado em *.",
     unclear: "Não entendi “*”. Aperte F1 para ver exemplos.",
+    mixed: "Em “*”, os dois lados do | precisam ser termos do mesmo tipo.",
+    looking: "Lendo os arquivos: * de #",
+    unread: "1 não pôde ser lido",
+    unread_many: "* não puderam ser lidos",
+    look_failed: "Não deu para ler o conteúdo dos arquivos. Busque de novo.",
+    no_reader: "o leitor de documentos do Windows não abriu",
+    nothing_read: "Nada encontrado no que deu para ler",
 
     bar: [
         "&Arquivo",
@@ -342,6 +359,7 @@ static PORTUGUESE: Text = Text {
         ("Este &ano", "data:ano"),
     ],
     repeated: ("&Arquivos repetidos", "repetidos:"),
+    inside: ("Te&xto dentro dos arquivos…", "conteúdo:\"\""),
     kinds: [
         "Pasta",
         "Documento *",
@@ -427,10 +445,16 @@ static PORTUGUESE: Text = Text {
         },
         Lesson {
             title: "Tudo junto",
-            examples: &[(
-                "praia ext:jpg data:2024 tamanho:>2mb",
-                "fotos JPG de 2024, com praia no nome e mais de 2 MB",
-            )],
+            examples: &[
+                (
+                    "praia ext:jpg data:2024 tamanho:>2mb",
+                    "fotos JPG de 2024, com praia no nome e mais de 2 MB",
+                ),
+                (
+                    "ext:pdf;docx conteúdo:\"nota fiscal\"",
+                    "PDF e DOCX com nota fiscal no texto, lidos um a um",
+                ),
+            ],
         },
     ],
     help_keys: "Alt+↓ mostra as últimas buscas, e Ctrl+D guarda a atual nos favoritos.",
@@ -490,6 +514,13 @@ static ENGLISH: Text = Text {
     nothing: "Nothing found.",
     nothing_in: "Nothing found in *.",
     unclear: "I don't understand “*”. Press F1 to see examples.",
+    mixed: "In “*”, both sides of the | need to be terms of the same kind.",
+    looking: "Reading files: * of #",
+    unread: "1 couldn't be read",
+    unread_many: "* couldn't be read",
+    look_failed: "Couldn't read what's inside the files. Search again.",
+    no_reader: "the Windows document reader didn't start",
+    nothing_read: "Nothing found in what could be read",
 
     bar: ["&File", "&Edit", "&View", "&Search", "F&avorites", "&Help"],
     open: "&Open",
@@ -614,6 +645,7 @@ static ENGLISH: Text = Text {
         ("This y&ear", "date:year"),
     ],
     repeated: ("Dup&licate files", "dupe:name;size"),
+    inside: ("Te&xt inside files…", "content:\"\""),
     kinds: [
         "Folder",
         "* document",
@@ -699,10 +731,16 @@ static ENGLISH: Text = Text {
         },
         Lesson {
             title: "All together",
-            examples: &[(
-                "beach ext:jpg date:2024 size:>2mb",
-                "JPG photos from 2024, with beach in the name and over 2 MB",
-            )],
+            examples: &[
+                (
+                    "beach ext:jpg date:2024 size:>2mb",
+                    "JPG photos from 2024, with beach in the name and over 2 MB",
+                ),
+                (
+                    "ext:pdf;docx content:\"tax return\"",
+                    "PDF and DOCX with tax return in the text, read one by one",
+                ),
+            ],
         },
     ],
     help_keys: "Alt+↓ shows your latest searches, and Ctrl+D adds this one to favorites.",
@@ -788,6 +826,7 @@ pub fn text() -> &'static Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::local::divide;
     use crate::search::Query;
     use crate::terms::{Same, What, repeated, split};
 
@@ -827,7 +866,9 @@ mod tests {
             assert!(meanings.all(|(_, meaning)| !meaning.is_empty()));
             let cited = cited.map(|(_, term)| term);
             for term in examples.into_iter().chain(cited).chain(ready) {
-                assert_eq!(Query::parse(term).unclear(), None, "{term}");
+                let parts = divide(term);
+                assert_eq!(parts.unclear, None, "{term}");
+                assert_eq!(Query::parse(&parts.rest).unclear(), None, "{term}");
             }
             for (list, what) in [(t.sizes, What::Size), (t.dates, What::Modified)] {
                 assert_eq!(list[0].1, "");

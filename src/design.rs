@@ -137,6 +137,8 @@ pub mod sign {
     pub const SIZE: u16 = 0xED5E;
     pub const DATE: u16 = 0xE787;
     pub const REPEATED: u16 = 0xE81E;
+    /// Uma folha com uma lupa.
+    pub const INSIDE: u16 = 0xE8BC;
     pub const HISTORY: u16 = 0xE81C;
     pub const STAR_OFF: u16 = 0xE8D9;
     pub const ORGANIZE: u16 = 0xE70F;

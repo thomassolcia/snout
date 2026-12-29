@@ -15,6 +15,7 @@ use crate::journal::{
 };
 use crate::kind::{Kind, extension};
 use crate::listing::{self, Listing};
+use crate::local::divide;
 use crate::mft::fake;
 use crate::protocol::{
     Ask, Keep, MAX_REPLY, Reply, Request, Results, Search, read_message, write_message,
@@ -1405,7 +1406,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
     ];
     // Na ordem da tela, as linhas do disco que cada exemplo acha. Uma pasta tem o tamanho do que há dentro dela, e as duas últimas são os próprios discos.
     const DISKS: [&str; 2] = ["C:", "D:"];
-    let expected: [&[usize]; 19] = [
+    let expected: [&[usize]; 20] = [
         &[1, 3],
         &[0, 1, 3, 4, 5],
         &[0, 5],
@@ -1425,6 +1426,8 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         &[7, 8, 9],
         &[3],
         &[3],
+        // O índice só responde pela extensão. O texto quem confere é a peneira.
+        &[6, 10],
     ];
     let english = [
         ("fotos", "photos"),
@@ -1479,7 +1482,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         let examples = t.lessons.iter().flat_map(|lesson| lesson.examples);
         assert_eq!(examples.clone().count(), expected.len());
         for ((example, meaning), expected) in examples.zip(expected) {
-            let hits = catalog.search(&Query::read(example, &calendar));
+            let hits = catalog.search(&Query::read(&divide(example).rest, &calendar));
             let mut found: Vec<String> = hits
                 .page(0..hits.len())
                 .into_iter()

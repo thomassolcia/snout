@@ -1,4 +1,4 @@
-//! A janela do Snout. Ela pergunta tudo ao serviço, e por isso roda sem administrador. Arquivo mesmo ela só abre para as miniaturas da grade e para o painel de visualização, com as permissões de quem está usando.
+//! A janela do Snout. Ela pergunta tudo ao serviço, e por isso roda sem administrador. Arquivo mesmo ela só abre para as miniaturas da grade e para o painel de visualização, com as permissões de quem está usando. Quem lê o conteúdo de muitos é um processo à parte, com as mesmas permissões.
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
@@ -33,6 +33,8 @@ mod settings;
 #[cfg(windows)]
 mod shell;
 #[cfg(windows)]
+mod sift;
+#[cfg(windows)]
 mod thumbs;
 #[cfg(windows)]
 mod uninstall;
@@ -40,10 +42,11 @@ mod uninstall;
 mod window;
 
 #[cfg(windows)]
-use snout::{hotkey, setup};
+use snout::{hotkey, process, setup, sieve};
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
+    process::keep_quiet();
     let mut args = std::env::args().skip(1);
     let result = match args.next().as_deref() {
         Some("--uninstall") => uninstall::run(),
@@ -52,6 +55,8 @@ fn main() -> std::process::ExitCode {
             std::process::exit(picker::ask(args).map_or_else(|e| setup::code(&e), |()| 0))
         }
         Some(pdf::ARGUMENT) => pdf::answer(args),
+        Some(sieve::SIEVE) => sieve::sieve(),
+        Some(sieve::HAND) => sieve::hand(),
         Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
         _ => window::run(),
     };
