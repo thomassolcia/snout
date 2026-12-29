@@ -56,6 +56,8 @@ pub enum Command {
     Preview,
     OnTop,
     Search,
+    /// O que foi criado, renomeado, movido ou apagado há pouco.
+    Latest,
     Help,
     About,
     Options,
@@ -154,6 +156,7 @@ const SEARCH: &[Entry] = &[
     Line,
     Sub(Sub::Comparing),
     Sub(Sub::History),
+    Item(Latest),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(About)];
 /// Os favoritos mudam, então o menu deles só é preenchido ao abrir. Sem nada dentro o Windows nem o abriria.
@@ -376,6 +379,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Preview => t.preview,
         OnTop => t.on_top,
         Search => t.go_search,
+        Latest => t.latest,
         Help => t.help,
         About => t.about,
         Options => t.options,
@@ -416,6 +420,7 @@ fn shortcut(command: Command) -> &'static str {
         Compare(Manner::Path) => "Ctrl+U",
         Compare(Manner::Regex) => "Ctrl+R",
         Search => "Ctrl+F",
+        Latest => "Ctrl+J",
         AddFavorite | RemoveFavorite => "Ctrl+D",
         Organize => "Ctrl+Shift+D",
         Help => "F1",
@@ -484,6 +489,7 @@ fn symbol(command: Command) -> u16 {
         Preview => sign::PANE,
         OnTop => sign::PIN,
         Search => LENS,
+        Latest => sign::LATEST,
         Help => sign::HELP,
         About => sign::ABOUT,
         Options => sign::OPTIONS,
@@ -923,6 +929,7 @@ impl App {
             Preview => self.toggle_pane(),
             OnTop => self.keep_on_top(!self.is_on_top.get()),
             Search => self.focus_search(),
+            Latest => self.latest(),
             Help => self.help(),
             About => {
                 let version = env!("CARGO_PKG_VERSION");

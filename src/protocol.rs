@@ -33,6 +33,8 @@ pub const PIECE: usize = 256 << 10;
 const _: () = assert!(4 + (32 << 10) * 3 + PIECE < MAX_RANGES * 8);
 /// Linhas na lista do que mudou por último.
 pub const MAX_NEWS: u32 = 1000;
+/// Nela também ficam de fora as pastas do Windows e dos programas.
+pub const MAX_NEWS_WITHOUT: usize = MAX_WITHOUT + 5;
 /// Um caminho do Windows tem até 32 mil letras, e a resposta precisa caber mesmo que todas as linhas sejam assim.
 pub const MAX_REPLY: usize = 64 << 20;
 
@@ -408,7 +410,7 @@ impl Request {
                 is_last: descending != 0,
             },
             10 => Ask::News {
-                without: from.folders(MAX_WITHOUT)?,
+                without: from.folders(MAX_NEWS_WITHOUT)?,
                 words: from.words()?,
             },
             _ => return None,

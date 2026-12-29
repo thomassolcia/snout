@@ -14,6 +14,7 @@ mod form;
 mod grid;
 mod help;
 mod highlight;
+mod latest;
 mod menu;
 mod options;
 mod organize;
@@ -2059,6 +2060,7 @@ impl App {
             VK_P if ctrl && !shift => self.options(),
             VK_P if ctrl => self.toggle_pane(),
             VK_S if ctrl && !shift => self.export(),
+            VK_J if ctrl && !shift => self.latest(),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {
                 self.walk(message.wParam as VIRTUAL_KEY);
             }

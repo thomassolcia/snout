@@ -115,6 +115,16 @@ Um valor sozinho vale o arredondado: `tamanho:10mb` acha de 9,5 a 10,5 MB. Se o 
 
 O tamanho de uma pasta é a soma do que há nela, então `tamanho:>1gb` traz também as pastas grandes. `arquivo:` deixa só os arquivos.
 
+### Mudanças recentes
+
+Ctrl+J, ou o fim do menu Pesquisar, abre uma lista do que foi criado, renomeado, movido, mandado para a Lixeira ou apagado, do mais novo para o mais antigo. O campo procura no nome e na pasta, de agora e de antes, e `!palavra` tira o que tiver a palavra. Enter mostra o item na pasta dele ou, se ele não existe mais, só a pasta.
+
+O Snout não guarda esse passado. O NTFS já o anota no diário, e o serviço lê os últimos 16 MB de cada um na hora em que alguém abre a lista, o que leva uns 70 ms aqui e não deixa nada na memória. Quanto tempo isso cobre depende do movimento do disco, e uma compilação grande enche tudo em pouco tempo. Discos sem diário e pastas de rede ficam de fora.
+
+O diário anota muito mais do que interessa. Um arquivo que durou menos de um minuto não aparece, nem a troca que os programas fazem ao salvar, gravando ao lado e pondo o novo no lugar do original. As pastas do Windows e dos programas, com o AppData, só entram marcando a caixa.
+
+Um arquivo apagado não tem mais permissões que digam quem podia vê-lo, então quem responde por ele é a pasta em que estava. Só aparece o que aconteceu numa pasta que ainda existe e que o Windows deixa aquela pessoa abrir. De um arquivo que saiu de uma pasta aberta para uma fechada, ela só fica sabendo que ele não está mais lá.
+
 ### Ver sem abrir
 
 ![O painel ao lado da lista, com a foto selecionada](docs/janela-painel.png)
@@ -336,6 +346,7 @@ O que mais se usa no campo de busca. A lista completa está em [docs/busca.md](d
 | Alt+↓ | mostra as últimas buscas |
 | Ctrl+D | põe a busca atual nos favoritos, ou tira |
 | Ctrl+Shift+D | organiza os favoritos |
+| Ctrl+J | mostra as mudanças recentes |
 | Ctrl+S | exporta a lista |
 | Ctrl+P | abre as opções |
 | Tab | passa pela busca, pelos filtros, pela lista e pelo texto do painel |
@@ -370,6 +381,8 @@ O mesmo disco falso testa o serviço, com a conversa passando por um pipe de ver
 O mesmo disco falso também faz o papel do que não tem diário: ele muda ao acaso, é relido inteiro e comparado com o índice, entra e sai enquanto o outro segue em dia, e o resultado passa pela mesma conferência direta. A rede é testada com duas pessoas ligadas ao mesmo serviço: o que uma pôs não pode aparecer para a outra em busca nenhuma, uma lista estragada não derruba a que já valia, e religar o serviço não perde nada.
 
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
+
+A lista das mudanças recentes também sai do disco falso, e é comparada com o que alguém que soubesse de cor cada pasta contaria, inclusive depois de um registro apagado passar a ser de outra pasta. Duas pastas de verdade, uma aberta e uma que não deixa olhar dentro, conferem que a permissão perguntada é a da pessoa e não a do serviço.
 
 O começo dos dias é conferido no fuso deste computador, um a cada três de 1995 a 2038, contra a data que o Windows mostra, porque com horário de verão a meia-noite pode nem existir. E toda data que a lista mostra, em cinco regiões, tem de achar o próprio arquivo quando copiada para a busca.
 

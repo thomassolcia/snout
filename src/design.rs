@@ -67,8 +67,12 @@ pub const PANEL_SIZE: (i32, i32) = (500, 264);
 pub const OPTIONS_WIDE: i32 = 560;
 pub const ORGANIZE_WIDE: i32 = 620;
 pub const HELP_WIDE: i32 = 880;
+pub const LATEST_WIDE: i32 = 880;
 /// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
 pub const EXAMPLE_WIDE: i32 = 148;
+/// O lugar do que houve e o de quando foi, na lista do que mudou por último.
+pub const EVENT_WIDE: i32 = 108;
+pub const WHEN_WIDE: i32 = 132;
 
 /// A coluna mais estreita que ainda se lê, a dica mais larga que ainda se lê sem perder a linha, e o menor campo para renomear.
 pub const COLUMN_LEAST: i32 = 160;
@@ -141,6 +145,7 @@ pub mod sign {
     pub const COMPARING: u16 = 0xE8D2;
     pub const STAR_OFF: u16 = 0xE8D9;
     pub const ORGANIZE: u16 = 0xE70F;
+    pub const LATEST: u16 = 0xE823;
 }
 
 /// Quanto cada texto é maior que a letra do Windows, como fração: o da lista, o das telas, o do campo de busca e o título de um aviso.
