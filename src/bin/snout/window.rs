@@ -1344,17 +1344,21 @@ impl App {
             ..Default::default()
         };
         self.with_font(dc, 1, || {
-            let (wide, tall) = (paint::width(dc, &units), paint::height(dc));
-            let gap = self.scale(LARGE);
-            let top = ((area.bottom - side - gap - tall) * 2 / 5).max(self.scale(LARGE));
-            let left = ((area.right - wide) / 2).max(self.scale(MARGIN));
-            let line = RECT {
-                left,
-                top: top + side + gap,
-                right: area.right - self.scale(MARGIN),
-                bottom: top + side + gap + tall,
-            };
-            paint::text(dc, &line, &units, &[], ink);
+            let (margin, gap, tall) = (self.scale(MARGIN), self.scale(LARGE), paint::height(dc));
+            // Numa janela estreita, o porquê é o que não pode ficar cortado.
+            let lines = paint::lines(dc, &units, area.right - margin * 2, 4);
+            let deep = tall * lines.len() as i32;
+            let top = ((area.bottom - side - gap - deep) * 2 / 5).max(gap);
+            for (at, units) in lines.into_iter().enumerate() {
+                let top = top + side + gap + tall * at as i32;
+                let line = RECT {
+                    left: ((area.right - paint::width(dc, units)) / 2).max(margin),
+                    top,
+                    right: area.right - margin,
+                    bottom: top + tall,
+                };
+                paint::text(dc, &line, units, &[], ink);
+            }
             // SAFETY: o ícone é criado, usado e apagado aqui.
             unsafe {
                 let icon = load_icon(side);
