@@ -314,7 +314,7 @@ cargo run --example pasta -- C:\alguma\pasta
 cargo run
 ```
 
-Na versão de desenvolvimento, `SNOUT_TEMA=claro` ou `escuro` e `SNOUT_IDIOMA=ingles` mostram o outro tema e o outro idioma sem mexer no Windows, `SNOUT_ESCALA=150` mostra tudo como num monitor a 150%, e `SNOUT_MESA` diz em que pasta criar os atalhos, para não encher a área de trabalho.
+Na versão de desenvolvimento, `SNOUT_TEMA=claro` ou `escuro` e `SNOUT_IDIOMA=ingles` mostram o outro tema e o outro idioma sem mexer no Windows, `SNOUT_TEMA` também aceita `aquatico`, `deserto`, `crepusculo` e `noturno`, com as cores dos temas de contraste do Windows 11, `SNOUT_ESCALA=150` mostra tudo como num monitor a 150%, e `SNOUT_MESA` diz em que pasta criar os atalhos, para não encher a área de trabalho.
 
 O motor também funciona pela linha de comando, com `index`, `search` e `watch`. `cargo run --release --bin snout-service` mostra como usar cada um.
 

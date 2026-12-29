@@ -24,7 +24,7 @@ O grifo do trecho encontrado é o caso mais delicado, porque se repete em todas 
 | `mark`, `on_mark` | `#4D3D1E`, `#FFD98C` | `#FFE7B8`, `#5E3D00` | trecho encontrado |
 | `select`, `on_select` | `#5A4722`, `#FFFFFF` | `#FFE1A6`, `#26231E` | texto marcado num campo |
 
-Todo texto tem contraste de pelo menos 4,5 com o fundo em que aparece, e isso também é conferido por teste. No alto contraste do Windows nada disso vale: as cores são as que a pessoa escolheu.
+Todo texto tem contraste de pelo menos 4,5 com o fundo em que aparece, e isso também é conferido por teste. No alto contraste do Windows as cores são as que a pessoa escolheu, e o que cabe a nós é só não juntar duas que não foram feitas uma para a outra. Um teste confere isso com os quatro temas de contraste que vêm no Windows 11.
 
 ## Espaços e alturas
 
