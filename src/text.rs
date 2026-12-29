@@ -21,6 +21,17 @@ pub struct Text {
     pub look_failed: &'static str,
     pub no_reader: &'static str,
     pub nothing_read: &'static str,
+    pub own_fields: [&'static str; 8],
+    pub more_columns: &'static str,
+    pub more_title: &'static str,
+    pub more_note: &'static str,
+    pub more_keys: &'static str,
+    pub more_find: &'static str,
+    pub more_none: &'static str,
+    pub more_full: &'static str,
+    pub more_failed: &'static str,
+    /// Como o leitor de tela diz uma coluna que já aparece.
+    pub more_checked: &'static str,
 
     /// Arquivo, Editar, Exibir, Pesquisar, Favoritos e Ajuda.
     pub bar: [&'static str; 6],
@@ -228,6 +239,25 @@ static PORTUGUESE: Text = Text {
     look_failed: "Não deu para ler o conteúdo dos arquivos. Busque de novo.",
     no_reader: "o leitor de documentos do Windows não abriu",
     nothing_read: "Nada encontrado no que deu para ler",
+    own_fields: [
+        "Largura",
+        "Altura",
+        "Dimensões",
+        "Taxa de bits",
+        "CRC-32",
+        "MD5",
+        "SHA-1",
+        "SHA-256",
+    ],
+    more_columns: "Ma&is colunas…",
+    more_title: "Mais colunas",
+    more_note: "O que o Windows sabe dizer de cada arquivo. Cada coluna aparece assim que é marcada.",
+    more_keys: "Espaço marca e desmarca. O nome à direita serve na busca: prop:System.Author:ana",
+    more_find: "Procurar uma coluna",
+    more_none: "Nenhuma coluna com esse nome.",
+    more_full: "Já há * destas colunas. Desmarque uma para pôr outra.",
+    more_failed: "O Windows não disse quais são as propriedades. Feche e tente de novo.",
+    more_checked: "*, marcada",
 
     bar: [
         "&Arquivo",
@@ -521,6 +551,25 @@ static ENGLISH: Text = Text {
     look_failed: "Couldn't read what's inside the files. Search again.",
     no_reader: "the Windows document reader didn't start",
     nothing_read: "Nothing found in what could be read",
+    own_fields: [
+        "Width",
+        "Height",
+        "Dimensions",
+        "Bit rate",
+        "CRC-32",
+        "MD5",
+        "SHA-1",
+        "SHA-256",
+    ],
+    more_columns: "Mo&re columns…",
+    more_title: "More columns",
+    more_note: "What Windows can tell about each file. A column shows up as soon as you check it.",
+    more_keys: "Space checks and unchecks. Search by the name on the right: prop:System.Author:ana",
+    more_find: "Find a column",
+    more_none: "No column with that name.",
+    more_full: "There are already * of these columns. Uncheck one to add another.",
+    more_failed: "Windows didn't say which properties there are. Close this and try again.",
+    more_checked: "*, checked",
 
     bar: ["&File", "&Edit", "&View", "&Search", "F&avorites", "&Help"],
     open: "&Open",
@@ -826,6 +875,7 @@ pub fn text() -> &'static Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calendar::Calendar;
     use crate::local::divide;
     use crate::search::Query;
     use crate::terms::{Same, What, repeated, split};
@@ -866,7 +916,7 @@ mod tests {
             assert!(meanings.all(|(_, meaning)| !meaning.is_empty()));
             let cited = cited.map(|(_, term)| term);
             for term in examples.into_iter().chain(cited).chain(ready) {
-                let parts = divide(term);
+                let parts = divide(term, &Calendar::now(Default::default()));
                 assert_eq!(parts.unclear, None, "{term}");
                 assert_eq!(Query::parse(&parts.rest).unclear(), None, "{term}");
             }

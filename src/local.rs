@@ -1,9 +1,12 @@
-//! Os termos da busca que o índice não sabe responder, porque dependem de abrir o arquivo: `conteúdo:contrato`, por exemplo.
+//! Os termos da busca que o índice não sabe responder, porque dependem de abrir o arquivo: `conteúdo:contrato` e `largura:>1920`, por exemplo.
 //!
 //! O serviço nunca abre um arquivo em nome de alguém. Por isso o texto da busca é dividido aqui: o que o índice responde vai para ele, e o resto vira uma [`Expr`], que um processo da própria pessoa resolve olhando só o que já foi achado.
 
+use crate::calendar::Calendar;
 use crate::content::Coding;
 use crate::fold::folded;
+use crate::measure::{Measure, Test};
+use crate::property;
 use std::ops::Range;
 
 /// Uma coisa que só se sabe abrindo o arquivo.
@@ -11,6 +14,8 @@ use std::ops::Range;
 pub enum Want {
     /// Ter este texto dentro, já em minúsculas e sem acento.
     Content(Coding, Vec<u8>),
+    /// Ter esta propriedade com um valor assim.
+    Fact(String, Test),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,16 +84,29 @@ pub struct Parts {
     /// O que vai para o serviço.
     pub rest: String,
     pub wants: Option<Expr>,
-    /// O trecho que não deu para entender.
+    /// O trecho que não deu para entender, e se foi por misturar os dois lados num `|`.
     pub unclear: Option<String>,
+    pub is_mixed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Name {
     Content(Coding),
+    Fact(&'static str, Measure),
+    /// `propriedade:System.Author:maria`, para as que não têm uma palavra só delas.
+    Any,
 }
 
-const NAMES: [(&str, Name); 8] = [
+const fn text(field: &'static str) -> Name {
+    Name::Fact(field, Measure::Text)
+}
+
+const fn count(field: &'static str) -> Name {
+    Name::Fact(field, Measure::Number)
+}
+
+/// Como em `terms.rs`, as palavras valem nas duas línguas, e são as do Everything onde ele tem uma.
+const NAMES: [(&str, Name); 103] = [
     ("content", Name::Content(Coding::Any)),
     ("conteudo", Name::Content(Coding::Any)),
     ("utf8content", Name::Content(Coding::Utf8)),
@@ -97,6 +115,131 @@ const NAMES: [(&str, Name); 8] = [
     ("ansicontent", Name::Content(Coding::Ansi)),
     ("asciicontent", Name::Content(Coding::Ansi)),
     ("unicodecontent", Name::Content(Coding::Utf16)),
+    ("propriedade", Name::Any),
+    ("property", Name::Any),
+    ("prop", Name::Any),
+    ("width", count(property::WIDTH)),
+    ("largura", count(property::WIDTH)),
+    ("height", count(property::HEIGHT)),
+    ("altura", count(property::HEIGHT)),
+    (
+        "dimensions",
+        Name::Fact(property::DIMENSIONS, Measure::Dimensions),
+    ),
+    (
+        "dimensoes",
+        Name::Fact(property::DIMENSIONS, Measure::Dimensions),
+    ),
+    ("bitdepth", count("System.Image.BitDepth")),
+    ("profundidade", count("System.Image.BitDepth")),
+    ("orientation", text("System.Photo.Orientation")),
+    ("orientacao", text("System.Photo.Orientation")),
+    ("camera", text("System.Photo.CameraModel")),
+    ("cameramodel", text("System.Photo.CameraModel")),
+    ("cameramaker", text("System.Photo.CameraManufacturer")),
+    ("fabricante", text("System.Photo.CameraManufacturer")),
+    ("lens", text("System.Photo.LensModel")),
+    ("lente", text("System.Photo.LensModel")),
+    ("iso", count("System.Photo.ISOSpeed")),
+    ("aperture", count("System.Photo.FNumber")),
+    ("fnumber", count("System.Photo.FNumber")),
+    ("abertura", count("System.Photo.FNumber")),
+    ("exposure", count("System.Photo.ExposureTime")),
+    ("exposicao", count("System.Photo.ExposureTime")),
+    ("focallength", count("System.Photo.FocalLength")),
+    ("distanciafocal", count("System.Photo.FocalLength")),
+    (
+        "datetaken",
+        Name::Fact("System.Photo.DateTaken", Measure::Date),
+    ),
+    ("dt", Name::Fact("System.Photo.DateTaken", Measure::Date)),
+    (
+        "tirada",
+        Name::Fact("System.Photo.DateTaken", Measure::Date),
+    ),
+    (
+        "duration",
+        Name::Fact("System.Media.Duration", Measure::Duration),
+    ),
+    (
+        "length",
+        Name::Fact("System.Media.Duration", Measure::Duration),
+    ),
+    (
+        "duracao",
+        Name::Fact("System.Media.Duration", Measure::Duration),
+    ),
+    ("bitrate", Name::Fact(property::BITRATE, Measure::Bitrate)),
+    (
+        "taxadebits",
+        Name::Fact(property::BITRATE, Measure::Bitrate),
+    ),
+    ("samplerate", count("System.Audio.SampleRate")),
+    ("amostragem", count("System.Audio.SampleRate")),
+    ("channels", count("System.Audio.ChannelCount")),
+    ("canais", count("System.Audio.ChannelCount")),
+    (
+        "framerate",
+        Name::Fact("System.Video.FrameRate", Measure::Frames),
+    ),
+    ("fps", Name::Fact("System.Video.FrameRate", Measure::Frames)),
+    (
+        "quadros",
+        Name::Fact("System.Video.FrameRate", Measure::Frames),
+    ),
+    ("title", text("System.Title")),
+    ("titulo", text("System.Title")),
+    ("artist", text("System.Music.Artist")),
+    ("artista", text("System.Music.Artist")),
+    ("albumartist", text("System.Music.AlbumArtist")),
+    ("artistadoalbum", text("System.Music.AlbumArtist")),
+    ("album", text("System.Music.AlbumTitle")),
+    ("composer", text("System.Music.Composer")),
+    ("compositor", text("System.Music.Composer")),
+    ("genre", text("System.Music.Genre")),
+    ("genero", text("System.Music.Genre")),
+    ("track", count("System.Music.TrackNumber")),
+    ("faixa", count("System.Music.TrackNumber")),
+    ("year", count("System.Media.Year")),
+    ("ano", count("System.Media.Year")),
+    ("director", text("System.Video.Director")),
+    ("diretor", text("System.Video.Director")),
+    ("comment", text("System.Comment")),
+    ("comentario", text("System.Comment")),
+    ("author", text("System.Author")),
+    ("autor", text("System.Author")),
+    ("subject", text("System.Subject")),
+    ("assunto", text("System.Subject")),
+    ("tags", text("System.Keywords")),
+    ("tag", text("System.Keywords")),
+    ("keywords", text("System.Keywords")),
+    ("marcas", text("System.Keywords")),
+    ("category", text("System.Category")),
+    ("categoria", text("System.Category")),
+    ("rating", count("System.SimpleRating")),
+    ("estrelas", count("System.SimpleRating")),
+    ("pages", count("System.Document.PageCount")),
+    ("paginas", count("System.Document.PageCount")),
+    ("words", count("System.Document.WordCount")),
+    ("palavras", count("System.Document.WordCount")),
+    ("slides", count("System.Document.SlideCount")),
+    ("company", text("System.Company")),
+    ("empresa", text("System.Company")),
+    ("copyright", text("System.Copyright")),
+    ("product", text("System.Software.ProductName")),
+    ("produto", text("System.Software.ProductName")),
+    ("description", text("System.FileDescription")),
+    ("descricao", text("System.FileDescription")),
+    ("version", text("System.FileVersion")),
+    ("fileversion", text("System.FileVersion")),
+    ("versao", text("System.FileVersion")),
+    ("productversion", text("System.Software.ProductVersion")),
+    ("versaodoproduto", text("System.Software.ProductVersion")),
+    ("crc32", text(property::CRC32)),
+    ("crc", text(property::CRC32)),
+    ("md5", text(property::MD5)),
+    ("sha1", text(property::SHA1)),
+    ("sha256", text(property::SHA256)),
 ];
 
 /// A palavra antes do `:` no começo deste texto, se for uma das daqui, e o tamanho dela com o `:`.
@@ -118,11 +261,14 @@ enum Node {
     Local(Option<Expr>),
     /// Um pouco de cada, e aí nenhum dos dois lados consegue responder sozinho.
     Mixed(Range<usize>),
+    /// O valor não faz sentido, como em `largura:azul`.
+    Odd(Range<usize>),
 }
 
 struct Scan<'a> {
     text: &'a str,
     at: usize,
+    calendar: &'a Calendar,
 }
 
 /// O que fecha um grupo.
@@ -204,10 +350,19 @@ impl Scan<'_> {
             );
         }
         if let Some((name, len)) = name_at(self.left()) {
+            let start = self.at;
             self.at += len;
             self.skip_spaces();
-            let value = self.value(end);
-            return Node::Local(read(name, &value).map(Expr::Want));
+            let mut value = self.value(end);
+            // Como em `largura:> 1920`, do jeito que `tamanho:` também aceita.
+            if value.ends_with(['>', '<', '=']) {
+                self.skip_spaces();
+                value += &self.value(end);
+            }
+            return match read(name, &value, self.calendar) {
+                Some(want) => Node::Local(want.map(Expr::Want)),
+                None => Node::Odd(start..self.at),
+            };
         }
         self.value(end);
         Node::Other
@@ -240,11 +395,27 @@ impl Scan<'_> {
     }
 }
 
-fn read(name: Name, value: &str) -> Option<Want> {
+/// O primeiro `None` quer dizer que não deu para entender o valor, e o de dentro que a pessoa ainda não o escreveu.
+fn read(name: Name, value: &str, calendar: &Calendar) -> Option<Option<Want>> {
+    let fact = |field: &str, measure: Measure, value: &str| {
+        let test = measure.read(value, calendar)?;
+        Some(test.map(|test| Want::Fact(field.to_owned(), test)))
+    };
     match name {
         Name::Content(coding) => {
             let text = folded(value.as_bytes());
-            (!text.is_empty()).then_some(Want::Content(coding, text))
+            Some((!text.is_empty()).then_some(Want::Content(coding, text)))
+        }
+        Name::Fact(field, measure) => fact(field, measure, value),
+        Name::Any => {
+            let Some((field, value)) = value.split_once(['=', ':']) else {
+                return Some(None);
+            };
+            let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-';
+            if field.is_empty() || field.len() > property::LONGEST || !field.chars().all(is_plain) {
+                return None;
+            }
+            fact(field, Measure::Any, value)
         }
     }
 }
@@ -271,6 +442,7 @@ fn join(place: Range<usize>, mut nodes: Vec<Node>, make: fn(Vec<Expr>) -> Expr) 
                 out.extend(expr);
             }
             Node::Mixed(place) => return Node::Mixed(place),
+            Node::Odd(place) => return Node::Odd(place),
         }
     }
     match (has_other, has_local) {
@@ -284,8 +456,12 @@ fn join(place: Range<usize>, mut nodes: Vec<Node>, make: fn(Vec<Expr>) -> Expr) 
 }
 
 /// Separa o que o serviço responde do que é preciso abrir os arquivos para saber.
-pub fn divide(text: &str) -> Parts {
-    let mut scan = Scan { text, at: 0 };
+pub fn divide(text: &str, calendar: &Calendar) -> Parts {
+    let mut scan = Scan {
+        text,
+        at: 0,
+        calendar,
+    };
     let clauses = scan.clauses(None);
     if clauses.iter().all(|clause| matches!(clause.1, Node::Other)) {
         return Parts {
@@ -305,6 +481,10 @@ pub fn divide(text: &str) -> Parts {
             }
             Node::Local(expr) => wants.extend(expr),
             Node::Mixed(place) => {
+                out.is_mixed |= out.unclear.is_none();
+                out.unclear.get_or_insert(text[place].to_owned());
+            }
+            Node::Odd(place) => {
                 out.unclear.get_or_insert(text[place].to_owned());
             }
         }
@@ -334,10 +514,15 @@ mod tests {
                     other => format!("{other:?}:{text}"),
                 }
             }
+            Expr::Want(Want::Fact(field, _)) => field.clone(),
             Expr::Not(inner) => format!("!{}", show(inner)),
             Expr::All(all) => many(all, " "),
             Expr::Any(any) => many(any, "|"),
         }
+    }
+
+    fn divide(text: &str) -> Parts {
+        super::divide(text, &Calendar::now(Default::default()))
     }
 
     fn parts(text: &str) -> (String, String) {
@@ -385,6 +570,21 @@ mod tests {
             ("content:a|content:", "", "a"),
             ("content:\"\"", "", ""),
             ("", "", ""),
+            // Propriedades.
+            ("Largura:>1920 ext:jpg", "ext:jpg", "Snout.Width"),
+            ("largura:> 1920 ext:jpg", "ext:jpg", "Snout.Width"),
+            ("a largura:", "a", ""),
+            ("a largura:>", "a", ""),
+            (
+                "artist:\"pink floyd\" content:x",
+                "",
+                "(System.Music.Artist x)",
+            ),
+            ("!artista:queen", "", "!System.Music.Artist"),
+            ("prop:System.Author=maria", "", "System.Author"),
+            ("propriedade:System.Author:maria", "", "System.Author"),
+            ("prop:System.Author", "", ""),
+            ("md5:9e107d9d", "", "Snout.MD5"),
         ] {
             assert_eq!(parts(text), (rest.to_owned(), wants.to_owned()), "{text}");
         }
@@ -398,7 +598,32 @@ mod tests {
             ("x content:a | foto y", "content:a | foto"),
             ("b <foto content:a>", "<foto content:a>"),
         ] {
-            assert_eq!(divide(text).unclear.as_deref(), Some(wrong), "{text}");
+            let parts = divide(text);
+            assert_eq!(parts.unclear.as_deref(), Some(wrong), "{text}");
+            assert!(parts.is_mixed, "{text}");
+        }
+    }
+
+    #[test]
+    fn valor_sem_sentido_e_apontado() {
+        for (text, wrong) in [
+            ("foto largura:azul", "largura:azul"),
+            ("a duração:\"dez minutos\" b", "duração:\"dez minutos\""),
+            ("x|largura:azul", "largura:azul"),
+            ("prop:\\=a", "prop:\\=a"),
+        ] {
+            let parts = divide(text);
+            assert_eq!(parts.unclear.as_deref(), Some(wrong), "{text}");
+            assert!(!parts.is_mixed, "{text}");
+        }
+    }
+
+    /// Uma palavra que valesse duas coisas dependeria da ordem da lista.
+    #[test]
+    fn cada_palavra_aparece_uma_vez_e_do_jeito_que_e_procurada() {
+        for (at, (word, _)) in NAMES.iter().enumerate() {
+            assert_eq!(folded(word.as_bytes()), word.as_bytes());
+            assert!(NAMES[..at].iter().all(|other| other.0 != *word), "{word}");
         }
     }
 
@@ -407,7 +632,9 @@ mod tests {
         use Known::*;
         let judge = |text: &str, known: &[(&str, Known)]| {
             divide(text).wants.unwrap().judge(&mut |want| {
-                let Want::Content(_, text) = want;
+                let Want::Content(_, text) = want else {
+                    unreachable!();
+                };
                 let found = known.iter().find(|k| k.0.as_bytes() == text);
                 found.map_or(Pending, |k| k.1)
             })

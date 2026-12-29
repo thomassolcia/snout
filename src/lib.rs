@@ -26,6 +26,8 @@ pub mod listing;
 pub mod local;
 pub mod map;
 #[cfg(windows)]
+pub mod measure;
+#[cfg(windows)]
 pub mod memory;
 pub mod mft;
 pub mod names;
@@ -38,6 +40,8 @@ pub mod pattern;
 pub mod pipe;
 #[cfg(windows)]
 pub mod process;
+#[cfg(windows)]
+pub mod property;
 pub mod protocol;
 pub mod scan;
 pub mod search;

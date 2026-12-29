@@ -361,10 +361,10 @@ impl Helper {
         })
     }
 
-    /// O que falta olhar da lista ditada `list`: a lista de onde ela saiu e as posições.
-    pub fn news(&self, list: u64) -> Option<(u64, Chosen)> {
+    /// O que falta olhar da lista ditada `list`: a lista de onde ela saiu, quantos itens há nela e as posições.
+    pub fn news(&self, list: u64) -> Option<(u64, u32, Chosen)> {
         match self.ask(Ask::News, list, 0..0)? {
-            Reply::News(base, _, places) => Some((base, places)),
+            Reply::News(base, total, places) => Some((base, total, places)),
             _ => None,
         }
     }

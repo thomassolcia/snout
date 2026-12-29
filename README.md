@@ -99,6 +99,14 @@ O serviço nunca abre um arquivo, porque ele roda como SYSTEM e mostraria a uma 
 
 Texto puro é reconhecido em UTF-8, UTF-16 e na codificação antiga do Windows. Documentos do Word, do Excel, do PowerPoint e do LibreOffice são abertos pelo próprio Snout. PDF, RTF, e-mails e os formatos antigos do Office passam pelos leitores que o Windows tem instalados, os mesmos da pesquisa do Explorer. Como alguns vêm de outros programas, eles trabalham num segundo processo, sem permissão de gravar nem de abrir outro programa e com limite de tempo e de memória. Um leitor que trava perde só aquele arquivo, e o rodapé diz quantos não puderam ser lidos. O que está só na nuvem não é baixado.
 
+### O que o arquivo diz de si
+
+`largura:>1920`, `duração:>10min`, `artista:caetano`, `câmera:canon` e `tirada:2024` olham o que há gravado dentro de fotos, músicas, vídeos e documentos, e `sha256:` acha o arquivo que tem aquela soma. Os nomes mais comuns têm uma palavra própria nos dois idiomas, e `prop:System.Author:ana` alcança qualquer outro que o Windows conheça. "Mais colunas…", no fim do menu das colunas, põe qualquer um deles na lista. Clicar no título da coluna nova ordena por ela, e quem não tem a propriedade fica no fim nos dois sentidos.
+
+O índice não guarda nada disso, porque multiplicaria a memória para servir a poucos arquivos. Os valores são lidos na hora, com o sistema de propriedades do Windows, só para as linhas que estão na tela ou para o que o resto da busca já achou. Os leitores são os mesmos do Explorer, alguns instalados por outros programas, então quem os usa é o mesmo processo preso da busca no conteúdo. Ele termina três segundos depois de a lista parar de rolar, e a janela guarda só o texto das últimas 600 linhas. Sem nenhuma coluna dessas, nada disso existe.
+
+As somas CRC-32, MD5, SHA-1 e SHA-256 precisam ler o arquivo inteiro. Por isso só são calculadas quando a coluna está na lista ou quando a busca pede, e numa busca ficam por último, depois de tudo o que decide mais depressa. As contas são as do próprio Windows, fora o CRC-32, que ele não oferece.
+
 ### Ver sem abrir
 
 ![O painel ao lado da lista, com a foto selecionada](docs/janela-painel.png)
@@ -220,7 +228,8 @@ Durante a leitura completa ou a gravação de um índice novo, que também acont
 - Um item renomeado num disco sem diário, ou numa pasta de rede, sai da seleção: sem o diário não dá para saber que ele é o mesmo.
 - CDs e imagens ISO ficam de fora. ReFS deve funcionar como o exFAT, mas não foi testado.
 - Duas pastas do mesmo servidor mostram o nome dele duas vezes na lista.
-- A busca no conteúdo não lê texto em imagens nem em PDF digitalizado, e o `|` não mistura `conteúdo:` com um pedaço do nome. Quando o disco muda, o que mudou é lido de novo a cada 5 segundos ou mais.
+- A busca no conteúdo não lê texto em imagens nem em PDF digitalizado. O `|` não mistura `conteúdo:` nem as propriedades com um pedaço do nome. Quando o disco muda, o que mudou é lido de novo a cada 5 segundos ou mais, e uma lista ordenada por propriedade é lida toda de novo.
+- As colunas de "Mais colunas" ficam sempre depois das outras, na ordem em que foram marcadas, e a exportação não as leva.
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
@@ -278,10 +287,16 @@ Tudo o que o campo de busca entende:
 | `data:15/06/2024` | também `06/2024`, `2024`, `2024-06-15`, `15/06`, e com `>`, `<` ou `..` como no tamanho |
 | `repetidos:` | os que têm outro com o mesmo nome e tamanho, dentro do resto da busca |
 | `conteúdo:"nota fiscal"` | arquivos com esse texto dentro, lidos um a um entre os que o resto da busca achou |
+| `largura:>1920` | fotos e vídeos por `largura:`, `altura:` ou `dimensões:1920x1080` |
+| `duração:>10min` | também `1h30min`, `2:30`, e com `>`, `<` ou `..`; `taxadebits:>192kbps` e `fps:60` |
+| `artista:caetano` | também `álbum:`, `título:`, `gênero:`, `ano:`, `faixa:`, `compositor:`, `autor:`, `assunto:`, `tag:` e `comentário:` |
+| `câmera:canon` | também `lente:`, `iso:>800`, `abertura:`, `orientação:` e `tirada:2024`, que aceita o mesmo que `data:` |
+| `md5:9001…` | o arquivo com essa soma; também `crc32:`, `sha1:` e `sha256:` |
+| `prop:System.Author:ana` | qualquer propriedade do Windows, pelo nome que aparece em "Mais colunas" |
 | `\\servidor\ contrato` | só nas pastas de rede desse servidor |
 | `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
 
-`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:`, `content:` e `repeated:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
+`ext:` também pode ser `extensão:`. Em inglês são `size:`, `date:` ou `dm:`, `file:`, `folder:`, `content:` e `repeated:`, `width:`, `height:`, `dimensions:`, `duration:`, `bitrate:`, `artist:`, `album:`, `title:`, `genre:`, `year:`, `camera:` e `datetaken:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
 
 | Tecla | O que faz |
 |---|---|
@@ -340,7 +355,7 @@ O mesmo disco falso testa o serviço, com a conversa passando por um pipe de ver
 
 O mesmo disco falso também faz o papel do que não tem diário: ele muda ao acaso, é relido inteiro e comparado com o índice, entra e sai enquanto o outro segue em dia, e o resultado passa pela mesma conferência direta. A rede é testada com duas pessoas ligadas ao mesmo serviço: o que uma pôs não pode aparecer para a outra em busca nenhuma, uma lista estragada não derruba a que já valia, e religar o serviço não perde nada.
 
-A leitura do conteúdo é testada com documentos de verdade, em cada codificação e com o texto cortado bem na divisa entre dois pedaços, e o processo preso é cobrado de fora: ele não pode gravar, abrir outro programa nem sobrar depois do fim.
+A leitura do conteúdo é testada com documentos de verdade, em cada codificação e com o texto cortado bem na divisa entre dois pedaços, e o processo preso é cobrado de fora: ele não pode gravar, abrir outro programa nem sobrar depois do fim. As propriedades são lidas de uma foto e de um som de verdade, por esse mesmo processo, e as somas são conferidas com os valores publicados de cada conta.
 
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 

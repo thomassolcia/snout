@@ -50,6 +50,7 @@ pub enum Command {
     Sort(Order),
     Descending(bool),
     Show(Column),
+    MoreColumns,
     As(Look),
     FilterBar,
     Preview,
@@ -202,6 +203,8 @@ const COLUMNS: &[Entry] = &[
     Item(Show(Column::Kind)),
     Item(Show(Column::Size)),
     Item(Show(Column::Modified)),
+    Line,
+    Item(MoreColumns),
 ];
 
 const SIZES: &[Entry] = &limits(What::Size);
@@ -332,6 +335,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
         Show(column) => t.columns[column as usize],
+        MoreColumns => t.more_columns,
         As(look) => t.looks[look as usize],
         FilterBar => t.filter_bar,
         Preview => t.preview,
@@ -453,7 +457,8 @@ fn symbol(command: Command) -> u16 {
         | Command::Favorite(_)
         | Sort(_)
         | Descending(_)
-        | Show(_) => 0,
+        | Show(_)
+        | MoreColumns => 0,
     }
 }
 
@@ -707,13 +712,14 @@ impl App {
 
     /// Se o comando pode ser usado agora e se já está valendo.
     pub fn state(&self, command: Command) -> (bool, bool) {
+        let extra = self.extra_order.borrow().as_ref().map(|order| order.1);
         let (order, is_descending) = self.order.get();
         let is_on = match command {
             Only(kind) => self.kind.get() == kind,
             Limit(what, at) => says(&self.asked.borrow(), what, limit(text(), what, at).1),
             Repeated => says(&self.asked.borrow(), What::Repeated, text().repeated.1),
-            Sort(this) => this == order,
-            Descending(this) => this == is_descending,
+            Sort(this) => this == order && extra.is_none(),
+            Descending(this) => this == extra.unwrap_or(is_descending),
             Show(column) => self.columns.borrow().contains(&column),
             As(look) => self.look.get() == look,
             FilterBar => self.has_filters.get(),
@@ -744,7 +750,7 @@ impl App {
             // Se a lista não pôde ser lida, a tela diz por quê.
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
             // A grade não tem colunas.
-            Show(_) => !self.look.get().is_grid(),
+            Show(_) | MoreColumns => !self.look.get().is_grid(),
             _ => true,
         };
         (can, is_on)
@@ -855,12 +861,19 @@ impl App {
                 }
             }
             Sort(order) => {
-                if order != self.order.get().0 {
-                    self.set_order(super::next_order(self.order.get(), order));
+                if order != self.order.get().0 || self.extra_order.borrow().is_some() {
+                    self.sort_by(super::next_order(self.order.get(), order));
                 }
             }
-            Descending(is_descending) => self.set_order((self.order.get().0, is_descending)),
+            Descending(is_descending) => {
+                let extra = self.extra_order.borrow().clone();
+                match extra {
+                    Some((field, _)) => self.set_extra_order(field, is_descending),
+                    None => self.set_order((self.order.get().0, is_descending)),
+                }
+            }
             Show(column) => self.toggle_column(column),
+            MoreColumns => self.more_columns(),
             As(look) => self.set_look(look),
             FilterBar => {
                 self.has_filters.set(!self.has_filters.get());
@@ -1170,8 +1183,10 @@ mod tests {
         assert_eq!(mark(Sort(Order::Name)), Mark::Dot);
         assert_eq!(mark(Show(Column::Size)), Mark::Check);
         assert_eq!(mark(Act(Action::Open)), Mark::Never);
+        assert_eq!(mark(MoreColumns), Mark::Never);
+        let columns = COLUMNS.strip_suffix(&[Line, Item(MoreColumns)]).unwrap();
         // Uma lista de escolhas não mistura as duas marcas.
-        for list in [SORT, COLUMNS, SIZES, DATES, filters(), looks()] {
+        for list in [SORT, columns, SIZES, DATES, filters(), looks()] {
             let marks = list.iter().filter_map(|entry| match entry {
                 Item(command) => Some(mark(*command)),
                 _ => None,

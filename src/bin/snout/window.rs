@@ -7,6 +7,7 @@
 mod bar;
 mod choice;
 mod columns;
+mod extras;
 mod field;
 mod filters;
 mod folder;
@@ -15,6 +16,7 @@ mod grid;
 mod help;
 mod highlight;
 mod menu;
+mod more;
 mod options;
 mod organize;
 mod popup;
@@ -23,6 +25,7 @@ mod rename;
 
 use crate::actions::{self, Action};
 use crate::excluded;
+use crate::extras::{self as extra_columns, Extra};
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::format::Local;
 use crate::history::{self, Trail};
@@ -34,6 +37,7 @@ use crate::sift::{Over, Progress, Sift, Stage};
 use crate::thumbs::Thumbs;
 use columns::Column;
 pub use columns::kind_name;
+use extras::{FACTS, Gather};
 use field::Field;
 use grid::{Cells, Icons, Look, PICTURED};
 use menu::Command;
@@ -45,7 +49,7 @@ use snout::design::*;
 use snout::fold::to_utf16;
 use snout::hotkey;
 use snout::kind::Kind;
-use snout::local::{Parts, divide};
+use snout::local::{Parts, Want, divide};
 use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
 use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
@@ -91,9 +95,9 @@ const ARRIVED: u32 = WM_APP + 1;
 /// A escolha mudou, e todos os avisos dessa mudança já passaram.
 const SETTLE: u32 = WM_APP + 3;
 /// A leitura dos arquivos andou.
-const SIFTED: u32 = WM_APP + 9;
+const SIFTED: u32 = WM_APP + 20;
 /// O relógio que manda ler o que mudou desde a última leitura, o descanso mínimo entre as duas, em milissegundos, e quantas vezes o custo da última ele precisa ter.
-const FRESH: usize = 4;
+const FRESH: usize = 20;
 const FRESH_AFTER: u32 = 5000;
 const FRESH_COST: u32 = 20;
 /// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
@@ -141,6 +145,10 @@ struct App {
     /// O tipo de arquivo mostrado. `None` mostra todos.
     kind: Cell<Option<Kind>>,
     columns: RefCell<Vec<Column>>,
+    /// As que a pessoa escolheu entre as propriedades dos arquivos, à direita das outras, e a que ordena a lista no lugar de `order`.
+    extras: RefCell<Vec<Extra>>,
+    extra_order: RefCell<extra_columns::Order>,
+    gather: Gather,
     /// Largura de cada coluna numa tela a 100%, também das que não estão aparecendo.
     widths: Cell<[i32; settings::COLUMNS]>,
     has_filters: Cell<bool>,
@@ -352,6 +360,9 @@ pub fn run() -> io::Result<()> {
             order: Cell::new((*order.unwrap_or(&Order::Name), saved.is_descending)),
             kind: Cell::new(None),
             columns: RefCell::new(columns::chosen_columns(saved.shown)),
+            extras: RefCell::default(),
+            extra_order: RefCell::default(),
+            gather: Gather::default(),
             widths: Cell::new(saved.widths),
             has_filters: Cell::new(saved.has_filters),
             pane: Pane::new(saved.has_preview, saved.preview),
@@ -407,6 +418,7 @@ pub fn run() -> io::Result<()> {
             is_past_open: Cell::new(false),
             dpi: Cell::new(dpi_of(window)),
         }));
+        app.load_extras();
         app.prepare();
         SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *app) as isize);
         popup::follow_frames();
@@ -416,7 +428,9 @@ pub fn run() -> io::Result<()> {
         if app.look.get().is_grid() {
             app.apply_look();
         }
-        if app.order.get() != (Order::Name, false) || !app.without.borrow().is_empty() {
+        let has_order =
+            app.order.get() != (Order::Name, false) || app.extra_order.borrow().is_some();
+        if has_order || !app.without.borrow().is_empty() {
             // A thread que fala com o serviço começa sozinha por tudo, na ordem dos nomes.
             app.search();
         }
@@ -624,6 +638,7 @@ impl App {
             preview: self.pane.width(),
         };
         settings.save(SETTINGS);
+        self.save_extras();
         let last = self
             .trail
             .borrow_mut()
@@ -986,7 +1001,7 @@ impl App {
                 send(
                     header,
                     HDM_GETITEMRECT,
-                    self.columns.borrow().len() - 1,
+                    self.columns.borrow().len() + self.extras.borrow().len() - 1,
                     (&raw mut last) as isize,
                 );
                 let all = client_area(header);
@@ -1006,8 +1021,16 @@ impl App {
             _ => return CDRF_DODEFAULT as LRESULT,
         }
         let column = self.columns.borrow().get(draw.dwItemSpec).copied();
-        let Some(column) = column else {
-            return CDRF_DODEFAULT as LRESULT;
+        let (current, descending) = self.order.get();
+        let (title, sorted) = match column {
+            Some(column) => {
+                let is_current = column.shows(current) && self.extra_order.borrow().is_none();
+                (column.title(), is_current.then_some(descending))
+            }
+            None => match self.extra_title(draw.dwItemSpec - self.columns.borrow().len()) {
+                Some(extra) => extra,
+                None => return CDRF_DODEFAULT as LRESULT,
+            },
         };
         paint::fill(dc, &area, p.back);
         let edge = RECT {
@@ -1017,36 +1040,36 @@ impl App {
             bottom: area.bottom - self.scale(SMALL),
         };
         paint::fill(dc, &edge, p.line);
-        let (current, descending) = self.order.get();
-        let is_current = column.shows(current);
         let is_hot = draw.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
         let ink = Ink {
-            text: if is_hot || is_current {
+            text: if is_hot || sorted.is_some() {
                 p.text
             } else {
                 p.muted
             },
             ..Default::default()
         };
-        let units = to_utf16(column.title().as_bytes());
+        let units = to_utf16(title.as_bytes());
         area.left += self.scale(match column {
-            Column::Name => MARGIN,
+            Some(Column::Name) => MARGIN,
             _ => SMALL,
         });
         area.right -= self.scale(SMALL);
         self.with_font(dc, 0, || {
             let wide = paint::width(dc, &units);
             let (side, gap) = (self.scale(SYMBOL_SMALL), self.scale(TIGHT));
-            if column == Column::Size {
+            if column == Some(Column::Size) {
                 area.left = area.left.max(area.right - wide);
             }
             // A seta fica do lado de fora da ponta em que o texto se apoia.
-            let left = if column == Column::Size {
+            let left = if column == Some(Column::Size) {
                 area.left - gap - side
             } else {
                 area.left + wide + gap
             };
-            if is_current && left + side <= area.right {
+            if let Some(descending) = sorted
+                && left + side <= area.right
+            {
                 let place = RECT {
                     left,
                     right: left + side,
@@ -1168,6 +1191,7 @@ impl App {
                     }
                 }
             }
+            self.draw_extras(dc, &area, left, item, ink(muted));
         });
         CDRF_SKIPDEFAULT as LRESULT
     }
@@ -1294,6 +1318,7 @@ impl App {
             ARRIVED => self.arrived(),
             SETTLE => self.settle(),
             SIFTED => self.sifted(),
+            FACTS => self.facts_arrived(),
             PREVIEWED => self.previewed(),
             PICTURED => self.pictured(),
             LINKED if w > 0 => self.say(linked(text(), Local::current(), w)),
@@ -1439,6 +1464,7 @@ impl App {
                     let width = self.scale(self.widths.get()[*column as usize]);
                     send(self.list, LVM_SETCOLUMNWIDTH, at, width as isize);
                 }
+                self.scale_extras();
                 self.fit_dpi();
                 self.set_bar();
                 // SAFETY: nesta mensagem `l` aponta para o retângulo sugerido pelo Windows.
@@ -1495,7 +1521,9 @@ impl App {
                     let at = (*(l as *const NMLISTVIEW)).iSubItem as usize;
                     let column = self.columns.borrow().get(at).copied();
                     if let Some(column) = column {
-                        self.set_order(next_order(self.order.get(), column.order()));
+                        self.sort_by(next_order(self.order.get(), column.order()));
+                    } else {
+                        self.sort_by_extra(at - self.columns.borrow().len());
                     }
                 }
                 LVN_BEGINLABELEDITW => {
@@ -1533,7 +1561,14 @@ impl App {
             Status::Offline => text().offline.to_owned(),
             Status::Busy => text().busy.to_owned(),
             Status::Ready if let Some(term) = query.unclear() => text().unclear.replace('*', term),
-            Status::Ready if let Some(term) = &parts.unclear => text().mixed.replace('*', term),
+            Status::Ready if let Some(term) = &parts.unclear => {
+                let why = if parts.is_mixed {
+                    text().mixed
+                } else {
+                    text().unclear
+                };
+                why.replace('*', term)
+            }
             Status::Ready if let Some(line) = self.reading() => line,
             Status::Ready if let Some(line) = self.left_unread() => {
                 format!("{}{line}.", text().nothing_read)
@@ -1571,8 +1606,13 @@ impl App {
         }
         self.check_star();
         self.stop_sifting();
-        let parts = divide(&text);
-        let (order, descending) = self.order.get();
+        let parts = divide(&text, &Calendar::now(Local::current().habits));
+        let extra_order = self.extra_order.borrow().clone();
+        // Os que têm o mesmo valor ficam na ordem em que o serviço os entrega.
+        let (order, descending) = match extra_order {
+            Some(_) => (Order::Name, false),
+            None => self.order.get(),
+        };
         let search = Search {
             text: parts.rest.clone(),
             kind: self.kind.get(),
@@ -1581,7 +1621,7 @@ impl App {
             habits: Local::current().habits,
             without: self.without.borrow().clone(),
         };
-        let is_partial = parts.wants.is_some() || parts.unclear.is_some();
+        let is_partial = parts.wants.is_some() || parts.unclear.is_some() || extra_order.is_some();
         self.parts.replace(parts);
         self.serial.set(self.client.search_part(search, is_partial));
     }
@@ -1597,7 +1637,8 @@ impl App {
     fn sift(&self, view: &View) {
         let is_wanted = {
             let parts = self.parts.borrow();
-            parts.wants.is_some() && parts.unclear.is_none() && view.serial == self.serial.get()
+            let is_partial = parts.wants.is_some() || self.extra_order.borrow().is_some();
+            is_partial && parts.unclear.is_none() && view.serial == self.serial.get()
         };
         if !is_wanted || view.status != Status::Ready {
             return;
@@ -1627,6 +1668,8 @@ impl App {
         self.stop_sifting();
         let job = Job {
             text: self.asked.borrow().clone(),
+            habits: Local::current().habits,
+            order: self.extra_order.borrow().clone(),
         };
         let target = self.window as isize;
         let notify = move || {
@@ -1829,10 +1872,15 @@ impl App {
             let out =
                 unsafe { std::slice::from_raw_parts_mut(item.pszText, item.cchTextMax as usize) };
             let columns = self.columns.borrow();
-            let units = match (row, columns.get(item.iSubItem as usize)) {
+            let at = item.iSubItem as usize;
+            let units = match (row, columns.get(at)) {
                 (Some(row), Some(Column::Name)) => to_utf16(&row.name),
                 (Some(row), Some(Column::Folder)) => to_utf16(&row.folder),
                 (Some(row), Some(column)) => to_utf16(column.text(row).as_bytes()),
+                (Some(row), None) => {
+                    let text = self.extra_text(row, at - columns.len());
+                    to_utf16(text.unwrap_or_default().as_bytes())
+                }
                 _ => Vec::new(),
             };
             copy_units(&units, out);
@@ -1934,6 +1982,16 @@ impl App {
         send(self.list, WM_KEYDOWN, message.wParam, message.lParam);
     }
 
+    /// Ordena por uma das colunas de sempre. Vindo de uma propriedade, a coluna começa pelo lado dela, e não pelo contrário do que tinha.
+    fn sort_by(&self, order: (Order, bool)) {
+        if self.extra_order.replace(None).is_none() {
+            return self.set_order(order);
+        }
+        self.order.set(next_order((Order::Name, true), order.0));
+        self.mark_order();
+        self.search();
+    }
+
     fn set_order(&self, order: (Order, bool)) {
         if self.order.replace(order) != order {
             self.mark_order();
@@ -1952,7 +2010,11 @@ impl App {
 
     /// Acrescenta ao campo o termo que procura dentro dos arquivos, com o cursor entre as aspas dele. Se já houver um, a pessoa só volta para o campo.
     fn look_inside(&self) {
-        if self.parts.borrow().wants.is_some() {
+        let mut has_one = false;
+        if let Some(wants) = &self.parts.borrow().wants {
+            wants.wants(&mut |want| has_one |= matches!(want, Want::Content(..)));
+        }
+        if has_one {
             return self.focus_search();
         }
         let mut text = self.asked.borrow().trim_end().to_owned();

@@ -1482,7 +1482,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         let examples = t.lessons.iter().flat_map(|lesson| lesson.examples);
         assert_eq!(examples.clone().count(), expected.len());
         for ((example, meaning), expected) in examples.zip(expected) {
-            let hits = catalog.search(&Query::read(&divide(example).rest, &calendar));
+            let hits = catalog.search(&Query::read(&divide(example, &calendar).rest, &calendar));
             let mut found: Vec<String> = hits
                 .page(0..hits.len())
                 .into_iter()

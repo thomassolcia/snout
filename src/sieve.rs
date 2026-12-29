@@ -1,10 +1,12 @@
-//! A peneira: um processo da própria pessoa que passa pelo que a busca já achou e diz quais arquivos ficam, abrindo cada um.
+//! A peneira: um processo da própria pessoa que passa pelo que a busca já achou e diz quais arquivos ficam e em que ordem, abrindo cada um.
 //!
-//! São dois papéis, os dois feitos pelo mesmo programa. O primeiro recebe as linhas pela entrada, lê os arquivos em várias threads e conta o que achou pela saída. O que depende de um leitor que não é nosso, como o texto de um PDF, ele passa a ajudantes presos, um por thread: um arquivo estragado derruba só o ajudante, e o que demora demais é encerrado. Quando a leitura acaba os dois terminam, e nada do que ela usou fica com a janela.
+//! São dois papéis, os dois feitos pelo mesmo programa. O primeiro recebe as linhas pela entrada, lê os arquivos em várias threads e conta o que achou pela saída. O que depende de um leitor que não é nosso, como o texto de um PDF ou o artista de uma música, ele passa a ajudantes presos, um por thread: um arquivo estragado derruba só o ajudante, e o que demora demais é encerrado. Quando a leitura acaba os dois terminam, e nada do que ela usou fica com a janela.
 
+use crate::calendar::{Calendar, Habits};
 use crate::content::{Coding, Sight, find, find_inside};
 use crate::local::{Expr, Known, Want, divide};
 use crate::process::{Process, Talk};
+use crate::property::{self, Fact, Value};
 use crate::protocol::{MAX_REPLY, Reader, Reply, Row, put_text, read_message, write_message};
 use std::collections::VecDeque;
 use std::fs::File;
@@ -32,6 +34,13 @@ const TICK: Duration = Duration::from_millis(100);
 /// Quanto um ajudante pode levar com um arquivo, e quanto para começar.
 const PATIENCE: Duration = Duration::from_secs(30);
 const START: Duration = Duration::from_secs(10);
+/// De quanto em quanto tempo a lista ordenada é contada, e quantas vezes o que contá-la custa.
+const RANK: Duration = Duration::from_secs(1);
+const RANK_COST: u32 = 20;
+/// O que se pede a um ajudante: textos dentro de um documento, propriedades de um arquivo ou a lista das que existem.
+const TEXTS: u8 = 1;
+const FACTS: u8 = 2;
+const NAMES: u8 = 3;
 /// Depois de tantos ajudantes seguidos que nem começaram, ninguém mais tenta. Sem isto, uma pasta com dez mil PDFs abriria dez mil processos à toa.
 const TRIES: u32 = 3;
 
@@ -40,12 +49,21 @@ const TRIES: u32 = 3;
 pub struct Job {
     /// O texto do campo de busca. O que nele o índice já respondeu não conta.
     pub text: String,
+    /// Como a pessoa escreve as datas.
+    pub habits: Habits,
+    /// A propriedade que ordena a lista, e se é da maior para a menor.
+    pub order: Option<(String, bool)>,
 }
 
 impl Job {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         put_text(&mut out, self.text.as_bytes());
+        out.push(self.habits.encode());
+        let order = self.order.as_ref();
+        let (field, is_descending) = order.map_or(("", false), |order| (&order.0, order.1));
+        put_text(&mut out, field.as_bytes());
+        out.push(is_descending as u8);
         out
     }
 
@@ -53,6 +71,12 @@ impl Job {
         let mut from = Reader(raw);
         Some(Self {
             text: String::from_utf8(from.text()?).ok()?,
+            habits: Habits::decode(from.u8()?)?,
+            order: {
+                let field = String::from_utf8(from.text()?).ok()?;
+                let is_descending = from.u8()? != 0;
+                (!field.is_empty()).then_some((field, is_descending))
+            },
         })
     }
 }
@@ -65,23 +89,28 @@ pub struct Told {
     pub unread: u32,
     /// Alguma ficou sem ler porque o ajudante nem começou, e não por culpa do arquivo.
     pub is_lame: bool,
+    /// `places` traz todas as que ficam até agora, na ordem pedida, e não só as novas.
+    pub is_ranked: bool,
     /// As que ficam, contando desde a primeira que chegou.
     pub places: Vec<u32>,
 }
 
 impl Told {
     fn encode(&self) -> Vec<u8> {
-        let numbers = [self.seen, self.unread, self.is_lame as u32];
+        let flags = self.is_lame as u32 | (self.is_ranked as u32) << 1;
+        let numbers = [self.seen, self.unread, flags];
         let numbers = numbers.iter().chain(&self.places);
         numbers.flat_map(|n| n.to_le_bytes()).collect()
     }
 
     pub fn decode(raw: &[u8]) -> Option<Self> {
         let mut from = Reader(raw);
+        let (seen, unread, flags) = (from.u32()?, from.u32()?, from.u32()?);
         Some(Self {
-            seen: from.u32()?,
-            unread: from.u32()?,
-            is_lame: from.u32()? != 0,
+            seen,
+            unread,
+            is_lame: flags & 1 != 0,
+            is_ranked: flags & 2 != 0,
             places: {
                 let places = from.0.as_chunks().0.iter();
                 places.map(|at| u32::from_le_bytes(*at)).collect()
@@ -90,7 +119,7 @@ impl Told {
     }
 
     fn is_empty(&self) -> bool {
-        self.seen == 0
+        self.seen == 0 && !self.is_ranked
     }
 }
 
@@ -118,6 +147,16 @@ impl Watch {
         answer.ok().flatten()
     }
 
+    /// Ninguém mais quer as respostas que estão por vir.
+    fn cut(&self) {
+        let now = Instant::now();
+        self.waits
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .for_each(|w| w.0 = now);
+    }
+
     /// Encerra os que passaram do prazo, até o trabalho acabar.
     fn guard(&self, mut tick: impl FnMut()) {
         let mut is_over = self.is_over.lock().unwrap();
@@ -125,7 +164,7 @@ impl Watch {
             is_over = self.ended.wait_timeout(is_over, TICK).unwrap().0;
             tick();
             let now = Instant::now();
-            for wait in self.waits.lock().unwrap().iter().filter(|w| w.0 < now) {
+            for wait in self.waits.lock().unwrap().iter().filter(|w| w.0 <= now) {
                 // SAFETY: quem espera por este processo só o solta depois de tirá-lo daqui, e para isso precisa da mesma trava.
                 unsafe { TerminateProcess(wait.1 as HANDLE, 1) };
             }
@@ -147,8 +186,8 @@ struct Hand<'a> {
 }
 
 impl Hand<'_> {
-    /// `None` se ele caiu ou demorou demais. O próximo arquivo encontra outro no lugar.
-    fn ask(&mut self, question: &[u8]) -> Option<Vec<u8>> {
+    /// `None` se ele caiu ou passou de `wait`. O próximo arquivo encontra outro no lugar.
+    fn ask(&mut self, question: &[u8], wait: Duration) -> Option<Vec<u8>> {
         let mut talk = match self.talk.take() {
             Some(talk) => talk,
             None => {
@@ -157,7 +196,7 @@ impl Hand<'_> {
                 talk?
             }
         };
-        let answer = self.watch.ask(&mut talk, Some(question), PATIENCE)?;
+        let answer = self.watch.ask(&mut talk, Some(question), wait)?;
         self.talk = Some(talk);
         Some(answer)
     }
@@ -184,15 +223,18 @@ impl Hand<'_> {
 /// O que se sabe de um arquivo, exigência por exigência.
 struct Case<'a> {
     path: PathBuf,
-    is_dir: bool,
+    row: &'a Row,
     known: Vec<(&'a Want, Known)>,
+    /// As propriedades já lidas, para a ordem não ler de novo.
+    facts: Vec<(&'a str, Fact)>,
 }
 
 impl<'a> Case<'a> {
-    fn new(row: &Row, wants: &[&'a Want]) -> Self {
+    fn new(row: &'a Row, wants: &[&'a Want]) -> Self {
         Self {
             path: String::from_utf8_lossy(&row.path()).into_owned().into(),
-            is_dir: row.is_dir,
+            row,
+            facts: Vec::new(),
             known: wants.iter().map(|want| (*want, Known::Pending)).collect(),
         }
     }
@@ -221,7 +263,7 @@ impl<'a> Case<'a> {
             return;
         }
         // De uma pasta não se diz nem que ela tem o texto, nem que não tem.
-        let found = if self.is_dir {
+        let found = if self.row.is_dir {
             None
         } else {
             match find(&self.path, &texts, coding) {
@@ -238,22 +280,115 @@ impl<'a> Case<'a> {
             };
         }
     }
+
+    /// Lê as propriedades de que as exigências dependem: as somas, que precisam do arquivo inteiro, ou as outras.
+    fn measure(&mut self, is_sums: bool, hand: &mut Hand) {
+        let mut fields: Vec<&str> = Vec::new();
+        for (want, _) in &self.known {
+            if let Want::Fact(field, _) = want
+                && property::is_sum(field) == is_sums
+                && !fields.contains(&field.as_str())
+            {
+                fields.push(field);
+            }
+        }
+        if fields.is_empty() {
+            return;
+        }
+        let facts = facts(&self.path, self.row, &fields, hand);
+        for (want, known) in &mut self.known {
+            let Want::Fact(field, test) = want else {
+                continue;
+            };
+            let Some(at) = fields.iter().position(|f| f == field) else {
+                continue;
+            };
+            *known = match &facts {
+                Some(facts) if test.accepts(&facts[at]) => Known::Yes,
+                Some(_) => Known::No,
+                None => Known::Never,
+            };
+        }
+        self.facts
+            .extend(fields.into_iter().zip(facts.into_iter().flatten()));
+    }
+
+    /// Onde este arquivo fica na ordem pedida. O que não dá para ler vai para o fim, com os que não têm a propriedade.
+    fn rank(&mut self, field: &str, hand: &mut Hand) -> Value {
+        if let Some(at) = self.facts.iter().position(|fact| fact.0 == field) {
+            return self.facts.swap_remove(at).1.value;
+        }
+        let facts = facts(&self.path, self.row, &[field], hand);
+        facts
+            .and_then(|mut facts| facts.pop())
+            .unwrap_or_default()
+            .value
+    }
+}
+
+/// O que um ajudante leva com as somas de um arquivo deste tamanho, num disco bem lento.
+fn wait_for(fields: &[&str], size: u64) -> Duration {
+    if fields.iter().any(|field| property::is_sum(field)) {
+        PATIENCE + Duration::from_secs(size / (10 << 20))
+    } else {
+        PATIENCE
+    }
+}
+
+/// As propriedades pedidas, na mesma ordem. `None` se não deu para ler o arquivo.
+fn facts(path: &Path, row: &Row, fields: &[&str], hand: &mut Hand) -> Option<Vec<Fact>> {
+    let may_have = |field: &&&str| property::may_have(field, &row.name, row.is_dir);
+    let wanted: Vec<&str> = fields.iter().filter(may_have).copied().collect();
+    let mut found = if wanted.is_empty() {
+        Vec::new()
+    } else {
+        let answer = hand.ask(&ask_facts(path, &wanted)?, wait_for(&wanted, row.size))?;
+        read_facts(&answer, wanted.len())?
+    }
+    .into_iter();
+    let one = |field: &&str| {
+        if wanted.contains(field) {
+            found.next().unwrap_or_default()
+        } else {
+            Fact::default()
+        }
+    };
+    Some(fields.iter().map(one).collect())
+}
+
+fn ask_facts(path: &Path, fields: &[&str]) -> Option<Vec<u8>> {
+    let mut question = vec![FACTS];
+    put_text(&mut question, path.to_str()?.as_bytes());
+    for field in fields {
+        put_text(&mut question, field.as_bytes());
+    }
+    Some(question)
+}
+
+/// Uma resposta vazia diz que o arquivo não pôde ser lido.
+fn read_facts(answer: &[u8], count: usize) -> Option<Vec<Fact>> {
+    let mut from = Reader(answer);
+    (0..count).map(|_| Fact::decode(&mut from)).collect()
 }
 
 fn ask_inside(path: &Path, texts: &[&[u8]], hand: &mut Hand) -> Option<Vec<bool>> {
-    let mut question = Vec::new();
+    let mut question = vec![TEXTS];
     put_text(&mut question, path.to_str()?.as_bytes());
     for text in texts {
         put_text(&mut question, text);
     }
-    let answer = hand.ask(&question)?;
+    let answer = hand.ask(&question, PATIENCE)?;
     let found: Vec<bool> = answer.iter().map(|b| *b != 0).collect();
     (found.len() == texts.len()).then_some(found)
 }
 
-/// Se este arquivo fica.
-fn judge(expr: &Expr, wants: &[&Want], row: &Row, hand: &mut Hand) -> Known {
-    let mut case = Case::new(row, wants);
+/// Se este arquivo fica. O que é mais rápido de saber vem antes, porque muitas vezes já decide.
+fn judge(case: &mut Case, expr: &Expr, hand: &mut Hand) -> Known {
+    case.measure(false, hand);
+    let now = case.judge(expr);
+    if now != Known::Pending {
+        return now;
+    }
     for coding in [
         Coding::Any,
         Coding::Utf8,
@@ -267,7 +402,8 @@ fn judge(expr: &Expr, wants: &[&Want], row: &Row, hand: &mut Hand) -> Known {
             return now;
         }
     }
-    Known::Never
+    case.measure(true, hand);
+    case.judge(expr)
 }
 
 /// As linhas que ainda ninguém pegou.
@@ -297,12 +433,16 @@ pub fn run(
     next: impl FnMut() -> Option<Vec<Row>> + Send,
     tell: impl FnMut(&Told) -> bool + Send,
 ) {
-    let parts = divide(&job.text);
-    let Some(expr) = parts.wants.filter(|_| parts.unclear.is_none()) else {
+    let parts = divide(&job.text, &Calendar::now(job.habits));
+    if parts.unclear.is_some() || (parts.wants.is_none() && job.order.is_none()) {
         return;
-    };
+    }
+    let expr = parts.wants;
     let mut wants = Vec::new();
-    expr.wants(&mut |want| wants.push(want));
+    if let Some(expr) = &expr {
+        expr.wants(&mut |want| wants.push(want));
+    }
+    let ranks = job.order.as_ref().map(|_| Mutex::new(Ranks::default()));
     let queue = Mutex::new(Queue {
         next,
         rows: VecDeque::new(),
@@ -330,15 +470,22 @@ pub fn run(
                 break;
             };
             for (at, row) in (first..).zip(&lot) {
-                // Quem sumiu do disco vem sem nome.
-                let known = if row.name.is_empty() {
-                    Known::No
-                } else {
-                    judge(&expr, &wants, row, &mut hand)
+                let mut case = Case::new(row, &wants);
+                let known = match &expr {
+                    // Quem sumiu do disco vem sem nome.
+                    _ if row.name.is_empty() => Known::No,
+                    Some(expr) => judge(&mut case, expr, &mut hand),
+                    None => Known::Yes,
                 };
                 told.seen += 1;
                 match known {
-                    Known::Yes => told.places.push(at),
+                    Known::Yes => match (&ranks, &job.order) {
+                        (Some(ranks), Some((field, _))) => {
+                            let value = case.rank(field, &mut hand);
+                            ranks.lock().unwrap().new.push((at, value));
+                        }
+                        _ => told.places.push(at),
+                    },
                     Known::Never if !row.is_dir => told.unread += 1,
                     _ => {}
                 }
@@ -353,9 +500,23 @@ pub fn run(
             say(&told);
         }
     };
+    // Enquanto a leitura anda, a lista é ordenada de novo só de vez em quando: com muitos itens isso custa, e do outro lado também.
+    let mut next_rank = Instant::now() + RANK;
+    let tick = || {
+        say(&Told::default());
+        if let (Some(ranks), Some((_, is_descending))) = (&ranks, &job.order)
+            && Instant::now() >= next_rank
+        {
+            let start = Instant::now();
+            if let Some(told) = ranks.lock().unwrap().told(*is_descending) {
+                say(&told);
+            }
+            next_rank = Instant::now() + RANK.max(start.elapsed() * RANK_COST);
+        }
+    };
     let threads = std::thread::available_parallelism().map_or(2, usize::from);
     std::thread::scope(|scope| {
-        scope.spawn(|| watch.guard(|| say(&Told::default())));
+        scope.spawn(|| watch.guard(tick));
         let hands: Vec<_> = (0..threads.min(THREADS))
             .map(|_| scope.spawn(work))
             .collect();
@@ -364,6 +525,96 @@ pub fn run(
         }
         watch.end();
     });
+    if let (Some(ranks), Some((_, is_descending))) = (&ranks, &job.order)
+        && let Some(told) = ranks.lock().unwrap().told(*is_descending)
+    {
+        say(&told);
+    }
+}
+
+/// As linhas que ficam, com o valor que as ordena.
+#[derive(Default)]
+struct Ranks {
+    sorted: Vec<(u32, Value)>,
+    new: Vec<(u32, Value)>,
+}
+
+impl Ranks {
+    /// Todas elas na ordem, se entrou alguma desde a última vez. As de mesmo valor ficam como estavam na lista.
+    fn told(&mut self, is_descending: bool) -> Option<Told> {
+        if self.new.is_empty() {
+            return None;
+        }
+        self.sorted.append(&mut self.new);
+        self.sorted.sort_by(|a, b| {
+            let order = a.1.compare(&b.1, is_descending);
+            order.then(a.0.cmp(&b.0))
+        });
+        Some(Told {
+            is_ranked: true,
+            places: self.sorted.iter().map(|rank| rank.0).collect(),
+            ..Default::default()
+        })
+    }
+}
+
+/// As propriedades de um arquivo de cada vez, para as colunas da janela. `next` entrega o seguinte e `tell` recebe o que há para mostrar, na ordem dos campos, ou `None` se não deu para ler. O ajudante só dura enquanto isto não volta, e `is_over` o encerra no meio de um arquivo que ninguém mais quer.
+pub fn look_up(
+    program: &Path,
+    mut next: impl FnMut() -> Option<(Row, Vec<String>)>,
+    mut tell: impl FnMut(&Row, Option<Vec<String>>),
+    is_over: impl Fn() -> bool + Sync,
+) {
+    let watch = Watch::default();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            watch.guard(|| {
+                if is_over() {
+                    watch.cut();
+                }
+            })
+        });
+        let mut hand = Hand {
+            program,
+            watch: &watch,
+            talk: None,
+            is_lame: false,
+        };
+        while let Some((row, fields)) = next().filter(|_| !is_over()) {
+            let path = String::from_utf8_lossy(&row.path()).into_owned();
+            let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
+            let facts = facts(Path::new(&path), &row, &fields, &mut hand);
+            let shown = |facts: Vec<Fact>| facts.into_iter().map(|fact| fact.shown).collect();
+            tell(&row, facts.map(shown));
+        }
+        watch.end();
+    });
+}
+
+/// Toda propriedade que pode virar coluna neste Windows, com o nome que a pessoa conhece. Também passa por um ajudante, porque a lista traz para a memória bibliotecas que só servem para ela.
+pub fn all_fields(program: &Path) -> Option<Vec<(String, String)>> {
+    let watch = Watch::default();
+    std::thread::scope(|scope| {
+        scope.spawn(|| watch.guard(|| {}));
+        let hand = Hand {
+            program,
+            watch: &watch,
+            talk: None,
+            is_lame: false,
+        };
+        let answer = hand
+            .open()
+            .and_then(|mut talk| watch.ask(&mut talk, Some(&[NAMES]), START));
+        watch.end();
+        let answer = answer?;
+        let mut from = Reader(&answer);
+        let mut out = Vec::new();
+        while let Some(field) = from.text() {
+            let label = String::from_utf8(from.text()?).ok()?;
+            out.push((String::from_utf8(field).ok()?, label));
+        }
+        Some(out)
+    })
 }
 
 /// A entrada ou a saída deste processo como um arquivo, que pode ir de uma thread para outra.
@@ -397,18 +648,35 @@ pub fn hand() -> io::Result<()> {
     let mut to = standard(io::stdout())?;
     write_message(&mut to, &[])?;
     while let Some(question) = read_message(&mut from, MAX_REPLY)? {
-        let answer = inside(&question).unwrap_or_default();
+        let answer = answer(&question).unwrap_or_default();
         write_message(&mut to, &answer)?;
     }
     Ok(())
 }
 
-fn inside(question: &[u8]) -> Option<Vec<u8>> {
+fn answer(question: &[u8]) -> Option<Vec<u8>> {
     let mut from = Reader(question);
+    let what = from.u8()?;
+    if what == NAMES {
+        let mut out = Vec::new();
+        for (field, label) in property::all().ok()? {
+            put_text(&mut out, field.as_bytes());
+            put_text(&mut out, label.as_bytes());
+        }
+        return Some(out);
+    }
     let path = String::from_utf8(from.text()?).ok()?;
     let mut texts = Vec::new();
     while let Some(text) = from.text() {
         texts.push(text);
+    }
+    if what == FACTS {
+        let texts = texts.into_iter().map(String::from_utf8);
+        let fields: Vec<String> = texts.collect::<Result<_, _>>().ok()?;
+        let mut out = Vec::new();
+        let facts = property::read(Path::new(&path), &fields).ok()?;
+        facts.iter().for_each(|fact| fact.encode(&mut out));
+        return Some(out);
     }
     let texts: Vec<&[u8]> = texts.iter().map(Vec::as_slice).collect();
     let found = find_inside(Path::new(&path), &texts).ok()?;
@@ -421,15 +689,23 @@ mod tests {
 
     #[test]
     fn recados_passam_inteiros() {
-        let job = Job {
-            text: "foto conteúdo:\"ação 🎉\"".into(),
-        };
-        assert_eq!(Job::decode(&job.encode()), Some(job));
+        for order in [None, Some(("System.Title".to_owned(), true))] {
+            let job = Job {
+                text: "foto conteúdo:\"ação 🎉\"".into(),
+                habits: Habits {
+                    month_first: true,
+                    ..Default::default()
+                },
+                order,
+            };
+            assert_eq!(Job::decode(&job.encode()), Some(job));
+        }
         for places in [vec![], vec![0, 7, u32::MAX]] {
             let told = Told {
                 seen: 9,
                 unread: 2,
                 is_lame: places.is_empty(),
+                is_ranked: !places.is_empty(),
                 places,
             };
             assert_eq!(Told::decode(&told.encode()), Some(told));
@@ -443,7 +719,10 @@ mod tests {
     }
 
     fn sifted_by(hand: &Path, text: &str, rows: Vec<Row>) -> Told {
-        let job = Job { text: text.into() };
+        let job = Job {
+            text: text.into(),
+            ..Default::default()
+        };
         let mut pieces: Vec<Vec<Row>> = rows.chunks(5).map(<[Row]>::to_vec).collect();
         pieces.reverse();
         let mut all = Told::default();
@@ -551,6 +830,7 @@ mod tests {
         };
         let job = Job {
             text: "content:a".into(),
+            ..Default::default()
         };
         run(&job, Path::new("nenhum.exe"), next, |_| false);
         assert!(given > 0);

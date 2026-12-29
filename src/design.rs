@@ -66,6 +66,7 @@ pub const PANE_ICON: i32 = 96;
 pub const PANEL_SIZE: (i32, i32) = (500, 264);
 pub const OPTIONS_WIDE: i32 = 560;
 pub const ORGANIZE_WIDE: i32 = 620;
+pub const MORE_WIDE: i32 = 620;
 pub const HELP_WIDE: i32 = 880;
 /// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
 pub const EXAMPLE_WIDE: i32 = 148;
@@ -265,7 +266,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 17] = [
+    const FOLLOWERS: [&str; 19] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -273,11 +274,13 @@ mod tests {
         "bin/snout/window/bar.rs",
         "bin/snout/window/choice.rs",
         "bin/snout/window/columns.rs",
+        "bin/snout/window/extras.rs",
         "bin/snout/window/field.rs",
         "bin/snout/window/filters.rs",
         "bin/snout/window/form.rs",
         "bin/snout/window/grid.rs",
         "bin/snout/window/help.rs",
+        "bin/snout/window/more.rs",
         "bin/snout/window/options.rs",
         "bin/snout/window/organize.rs",
         "bin/snout/window/popup.rs",

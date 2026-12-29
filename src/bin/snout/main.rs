@@ -9,6 +9,8 @@ mod excluded;
 #[cfg(windows)]
 mod export;
 #[cfg(windows)]
+mod extras;
+#[cfg(windows)]
 mod favorites;
 #[cfg(windows)]
 mod format;

@@ -2,8 +2,10 @@
 //!
 //! A janela não abre nada nem junta a lista. As linhas passam aos punhados por duas threads que só existem durante a leitura, e a lista que aparece continua sendo do serviço.
 
+use snout::calendar::Calendar;
 use snout::chosen::Chosen;
 use snout::client::Helper;
+use snout::local::divide;
 use snout::memory::give_back;
 use snout::process::{Process, Talk};
 use snout::protocol::{Keep, MAX_REPLY, MAX_ROWS, Reply, Row, read_message, write_message};
@@ -32,7 +34,7 @@ pub trait Lines: Send + Sync + 'static {
     fn is_current(&self) -> bool;
     fn rows(&self, list: u64, range: Range<u32>) -> Option<Vec<Row>>;
     fn keep(&self, list: u64, keep: Keep) -> bool;
-    fn news(&self, list: u64) -> Option<(u64, Chosen)>;
+    fn news(&self, list: u64) -> Option<(u64, u32, Chosen)>;
 }
 
 impl Lines for Helper {
@@ -48,7 +50,7 @@ impl Lines for Helper {
         self.keep(list, keep)
     }
 
-    fn news(&self, list: u64) -> Option<(u64, Chosen)> {
+    fn news(&self, list: u64) -> Option<(u64, u32, Chosen)> {
         self.news(list)
     }
 }
@@ -201,14 +203,25 @@ impl State {
         notify: &dyn Fn(),
     ) -> Option<()> {
         let is_again = matches!(over, Over::News);
+        let has_wants = divide(&job.text, &Calendar::now(job.habits))
+            .wants
+            .is_some();
         let (base, chosen) = match over {
             Over::All(total) => (list, Chosen::from(0..total)),
-            Over::News => helper.news(list)?,
+            Over::News => {
+                let (base, total, news) = helper.news(list)?;
+                // Os valores dos outros foram embora com a peneira anterior, e sem eles não dá para saber onde um item novo entra na ordem.
+                let is_all = job.order.is_some();
+                (base, if is_all { Chosen::from(0..total) } else { news })
+            }
         };
         self.total.store(chosen.len(), Relaxed);
         // A partir daqui a lista de onde saem as posições fica parada.
         let nothing = Keep {
             is_last: true,
+            is_ranked: job.order.is_some(),
+            // Quem só ordena não tira ninguém: os que ainda não foram lidos ficam no fim.
+            has_rest: job.order.is_some() && !has_wants,
             ..Default::default()
         };
         if !is_again && !helper.keep(base, nothing.clone()) {
@@ -241,7 +254,12 @@ impl State {
             self.unread.fetch_add(told.unread, Relaxed);
             self.is_lame.fetch_or(told.is_lame, Relaxed);
             let places = told.places.iter();
-            found.extend(places.filter_map(|at| place(&starts, &chosen, *at)));
+            let places = places.filter_map(|at| place(&starts, &chosen, *at));
+            if told.is_ranked {
+                found = places.collect();
+            } else {
+                found.extend(places);
+            }
             // As novidades entram de uma vez, porque as que não vierem saem da lista.
             if !is_again && !found.is_empty() && last.elapsed() >= step {
                 let start = Instant::now();
@@ -298,17 +316,24 @@ mod tests {
             true
         }
 
-        fn news(&self, _: u64) -> Option<(u64, Chosen)> {
-            Some((1, Chosen::from(0..3)))
+        fn news(&self, _: u64) -> Option<(u64, u32, Chosen)> {
+            Some((1, 9, Chosen::from(0..3)))
         }
     }
 
     /// Quem faz o papel da peneira é o programa destes testes, que não conhece o argumento e termina com erro.
     #[test]
     fn peneira_que_cai_ao_abrir_encerra_a_leitura() {
-        for (over, total) in [(Over::All(2000), 2000), (Over::News, 3)] {
+        let order = Some(("System.Title".to_owned(), false));
+        for (over, order, total) in [
+            (Over::All(2000), None, 2000),
+            (Over::News, None, 3),
+            (Over::News, order, 9),
+        ] {
             let job = Job {
                 text: "content:a".into(),
+                order,
+                ..Default::default()
             };
             let (tell, told) = std::sync::mpsc::channel();
             let sift = Sift::start(Fake, 1, over, job, move || _ = tell.send(()));
