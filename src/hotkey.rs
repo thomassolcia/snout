@@ -154,21 +154,59 @@ impl HotKey {
 
     /// Como a combinação aparece na tela. `space` é o nome da barra de espaço.
     pub fn name(self, space: &str) -> String {
-        let key = match self.key {
-            VK_SPACE => space.to_owned(),
-            VK_F1..=VK_F24 => format!("F{}", self.key - VK_F1 + 1),
-            key => char::from(key as u8).to_string(),
-        };
+        self.parts(space).join(" + ")
+    }
+
+    /// Como ela aparece num menu, onde o espaço é pouco.
+    pub fn short(self, space: &str) -> String {
+        self.parts(space).join("+")
+    }
+
+    fn parts(self, space: &str) -> Vec<String> {
         let marks = [
             (self.ctrl, "Ctrl"),
             (self.alt, "Alt"),
             (self.shift, "Shift"),
         ];
-        let marks = marks.iter().filter(|m| m.0).map(|m| m.1);
-        marks.chain([key.as_str()]).collect::<Vec<_>>().join(" + ")
+        let marks = marks.iter().filter(|m| m.0).map(|m| m.1.to_owned());
+        marks.chain([key_name(self.key, space)]).collect()
     }
 }
 
+/// O que está escrito na tecla.
+fn key_name(key: VIRTUAL_KEY, space: &str) -> String {
+    let name = match key {
+        VK_SPACE => space,
+        VK_RETURN => "Enter",
+        VK_DELETE => "Del",
+        VK_INSERT => "Ins",
+        VK_BACK => "Backspace",
+        VK_TAB => "Tab",
+        VK_ESCAPE => "Esc",
+        VK_HOME => "Home",
+        VK_END => "End",
+        VK_PRIOR => "Page Up",
+        VK_NEXT => "Page Down",
+        VK_UP => "↑",
+        VK_DOWN => "↓",
+        VK_LEFT => "←",
+        VK_RIGHT => "→",
+        VK_ADD | VK_OEM_PLUS => "+",
+        VK_SUBTRACT | VK_OEM_MINUS => "-",
+        VK_MULTIPLY => "*",
+        VK_F1..=VK_F24 => return format!("F{}", key - VK_F1 + 1),
+        VK_NUMPAD0..=VK_NUMPAD9 => return format!("Num {}", key - VK_NUMPAD0),
+        VK_0..=VK_9 | VK_A..=VK_Z => return char::from(key as u8).to_string(),
+        // As outras mudam de lugar conforme o teclado, e só ele sabe o que está escrito nelas.
+        _ => {
+            // SAFETY: a chamada só consulta. Os bits de cima dizem se é um acento, que espera a letra.
+            let typed = unsafe { MapVirtualKeyW(key as u32, MAPVK_VK_TO_CHAR) } & 0xFFFF;
+            let typed = char::from_u32(typed).filter(|c| !c.is_control() && !c.is_whitespace());
+            return typed.map_or_else(|| format!("#{key}"), String::from);
+        }
+    };
+    name.to_owned()
+}
 /// A combinação escolhida por esta pessoa.
 pub fn load(key: &str) -> Option<HotKey> {
     prefs::number(key, NAME).and_then(HotKey::from_code)
@@ -356,6 +394,14 @@ mod tests {
         assert_eq!(of("as", VK_F12).name("Espaço"), "Alt + Shift + F12");
         assert_eq!(of("c", VK_SPACE).name("Espaço"), "Ctrl + Espaço");
         assert_eq!(of("cas", VK_7).name("Space"), "Ctrl + Alt + Shift + 7");
+        assert_eq!(of("cs", VK_C).short("Space"), "Ctrl+Shift+C");
+        assert_eq!(of("s", VK_DELETE).short("Space"), "Shift+Del");
+        assert_eq!(of("c", VK_OEM_PLUS).short("Space"), "Ctrl++");
+        assert_eq!(of("", VK_F1).short("Space"), "F1");
+        // Todas têm um nome, mesmo as que este teclado não tem.
+        for key in 1..=254 {
+            assert!(!of("", key).short("Space").is_empty(), "{key:#x}");
+        }
     }
 
     #[test]

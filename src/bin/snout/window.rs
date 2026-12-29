@@ -14,6 +14,7 @@ mod form;
 mod grid;
 mod help;
 mod highlight;
+mod keys;
 mod menu;
 mod options;
 mod organize;
@@ -42,7 +43,7 @@ use snout::chosen::Selection;
 use snout::client::{Client, Status, View};
 use snout::design::*;
 use snout::fold::to_utf16;
-use snout::hotkey;
+use snout::hotkey::{self, HotKey};
 use snout::kind::Kind;
 use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
 use snout::pipe::wide;
@@ -1958,20 +1959,31 @@ impl App {
 
     /// No texto do painel o Windows cuida das setas e do que está marcado. Os atalhos dos itens ficam de fora, para um Delete ali não apagar o arquivo.
     fn pane_key(&self, message: &MSG) -> bool {
-        if message.message != WM_KEYDOWN || is_down(VK_MENU) {
+        let Some(pressed) = pressed(message) else {
             return false;
-        }
-        let (ctrl, shift) = (is_down(VK_CONTROL), is_down(VK_SHIFT));
-        match message.wParam as VIRTUAL_KEY {
-            VK_TAB => self.next_stop(message.hwnd, shift),
+        };
+        let is_ctrl = pressed.ctrl && !pressed.alt && !pressed.shift;
+        match pressed.key {
+            VK_TAB if !pressed.ctrl && !pressed.alt => self.next_stop(message.hwnd, pressed.shift),
             // SAFETY: a janela é nossa.
             VK_ESCAPE => _ = unsafe { SetFocus(self.list) },
-            VK_A if ctrl => self.select_pane_text(),
-            VK_F if ctrl => self.focus_search(),
-            VK_P if ctrl && shift => self.toggle_pane(),
-            _ => return false,
+            VK_A if is_ctrl => self.select_pane_text(),
+            _ if keys::is_text(pressed, true, false) => return false,
+            _ => match keys::command_of(pressed) {
+                None | Some(Command::Act(_)) => return false,
+                Some(command) => self.press(command),
+            },
         }
         true
+    }
+
+    /// Um comando pelo teclado. Uma ação sem nada escolhido fica com o primeiro da lista, e é ela que decide isso.
+    fn press(&self, command: Command) {
+        if matches!(command, Command::Act(_)) || self.state(command).0 {
+            self.run(command);
+        } else {
+            warn_if(true);
+        }
     }
 
     /// Atalhos que valem em qualquer lugar da janela. Devolve se a tecla já foi atendida.
@@ -1984,14 +1996,6 @@ impl App {
         if !in_edit && !in_filter && message.hwnd != self.list {
             return false;
         }
-        if message.message == WM_SYSKEYDOWN && message.wParam == VK_RETURN as usize {
-            self.act(Action::Properties);
-            return true;
-        }
-        if message.message == WM_SYSKEYDOWN && message.wParam == VK_DOWN as usize {
-            self.past_menu(true);
-            return true;
-        }
         if message.message == WM_CHAR && !in_edit && message.wParam > b' ' as usize {
             // Começar a digitar com a lista em foco continua a busca.
             // SAFETY: a janela é nossa.
@@ -2000,54 +2004,33 @@ impl App {
             send(self.edit, WM_CHAR, message.wParam, message.lParam);
             return true;
         }
-        if message.message != WM_KEYDOWN {
+        let Some(pressed) = pressed(message) else {
             return false;
+        };
+        let HotKey { ctrl, shift, .. } = pressed;
+        // O botão "Mais" abre a lista de filtros.
+        if pressed.key == VK_RETURN && message.hwnd == self.filters[filters::COUNT] {
+            send(message.hwnd, BM_CLICK, 0, 0);
+            return true;
         }
-        let (ctrl, shift) = (is_down(VK_CONTROL), is_down(VK_SHIFT));
-        // AltGr chega como Ctrl+Alt e serve para digitar, não para atalho.
-        if ctrl && is_down(VK_MENU) {
-            return false;
+        let is_empty = self.asked.borrow().is_empty();
+        if !(in_edit && keys::is_text(pressed, self.has_selected_text(), is_empty))
+            && let Some(command) = keys::command_of(pressed)
+        {
+            self.press(command);
+            return true;
         }
-        match message.wParam as VIRTUAL_KEY {
-            // O botão "Mais" abre a lista de filtros.
-            VK_RETURN if message.hwnd == self.filters[filters::COUNT] => {
-                send(message.hwnd, BM_CLICK, 0, 0);
+        if pressed.alt {
+            // AltGr chega como Ctrl+Alt e serve para digitar, não para atalho.
+            let is_past = pressed.key == VK_DOWN && !ctrl;
+            if is_past {
+                self.past_menu(true);
             }
+            return is_past;
+        }
+        match pressed.key {
             VK_LEFT | VK_UP if in_filter => self.step_filter(-1),
             VK_RIGHT | VK_DOWN if in_filter => self.step_filter(1),
-            number @ VK_1..=VK_9 if ctrl && !shift => {
-                self.filter(filters::kind_at((number - VK_1) as usize));
-            }
-            VK_1 if ctrl && shift => self.set_look(Look::Huge),
-            VK_2 if ctrl && shift => self.set_look(Look::Large),
-            VK_3 if ctrl && shift => self.set_look(Look::Medium),
-            VK_6 if ctrl && shift => self.set_look(Look::Details),
-            VK_F1 => self.run(Command::Help),
-            VK_F2 => self.act(Action::Rename),
-            // No campo de busca, Delete apaga letras, e nunca arquivos.
-            VK_DELETE if !in_edit && shift => self.act(Action::Erase),
-            VK_DELETE if !in_edit => self.act(Action::Delete),
-            VK_X if ctrl && !(in_edit && self.has_selected_text()) => self.act(Action::Cut),
-            VK_RETURN if ctrl => self.act(Action::Reveal),
-            VK_RETURN => self.act(Action::Open),
-            VK_C if ctrl && shift => self.act(Action::CopyPath),
-            VK_C if ctrl && !(in_edit && self.has_selected_text()) => self.act(Action::Copy),
-            // Com o campo vazio não há letra para marcar.
-            VK_A if ctrl && !shift && (!in_edit || self.asked.borrow().is_empty()) => {
-                self.select_all();
-            }
-            VK_F if ctrl => self.focus_search(),
-            VK_D if ctrl && !shift => self.toggle_favorite(),
-            VK_D if ctrl => {
-                if self.state(Command::Organize).0 {
-                    self.organize();
-                } else {
-                    warn_if(true);
-                }
-            }
-            VK_P if ctrl && !shift => self.options(),
-            VK_P if ctrl => self.toggle_pane(),
-            VK_S if ctrl && !shift => self.export(),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {
                 self.walk(message.wParam as VIRTUAL_KEY);
             }
@@ -2076,6 +2059,16 @@ impl App {
 unsafe extern "system" fn theme_changed(window: HWND, _: LPARAM) -> BOOL {
     send(window, WM_THEMECHANGED, 0, 0);
     1
+}
+
+/// A tecla que acabou de descer, com as de apoio que estão apertadas junto.
+fn pressed(message: &MSG) -> Option<HotKey> {
+    matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN).then(|| HotKey {
+        ctrl: is_down(VK_CONTROL),
+        alt: is_down(VK_MENU),
+        shift: is_down(VK_SHIFT),
+        key: message.wParam as VIRTUAL_KEY,
+    })
 }
 
 /// O ponto que veio numa mensagem do mouse.

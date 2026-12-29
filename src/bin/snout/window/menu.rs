@@ -4,6 +4,7 @@
 
 use super::choice::Trouble;
 use super::grid::Look;
+use super::keys;
 use super::popup::{self, Mark, Piece};
 use super::{App, Column, send};
 use crate::actions::Action;
@@ -360,42 +361,6 @@ pub fn label(t: &Text, command: Command) -> &'static str {
     }
 }
 
-fn shortcut(command: Command) -> &'static str {
-    match command {
-        Act(Action::Open) => "Enter",
-        Act(Action::Reveal) => "Ctrl+Enter",
-        Act(Action::Cut) => "Ctrl+X",
-        Act(Action::Copy) => "Ctrl+C",
-        Act(Action::CopyPath) => "Ctrl+Shift+C",
-        Act(Action::Rename) => "F2",
-        Act(Action::Delete) => "Del",
-        Act(Action::Erase) => "Shift+Del",
-        Act(Action::Properties) => "Alt+Enter",
-        SelectAll => "Ctrl+A",
-        Only(kind) => {
-            const KEYS: [&str; 9] = [
-                "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8",
-                "Ctrl+9",
-            ];
-            KEYS[filter_place(kind)]
-        }
-        // Os números do Explorer.
-        As(Look::Details) => "Ctrl+Shift+6",
-        As(Look::Medium) => "Ctrl+Shift+3",
-        As(Look::Large) => "Ctrl+Shift+2",
-        As(Look::Huge) => "Ctrl+Shift+1",
-        Preview => "Ctrl+Shift+P",
-        Search => "Ctrl+F",
-        AddFavorite | RemoveFavorite => "Ctrl+D",
-        Organize => "Ctrl+Shift+D",
-        Help => "F1",
-        Options => "Ctrl+P",
-        Export => "Ctrl+S",
-        Exit => "Alt+F4",
-        _ => "",
-    }
-}
-
 /// Os comandos que valem um por vez ganham uma bolinha, e os que se liga e desliga, um visto.
 fn mark(command: Command) -> Mark {
     match command {
@@ -615,9 +580,9 @@ impl App {
             match entry {
                 Line => self.put(menu, Piece::default()),
                 Item(command) => {
-                    let (mut line, keys) = (label(t, *command).to_owned(), shortcut(*command));
-                    if !keys.is_empty() {
-                        line = format!("{line}\t{keys}");
+                    let mut line = label(t, *command).to_owned();
+                    if let Some(key) = keys::key_of(*command) {
+                        line = format!("{line}\t{}", key.short(t.space_bar));
                     }
                     let piece = Piece {
                         label: &line,
