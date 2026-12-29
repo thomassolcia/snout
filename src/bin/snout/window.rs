@@ -2055,6 +2055,7 @@ impl App {
             descending,
             habits: Local::current().habits,
             without: self.without.borrow().clone(),
+            ..Search::default()
         };
         let is_partial = parts.wants.is_some() || parts.unclear.is_some() || extra_order.is_some();
         self.parts.replace(parts);

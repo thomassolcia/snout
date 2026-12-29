@@ -147,7 +147,7 @@ Quem lê o arquivo e responde às buscas é o processo dessa janela, com o mesmo
 
 Só saem nomes, pastas, tamanhos e datas. Não há como baixar nada, e as buscas que dependem de abrir os arquivos, como `conteúdo:`, são recusadas, porque dizer quais têm uma palavra já seria contar o que há neles. As páginas não têm nenhum programa dentro.
 
-De fábrica só este computador é atendido, e uma página da internet aberta no mesmo navegador não consegue ler a lista. Para atender os outros aparelhos da rede é obrigatório criar uma senha, e o firewall do Windows pergunta uma vez se pode. No registro fica só o resultado de uma conta demorada feita com ela, de onde a senha não volta, e uma senha errada custa um segundo a quem tenta. A conexão não é cifrada: numa rede de outras pessoas alguém poderia ver a senha passar, então isto é para a rede de casa.
+De fábrica só este computador é atendido, e uma página da internet aberta no mesmo navegador não consegue ler a lista. As outras contas dele conseguem, porque sem senha não há como saber quem pergunta. Por isso, sem senha a resposta nunca traz as pastas de rede, que são só de quem as pôs na busca. Com a senha elas aparecem, para quem a souber. Para atender os outros aparelhos da rede é obrigatório criar uma senha, e o firewall do Windows pergunta uma vez se pode. No registro fica só o resultado de uma conta demorada feita com ela, de onde a senha não volta, e uma senha errada custa um segundo a quem tenta. A conexão não é cifrada: numa rede de outras pessoas alguém poderia ver a senha passar, então isto é para a rede de casa.
 
 Quem atende é um processo na conta da pessoa, de 1,8 MB na versão de desenvolvimento, que só existe com a opção ligada. O serviço, que roda como SYSTEM, não chega perto da rede.
 
@@ -498,7 +498,7 @@ O `snout-cli` é testado de fora, o programa inteiro conversando com um serviço
 
 Uma lista guardada é escrita por ele e lida de volta sem o serviço e com um dos arquivos já apagado, e tem de responder igual. As datas são mudadas em arquivos de verdade, conferindo que só mudam as pedidas, e o texto delas é lido de volta em seis regiões.
 
-A busca pelo navegador é testada com conexões de verdade, só neste computador: o que chega torto é recusado, um endereço de fora não lê nada, um nome de arquivo com código não vira código na página, e com senha nada aparece antes dela. Atender outros aparelhos não foi testado, porque abriria a pergunta do firewall. Também ficaram para conferir à mão a escolha da lista na janela de abrir arquivo, o terminal que se abre na pasta e colar numa planilha a linha copiada.
+A busca pelo navegador é testada com conexões de verdade, só neste computador: o que chega torto é recusado, um endereço de fora não lê nada, um nome de arquivo com código não vira código na página, e com senha nada aparece antes dela, e sem senha uma pasta de rede que está no índice não aparece de jeito nenhum. Atender outros aparelhos não foi testado, porque abriria a pergunta do firewall. Também ficaram para conferir à mão a escolha da lista na janela de abrir arquivo, o terminal que se abre na pasta e colar numa planilha a linha copiada.
 
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 

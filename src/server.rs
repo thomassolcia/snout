@@ -889,10 +889,11 @@ impl Session {
         }
     }
 
-    /// As pastas de rede das outras pessoas. Quem as leu foram elas, com a permissão delas.
+    /// As pastas de rede das outras pessoas, ou todas se a busca é só neste computador. Quem as leu foram elas, com a permissão delas.
     fn not_mine(&self, catalog: &Catalog) -> Vec<usize> {
+        let is_mine = |owner| Some(owner) == self.owner && !self.search.is_local;
         let volumes = catalog.volumes().iter();
-        let others = volumes.filter(|v| v.sharing().is_some_and(|s| Some(s.0) != self.owner));
+        let others = volumes.filter(|v| v.sharing().is_some_and(|s| !is_mine(s.0)));
         others.map(|v| v.root as usize).collect()
     }
 

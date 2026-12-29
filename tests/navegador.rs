@@ -12,12 +12,14 @@ use std::time::Duration;
 
 struct Place {
     folder: PathBuf,
+    pipe: String,
     port: u16,
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
         _ = std::fs::remove_dir_all(&self.folder);
+        _ = std::fs::remove_dir_all(self.far());
     }
 }
 
@@ -42,7 +44,12 @@ impl Place {
         // As pastas fora da busca de quem roda os testes não contam.
         let site = Site::new(&config, &pipe, r"Software\Snout-que-nao-existe");
         std::thread::spawn(move || site.serve(&listener));
-        Self { folder, port }
+        Self { folder, pipe, port }
+    }
+
+    /// A pasta que faz o papel de uma de rede.
+    fn far(&self) -> PathBuf {
+        self.folder.with_extension("longe")
     }
 
     fn send(&self, raw: &str) -> String {
@@ -60,6 +67,22 @@ impl Place {
         self.send(&format!(
             "GET {target} HTTP/1.1\r\nHost: localhost:{port}\r\n{more}\r\n"
         ))
+    }
+
+    fn try_password(&self, password: &str) -> String {
+        let body = format!("senha={password}");
+        let (port, len) = (self.port, body.len());
+        self.send(&format!(
+            "POST /entrar HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Length: {len}\r\n\r\n{body}"
+        ))
+    }
+
+    /// Entra com a senha certa e devolve o que mostrar nos pedidos seguintes.
+    fn enter(&self, password: &str) -> String {
+        let right = self.try_password(password);
+        assert!(right.starts_with("HTTP/1.1 303 "), "{right}");
+        let cookie = right.split("Set-Cookie: ").nth(1).unwrap();
+        format!("Cookie: {}\r\n", cookie.split(';').next().unwrap())
     }
 
     /// O serviço de faz de conta ainda pode estar lendo a pasta.
@@ -110,6 +133,35 @@ fn busca_responde_no_navegador_e_para_programas() {
     assert!(head.starts_with("HTTP/1.1 200 ") && head.ends_with("\r\n\r\n"));
 }
 
+/// As pastas de rede são de quem as pôs na busca. Sem senha, quem pergunta pode ser qualquer conta deste computador, e o serviço pensaria que é ela.
+#[test]
+fn pasta_de_rede_so_aparece_com_senha() {
+    for password in [None, Some("praia-2024")] {
+        let is_locked = password.is_some();
+        let place = Place::new(if is_locked { "rede-com" } else { "rede-sem" }, password);
+        let cookie = password.map_or(String::new(), |password| place.enter(password));
+        place.found("/", &cookie);
+        // Para o serviço tanto faz onde ela fica: o que conta é que foi a janela que mandou.
+        let far = place.far();
+        std::fs::create_dir_all(&far).unwrap();
+        std::fs::write(far.join("ferias na rede.jpg"), "mar").unwrap();
+        let mut stream = snout::pipe::connect(&place.pipe).unwrap();
+        let folders = [far.to_str().unwrap().to_owned()];
+        snout::client::share(&mut stream, &folders, false).unwrap();
+        for question in [
+            "/?q=ferias",
+            "/?q=ferias&j=1",
+            "/?q=ext:jpg&sort=size&ascending=0",
+        ] {
+            let answer = place.get(question, &cookie);
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+            assert_eq!(answer.contains("ferias na rede"), is_locked, "{answer}");
+        }
+        let all = place.found("/?j=1&c=500", &cookie);
+        assert_eq!(all.contains("longe"), is_locked, "{all}");
+    }
+}
+
 #[test]
 fn com_senha_nada_aparece_antes_dela() {
     let place = Place::new("trancada", Some("praia-2024"));
@@ -118,19 +170,9 @@ fn com_senha_nada_aparece_antes_dela() {
     assert!(!login.contains("contrato"), "{login}");
     let data = place.get("/?q=contrato&j=1", "Cookie: snout=0000\r\n");
     assert!(data.starts_with("HTTP/1.1 401 ") && !data.contains("contrato"));
-    let enter = |password: &str| {
-        let body = format!("senha={password}");
-        let (port, len) = (place.port, body.len());
-        place.send(&format!(
-            "POST /entrar HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Length: {len}\r\n\r\n{body}"
-        ))
-    };
-    let wrong = enter("errada");
+    let wrong = place.try_password("errada");
     assert!(wrong.starts_with("HTTP/1.1 401 ") && !wrong.contains("Set-Cookie"));
-    let right = enter("praia-2024");
-    assert!(right.starts_with("HTTP/1.1 303 "), "{right}");
-    let cookie = right.split("Set-Cookie: ").nth(1).unwrap();
-    let cookie = format!("Cookie: {}\r\n", cookie.split(';').next().unwrap());
+    let cookie = place.enter("praia-2024");
     assert!(place.found("/", &cookie).contains("/sair"));
     let port = place.port;
     let leave = format!("POST /sair HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Length: 0\r\n");

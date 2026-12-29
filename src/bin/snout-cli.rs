@@ -138,6 +138,7 @@ mod terminal {
             descending: order.1,
             habits: Local::current().habits,
             without,
+            ..Search::default()
         };
         let found = seek(&pipe, &program, search, field)?;
         if found.unread > 0 {

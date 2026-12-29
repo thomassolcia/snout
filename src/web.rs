@@ -423,6 +423,8 @@ impl Site {
             descending: wish.is_descending,
             habits,
             without: lists::excluded(&self.key).map_err(broken)?,
+            // Sem senha, quem pergunta pode ser outra conta deste computador, e o que está na rede só esta pessoa tem permissão de ver.
+            is_local: !self.door.has_lock(),
         };
         let program = std::env::current_exe().map_err(broken)?;
         let mut found =

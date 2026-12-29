@@ -32,6 +32,8 @@ const _: () = assert!(4 + (32 << 10) * 3 + PIECE < MAX_RANGES * 8);
 /// Posições ditadas em cada pedido.
 pub const MAX_PLACES: usize = 100_000;
 const _: () = assert!(MAX_PLACES * 4 < MAX_RANGES * 8);
+/// O número da busca que só olha os discos deste computador.
+const LOCAL: u8 = 22;
 /// Um caminho do Windows tem até 32 mil letras, e a resposta precisa caber mesmo que todas as linhas sejam assim.
 pub const MAX_REPLY: usize = 64 << 20;
 
@@ -46,6 +48,8 @@ pub struct Search {
     pub habits: Habits,
     /// Caminhos das pastas que esta pessoa não quer ver no resultado. O índice é um só para o computador inteiro, então quem as deixa de fora é cada busca.
     pub without: Vec<String>,
+    /// Só o que está nos discos deste computador, sem as pastas de rede, nem as de quem pede. É para quem repassa a resposta a alguém que não se sabe quem é.
+    pub is_local: bool,
 }
 
 impl Default for Search {
@@ -57,6 +61,7 @@ impl Default for Search {
             descending: false,
             habits: Habits::default(),
             without: Vec::new(),
+            is_local: false,
         }
     }
 }
@@ -325,7 +330,9 @@ impl Request {
             Ask::Search(search) => {
                 // Zero quer dizer todos os tipos.
                 let only = search.kind.map_or(0, |kind| kind as u8 + 1);
-                vec![0, search.order as u8, search.descending as u8, only]
+                // Com um número próprio, um serviço que ainda não o conhece recusa a busca em vez de mostrar o que não devia.
+                let kind = if search.is_local { LOCAL } else { 0 };
+                vec![kind, search.order as u8, search.descending as u8, only]
             }
             Ask::Rows => vec![1, 0, 0, 0],
             Ask::Refresh(_) => vec![2, 0, 0, 0],
@@ -376,7 +383,8 @@ impl Request {
         let list = from.u64()?;
         let (first, count) = (from.u32()?, from.u32()?);
         let ask = match kind {
-            0 => Ask::Search(Search {
+            0 | LOCAL => Ask::Search(Search {
+                is_local: kind == LOCAL,
                 habits: Habits::decode(from.u8()?)?,
                 without: from.folders(MAX_WITHOUT)?,
                 text: match from.0 {
@@ -529,6 +537,7 @@ mod tests {
                     week_start: 6,
                 },
                 without: Vec::new(),
+                is_local: descending,
             })
         };
         let kinds = Kind::ALL.map(|kind| search("tipo", Some(kind), Order::Name, false));

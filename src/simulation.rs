@@ -1840,6 +1840,26 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
     assert_eq!(find(&engine, ana, "", &[r"\\NAS\Fotos\"]), [all[2]]);
     assert_eq!(find(&engine, ana, "", &[r"\\nas"]), [""; 0]);
 
+    // Nem ela mesma, quando pede só o que está neste computador.
+    for text in ["", r"\\nas\", "praia", "repetidos:nome foto.jpg"] {
+        let ask = |is_local| {
+            Ask::Search(Search {
+                text: text.into(),
+                is_local,
+                ..Default::default()
+            })
+        };
+        let (local, take) = (ask(true), Ask::Take(Chosen::from(0..200)));
+        let Some(Reply::Results(found)) = talk(&engine, ana, vec![ask(false), local]).pop() else {
+            panic!("esperava resultados");
+        };
+        assert!(found.rows.iter().all(|row| !row.path().starts_with(br"\\")));
+        assert!(found.rows.len() < 200 && found.total as usize == found.rows.len());
+        // Nem pedindo a lista de antes, que não é mais a dela.
+        let replies = talk(&engine, ana, vec![ask(false), ask(true), take]);
+        assert_eq!(replies[2], Reply::Gone);
+    }
+
     // Nem quem pede com outra conta nem quem não dá para saber quem é.
     for other in [bia, None] {
         for text in ["", r"\\nas\", "praia", "repetidos:nome foto.jpg"] {
