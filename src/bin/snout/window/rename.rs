@@ -152,7 +152,7 @@ impl App {
         let start = area.left + self.name_start();
         let mut tall = 0;
         self.with_dc(self.list, |dc| {
-            self.with_font(dc, 0, || tall = paint::height(dc));
+            self.with_font(dc, super::LISTED, || tall = paint::height(dc));
         });
         let top = area.top + (area.bottom - area.top - tall) / 2 - above;
         Some(RECT {

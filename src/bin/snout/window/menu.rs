@@ -6,6 +6,7 @@ use super::choice::Trouble;
 use super::grid::Look;
 use super::keys;
 use super::popup::{self, Mark, Piece};
+use super::zoom::Zoom;
 use super::{App, Column, send};
 use crate::actions::Action;
 use crate::favorites::{self, Favorite};
@@ -63,6 +64,8 @@ pub enum Command {
     Exit,
     /// As cores da janela.
     Colors(Theme),
+    /// O tamanho do texto da lista.
+    Text(Zoom),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +86,7 @@ pub enum Sub {
     Columns,
     Looks,
     Theme,
+    Text,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
     Windows,
 }
@@ -130,6 +134,7 @@ const VIEW: &[Entry] = &[
     Line,
     Item(OnTop),
     Sub(Sub::Theme),
+    Sub(Sub::Text),
 ];
 const SEARCH: &[Entry] = &[
     Item(Search),
@@ -214,6 +219,12 @@ const THEMES: &[Entry] = &[
     Item(Colors(Theme::Dark)),
 ];
 
+const TEXTS: &[Entry] = &[
+    Item(Command::Text(Zoom::Larger)),
+    Item(Command::Text(Zoom::Smaller)),
+    Item(Command::Text(Zoom::Normal)),
+];
+
 const SIZES: &[Entry] = &limits(What::Size);
 const DATES: &[Entry] = &limits(What::Modified);
 
@@ -271,7 +282,7 @@ fn looks() -> &'static [Entry] {
 
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
-    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, THEMES,
+    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, THEMES, TEXTS,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -358,6 +369,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Export => t.export,
         Exit => t.exit,
         Colors(theme) => t.themes[theme as usize],
+        Command::Text(zoom) => t.zooms[zoom as usize],
     }
 }
 
@@ -430,6 +442,9 @@ fn symbol(command: Command) -> u16 {
         Options => sign::OPTIONS,
         Export => sign::EXPORT,
         Exit => sign::EXIT,
+        Command::Text(Zoom::Larger) => sign::TEXT_UP,
+        Command::Text(Zoom::Smaller) => sign::TEXT_DOWN,
+        Command::Text(Zoom::Normal) => sign::TEXT_BACK,
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
         | Again(_)
@@ -458,6 +473,7 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Columns => (t.show_columns, sign::COLUMNS, COLUMNS),
         Sub::Looks => (t.show_as, sign::VIEW, looks()),
         Sub::Theme => (t.theme, sign::THEME, THEMES),
+        Sub::Text => (t.text_size, sign::TEXT_SIZE, TEXTS),
         Sub::Windows => (t.more, sign::MORE, &[Line]),
     }
 }
@@ -733,6 +749,7 @@ impl App {
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
             // A grade não tem colunas.
             Show(_) => !self.look.get().is_grid(),
+            Command::Text(zoom) => zoom.from(self.tastes.get().text).is_some(),
             _ => true,
         };
         (can, is_on)
@@ -871,6 +888,7 @@ impl App {
                 super::warn_if(theme.save().is_err());
                 prefs::announce();
             }
+            Command::Text(zoom) => self.zoom(zoom),
         }
     }
 
@@ -1091,6 +1109,7 @@ mod tests {
             &FAVORITES[..3],
             looks(),
             THEMES,
+            TEXTS,
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
             let bar = std::iter::once(t.bar.to_vec());

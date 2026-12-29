@@ -146,6 +146,9 @@ pub struct Text {
     pub theme: &'static str,
     /// O do Windows, o claro e o escuro.
     pub themes: [&'static str; 3],
+    pub text_size: &'static str,
+    /// Aumentar, diminuir e voltar ao normal.
+    pub zooms: [&'static str; 3],
 
     pub help_title: &'static str,
     /// Como se busca e o que fazer com os exemplos.
@@ -392,6 +395,8 @@ static PORTUGUESE: Text = Text {
     window_title: "Janela",
     theme: "&Tema",
     themes: ["O do &Windows", "&Claro", "&Escuro"],
+    text_size: "Tamanho do te&xto",
+    zooms: ["&Aumentar", "&Diminuir", "&Normal"],
 
     help_title: "Como buscar",
     help_notes: [
@@ -669,6 +674,8 @@ static ENGLISH: Text = Text {
     window_title: "Window",
     theme: "&Theme",
     themes: ["Same as &Windows", "&Light", "&Dark"],
+    text_size: "Te&xt size",
+    zooms: ["&Larger", "&Smaller", "&Normal"],
 
     help_title: "How to search",
     help_notes: [

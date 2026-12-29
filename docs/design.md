@@ -48,16 +48,17 @@ Os espaços andam de quatro em quatro, em pixels de uma tela a 100%.
 | `BUTTON`, `BUTTON_WIDTH` | 34, 112 | botão com texto, e a altura do campo ao lado dele |
 | `PANE`, `PANE_LEAST` | 320, 200 | largura do painel ao lado da lista, a de quem nunca mexeu nela e a menor |
 | `LIST_LEAST` | 320 | o que o painel tem de deixar para a lista |
+| `PARTS_WIDE` | 168 | a lista das partes em Opções |
 | `PANE_ICON` | 96 | o ícone no painel, quando não há o que mostrar |
 | `HEAD`, `TITLE`, `LINE` | 36, 28, 24 | título de um aviso, título de uma parte da tela, linha de texto |
 
-A linha da lista tem 28 porque a janela serve para ver muitos resultados de uma vez. Deixá-la mais alta ficaria mais bonito numa foto e pior no uso.
+A linha da lista tem 28 porque a janela serve para ver muitos resultados de uma vez. Deixá-la mais alta ficaria mais bonito numa foto e pior no uso. Quem precisa de letra maior aumenta a da lista, com Ctrl e a roda do mouse, e aí a linha cresce na mesma proporção e nunca fica menor que o ícone. O campo, os filtros, os menus e o rodapé não mudam com ela.
 
 Numa tela, cada parte começa onde a de cima acaba: as posições são somas dessas medidas, e a altura da janela é o que sobra da conta. Mudar uma medida move o resto junto.
 
 O fundo `field` é só do que recebe texto. Listas e botões ficam sobre o fundo da janela, com um contorno em volta, e por isso o mouse em cima deles aparece com o mesmo tom em toda parte.
 
-Opções é dividida em partes, com a lista delas à esquerda (PARTS_WIDE), porque tudo numa folha só não caberia num monitor pequeno. Uma opção nova entra na parte do assunto dela, num bloco com título: caixas de marcar, uma por linha, para o que se liga e desliga, e bolinhas lado a lado para uma escolha entre até quatro coisas. Tudo o que está ali também está num menu, e um teste confere.
+Opções é dividida em partes, com a lista delas à esquerda (`PARTS_WIDE`), porque tudo numa folha só não caberia num monitor pequeno. Uma opção nova entra na parte do assunto dela, num bloco com título: caixas de marcar, uma por linha, para o que se liga e desliga, e bolinhas lado a lado para uma escolha entre até quatro coisas. Tudo o que está ali também está num menu, e um teste confere.
 
 As telas mais altas são a de Opções e a ajuda, e elas precisam caber num monitor de 1080 linhas a 150%, já sem a barra de tarefas e o título. A de Opções recusa compilar se passar disso, e na ajuda, que muda de altura com os exemplos, quem confere é um teste. Uma tela abre no meio da janela do Snout, mas nunca passa da borda do monitor.
 

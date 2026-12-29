@@ -126,6 +126,10 @@ pub mod sign {
     pub const PANE: u16 = 0xE90D;
     pub const PIN: u16 = 0xE718;
     pub const THEME: u16 = 0xE790;
+    pub const TEXT_SIZE: u16 = 0xE8E9;
+    pub const TEXT_UP: u16 = 0xE8E8;
+    pub const TEXT_DOWN: u16 = 0xE8E7;
+    pub const TEXT_BACK: u16 = 0xE8D2;
 
     pub const EVERYTHING: u16 = 0xE71D;
     pub const FOLDER: u16 = 0xE8B7;
@@ -266,7 +270,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 17] = [
+    const FOLLOWERS: [&str; 18] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -284,6 +288,7 @@ mod tests {
         "bin/snout/window/popup.rs",
         "bin/snout/window/preview.rs",
         "bin/snout/window/rename.rs",
+        "bin/snout/window/zoom.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.
     fn loose(code: &str) -> Vec<&str> {

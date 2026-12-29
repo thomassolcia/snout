@@ -155,11 +155,15 @@ Mandar mais de um item para a Lixeira pergunta antes, com os nomes e o tamanho, 
 
 ![As fotos da pasta de demonstração em grade, com as miniaturas](docs/janela-grade.png)
 
-O menu Exibir troca a lista por uma grade, com miniaturas em três tamanhos, e Ctrl com a roda do mouse passa de um para o outro. É o mesmo controle do Windows em outro modo, então as teclas, a seleção, os menus e renomear funcionam igual. Parar o mouse em cima de um item mostra o nome inteiro, a pasta, o tamanho e a data.
+O menu Exibir troca a lista por uma grade, com miniaturas em três tamanhos, e Ctrl com a roda do mouse passa de um para o outro depois do maior [tamanho de texto](#tamanho-do-texto). É o mesmo controle do Windows em outro modo, então as teclas, a seleção, os menus e renomear funcionam igual. Parar o mouse em cima de um item mostra o nome inteiro, a pasta, o tamanho e a data.
 
 Quem faz as miniaturas é o Windows, no mesmo cache que o Explorer usa, e a janela pede só as do que está na tela. Ficam guardadas essas e mais algumas vizinhas. As outras são apagadas conforme a lista anda, e voltar para a lista solta todas. De um arquivo do OneDrive que ainda não foi baixado aparece só o que já estiver no cache, porque rolar a lista não pode baixar uma pasta inteira.
 
 Os ícones de programas e atalhos saem direto dos arquivos. Pedir ao Explorer seria mais curto, mas ele guarda cada um dentro da janela e não solta mais: rolar 377 atalhos levava a memória dela de 5 para 30 MB. Do jeito atual são 7.
+
+### Tamanho do texto
+
+Ctrl com a roda do mouse, Ctrl++ e Ctrl+- mudam o texto da lista, de 80% a 200% do tamanho que ele tem no Windows, e Ctrl+0 volta ao normal. As linhas e as colunas de tamanho, tipo e data acompanham, e o que estava na tela continua nela. Depois do maior tamanho, a roda passa para as miniaturas, e girando de volta a lista reaparece como estava. O tamanho fica guardado e vale para todas as janelas.
 
 ### O visual
 
@@ -292,7 +296,8 @@ Tudo o que o campo de busca entende:
 | Ctrl+Shift+1, 2 e 3 | mostra miniaturas enormes, grandes e médias |
 | Ctrl+Shift+6 | volta para a lista com detalhes |
 | Ctrl+Shift+P | mostra ou esconde o painel de visualização |
-| Ctrl com a roda do mouse | passa pelos tamanhos |
+| Ctrl com a roda do mouse | passa pelos tamanhos do texto e das miniaturas |
+| Ctrl++, Ctrl+- e Ctrl+0 | aumenta, diminui e volta ao normal o texto da lista |
 | Ctrl+F | volta para o campo de busca |
 | Alt+↓ | mostra as últimas buscas |
 | Ctrl+D | põe a busca atual nos favoritos, ou tira |

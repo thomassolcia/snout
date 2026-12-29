@@ -4,6 +4,7 @@
 
 use super::grid::Look;
 use super::menu::Command::{self, *};
+use super::zoom::Zoom;
 use crate::actions::Action;
 use snout::hotkey::HotKey;
 use snout::kind::Kind;
@@ -50,6 +51,14 @@ pub const FACTORY: &[(Command, HotKey)] = &[
     (As(Look::Large), on(CTRL | SHIFT, VK_2)),
     (As(Look::Huge), on(CTRL | SHIFT, VK_1)),
     (Preview, on(CTRL | SHIFT, VK_P)),
+    // Com o Shift, para quem tem o + em cima do =, e os do teclado numérico.
+    (Text(Zoom::Larger), on(CTRL, VK_OEM_PLUS)),
+    (Text(Zoom::Larger), on(CTRL | SHIFT, VK_OEM_PLUS)),
+    (Text(Zoom::Larger), on(CTRL, VK_ADD)),
+    (Text(Zoom::Smaller), on(CTRL, VK_OEM_MINUS)),
+    (Text(Zoom::Smaller), on(CTRL, VK_SUBTRACT)),
+    (Text(Zoom::Normal), on(CTRL, VK_0)),
+    (Text(Zoom::Normal), on(CTRL, VK_NUMPAD0)),
     (Search, on(CTRL, VK_F)),
     (AddFavorite, on(CTRL, VK_D)),
     (Organize, on(CTRL | SHIFT, VK_D)),

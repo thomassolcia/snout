@@ -33,6 +33,8 @@ mod settings;
 #[cfg(windows)]
 mod shell;
 #[cfg(windows)]
+mod tastes;
+#[cfg(windows)]
 mod thumbs;
 #[cfg(windows)]
 mod uninstall;

@@ -21,6 +21,7 @@ mod organize;
 mod popup;
 mod preview;
 mod rename;
+mod zoom;
 
 use crate::actions::{self, Action};
 use crate::excluded;
@@ -31,6 +32,7 @@ use crate::network::{self, Rounds};
 use crate::picker::{CHANGED, EXPORTED, LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
+use crate::tastes::{NORMAL, Tastes};
 use crate::thumbs::Thumbs;
 use columns::Column;
 pub use columns::kind_name;
@@ -116,6 +118,9 @@ const FIRST: Settings = Settings {
     has_preview: false,
     preview: PANE,
 };
+
+/// O lugar da letra da lista entre as outras. É a única que muda com o zoom.
+const LISTED: usize = 4;
 
 /// Onde começa a barra de filtros, e onde começa a lista com ela à mostra.
 const UNDER_FIELD: i32 = TIGHT + FIELD + SMALL;
@@ -213,12 +218,13 @@ struct App {
     /// Uma imagem vazia. A altura dela é o que dá a altura das linhas, e a largura guarda o lugar do ícone.
     spacer: Cell<HIMAGELIST>,
     badges: Cell<[HICON; 2]>,
-    /// A comum, a do campo de busca, a dos símbolos e a das setas.
-    fonts: Cell<[HFONT; 4]>,
+    /// A comum, a do campo de busca, a dos símbolos, a das setas e a da lista.
+    fonts: Cell<[HFONT; 5]>,
     /// A parte do campo que está sob o mouse, quando é um botão.
     hot: Cell<Spot>,
     is_past_open: Cell<bool>,
     dpi: Cell<u32>,
+    tastes: Cell<Tastes>,
 }
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
@@ -388,10 +394,11 @@ pub fn run() -> io::Result<()> {
             icons: RefCell::default(),
             spacer: Cell::new(0),
             badges: Cell::new([std::ptr::null_mut(); 2]),
-            fonts: Cell::new([std::ptr::null_mut(); 4]),
+            fonts: Cell::new([std::ptr::null_mut(); 5]),
             hot: Cell::new(Spot::Outside),
             is_past_open: Cell::new(false),
             dpi: Cell::new(dpi_of(window)),
+            tastes: Cell::new(Tastes::load(SETTINGS)),
         }));
         app.prepare();
         SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *app) as isize);
@@ -477,7 +484,7 @@ unsafe extern "system" fn list_procedure(
             // O campo em que se edita o nome.
             WM_CTLCOLOREDIT => return app.color_control(w as HDC, l as HWND),
             WM_MOUSEWHEEL if w as u32 & MK_CONTROL != 0 => {
-                app.zoom((w >> 16) as i16 as i32);
+                app.turn((w >> 16) as i16 as i32);
                 return 0;
             }
             // Um leitor de tela, ou a edição do nome, que também começa por um relógio depois do segundo clique.
@@ -646,19 +653,10 @@ impl App {
     /// Tudo o que depende da escala do monitor.
     fn fit_dpi(&self) {
         self.set_fonts();
+        self.fit_rows();
         self.drop_pictures();
-        // SAFETY: os ícones e a imagem antigos só são apagados depois de trocados.
+        // SAFETY: os ícones antigos só são apagados depois de trocados.
         unsafe {
-            let (mut wide, mut tall) = (0, 0);
-            ImageList_GetIconSize(self.images.get(), &mut wide, &mut tall);
-            let height = self.scale(ROW).max(tall + 2);
-            let spacer = ImageList_Create(wide + self.scale(SMALL), height, ILC_COLOR32, 1, 0);
-            let kind = LVSIL_SMALL as usize;
-            send(self.list, LVM_SETIMAGELIST, kind, spacer);
-            let old = self.spacer.replace(spacer);
-            if old != 0 {
-                ImageList_Destroy(old);
-            }
             let badge = |metric| {
                 let side = GetSystemMetricsForDpi(metric, self.dpi.get());
                 load_icon(side)
@@ -701,9 +699,16 @@ impl App {
     /// Relê as preferências, que podem ter mudado nesta janela ou em outra.
     fn reload(&self) {
         theme::follow_in_menus();
-        // O mesmo aviso que o Windows manda quando o tema é o dele, para a tela que estiver aberta por cima também trocar de roupa.
-        // SAFETY: as janelas são desta thread, e o aviso não leva endereço.
-        unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(theme_changed), 0) };
+        if Palette::current() != self.palette.get() {
+            // O mesmo aviso que o Windows manda quando o tema é o dele, para a tela que estiver aberta por cima também trocar de roupa.
+            // SAFETY: as janelas são desta thread, e o aviso não leva endereço.
+            unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(theme_changed), 0) };
+        }
+        let new = Tastes::load(SETTINGS);
+        let old = self.tastes.replace(new);
+        if new.text != old.text {
+            self.fit_text(old.text);
+        }
     }
 
     fn dress_field(&self) {
@@ -1028,7 +1033,7 @@ impl App {
             _ => SMALL,
         });
         area.right -= self.scale(SMALL);
-        self.with_font(dc, 0, || {
+        self.with_font(dc, LISTED, || {
             let wide = paint::width(dc, &units);
             let (side, gap) = (self.scale(SYMBOL_SMALL), self.scale(TIGHT));
             if column == Column::Size {
@@ -1124,7 +1129,7 @@ impl App {
             on_mark: p.on_mark,
         };
         let [in_folder, in_name] = self.query.borrow().marks(&item.folder, &item.name);
-        self.with_font(dc, 0, || {
+        self.with_font(dc, LISTED, || {
             let mut left = area.left;
             for (place, column) in self.columns.borrow().iter().enumerate() {
                 let wide = self.width_at(place);
@@ -1198,9 +1203,13 @@ impl App {
             letter(dpi, FIELD_TEXT, false),
         );
         let (large, tiny) = (self.scale(SYMBOL), self.scale(SYMBOL_SMALL));
-        let new = [small, big, symbols(large), symbols(tiny)];
+        let (up, down) = LIST_TEXT;
+        let size = self.tastes.get().text as i32;
+        let listed = letter(dpi, (up * size, down * NORMAL as i32), false);
+        let new = [small, big, symbols(large), symbols(tiny), listed];
         let old = self.fonts.replace(new);
-        for window in [self.list, self.foot].iter().chain(&self.filters) {
+        send(self.list, WM_SETFONT, listed as usize, 1);
+        for window in [self.foot].iter().chain(&self.filters) {
             send(*window, WM_SETFONT, small as usize, 1);
         }
         send(self.edit, WM_SETFONT, big as usize, 1);
@@ -1428,10 +1437,7 @@ impl App {
             WM_DPICHANGED => {
                 self.keep_widths();
                 self.dpi.set((w & 0xFFFF) as u32);
-                for (at, column) in self.columns.borrow().iter().enumerate() {
-                    let width = self.scale(self.widths.get()[*column as usize]);
-                    send(self.list, LVM_SETCOLUMNWIDTH, at, width as isize);
-                }
+                self.put_widths();
                 self.fit_dpi();
                 self.set_bar();
                 // SAFETY: nesta mensagem `l` aponta para o retângulo sugerido pelo Windows.
@@ -1800,15 +1806,6 @@ impl App {
         let to = next_place(self.current(), key, step.max(1), page, total);
         self.select(Some(to));
         send(self.list, LVM_ENSUREVISIBLE, to as usize, 0);
-    }
-
-    /// Ctrl com a roda do mouse troca o tamanho das miniaturas, como no Explorer. Um touchpad manda a volta da roda em pedaços.
-    fn zoom(&self, by: i32) {
-        let turned = self.wheel.get() + by;
-        self.wheel.set(turned % WHEEL_DELTA as i32);
-        if turned.abs() >= WHEEL_DELTA as i32 {
-            self.set_look(self.look.get().next(turned > 0));
-        }
     }
 
     /// Estende a escolha a partir do campo de busca. Daí em diante quem anda é a lista, com o foco nela.

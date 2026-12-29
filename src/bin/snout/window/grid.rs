@@ -2,7 +2,7 @@
 //!
 //! É a mesma lista, em outro modo do controle do Windows, e por isso o teclado, a seleção, a rolagem e os leitores de tela continuam valendo. O controle acha que cada item é uma imagem vazia do tamanho da célula, e o desenho por cima é nosso.
 
-use super::{App, client_area, in_units, repaint, send};
+use super::{App, LISTED, client_area, in_units, repaint, send};
 use crate::format::Local;
 use crate::icons;
 use crate::image::Image;
@@ -216,7 +216,7 @@ impl App {
         };
         let mut line = 0;
         self.with_dc(self.list, |dc| {
-            self.with_font(dc, 0, || line = paint::height(dc));
+            self.with_font(dc, LISTED, || line = paint::height(dc));
         });
         let room = client_area(self.list).right - bar;
         let cells = Cells::new(self.sides(), room, line, |n| self.scale(n));
@@ -264,7 +264,7 @@ impl App {
     }
 
     /// O primeiro item na tela, para ele continuar nela quando o tamanho ou o modo mudar.
-    fn first_shown(&self) -> u32 {
+    pub fn first_shown(&self) -> u32 {
         if !self.look.get().is_grid() {
             return send(self.list, LVM_GETTOPINDEX, 0, 0).max(0) as u32;
         }
@@ -275,7 +275,7 @@ impl App {
         self.visible().start
     }
 
-    fn scroll_to(&self, at: u32) {
+    pub fn scroll_to(&self, at: u32) {
         let by = if self.look.get().is_grid() {
             let cells = self.cells.get();
             let row = (at / cells.columns.max(1)) as i32;
@@ -418,7 +418,7 @@ impl App {
         let [_, marks] = self.query.borrow().marks(&row.folder, &row.name);
         let (units, marks) = (to_utf16(&row.name), in_units(&row.name, &marks));
         let area = self.name_area(&cell);
-        self.with_font(dc, 0, || paint::name(dc, &area, &units, &marks, ink));
+        self.with_font(dc, LISTED, || paint::name(dc, &area, &units, &marks, ink));
         CDRF_SKIPDEFAULT as LRESULT
     }
 
