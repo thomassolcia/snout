@@ -575,10 +575,16 @@ static PORTUGUESE: Text = Text {
         },
         Lesson {
             title: "Tudo junto",
-            examples: &[(
-                "praia ext:jpg data:2024 tamanho:>2mb",
-                "fotos JPG de 2024, com praia no nome e mais de 2 MB",
-            )],
+            examples: &[
+                (
+                    "praia ext:jpg data:2024 tamanho:>2mb",
+                    "fotos JPG de 2024, com praia no nome e mais de 2 MB",
+                ),
+                (
+                    "<foto|vídeo> !praia criado:hoje",
+                    "com foto ou vídeo no nome, sem praia, e criados hoje",
+                ),
+            ],
         },
     ],
     help_keys: "Alt+↓ mostra as últimas buscas, e Ctrl+D guarda a atual nos favoritos.",
@@ -949,10 +955,16 @@ static ENGLISH: Text = Text {
         },
         Lesson {
             title: "All together",
-            examples: &[(
-                "beach ext:jpg date:2024 size:>2mb",
-                "JPG photos from 2024, with beach in the name and over 2 MB",
-            )],
+            examples: &[
+                (
+                    "beach ext:jpg date:2024 size:>2mb",
+                    "JPG photos from 2024, with beach in the name and over 2 MB",
+                ),
+                (
+                    "<photo|video> !beach created:today",
+                    "with photo or video in the name, no beach, and created today",
+                ),
+            ],
         },
     ],
     help_keys: "Alt+↓ shows your latest searches, and Ctrl+D adds this one to favorites.",
