@@ -144,6 +144,38 @@ impl App {
             ReleaseDC(self.window, dc);
         }
     }
+
+    /// Onde as duas barras de rolagem da lista se encontram, o Windows deixa um quadrado claro mesmo no tema escuro.
+    pub fn cover_corner(&self) {
+        let p = self.palette.get();
+        if p.is_system {
+            return;
+        }
+        let mut inner = super::client_area(self.list);
+        let mut outer = RECT::default();
+        // SAFETY: como na função acima.
+        unsafe {
+            let points = (&raw mut inner).cast::<POINT>();
+            MapWindowPoints(self.list, std::ptr::null_mut(), points, 2);
+            GetWindowRect(self.list, &mut outer);
+            let Some(mut area) = corner(&outer, &inner) else {
+                return;
+            };
+            OffsetRect(&mut area, -outer.left, -outer.top);
+            let dc = GetWindowDC(self.list);
+            paint::fill(dc, &area, p.back);
+            ReleaseDC(self.list, dc);
+        }
+    }
+}
+
+/// O que sobra embaixo e à direita do conteúdo de uma lista, quando as duas barras de rolagem estão à mostra.
+fn corner(outer: &RECT, inner: &RECT) -> Option<RECT> {
+    (inner.right < outer.right && inner.bottom < outer.bottom).then_some(RECT {
+        left: inner.right,
+        top: inner.bottom,
+        ..*outer
+    })
 }
 
 /// O número da versão que o Windows mostra não serve para saber se os avisos existem, então o jeito é conferir a forma deles.
@@ -152,6 +184,23 @@ mod tests {
     use super::*;
     use snout::pipe::wide;
     use snout::theme::{DARK, LIGHT};
+
+    #[test]
+    fn canto_so_existe_com_as_duas_barras() {
+        let area = |right, bottom| RECT {
+            left: 10,
+            top: 20,
+            right,
+            bottom,
+        };
+        let outer = area(500, 400);
+        let found = corner(&outer, &area(483, 383)).unwrap();
+        let sides = (found.left, found.top, found.right, found.bottom);
+        assert_eq!(sides, (483, 383, 500, 400));
+        for inner in [area(500, 383), area(483, 400), outer] {
+            assert!(corner(&outer, &inner).is_none());
+        }
+    }
 
     #[test]
     fn estruturas_tem_a_forma_que_o_windows_manda() {

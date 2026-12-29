@@ -485,6 +485,11 @@ unsafe extern "system" fn list_procedure(
                 app.is_telling.set(old);
                 return result;
             }
+            WM_NCPAINT => {
+                let result = DefSubclassProc(window, message, w, l);
+                app.cover_corner();
+                return result;
+            }
             _ => {}
         }
         DefSubclassProc(window, message, w, l)
