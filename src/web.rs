@@ -439,8 +439,6 @@ impl Site {
                     let line = if is_mixed { t.mixed } else { t.cli_unclear };
                     (400, line.replace('*', &term))
                 }
-                // Esta porta só existe no Windows, onde as aberturas são contadas.
-                Trouble::NoRuns => (400, t.no_runs.to_owned()),
                 Trouble::Broken(error) => broken(error),
             })?;
         let mut rows = Vec::new();

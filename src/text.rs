@@ -109,7 +109,6 @@ pub struct Text {
     pub has_disk: &'static str,
     pub system_said: &'static str,
     /// O mesmo na janela, e o que mais só acontece no Linux.
-    pub no_runs: &'static str,
     pub no_pages: &'static str,
     pub no_terminal: &'static str,
     pub unopened: &'static str,
@@ -737,7 +736,6 @@ serviço do Snout não está rodando.
     name_wrong: "Este disco não aceita esse nome.",
     has_disk: "Há um disco dentro desta pasta, e tudo o que está nele iria junto. Ejete o disco antes.",
     system_said: "O sistema respondeu: *",
-    no_runs: "No Linux o Snout ainda não conta as aberturas.",
     no_pages: "para ler PDFs, instale o bubblewrap e o poppler-utils",
     no_terminal: "Nenhum programa de terminal foi encontrado.",
     unopened: "Nenhum programa abriu *.",
@@ -1532,7 +1530,6 @@ request and 8 if the Snout service is not running.
     name_wrong: "This disk doesn't accept that name.",
     has_disk: "There's a disk inside this folder, and everything on it would go too. Eject the disk first.",
     system_said: "The system said: *",
-    no_runs: "On Linux, Snout doesn't count how many times things are opened yet.",
     no_pages: "to read PDFs, install bubblewrap and poppler-utils",
     no_terminal: "No terminal program was found.",
     unopened: "No program opened *.",

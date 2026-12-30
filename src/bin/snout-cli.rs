@@ -56,10 +56,6 @@ fn run() -> u8 {
             eprintln!("{}", line.replace('*', &term));
             BAD_OPTION
         }
-        Err(Trouble::NoRuns) => {
-            eprintln!("{}", t.no_runs);
-            FAILED
-        }
         // Quem lia a saída já tem o que queria, como em `snout-cli foto | select -First 1`.
         Err(Trouble::Broken(e)) if e.kind() == io::ErrorKind::BrokenPipe => 0,
         Err(Trouble::Broken(e)) => {
@@ -317,7 +313,7 @@ mod system {
 mod system {
     use super::*;
     use snout::calendar::Habits;
-    use snout::{lists, prefs, property};
+    use snout::{lists, prefs};
 
     pub enum NoList {}
 
@@ -340,12 +336,7 @@ mod system {
         command::read_args(words.map(|word| word.to_string_lossy().into_owned()))
     }
 
-    pub fn list(wish: &Wish) -> Result<Option<NoList>, String> {
-        let is_run =
-            |column: &Column| matches!(column, Column::Field(field) if property::is_run(field));
-        if wish.shown().iter().any(is_run) {
-            return Err(text().no_runs.to_owned());
-        }
+    pub fn list(_: &Wish) -> Result<Option<NoList>, String> {
         Ok(None)
     }
 

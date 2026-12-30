@@ -72,6 +72,13 @@ impl Drop for Shelf {
 #[test]
 fn f2_troca_o_nome_sem_a_extensao() {
     let mut shelf = Shelf::new("f2");
+    let home = shelf.stage.window.home.clone();
+    let count = |shelf: &Shelf, name: &str| {
+        let path = shelf.place.join(name);
+        runs::get(&home, path.as_os_str().as_encoded_bytes()).count
+    };
+    let old = shelf.place.join("foto 2.jpg");
+    runs::add(&home, [old.as_os_str().as_encoded_bytes()]).unwrap();
     shelf.edit(1);
     let serial = shelf.stage.window.serial;
     let pen = shelf.stage.window.pen().0;
@@ -82,6 +89,10 @@ fn f2_troca_o_nome_sem_a_extensao() {
     assert_eq!(shelf.stage.window.pen().0.text, "ac.jpg");
     shelf.stage.key(key::ENTER);
     assert_eq!(shelf.names(), ["ac.jpg", "foto 1.jpg", "foto 3.jpg"]);
+    assert_eq!(
+        ["foto 2.jpg", "ac.jpg"].map(|name| count(&shelf, name)),
+        [0, 1]
+    );
     // A busca não tem nada com isso.
     let window = &shelf.stage.window;
     assert!(window.naming.is_none() && window.panel.is_none());

@@ -21,7 +21,6 @@ impl Window {
     pub(super) fn look_into(&mut self, view: &View) {
         let is_wanted = self.parts.wants.is_some()
             && self.parts.unclear.is_none()
-            && !self.parts.has_runs()
             && view.serial == self.serial;
         if !is_wanted || view.status != Status::Ready {
             return;

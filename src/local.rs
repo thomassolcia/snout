@@ -105,19 +105,6 @@ pub struct Parts {
     pub is_mixed: bool,
 }
 
-impl Parts {
-    /// Se alguma exigência é sobre quantas vezes o item foi aberto, ou quando.
-    pub fn has_runs(&self) -> bool {
-        let mut has = false;
-        if let Some(wants) = &self.wants {
-            wants.wants(&mut |want| {
-                has |= matches!(want, Want::Fact(field, _) if property::is_run(field));
-            });
-        }
-        has
-    }
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Name {
     Content(Coding),

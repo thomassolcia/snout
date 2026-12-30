@@ -71,27 +71,9 @@ pub mod protocol;
 pub mod regex;
 #[cfg(windows)]
 pub mod runs;
-/// No Linux o Snout ainda não conta as aberturas, e quem pergunta por elas recebe um aviso antes de chegar aqui.
 #[cfg(unix)]
-pub mod runs {
-    use std::collections::HashMap;
-
-    pub const KEY: &str = "";
-
-    #[derive(Clone, Copy, Debug, Default, PartialEq)]
-    pub struct Run {
-        pub count: u32,
-        pub last: u64,
-    }
-
-    pub fn get(_: &str, _: &[u8]) -> Run {
-        Run::default()
-    }
-
-    pub fn all(_: &str) -> HashMap<Vec<u8>, Run> {
-        HashMap::new()
-    }
-}
+#[path = "linux/runs.rs"]
+pub mod runs;
 #[cfg(windows)]
 pub mod saved;
 pub mod scan;

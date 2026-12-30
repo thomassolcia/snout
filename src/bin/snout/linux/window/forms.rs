@@ -185,7 +185,7 @@ impl Window {
             | Purpose::Options(_) => {}
             Purpose::Many { rows, .. } => {
                 let names = form.list.items.into_iter().map(|item| item.more);
-                names::start(rows, names.collect(), &self.post);
+                names::start(rows, names.collect(), &self.home, &self.post);
             }
             Purpose::Dates { rows, before } => {
                 if let Ok(dates) = dates::wanted([&written, &second], &before) {

@@ -46,7 +46,7 @@ fn leitura_so_comeca_quando_precisa() {
         ("nota", Some(3), false),
         ("conteúdo:nota", Some(0), false),
         ("conteúdo:nota", None, false),
-        ("aberturas:3", Some(3), false),
+        ("aberturas:3", Some(3), true),
         ("largura:>100", Some(3), true),
     ] {
         stage.window.write(search);
@@ -71,14 +71,6 @@ fn leitura_so_comeca_quando_precisa() {
         "a hora marcada não anda"
     );
     assert!(stage.window.rest().is_some());
-}
-
-#[test]
-fn aberturas_ainda_nao_sao_contadas_aqui_e_a_janela_diz() {
-    let mut stage = Stage::new("dentro-aberturas", 0);
-    stage.window.write("aberturas:3");
-    stage.window.view = Arc::new(found(&stage, Some(3), false));
-    assert_eq!(stage.window.explanation(), text().no_runs);
 }
 
 #[test]

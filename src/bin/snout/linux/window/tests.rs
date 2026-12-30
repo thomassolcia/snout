@@ -6,6 +6,7 @@ use crate::lists::TestKey;
 use std::sync::mpsc::Receiver;
 
 mod combo;
+mod counts;
 mod display;
 mod forms;
 mod grid;

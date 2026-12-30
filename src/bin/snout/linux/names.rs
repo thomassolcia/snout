@@ -5,6 +5,7 @@ use super::screen::{News, Post};
 use super::{actions, line, work};
 use crate::batch::{self, Flaw, Step, Wrong, is_changed};
 use snout::protocol::Row;
+use snout::runs;
 use snout::text::text;
 use std::ffi::OsStr;
 use std::fs;
@@ -115,10 +116,23 @@ pub fn news(items: &[Item], chosen: Option<usize>) -> (String, bool) {
     (line, false)
 }
 
-/// Põe os nomes novos em todos ou em nenhum: se um não der, os que já mudaram voltam.
-pub fn start(rows: Vec<Row>, names: Vec<String>, post: &Post) {
-    let post = post.clone();
-    work::begin(move || post.send(News::Renamed(change(&rows, &names))));
+/// Põe os nomes novos em todos ou em nenhum: se um não der, os que já mudaram voltam. As aberturas contadas em `home` vão junto.
+pub fn start(rows: Vec<Row>, names: Vec<String>, home: &str, post: &Post) {
+    let (home, post) = (home.to_owned(), post.clone());
+    work::begin(move || {
+        let reply = change(&rows, &names);
+        if reply.is_ok() {
+            let moves = rows
+                .iter()
+                .zip(&names)
+                .filter(|(row, name)| is_changed(row, name));
+            let moves: Vec<_> = moves
+                .map(|(row, name)| (row.path(), moved(row, name)))
+                .collect();
+            runs::rename_many(&home, moves.iter());
+        }
+        post.send(News::Renamed(reply));
+    });
 }
 
 fn run(step: &Step) -> Result<(), i32> {

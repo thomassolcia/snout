@@ -62,6 +62,7 @@ use snout::lists;
 use snout::local::{Parts, divide};
 use snout::palette::Theme;
 use snout::protocol::{Row, Search};
+use snout::runs;
 use snout::search::{Order, Query};
 use snout::terms::{self, What};
 use snout::text::{plain, text};
@@ -321,6 +322,8 @@ impl State for Window {
             Command::Compare(manner) => (true, settings.manners.has(manner)),
             Command::KeepHistory => (true, settings.keeps_history),
             Command::ClearHistory => (!history::load(&self.home).is_empty(), false),
+            Command::KeepRuns => (true, runs::is_on(&self.home)),
+            Command::ClearRuns => (!runs::is_empty(&self.home), false),
             Command::AddFavorite => (self.favorite().is_some(), false),
             Command::Favorite(at) => {
                 let all = favorites::load(&self.home).unwrap_or_default();
@@ -663,7 +666,6 @@ impl Window {
                     not_understood(term)
                 }
             }
-            Status::Ready if self.parts.has_runs() => t.no_runs.to_owned(),
             Status::Ready if let Some(line) = self.reading() => line,
             Status::Ready if let Some(line) = self.left_unread() => {
                 format!("{}{line}.", t.nothing_read)
@@ -841,7 +843,23 @@ impl Window {
     fn go(&mut self, action: Action, rows: Vec<Row>) {
         let search = self.trail.used();
         self.remember(search);
+        if matches!(action, Action::Open | Action::OpenWith) {
+            self.count_runs(&rows);
+        }
         self.carry_out(action, rows);
+    }
+
+    /// Conta mais uma abertura de cada um. Não conseguir guardar a conta não é motivo para não abrir.
+    fn count_runs(&mut self, rows: &[Row]) {
+        let paths: Vec<_> = rows.iter().map(Row::path).collect();
+        _ = runs::add(&self.home, paths.iter().map(|path| &path[..]));
+    }
+
+    /// Diz no rodapé quando uma escolha não ficou guardada.
+    fn tried(&mut self, result: io::Result<()>) {
+        if result.is_err() {
+            self.say(text().failed.to_owned());
+        }
     }
 
     /// O mesmo com um item que não veio da busca, e que por isso não diz nada dela.
@@ -1025,6 +1043,11 @@ impl Window {
             }
             Command::KeepHistory => self.settings.keeps_history = !self.settings.keeps_history,
             Command::ClearHistory => history::clear(&self.home),
+            Command::KeepRuns => {
+                let is_on = runs::is_on(&self.home);
+                self.tried(runs::turn(&self.home, !is_on));
+            }
+            Command::ClearRuns => self.tried(runs::clear(&self.home)),
             Command::AddFavorite | Command::RemoveFavorite => self.star(),
             Command::Favorite(at) => {
                 let all = favorites::load(&self.home).unwrap_or_default();

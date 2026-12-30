@@ -75,6 +75,9 @@ pub enum Command {
     Again(usize),
     KeepHistory,
     ClearHistory,
+    /// Contar o que se abre, e esquecer o que já foi contado.
+    KeepRuns,
+    ClearRuns,
     AddFavorite,
     RemoveFavorite,
     /// Abre um favorito, contando do primeiro guardado.
@@ -325,6 +328,9 @@ const HISTORY: &[Entry] = &[
     Item(KeepHistory),
     Item(Command::Taste(Taste::Suggest)),
     Item(ClearHistory),
+    Line,
+    Item(KeepRuns),
+    Item(ClearRuns),
 ];
 const COPY_MORE: &[Entry] = &[
     Item(Act(Action::CopyFolder)),
@@ -430,6 +436,8 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Insert(at) => t.rename_pieces[at].0,
         KeepHistory => t.keep_history,
         ClearHistory => t.clear_history,
+        KeepRuns => t.keep_runs,
+        ClearRuns => t.clear_runs,
         AddFavorite => t.add_favorite,
         RemoveFavorite => t.remove_favorite,
         Sort(order) => t.orders[order as usize],
@@ -516,6 +524,7 @@ fn mark(command: Command) -> Mark {
         | OnTop
         | FullScreen
         | KeepHistory
+        | KeepRuns
         | Command::Taste(_) => Mark::Check,
         _ => Mark::Never,
     }
@@ -612,6 +621,8 @@ fn symbol(command: Command) -> u16 {
         | Compare(_)
         | KeepHistory
         | ClearHistory
+        | KeepRuns
+        | ClearRuns
         | Command::Favorite(_)
         | Sort(_)
         | Descending(_)

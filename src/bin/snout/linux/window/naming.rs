@@ -64,7 +64,14 @@ impl Window {
         let is_new = !name.trim().is_empty() && name != line::shown(&row.name);
         if keep && is_new {
             match actions::rename(&row, &name) {
-                Ok(()) => self.client.hurry(),
+                Ok(()) => {
+                    let new = Row {
+                        name: name.into(),
+                        ..row.clone()
+                    };
+                    runs::rename(&self.home, &row.path(), &new.path());
+                    self.client.hurry();
+                }
                 Err([title, body]) => self.tell(&title, &body),
             }
         }

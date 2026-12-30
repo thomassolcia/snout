@@ -1287,7 +1287,6 @@ mod tests {
                 assert!(!line.contains('\\'), "{line}");
                 let parts = divide(&line, Manners::NONE, &calendar);
                 assert_eq!(parts.unclear, None, "{line}");
-                assert!(!parts.has_runs(), "{line}");
                 let query = Query::read_as(&parts.rest, Manners::NONE, &calendar);
                 assert_eq!(query.unclear(), None, "{line}");
             }

@@ -391,16 +391,17 @@ fn terminal_responde_com_o_que_ha_na_pasta() {
     let whole = ask(&["-all", "-path", folder, "fundo"]);
     assert_eq!(whole, [inside.to_str().unwrap()]);
 
-    // O que ainda não existe aqui é dito, e não respondido pela metade.
-    for words in [
-        &["aberturas:3"][..],
-        &["-run-count", "foto"],
-        &["-sort", "run-count"],
-    ] {
-        let (code, line) = place.ask(words);
-        assert_eq!(code, 1, "{words:?}");
-        assert!(String::from_utf8(line).unwrap().contains("No Linux"));
-    }
+    // As aberturas que a janela contou servem de busca, de coluna e de ordem.
+    let run = |count: u32, path: &str| format!("{count} 1735000000 {path}\0");
+    let opened = [run(3, &path("PRAIA.jpg")), run(1, &path("ação.txt"))];
+    fs::write(config.join("opened"), opened.concat()).unwrap();
+    assert_eq!(ask(&["aberturas:3"]), [path("PRAIA.jpg")]);
+    assert_eq!(ask(&["aberto:hoje"]), [""; 0]);
+    let most = ["-sort", "run-count-descending", "-n", "3"];
+    let columns = ["-name", "-run-count", "-csv", "-no-header"];
+    let lines = ask(&[&most[..], &columns, &["ext:jpg;txt"]].concat());
+    assert_eq!(lines[..2], ["PRAIA.jpg,3", "ação.txt,1"]);
+    assert!(lines[2].ends_with(",0"), "nunca aberto: {}", lines[2]);
     assert_eq!(place.ask(&["-filelist", "x"]).0, 6);
     assert_eq!(place.ask(&["não existe", "-no-result-error"]).0, 9);
 }
