@@ -1,4 +1,4 @@
-//! A janela do Snout. Ela não lê disco nenhum: pergunta tudo ao serviço, e por isso roda sem administrador.
+//! A janela do Snout. Ela pergunta tudo ao serviço, e por isso roda sem administrador. Arquivo mesmo ela só abre para fazer as miniaturas da grade, com as permissões de quem está usando.
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
@@ -7,9 +7,15 @@ mod actions;
 #[cfg(windows)]
 mod format;
 #[cfg(windows)]
+mod icons;
+#[cfg(windows)]
+mod image;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod shell;
+#[cfg(windows)]
+mod thumbs;
 #[cfg(windows)]
 mod uninstall;
 #[cfg(windows)]

@@ -134,6 +134,10 @@ impl App {
 
     /// Guarda as larguras que a pessoa ajustou, na medida de uma tela a 100%.
     pub fn keep_widths(&self) {
+        // Na grade ninguém mexe nelas.
+        if self.look.get().is_grid() {
+            return;
+        }
         let (mut widths, dpi) = (self.widths.get(), self.dpi.get() as i32);
         for (at, column) in self.columns.borrow().iter().enumerate() {
             widths[*column as usize] = (self.width_at(at) * 96 + dpi / 2) / dpi;
@@ -143,6 +147,9 @@ impl App {
 
     /// Uma coluna cresce e encolhe com a janela: a pasta ou, sem ela, o nome.
     pub fn fit_columns(&self) {
+        if self.look.get().is_grid() {
+            return;
+        }
         // SAFETY: as chamadas só consultam a janela e o sistema.
         let bar = unsafe {
             if GetWindowLongW(self.list, GWL_STYLE) as u32 & WS_VSCROLL != 0 {

@@ -37,6 +37,9 @@ pub struct Text {
     pub about: &'static str,
     pub filter: &'static str,
     pub show_columns: &'static str,
+    pub show_as: &'static str,
+    /// Detalhes e os três tamanhos de miniatura.
+    pub looks: [&'static str; 4],
     pub sort: &'static str,
     /// Nome, pasta, tamanho, data, extensão e tipo.
     pub orders: [&'static str; 6],
@@ -131,6 +134,13 @@ static PORTUGUESE: Text = Text {
     about: "&Sobre o Snout",
     filter: "&Filtrar",
     show_columns: "&Colunas",
+    show_as: "&Exibir como",
+    looks: [
+        "&Detalhes",
+        "Miniaturas &médias",
+        "Miniaturas &grandes",
+        "Miniaturas &enormes",
+    ],
     sort: "&Ordenar por",
     orders: [
         "&Nome",
@@ -245,6 +255,13 @@ static ENGLISH: Text = Text {
     about: "&About Snout",
     filter: "&Filter",
     show_columns: "&Columns",
+    show_as: "&View as",
+    looks: [
+        "&Details",
+        "&Medium thumbnails",
+        "&Large thumbnails",
+        "&Huge thumbnails",
+    ],
     sort: "Sort &by",
     orders: [
         "&Name",

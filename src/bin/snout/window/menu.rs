@@ -3,6 +3,7 @@
 //! A barra de cima, o botão direito e o título das colunas usam as mesmas listas, então um comando novo entra num lugar só.
 
 use super::choice::Trouble;
+use super::grid::Look;
 use super::{App, Column, send};
 use crate::actions::Action;
 use crate::shell::{self, ShellMenu};
@@ -29,6 +30,7 @@ pub enum Command {
     Sort(Order),
     Descending(bool),
     Show(Column),
+    As(Look),
     FilterBar,
     OnTop,
     Search,
@@ -49,6 +51,7 @@ pub enum Sub {
     Sort,
     Filter,
     Columns,
+    Looks,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
     Windows,
 }
@@ -79,6 +82,11 @@ const EDIT: &[Entry] = &[
     Item(Invert),
 ];
 const VIEW: &[Entry] = &[
+    Item(As(Look::Details)),
+    Item(As(Look::Medium)),
+    Item(As(Look::Large)),
+    Item(As(Look::Huge)),
+    Line,
     Item(FilterBar),
     Sub(Sub::Columns),
     Sub(Sub::Sort),
@@ -120,7 +128,12 @@ const ITEM: &[Entry] = &[
     Sub(Sub::Sort),
 ];
 /// O botão direito na área vazia.
-const BACKGROUND: &[Entry] = &[Sub(Sub::Sort), Sub(Sub::Filter), Sub(Sub::Columns)];
+const BACKGROUND: &[Entry] = &[
+    Sub(Sub::Looks),
+    Sub(Sub::Sort),
+    Sub(Sub::Filter),
+    Sub(Sub::Columns),
+];
 
 const SORT: &[Entry] = &[
     Item(Sort(Order::Name)),
@@ -147,6 +160,11 @@ const COLUMNS: &[Entry] = &[
 /// Os filtros, sem a primeira linha e o risco do menu Pesquisar.
 fn filters() -> &'static [Entry] {
     &SEARCH[2..]
+}
+
+/// A lista e os três tamanhos de miniatura, sem o resto do menu Exibir.
+fn looks() -> &'static [Entry] {
+    &VIEW[..Look::ALL.len()]
 }
 
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
@@ -198,6 +216,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
         Show(column) => t.columns[column as usize],
+        As(look) => t.looks[look as usize],
         FilterBar => t.filter_bar,
         OnTop => t.on_top,
         Search => t.go_search,
@@ -226,6 +245,11 @@ fn shortcut(command: Command) -> &'static str {
             ];
             KEYS[filter_place(kind)]
         }
+        // Os números do Explorer.
+        As(Look::Details) => "Ctrl+Shift+6",
+        As(Look::Medium) => "Ctrl+Shift+3",
+        As(Look::Large) => "Ctrl+Shift+2",
+        As(Look::Huge) => "Ctrl+Shift+1",
         Search => "Ctrl+F",
         Help => "F1",
         Exit => "Alt+F4",
@@ -235,7 +259,7 @@ fn shortcut(command: Command) -> &'static str {
 
 /// Os comandos que valem um por vez, e por isso ganham uma bolinha em vez de um visto.
 fn is_choice(command: Command) -> bool {
-    matches!(command, Only(_) | Sort(_) | Descending(_))
+    matches!(command, Only(_) | Sort(_) | Descending(_) | As(_))
 }
 
 fn insert(menu: HMENU, kind: MENU_ITEM_TYPE, id: u32, sub: HMENU, label: &str) {
@@ -298,6 +322,7 @@ impl App {
                         Sub::Sort => (text().sort, self.popup(SORT)),
                         Sub::Filter => (text().filter, self.popup(filters())),
                         Sub::Columns => (text().show_columns, self.popup(COLUMNS)),
+                        Sub::Looks => (text().show_as, self.popup(looks())),
                         Sub::Windows => {
                             // Um submenu sem nada dentro o Windows nem abre.
                             let inside = self.popup(&[Line]);
@@ -320,6 +345,7 @@ impl App {
             Sort(this) => this == order,
             Descending(this) => this == is_descending,
             Show(column) => self.columns.borrow().contains(&column),
+            As(look) => self.look.get() == look,
             FilterBar => self.has_filters.get(),
             OnTop => self.is_on_top.get(),
             _ => false,
@@ -336,6 +362,8 @@ impl App {
                 },
             },
             SelectAll | Invert => self.view.borrow().total > 0,
+            // A grade não tem colunas.
+            Show(_) => !self.look.get().is_grid(),
             _ => true,
         };
         (can, is_on)
@@ -425,6 +453,7 @@ impl App {
             }
             Descending(is_descending) => self.set_order((self.order.get().0, is_descending)),
             Show(column) => self.toggle_column(column),
+            As(look) => self.set_look(look),
             FilterBar => {
                 self.has_filters.set(!self.has_filters.get());
                 self.arrange();
@@ -594,6 +623,7 @@ mod tests {
             Sub(Sub::Sort) => Some(t.sort),
             Sub(Sub::Filter) => Some(t.filter),
             Sub(Sub::Columns) => Some(t.show_columns),
+            Sub(Sub::Looks) => Some(t.show_as),
             Sub(Sub::Windows) => Some(t.more),
         };
         entries.iter().filter_map(title).collect()
@@ -621,7 +651,16 @@ mod tests {
     #[test]
     fn letras_dos_menus_nao_se_repetem() {
         let lists = [
-            FILE, EDIT, VIEW, SEARCH, HELP, ITEM, BACKGROUND, SORT, COLUMNS,
+            FILE,
+            EDIT,
+            VIEW,
+            SEARCH,
+            HELP,
+            ITEM,
+            BACKGROUND,
+            SORT,
+            COLUMNS,
+            looks(),
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
             let bar = std::iter::once(t.bar.to_vec());
@@ -638,6 +677,12 @@ mod tests {
                 assert!(seen.insert(letter), "{title} repete a letra");
             }
         }
+    }
+
+    #[test]
+    fn exibir_como_tem_a_lista_e_os_tamanhos_na_ordem() {
+        let all: Vec<Entry> = Look::ALL.map(|look| Item(As(look))).into();
+        assert_eq!(looks(), all);
     }
 
     #[test]

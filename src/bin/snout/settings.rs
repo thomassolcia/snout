@@ -11,7 +11,9 @@ use windows_sys::Win32::System::Registry::{
 pub const COLUMNS: usize = 5;
 /// Muda quando o significado de algum campo mudar, para uma versão não ler errado o que outra gravou.
 const VERSION: u32 = 1;
-const FIELDS: usize = 11 + COLUMNS;
+const FIELDS: usize = 12 + COLUMNS;
+/// As versões de antes da grade gravavam tudo menos o último campo.
+const OLD_FIELDS: usize = FIELDS - 1;
 const NAME: &str = "Window";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,6 +29,8 @@ pub struct Settings {
     pub is_maximized: bool,
     /// Lugar da janela fora do modo maximizado. `None` na primeira vez.
     pub place: Option<[i32; 4]>,
+    /// Lista ou grade, na ordem de `Look`.
+    pub look: u32,
 }
 
 impl Settings {
@@ -42,6 +46,7 @@ impl Settings {
         out.extend(flags.map(u32::from));
         out.extend(place.map(|n| n as u32));
         out.extend(self.widths.map(|n| n as u32));
+        out.push(self.look);
         out.into_iter().flat_map(u32::to_le_bytes).collect()
     }
 
@@ -49,7 +54,8 @@ impl Settings {
     fn decode(raw: &[u8]) -> Option<Self> {
         let (words, rest) = raw.as_chunks::<4>();
         let words: Vec<u32> = words.iter().map(|w| u32::from_le_bytes(*w)).collect();
-        if !rest.is_empty() || words.len() != FIELDS || words[0] != VERSION {
+        let is_whole = rest.is_empty() && matches!(words.len(), OLD_FIELDS | FIELDS);
+        if !is_whole || words[0] != VERSION {
             return None;
         }
         let place = [7, 8, 9, 10].map(|i| words[i] as i32);
@@ -68,6 +74,7 @@ impl Settings {
             is_maximized: words[6] != 0,
             place: is_sane.then_some(place),
             widths,
+            look: words.get(OLD_FIELDS).copied().unwrap_or(0),
         })
     }
 
@@ -134,6 +141,7 @@ mod tests {
             is_on_top: true,
             is_maximized: false,
             place: Some([-1200, 40, -100, 700]),
+            look: 2,
         }
     }
 
@@ -152,6 +160,17 @@ mod tests {
         // SAFETY: o nome termina em zero e a chave é só deste teste.
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&key).as_ptr()) };
         assert_eq!(Settings::load(&key), None);
+    }
+
+    /// Atualizar o Snout não pode fazer a janela esquecer o tamanho e as colunas.
+    #[test]
+    fn preferencias_de_antes_da_grade_continuam_valendo() {
+        let mut old = some().encode();
+        old.truncate(OLD_FIELDS * 4);
+        let expected = Settings { look: 0, ..some() };
+        assert_eq!(Settings::decode(&old), Some(expected));
+        old.truncate(OLD_FIELDS * 4 - 4);
+        assert_eq!(Settings::decode(&old), None);
     }
 
     #[test]

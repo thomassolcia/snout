@@ -400,7 +400,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::cell::RefCell;
     use windows_sys::Win32::Foundation::{LRESULT, WPARAM};
@@ -428,7 +428,7 @@ mod tests {
     }
 
     /// Uma lista de verdade, numa janela que ninguém vê.
-    fn list() -> HWND {
+    pub fn list() -> HWND {
         // SAFETY: chamadas comuns da interface do Windows, todas na thread do teste.
         unsafe {
             let controls = INITCOMMONCONTROLSEX {
@@ -479,7 +479,7 @@ mod tests {
         }
     }
 
-    fn shown(list: HWND) -> Vec<u32> {
+    pub fn shown(list: HWND) -> Vec<u32> {
         let is_on = |at: &u32| {
             send(list, LVM_GETITEMSTATE, *at as usize, LVIS_SELECTED as isize) as u32
                 & LVIS_SELECTED
@@ -499,7 +499,7 @@ mod tests {
         }
     }
 
-    fn hold(ctrl: bool, shift: bool) {
+    pub fn hold(ctrl: bool, shift: bool) {
         let mut keys = [0; 256];
         for (key, is_held) in [(VK_CONTROL, ctrl), (VK_SHIFT, shift)] {
             keys[key as usize] = if is_held { 0x80 } else { 0 };
@@ -511,7 +511,21 @@ mod tests {
     /// Tudo depende de os avisos do controle contarem a história inteira, então aqui ele é usado com teclas e cliques de verdade.
     #[test]
     fn avisos_da_lista_dizem_o_que_esta_escolhido() {
+        use_at_random(list());
+    }
+
+    #[test]
+    fn avisos_da_grade_dizem_o_que_esta_escolhido() {
         let list = list();
+        send(list, LVM_SETVIEW, LV_VIEW_ICON as usize, 0);
+        // SAFETY: a lista fica com a imagem até o fim do teste.
+        let blank = unsafe { ImageList_Create(60, 60, ILC_COLOR, 1, 0) };
+        send(list, LVM_SETIMAGELIST, LVSIL_NORMAL as usize, blank);
+        send(list, LVM_SETICONSPACING, 0, 90 << 16 | 76);
+        use_at_random(list);
+    }
+
+    fn use_at_random(list: HWND) {
         let mut random = dice(5);
         let mut most = 0;
         for turn in 0..4000 {
@@ -520,12 +534,15 @@ mod tests {
             let what = random(7);
             match what {
                 0..4 => {
-                    let keys = [VK_DOWN, VK_UP, VK_NEXT, VK_PRIOR, VK_HOME, VK_END, VK_SPACE];
-                    let key = keys[random(7) as usize];
+                    let keys = [
+                        VK_DOWN, VK_UP, VK_NEXT, VK_PRIOR, VK_HOME, VK_END, VK_SPACE, VK_LEFT,
+                        VK_RIGHT,
+                    ];
+                    let key = keys[random(9) as usize];
                     send(list, WM_KEYDOWN, key as usize, 0);
                 }
                 4..6 => {
-                    let place = (30 + random(240) as isize) << 16 | 20;
+                    let place = (30 + random(240) as isize) << 16 | (20 + random(300) as isize);
                     let held = if ctrl { 8 } else { 0 } | if shift { 4 } else { 0 };
                     // O controle espera o botão subir antes de devolver a chamada.
                     // SAFETY: a janela é do teste.

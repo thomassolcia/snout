@@ -148,6 +148,53 @@ pub fn text(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: In
     }
 }
 
+/// Onde acaba a primeira linha de um texto que não cabe em `room`: depois de um espaço ou traço, se houver um perto do fim, ou onde der.
+fn split(dc: HDC, units: &[u16], room: i32) -> usize {
+    if units.is_empty() {
+        return 0;
+    }
+    let (fits, _) = measure(dc, units, room);
+    if fits >= units.len() {
+        return units.len();
+    }
+    // O ponto só serve se não houver outro lugar, porque quase sempre é o da extensão.
+    for pauses in [&b" -_"[..], b".,"] {
+        let is_pause = |unit: &u16| u8::try_from(*unit).is_ok_and(|b| pauses.contains(&b));
+        if let Some(at) = units[..fits].iter().rposition(is_pause) {
+            let cut = at + 1;
+            if cut * 2 >= fits || width(dc, &units[cut..]) <= room {
+                return cut;
+            }
+        }
+    }
+    let is_half = fits > 0 && (0xD800..0xDC00).contains(&units[fits - 1]);
+    fits - is_half as usize
+}
+/// Escreve um nome no centro de `area`, em até duas linhas.
+pub fn name(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: Ink) {
+    let (room, tall) = (area.right - area.left, height(dc));
+    let cut = split(dc, units, room);
+    let mut top = area.top;
+    for part in [0..cut, cut..units.len()] {
+        if part.is_empty() {
+            continue;
+        }
+        let place = |at: usize| at.clamp(part.start, part.end) - part.start;
+        let marks: Vec<_> = marks.iter().map(|m| place(m.start)..place(m.end)).collect();
+        let units = &units[part.clone()];
+        let wide = width(dc, units).min(room);
+        let left = area.left + (room - wide) / 2;
+        let line = RECT {
+            left,
+            top,
+            right: left + wide,
+            bottom: top + tall,
+        };
+        text(dc, &line, units, &marks, ink);
+        top += tall;
+    }
+}
+
 /// A seta de ordenação, uma pilha de linhas cada vez mais largas.
 pub fn arrow(dc: HDC, left: i32, middle: i32, rows: i32, is_down: bool, color: COLORREF) {
     for row in 0..rows {
@@ -280,6 +327,36 @@ mod tests {
             let at = |x| unsafe { GetPixel(dc, x, top) };
             assert_eq!((at(start - 1), at(start)), (0, INK.mark));
             assert_eq!((at(end - 1), at(end)), (INK.mark, 0));
+        });
+    }
+
+    #[test]
+    fn nome_comprido_quebra_em_duas_linhas_sem_perder_nada() {
+        on_paper(|dc| {
+            let units = to_utf16("praia com a família no verão.jpg".as_bytes());
+            assert_eq!(split(dc, &units, 5000), units.len());
+            assert_eq!(split(dc, &[], 100), 0);
+            for room in [60, 80, 100, 140] {
+                let cut = split(dc, &units, room);
+                assert!(cut > 0 && cut < units.len(), "{room}");
+                assert!(width(dc, &units[..cut]) <= room, "{room}");
+                assert_eq!(units[cut - 1], b' ' as u16, "{room}");
+            }
+            // A extensão sozinha embaixo parece outra coisa. O nome quebra antes, se o resto couber.
+            for (name, first) in [
+                ("estrada para a serra.jpg", "estrada para a "),
+                ("praia ao entardecer.jpg", "praia ao "),
+            ] {
+                let units = to_utf16(name.as_bytes());
+                let room = width(dc, &units[..units.len() - 3]) + 1;
+                assert_eq!(split(dc, &units, room), first.len(), "{name}");
+            }
+            // Sem lugar bom para quebrar, quebra onde der, mas não no meio de um emoji.
+            let party = to_utf16("🎉🎉🎉🎉🎉🎉🎉🎉".as_bytes());
+            for room in 0..60 {
+                let cut = split(dc, &party, room);
+                assert_eq!(cut % 2, 0, "{room}");
+            }
         });
     }
 
