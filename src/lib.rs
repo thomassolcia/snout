@@ -14,7 +14,6 @@ pub mod command;
 #[cfg(windows)]
 pub mod content;
 pub mod dates;
-#[cfg(windows)]
 pub mod design;
 #[cfg(windows)]
 pub mod disks;
@@ -22,6 +21,8 @@ pub mod efu;
 #[cfg(windows)]
 pub mod explorer;
 pub mod fold;
+#[cfg(windows)]
+pub mod fonts;
 #[cfg(windows)]
 pub mod format;
 #[cfg(windows)]
@@ -32,7 +33,6 @@ pub mod journal;
 pub mod kind;
 pub mod linux;
 pub mod listing;
-#[cfg(windows)]
 pub mod lists;
 #[cfg_attr(not(windows), allow(dead_code, reason = "a peneira é só do Windows"))]
 pub mod local;
@@ -45,6 +45,7 @@ pub mod names;
 pub mod needle;
 #[cfg(windows)]
 pub mod paint;
+pub mod palette;
 #[cfg(windows)]
 pub mod panel;
 pub mod pattern;
@@ -56,6 +57,11 @@ pub mod pipe;
 pub mod pipe;
 #[cfg(windows)]
 pub mod prefs;
+/// As preferências que são um número só.
+#[cfg(unix)]
+pub mod prefs {
+    pub use crate::shelf::{home, keep, number};
+}
 #[cfg(windows)]
 pub mod process;
 #[cfg_attr(not(windows), allow(dead_code, reason = "a peneira é só do Windows"))]
@@ -75,6 +81,11 @@ pub mod service;
 #[cfg(windows)]
 pub mod setup;
 pub mod sheet;
+#[cfg(windows)]
+pub mod shelf;
+#[cfg(unix)]
+#[path = "linux/shelf.rs"]
+pub mod shelf;
 #[cfg(windows)]
 pub mod sieve;
 pub mod slash;
