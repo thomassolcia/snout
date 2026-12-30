@@ -24,7 +24,7 @@ use crate::protocol::{
 };
 use crate::scan::Scanner;
 use crate::search::{Hits, Order};
-use crate::server::{Caller, Engine, Sight, Source, Turn};
+use crate::server::{Caller, DENIED, Engine, Sight, Source, Turn};
 use crate::slash;
 use crate::slash::test::{ask, back, way, ways};
 use std::cmp::Ordering;
@@ -2792,8 +2792,8 @@ fn so_administrador_muda_os_discos() {
     let before = [count("c"), count("d")];
     assert!(before.iter().all(|count| *count > 0));
     for alter in [Alter::LeaveOut(1), Alter::TakeIn(1), Alter::Again] {
-        assert_eq!(ask(Some(1), alter), Reply::Refused(5));
-        assert_eq!(ask(None, alter), Reply::Refused(5));
+        assert_eq!(ask(Some(1), alter), Reply::Refused(DENIED));
+        assert_eq!(ask(None, alter), Reply::Refused(DENIED));
     }
     assert_eq!(*disks.altered.lock().unwrap(), []);
     assert_eq!([count("c"), count("d")], before);

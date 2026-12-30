@@ -597,7 +597,7 @@ impl<S: Source> Engine<S> {
 }
 
 /// O número que o sistema dá para "acesso negado".
-const DENIED: u32 = if IS_UNIX { 13 } else { 5 };
+pub const DENIED: u32 = if IS_UNIX { 13 } else { 5 };
 
 impl<S: Source> Engine<S> {
     fn disks(&self) -> Reply {
