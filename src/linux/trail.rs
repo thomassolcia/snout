@@ -63,6 +63,7 @@ pub trait Disk {
 pub struct Chunk {
     pub number: u32,
     pub first: u32,
+    pub path: Vec<u8>,
     /// `None` se não deu para ler.
     pub read: Option<(Fact, Listing)>,
 }
@@ -220,24 +221,28 @@ impl<D: Disk> Batch<'_, D> {
                 || self.catalog.facts(item).created == fact.data.created)
     }
 
-    /// Põe no catálogo a primeira pasta deste caminho que faltar nele ou que for outra. O resto vem com a leitura dela.
-    fn bring(&mut self, path: &[u8]) -> io::Result<()> {
+    /// Acerta no catálogo a primeira pasta deste caminho que faltar nele, que for outra ou que não existir mais. O resto vem com a leitura dela. Com `is_other`, a do fim do caminho é outra mesmo que pareça a mesma.
+    fn bring(&mut self, path: &[u8], is_other: bool) -> io::Result<()> {
         let mut folder = self.catalog.root();
         let mut here = Vec::new();
         for name in path.split(|b| *b == BYTE).filter(|p| !p.is_empty()) {
             here.push(BYTE);
             here.extend_from_slice(name);
-            if self.fresh.contains(&folder) || self.disk.is_left_out(&here) {
+            if self.fresh.contains(&folder) {
                 return Ok(());
             }
-            let Some(fact) = self.disk.stat(&here)? else {
-                return Ok(());
+            let now = if self.disk.is_left_out(&here) {
+                None
+            } else {
+                self.disk.stat(&here)?
             };
+            let is_other = is_other && here.len() == path.len();
             let known = self.catalog.folder_named(folder, name);
-            match known.filter(|known| self.is_it(*known, fact)) {
+            let known = known.filter(|known| now.is_some_and(|now| self.is_it(*known, now)));
+            match known.filter(|_| !is_other) {
                 Some(known) => folder = known,
                 None => {
-                    self.settle(folder, name, Some(fact), false);
+                    self.settle(folder, name, now, is_other);
                     return Ok(());
                 }
             }
@@ -371,7 +376,7 @@ impl<D: Disk> Batch<'_, D> {
             if !self.touch(spot, is_other)?
                 && let Some(path) = self.disk.path(spot.folder)
             {
-                self.bring(&path)?;
+                self.bring(&path, false)?;
             }
         }
         Ok(())
@@ -448,13 +453,12 @@ impl<D: Disk> Batch<'_, D> {
     }
 }
 
-/// Um índice novo com tudo o que foi lido a partir da raiz.
+/// Um índice novo com tudo o que foi lido a partir da raiz. Devolve as pastas que ficaram vazias por não terem sido lidas.
 pub fn build(
-    root: Fact,
     chunks: impl IntoIterator<Item = Chunk>,
     info: VolumeInfo,
     index: &Path,
-) -> io::Result<()> {
+) -> io::Result<Vec<Vec<u8>>> {
     let entry = |parent: u32, fact: Fact| Entry {
         parent,
         is_dir: fact.is_dir,
@@ -466,11 +470,22 @@ pub fn build(
         record: 0,
     };
     let mut builder = Builder::default();
-    builder.push(b"", entry(0, root));
-    let mut places = vec![Some(0)];
+    let mut unread = Vec::new();
+    // Em que posição está cada pasta e quando ela foi criada.
+    let mut places: Vec<Option<(u32, u32)>> = Vec::new();
     for chunk in chunks {
-        let folder = places.get(chunk.number as usize).copied().flatten();
-        let (Some(folder), Some((_, read))) = (folder, chunk.read) else {
+        if let (0, Some((root, _))) = (chunk.number, &chunk.read) {
+            builder.push(b"", entry(0, *root));
+            places.push(Some((0, root.data.created)));
+        }
+        let place = places.get(chunk.number as usize).copied().flatten();
+        let Some((folder, created)) = place else {
+            continue;
+        };
+        // Entre a leitura da pasta de cima e a desta, o nome pode ter passado para outra.
+        let read = chunk.read.filter(|read| read.0.data.created == created);
+        let Some((_, read)) = read else {
+            unread.push(chunk.path);
             continue;
         };
         let mut next = chunk.first as usize;
@@ -478,14 +493,21 @@ pub fn build(
             let at = builder.push(item.name, entry(folder, item.into()));
             if item.is_dir {
                 places.resize(places.len().max(next + 1), None);
-                places[next] = Some(at);
+                places[next] = Some((at, item.data.created));
                 next += 1;
             }
         }
     }
+    if places.is_empty() {
+        return Err(io::Error::other("could not read the root folder"));
+    }
     builder.volume(VolumeInfo { root: 0, ..info });
-    builder.finish(index)
+    builder.finish(index)?;
+    Ok(unread)
 }
+
+/// Acima disso vale mais comparar o disco inteiro de uma vez.
+const MANY: usize = 16;
 
 impl Trail {
     fn batch<'a, D: Disk>(
@@ -545,6 +567,21 @@ impl Trail {
         }
         keep(batch.end());
         result
+    }
+
+    /// Um disco foi montado nesta pasta, ou saiu dela. O que havia no catálogo dali para baixo não serve mais.
+    pub fn visit<D: Disk>(
+        &mut self,
+        catalog: &mut Catalog,
+        disk: &mut D,
+        path: &[u8],
+        now: u32,
+    ) -> io::Result<()> {
+        let waiting = self.todo.all.clone();
+        let mut batch = self.batch(catalog, disk, now);
+        batch.fresh = waiting;
+        let result = batch.bring(path, true);
+        batch.end().and(result)
     }
 
     /// Lê as pastas novas até acabarem ou chegar a hora de parar.
@@ -617,9 +654,32 @@ impl Trail {
         self.audit = None;
     }
 
-    /// A numeração do catálogo mudou, e com ela se perdeu o que estava pela metade.
+    /// Estas pastas do índice estão nele sem o que há dentro delas.
+    pub fn doubt(&mut self, catalog: &Catalog, paths: &[Vec<u8>]) {
+        let folders = paths.iter().filter_map(|path| catalog.folder_of(path));
+        self.doubtful.extend(folders);
+    }
+
+    /// Larga tudo o que estava pela metade.
     pub fn forget(&mut self) {
         *self = Self::default();
+    }
+
+    /// Larga tudo porque a numeração do catálogo vai mudar. Devolve o que depois disso precisa ser pedido de novo em [`Trail::want`].
+    pub fn leave(&mut self, catalog: &Catalog) -> Vec<Vec<u8>> {
+        let left = std::mem::take(self);
+        let audited = left.audit.and_then(|audit| audit.places[0]);
+        let mut all = left.todo.stack;
+        all.extend(left.doubtful.into_iter().chain(left.wanted).chain(audited));
+        all.retain(|folder| catalog.is_here(*folder));
+        let paths = all.into_iter().map(|folder| whole(catalog.path(folder)));
+        let mut paths: Vec<Vec<u8>> = paths.collect();
+        paths.sort_unstable();
+        paths.dedup();
+        if paths.len() > MANY {
+            return vec![vec![BYTE]];
+        }
+        paths
     }
 
     /// Compara mais uma pasta lida com a do índice.

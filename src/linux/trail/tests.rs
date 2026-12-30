@@ -27,6 +27,8 @@ struct World {
     restless: usize,
     /// Quantas pastas foram lidas.
     listed: usize,
+    /// Pastas em que um disco foi montado ou desmontado. O sistema não avisa o que há de novo nelas, só que a lista de discos mudou.
+    turned: Vec<Key>,
 }
 
 impl World {
@@ -39,6 +41,7 @@ impl World {
             notes: Vec::new(),
             restless: 0,
             listed: 0,
+            turned: Vec::new(),
         };
         world.make(ROOT, "", true);
         world.make(ROOT, OUTSIDE, true);
@@ -231,6 +234,24 @@ impl World {
         self.note(Note::Renamed { from, to });
     }
 
+    /// Outro disco aparece no lugar desta pasta, com a mesma data de criação, como em quem não a guarda.
+    fn turn(&mut self, at: Key) {
+        let (parent, name) = (self.nodes[&at].parent, self.nodes[&at].name.clone());
+        let created = self.nodes[&at].fact.data.created;
+        let modified = self.nodes[&parent].fact.data.modified;
+        let notes = self.notes.clone();
+        self.delete(at);
+        let new = self.make(parent, &name, true);
+        self.nodes.get_mut(&new).unwrap().fact.data.created = created;
+        for name in ["a", "b"] {
+            let is_dir = self.random(2) == 0;
+            self.make(new, name, is_dir);
+        }
+        self.nodes.get_mut(&parent).unwrap().fact.data.modified = modified;
+        self.notes = notes;
+        self.turned.push(new);
+    }
+
     fn stir(&mut self) {
         if self.random(1000) < self.restless {
             self.change();
@@ -339,6 +360,7 @@ impl Walk {
         let chunk = Chunk {
             number,
             first,
+            path,
             read,
         };
         self.chunks.push_back(chunk);
@@ -380,16 +402,39 @@ struct Service {
 
 impl Service {
     fn new(world: &mut World) -> Self {
-        let index = temp_index();
-        world.notes.clear();
-        let chunks = all(world);
-        let root = world.nodes[&ROOT].fact;
-        build(root, chunks, VolumeInfo::default(), &index).unwrap();
-        Self {
-            catalog: Some(Catalog::open(&index).unwrap()),
+        let mut service = Self {
+            catalog: None,
             trail: Trail::default(),
             walk: None,
-            index,
+            index: temp_index(),
+        };
+        service.scan(world);
+        service
+    }
+
+    /// Lê tudo de novo. O que muda durante a leitura fica na fila.
+    fn scan(&mut self, world: &mut World) {
+        world.notes.clear();
+        (self.catalog, self.walk) = (None, None);
+        self.open(all(world));
+    }
+
+    fn open(&mut self, chunks: Vec<Chunk>) {
+        let unread = build(chunks, VolumeInfo::default(), &self.index).unwrap();
+        let catalog = Catalog::open(&self.index).unwrap();
+        self.trail = Trail::default();
+        self.trail.doubt(&catalog, &unread);
+        self.catalog = Some(catalog);
+    }
+
+    /// Grava o índice, o que troca a numeração.
+    fn merge(&mut self) {
+        let catalog = self.catalog.take().unwrap();
+        let left = self.trail.leave(&catalog);
+        self.walk = None;
+        let catalog = self.catalog.insert(catalog.merge(&self.index).unwrap());
+        for path in left {
+            assert!(self.trail.want(catalog, &path));
         }
     }
 
@@ -402,6 +447,16 @@ impl Service {
         let notes: Vec<Note> = world.notes.drain(..count).collect();
         let catalog = self.catalog.as_mut().unwrap();
         self.trail.take(catalog, world, &notes, 5).unwrap();
+    }
+
+    fn visit(&mut self, world: &mut World) {
+        let catalog = self.catalog.as_mut().unwrap();
+        for at in std::mem::take(&mut world.turned) {
+            if let Some(path) = world.path_of(at) {
+                let path = path.as_bytes();
+                self.trail.visit(catalog, world, path, 5).unwrap();
+            }
+        }
     }
 
     fn read_new(&mut self, world: &mut World) {
@@ -439,6 +494,7 @@ impl Service {
     /// Deixa tudo em dia com o disco parado e confere.
     fn finish(&mut self, world: &mut World, context: &str) {
         let restless = std::mem::take(&mut world.restless);
+        self.visit(world);
         while !world.notes.is_empty() || self.trail.is_behind() {
             self.read_new(world);
             self.take(world, usize::MAX);
@@ -469,9 +525,10 @@ fn catalogo_acompanha_os_avisos() {
         for _ in 0..30 {
             world.change();
         }
+        let restless = [0, 20, 200][seed as usize % 3];
+        world.restless = restless;
         let mut service = Service::new(&mut world);
         service.finish(&mut world, &format!("{seed}, recém-lido"));
-        world.restless = [0, 20, 200][seed as usize % 3];
         for round in 0..12 {
             for _ in 0..world.random(12) {
                 world.change();
@@ -491,11 +548,16 @@ fn catalogo_acompanha_os_avisos() {
                         world.notes.clear();
                         service.start_over();
                     }
-                    11 if world.random(4) == 0 => {
-                        let catalog = service.catalog.take().unwrap();
-                        service.catalog = Some(catalog.merge(&service.index).unwrap());
-                        service.start_over();
-                    }
+                    11 => match world.random(8) {
+                        0..3 => service.merge(),
+                        3 => service.scan(&mut world),
+                        4 => {
+                            if let Some(at) = world.pick(true).filter(|at| *at > 1) {
+                                world.turn(at);
+                            }
+                        }
+                        _ => service.visit(&mut world),
+                    },
                     _ => {}
                 }
             }
@@ -580,4 +642,29 @@ fn apagar_uma_pasta_leva_o_que_havia_nela() {
     });
     service.finish(&mut world, "apagou");
     assert_eq!(rows(service.catalog()).len(), 2);
+}
+
+/// Quem lê a raiz vê uma pasta com um nome, e quando chega a vez de ler a pasta o nome já é de outra.
+#[test]
+fn nome_que_passa_para_outra_pasta_durante_a_primeira_leitura() {
+    let mut world = World::new(1);
+    let old = world.make(ROOT, "obra", true);
+    world.make(old, "antiga", false);
+    let new = world.make(ROOT, "nova", true);
+    world.make(new, "atual", false);
+    world.notes.clear();
+    let mut walk = Walk::new(vec![BYTE]);
+    walk.step(&mut world);
+    world.rename(old, ROOT, "guardada", None);
+    world.rename(new, ROOT, "obra", None);
+    while walk.step(&mut world) {}
+    world.rename(new, ROOT, "pronta", None);
+    let mut service = Service {
+        catalog: None,
+        trail: Trail::default(),
+        walk: None,
+        index: temp_index(),
+    };
+    service.open(walk.chunks.into());
+    service.finish(&mut world, "trocou de nome");
 }
