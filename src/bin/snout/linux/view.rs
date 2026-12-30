@@ -5,7 +5,7 @@ use super::canvas::{Area, Canvas};
 use super::field::Field;
 use super::letters::{Style, letter};
 use super::line::{self, COLUMNS, FOLDER, NAME, SIZE};
-use super::menu::{self, ORDER_OF, kind_symbol};
+use super::menu::{self, kind_symbol};
 use super::panel::Panel;
 use super::popup::{px, shown};
 use super::roll::Flow;
@@ -72,12 +72,12 @@ pub fn gives(column: usize) -> bool {
 
 /// A largura de cada coluna que aparece. O nome e a pasta dividem o que sobra ou o que falta, e a que está sendo puxada fica como a pessoa a deixou.
 pub fn spread(
-    widths: &[i32; COLUMNS],
+    widths: &[i32],
     is_shown: impl Fn(usize) -> bool,
     room: i32,
     held: Option<usize>,
 ) -> Vec<(usize, i32)> {
-    let shown = (0..COLUMNS).filter(|at| is_shown(*at));
+    let shown = (0..widths.len()).filter(|at| is_shown(*at));
     let mut out: Vec<(usize, i32)> = shown.map(|at| (at, widths[at])).collect();
     let mut spare = room - out.iter().map(|(_, wide)| wide).sum::<i32>();
     let can_give = |at: usize| gives(at) && held != Some(at);
@@ -250,7 +250,7 @@ impl Window {
         p.head = Area::new(0, y, w, if is_grid { 0 } else { s(ROW) });
         y += p.head.h;
         let room = w - s(MARGIN);
-        let widths = self.settings.widths.map(s);
+        let widths: Vec<_> = self.widths().into_iter().map(s).collect();
         let is_shown = |at: usize| !is_grid && self.is_shown(at);
         let columns = spread(&widths, is_shown, room, self.held_column());
         let whole: i32 = columns.iter().map(|(_, wide)| wide).sum();
@@ -301,10 +301,6 @@ impl Window {
         }
         self.lay_pane(up + down);
         self.place_name();
-    }
-
-    pub fn is_shown(&self, column: usize) -> bool {
-        self.settings.shown >> column & 1 != 0
     }
 
     /// Os três botões da nossa moldura, da direita para a esquerda: fechar, aumentar e esconder.
@@ -615,7 +611,8 @@ impl Window {
         let clip = std::mem::replace(&mut b.canvas.clip, head);
         b.canvas.fill(head, p.back);
         for (at, area) in &self.places.columns {
-            let is_order = ORDER_OF[*at] == self.settings.order;
+            let order = self.order_of(*at);
+            let is_order = order.is_some();
             let is_over = self.hover == Spot::Column(*at);
             let ink = if is_order || is_over { p.text } else { p.muted };
             let mut cell = self.cell(*at, *area);
@@ -627,18 +624,14 @@ impl Window {
                 }
             }
             let ink = Ink::new(LIST_TEXT, ink).lean(lean(*at));
-            let (x, wide) = b.line(&line::title(*at), cell, ink);
-            if is_order {
+            let (x, wide) = b.line(&self.title_of(*at), cell, ink);
+            if let Some(is_down) = order {
                 let x = if *at == SIZE {
                     x as i32 - arrow - b.px(TIGHT)
                 } else {
                     (x + wide) as i32 + b.px(TIGHT)
                 };
-                let symbol = if self.settings.is_descending {
-                    DOWN
-                } else {
-                    UP
-                };
+                let symbol = if is_down { DOWN } else { UP };
                 let place = Area::new(x, area.y, arrow, area.h);
                 b.sign(place, SYMBOL_SMALL, symbol, p.muted);
             }
@@ -735,6 +728,7 @@ impl Window {
         };
         let row = self.row();
         let marks = line::marks(item, &self.query);
+        let facts = self.facts(item);
         for (at, area) in &self.places.columns {
             let mut area = self.cell(*at, Area { y, h: row, ..*area });
             if *at == NAME {
@@ -745,7 +739,10 @@ impl Window {
                 area.x += side + b.px(SMALL);
                 area.w -= side + b.px(SMALL);
             }
-            let text = line::cell(item, *at);
+            let text = match at.checked_sub(COLUMNS) {
+                Some(at) => facts.get(at).cloned().unwrap_or_default(),
+                None => line::cell(item, *at),
+            };
             if text.is_empty() || area.w <= 0 {
                 continue;
             }
@@ -796,10 +793,13 @@ impl Window {
     pub fn snug(&self, column: usize) -> i32 {
         let mut letters = self.letters.borrow_mut();
         let size = letter(self.zoom, self.listed());
-        let title = letters.measure(&line::title(column), letter(self.zoom, LIST_TEXT));
+        let title = letters.measure(&self.title_of(column), letter(self.zoom, LIST_TEXT));
         let mut wide = title.wide() + self.px(SYMBOL_SMALL + TIGHT) as f32;
         for row in &self.view.rows {
-            let cell = line::cell(row, column);
+            let cell = match column.checked_sub(COLUMNS) {
+                Some(at) => self.facts(row).into_iter().nth(at).unwrap_or_default(),
+                None => line::cell(row, column),
+            };
             let icon = if column == NAME {
                 self.px(SYMBOL + SMALL)
             } else {

@@ -51,8 +51,8 @@ pub enum Answer {
 /// Quantas linhas uma lista mostra, e com quantas ela ainda serve numa janela baixa.
 const LISTED: i32 = 8;
 const LISTED_LEAST: i32 = 3;
-/// Na lista do que mudou por último, que existe para ser percorrida.
-const LISTED_LATEST: i32 = 12;
+/// Nas listas que existem para ser percorridas, e não para conferir o que vai mudar.
+const LISTED_LONG: i32 = 12;
 /// Com menos que isto para o nome e a pasta, a data sai da linha. A lista já está em ordem de data.
 const MIDDLE_LEAST: i32 = 320;
 
@@ -519,8 +519,8 @@ impl Panel {
         }
         if let Some((at, below)) = listed {
             let spare = (most - s(FOOT) - y - s(SMALL)) / s(ROW);
-            let is_latest = matches!(form.purpose, Purpose::Latest { .. });
-            let most = if is_latest { LISTED_LATEST } else { LISTED };
+            let is_long = matches!(form.purpose, Purpose::Latest { .. } | Purpose::Columns(_));
+            let most = if is_long { LISTED_LONG } else { LISTED };
             let rows = spare.clamp(LISTED_LEAST, most);
             let high = rows * s(ROW) + s(TIGHT) * 2;
             self.spots[at].area.h = high;
@@ -1097,23 +1097,11 @@ impl Panel {
         let Some(check) = self.as_form().and_then(|form| form.checks.get(at)) else {
             return;
         };
-        let (p, side) = (b.p, b.px(BOX));
-        let square = Area::new(area.x, area.y + (area.h - side) / 2, side, side);
-        let back = match (check.is_on, is_over) {
-            (true, _) => p.button,
-            (_, true) => p.hover,
-            _ => p.field,
-        };
-        b.round(square, ROUND_SMALL, back);
-        if check.is_on {
-            b.sign(square, SYMBOL_SMALL, CHECK, p.on_button);
-        } else {
-            b.outline(square, ROUND_SMALL, HAIR, p.line);
-        }
+        let p = b.p;
+        let used = draw_box(b, area, check.is_on, is_over);
         if has_focus {
             focus(b, area);
         }
-        let used = side + b.px(SMALL);
         let label = Area::new(area.x + used, area.y, area.w - used, area.h);
         b.line(&check.label, label, Ink::new(SCREEN_TEXT, p.text));
     }
@@ -1184,6 +1172,10 @@ impl Panel {
                 }
                 b.line(&item.more, right, Ink::new(LIST_TEXT, more));
             }
+            if let Some(is_on) = item.check {
+                let used = draw_box(b, left, is_on, false);
+                (left.x, left.w) = (left.x + used, left.w - used);
+            }
             b.line(&item.name, left, Ink::new(LIST_TEXT, name));
         }
         self.draw_list_thumb(b, area, list);
@@ -1207,6 +1199,24 @@ impl Panel {
     fn main(&self) -> usize {
         self.spots.iter().position(|spot| spot.is_foot).unwrap_or(0)
     }
+}
+
+/// A caixa de marcar, no começo da linha. Devolve quanto dela já foi usado.
+fn draw_box(b: &mut Brush, line: Area, is_on: bool, is_over: bool) -> i32 {
+    let (p, side) = (b.p, b.px(BOX));
+    let square = Area::new(line.x, line.y + (line.h - side) / 2, side, side);
+    let back = match (is_on, is_over) {
+        (true, _) => p.button,
+        (_, true) => p.hover,
+        _ => p.field,
+    };
+    b.round(square, ROUND_SMALL, back);
+    if is_on {
+        b.sign(square, SYMBOL_SMALL, CHECK, p.on_button);
+    } else {
+        b.outline(square, ROUND_SMALL, HAIR, p.line);
+    }
+    side + b.px(SMALL)
 }
 
 /// O que houve e quando, nas pontas da linha. Devolve o que sobra no meio.

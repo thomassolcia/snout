@@ -18,7 +18,6 @@ mod excluded;
 mod explorer;
 #[cfg(windows)]
 mod export;
-#[cfg(windows)]
 mod extras;
 #[cfg_attr(
     not(windows),
@@ -28,7 +27,6 @@ mod extras;
     )
 )]
 mod favorites;
-#[cfg(windows)]
 mod gather;
 #[cfg_attr(
     not(windows),

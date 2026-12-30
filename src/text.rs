@@ -606,8 +606,16 @@ static PORTUGUESE: Text = Text {
     ],
     more_columns: "Ma&is colunas…",
     more_title: "Mais colunas",
-    more_note: "O que o Windows sabe dizer de cada arquivo. Cada coluna aparece assim que é marcada.",
-    more_keys: "Espaço marca e desmarca. O nome à direita serve na busca: prop:System.Author:ana",
+    more_note: if IS_UNIX {
+        "O que cada arquivo diz de si mesmo. Cada coluna aparece assim que é marcada."
+    } else {
+        "O que o Windows sabe dizer de cada arquivo. Cada coluna aparece assim que é marcada."
+    },
+    more_keys: if IS_UNIX {
+        "Enter marca e desmarca. O nome à direita serve na busca: prop:System.Author:ana"
+    } else {
+        "Espaço marca e desmarca. O nome à direita serve na busca: prop:System.Author:ana"
+    },
     more_find: "Procurar uma coluna",
     more_none: "Nenhuma coluna com esse nome.",
     more_full: "Já há * destas colunas. Desmarque uma para pôr outra.",
@@ -1400,8 +1408,16 @@ static ENGLISH: Text = Text {
     ],
     more_columns: "Mo&re columns…",
     more_title: "More columns",
-    more_note: "What Windows can tell about each file. A column shows up as soon as you check it.",
-    more_keys: "Space checks and unchecks. Search by the name on the right: prop:System.Author:ana",
+    more_note: if IS_UNIX {
+        "What each file tells about itself. A column shows up as soon as you check it."
+    } else {
+        "What Windows can tell about each file. A column shows up as soon as you check it."
+    },
+    more_keys: if IS_UNIX {
+        "Enter checks and unchecks. Search by the name on the right: prop:System.Author:ana"
+    } else {
+        "Space checks and unchecks. Search by the name on the right: prop:System.Author:ana"
+    },
     more_find: "Find a column",
     more_none: "No column with that name.",
     more_full: "There are already * of these columns. Uncheck one to add another.",

@@ -14,6 +14,7 @@ mod heard;
 mod hints;
 mod inside;
 mod latest;
+mod more;
 mod naming;
 mod options;
 mod pane;

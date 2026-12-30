@@ -5,7 +5,7 @@ use super::field::Field;
 use super::menu::Command;
 use super::panel::Answer;
 use super::programs::Program;
-use super::window::Board;
+use super::window::{Board, Chooser};
 use snout::changes::News;
 use snout::protocol::Row;
 use std::ops::Range;
@@ -58,6 +58,8 @@ pub struct Item {
     /// O atalho de um comando, na ponta direita, e se foi a pessoa que o escolheu.
     pub key: Option<String>,
     pub is_own: bool,
+    /// Se está marcada, nas listas em que cada linha é uma caixa.
+    pub check: Option<bool>,
 }
 
 #[derive(Default)]
@@ -193,6 +195,8 @@ pub enum Purpose {
     },
     /// As teclas dos comandos.
     Shortcuts(Board),
+    /// As colunas com o que cada arquivo diz de si.
+    Columns(Chooser),
     Options(Sheets),
 }
 

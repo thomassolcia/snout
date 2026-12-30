@@ -352,7 +352,7 @@ mod tests {
         Act(CopyTo); Act(MoveTo); Act(CopyName); Act(CopyPath); Act(CopyFolder); Act(CopyStem); \
         Act(CopyTable); SelectAll; Invert; As(Details); As(Medium); As(Large); As(Huge); Preview; FilterBar; \
         Show(1); Show(2); Show(3); Show(4); Show(5); Show(6); Show(7); Show(8); Units(Automatic); \
-        Units(Bytes); Units(Kilo); Units(Mega); Sort(Name); Sort(Path); Sort(Kind); Sort(Extension); \
+        Units(Bytes); Units(Kilo); Units(Mega); MoreColumns; Sort(Name); Sort(Path); Sort(Kind); Sort(Extension); \
         Sort(Size); Sort(Modified); Sort(Created); Sort(Accessed); Sort(Seen); Sort(Attributes); \
         Descending(false); Descending(true); OnTop; FullScreen; Colors(Windows); Colors(Light); Colors(Dark); \
         Text(Larger); Text(Smaller); Text(Normal); Taste(Stripes); Taste(HideAll); Taste(OneClick); \

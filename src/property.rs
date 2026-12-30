@@ -4,6 +4,9 @@
 
 #[cfg(any(unix, test))]
 pub(crate) mod hash;
+#[cfg(unix)]
+#[path = "linux/labels.rs"]
+pub mod labels;
 mod sums;
 #[cfg(windows)]
 mod system;

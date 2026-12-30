@@ -328,13 +328,7 @@ impl Window {
                 self.open_menu(pieces, self.places.more, Side::BelowRight, Source::Other);
             }
             Spot::Column(at) => {
-                let order = ORDER_OF[at];
-                let is_down = if self.settings.order == order {
-                    !self.settings.is_descending
-                } else {
-                    order.starts_descending()
-                };
-                self.sort_by(order, is_down);
+                self.sort_by_column(at);
             }
             Spot::Split(column) => self.take_split(column, count),
             Spot::Panel(at) => self.press_in_form(at, count),
@@ -542,8 +536,9 @@ impl Window {
     /// As larguras passam a ser as que estão na tela, senão a coluna daria um pulo ao ser pega e outro ao ser solta.
     fn freeze(&mut self) {
         let zoom = self.zoom as i32;
-        for (at, area) in &self.places.columns {
-            self.settings.widths[*at] = (area.w * 120 + zoom / 2) / zoom;
+        for at in 0..self.places.columns.len() {
+            let (column, area) = self.places.columns[at];
+            *self.width_of(column) = (area.w * 120 + zoom / 2) / zoom;
         }
     }
 
@@ -562,7 +557,7 @@ impl Window {
             least = COLUMN_LEAST;
             most = (self.places.slide.w - taken.sum::<i32>()) * 120 / self.zoom as i32;
         }
-        self.settings.widths[column] = wide.clamp(least, most.max(least));
+        *self.width_of(column) = wide.clamp(least, most.max(least));
     }
 
     pub(super) fn take_split(&mut self, column: usize, count: u32) {

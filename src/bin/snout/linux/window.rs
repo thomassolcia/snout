@@ -9,6 +9,7 @@ mod inside;
 mod latest;
 mod many;
 mod menus;
+mod more;
 mod mouse;
 mod naming;
 mod options;
@@ -50,6 +51,8 @@ use grid::Tip;
 use hints::Hints;
 use inside::Inside;
 use latest::Question;
+pub use more::Chooser;
+use more::Extras;
 use naming::Naming;
 use pane::Pane;
 use pull::Pull;
@@ -195,6 +198,7 @@ pub struct Window {
     /// Estes valem para todas as janelas, e não só para a próxima.
     pub tastes: Tastes,
     strokes: Strokes,
+    pub extras: Extras,
     pub theme: Theme,
     pub desk: Option<Desk>,
     /// Onde está quem lê a tela para a pessoa, se há alguém.
@@ -331,10 +335,17 @@ impl State for Window {
                 let is_now = |this: &Favorite| now.as_ref().is_some_and(|now| now.is_same(this));
                 (true, all.get(at).is_some_and(is_now))
             }
-            Command::Sort(order) => (true, settings.order == order),
-            Command::Descending(is_down) => (true, settings.is_descending == is_down),
+            Command::Sort(order) => {
+                let is_this = settings.order == order && self.extras.order.is_none();
+                (true, is_this)
+            }
+            Command::Descending(is_down) => {
+                let extra = self.extras.order.as_ref().map(|order| order.1);
+                (true, extra.unwrap_or(settings.is_descending) == is_down)
+            }
             // A grade não tem colunas.
             Command::Show(column) => (!self.is_grid(), self.is_shown(column)),
+            Command::MoreColumns => (!self.is_grid(), false),
             Command::As(look) => (true, settings.look == look),
             Command::Preview => (true, settings.has_pane),
             Command::FilterBar => (true, settings.has_filters),
@@ -390,6 +401,7 @@ impl Window {
             keys: Keys::new(),
             tastes: Tastes::load(&home),
             strokes: Strokes::load(&home).unwrap_or_default(),
+            extras: Extras::load(&home),
             theme: Theme::read(&home),
             desk: None,
             reader: None,
@@ -488,17 +500,24 @@ impl Window {
         let manners = self.settings.manners;
         let habits = Habits::current();
         self.parts = divide(&text, manners, &Calendar::now(habits));
+        // Pela propriedade quem ordena é o ajudante, em cima de uma lista que o serviço dá por nome.
+        let by_fact = self.extras.order.is_some();
+        let (order, descending) = if by_fact {
+            (Order::Name, false)
+        } else {
+            (self.settings.order, self.settings.is_descending)
+        };
         let search = Search {
             text: self.parts.rest.clone(),
             kind: self.kind,
-            order: self.settings.order,
-            descending: self.settings.is_descending,
+            order,
+            descending,
             manners,
             habits,
             without: self.without.clone(),
             ..Search::default()
         };
-        let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some();
+        let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some() || by_fact;
         self.serial = self.client.search_part(search, is_partial);
         let is_blank = text.trim().is_empty() && self.kind.is_none();
         if is_blank && self.tastes.has(Taste::HideAll) {
@@ -580,6 +599,7 @@ impl Window {
 
     /// Chegou resposta do serviço.
     pub fn arrived(&mut self) {
+        self.extras.heard();
         if self.naming.is_some() {
             return;
         }
@@ -853,6 +873,7 @@ impl Window {
     fn count_runs(&mut self, rows: &[Row]) {
         let paths: Vec<_> = rows.iter().map(Row::path).collect();
         _ = runs::add(&self.home, paths.iter().map(|path| &path[..]));
+        self.follow_runs();
     }
 
     /// Diz no rodapé quando uma escolha não ficou guardada.
@@ -864,7 +885,11 @@ impl Window {
 
     /// O mesmo com um item que não veio da busca, e que por isso não diz nada dela.
     fn carry_out(&mut self, action: Action, rows: Vec<Row>) {
-        if let Some(clip) = actions::clip(action, &rows, self.settings.shown) {
+        let more = match action {
+            Action::CopyTable => self.known(&rows),
+            _ => Vec::new(),
+        };
+        if let Some(clip) = actions::clip(action, &rows, self.settings.shown, &more) {
             return self.wishes.push_back(Wish::Copy(clip));
         }
         match action {
@@ -980,6 +1005,7 @@ impl Window {
 
     fn sort_by(&mut self, order: Order, is_descending: bool) {
         (self.settings.order, self.settings.is_descending) = (order, is_descending);
+        self.extras.order = None;
         self.search();
     }
 
@@ -1047,7 +1073,10 @@ impl Window {
                 let is_on = runs::is_on(&self.home);
                 self.tried(runs::turn(&self.home, !is_on));
             }
-            Command::ClearRuns => self.tried(runs::clear(&self.home)),
+            Command::ClearRuns => {
+                self.tried(runs::clear(&self.home));
+                self.follow_runs();
+            }
             Command::AddFavorite | Command::RemoveFavorite => self.star(),
             Command::Favorite(at) => {
                 let all = favorites::load(&self.home).unwrap_or_default();
@@ -1060,8 +1089,9 @@ impl Window {
                 }
             }
             Command::Sort(order) => self.sort_by(order, order.starts_descending()),
-            Command::Descending(is_down) => self.sort_by(self.settings.order, is_down),
+            Command::Descending(is_down) => self.sort_down(is_down),
             Command::Show(column) => self.settings.shown ^= 1 << column,
+            Command::MoreColumns => self.show_columns(),
             Command::As(look) => self.set_look(look),
             Command::Preview => self.toggle_pane(),
             Command::FilterBar => self.settings.has_filters = !self.settings.has_filters,
@@ -1353,6 +1383,7 @@ impl Window {
         let left = self.trail.closed(has_results, Instant::now());
         self.remember(left);
         self.settings.save(&self.home);
+        self.save_extras();
     }
 
     /// Se o que está na tela já é a resposta da última busca.

@@ -27,6 +27,9 @@ const PARTS: usize = 20_000;
 /// Quantas unidades do Windows, de 100 ns, há num segundo.
 const SECOND: f64 = 1e7;
 
+#[cfg(all(unix, test))]
+pub use names::ALL;
+
 mod names {
     pub const IMAGE_WIDTH: &str = "System.Image.HorizontalSize";
     pub const IMAGE_HEIGHT: &str = "System.Image.VerticalSize";
@@ -69,7 +72,7 @@ mod names {
     pub const ISO: &str = "System.Photo.ISOSpeed";
     pub const FOCAL: &str = "System.Photo.FocalLength";
 
-    #[cfg(all(windows, test))]
+    #[cfg(test)]
     pub const ALL: [&str; 40] = [
         IMAGE_WIDTH,
         IMAGE_HEIGHT,

@@ -14,6 +14,7 @@ impl Window {
         self.strokes = Strokes::load(&self.home).unwrap_or_default();
         self.theme = Theme::read(&self.home);
         self.fill_options();
+        self.follow_runs();
     }
 
     /// Relê os gostos e acerta a janela com os que mudaram.
@@ -26,7 +27,8 @@ impl Window {
         if self.tastes.text != old.text {
             // Um tamanho ou uma data que coube na coluna continua cabendo. O nome e a pasta dividem o que sobra.
             let (old, new) = (old.text as i32, self.tastes.text as i32);
-            for wide in self.settings.widths.iter_mut().skip(2) {
+            let extras = self.extras.all.iter_mut().map(|extra| &mut extra.width);
+            for wide in self.settings.widths.iter_mut().skip(2).chain(extras) {
                 *wide = (*wide * new + old / 2) / old;
             }
         }

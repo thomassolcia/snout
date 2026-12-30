@@ -19,7 +19,7 @@ pub struct Inside {
 impl Window {
     /// Começa a ler os arquivos, se o serviço achou uma lista que ainda ninguém peneirou, ou marca a hora de ler o que mudou nela.
     pub(super) fn look_into(&mut self, view: &View) {
-        let is_wanted = self.parts.wants.is_some()
+        let is_wanted = (self.parts.wants.is_some() || self.extras.order.is_some())
             && self.parts.unclear.is_none()
             && view.serial == self.serial;
         if !is_wanted || view.status != Status::Ready {
@@ -45,7 +45,7 @@ impl Window {
             text: self.asked.clone(),
             manners: self.settings.manners,
             habits: Habits::current(),
-            order: None,
+            order: self.extras.order.clone(),
         };
         let bell = self.post.clone();
         // A anterior é cancelada antes de a nova nascer.

@@ -86,6 +86,8 @@ pub enum Command {
     Descending(bool),
     /// Uma coluna, pela posição.
     Show(usize),
+    /// A tela das outras colunas.
+    MoreColumns,
     /// Como a lista mostra os itens.
     As(Look),
     /// O painel de visualização.
@@ -322,6 +324,7 @@ pub const SHOWN: &[Entry] = &[
     Item(Show(8)),
     Line,
     Sub(Sub::Units),
+    Item(MoreColumns),
 ];
 /// O que vem depois das buscas guardadas.
 const HISTORY: &[Entry] = &[
@@ -444,6 +447,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
         Show(column) => t.columns[column],
+        MoreColumns => t.more_columns,
         As(look) => t.looks[look as usize],
         Preview => t.preview,
         FilterBar => t.filter_bar,
@@ -627,6 +631,7 @@ fn symbol(command: Command) -> u16 {
         | Sort(_)
         | Descending(_)
         | Show(_)
+        | MoreColumns
         | Colors(_)
         | Command::Taste(_)
         | Command::Units(_)

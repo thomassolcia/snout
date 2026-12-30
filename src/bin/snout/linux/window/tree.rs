@@ -333,10 +333,10 @@ impl Window {
         for (column, area) in &p.columns {
             let id = format!("columns/{column}");
             let area = self.real(*area);
-            let head = tree.put(heads, &id, Role::Column, &line::title(*column), area);
-            if self.settings.order == ORDER_OF[*column] {
+            let head = tree.put(heads, &id, Role::Column, &self.title_of(*column), area);
+            if let Some(is_down) = self.order_of(*column) {
                 let down = [text().ascending, text().descending];
-                head.about = plain(down[usize::from(self.settings.is_descending)]);
+                head.about = plain(down[usize::from(is_down)]);
             }
             head.touch = Some(Touch::Press(super::Spot::Column(*column)));
         }
@@ -365,9 +365,7 @@ impl Window {
             // Na mesma busca, a linha continua sendo a mesma coisa mesmo que o arquivo nela mude.
             let id = format!("list/{}/{at}", self.view.serial);
             let node = tree.put(list, &id, Role::Row, &line::cell(item, line::NAME), area);
-            let cells = (1..COLUMNS).filter(|column| self.is_shown(*column));
-            let cells: Vec<_> = cells.map(|column| line::cell(item, column)).collect();
-            node.about = cells.join(", ");
+            node.about = self.cells(item, line::FOLDER).join(", ");
             node.states |= is::FOCUSABLE | is::SELECTABLE;
             node.states |= on(self.choice.now.items.has(at), is::SELECTED);
             node.touch = Some(Touch::Press(super::Spot::Row(at)));
@@ -581,6 +579,9 @@ impl Window {
             let node = tree.put(list, &format!("{id}{at}"), Role::Row, &name, area);
             node.about = about;
             node.states |= is::SELECTABLE | on(form.list.at == Some(at), is::SELECTED);
+            if let Some(is_on) = item.check {
+                node.states |= is::CHECKABLE | on(is_on, is::CHECKED);
+            }
             node.place = Some((at as u32 + 1, count));
         }
     }
@@ -662,9 +663,7 @@ impl Window {
         let is_far = self.has_focus(Focus::Field) && self.menus.is_empty();
         let at = self.choice.now.items.only().filter(|_| is_far)?;
         let row = self.view.row(at)?;
-        let cells = (0..COLUMNS).filter(|column| self.is_shown(*column));
-        let cells: Vec<_> = cells.map(|column| line::cell(row, column)).collect();
-        Some(cells.join(", "))
+        Some(self.cells(row, line::NAME).join(", "))
     }
 
     /// Faz o que o clique naquela coisa faria.

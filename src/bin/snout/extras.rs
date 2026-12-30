@@ -142,7 +142,8 @@ pub fn matching(all: &[Choice], find: &str) -> Vec<usize> {
     (0..all.len()).filter(|at| suits(&all[*at])).collect()
 }
 
-/// A linha como um leitor de tela a diz.
+/// A linha como um leitor de tela a diz. No Linux quem diz que ela está marcada é ele.
+#[cfg(any(windows, test))]
 pub fn spoken(t: &Text, label: &str, is_on: bool) -> String {
     if is_on {
         t.more_checked.replace('*', label)

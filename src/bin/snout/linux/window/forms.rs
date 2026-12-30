@@ -106,6 +106,7 @@ impl Window {
             Purpose::Latest { .. } => self.ask_latest(),
             Purpose::Without(_) => {}
             Purpose::Shortcuts(_) => self.find_shortcuts(),
+            Purpose::Columns(_) => self.find_columns(),
             Purpose::Options(_) => self.fill_options(),
             Purpose::Dates { before, .. } => {
                 let now = [form.text(0), form.text(1)];
@@ -152,6 +153,9 @@ impl Window {
                 if self.is_shortcuts() {
                     return self.go_to_catch();
                 }
+                if self.is_choosing_columns() {
+                    return self.toggle_column();
+                }
                 let form = self.panel.as_ref().and_then(Panel::as_form);
                 if form.is_some_and(|form| form.can) {
                     self.give_form();
@@ -182,6 +186,7 @@ impl Window {
             Purpose::Without(_)
             | Purpose::Latest { .. }
             | Purpose::Shortcuts(_)
+            | Purpose::Columns(_)
             | Purpose::Options(_) => {}
             Purpose::Many { rows, .. } => {
                 let names = form.list.items.into_iter().map(|item| item.more);
@@ -245,6 +250,10 @@ impl Window {
             self.answer(Answer::Give);
             return true;
         }
+        if key.sym == sym::SPACE && place == Some(Place::List) && self.is_choosing_columns() {
+            self.answer(Answer::Give);
+            return true;
+        }
         if key.sym == sym::DEL && place == Some(Place::List) {
             self.answer(Answer::Drop);
             return true;
@@ -291,13 +300,15 @@ impl Window {
                 let line = panel.line_at(y);
                 if let (Some(line), Some(form)) = (line, panel.as_form_mut()) {
                     form.list.point(line);
-                    // Só onde escolher uma linha é a resposta.
-                    if count == 2
-                        && matches!(
-                            form.purpose,
-                            Purpose::With { .. } | Purpose::Latest { .. } | Purpose::Shortcuts(_)
-                        )
-                    {
+                    // Só onde escolher uma linha é a resposta. Uma com caixa muda no primeiro clique.
+                    let is_answer = match form.purpose {
+                        Purpose::Columns(_) => true,
+                        Purpose::With { .. } | Purpose::Latest { .. } | Purpose::Shortcuts(_) => {
+                            count == 2
+                        }
+                        _ => false,
+                    };
+                    if is_answer {
                         self.pressed = Spot::Nothing;
                         self.answer(Answer::Give);
                     } else {
