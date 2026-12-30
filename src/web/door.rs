@@ -2,15 +2,11 @@
 //!
 //! No registro fica só uma conta demorada feita com a senha e um número sorteado, de onde ela não volta. Quem acerta recebe um código sorteado que vale até o Snout parar de atender ou o prazo acabar.
 
+use super::system::{random, stretch};
 use std::collections::HashMap;
 use std::io;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::NTSTATUS;
-use windows_sys::Win32::Security::Cryptography::{
-    BCRYPT_HMAC_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptDeriveKeyPBKDF2,
-    BCryptGenRandom,
-};
 
 pub const SHORTEST: usize = 8;
 pub const LONGEST: usize = 128;
@@ -25,45 +21,11 @@ const MOST_INSIDE: usize = 50;
 /// Quanto uma senha errada espera. Só uma é conferida por vez, então isto também é o ritmo de quem tenta adivinhar.
 const PENALTY: Duration = Duration::from_secs(1);
 
-fn check(status: NTSTATUS) -> io::Result<()> {
-    if status < 0 {
-        return Err(io::Error::other(format!("0x{status:08X}")));
-    }
-    Ok(())
-}
-
-fn random<const N: usize>() -> io::Result<[u8; N]> {
-    let mut out = [0; N];
-    let how = BCRYPT_USE_SYSTEM_PREFERRED_RNG;
-    // SAFETY: o destino tem o tamanho informado.
-    check(unsafe { BCryptGenRandom(std::ptr::null_mut(), out.as_mut_ptr(), N as u32, how) })?;
-    Ok(out)
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Secret {
     salt: [u8; 16],
     rounds: u32,
     hash: [u8; 32],
-}
-
-fn stretch(password: &str, salt: &[u8], rounds: u32) -> io::Result<[u8; 32]> {
-    let mut out = [0; 32];
-    // SAFETY: cada espaço vai com o próprio tamanho.
-    check(unsafe {
-        BCryptDeriveKeyPBKDF2(
-            BCRYPT_HMAC_SHA256_ALG_HANDLE,
-            password.as_ptr(),
-            password.len() as u32,
-            salt.as_ptr(),
-            salt.len() as u32,
-            rounds.into(),
-            out.as_mut_ptr(),
-            out.len() as u32,
-            0,
-        )
-    })?;
-    Ok(out)
 }
 
 impl Secret {

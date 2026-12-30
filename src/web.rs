@@ -5,52 +5,33 @@
 mod door;
 mod http;
 mod page;
+mod system;
 
 use crate::calendar::Calendar;
 use crate::format::Local;
 use crate::how::{Manner, Manners};
 use crate::lists;
 use crate::local::divide;
-use crate::pipe::wide;
-use crate::prefs;
-use crate::process::Process;
-use crate::protocol::{MAX_ROWS, MAX_TEXT, PIPE, Search};
+use crate::process;
+use crate::protocol::{MAX_ROWS, MAX_TEXT, Search};
 use crate::seek::{Trouble, seek};
-use crate::setup;
 use crate::text::text;
 use door::{Door, Entry};
 pub use door::{LONGEST, SHORTEST, Secret};
 use http::{Answer, Asked, field};
 use page::{List, Wish};
 use std::io::{self, Read};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HWND};
-use windows_sys::Win32::Networking::WinSock::WSAEADDRINUSE;
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_BINARY, REG_SZ, RRF_RT_REG_BINARY, RegGetValueW,
-};
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use windows_sys::core::{PCWSTR, w};
 
 /// O que faz o programa atender o navegador em vez de abrir a janela.
 pub const ARGUMENT: &str = "--web";
 /// A porta de quem não escolheu outra.
 pub const PORT: u16 = 8321;
-/// Classe da janela invisível de quem está atendendo. Ela só existe depois que a porta é nossa.
-const WAITER: PCWSTR = w!("snout_web");
-const NAME: &str = "Web";
 const VERSION: u8 = 1;
-/// Uma versão de teste não entra na lista do que começa com o Windows.
-const RUN: &str = match option_env!("SNOUT_CHAVE") {
-    Some(_) if cfg!(debug_assertions) => r"Software\Snout-teste-explorer\Run",
-    _ => r"Software\Microsoft\Windows\CurrentVersion\Run",
-};
-const RUN_NAME: &str = "Snout Web";
 
 /// Quantos pedidos ao mesmo tempo. Quem passa disso é desligado sem resposta.
 const MOST: usize = 16;
@@ -104,98 +85,65 @@ impl Config {
 
     /// O endereço para escrever no navegador, deste computador ou de outro.
     pub fn address(&self) -> String {
-        let name = std::env::var("COMPUTERNAME").ok().filter(|_| self.is_open);
+        let name = system::name().filter(|_| self.is_open);
         let name = name.map_or("127.0.0.1".to_owned(), |name| name.to_lowercase());
         format!("http://{name}:{}/", self.port)
     }
 
     fn listen(&self) -> io::Result<TcpListener> {
-        // O Windows deixa dois programas na mesma porta se um atende só este computador e o outro a rede toda. Quem já estava lá perderia os pedidos sem saber.
-        let here = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
-        if TcpStream::connect_timeout(&here, Duration::from_millis(300)).is_ok() {
-            return Err(io::Error::from_raw_os_error(WSAEADDRINUSE));
-        }
         let place = if self.is_open {
             Ipv4Addr::UNSPECIFIED
         } else {
             Ipv4Addr::LOCALHOST
         };
-        TcpListener::bind((place, self.port))
+        system::listen(place, self.port)
     }
 }
 
 /// O que esta pessoa escolheu.
 pub fn load(key: &str) -> Config {
-    let mut raw = [0u8; 4 + Secret::SIZE];
-    let mut size = raw.len() as u32;
-    // SAFETY: os textos terminam em zero, e um valor maior que o espaço dá erro em vez de transbordar.
-    let result = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            wide(key).as_ptr(),
-            wide(NAME).as_ptr(),
-            RRF_RT_REG_BINARY,
-            std::ptr::null_mut(),
-            raw.as_mut_ptr().cast(),
-            &mut size,
-        )
-    };
-    let config = (result == ERROR_SUCCESS).then(|| Config::decode(&raw[..size as usize]));
-    config.flatten().unwrap_or_default()
+    let config = system::read(key).and_then(|raw| Config::decode(&raw));
+    config.unwrap_or_default()
 }
 
 fn save(key: &str, config: &Config) -> io::Result<()> {
     let raw = (*config != Config::default()).then(|| config.encode());
-    prefs::write(key, NAME, REG_BINARY, raw.as_deref())
-}
-
-/// Faz o Windows começar a atender quando a pessoa entrar, ou deixar de fazer isso.
-fn save_start(key: &str, program: Option<&Path>) -> io::Result<()> {
-    let line = program.map(|program| {
-        let line = format!("\"{}\" {ARGUMENT}", program.display());
-        let units = wide(&line).into_iter();
-        units.flat_map(u16::to_le_bytes).collect::<Vec<u8>>()
-    });
-    prefs::write(key, RUN_NAME, REG_SZ, line.as_deref())
+    system::write(key, raw.as_deref())
 }
 
 /// Passa a valer esta escolha. Se ela não der certo, continua valendo a de antes.
 pub fn change(config: &Config) -> io::Result<()> {
-    let program = std::env::current_exe()?;
-    let before = load(setup::SETTINGS);
+    let program = system::program()?;
+    let key = system::key();
+    let before = load(&key);
     let put = |config: &Config| {
-        save(setup::SETTINGS, config)?;
+        save(&key, config)?;
         stop();
         start(&program)?;
-        save_start(RUN, config.is_on.then_some(&program))
+        system::save_start(config.is_on.then_some(&program))
     };
     put(config).inspect_err(|_| _ = put(&before))
 }
 
 /// Esquece tudo na desinstalação.
 pub(crate) fn forget() {
-    _ = save_start(RUN, None);
-}
-
-fn waiter() -> HWND {
-    // SAFETY: o nome da classe é constante. HWND_MESSAGE é onde ficam as janelas que ninguém vê.
-    unsafe { FindWindowExW(HWND_MESSAGE, std::ptr::null_mut(), WAITER, std::ptr::null()) }
+    _ = system::save_start(None);
 }
 
 pub fn stop() {
-    setup::close(waiter);
+    system::stop();
 }
 
 /// Começa a atender, se a pessoa ligou e ninguém estiver atendendo.
 pub fn start(program: &Path) -> io::Result<()> {
-    if !load(setup::SETTINGS).is_on || !waiter().is_null() {
+    if !load(&system::key()).is_on || system::is_up() {
         return Ok(());
     }
-    let child = Process::start(program, ARGUMENT)?;
+    let mut ended = system::launch(program)?;
     let start = Instant::now();
-    while waiter().is_null() {
-        if let Some(code) = child.result() {
-            return Err(io::Error::from_raw_os_error(code as i32));
+    while !system::is_up() {
+        if let Some(error) = ended() {
+            return Err(error);
         }
         if start.elapsed() > Duration::from_secs(5) {
             return Err(io::ErrorKind::TimedOut.into());
@@ -205,40 +153,16 @@ pub fn start(program: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// O processo que atende. Fica aqui até a pessoa sair do Windows ou desligar a opção.
+/// O processo que atende. Fica aqui até a pessoa sair do sistema ou desligar a opção.
 pub fn run() -> io::Result<()> {
-    let config = load(setup::SETTINGS);
+    let key = system::key();
+    let config = load(&key);
     if !config.is_on {
         return Err(io::ErrorKind::NotFound.into());
     }
     let listener = config.listen()?;
-    let site = Site::new(&config, PIPE, setup::SETTINGS);
-    std::thread::spawn(move || site.serve(&listener));
-    // SAFETY: chamadas comuns da interface do Windows, todas nesta thread. A classe usa o procedimento padrão do sistema.
-    unsafe {
-        let instance = GetModuleHandleW(std::ptr::null());
-        let class = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(DefWindowProcW),
-            hInstance: instance,
-            lpszClassName: WAITER,
-            ..Default::default()
-        };
-        RegisterClassExW(&class);
-        let (none, over) = (std::ptr::null_mut(), HWND_MESSAGE);
-        let (title, more) = (std::ptr::null(), std::ptr::null());
-        let window = CreateWindowExW(0, WAITER, title, 0, 0, 0, 0, 0, over, none, instance, more);
-        if window.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        crate::memory::give_back();
-        let mut message = MSG::default();
-        // O WM_CLOSE desfaz a janela, e sem ela não há mais por que atender.
-        while IsWindow(window) != 0 && GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
-            DispatchMessageW(&message);
-        }
-    }
-    Ok(())
+    let site = Site::new(&config, &system::pipe(), &key);
+    system::stay(move || site.serve(&listener))
 }
 
 /// Lê de uma conexão até um prazo que vale para o pedido inteiro. Só com o do Windows, que recomeça a cada pedaço, um pedido mandado letra por letra não acabaria nunca.
@@ -431,7 +355,7 @@ impl Site {
             // Sem senha, quem pergunta pode ser outra conta deste computador, e o que está na rede só esta pessoa tem permissão de ver.
             is_local: !self.door.has_lock(),
         };
-        let program = std::env::current_exe().map_err(broken)?;
+        let program = process::own().map_err(broken)?;
         let mut found =
             seek(&self.pipe, &program, search, None).map_err(|trouble| match trouble {
                 Trouble::Offline => (503, t.offline.to_owned()),
@@ -512,7 +436,7 @@ mod tests {
 
     #[test]
     fn so_o_endereco_deste_computador_e_aceito() {
-        let site = Site::new(&Config::default(), "canal-que-nao-existe", setup::SETTINGS);
+        let site = Site::new(&Config::default(), "canal-que-nao-existe", &system::key());
         for host in ["127.0.0.1:8321", "localhost:8321"] {
             assert_eq!(site.answer(&asked("/estilo.css", host)).code, 200);
             // O serviço não está lá, mas o pedido passou da porta.
@@ -545,7 +469,7 @@ mod tests {
 
     #[test]
     fn conteudo_nao_e_respondido_pela_rede() {
-        let site = Site::new(&Config::default(), "canal-que-nao-existe", setup::SETTINGS);
+        let site = Site::new(&Config::default(), "canal-que-nao-existe", &system::key());
         for text in [
             "conteúdo:segredo",
             "content:a",
