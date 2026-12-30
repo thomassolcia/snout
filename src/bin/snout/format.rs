@@ -5,7 +5,7 @@ use snout::pipe::wide;
 use std::sync::OnceLock;
 use windows_sys::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx, LOCALE_IFIRSTDAYOFWEEK,
-    LOCALE_SDECIMAL, LOCALE_SSHORTDATE, LOCALE_STHOUSAND, TIME_NOSECONDS,
+    LOCALE_SDECIMAL, LOCALE_SLIST, LOCALE_SSHORTDATE, LOCALE_STHOUSAND, TIME_NOSECONDS,
 };
 
 pub struct Local {
@@ -13,6 +13,8 @@ pub struct Local {
     region: Option<Vec<u16>>,
     thousand: String,
     decimal: String,
+    /// O que separa um item do outro numa lista, e uma coluna da outra numa planilha.
+    pub list: String,
     pub habits: Habits,
 }
 
@@ -29,6 +31,7 @@ impl Local {
             region: region.map(wide),
             thousand: String::new(),
             decimal: String::new(),
+            list: String::new(),
             habits: Habits::default(),
         };
         // SAFETY: a região é nula ou termina em zero, e `read` informa o tamanho do buffer.
@@ -40,7 +43,10 @@ impl Local {
             month_first: date.find('M') < date.find('d'),
             week_start: ask(LOCALE_IFIRSTDAYOFWEEK).parse().unwrap_or_default(),
         };
+        let between = Some(ask(LOCALE_SLIST)).filter(|between| !between.is_empty());
+        let between = between.unwrap_or_else(|| ";".to_owned());
         (local.thousand, local.decimal) = (ask(LOCALE_STHOUSAND), ask(LOCALE_SDECIMAL));
+        local.list = between;
         local.habits = habits;
         local
     }
@@ -190,5 +196,8 @@ mod tests {
         let here = Local::current();
         assert!(!here.decimal.is_empty());
         assert!(here.count(1_000_000).len() >= 7);
+        assert!(!here.list.is_empty());
+        assert_eq!(Local::new(Some("pt-BR")).list, ";");
+        assert_eq!(Local::new(Some("en-US")).list, ",");
     }
 }

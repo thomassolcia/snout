@@ -18,13 +18,14 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegCloseKey, RegOpenKeyExW,
 };
 use windows_sys::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT};
-use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows_sys::Win32::UI::Shell::Common::{COMDLG_FILTERSPEC, ITEMIDLIST};
 use windows_sys::Win32::UI::Shell::{
     BHID_DataObject, BHID_SFUIObject, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE,
     CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DEFCONTEXTMENU, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
     FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_ADDUNDORECORD,
-    FOFX_RECYCLEONDELETE, FOLDERID_Desktop, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PICKFOLDERS,
-    ILClone, ILFindLastID, ILFree, ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu,
+    FOFX_RECYCLEONDELETE, FOLDERID_Desktop, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
+    FOS_NOREADONLYRETURN, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, ILClone,
+    ILFindLastID, ILFree, ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu,
     SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHGetDesktopFolder,
     SHMultiFileProperties, SHOpenFolderAndSelectItems, SHParseDisplayName, SIGDN_FILESYSPATH,
 };
@@ -68,33 +69,68 @@ fn item(path: &[u16]) -> io::Result<Object> {
     }
 }
 
-/// O que muda de uma pergunta por pasta para outra. Os textos terminam em zero, e o que faltar fica como no Windows.
+/// O que muda de uma pergunta para outra. Os textos terminam em zero, e o que faltar fica como no Windows.
 #[derive(Default)]
 pub struct Question {
     pub title: Option<Vec<u16>>,
     pub button: Option<Vec<u16>>,
     /// Com que nome o Windows lembra a última pasta escolhida.
     pub memory: Option<GUID>,
+    /// Pergunta onde guardar um arquivo novo, em vez de por uma pasta.
+    pub file: Option<NewFile>,
 }
 
-/// Pergunta por uma pasta, na janela do próprio Windows. `None` se a pessoa desistiu.
-pub fn pick_folder(owner: HWND, question: &Question) -> io::Result<Option<PathBuf>> {
+pub struct NewFile {
+    pub name: Vec<u16>,
+    /// A extensão de quem não escrever nenhuma, sem o ponto.
+    pub extension: Vec<u16>,
+    /// O que cada tipo é e os nomes que ele aceita, como `*.txt`.
+    pub types: Vec<[Vec<u16>; 2]>,
+}
+
+/// Pergunta por uma pasta ou por um arquivo novo, na janela do próprio Windows. `None` se a pessoa desistiu.
+pub fn pick(owner: HWND, question: &Question) -> io::Result<Option<PathBuf>> {
     type Show = unsafe extern "system" fn(This, HWND) -> HRESULT;
     type SetOptions = unsafe extern "system" fn(This, u32) -> HRESULT;
     type SetText = unsafe extern "system" fn(This, PCWSTR) -> HRESULT;
+    type SetTypes = unsafe extern "system" fn(This, u32, *const COMDLG_FILTERSPEC) -> HRESULT;
     type SetMemory = unsafe extern "system" fn(This, *const GUID) -> HRESULT;
     type GetResult = unsafe extern "system" fn(This, *mut This) -> HRESULT;
     type GetName = unsafe extern "system" fn(This, i32, *mut *mut u16) -> HRESULT;
     const OPEN_DIALOG: GUID = GUID::from_u128(0xdc1c5a9c_e88a_4dde_a5a1_60f82a20aef7);
     const IFILE_OPEN_DIALOG: GUID = GUID::from_u128(0xd57c7288_d4ad_4768_be02_9d969532d960);
+    const SAVE_DIALOG: GUID = GUID::from_u128(0xc0b4e2f3_ba21_4773_8dba_335ec946eb8b);
+    const IFILE_SAVE_DIALOG: GUID = GUID::from_u128(0x84bccd23_5fde_4cdb_aea4_af64b83d78ab);
     const CANCELLED: HRESULT = 0x8007_04C7_u32 as HRESULT;
-    // SAFETY: as posições são as de IFileDialog (Show 3, SetOptions 9, SetTitle 17, SetOkButtonLabel 18, GetResult 20, SetClientGuid 24) e IShellItem (GetDisplayName 5) no shobjidl_core.h. O nome devolvido termina em zero e é liberado depois de copiado.
+    // SAFETY: as posições são as de IFileDialog (Show 3, SetFileTypes 4, SetOptions 9, SetFileName 15, SetTitle 17, SetOkButtonLabel 18, GetResult 20, SetDefaultExtension 22, SetClientGuid 24) e IShellItem (GetDisplayName 5) no shobjidl_core.h. Os textos dos tipos vivem até o fim da pergunta. O nome devolvido termina em zero e é liberado depois de copiado.
     unsafe {
-        let dialog = Object::create(&OPEN_DIALOG, &IFILE_OPEN_DIALOG)?;
+        let (dialog, how) = if question.file.is_some() {
+            let how = FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_NOREADONLYRETURN;
+            (Object::create(&SAVE_DIALOG, &IFILE_SAVE_DIALOG)?, how)
+        } else {
+            let dialog = Object::create(&OPEN_DIALOG, &IFILE_OPEN_DIALOG)?;
+            (dialog, FOS_PICKFOLDERS)
+        };
         let set_options: SetOptions = dialog.method(9);
-        let how = FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
+        let how = how | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
         check(set_options(dialog.raw(), how))?;
-        for (at, words) in [(17, &question.title), (18, &question.button)] {
+        let mut texts = vec![(17, &question.title), (18, &question.button)];
+        let named = question.file.as_ref().map(|file| {
+            let types = file.types.iter().map(|[name, spec]| COMDLG_FILTERSPEC {
+                pszName: name.as_ptr(),
+                pszSpec: spec.as_ptr(),
+            });
+            let types: Vec<COMDLG_FILTERSPEC> = types.collect();
+            let set_types: SetTypes = dialog.method(4);
+            check(set_types(dialog.raw(), types.len() as u32, types.as_ptr()))?;
+            io::Result::Ok([
+                (15, Some(file.name.clone())),
+                (22, Some(file.extension.clone())),
+            ])
+        });
+        let named = named.transpose()?;
+        texts.extend(named.iter().flatten().map(|(at, words)| (*at, words)));
+        for (at, words) in texts {
             if let Some(words) = words {
                 debug_assert_eq!(words.last(), Some(&0));
                 let set: SetText = dialog.method(at);

@@ -53,6 +53,7 @@ pub enum Command {
     Help,
     About,
     Options,
+    Export,
     Exit,
 }
 
@@ -91,6 +92,7 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Erase)),
     Item(Act(Action::Properties)),
     Line,
+    Item(Export),
     Item(Options),
     Item(Exit),
 ];
@@ -168,6 +170,8 @@ const BACKGROUND: &[Entry] = &[
     Sub(Sub::Sort),
     Sub(Sub::Filter),
     Sub(Sub::Columns),
+    Line,
+    Item(Export),
 ];
 
 const SORT: &[Entry] = &[
@@ -325,6 +329,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Help => t.help,
         About => t.about,
         Options => t.options,
+        Export => t.export,
         Exit => t.exit,
     }
 }
@@ -358,6 +363,7 @@ fn shortcut(command: Command) -> &'static str {
         Organize => "Ctrl+Shift+D",
         Help => "F1",
         Options => "Ctrl+P",
+        Export => "Ctrl+S",
         Exit => "Alt+F4",
         _ => "",
     }
@@ -420,6 +426,7 @@ fn symbol(command: Command) -> u16 {
         Help => sign::HELP,
         About => sign::ABOUT,
         Options => sign::OPTIONS,
+        Export => sign::EXPORT,
         Exit => sign::EXIT,
         // O do favorito depende do filtro que ele guarda.
         Invert
@@ -704,7 +711,7 @@ impl App {
                     _ => action.takes_many(),
                 },
             },
-            SelectAll | Invert => self.view.borrow().total > 0,
+            SelectAll | Invert | Export => self.view.borrow().total > 0,
             ClearHistory => !history::load(SETTINGS).is_empty(),
             AddFavorite => self.star.get().is_some(),
             // Se a lista não pôde ser lida, a tela diz por quê.
@@ -835,6 +842,7 @@ impl App {
                 self.tell("Snout", &text().about_body.replace('*', version));
             }
             Options => self.options(),
+            Export => self.export(),
             Exit => {
                 // SAFETY: a janela é nossa.
                 unsafe { PostMessageW(self.window, WM_CLOSE, 0, 0) };
