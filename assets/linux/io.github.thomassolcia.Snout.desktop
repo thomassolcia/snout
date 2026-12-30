@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Snout
+GenericName=File Search
+GenericName[pt]=Busca de arquivos
+GenericName[pt_BR]=Busca de arquivos
+Comment=Find any file on this computer as you type
+Comment[pt]=Encontre qualquer arquivo deste computador enquanto digita
+Comment[pt_BR]=Encontre qualquer arquivo deste computador enquanto digita
+Exec=snout
+TryExec=snout
+Icon=io.github.thomassolcia.Snout
+Categories=System;FileTools;
+Keywords=find;search;file;folder;
+Keywords[pt]=achar;buscar;procurar;arquivo;pasta;
+Keywords[pt_BR]=achar;buscar;procurar;arquivo;pasta;
+StartupNotify=true
+StartupWMClass=io.github.thomassolcia.Snout
