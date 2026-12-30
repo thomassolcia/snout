@@ -40,7 +40,7 @@ A janela usa os controles do próprio Windows, sem navegador embutido nem biblio
 Precisa do Rust estável com as ferramentas de compilação da Microsoft. Para gerar o instalador:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File empacotar.ps1
+powershell -ExecutionPolicy Bypass -File package.ps1
 ```
 
 O `snout-setup.exe` que sai daí é um arquivo só. Ele copia os programas para `C:\Program Files\Snout`, registra e liga o serviço, cria o atalho no menu Iniciar e entra na lista de aplicativos do Windows, por onde também se remove. Abrir de novo com uma versão mais nova atualiza e aproveita o índice.

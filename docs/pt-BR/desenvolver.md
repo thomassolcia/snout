@@ -1,13 +1,13 @@
 # Para desenvolver
 
-O exemplo `pasta` faz o papel do serviço com uma pasta comum, sem administrador. Com o Snout instalado, pare antes o serviço `snout`, porque os dois usam o mesmo canal:
+O exemplo `folder` faz o papel do serviço com uma pasta comum, sem administrador. Com o Snout instalado, pare antes o serviço `snout`, porque os dois usam o mesmo canal:
 
 ```powershell
-cargo run --example pasta -- C:\alguma\pasta
+cargo run --example folder -- C:\alguma\pasta
 cargo run
 ```
 
-Na versão de desenvolvimento, `SNOUT_TEMA=claro` ou `escuro` e `SNOUT_IDIOMA=ingles` mostram o outro tema e o outro idioma sem mexer no Windows, `SNOUT_TEMA` também aceita `aquatico`, `deserto`, `crepusculo` e `noturno`, com as cores dos temas de contraste do Windows 11, `SNOUT_ESCALA=150` mostra tudo como num monitor a 150%, e `SNOUT_MESA` diz em que pasta criar os atalhos, para não encher a área de trabalho.
+Na versão de desenvolvimento, `SNOUT_THEME=light` ou `dark` e `SNOUT_LANGUAGE=en` mostram o outro tema e o outro idioma sem mexer no Windows, `SNOUT_THEME` também aceita `aquatic`, `desert`, `dusk` e `night`, com as cores dos temas de contraste do Windows 11, `SNOUT_SCALE=150` mostra tudo como num monitor a 150%, e `SNOUT_DESKTOP` diz em que pasta criar os atalhos, para não encher a área de trabalho.
 
 O motor também funciona pela linha de comando, com `index`, `search` e `watch`. `cargo run --release --bin snout-service` mostra como usar cada um.
 
@@ -17,7 +17,7 @@ O motor também funciona pela linha de comando, com `index`, `search` e `watch`.
 cargo test
 ```
 
-O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, os limites de tamanho, as quatro datas, os atributos, a soma do rodapé e as dez ordens têm de bater com uma conferência direta. Os curingas, o `|`, o `!`, os grupos, o `ext:` e as expressões entram em buscas montadas ao acaso, com até três exigências de até três opções cada, e cada termo tem a sua conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa. O motor de expressões também é comparado com o jeito lento de casar uma expressão, em milhares delas montadas ao acaso.
+O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, os limites de tamanho, as quatro datas, os atributos, a soma do rodapé e as dez ordens têm de bater com uma conferência direta. Os curingas, o `|`, o `!`, os grupos, o `ext:` e as expressões entram em buscas montadas ao acaso, com até três exigências de até três opções cada, e cada termo tem a sua conferência direta. `SNOUT_SEEDS=1000` com `cargo test --release` faz uma varredura longa. O motor de expressões também é comparado com o jeito lento de casar uma expressão, em milhares delas montadas ao acaso.
 
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes, e quem só trocou de nome ou de pasta tem de continuar lá. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
 
@@ -48,7 +48,7 @@ As abas, os atalhos trocados, as pastas de favoritos, as sugestões e o limite d
 Os discos de verdade têm um teste que precisa de administrador, e por isso fica fora do `cargo test` comum. Ele cria um disco virtual com um pedaço em exFAT, um em FAT32 e um em NTFS, mexe nos três ao mesmo tempo, tira cada um e confere que o serviço não releu os discos do computador nem deixou nenhum preso:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tests\disco-virtual.ps1
+powershell -ExecutionPolicy Bypass -File tests\virtual-disk.ps1
 ```
 
 Com `-refs` no fim, o disco virtual é um só, em ReFS, do jeito que o Windows 11 formata uma unidade de desenvolvimento. Foi ele que mostrou que um disco recém-formatado e sem nada dentro era tratado como um disco com defeito.
@@ -61,7 +61,7 @@ A versão com os três programas entrou por cima da anterior em 29/12/2026, em s
 
 ```powershell
 cargo run --release --bin snout-service -- index C:\index.snout C D
-cargo run --release --example comparar -- tudo C:\index.snout
+cargo run --release --example compare -- all C:\index.snout
 ```
 
-Ele confere item por item, cria e apaga arquivos numa pasta de teste ao lado do índice e compara o índice acompanhado com uma leitura nova do disco. Quando os dois programas discordam, quem decide é o próprio Windows. Com `buscas` no lugar de `tudo` ele confere só as buscas. As 55 da lista e outras 43, com expressões, grupos, jeitos de comparar, `contém:`, `pai:`, profundidade e contagens, acharam os mesmos itens nos dois, com três exceções. A maior são os itens que o Everything ainda mostrava e já não existiam. Outra são tamanhos e datas que ele não tinha atualizado: uns cem arquivos que para ele estavam vazios têm no disco o tamanho que o Snout diz. A última são os tipos, porque as listas de extensões não são as mesmas, e para ele um `.ts` de código é vídeo. As buscas por atributo e por data de criação não foram comparadas, porque ele não respondeu em 10 segundos à primeira delas.
+Ele confere item por item, cria e apaga arquivos numa pasta de teste ao lado do índice e compara o índice acompanhado com uma leitura nova do disco. Quando os dois programas discordam, quem decide é o próprio Windows. Com `searches` no lugar de `all` ele confere só as buscas. As 55 da lista e outras 43, com expressões, grupos, jeitos de comparar, `contém:`, `pai:`, profundidade e contagens, acharam os mesmos itens nos dois, com três exceções. A maior são os itens que o Everything ainda mostrava e já não existiam. Outra são tamanhos e datas que ele não tinha atualizado: uns cem arquivos que para ele estavam vazios têm no disco o tamanho que o Snout diz. A última são os tipos, porque as listas de extensões não são as mesmas, e para ele um `.ts` de código é vídeo. As buscas por atributo e por data de criação não foram comparadas, porque ele não respondeu em 10 segundos à primeira delas.

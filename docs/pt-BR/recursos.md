@@ -196,7 +196,7 @@ Eles ficam no mesmo lugar do histórico e também são apagados ao desinstalar.
 
 ![A tela de opções na parte das pastas, com duas fora da busca e duas de rede](janela-opcoes.png)
 
-Ctrl+P ou o menu Arquivo abrem as opções, divididas em partes para a tela não virar uma parede de caixas. Não há botão de salvar: cada mudança vale na hora, e a busca atrás da tela já mostra o efeito. Cada opção também está em algum menu.
+Ctrl+P ou o menu Arquivo abrem as opções, divididas em partes para a tela não virar uma parede de caixas. Não há botão de salvar: cada mudança vale na hora, e a busca atrás da tela já mostra o efeito. Quase tudo o que está ali também está em algum menu; o atalho global, as pastas fora da busca e as pastas de rede só ficam ali.
 
 Uma combinação de teclas abre o Snout de qualquer lugar. O Windows já oferece isso nos atalhos do menu Iniciar, sem gastar memória, mas quem atende a tecla é o Explorer, e nas seis vezes em que medi ele levou três segundos para abrir o programa. Por isso quem escolhe uma combinação fica com um processo de cerca de 1,5 MB esperando por ela, que começa junto com o Windows, e a janela aparece em cerca de 60 ms. Quem não escolhe não fica com processo nenhum. O Snout recusa uma combinação que já tem dono e as que o teclado usa para escrever: no brasileiro, Ctrl+Alt+Q é a barra.
 
