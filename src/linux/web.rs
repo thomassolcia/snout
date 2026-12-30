@@ -76,14 +76,9 @@ pub fn listen(place: Ipv4Addr, port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((place, port))
 }
 
-/// A trava fica na pasta que o sistema dá a cada pessoa enquanto ela usa o computador, e que as outras contas não abrem. Sem uma, serve a das preferências.
+/// A trava fica onde as outras contas não entram.
 fn place() -> PathBuf {
-    let given = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    // SAFETY: a chamada não recebe nada.
-    let usual = format!("/run/user/{}", unsafe { libc::getuid() });
-    let mut all = given.into_iter().chain([usual.into()]);
-    let folder = all.find(|folder| folder.is_dir());
-    folder.unwrap_or_else(|| shelf::home().into()).join(LOCK)
+    shelf::runtime().join(LOCK)
 }
 
 /// Pede a trava ou pergunta por ela. O sistema devolve quem a tem.

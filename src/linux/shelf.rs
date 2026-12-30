@@ -2,7 +2,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 /// Em bytes, bem mais do que as nossas listas chegam a ter. Qualquer programa da pessoa pode escrever ali.
@@ -16,6 +16,33 @@ pub fn home() -> String {
     let base =
         base.unwrap_or_else(|| PathBuf::from(place("HOME").unwrap_or_default()).join(".config"));
     base.join("snout").to_string_lossy().into_owned()
+}
+
+/// A pasta do que o Snout pode fazer de novo.
+pub fn cache() -> PathBuf {
+    let named = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
+    let named = named.filter(|path| path.is_absolute());
+    let usual = || std::env::home_dir().unwrap_or_default().join(".cache");
+    named.unwrap_or_else(usual).join("snout")
+}
+
+/// A pasta que o sistema dá a cada pessoa enquanto ela usa o computador, e que as outras contas não abrem. Sem uma, serve a das preferências.
+pub fn runtime() -> PathBuf {
+    let given = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let usual = format!("/run/user/{}", me());
+    let mut all = given.into_iter().chain([usual.into()]);
+    let folder = all.find(|folder| is_mine(folder));
+    folder.unwrap_or_else(|| home().into())
+}
+
+fn me() -> u32 {
+    // SAFETY: a chamada não recebe nada.
+    unsafe { libc::getuid() }
+}
+
+/// Se a pasta existe e é desta conta. Com `runuser` e parecidos, o que o ambiente diz ainda é de quem chamou.
+pub fn is_mine(folder: &Path) -> bool {
+    fs::metadata(folder).is_ok_and(|about| about.is_dir() && about.uid() == me())
 }
 
 fn read(path: &Path) -> io::Result<String> {

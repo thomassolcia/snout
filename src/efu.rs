@@ -1,5 +1,7 @@
 //! As listas de arquivos do Everything: uma planilha CSV com os caminhos e o que se sabia deles quando ela foi guardada.
 //!
+//! Uma lista pode ter vindo do outro sistema, e os caminhos dela aparecem com a barra deste. O começo de cada um é que diz de onde ele é.
+//!
 //! A primeira linha diz o que há em cada coluna, e só a do caminho é obrigatória. As datas são as do Windows, em décimos de milionésimo de segundo desde 1601, ou escritas por extenso.
 
 use crate::attributes;
@@ -8,6 +10,7 @@ use crate::calendar::{self, Calendar, Day, Habits};
 use crate::index::VolumeInfo;
 use crate::protocol::Row;
 use crate::sheet::quoted;
+use crate::slash::{self, IS_UNIX, SLASH};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
@@ -197,46 +200,79 @@ fn each<'a>(mut text: &'a str, mut see: impl FnMut(Item<'a>)) -> bool {
     true
 }
 
-/// O caminho inteiro, com as barras do Windows. Um escrito pela metade é contado a partir da pasta da lista.
+/// Quantas letras do começo do caminho são as duas barras de um servidor do Windows, que uma lista traz mesmo aberta no Linux.
+fn far(path: &str) -> usize {
+    let is_far = path.as_bytes().starts_with(&[slash::BYTE; 2]);
+    if is_far { 2 } else { 0 }
+}
+
+/// Se o caminho começa pela letra de um disco. No Linux `a:b` é um nome como outro qualquer.
+fn has_disk(path: &str) -> bool {
+    let start = path.as_bytes();
+    let is_whole = !IS_UNIX || matches!(start.get(2), None | Some(&slash::BYTE));
+    start.get(1) == Some(&b':') && is_whole
+}
+
+/// O caminho inteiro, com as barras deste sistema. Um escrito pela metade é contado a partir da pasta da lista.
+///
+/// A raiz do Linux não tem nome, e por isso o caminho dela sai vazio.
 fn full<'a>(path: &Cow<'a, str>, base: &str) -> Option<Cow<'a, str>> {
     const UP: &str = "..";
+    const OTHER: char = if IS_UNIX { '\\' } else { '/' };
     let mut path = path.clone();
-    if path.contains('/') {
-        path = path.replace('/', "\\").into();
+    // Num caminho do Linux a outra barra é uma letra do nome.
+    let mut is_own = IS_UNIX && path.starts_with(SLASH);
+    if !is_own && path.contains(OTHER) {
+        path = path.replace(OTHER, SLASH.encode_utf8(&mut [0; 4])).into();
     }
-    let is_full = path.starts_with('\\') || path.as_bytes().get(1) == Some(&b':');
-    if !is_full && !path.is_empty() {
-        path = format!("{base}\\{path}").into();
+    if !path.starts_with(SLASH) && !has_disk(&path) && !path.is_empty() {
+        path = format!("{base}{SLASH}{path}").into();
+        is_own = IS_UNIX;
     }
-    let start = if path.starts_with(r"\\") { 2 } else { 0 };
+    let start = if is_own { 1 } else { far(&path) };
     if path[start..]
-        .split('\\')
+        .split(SLASH)
         .any(|part| part.is_empty() || part == "." || part == UP)
     {
+        let least = !is_own as usize;
         let mut parts: Vec<&str> = Vec::new();
-        for part in path[start..].split('\\') {
+        for part in path[start..].split(SLASH) {
             if part == UP {
                 // Da raiz não se sobe.
-                parts.truncate((parts.len().max(2)) - 1);
+                parts.truncate(parts.len().saturating_sub(1).max(least));
             } else if !part.is_empty() && part != "." {
                 parts.push(part);
             }
         }
-        path = format!("{}{}", &path[..start], parts.join("\\")).into();
+        if is_own && parts.is_empty() {
+            return Some(Cow::default());
+        }
+        let parts = parts.join(SLASH.encode_utf8(&mut [0; 4]));
+        path = format!("{}{parts}", &path[..start]).into();
     }
     (path.len() > start && path.len() <= LONGEST).then_some(path)
 }
 
-/// Onde acaba a raiz: o disco ou, numa pasta de rede, o servidor.
+/// Onde acaba a raiz: o disco ou, numa pasta de rede, o servidor. A do Linux acaba onde começa.
 fn root(path: &str) -> usize {
-    let start = if path.starts_with(r"\\") { 2 } else { 0 };
-    let end = path[start..].find('\\');
+    let start = far(path);
+    let end = path[start..].find(SLASH);
     end.map_or(path.len(), |at| start + at)
 }
 
 /// Onde acaba a pasta em que o item está. A raiz não está em nenhuma.
 fn parent(path: &str) -> Option<usize> {
-    path.rfind('\\').filter(|at| *at >= root(path))
+    path.rfind(SLASH).filter(|at| *at >= root(path))
+}
+
+/// O caminho como ele é comparado. No Windows as maiúsculas não importam, e no Linux elas fazem outro arquivo.
+fn key(path: &str) -> Cow<'_, str> {
+    let is_own = IS_UNIX && (path.is_empty() || path.starts_with(SLASH) && far(path) == 0);
+    if is_own {
+        path.into()
+    } else {
+        path.to_lowercase().into()
+    }
 }
 
 struct Folder {
@@ -266,7 +302,7 @@ impl Tree {
         let mut missing = Vec::new();
         let mut end = path.len();
         let mut up = loop {
-            if let Some(at) = self.places.get(&path[..end].to_lowercase()) {
+            if let Some(at) = self.places.get(&*key(&path[..end])) {
                 break Some(*at);
             }
             missing.push(end);
@@ -277,14 +313,14 @@ impl Tree {
         };
         for end in missing.into_iter().rev() {
             let at = self.folders.len() as u32;
-            let start = up.map_or(0, |_| path[..end].rfind('\\').map_or(0, |bar| bar + 1));
+            let start = up.map_or(0, |_| path[..end].rfind(SLASH).map_or(0, |bar| bar + 1));
             self.folders.push(Folder {
                 name: path[start..end].into(),
                 parent: up.unwrap_or(at),
                 is_listed: false,
                 data: Data::default(),
             });
-            self.places.insert(path[..end].to_lowercase(), at);
+            self.places.insert(key(&path[..end]).into_owned(), at);
             up = Some(at);
         }
         let at = up.unwrap_or_default();
@@ -342,7 +378,7 @@ pub fn read(path: &Path) -> io::Result<String> {
 }
 /// Monta um índice com o que há na lista. `base` é a pasta em que ela está.
 pub fn index(text: &str, base: &str, to: &Path) -> io::Result<()> {
-    let base = base.trim_end_matches('\\');
+    let base = base.trim_end_matches(SLASH);
     let mut tree = Tree::default();
     each(text, |item| {
         let Some(path) = full(&item.path, base) else {
@@ -359,7 +395,7 @@ pub fn index(text: &str, base: &str, to: &Path) -> io::Result<()> {
     });
     if tree.folders.is_empty() {
         // Um índice sem nada não é aceito, e uma lista vazia ainda é uma lista.
-        tree.place("C:");
+        tree.place(if IS_UNIX { "" } else { "C:" });
     }
     let all = tree.folders.len();
     if (0..all).filter(|at| tree.is_root(*at)).count() > MOST_ROOTS {
@@ -369,7 +405,7 @@ pub fn index(text: &str, base: &str, to: &Path) -> io::Result<()> {
     each(text, |item| {
         if item.attributes.is_none()
             && let Some(path) = full(&item.path, base)
-            && let Some(at) = tree.places.get(&path.to_lowercase())
+            && let Some(at) = tree.places.get(&*key(&path))
         {
             tree.list(*at, &item);
         }
@@ -408,7 +444,7 @@ pub fn index(text: &str, base: &str, to: &Path) -> io::Result<()> {
             return;
         };
         let Some(up) = parent(&path) else { return };
-        if item.attributes.is_none() && tree.places.contains_key(&path.to_lowercase()) {
+        if item.attributes.is_none() && tree.places.contains_key(&*key(&path)) {
             return;
         }
         let at = tree.place(&path[..up]);
@@ -447,12 +483,12 @@ pub fn line(row: &Row) -> String {
     format!("{path},{},{modified},{created},{attributes}\r\n", row.size)
 }
 
-/// As listas do Everything são de caminhos do Windows, e é só lá que elas são lidas.
-#[cfg(all(test, not(any(unix, snout_unix))))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::catalog::Catalog;
     use crate::search::{Order, Query};
+    use crate::slash::test::{back, way};
     use std::path::PathBuf;
 
     fn items(text: &str) -> Vec<Item<'_>> {
@@ -470,7 +506,7 @@ mod tests {
         fn new(name: &str, text: &str) -> Self {
             let name = format!("snout-efu-{name}-{}.snout", std::process::id());
             let path = std::env::temp_dir().join(name);
-            index(text, r"E:\listas", &path).unwrap();
+            index(text, &way(r"E:\listas"), &path).unwrap();
             let mut catalog = Catalog::open(&path).unwrap();
             catalog.hide(HIDDEN);
             Self {
@@ -483,8 +519,18 @@ mod tests {
             self.catalog.as_ref().unwrap()
         }
 
-        /// Cada item achado, na ordem dos caminhos: onde está, o tamanho e se é pasta.
+        /// Cada item achado, na ordem dos caminhos: onde está, o tamanho e se é pasta. A busca e os caminhos são escritos como no Windows.
         fn find(&self, search: &str) -> Vec<(String, u64, bool)> {
+            let mut all = self.found(&way(search));
+            for one in &mut all {
+                one.0 = back(std::mem::take(&mut one.0).into());
+            }
+            all.sort();
+            all
+        }
+
+        /// O mesmo, com tudo como está no índice.
+        fn found(&self, search: &str) -> Vec<(String, u64, bool)> {
             let catalog = self.catalog();
             let hits = catalog.search(&Query::parse(search));
             let one = |item| {
@@ -554,8 +600,9 @@ mod tests {
     }
 
     #[test]
-    fn caminho_fica_inteiro_e_com_as_barras_do_windows() {
-        let read = |path: &'static str| full(&path.into(), r"E:\listas").map(Cow::into_owned);
+    fn caminho_fica_inteiro_e_com_as_barras_do_sistema() {
+        let base = way(r"E:\listas");
+        let read = |path: &'static str| full(&path.into(), &base).map(Cow::into_owned);
         let above = format!("{0}\\1.jpg", "..");
         for (path, wanted) in [
             (r"C:\a\b.txt", r"C:\a\b.txt"),
@@ -567,11 +614,11 @@ mod tests {
             (r"\\casa\fotos\1.jpg", r"\\casa\fotos\1.jpg"),
             (r"\\casa\fotos\", r"\\casa\fotos"),
         ] {
-            assert_eq!(read(path).as_deref(), Some(wanted), "{path}");
+            assert_eq!(read(path), Some(way(wanted)), "{path}");
         }
-        assert_eq!(full(&above.into(), r"E:\listas").unwrap(), r"E:\1.jpg");
+        assert_eq!(full(&above.into(), &base).unwrap(), way(r"E:\1.jpg"));
         let far = format!("C:\\{0}\\{0}\\x", "..");
-        assert_eq!(full(&far.into(), "").unwrap(), r"C:\x");
+        assert_eq!(full(&far.into(), "").unwrap(), way(r"C:\x"));
         assert_eq!(read(""), None);
         assert_eq!(read(r"\\"), None);
         assert_eq!(
@@ -584,7 +631,7 @@ mod tests {
             (r"\\casa\fotos\1", 6),
             (r"\\casa", 6),
         ] {
-            assert_eq!(root(path), end, "{path}");
+            assert_eq!(root(&way(path)), end, "{path}");
         }
     }
 
@@ -614,7 +661,8 @@ mod tests {
         assert_eq!(list.find(""), all);
         assert_eq!(list.find(r"2019\ jpg"), all[1..3]);
         assert_eq!(list.find("pasta:"), [all[0].clone(), all[3].clone()]);
-        assert_eq!(list.find(r"\\casa\"), all[4..]);
+        assert_eq!(list.find(r"casa\fotos\"), all[4..]);
+        assert_eq!(list.find(r"\\casa\").len(), !IS_UNIX as usize);
         assert_eq!(list.find("windows"), []);
         let hits = list.catalog().search(&Query::parse(""));
         assert_eq!(list.catalog().space(&hits), 512);
@@ -675,7 +723,7 @@ mod tests {
                 created: 1_600_000_000,
                 attributes: 3,
                 name: "a, b ção.txt".into(),
-                folder: r"C:\São João".into(),
+                folder: way(r"C:\São João").into(),
                 ..Default::default()
             },
             Row {
@@ -731,6 +779,72 @@ mod tests {
         assert_eq!(names("attrib:n"), [r"a\3.txt"]);
         // Uma pasta que só existe por causa do caminho não tem data que se possa contar.
         assert_eq!(list.find("dc:").len(), 4);
+    }
+
+    /// As duas barras do começo de um servidor não se confundem com a do Linux, e um nome pode ter a barra do Windows dentro dele.
+    #[cfg(any(unix, snout_unix))]
+    #[test]
+    fn caminho_do_linux_fica_como_foi_escrito() {
+        let read = |path: &'static str| full(&path.into(), "/home/ana").map(Cow::into_owned);
+        for (path, wanted) in [
+            ("/home/Ana/b.txt", "/home/Ana/b.txt"),
+            ("/", ""),
+            ("//", ""),
+            ("/..", ""),
+            ("//etc//fstab", "/etc/fstab"),
+            ("/a/./b/../c/", "/a/c"),
+            (r"/tmp/a\b.txt", r"/tmp/a\b.txt"),
+            ("fotos/1.jpg", "/home/ana/fotos/1.jpg"),
+            (r"fotos\1.jpg", "/home/ana/fotos/1.jpg"),
+            ("./1.jpg", "/home/ana/1.jpg"),
+            ("a:b.txt", "/home/ana/a:b.txt"),
+            (r"D:\a\b", "D:/a/b"),
+            ("D:", "D:"),
+        ] {
+            assert_eq!(read(path).as_deref(), Some(wanted), "{path}");
+        }
+        assert_eq!(full(&"x".into(), "").unwrap(), "/x");
+        assert_eq!(read(""), None);
+        for (path, end) in [("", 0), ("/home", 0), ("/home/ana", 0)] {
+            assert_eq!(root(path), end, "{path}");
+        }
+        assert_eq!(
+            (parent(""), parent("/a"), parent("/a/b")),
+            (None, Some(0), Some(2))
+        );
+    }
+
+    #[cfg(any(unix, snout_unix))]
+    #[test]
+    fn lista_do_linux_e_do_windows_na_mesma_janela() {
+        let list = List::new(
+            "linux",
+            "Filename,Size,Attributes\n\
+            /home/ana/Fotos,30,16\n\
+            /home/ana/Fotos/praia.jpg,10,128\n\
+            /home/ana/fotos/PRAIA.jpg,7,128\n\
+            /home/ana/fotos/praia.jpg,5,128\n\
+            C:\\Fotos\\serra.jpg,2,32\n\
+            c:\\fotos\\Lago.jpg,3,32\n",
+        );
+        let of_ana = [
+            row("/home/ana/Fotos", 30, true),
+            row("/home/ana/Fotos/praia.jpg", 10, false),
+            row("/home/ana/fotos/PRAIA.jpg", 7, false),
+            row("/home/ana/fotos/praia.jpg", 5, false),
+        ];
+        let of_windows = [
+            row("C:/Fotos/Lago.jpg", 3, false),
+            row("C:/Fotos/serra.jpg", 2, false),
+        ];
+        assert_eq!(list.found("/home/"), of_ana);
+        assert_eq!(list.found("lago | serra"), of_windows);
+        assert_eq!(list.found("pasta:"), of_ana[..1]);
+        assert_eq!(list.found("").len(), 6);
+        // A raiz também pode estar na lista, e uma lista sem nada continua sendo uma.
+        let root = List::new("raiz", "Filename,Attributes\n/,16\n/a.txt,32\n");
+        assert_eq!(root.found("").len(), 2);
+        assert_eq!(root.found("a.txt"), [row("/a.txt", 0, false)]);
     }
 
     #[test]

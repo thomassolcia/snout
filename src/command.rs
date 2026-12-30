@@ -438,8 +438,7 @@ fn read_words(words: Vec<Word>) -> Result<Wish, Wrong> {
             "tsv" => wish.format = Format::Tsv,
             "json" => wish.format = Format::Json,
             "efu" => wish.format = Format::Efu,
-            // As listas do Everything são de caminhos do Windows.
-            "filelist" | "f" if !IS_UNIX => wish.list = Some(value()?.plain.into()),
+            "filelist" | "f" => wish.list = Some(value()?.plain.into()),
             "export-txt" | "export-csv" | "export-tsv" | "export-json" | "export-efu" => {
                 wish.format = match &*name {
                     "export-txt" => Format::Text,
@@ -860,8 +859,9 @@ mod slash_tests {
             assert_eq!(asked(words).text, wanted, "{words:?}");
         }
         assert_eq!(asked(&[]), Wish::default());
-        let wrong = read_args(["-filelist", "x.efu"].map(String::from));
-        assert_eq!(wrong, Err(Wrong::Option("-filelist".into())));
+        let listed = asked(&["-filelist", "/tmp/HD antigo.efu", "praia"]);
+        assert_eq!(listed.list.as_deref(), Some("/tmp/HD antigo.efu".as_ref()));
+        assert_eq!(listed.text, "praia");
     }
 
     #[cfg(unix)]

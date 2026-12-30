@@ -62,7 +62,7 @@ pub mod prefs;
 /// As preferências que são um número só.
 #[cfg(unix)]
 pub mod prefs {
-    pub use crate::shelf::{home, keep, number};
+    pub use crate::shelf::{cache, home, keep, number, runtime};
 }
 #[cfg(windows)]
 pub mod process;
@@ -77,7 +77,6 @@ pub mod runs;
 #[cfg(unix)]
 #[path = "linux/runs.rs"]
 pub mod runs;
-#[cfg(windows)]
 pub mod saved;
 pub mod scan;
 pub mod search;

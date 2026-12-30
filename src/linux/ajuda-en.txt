@@ -16,6 +16,7 @@ What to look for
                          at the whole path
   -search <text>         the whole search as one text, as in the window
   -all                   also the folders the window leaves out
+  -filelist <file>       in a saved list, not on this computer
 
 In what order and how many
   -sort <column>         name, path, size, date, ext, type, attributes,

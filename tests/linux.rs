@@ -16,6 +16,7 @@ use snout::linux::walk::Walk;
 use snout::listing::Listing;
 use snout::pipe::{Listener, connect};
 use snout::protocol::{Alter, MAX_ROWS, Search, Standing};
+use snout::saved::Lent;
 use snout::seek::seek;
 use snout::server::Engine;
 use std::collections::{BTreeMap, HashSet};
@@ -174,6 +175,7 @@ impl Place {
             .args(words)
             .env("SNOUT_CANAL_DO_TESTE", self.socket())
             .env("XDG_CONFIG_HOME", &self.own)
+            .env("XDG_CACHE_HOME", self.own.join("cache"))
             .env("LC_ALL", "pt_BR.UTF-8");
         if let Some((user, groups)) = who {
             let groups = groups.to_vec();
@@ -398,8 +400,82 @@ fn terminal_responde_com_o_que_ha_na_pasta() {
     let lines = ask(&[&most[..], &columns, &["ext:jpg;txt"]].concat());
     assert_eq!(lines[..2], ["PRAIA.jpg,3", "ação.txt,1"]);
     assert!(lines[2].ends_with(",0"), "nunca aberto: {}", lines[2]);
-    assert_eq!(place.ask(&["-filelist", "x"]).0, 6);
     assert_eq!(place.ask(&["não existe", "-no-result-error"]).0, 9);
+}
+
+/// Uma lista feita aqui volta igual, sem o serviço e sem os arquivos.
+#[test]
+fn lista_guardada_abre_no_terminal_e_para_a_janela() {
+    let place = Place::new("lista");
+    for name in ["Praia.jpg", "praia.jpg", "ação, a\\b.txt"] {
+        fs::write(place.at(name), [0; 7]).unwrap();
+    }
+    fs::create_dir(place.at("vazia")).unwrap();
+    place.serve();
+    place.agree("primeira leitura");
+    let folder = place.folder.to_str().unwrap();
+    let list = place.own.join("HD antigo.efu");
+    let list = list.to_str().unwrap();
+    assert_eq!(
+        place.lines(&["-path", folder, "-export-efu", list]),
+        [""; 0]
+    );
+    let sheet = ["-csv", "-name", "-folder", "-size", "-date"];
+    let before = place.lines(&[&["-path", folder], &sheet[..]].concat());
+    assert_eq!(before.len(), 5);
+    for name in ["Praia.jpg", "praia.jpg"] {
+        fs::remove_file(place.at(name)).unwrap();
+    }
+
+    let nowhere = |words: &[&str]| {
+        let done = Command::new(PROGRAM)
+            .args(["-filelist", list])
+            .args(words)
+            .env("SNOUT_CANAL_DO_TESTE", "/nada")
+            .env("XDG_CACHE_HOME", place.own.join("cache"))
+            .output()
+            .unwrap();
+        let text = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
+        (done.status.code().unwrap(), text)
+    };
+    let (code, text) = nowhere(&sheet);
+    assert_eq!(
+        (code, text.lines().collect::<Vec<_>>()),
+        (0, {
+            let all = before.iter().map(|line| &**line);
+            all.collect()
+        })
+    );
+    assert_eq!(nowhere(&["-get-result-count", "-i", "Praia"]).1, "1\n");
+    let left = fs::read_dir(place.own.join("cache/snout")).unwrap();
+    assert_eq!(left.count(), 0, "o índice da lista ficou para trás");
+    let mode = fs::metadata(place.own.join("cache/snout")).unwrap();
+    assert_eq!(mode.permissions().mode() & 0o777, 0o700);
+
+    // A janela não tem o motor da busca, e pede ao `snout-cli` que atenda a lista dela.
+    let lent = Lent::open(Path::new(PROGRAM), Path::new(list)).unwrap();
+    let search = Search {
+        text: "ext:jpg".to_owned(),
+        ..Search::default()
+    };
+    let found = seek(lent.pipe(), Path::new(""), search, None).ok().unwrap();
+    assert_eq!((found.total, found.space), (2, 14));
+    let socket = PathBuf::from(lent.pipe());
+    let mode = fs::metadata(&socket).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "outra conta entraria neste canal");
+    let name = socket.file_name().unwrap().to_owned();
+    let index = snout::prefs::cache().join(name).with_extension("snout");
+    assert!(index.exists());
+    drop(lent);
+    assert!(!index.exists() && !socket.exists());
+
+    fs::write(list, "qualquer coisa").unwrap();
+    let (code, text) = nowhere(&[]);
+    assert!(code == 1 && text.contains("HD antigo.efu"), "{text}");
+    let open = |path: &str| Lent::open(Path::new(PROGRAM), Path::new(path)).err();
+    let kind = |path: &str| open(path).unwrap().kind();
+    assert_eq!(kind(list), io::ErrorKind::InvalidData);
+    assert_eq!(kind("/nada.efu"), io::ErrorKind::NotFound);
 }
 
 /// O que só se sabe abrindo cada arquivo, da busca até a coluna, com os ajudantes de verdade.
