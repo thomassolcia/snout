@@ -1,5 +1,6 @@
 //! Os textos que a pessoa vê, em português quando o Windows está em português e em inglês nos demais.
 
+use crate::slash::IS_UNIX;
 use std::sync::OnceLock;
 #[cfg(windows)]
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
@@ -79,6 +80,8 @@ pub struct Text {
     pub cli_value: &'static str,
     pub cli_unclear: &'static str,
     pub cli_failed: &'static str,
+    /// A busca depende de abrir os arquivos num sistema em que isso ainda não existe.
+    pub cli_inside: &'static str,
 
     /// Arquivo, Editar, Exibir, Pesquisar, Favoritos e Ajuda.
     pub bar: [&'static str; 6],
@@ -550,7 +553,10 @@ static PORTUGUESE: Text = Text {
     rename_taken_body: "O nome que “*” teria já é de outro item da pasta, que ficou como estava.\n\nTodos continuam com o nome que tinham.",
     rename_broken: "Alguns itens ficaram com o nome novo",
     rename_broken_body: "O Windows não conseguiu mudar o nome de “*”, nem devolver o nome antigo a todos os que já tinham mudado.\n\nCtrl+Z numa janela do Explorer desfaz o que mudou.",
-    cli_help: "\
+    cli_help: if IS_UNIX {
+        include_str!("linux/ajuda-pt.txt")
+    } else {
+        "\
 Uso: snout-cli [opções] [busca]
 
 A busca é a mesma da janela: snout-cli ext:pdf \"nota fiscal\" data:hoje
@@ -597,11 +603,13 @@ O que mostrar
 
 Termina com 0 se deu certo, 1 se falhou, 6 se não entendeu o pedido e 8 se o
 serviço do Snout não está rodando.
-",
+"
+    },
     cli_option: "Não conheço a opção *. Veja as que existem com -help.",
     cli_value: "Falta um valor que sirva para *. Veja um exemplo com -help.",
     cli_unclear: "Não entendi “*”.",
     cli_failed: "Não deu certo: *",
+    cli_inside: "No Linux o Snout ainda não procura pelo que há dentro dos arquivos, nem pelas propriedades deles.",
 
     bar: [
         "&Arquivo",
@@ -1229,7 +1237,10 @@ static ENGLISH: Text = Text {
     rename_taken_body: "The name “*” would get already belongs to another item in the folder, which was left as it was.\n\nThey all still have the names they had.",
     rename_broken: "Some items were left with the new name",
     rename_broken_body: "Windows couldn't rename “*”, nor give their old names back to all the ones already renamed.\n\nCtrl+Z in an Explorer window undoes the changes.",
-    cli_help: "\
+    cli_help: if IS_UNIX {
+        include_str!("linux/ajuda-en.txt")
+    } else {
+        "\
 Usage: snout-cli [options] [search]
 
 The search is the same as in the window: snout-cli ext:pdf \"tax return\"
@@ -1277,11 +1288,13 @@ What to show
 
 Ends with 0 if it worked, 1 if it failed, 6 if it didn't understand the
 request and 8 if the Snout service is not running.
-",
+"
+    },
     cli_option: "I don't know the option *. See the ones there are with -help.",
     cli_value: "* needs a value that makes sense. See an example with -help.",
     cli_unclear: "I don't understand “*”.",
     cli_failed: "It didn't work: *",
+    cli_inside: "On Linux, Snout doesn't look inside files or at their properties yet.",
 
     bar: ["&File", "&Edit", "&View", "&Search", "F&avorites", "&Help"],
     open: "&Open",
@@ -1931,6 +1944,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn portugues_de_qualquer_pais_e_ingles_para_o_resto() {
         for (language, open) in [

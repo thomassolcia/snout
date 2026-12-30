@@ -1,0 +1,367 @@
+//! O Snout inteiro no Linux, com arquivos de verdade: quem lê as pastas, o serviço, o canal e o `snout-cli`.
+//!
+//! Os avisos do disco só chegam ao administrador. Por isso o teste que depende deles fica de fora da suíte comum e roda com `sudo` e `--ignored`.
+
+#![cfg(all(unix, debug_assertions))]
+
+use snout::catalog::Fact;
+use snout::linux::files::{Reader, stat};
+use snout::linux::mounts::Mounts;
+use snout::linux::service;
+use snout::linux::trail::{Disk, Key, Note};
+use snout::linux::tree::{Mail, System, Tree};
+use snout::linux::walk::Walk;
+use snout::listing::Listing;
+use snout::pipe::{Listener, connect};
+use snout::protocol::{MAX_ROWS, Search};
+use snout::seek::seek;
+use snout::server::Engine;
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const PROGRAM: &str = env!("CARGO_BIN_EXE_snout-cli");
+
+/// Um Linux que só tem a pasta do teste e que não avisa nada.
+struct Quiet {
+    mounts: Arc<Mounts>,
+    reader: Reader,
+    is_new: bool,
+}
+
+impl Quiet {
+    /// Finge que cada pasta da raiz é uma das que o sistema inventa, e que a do teste é um disco montado dentro de uma delas.
+    fn new(folder: &Path) -> Self {
+        let mut table = "1 0 8:1 / / rw - ext4 /dev/a rw\n".to_owned();
+        let above = fs::read_dir("/")
+            .unwrap()
+            .map(|entry| entry.unwrap().path());
+        for (at, path) in above.enumerate() {
+            let id = at + 2;
+            table += &format!("{id} 1 0:{id} / {} rw - proc proc rw\n", path.display());
+            if folder.starts_with(&path) {
+                let disk = folder.display();
+                table += &format!("999 {id} 8:2 / {disk} rw - ext4 /dev/b rw\n");
+            }
+        }
+        let mounts = Arc::new(Mounts::read(table.as_bytes()));
+        Self {
+            reader: Reader::new(mounts.clone()),
+            mounts,
+            is_new: true,
+        }
+    }
+}
+
+impl Disk for Quiet {
+    fn path(&mut self, _: Key) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn stat(&mut self, path: &[u8]) -> io::Result<Option<Fact>> {
+        stat(path)
+    }
+
+    fn list(&mut self, path: &[u8]) -> io::Result<(Fact, Listing)> {
+        self.reader.list(path)
+    }
+
+    fn is_left_out(&self, path: &[u8]) -> bool {
+        self.mounts.is_left_out(path)
+    }
+}
+
+impl System for Quiet {
+    fn turned(&mut self) -> io::Result<Vec<Vec<u8>>> {
+        let is_new = std::mem::take(&mut self.is_new);
+        let points = self.mounts.used.iter().map(|mount| mount.point.clone());
+        Ok(points.filter(|_| is_new).collect())
+    }
+
+    fn silent(&self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+
+    fn mail(&mut self, _: &mut Vec<Note>) -> io::Result<Mail> {
+        Ok(Mail::Empty)
+    }
+
+    fn walk(&mut self, path: Vec<u8>, _: bool) -> io::Result<Walk> {
+        let mounts = self.mounts.clone();
+        Walk::start(path, 4, move || {
+            let mut reader = Reader::new(mounts.clone());
+            move |path: &[u8]| reader.list(path)
+        })
+    }
+}
+
+/// O caminho, se é pasta e, nos arquivos, o tamanho e a data.
+type Seen = BTreeMap<Vec<u8>, (bool, u64, u32)>;
+
+struct Place {
+    folder: PathBuf,
+    /// Onde ficam o índice e o canal, fora do que o serviço lê.
+    own: PathBuf,
+}
+
+impl Place {
+    fn new(name: &str) -> Self {
+        let make = |name: String| {
+            let path = std::env::temp_dir().join(name);
+            _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            path.canonicalize().unwrap()
+        };
+        let id = std::process::id();
+        Self {
+            folder: make(format!("snout-linux-{name}-{id}")),
+            own: make(format!("snout-linux-{name}-{id}-indice")),
+        }
+    }
+
+    fn socket(&self) -> String {
+        self.own.join("canal").to_str().unwrap().to_owned()
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.folder.join(name)
+    }
+
+    fn serve(&self) {
+        let source = Tree::new(Quiet::new(&self.folder), |line| eprintln!("{line}"));
+        let index = self.own.join("index.snout");
+        let engine = Engine::new(index, source, |line| eprintln!("{line}"));
+        let engine: &'static Engine<Tree<Quiet>> = Box::leak(Box::new(engine));
+        let mut listener = Listener::new(&self.socket()).unwrap();
+        std::thread::spawn(|| engine.run());
+        std::thread::spawn(move || {
+            while let Ok(mut stream) = listener.accept() {
+                std::thread::spawn(move || engine.serve(&mut stream));
+            }
+        });
+    }
+
+    fn ask(&self, words: &[&str]) -> (i32, Vec<u8>) {
+        let done = Command::new(PROGRAM)
+            .args(words)
+            .env("SNOUT_CANAL_DO_TESTE", self.socket())
+            .env("LC_ALL", "pt_BR.UTF-8")
+            .output()
+            .unwrap();
+        let said = if done.stdout.is_empty() {
+            done.stderr
+        } else {
+            done.stdout
+        };
+        (done.status.code().unwrap(), said)
+    }
+
+    fn lines(&self, words: &[&str]) -> Vec<String> {
+        let (code, text) = self.ask(words);
+        let text = String::from_utf8(text).unwrap();
+        assert_eq!(code, 0, "{words:?}: {text}");
+        text.lines().map(str::to_owned).collect()
+    }
+
+    /// O que o serviço diz que há dentro da pasta do teste.
+    fn told(&self) -> Seen {
+        let search = Search {
+            text: format!("\"{}/\"", self.folder.display()),
+            ..Default::default()
+        };
+        let mut found = seek(&self.socket(), Path::new(PROGRAM), search, None).unwrap();
+        let mut out = Seen::new();
+        for first in (0..found.total).step_by(MAX_ROWS as usize) {
+            for row in found.page(first, MAX_ROWS).unwrap() {
+                let about = if row.is_dir {
+                    (true, 0, 0)
+                } else {
+                    (false, row.size, row.modified)
+                };
+                assert!(out.insert(row.path(), about).is_none());
+            }
+        }
+        out
+    }
+
+    /// O que há nela de verdade.
+    fn real(&self) -> Seen {
+        fn see(folder: &Path, out: &mut Seen) {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let data = fs::symlink_metadata(&path).unwrap();
+                let about = if data.is_dir() {
+                    (true, 0, 0)
+                } else {
+                    let at = std::os::unix::fs::MetadataExt::mtime(&data);
+                    (false, data.len(), at as u32)
+                };
+                out.insert(path.as_os_str().as_bytes().to_vec(), about);
+                if data.is_dir() {
+                    see(&path, out);
+                }
+            }
+        }
+        let mut out = Seen::new();
+        see(&self.folder, &mut out);
+        out
+    }
+
+    /// Espera o serviço chegar ao que o disco tem agora.
+    fn agree(&self, context: &str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let real = self.real();
+        loop {
+            let told = self.told();
+            if told == real {
+                return;
+            }
+            if Instant::now() > deadline {
+                let show = |all: &Seen, other: &Seen| {
+                    let odd = all
+                        .iter()
+                        .filter(|(path, about)| other.get(*path) != Some(about));
+                    odd.map(|(path, about)| format!("{} {about:?}", String::from_utf8_lossy(path)))
+                        .collect::<Vec<_>>()
+                };
+                let (missing, extra) = (show(&real, &told), show(&told, &real));
+                panic!("{context}: faltam {missing:#?} e sobram {extra:#?}");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        _ = fs::remove_dir_all(&self.folder);
+        _ = fs::remove_dir_all(&self.own);
+    }
+}
+
+fn wait_for(socket: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while connect(socket).is_err() {
+        assert!(Instant::now() < deadline, "o serviço não apareceu");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn terminal_responde_com_o_que_ha_na_pasta() {
+    let place = Place::new("terminal");
+    assert_eq!(place.ask(&["foto"]).0, 8, "sem serviço nenhum");
+    fs::write(place.at("ação.txt"), "a nota fiscal da ação").unwrap();
+    fs::write(place.at("PRAIA.jpg"), "x".repeat(5000)).unwrap();
+    fs::write(place.at(".escondido"), "").unwrap();
+    fs::create_dir_all(place.at("sub pasta/mais fundo")).unwrap();
+    fs::write(place.at("sub pasta/nota.txt"), "x".repeat(300)).unwrap();
+    symlink("sub pasta", place.at("atalho")).unwrap();
+    fs::write(place.at("a\\b:c.txt"), "").unwrap();
+    let odd = place.folder.join(OsStr::from_bytes(b"latin-\xE9.txt"));
+    fs::write(&odd, "").unwrap();
+    place.serve();
+    place.agree("primeira leitura");
+
+    let folder = place.folder.to_str().unwrap();
+    let path = |name: &str| format!("{folder}/{name}");
+    let here = ["-path", folder];
+    let ask = |words: &[&str]| place.lines(&[&here, words].concat());
+    assert_eq!(ask(&["acao"]), [path("ação.txt")]);
+    assert_eq!(ask(&["praia"]), [path("PRAIA.jpg")]);
+    assert_eq!(ask(&["-i", "praia"]), [""; 0]);
+    assert_eq!(
+        ask(&["-ad"]),
+        [
+            path("mais fundo").replace("mais", "sub pasta/mais"),
+            path("sub pasta")
+        ]
+    );
+    assert_eq!(
+        ask(&["-parent", &path("sub pasta"), "-a-d"]),
+        [path("sub pasta/nota.txt")]
+    );
+    assert_eq!(
+        ask(&["ext:txt", "-sort", "size", "-n", "1", "-name", "-csv"]),
+        ["name", "nota.txt"]
+    );
+    assert_eq!(ask(&["-get-total-size", "ext:jpg"]), ["5000"]);
+    assert_eq!(
+        ask(&["-get-result-count"]),
+        [place.real().len().to_string()]
+    );
+    assert_eq!(ask(&["b:c"]), [path("a\\b:c.txt")]);
+    let link = place.lines(&["-path", &path("atalho"), "nota"]);
+    assert_eq!(link, [path("sub pasta/nota.txt")], "o atalho leva à pasta");
+
+    // Um nome que não é texto sai com os bytes dele, senão ninguém mais acharia o arquivo.
+    let (code, raw) = place.ask(&["-path", folder, "latin"]);
+    assert_eq!(
+        (code, raw),
+        (0, [odd.as_os_str().as_bytes(), b"\n"].concat())
+    );
+
+    let sheet = place.own.join("lista.csv");
+    let sheet = sheet.to_str().unwrap();
+    assert_eq!(ask(&["-export-csv", sheet, "-name", "nota"]), [""; 0]);
+    assert_eq!(fs::read_to_string(sheet).unwrap(), "name\nnota.txt\n");
+
+    // O que ainda não existe aqui é dito, e não respondido pela metade.
+    for words in [
+        &["conteúdo:nota"][..],
+        &["largura:>100"],
+        &["-width", "foto"],
+        &["-sort", "width"],
+    ] {
+        let (code, line) = place.ask(words);
+        assert_eq!(code, 1, "{words:?}");
+        assert!(String::from_utf8(line).unwrap().contains("No Linux"));
+    }
+    assert_eq!(place.ask(&["-filelist", "x"]).0, 6);
+    assert_eq!(place.ask(&["não existe", "-no-result-error"]).0, 9);
+}
+
+#[test]
+#[ignore = "precisa de administrador"]
+fn servico_de_verdade_acompanha_o_disco() {
+    let place = Place::new("servico");
+    fs::create_dir_all(place.at("antes/dentro")).unwrap();
+    fs::write(place.at("antes/dentro/1.txt"), "um").unwrap();
+    let (own, socket) = (place.own.clone(), place.socket());
+    std::thread::spawn(move || service::attend(&own, &socket).unwrap());
+    wait_for(&place.socket());
+    place.agree("primeira leitura");
+
+    fs::write(place.at("novo.txt"), "novo").unwrap();
+    place.agree("arquivo criado");
+    fs::write(place.at("novo.txt"), "bem maior do que era").unwrap();
+    place.agree("arquivo que cresceu");
+    fs::rename(place.at("antes"), place.at("depois")).unwrap();
+    fs::write(place.at("depois/dentro/2.txt"), "dois").unwrap();
+    place.agree("pasta com outro nome");
+    fs::hard_link(place.at("novo.txt"), place.at("depois/copia.txt")).unwrap();
+    fs::write(place.at("depois/copia.txt"), "muda nos dois nomes").unwrap();
+    place.agree("dois nomes do mesmo arquivo");
+    fs::write(place.at(".rascunho"), "salvo por cima").unwrap();
+    fs::rename(place.at(".rascunho"), place.at("novo.txt")).unwrap();
+    place.agree("arquivo salvo por cima");
+    fs::write(place.folder.join(OsStr::from_bytes(b"latin-\xE9")), "").unwrap();
+    place.agree("nome que não é texto");
+    for at in 0..2000 {
+        fs::create_dir_all(place.at(&format!("muitos/{at}/a/b"))).unwrap();
+        fs::write(place.at(&format!("muitos/{at}/a/b/{at}.txt")), "x").unwrap();
+    }
+    place.agree("milhares de pastas de uma vez");
+    fs::rename(place.at("muitos"), place.at("depois/muitos")).unwrap();
+    fs::remove_dir_all(place.at("depois/muitos/7")).unwrap();
+    place.agree("muita coisa que mudou de lugar");
+    fs::remove_dir_all(place.at("depois")).unwrap();
+    place.agree("pasta apagada");
+}

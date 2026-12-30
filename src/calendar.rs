@@ -23,6 +23,33 @@ pub struct Habits {
 }
 
 impl Habits {
+    /// Os de um valor como `pt_BR.UTF-8`, que é como o Linux guarda a região. Sem país, ficam os do resto do mundo: o dia antes do mês e a semana a partir da segunda.
+    #[cfg(any(unix, test))]
+    fn named(region: &str) -> Self {
+        const MONTH_FIRST: &str = "US PR PA PH GU AS UM VI";
+        const SUNDAY: &str = "AG AS BD BR BS BT BW BZ CA CO DM DO ET GT GU HK HN ID IL IN JM JP KE KH KR LA MH MM MO MT MX MZ NI NP PA PE PH PK PR PY SA SG SV TH TT TW UM US VE VI WS YE ZA ZW";
+        const SATURDAY: &str = "AE AF BH DJ DZ EG IQ IR JO KW LY OM QA SD SY";
+        let country = region.split(['.', '@']).next().unwrap_or_default();
+        let country = country.split_once('_').map_or("", |parts| parts.1);
+        let is_in = |all: &str| all.split(' ').any(|one| one == country);
+        Self {
+            month_first: is_in(MONTH_FIRST),
+            week_start: match () {
+                () if is_in(SUNDAY) => 6,
+                () if is_in(SATURDAY) => 5,
+                () => 0,
+            },
+        }
+    }
+
+    /// Os desta pessoa. A primeira destas variáveis que tiver um valor é a que vale para as datas.
+    #[cfg(unix)]
+    pub fn current() -> Self {
+        let mut all = ["LC_ALL", "LC_TIME", "LANG"].iter();
+        let value = all.find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()));
+        Self::named(&value.unwrap_or_default())
+    }
+
     pub fn encode(self) -> u8 {
         self.week_start | (self.month_first as u8) << 7
     }
@@ -365,6 +392,26 @@ fn local_clock(seconds: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regiao_do_linux_vem_pelo_nome() {
+        for (name, month_first, week_start) in [
+            ("pt_BR.UTF-8", false, 6),
+            ("en_US.UTF-8", true, 6),
+            ("en_GB.UTF-8", false, 0),
+            ("de_DE@euro", false, 0),
+            ("ar_EG", false, 5),
+            ("pt", false, 0),
+            ("C.UTF-8", false, 0),
+            ("", false, 0),
+        ] {
+            let wanted = Habits {
+                month_first,
+                week_start,
+            };
+            assert_eq!(Habits::named(name), wanted, "{name}");
+        }
+    }
 
     #[test]
     fn data_com_hora_e_lida_como_a_regiao_escreve() {

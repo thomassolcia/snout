@@ -1,0 +1,40 @@
+Uso: snout-cli [opções] [busca]
+
+A busca é a mesma da janela: snout-cli ext:pdf "nota fiscal" data:hoje
+Um texto entre aspas, com espaço no meio, é procurado inteiro. O que tem *, |,
+<, > ou ! também precisa de aspas, senão quem o lê primeiro é o terminal.
+
+O que procurar
+  -path <pasta>          só dentro desta pasta; um ponto é a pasta de agora
+  -filter <tipo>         pasta, documento, imagem, vídeo, áudio, compactado,
+                         programa, código ou outro
+  -ad  -a-d              só pastas, ou só arquivos
+  -parent <pasta>        só o que está direto nesta pasta
+  -r <expressão>         uma expressão regular, como -r '^img_\d+'
+  -i -a -w -p            conta maiúsculas, conta acentos, só palavras inteiras
+                         ou olha o caminho inteiro
+  -search <texto>        a busca inteira num texto só, como na janela
+
+Em que ordem e quantos
+  -sort <coluna>         name, path, size, date, ext, type, attributes,
+                         date-created, date-accessed ou date-recently-changed
+  -ascending -descending
+  -n <número>            no máximo tantos
+  -offset <número>       pula os primeiros
+
+O que mostrar
+  -name -folder -ext -type -size -date -dc -da -rc -attributes
+                         as colunas, na ordem em que aparecem
+  -columns <a,b,c>       as mesmas, numa lista só
+  -csv -tsv -json        o formato, no lugar de texto
+  -export-csv <arquivo>  grava num arquivo; também -export-tsv, -export-json,
+                         -export-txt e -export-efu, uma lista do Everything
+  -no-header             sem a linha de títulos
+  -get-result-count      só quantos são
+  -get-total-size        só quanto ocupam, em bytes
+  -no-result-error       termina com 9 se não achar nada
+
+  -help  -version
+
+Termina com 0 se deu certo, 1 se falhou, 6 se não entendeu o pedido e 8 se o
+serviço do Snout não está rodando.

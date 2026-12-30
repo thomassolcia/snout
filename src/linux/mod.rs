@@ -5,6 +5,8 @@ pub mod files;
 pub mod mounts;
 pub mod notify;
 #[cfg(unix)]
+pub mod service;
+#[cfg(unix)]
 pub mod system;
 pub mod trail;
 pub mod tree;

@@ -1,0 +1,25 @@
+[Unit]
+Description=Snout: índice dos arquivos deste computador
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/lib/snout/snout-service serve /var/lib/snout
+StateDirectory=snout
+StateDirectoryMode=0700
+RuntimeDirectory=snout
+Restart=on-failure
+RestartSec=5
+
+# Do que o administrador pode, ele só precisa entrar em qualquer pasta, sem mudar a data de acesso dela, e receber os avisos do disco inteiro.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SYS_ADMIN
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+RestrictRealtime=yes
+
+# Nada de ProtectHome, ProtectSystem ou PrivateTmp aqui: cada uma delas dá ao serviço uma cópia própria do que está montado, e ele precisa ver os discos como todo mundo os vê.
+
+[Install]
+WantedBy=multi-user.target

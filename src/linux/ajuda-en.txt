@@ -1,0 +1,41 @@
+Usage: snout-cli [options] [search]
+
+The search is the same as in the window: snout-cli ext:pdf "tax return"
+date:today
+Quoted text with a space in it is searched for as a whole. Anything with *, |,
+<, > or ! needs quotes too, or the shell reads it first.
+
+What to look for
+  -path <folder>         only inside this folder; a dot is the current one
+  -filter <type>         folder, document, picture, video, audio, archive,
+                         program, code or other
+  -ad  -a-d              only folders, or only files
+  -parent <folder>       only what is right inside this folder
+  -r <expression>        a regular expression, such as -r '^img_\d+'
+  -i -a -w -p            match case, match accents, whole words only or look
+                         at the whole path
+  -search <text>         the whole search as one text, as in the window
+
+In what order and how many
+  -sort <column>         name, path, size, date, ext, type, attributes,
+                         date-created, date-accessed or date-recently-changed
+  -ascending -descending
+  -n <number>            at most this many
+  -offset <number>       skips the first ones
+
+What to show
+  -name -folder -ext -type -size -date -dc -da -rc -attributes
+                         the columns, in the order given
+  -columns <a,b,c>       the same, as one list
+  -csv -tsv -json        the format, instead of text
+  -export-csv <file>     writes to a file; also -export-tsv, -export-json,
+                         -export-txt and -export-efu, an Everything list
+  -no-header             without the line of titles
+  -get-result-count      just how many there are
+  -get-total-size        just the space they take, in bytes
+  -no-result-error       ends with 9 if nothing is found
+
+  -help  -version
+
+Ends with 0 if it worked, 1 if it failed, 6 if it didn't understand the
+request and 8 if the Snout service is not running.
