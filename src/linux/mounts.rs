@@ -2,6 +2,7 @@
 //!
 //! Entram os discos de verdade, também os pendrives. Ficam de fora o que o sistema inventa na hora, como `/proc`, as pastas de rede, em que cada leitura ocupa o servidor, os pacotes do snap e o que já aparece noutro lugar por estar montado duas vezes.
 
+use crate::build::hash;
 use crate::slash::BYTE;
 use std::collections::HashMap;
 
@@ -33,6 +34,8 @@ pub struct Mount {
 pub struct Mounts {
     /// As que entram na busca, a começar pela raiz.
     pub used: Vec<Mount>,
+    /// As que entrariam, se o administrador não as tivesse tirado.
+    pub aside: Vec<Mount>,
     /// Todas as pastas em que há algo montado, qual é ele e se entra.
     points: HashMap<Vec<u8>, (u32, bool)>,
 }
@@ -56,6 +59,30 @@ fn plain(raw: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+/// O contrário de [`plain`], para um caminho caber numa linha seja qual for o nome da pasta.
+pub fn escaped(path: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(path.len());
+    for byte in path {
+        match byte {
+            b'\\' | b'\n' => out.extend(format!("\\{byte:03o}").bytes()),
+            _ => out.push(*byte),
+        }
+    }
+    out
+}
+
+/// Os caminhos guardados um por linha.
+pub fn lines(raw: &[u8]) -> Vec<Vec<u8>> {
+    let lines = raw.split(|b| *b == b'\n').filter(|line| !line.is_empty());
+    lines.map(plain).collect()
+}
+
+/// O número com que se fala do disco montado nesta pasta. O do próprio disco não serviria: nem todos têm um, e quem o tira da busca pensa no lugar em que ele aparece.
+pub fn number(point: &[u8]) -> u32 {
+    let wide = hash(point);
+    (wide ^ wide >> 32) as u32
 }
 
 /// Lê uma linha como `36 35 98:0 /pasta /mnt/disco rw,noatime master:1 - ext4 /dev/sdb1 rw`. O número de campos antes do traço varia.
@@ -94,6 +121,11 @@ fn upwards(path: &[u8]) -> impl Iterator<Item = &[u8]> {
 impl Mounts {
     /// `text` é o que o sistema escreve em `/proc/self/mountinfo`.
     pub fn read(text: &[u8]) -> Self {
+        Self::without(text, &[])
+    }
+
+    /// O mesmo, sem os discos montados nestas pastas. Um que está montado em dois lugares sai dos dois.
+    pub fn without(text: &[u8], out: &[Vec<u8>]) -> Self {
         let all: Vec<Mount> = text.split(|b| *b == b'\n').filter_map(mount).collect();
         // A mais alta de todas está em cima de uma que não aparece na lista.
         let top = all.iter().find(|mount| {
@@ -139,12 +171,21 @@ impl Mounts {
                 used.push(mount.clone());
             }
         }
+        let (aside, used): (Vec<Mount>, Vec<Mount>) =
+            used.into_iter().partition(|m| out.contains(&m.point));
         let is_used = |mount: &Mount| used.iter().any(|other| other.id == mount.id);
         let points = seen.iter().map(|m| (m.point.clone(), (m.id, is_used(m))));
         Self {
             points: points.collect(),
             used,
+            aside,
         }
+    }
+
+    /// Os que saíram e não dividem o aparelho com nenhum que ficou. O sistema dá os avisos por aparelho, e num btrfs a raiz e a pasta das pessoas costumam estar no mesmo.
+    pub fn alone(&self) -> impl Iterator<Item = &Mount> {
+        let is_shared = |mount: &Mount| self.used.iter().any(|other| other.device == mount.device);
+        self.aside.iter().filter(move |mount| !is_shared(mount))
     }
 
     /// Se o que está em volta deste caminho entra na busca.
@@ -336,6 +377,52 @@ mod tests {
         let other = other.replace("33 24 8:2 /srv/casa", "33 24 8:3 /srv/casa");
         let other = Mounts::read(other.as_bytes());
         assert_eq!(other.changes(&before), [b"/home/ana/casa".to_vec(), pen]);
+    }
+
+    /// Tirar um disco é como desmontá-lo: a pasta dele continua lá, vazia. O que está montado dentro dele é outro disco, e fica.
+    #[test]
+    fn disco_tirado_pelo_administrador() {
+        let out = |paths: &[&str]| -> Vec<Vec<u8>> {
+            paths.iter().map(|path| path.as_bytes().to_vec()).collect()
+        };
+        let whole = Mounts::read(UBUNTU.as_bytes());
+        let pen = "/run/media/ana/PEN";
+        let mounts = Mounts::without(UBUNTU.as_bytes(), &out(&[pen, "/não existe"]));
+        assert_eq!(
+            points(&mounts),
+            ["/", "/tmp", "/boot/efi", "/mnt/fotos da ana"]
+        );
+        assert_eq!(mounts.aside.len(), 1);
+        assert_eq!(mounts.changes(&whole), out(&[pen]));
+        assert!(mounts.is_shut(pen.as_bytes()) && mounts.is_left_out(b"/run/media/ana/PEN/a"));
+
+        // Sem a raiz sobram as pastas que levam aos outros, e o que aparece duas vezes não volta pela outra porta.
+        let mounts = Mounts::without(UBUNTU.as_bytes(), &out(&["/"]));
+        assert_eq!(mounts.used.len(), 4);
+        assert_eq!(
+            mounts.steps(b"/"),
+            Some(vec![&b"boot"[..], b"mnt", b"run", b"tmp"])
+        );
+        assert!(mounts.is_left_out(b"/home/ana/casa/x") && mounts.is_left_out(b"/usr"));
+        assert!(!mounts.is_left_out(b"/mnt/fotos da ana/x"));
+    }
+
+    #[test]
+    fn avisos_so_param_no_aparelho_que_saiu_inteiro() {
+        let text = b"1 0 0:28 /@ / rw - btrfs /dev/a rw\n2 1 0:28 /@home /home rw - btrfs /dev/a rw\n3 1 8:2 / /dados rw - ext4 /dev/b rw\n";
+        let out = [b"/home".to_vec(), b"/dados".to_vec()];
+        let mounts = Mounts::without(text, &out);
+        let alone: Vec<&[u8]> = mounts.alone().map(|m| &*m.point).collect();
+        assert_eq!(alone, [b"/dados"]);
+    }
+
+    #[test]
+    fn caminho_estranho_cabe_numa_linha() {
+        let paths = [b"/mnt/a b".to_vec(), b"/mnt/a\n\\040\xE9".to_vec()];
+        let text = paths.each_ref().map(|path| escaped(path)).join(&b'\n');
+        assert_eq!(text, b"/mnt/a b\n/mnt/a\\012\\134040\xE9");
+        assert_eq!(lines(&[&text[..], b"\n\n"].concat()), paths);
+        assert_ne!(number(b"/mnt/a"), number(b"/mnt/b"));
     }
 
     #[test]

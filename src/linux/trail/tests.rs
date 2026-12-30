@@ -32,6 +32,8 @@ pub struct World {
     pub turned: Vec<Key>,
     /// Pastas em que o disco montado não dá avisos.
     pub silent: Vec<Vec<u8>>,
+    /// Pastas em que há um disco que o administrador pode tirar.
+    pub disks: Vec<Key>,
     /// Pastas que ficam de fora da busca.
     closed: Vec<Key>,
     /// Pastas que só uma conta pode abrir, e qual.
@@ -53,6 +55,7 @@ impl World {
             listed: 0,
             turned: Vec::new(),
             silent: Vec::new(),
+            disks: Vec::new(),
             closed: vec![1],
             owners: BTreeMap::new(),
             is_loose: false,
@@ -339,6 +342,28 @@ impl World {
 
     pub fn close(&mut self, folder: Key) {
         self.closed.push(folder);
+    }
+
+    /// Onde estão os discos, e quais entram na busca.
+    pub fn mounted(&self) -> Vec<(Vec<u8>, bool)> {
+        let disks = self.disks.iter();
+        let about = |at: &Key| Some((self.path_of(*at)?.into_bytes(), !self.closed.contains(at)));
+        disks.filter_map(about).collect()
+    }
+
+    pub fn leave_out(&mut self, points: &[Vec<u8>]) {
+        let before = self.mounted();
+        self.closed.retain(|at| !self.disks.contains(at));
+        for at in self.disks.clone() {
+            let path = self.path_of(at).unwrap_or_default().into_bytes();
+            let is_in = !points.contains(&path);
+            if !is_in {
+                self.closed.push(at);
+            }
+            if !before.contains(&(path, is_in)) {
+                self.turned.push(at);
+            }
+        }
     }
 
     fn size(&self, at: Key) -> u64 {

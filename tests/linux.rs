@@ -6,6 +6,7 @@
 
 use snout::catalog::Fact;
 use snout::changes::{Event, News};
+use snout::client;
 use snout::linux::files::{Reader, stat};
 use snout::linux::mounts::Mounts;
 use snout::linux::service;
@@ -14,7 +15,7 @@ use snout::linux::tree::{Mail, System, Tree};
 use snout::linux::walk::Walk;
 use snout::listing::Listing;
 use snout::pipe::{Listener, connect};
-use snout::protocol::{MAX_ROWS, Search};
+use snout::protocol::{Alter, MAX_ROWS, Search, Standing};
 use snout::seek::seek;
 use snout::server::Engine;
 use std::collections::{BTreeMap, HashSet};
@@ -95,6 +96,13 @@ impl System for Quiet {
     fn silent(&self) -> Vec<Vec<u8>> {
         Vec::new()
     }
+
+    fn disks(&self) -> Vec<(Vec<u8>, bool)> {
+        let used = self.mounts.used.iter();
+        used.map(|mount| (mount.point.clone(), true)).collect()
+    }
+
+    fn leave_out(&mut self, _: &[Vec<u8>]) {}
 
     fn mail(&mut self, _: &mut Vec<Note>) -> io::Result<Mail> {
         Ok(Mail::Empty)
@@ -513,6 +521,120 @@ fn servico_de_verdade_acompanha_o_disco() {
     place.agree("muita coisa que mudou de lugar");
     fs::remove_dir_all(place.at("depois")).unwrap();
     place.agree("pasta apagada");
+}
+
+/// Um disco dentro de um arquivo, montado enquanto isto existir.
+struct Image(PathBuf);
+
+impl Image {
+    fn mount(file: &Path, point: &Path) -> Self {
+        fs::create_dir_all(point).unwrap();
+        let run = |program: &str, words: &[&OsStr]| {
+            let done = Command::new(program).args(words).status().unwrap();
+            assert!(done.success(), "{program}");
+        };
+        if !file.exists() {
+            fs::File::create(file).unwrap().set_len(8 << 20).unwrap();
+            run("mkfs.ext4", &["-q".as_ref(), file.as_ref()]);
+        }
+        let how = ["-o", "loop"].map(OsStr::new);
+        run("mount", &[how[0], how[1], file.as_ref(), point.as_ref()]);
+        Self(point.to_owned())
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        // Só sai se ninguém tiver nada aberto nele, e isso também está em teste.
+        let done = Command::new("umount").arg(&self.0).status();
+        if !std::thread::panicking() {
+            assert!(done.unwrap().success(), "alguém ainda segura o disco");
+        }
+    }
+}
+
+/// Tirar e pôr de volta um disco de verdade, e a raiz do computador, com o serviço de verdade.
+#[test]
+#[ignore = "precisa de administrador"]
+fn disco_de_verdade_sai_e_volta() {
+    let place = Place::new("discos");
+    let (file, point) = (place.own.join("disco.img"), place.at("disco"));
+    let disk = Image::mount(&file, &point);
+    fs::write(point.join("snout-dentro.txt"), "um").unwrap();
+    fs::write(place.at("snout-fora.txt"), "dois").unwrap();
+    let (own, socket) = (place.own.clone(), place.socket());
+    std::thread::spawn(move || service::attend(&own, &socket).unwrap());
+    wait_for(&place.socket());
+    place.agree("primeira leitura");
+    let pipe = place.socket();
+    let number = |path: &Path| snout::linux::mounts::number(path.as_os_str().as_bytes());
+    let (this, root) = (number(&point), number(Path::new("/")));
+    let standing = |serial: u32| {
+        let disks = client::disks(&pipe).unwrap();
+        let disk = disks.iter().find(|disk| disk.serial == serial);
+        disk.map(|disk| (disk.standing, disk.has_journal))
+    };
+    let until = |context: &str, is_done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !is_done() {
+            assert!(Instant::now() < deadline, "{context}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let find = |words: &[&str]| place.lines(&[&["-name"], words].concat());
+    let both = ["snout-dentro.txt", "snout-fora.txt"];
+    let inside = ["-path", place.folder.to_str().unwrap(), "ext:txt"];
+    assert_eq!(standing(this), Some((Standing::Ready, true)));
+
+    let asked = pipe.clone();
+    let denied = acting_as(Some((61_001, vec![61_001])), move || {
+        client::alter(&asked, Alter::LeaveOut(this)).unwrap_err()
+    });
+    assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+
+    client::alter(&pipe, Alter::LeaveOut(this)).unwrap();
+    until("o disco sai", &|| find(&inside) == both[1..]);
+    assert_eq!(standing(this).unwrap().0, Standing::Out);
+    fs::write(point.join("snout-novo.txt"), "três").unwrap();
+    fs::write(place.at("snout-outro.txt"), "quatro").unwrap();
+    until("o que muda fora dele continua chegando", &|| {
+        find(&inside) == ["snout-fora.txt", "snout-outro.txt"]
+    });
+    let kept = fs::read_to_string(place.own.join("left-out")).unwrap();
+    assert_eq!(Path::new(&kept), point);
+    drop(disk);
+    until("sem disco nenhum ali", &|| standing(this).is_none());
+    let disk = Image::mount(&file, &point);
+    until("o mesmo disco de novo", &|| standing(this).is_some());
+    assert_eq!(
+        standing(this).unwrap().0,
+        Standing::Out,
+        "ele continua fora"
+    );
+
+    client::alter(&pipe, Alter::TakeIn(this)).unwrap();
+    until("o disco volta", &|| find(&inside).len() == 4);
+    assert_eq!(standing(this), Some((Standing::Ready, true)));
+    fs::remove_file(point.join("snout-novo.txt")).unwrap();
+    until("os avisos dele também", &|| find(&inside).len() == 3);
+
+    // Sem a raiz só ficam as pastas que levam aos outros discos.
+    let is_apart = standing(number(Path::new("/tmp"))).is_some();
+    let has_etc = || !find(&["-path", "/etc", "hostname"]).is_empty();
+    if is_apart {
+        assert!(has_etc());
+        client::alter(&pipe, Alter::LeaveOut(root)).unwrap();
+        until("a raiz sai", &|| {
+            !has_etc() && standing(root).unwrap().0 == Standing::Out
+        });
+        assert_eq!(find(&inside).len(), 3);
+        client::alter(&pipe, Alter::TakeIn(root)).unwrap();
+        until("a raiz volta", &|| {
+            has_etc() && standing(root).unwrap().0 == Standing::Ready
+        });
+        place.agree("tudo de volta");
+    }
+    drop(disk);
 }
 
 /// Faz isto como uma conta com os grupos dela.

@@ -12,7 +12,7 @@ use crate::protocol::{
 };
 use crate::server::{Caller, Engine, Gate, Sight};
 use crate::simulation::temp_index;
-use crate::slash::SLASH;
+use crate::slash::{IS_UNIX, SLASH};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -60,6 +60,14 @@ impl System for Fake {
 
     fn silent(&self) -> Vec<Vec<u8>> {
         self.world().silent.to_vec()
+    }
+
+    fn disks(&self) -> Vec<(Vec<u8>, bool)> {
+        self.world().mounted()
+    }
+
+    fn leave_out(&mut self, points: &[Vec<u8>]) {
+        self.world().leave_out(points);
     }
 
     fn mail(&mut self, notes: &mut Vec<Note>) -> io::Result<Mail> {
@@ -231,6 +239,23 @@ impl Line {
             now + &old.collect::<String>()
         };
         news.into_iter().map(line).collect()
+    }
+
+    /// Como estão os discos destas pastas, nesta ordem.
+    fn standing(&mut self, points: &[&str]) -> Vec<Standing> {
+        let Some(Reply::Disks(disks)) = self.talk(Ask::Disks, 0) else {
+            panic!("esperava os discos");
+        };
+        assert_eq!(disks.len(), points.len());
+        let of = |point: &&str| {
+            let mut disks = disks.iter();
+            disks.find(|disk| disk.serial == number(&point_of(point)))
+        };
+        points.iter().map(|p| of(p).unwrap().standing).collect()
+    }
+
+    fn alter(&mut self, alter: Alter) -> Reply {
+        self.talk(Ask::Alter(alter), 0).unwrap()
     }
 
     /// O número da lista e os caminhos dela, ou nada se a que está na tela continua valendo.
@@ -477,6 +502,106 @@ fn o_que_passou_a_ficar_de_fora_some_da_busca() {
     service.finish("agora de fora");
     let count = service.engine.look(|catalog, _| rows(catalog).len());
     assert_eq!(count, 3);
+}
+
+fn point_of(path: &str) -> Vec<u8> {
+    path.replace('/', &SLASH.to_string()).into_bytes()
+}
+
+/// O administrador tira um disco da busca de todos, e ele só volta quando alguém o põe de volta, mesmo que o serviço pare no meio.
+#[test]
+fn disco_sai_da_busca_e_volta() {
+    let mut world = World::new(21);
+    let [photos, pen] = ["fotos", "pen"].map(|name| world.make(ROOT, name, true));
+    let inside = world.make(photos, "praia", true);
+    world.make(inside, "mar.jpg", false);
+    world.make(pen, "mar.txt", false);
+    world.disks = vec![photos, pen];
+    world.notes.clear();
+    let index = temp_index();
+    let list = index.with_extension("fora");
+    let fake = Fake(Arc::new(Mutex::new(world)));
+    let start = || {
+        let tree = Tree::new(fake.clone(), |_| ()).with_left_out(list.clone());
+        let engine = Engine::new(index.clone(), tree, |_| ());
+        Service {
+            engine,
+            fake: fake.clone(),
+            index: index.clone(),
+        }
+    };
+    let [first, second] = ["/fotos", "/pen"].map(|path| number(&point_of(path)));
+    let points = ["/fotos", "/pen"];
+    let service = start();
+    service.finish("os dois");
+    service.open(Some(1), |window| {
+        assert_eq!(window.standing(&points), [Standing::Ready; 2]);
+        // Quem não é administrador só olha.
+        let denied = Reply::Refused(if IS_UNIX { 13 } else { 5 });
+        for alter in [Alter::LeaveOut(first), Alter::TakeIn(first), Alter::Again] {
+            assert_eq!(window.alter(alter), denied);
+        }
+    });
+    service.open(None, |window| {
+        assert_eq!(window.alter(Alter::LeaveOut(first)), Reply::Done);
+        assert_eq!(window.standing(&points), [Standing::Out, Standing::Ready]);
+        service.settle();
+        assert_eq!(window.find("mar"), paths(&["/pen/mar.txt"]));
+        assert_eq!(window.find("fotos"), paths(&["/fotos"]));
+        assert_eq!(window.news("", &[]), [""; 0], "ninguém apagou nada");
+        // O último não sai, e um que não está aqui também não.
+        assert_eq!(
+            window.alter(Alter::LeaveOut(second)),
+            Reply::Refused(IN_USE as u32)
+        );
+        assert_eq!(
+            window.alter(Alter::LeaveOut(7)),
+            Reply::Refused(NOT_HERE as u32)
+        );
+    });
+    service.finish("só um");
+    service.engine.stop();
+    service.engine.run();
+    service.engine.close();
+
+    let again = start();
+    again.finish("depois de parar");
+    again.open(None, |window| {
+        assert_eq!(window.standing(&points), [Standing::Out, Standing::Ready]);
+        assert_eq!(window.alter(Alter::TakeIn(first)), Reply::Done);
+        again.settle();
+        assert_eq!(
+            window.find("mar"),
+            paths(&["/fotos/praia/mar.jpg", "/pen/mar.txt"])
+        );
+        assert_eq!(window.standing(&points), [Standing::Ready; 2]);
+    });
+    again.finish("de volta");
+    assert_eq!(std::fs::read(&list).unwrap(), b"");
+    std::fs::remove_file(list).unwrap();
+    std::mem::forget(service);
+}
+
+/// Ler tudo de novo acha o que os avisos não contaram, e até lá os discos dizem que estão sendo lidos.
+#[test]
+fn ler_de_novo_acha_o_que_ninguem_avisou() {
+    let mut world = World::new(22);
+    let pen = world.make(ROOT, "pen", true);
+    world.disks = vec![pen];
+    let service = Service::new(world);
+    service.finish("no começo");
+    let mut world = service.fake.world();
+    world.make(pen, "calado.txt", false);
+    world.notes.clear();
+    drop(world);
+    service.open(None, |window| {
+        service.settle();
+        assert_eq!(window.find("calado"), [""; 0]);
+        assert_eq!(window.alter(Alter::Again), Reply::Done);
+        service.settle();
+        assert_eq!(window.find("calado"), paths(&["/pen/calado.txt"]));
+        assert_eq!(window.standing(&["/pen"]), [Standing::Ready]);
+    });
 }
 
 fn paths(all: &[&str]) -> Vec<String> {

@@ -168,13 +168,13 @@ mod system {
             })
         }
 
-        fn mark(&self, folder: &OwnedFd) -> io::Result<()> {
+        fn mark(&self, folder: &OwnedFd, action: u32) -> io::Result<()> {
             let names = if self.has_renames {
                 libc::FAN_RENAME
             } else {
                 libc::FAN_MOVED_FROM | libc::FAN_MOVED_TO
             };
-            let flags = libc::FAN_MARK_ADD | libc::FAN_MARK_FILESYSTEM;
+            let flags = action | libc::FAN_MARK_FILESYSTEM;
             let (queue, folder) = (self.queue.as_raw_fd(), folder.as_raw_fd());
             // SAFETY: os dois números são de arquivos abertos, e sem caminho a marca vai para o disco da pasta.
             let ok = unsafe {
@@ -192,18 +192,24 @@ mod system {
                 check(libc::fstatfs(folder.as_raw_fd(), &mut about))?;
                 std::mem::transmute::<libc::fsid_t, DiskId>(about.f_fsid)
             };
-            let mut result = self.mark(&folder);
+            let mut result = self.mark(&folder, libc::FAN_MARK_ADD);
             if self.has_renames
                 && let Err(e) = &result
                 && e.raw_os_error() == Some(libc::EINVAL)
             {
                 self.has_renames = false;
-                result = self.mark(&folder);
+                result = self.mark(&folder, libc::FAN_MARK_ADD);
             }
             result?;
             // Um disco montado em dois lugares fica com o primeiro, que é o que entra na busca.
             self.disks.entry(disk).or_insert_with(|| point.to_vec());
             Ok(())
+        }
+
+        /// Deixa de pedir os avisos do disco montado nesta pasta. Um que nunca foi pedido dá erro, e não faz diferença.
+        pub fn leave(&mut self, point: &[u8]) -> io::Result<()> {
+            let folder = open(point, libc::O_RDONLY | libc::O_DIRECTORY)?;
+            self.mark(&folder, libc::FAN_MARK_REMOVE)
         }
 
         /// Esquece onde os discos estão. As marcas continuam, e a de um disco que saiu some com ele.
