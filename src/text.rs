@@ -141,7 +141,11 @@ pub struct Text {
     pub take: &'static str,
 
     pub help_title: &'static str,
-    pub help_body: &'static str,
+    /// Como se busca e o que fazer com os exemplos.
+    pub help_notes: [&'static str; 2],
+    /// Dois grupos para cada coluna da tela, e um que junta vários termos.
+    pub lessons: [Lesson; 5],
+    pub help_keys: &'static str,
     pub about_body: &'static str,
 
     pub item: &'static str,
@@ -192,6 +196,12 @@ pub struct Text {
     /// Nome e descrição do serviço na lista de serviços do Windows.
     pub service: &'static str,
     pub service_body: &'static str,
+}
+
+/// Um grupo de exemplos da ajuda: cada busca com o que ela acha.
+pub struct Lesson {
+    pub title: &'static str,
+    pub examples: &'static [(&'static str, &'static str)],
 }
 
 static PORTUGUESE: Text = Text {
@@ -372,7 +382,58 @@ static PORTUGUESE: Text = Text {
     take: "Tirar",
 
     help_title: "Como buscar",
-    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco\n*.jpg  –  o nome inteiro, com * no lugar do que varia\next:pdf;docx  –  só essas extensões\nfoto|vídeo  –  um ou outro\n!backup  –  tira o que tem isso\ntamanho:>1gb  –  ou <10mb, ou 1mb..5mb\ndata:hoje  –  ou 7dias, ou 06/2024, ou >=15/06/2024\narquivo:  –  deixa as pastas de fora\nrepetidos:  –  os que têm outro com o mesmo nome e tamanho\n\nAlt+↓ mostra as buscas que você já fez, e Ctrl+D põe a atual nos favoritos.",
+    help_notes: [
+        "Escreva pedaços do nome; maiúsculas e acentos não importam. Com um espaço entre dois termos, valem os dois.",
+        "Clique num exemplo para experimentar. Depois, Ctrl+Z traz de volta o que você tinha escrito.",
+    ],
+    lessons: [
+        Lesson {
+            title: "Palavras do nome",
+            examples: &[
+                ("foto praia", "tem as duas, em qualquer ordem"),
+                ("foto|praia", "tem uma ou outra"),
+                ("foto !praia", "tem foto, mas não tem praia"),
+                ("\"nota fiscal\"", "tem o trecho exato, com o espaço"),
+                ("foto*.jpg", "começa com foto e termina com .jpg"),
+            ],
+        },
+        Lesson {
+            title: "Pasta e disco",
+            examples: &[
+                (r"fotos\", "tudo o que há dentro da pasta fotos"),
+                (r"fotos\ praia", "praia, dentro da pasta fotos"),
+                (r"fotos\*.jpg", "os .jpg soltos na pasta fotos"),
+                ("c: contrato", "contrato, só no disco C"),
+            ],
+        },
+        Lesson {
+            title: "Tipo",
+            examples: &[
+                ("ext:pdf;docx", "só arquivos PDF e DOCX"),
+                ("pasta: foto", "só pastas, com foto no nome"),
+                ("arquivo: foto", "só arquivos, com foto no nome"),
+                ("repetidos:", "mesmo nome e tamanho de outro"),
+            ],
+        },
+        Lesson {
+            title: "Tamanho e data de modificação",
+            examples: &[
+                ("tamanho:>1gb", "mais de 1 GB; use < para menos"),
+                ("tamanho:1mb..5mb", "de 1 a 5 MB"),
+                ("data:hoje", "hoje, ou ontem, semana, mês, ano"),
+                ("data:7dias", "os últimos 7 dias"),
+                ("data:06/2024", "junho de 2024"),
+            ],
+        },
+        Lesson {
+            title: "Tudo junto",
+            examples: &[(
+                "praia ext:jpg data:2024 tamanho:>2mb",
+                "fotos JPG de 2024, com praia no nome e mais de 2 MB",
+            )],
+        },
+    ],
+    help_keys: "Alt+↓ mostra as últimas buscas, e Ctrl+D guarda a atual nos favoritos.",
     about_body: "Encontra qualquer arquivo enquanto você digita.\n\nVersão *\nFeito por Thomas Solcia",
 
     item: "item",
@@ -593,7 +654,58 @@ static ENGLISH: Text = Text {
     take: "Remove",
 
     help_title: "How to search",
-    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk\n*.jpg  –  the whole name, with * for anything\next:pdf;docx  –  only these extensions\nphoto|video  –  either one\n!backup  –  leaves these out\nsize:>1gb  –  or <10mb, or 1mb..5mb\ndate:today  –  or 7days, or 2024, or >=2024-06-15\nfile:  –  leaves folders out\ndupe:name;size  –  files with a twin of the same name and size\n\nAlt+↓ shows the searches you have already made, and Ctrl+D adds this one to your favorites.",
+    help_notes: [
+        "Type pieces of the name; capitals and accents don't matter. With a space between two terms, both apply.",
+        "Click an example to try it. Ctrl+Z then brings back what you had typed.",
+    ],
+    lessons: [
+        Lesson {
+            title: "Words in the name",
+            examples: &[
+                ("photo beach", "has both, in any order"),
+                ("photo|beach", "has either one"),
+                ("photo !beach", "has photo but not beach"),
+                ("\"tax return\"", "has this exact text, space included"),
+                ("photo*.jpg", "starts with photo, ends with .jpg"),
+            ],
+        },
+        Lesson {
+            title: "Folder and disk",
+            examples: &[
+                (r"photos\", "everything inside the photos folder"),
+                (r"photos\ beach", "beach, inside the photos folder"),
+                (r"photos\*.jpg", ".jpg files right in the photos folder"),
+                ("c: contract", "contract, only on disk C"),
+            ],
+        },
+        Lesson {
+            title: "Type",
+            examples: &[
+                ("ext:pdf;docx", "only PDF and DOCX files"),
+                ("folder: photo", "only folders, with photo in the name"),
+                ("file: photo", "only files, with photo in the name"),
+                ("repeated:", "same name and size as another"),
+            ],
+        },
+        Lesson {
+            title: "Size and date modified",
+            examples: &[
+                ("size:>1gb", "over 1 GB; use < for under"),
+                ("size:1mb..5mb", "from 1 to 5 MB"),
+                ("date:today", "today, or yesterday, week, month, year"),
+                ("date:7days", "the last 7 days"),
+                ("date:2024-06", "June 2024"),
+            ],
+        },
+        Lesson {
+            title: "All together",
+            examples: &[(
+                "beach ext:jpg date:2024 size:>2mb",
+                "JPG photos from 2024, with beach in the name and over 2 MB",
+            )],
+        },
+    ],
+    help_keys: "Alt+↓ shows your latest searches, and Ctrl+D adds this one to favorites.",
     about_body: "Finds any file as you type.\n\nVersion *\nMade by Thomas Solcia",
 
     item: "item",
@@ -683,23 +795,38 @@ mod tests {
     #[test]
     fn exemplos_e_linhas_do_menu_sao_entendidos() {
         for t in BOTH {
-            let mut terms: Vec<String> = Vec::new();
-            for line in t.help_body.lines() {
-                let Some((first, others)) = line.split_once("  –  ") else {
-                    continue;
-                };
-                terms.push(first.to_owned());
-                if let Some((name, _)) = first.split_once(':')
-                    && [", ou ", ", or "].iter().any(|or| others.contains(or))
-                {
-                    let others = others.split(", ").map(|o| &o[3..]);
-                    terms.extend(others.map(|value| format!("{name}:{value}")));
-                }
-            }
-            assert_eq!(terms.len(), 16, "{terms:?}");
+            let lessons = t.lessons.iter().flat_map(|lesson| lesson.examples);
+            let examples: Vec<&str> = lessons.map(|(example, _)| *example).collect();
             let ready = t.sizes.iter().chain(&t.dates).chain([&t.repeated]);
             let ready = ready.map(|(_, term)| *term);
-            for term in terms.iter().map(String::as_str).chain(ready) {
+            // As outras formas que as explicações citam.
+            let cited: [(&str, &str); 5] = if t.space_bar == PORTUGUESE.space_bar {
+                [
+                    ("<", "tamanho:<1gb"),
+                    ("ontem", "data:ontem"),
+                    ("semana", "data:semana"),
+                    ("mês", "data:mês"),
+                    ("ano", "data:ano"),
+                ]
+            } else {
+                [
+                    ("<", "size:<1gb"),
+                    ("yesterday", "date:yesterday"),
+                    ("week", "date:week"),
+                    ("month", "date:month"),
+                    ("year", "date:year"),
+                ]
+            };
+            let mut meanings = t.lessons.iter().flat_map(|lesson| lesson.examples);
+            for (word, _) in cited {
+                assert!(
+                    meanings.clone().any(|(_, meaning)| meaning.contains(word)),
+                    "{word}"
+                );
+            }
+            assert!(meanings.all(|(_, meaning)| !meaning.is_empty()));
+            let cited = cited.map(|(_, term)| term);
+            for term in examples.into_iter().chain(cited).chain(ready) {
                 assert_eq!(Query::parse(term).unclear(), None, "{term}");
             }
             for (list, what) in [(t.sizes, What::Size), (t.dates, What::Modified)] {

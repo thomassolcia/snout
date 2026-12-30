@@ -124,11 +124,67 @@ fn prefers_dark() -> bool {
     light == 0
 }
 
+/// Os temas de contraste que vêm no Windows 11, na ordem em que [`with_system`] recebe as cores. Servem para ver e testar o alto contraste sem ligá-lo, porque ligar muda o computador inteiro.
+#[cfg(any(test, debug_assertions))]
+const CONTRAST: [(&str, [COLORREF; 5]); 4] = [
+    (
+        "aquatico",
+        [
+            rgb(0x202020),
+            rgb(0xFFFFFF),
+            rgb(0x8EE3F0),
+            rgb(0x263B50),
+            rgb(0x75E9FC),
+        ],
+    ),
+    (
+        "deserto",
+        [
+            rgb(0xFFFAEF),
+            rgb(0x3D3D3D),
+            rgb(0x903909),
+            rgb(0xFFF5E3),
+            rgb(0x1C5E75),
+        ],
+    ),
+    (
+        "crepusculo",
+        [
+            rgb(0x2D3236),
+            rgb(0xFFFFFF),
+            rgb(0xA1BFDE),
+            rgb(0x212D3B),
+            rgb(0x70EBDE),
+        ],
+    ),
+    (
+        "noturno",
+        [
+            rgb(0x000000),
+            rgb(0xFFFFFF),
+            rgb(0xD6B4FD),
+            rgb(0x2B2B2B),
+            rgb(0x8080FF),
+        ],
+    ),
+];
+
 fn system() -> Palette {
     // SAFETY: a chamada só consulta uma cor.
-    let color = |index| unsafe { GetSysColor(index) };
-    let (back, text) = (color(COLOR_WINDOW), color(COLOR_WINDOWTEXT));
-    let (chosen, on_chosen) = (color(COLOR_HIGHLIGHT), color(COLOR_HIGHLIGHTTEXT));
+    with_system(
+        [
+            COLOR_WINDOW,
+            COLOR_WINDOWTEXT,
+            COLOR_HIGHLIGHT,
+            COLOR_HIGHLIGHTTEXT,
+            COLOR_HOTLIGHT,
+        ]
+        .map(|index| unsafe { GetSysColor(index) }),
+    )
+}
+
+/// O fundo, o texto, o escolhido, o texto sobre ele e o destaque, que é tudo o que se tem no alto contraste.
+fn with_system([back, text, chosen, on_chosen, hot]: [COLORREF; 5]) -> Palette {
     Palette {
         is_dark: false,
         is_system: true,
@@ -144,7 +200,7 @@ fn system() -> Palette {
         select: chosen,
         on_select: on_chosen,
         mark: back,
-        on_mark: color(COLOR_HOTLIGHT),
+        on_mark: hot,
         hover: back,
         chosen,
         on_chosen,
@@ -159,11 +215,16 @@ fn system() -> Palette {
 impl Palette {
     /// As cores para o tema em uso neste momento.
     pub fn current() -> Self {
-        // Para ver os dois temas sem mexer no Windows. Não existe na versão final.
+        // Para ver os temas sem mexer no Windows. Não existe na versão final.
         #[cfg(debug_assertions)]
         match std::env::var("SNOUT_TEMA").as_deref() {
             Ok("claro") => return LIGHT,
             Ok("escuro") => return DARK,
+            Ok(name) => {
+                if let Some((_, colors)) = CONTRAST.iter().find(|theme| theme.0 == name) {
+                    return with_system(*colors);
+                }
+            }
             _ => {}
         }
         if high_contrast() {
@@ -273,23 +334,28 @@ mod tests {
         assert_eq!(rgb(0x123456), 0x563412);
     }
 
+    /// Todo texto e o fundo em que ele aparece.
+    fn texts(p: &Palette) -> [(&str, COLORREF, COLORREF); 12] {
+        [
+            ("texto", p.text, p.back),
+            ("texto no campo", p.text, p.field),
+            ("texto sob o mouse", p.text, p.hover),
+            ("texto escolhido", p.on_chosen, p.chosen),
+            ("secundário", p.muted, p.back),
+            ("secundário no campo", p.muted, p.field),
+            ("secundário sob o mouse", p.muted, p.hover),
+            ("secundário escolhido", p.muted_on_chosen, p.chosen),
+            ("grifo", p.on_mark, p.mark),
+            ("marcado no campo", p.on_select, p.select),
+            ("botão", p.on_button, p.button),
+            ("botão apertado", p.on_button, p.pressed),
+        ]
+    }
+
     #[test]
     fn textos_sao_legiveis_nos_dois_temas() {
         for p in [DARK, LIGHT] {
-            for (what, front, back) in [
-                ("texto", p.text, p.back),
-                ("texto no campo", p.text, p.field),
-                ("texto sob o mouse", p.text, p.hover),
-                ("texto escolhido", p.on_chosen, p.chosen),
-                ("secundário", p.muted, p.back),
-                ("secundário no campo", p.muted, p.field),
-                ("secundário sob o mouse", p.muted, p.hover),
-                ("secundário escolhido", p.muted_on_chosen, p.chosen),
-                ("grifo", p.on_mark, p.mark),
-                ("marcado no campo", p.on_select, p.select),
-                ("botão", p.on_button, p.button),
-                ("botão apertado", p.on_button, p.pressed),
-            ] {
+            for (what, front, back) in texts(&p) {
                 let got = contrast(front, back);
                 assert!(got >= 4.5, "{what}, escuro={}: {got:.2}", p.is_dark);
             }
@@ -311,6 +377,22 @@ mod tests {
             }
             let line = contrast(p.accent, p.field);
             assert!(line >= 3.0, "destaque, escuro={}: {line:.2}", p.is_dark);
+        }
+    }
+
+    /// No alto contraste as cores são da pessoa, e o que é nosso é não juntar duas que não foram feitas uma para a outra.
+    #[test]
+    fn textos_sao_legiveis_nos_temas_de_contraste() {
+        for (name, colors) in CONTRAST {
+            let p = with_system(colors);
+            for (what, front, back) in texts(&p) {
+                let got = contrast(front, back);
+                assert!(got >= 4.5, "{what}, {name}: {got:.2}");
+            }
+            for (what, color) in [("contorno", p.line), ("destaque", p.accent)] {
+                let got = contrast(color, p.back);
+                assert!(got >= 3.0, "{what}, {name}: {got:.2}");
+            }
         }
     }
 }

@@ -1,4 +1,4 @@
-//! A janelinha do instalador, do desinstalador e da ajuda: um ícone, um título, um texto e até dois botões.
+//! A janelinha do instalador, do desinstalador e do Sobre: um ícone, um título, um texto e até dois botões.
 //!
 //! Quem usa pergunta e espera a resposta, como numa caixa de mensagem. A janela é a mesma do começo ao fim e só troca de conteúdo.
 
@@ -16,7 +16,8 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, DC_BRUSH, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK, DeleteObject, DrawTextW,
-    EndPaint, GetDC, GetStockObject, HDC, HFONT, InvalidateRect, PAINTSTRUCT, RDW_ALLCHILDREN,
+    EndPaint, GetDC, GetMonitorInfoW, GetStockObject, HDC, HFONT, InvalidateRect,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow, PAINTSTRUCT, RDW_ALLCHILDREN,
     RDW_ERASE, RDW_INVALIDATE, RedrawWindow, ReleaseDC, SelectObject, SetBkColor, SetDCBrushColor,
     SetTextColor,
 };
@@ -577,33 +578,53 @@ impl State {
     }
 }
 
-/// Põe a janela no meio da tela, ou da janela de quem a abriu, com este tamanho por dentro.
+/// Põe a janela no meio da tela, ou da janela de quem a abriu, com este tamanho por dentro e sem sair do monitor.
 #[expect(
     clippy::not_unsafe_ptr_arg_deref,
     reason = "HWND é só o número de uma janela, e o Windows recusa um que não exista"
 )]
 pub fn center(window: HWND, owner: HWND, style: WINDOW_STYLE, size: [i32; 2], dpi: u32) {
-    let (mut screen, mut outer) = (RECT::default(), RECT::default());
+    let mut outer = RECT::default();
     [outer.right, outer.bottom] = size;
+    let mut monitor = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
     // SAFETY: as estruturas só são preenchidas e a janela é nossa.
     unsafe {
         AdjustWindowRectExForDpi(&mut outer, style, 0, 0, dpi);
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut screen).cast(), 0);
-        let mut area = screen;
+        // Sem dono, é o monitor principal.
+        GetMonitorInfoW(
+            MonitorFromWindow(owner, MONITOR_DEFAULTTOPRIMARY),
+            &mut monitor,
+        );
+        let mut area = monitor.rcWork;
         if !owner.is_null() {
             GetWindowRect(owner, &mut area);
         }
-        let (wide, tall) = (outer.right - outer.left, outer.bottom - outer.top);
+        let [wide, tall] = [outer.right - outer.left, outer.bottom - outer.top];
+        let [left, top] = middle(&area, &monitor.rcWork, [wide, tall]);
         SetWindowPos(
             window,
             std::ptr::null_mut(),
-            area.left + (area.right - area.left - wide) / 2,
-            area.top + (area.bottom - area.top - tall) / 2,
+            left,
+            top,
             wide,
             tall,
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
     }
+}
+
+/// O canto de uma janela deste tamanho no meio de `area`, puxada de volta se passar de `screen`. Se ela for maior que o monitor, o que se vê é o começo, onde está o título.
+fn middle(area: &RECT, screen: &RECT, [wide, tall]: [i32; 2]) -> [i32; 2] {
+    let put = |from: i32, to: i32, first: i32, last: i32, size: i32| {
+        (from + (to - from - size) / 2).min(last - size).max(first)
+    };
+    [
+        put(area.left, area.right, screen.left, screen.right, wide),
+        put(area.top, area.bottom, screen.top, screen.bottom, tall),
+    ]
 }
 
 /// Altura do texto. Vazio ele não ocupa nada, senão cobriria a barra de andamento, que fica no mesmo lugar.
@@ -644,6 +665,28 @@ mod tests {
         let shown = explain(&error);
         assert!(!shown.is_empty() && !shown.contains("os error"), "{shown}");
         assert_eq!(explain(&io::Error::other("sem número")), "sem número");
+    }
+
+    #[test]
+    fn janela_no_meio_da_outra_nao_sai_do_monitor() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let screen = rect(0, 0, 1920, 1040);
+        let at = |area: RECT, size| middle(&area, &screen, size);
+        assert_eq!(at(rect(400, 200, 1400, 800), [800, 500]), [500, 250]);
+        assert_eq!(at(rect(0, 0, 500, 300), [800, 500]), [0, 0]);
+        assert_eq!(at(rect(1500, 700, 1920, 1040), [800, 500]), [1120, 540]);
+        assert_eq!(at(screen, [2000, 1200]), [0, 0]);
+        // Um segundo monitor à esquerda do principal.
+        let left = rect(-1280, 100, 0, 1084);
+        assert_eq!(
+            middle(&rect(-1280, 100, -900, 500), &left, [800, 500]),
+            [-1280, 100]
+        );
     }
 
     #[test]

@@ -863,7 +863,7 @@ impl App {
             Preview => self.toggle_pane(),
             OnTop => self.keep_on_top(!self.is_on_top.get()),
             Search => self.focus_search(),
-            Help => self.tell(text().help_title, text().help_body),
+            Help => self.help(),
             About => {
                 let version = env!("CARGO_PKG_VERSION");
                 self.tell("Snout", &text().about_body.replace('*', version));

@@ -249,9 +249,14 @@ impl Form {
         }
     }
 
-    fn next(&self, is_back: bool) {
+    /// O contorno do foco só aparece para quem está usando o teclado, e a partir daqui está.
+    pub fn show_focus(&self) {
         let show = UIS_CLEAR | UISF_HIDEFOCUS << 16;
         send(self.window, WM_CHANGEUISTATE, show as usize, 0);
+    }
+
+    fn next(&self, is_back: bool) {
+        self.show_focus();
         // SAFETY: as chamadas só consultam e mudam o foco entre controles nossos.
         unsafe { SetFocus(GetNextDlgTabItem(self.window, GetFocus(), is_back as i32)) };
     }
