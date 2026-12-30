@@ -18,22 +18,8 @@ mod excluded;
 mod explorer;
 mod export;
 mod extras;
-#[cfg_attr(
-    not(windows),
-    allow(
-        dead_code,
-        reason = "a tela que arruma os favoritos só existe no Windows"
-    )
-)]
 mod favorites;
 mod gather;
-#[cfg_attr(
-    not(windows),
-    allow(
-        dead_code,
-        reason = "as sugestões enquanto se digita só existem no Windows"
-    )
-)]
 mod history;
 #[cfg(windows)]
 mod icons;
