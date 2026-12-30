@@ -197,3 +197,22 @@ fn servico_e_atalho_apontam_para_o_que_o_pacote_instala() {
         run(Command::new("sh").arg("-n").arg(path));
     }
 }
+
+/// Sem um destes o serviço liga do mesmo jeito, e o que falta só aparece depois: uma pasta que ele não lê, ou alguém que deixa de achar os próprios arquivos.
+#[test]
+fn servico_pode_o_que_precisa_e_nada_mais() {
+    let unit = include_str!("../assets/linux/snout.service");
+    let line = unit
+        .lines()
+        .find_map(|line| line.strip_prefix("CapabilityBoundingSet="));
+    let mut can: Vec<_> = line.unwrap().split(' ').collect();
+    can.sort_unstable();
+    let needs = [
+        "CAP_DAC_READ_SEARCH",
+        "CAP_FOWNER",
+        "CAP_SETGID",
+        "CAP_SETUID",
+        "CAP_SYS_ADMIN",
+    ];
+    assert_eq!(can, needs);
+}

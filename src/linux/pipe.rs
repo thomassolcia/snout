@@ -1,9 +1,9 @@
 //! O canal entre a janela e o serviço no Linux: um soquete com nome, que só existe dentro desta máquina.
 
-use crate::server::{Caller, Sight};
+use crate::linux::account::{self, Account};
+use crate::server::{Caller, Gate, Sight};
 use std::fs::{self, Permissions};
 use std::io;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -67,21 +67,8 @@ impl Drop for Listener {
     }
 }
 
-/// O número da conta que abriu a outra ponta. Quem diz é o sistema, e não ela.
 fn user(stream: &Stream) -> Option<u32> {
-    let mut who = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut len = size_of_val(&who) as u32;
-    // SAFETY: o sistema só preenche a estrutura, e o tamanho informado é o dela.
-    let ok = unsafe {
-        let to = (&raw mut who).cast();
-        let (level, what) = (libc::SOL_SOCKET, libc::SO_PEERCRED);
-        libc::getsockopt(stream.as_raw_fd(), level, what, to, &mut len)
-    };
-    (ok == 0).then_some(who.uid)
+    Account::of(stream).ok().map(|account| account.user)
 }
 
 impl Caller for Stream {
@@ -96,6 +83,10 @@ impl Caller for Stream {
     /// Por enquanto ninguém pergunta o que mudou por último no Linux, e na dúvida a resposta é não.
     fn sight(&self) -> Option<Sight> {
         None
+    }
+
+    fn gate(&self) -> Option<Gate> {
+        account::gate(self)
     }
 }
 

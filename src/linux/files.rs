@@ -1,7 +1,7 @@
 //! Os arquivos como o disco os mostra. Nenhum caminho passa por um atalho: no lugar de uma pasta, um atalho levaria a leitura para outro canto do computador.
 
 use super::mounts::Mounts;
-use crate::attributes::KEPT;
+use crate::attributes::{KEPT, SHUT};
 use crate::build::Data;
 use crate::catalog::Fact;
 use crate::listing::{Item, Listing};
@@ -70,7 +70,34 @@ fn seconds(time: &libc::statx_timestamp) -> u32 {
     time.tv_sec.clamp(0, u32::MAX.into()) as u32
 }
 
-fn fact(name: &[u8], raw: &libc::statx) -> Fact {
+/// O que o dono, o grupo dele e os outros precisam poder para uma pasta ser aberta a todos: ler o que há nela e passar por ela.
+const OPEN: u32 = 0o555;
+
+/// Se uma pasta tem permissões dadas a uma pessoa ou a um grupo só, que podem fechá-la para alguém mesmo que o resto a deixe aberta. Os sistemas de arquivos que não sabem fazer isso respondem que não.
+fn has_own_rules(folder: &OwnedFd, name: &[u8]) -> bool {
+    // Não há como perguntar isso a partir de uma pasta aberta só para olhar, a não ser por este caminho.
+    let name = if name.is_empty() { b"." } else { name };
+    let path = [
+        format!("/proc/self/fd/{}/", folder.as_raw_fd()).as_bytes(),
+        name,
+    ]
+    .concat();
+    let Ok(path) = text(&path) else {
+        return true;
+    };
+    let rules = c"system.posix_acl_access";
+    // SAFETY: os dois textos terminam em zero, e sem lugar para a resposta o sistema só diz o tamanho dela.
+    let len = unsafe { libc::lgetxattr(path.as_ptr(), rules.as_ptr(), std::ptr::null_mut(), 0) };
+    let why = io::Error::last_os_error().raw_os_error();
+    len >= 0 || !matches!(why, Some(libc::ENODATA | libc::EOPNOTSUPP))
+}
+
+fn is_shut(raw: &libc::statx, folder: &OwnedFd, name: &[u8]) -> bool {
+    let mode = u32::from(raw.stx_mode);
+    mode & libc::S_IFMT == libc::S_IFDIR && (mode & OPEN != OPEN || has_own_rules(folder, name))
+}
+
+fn fact(name: &[u8], raw: &libc::statx, is_shut: bool) -> Fact {
     let mode = u32::from(raw.stx_mode);
     let kind = mode & libc::S_IFMT;
     let mut attributes = 0;
@@ -81,6 +108,9 @@ fn fact(name: &[u8], raw: &libc::statx) -> Fact {
         attributes |= LINK;
     } else if mode & 0o222 == 0 {
         attributes |= READ_ONLY;
+    }
+    if is_shut {
+        attributes |= SHUT;
     }
     // Nem todo sistema de arquivos sabe quando um arquivo foi criado.
     let has_created = raw.stx_mask & libc::STATX_BTIME != 0;
@@ -105,11 +135,17 @@ fn last(path: &[u8]) -> &[u8] {
     path.rsplit(|b| *b == BYTE).next().unwrap_or_default()
 }
 
+/// Como está um arquivo ou uma pasta já aberta. O nome é o que ela tem na pasta de cima.
+fn about(file: &OwnedFd, name: &[u8]) -> io::Result<Fact> {
+    let raw = ask(file, c"")?;
+    Ok(fact(name, &raw, is_shut(&raw, file, b"")))
+}
+
 /// O que há neste caminho. `None` se não há nada, também quando o que era pasta no meio dele virou outra coisa.
 pub fn stat(path: &[u8]) -> io::Result<Option<Fact>> {
-    let found = open(path, libc::O_PATH).and_then(|file| ask(&file, c""));
+    let found = open(path, libc::O_PATH).and_then(|file| about(&file, last(path)));
     match found {
-        Ok(raw) => Ok(Some(fact(last(path), &raw))),
+        Ok(fact) => Ok(Some(fact)),
         Err(e) => match e.raw_os_error() {
             Some(libc::ENOENT | libc::ENOTDIR | libc::ELOOP) => Ok(None),
             // Um disco que outra pessoa montou só para ela, em que nem o administrador entra.
@@ -130,7 +166,7 @@ fn folder(path: &[u8]) -> io::Result<(OwnedFd, Fact)> {
         Err(e) if e.raw_os_error() == Some(libc::EPERM) => open(path, flags)?,
         folder => folder?,
     };
-    let own = fact(last(path), &ask(&folder, c"")?);
+    let own = about(&folder, last(path))?;
     Ok((folder, own))
 }
 
@@ -210,7 +246,7 @@ fn entries(raw: &[u8]) -> impl Iterator<Item = (u8, &CStr)> {
 fn add(out: &mut Listing, folder: &OwnedFd, name: &CStr, is_dir: bool) {
     let bytes = name.to_bytes();
     let fact = match ask(folder, name) {
-        Ok(raw) => fact(bytes, &raw),
+        Ok(raw) => fact(bytes, &raw, is_shut(&raw, folder, bytes)),
         // Já saiu, e o aviso disso está a caminho.
         Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return,
         // Está ali, mesmo que não dê para saber mais nada, como um disco que outra pessoa montou só para ela.
@@ -254,6 +290,67 @@ mod tests {
     impl Drop for Temp {
         fn drop(&mut self) {
             _ = fs::remove_dir_all(std::ffi::OsStr::from_bytes(&self.0));
+        }
+    }
+
+    /// Uma regra que nega tudo à conta 61002, no formato em que o sistema a guarda: a versão e, de cada linha, para quem é, o que pode e o número.
+    fn deny(folder: &std::path::Path) {
+        let mut rules = 2u32.to_le_bytes().to_vec();
+        let none = u32::MAX;
+        for (who, can, id) in [
+            (1u16, 7u16, none),
+            (2, 0, 61_002),
+            (4, 5, none),
+            (16, 5, none),
+            (32, 5, none),
+        ] {
+            rules.extend(who.to_le_bytes());
+            rules.extend(can.to_le_bytes());
+            rules.extend(id.to_le_bytes());
+        }
+        let path = text(folder.as_os_str().as_bytes()).unwrap();
+        let name = c"system.posix_acl_access".as_ptr();
+        // SAFETY: os textos terminam em zero, e o tamanho informado é o das regras.
+        let ok =
+            unsafe { libc::setxattr(path.as_ptr(), name, rules.as_ptr().cast(), rules.len(), 0) };
+        check(ok.into()).unwrap();
+    }
+
+    /// Quem lista a pasta de cima e quem pergunta por ela precisam dizer a mesma coisa, ou o serviço acharia que ela mudou a cada comparação.
+    #[test]
+    fn pasta_que_nem_todos_abrem_fica_anotada() {
+        let temp = Temp::new("fechadas");
+        let folders = [
+            ("aberta", 0o755, false),
+            ("de todos", 0o1777, false),
+            ("de um grupo", 0o750, true),
+            ("de uma conta", 0o700, true),
+            ("negada a uma conta", 0o755, true),
+            ("só de passagem", 0o711, true),
+        ];
+        for (name, mode, _) in folders {
+            fs::create_dir(temp.at(name)).unwrap();
+            fs::set_permissions(temp.at(name), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        deny(&temp.at("negada a uma conta"));
+        fs::write(temp.at("arquivo"), "").unwrap();
+        fs::set_permissions(temp.at("arquivo"), fs::Permissions::from_mode(0o600)).unwrap();
+        let mut reader = Reader::new(Arc::default());
+        let (_, read) = reader.list(&temp.0).unwrap();
+        let shut: HashSet<&[u8]> = read
+            .items()
+            .filter(|item| item.data.attributes & SHUT != 0)
+            .map(|item| item.name)
+            .collect();
+        assert!(!shut.contains(&b"arquivo"[..]));
+        for (name, _, is_shut) in folders {
+            let path = join(&temp.0, name.as_bytes());
+            let alone = stat(&path).unwrap().unwrap();
+            let (own, _) = reader.list(&path).unwrap();
+            assert_eq!(shut.contains(name.as_bytes()), is_shut, "{name}");
+            for fact in [alone, own] {
+                assert_eq!(fact.data.attributes & SHUT != 0, is_shut, "{name}");
+            }
         }
     }
 

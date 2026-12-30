@@ -5,6 +5,7 @@
 mod kept;
 
 use self::kept::{Draft, Kept};
+use crate::attributes::KEPT;
 use crate::build::hash;
 use crate::calendar::{self, Calendar, Day};
 use crate::catalog::{Catalog, Fresh};
@@ -142,6 +143,9 @@ impl Reading {
 /// Diz se uma pessoa pode ver o que há nesta pasta.
 pub type Sight = Box<dyn Fn(&str) -> bool>;
 
+/// Diz, de cada uma destas pastas, se uma pessoa pode ver o que há dentro dela.
+pub type Gate = Box<dyn Fn(&[Vec<u8>]) -> Vec<bool>>;
+
 /// Quem está do outro lado do canal.
 pub trait Caller: Read + Write {
     /// Um número só desta pessoa, ou nada se não der para saber. Só pode ser perguntado depois da primeira mensagem.
@@ -152,6 +156,11 @@ pub trait Caller: Read + Write {
 
     /// Quem diz se esta pessoa pode ver o que há numa pasta deste computador. Também só depois da primeira mensagem.
     fn sight(&self) -> Option<Sight>;
+
+    /// Quem diz o que as buscas desta pessoa não podem mostrar. Nada se elas podem mostrar tudo.
+    fn gate(&self) -> Option<Gate> {
+        None
+    }
 }
 
 struct State<S> {
@@ -495,6 +504,7 @@ impl<S: Source> Engine<S> {
             };
             if !is_known {
                 session.owner = stream.owner();
+                session.gate = stream.gate();
                 is_known = true;
             }
             let reply = match &request.ask {
@@ -829,6 +839,41 @@ impl Found {
 /// Quantos itens são percorridos de cada vez, para não copiar a lista inteira.
 const STRETCH: usize = 1 << 14;
 
+/// As pastas em que uma pessoa não pode ver nada, na numeração do catálogo.
+#[derive(Default)]
+struct Shut {
+    /// De que catálogo é esta resposta, e de quando nele.
+    at: Option<(u64, u64)>,
+    folders: Vec<usize>,
+}
+
+/// De quantas pastas se pergunta de cada vez, para os caminhos delas não encherem a memória.
+const ASKED: usize = 4096;
+
+impl Shut {
+    /// Pergunta de novo só depois que alguma pasta mudou. Devolve se a resposta é outra.
+    fn update(&mut self, catalog: &Catalog, epoch: u64, gate: Option<&Gate>) -> bool {
+        let now = Some((epoch, catalog.fences()));
+        if self.at == now {
+            return false;
+        }
+        let mut out = catalog.trashes();
+        if let Some(gate) = gate {
+            for some in catalog.shut_folders().chunks(ASKED) {
+                let paths: Vec<Vec<u8>> = some.iter().map(|folder| catalog.path(*folder)).collect();
+                let all = some.iter().zip(gate(&paths));
+                out.extend(
+                    all.filter(|(_, is_open)| !is_open)
+                        .map(|(folder, _)| *folder),
+                );
+            }
+        }
+        let folders = out.into_iter().map(|folder| catalog.slot(folder)).collect();
+        self.at = now;
+        std::mem::replace(&mut self.folders, folders) != self.folders
+    }
+}
+
 /// A busca em andamento de uma janela.
 #[derive(Default)]
 struct Session {
@@ -840,6 +885,9 @@ struct Session {
     selection: Selection,
     /// Quem está perguntando.
     owner: Option<u64>,
+    /// Quem diz o que ela não pode ver, e a última resposta.
+    gate: Option<Gate>,
+    shut: Shut,
     parcel: Option<Parcel>,
     /// As posições que a janela já ditou e que ainda não valem.
     draft: Draft,
@@ -976,10 +1024,12 @@ impl Session {
             | Ask::News => return Reply::Gone,
         }
 
-        let is_current = self
-            .found
-            .as_ref()
-            .is_some_and(|f| f.is_current(catalog.version(), calendar::today()));
+        let is_other = self.shut.update(catalog, epoch, self.gate.as_ref());
+        let is_current = !is_other
+            && self
+                .found
+                .as_ref()
+                .is_some_and(|f| f.is_current(catalog.version(), calendar::today()));
         let is_shown = |f: &Option<Found>| f.as_ref().is_some_and(|f| f.number == request.list);
         // A janela já mostra a lista nova, e uma ordenação inteira pesa.
         if is_refresh && is_shown(&self.found) {
@@ -1084,7 +1134,8 @@ impl Session {
         let query = Query::read_as(&self.search.text, self.search.manners, &calendar)
             .only(self.search.kind)
             .without(&self.search.without)
-            .hiding(self.not_mine(catalog));
+            .hiding(self.not_mine(catalog))
+            .shutting(&self.shut.folders);
         let hits = catalog.search(&query);
         let (len, most) = (hits.len(), query.most().unwrap_or(usize::MAX));
         // Os que ficam são os primeiros que a pessoa veria, e na ordem inversa eles estão no fim.
@@ -1138,7 +1189,7 @@ fn row(catalog: &Catalog, item: u32) -> Row {
         created: data.created,
         accessed: data.accessed,
         seen: data.seen,
-        attributes: data.attributes,
+        attributes: data.attributes & KEPT,
         name,
         folder: if parent == item {
             Vec::new()

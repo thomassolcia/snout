@@ -4,9 +4,11 @@
 //!
 //! Uma mudança do diário nunca é aplicada pelo que ela diz, e sim consultando como o arquivo está agora. Isso dispensa simular renomeações e hard links passo a passo, e repetir uma mudança não faz mal. Se a consulta enxergar um estado mais novo que a mudança, as próximas linhas do diário acertam o que faltar.
 
+mod fences;
 mod named;
 
 pub use self::named::{Children, Fact};
+use crate::attributes::{KEPT, SHUT};
 use crate::build::{Builder, Data, Entry, Moment, NONE, hash};
 use crate::fold::folded;
 use crate::index::{Index, View, VolumeInfo};
@@ -118,6 +120,8 @@ pub struct Catalog {
     /// Registros que ainda não têm onde ficar: a pasta deles não chegou, ou ainda está dentro deles.
     waiting: BTreeMap<(u8, u32), u32>,
     version: u64,
+    /// Muda quando uma pasta entra, sai, troca de lugar ou passa a ser aberta a outras pessoas.
+    fences: u64,
 }
 
 /// Um nome do disco e um escrito por alguém. O do disco pode nem ser um texto válido, e aí não é igual a nenhum.
@@ -155,6 +159,7 @@ impl Catalog {
             buried: HashMap::new(),
             waiting: BTreeMap::new(),
             version: 0,
+            fences: 0,
         })
     }
 
@@ -313,7 +318,13 @@ impl Catalog {
         }
     }
 
+    /// Só os que uma pessoa pode ver.
     pub fn attributes(&self, item: u32) -> u32 {
+        self.marks_of(item) & KEPT
+    }
+
+    /// Os atributos com as anotações que são só do índice.
+    fn marks_of(&self, item: u32) -> u32 {
         if item & RECENT != 0 || bit(&self.touched, item) {
             self.facts(item).attributes
         } else {
@@ -322,10 +333,12 @@ impl Catalog {
     }
 
     fn store(&mut self, item: u32, data: Data) {
-        if self.facts(item) == data {
+        let before = self.facts(item);
+        if before == data {
             return;
         }
         self.version += 1;
+        self.fences += ((before.attributes ^ data.attributes) & SHUT != 0) as u64;
         if item & RECENT != 0 {
             self.recent[(item & !RECENT) as usize].data = data;
             return;
@@ -578,6 +591,7 @@ impl Catalog {
             return;
         }
         self.version += 1;
+        self.fences += self.is_dir(item) as u64;
         self.renamed.remove(&item);
         self.grow(self.parent(item), -(self.data(item).0 as i64));
         if item & RECENT == 0 {
@@ -601,6 +615,7 @@ impl Catalog {
             return false;
         }
         self.version += 1;
+        self.fences += self.is_dir(item) as u64;
         self.revived.insert(item, self.version);
         self.removed[item as usize >> 6] &= !(1 << (item & 63));
         self.grow(self.parent(item), self.data(item).0 as i64);
@@ -634,6 +649,7 @@ impl Catalog {
 
     fn insert(&mut self, mut new: Recent) -> u32 {
         self.version += 1;
+        self.fences += new.is_dir as u64;
         new.born = self.version;
         let (parent, size) = (new.parent, new.data.size as i64);
         let key = (new.volume, new.record);
@@ -1081,6 +1097,7 @@ impl Catalog {
             is_new |= (data.size, data.modified) != (before.size, before.modified);
         }
         data.seen = if is_new { now } else { before.seen };
+        self.doubt_fence(item);
         self.store(item, data);
         self.grow(self.parent(item), data.size as i64 - before.size as i64);
     }

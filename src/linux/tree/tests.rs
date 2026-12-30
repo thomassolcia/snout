@@ -2,13 +2,20 @@
 
 use super::*;
 use crate::catalog::Fact;
+use crate::chosen::Selection;
 use crate::linux::trail::Key;
 use crate::linux::trail::tests::{ROOT, World, rows};
 use crate::listing::Listing;
-use crate::server::Engine;
+use crate::protocol::{
+    Ask, MAX_REPLY, MAX_REQUEST, Reply, Request, Search, read_message, write_message,
+};
+use crate::server::{Caller, Engine, Gate, Sight};
 use crate::simulation::temp_index;
+use crate::slash::SLASH;
 use std::collections::HashSet;
+use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Clone)]
@@ -110,7 +117,156 @@ impl Service {
         let expected = self.fake.world().rows();
         self.engine
             .look(|catalog, _| assert_eq!(rows(catalog), expected, "{context}"));
+        for who in [None, Some(1), Some(2)] {
+            let seen = self.fake.world().seen_by(who);
+            let found = self.open(who, |window| window.find(""));
+            assert_eq!(found, seen, "{context}, conta {who:?}");
+        }
         self.fake.world().restless = restless;
+    }
+
+    /// Uma janela desta conta, ou do administrador, que continua na mesma conversa enquanto o disco muda.
+    fn open<R>(&self, who: Option<u32>, using: impl FnOnce(&mut Line) -> R) -> R {
+        let ((ask, asked), (tell, told)) = (channel(), channel());
+        let line = |to, from| Line {
+            to,
+            from,
+            left: Vec::new(),
+        };
+        let mut server = Counter {
+            line: line(tell, asked),
+            who,
+            fake: self.fake.clone(),
+        };
+        std::thread::scope(|s| {
+            s.spawn(move || self.engine.serve(&mut server).unwrap());
+            using(&mut line(ask, told))
+        })
+    }
+
+    /// Espera o serviço alcançar o disco.
+    fn settle(&self) {
+        self.engine.tick();
+        while self.engine.is_behind() || !self.fake.world().notes.is_empty() {
+            self.engine.tick();
+        }
+    }
+}
+
+/// Uma ponta de um canal que só existe na memória.
+struct Line {
+    to: Sender<Vec<u8>>,
+    from: Receiver<Vec<u8>>,
+    left: Vec<u8>,
+}
+
+impl Read for Line {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.left.is_empty() {
+            self.left = self.from.recv().unwrap_or_default();
+        }
+        let len = buf.len().min(self.left.len());
+        buf[..len].copy_from_slice(&self.left[..len]);
+        self.left.drain(..len);
+        Ok(len)
+    }
+}
+
+impl Write for Line {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        // Quem perguntou pode já ter ido embora.
+        _ = self.to.send(buf.to_vec());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Line {
+    /// Os caminhos do que esta busca acha.
+    fn find(&mut self, text: &str) -> Vec<String> {
+        let search = Search {
+            text: text.into(),
+            ..Search::default()
+        };
+        self.ask(Ask::Search(search), 0).unwrap().1
+    }
+
+    /// O número da lista e os caminhos dela, ou nada se a que está na tela continua valendo.
+    fn ask(&mut self, ask: Ask, list: u64) -> Option<(u64, Vec<String>)> {
+        let request = Request {
+            ask,
+            list,
+            first: 0,
+            count: 1000,
+        };
+        let request = request.encode();
+        assert!(request.len() <= MAX_REQUEST);
+        write_message(self, &request).unwrap();
+        let reply = read_message(self, MAX_REPLY).unwrap().unwrap();
+        let results = match Reply::decode(&reply) {
+            Some(Reply::Results(results)) => results,
+            Some(Reply::Same) => return None,
+            other => panic!("esperava resultados e veio {other:?}"),
+        };
+        assert_eq!(results.total as usize, results.rows.len());
+        let text = |raw: &[u8]| String::from_utf8(raw.to_vec()).unwrap();
+        let path = |row: &crate::protocol::Row| match text(&row.name) {
+            // A raiz não tem nome, e está nela mesma.
+            name if name.is_empty() => name,
+            name => format!("{}{SLASH}{name}", text(&row.folder)),
+        };
+        let mut paths: Vec<String> = results.rows.iter().map(path).collect();
+        paths.sort();
+        Some((results.list, paths))
+    }
+}
+
+/// O lado do serviço, que sabe com quem está falando.
+struct Counter {
+    line: Line,
+    who: Option<u32>,
+    fake: Fake,
+}
+
+impl Read for Counter {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.line.read(buf)
+    }
+}
+
+impl Write for Counter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.line.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Caller for Counter {
+    fn owner(&self) -> Option<u64> {
+        self.who.map(u64::from)
+    }
+
+    fn is_admin(&self) -> bool {
+        self.who.is_none()
+    }
+
+    fn sight(&self) -> Option<Sight> {
+        None
+    }
+
+    fn gate(&self) -> Option<Gate> {
+        let (who, fake) = (self.who?, self.fake.clone());
+        Some(Box::new(move |folders| {
+            let world = fake.world();
+            let is_open = |folder: &Vec<u8>| world.can_open(folder, who);
+            folders.iter().map(is_open).collect()
+        }))
     }
 }
 
@@ -268,4 +424,185 @@ fn o_que_passou_a_ficar_de_fora_some_da_busca() {
     service.finish("agora de fora");
     let count = service.engine.look(|catalog, _| rows(catalog).len());
     assert_eq!(count, 3);
+}
+
+fn paths(all: &[&str]) -> Vec<String> {
+    let slash = SLASH.to_string();
+    all.iter().map(|path| path.replace('/', &slash)).collect()
+}
+
+/// Nem pelo nome, nem perguntando o que há numa pasta que está à vista, nem procurando outro igual.
+#[test]
+fn conta_nao_descobre_o_que_ha_na_pasta_de_outra() {
+    let mut world = World::new(7);
+    let home = world.make(ROOT, "casa", true);
+    let ana = world.make(home, "ana", true);
+    let deep = world.make(ana, "fundo", true);
+    world.make(deep, "segredo.txt", false);
+    world.make(ana, "carta.txt", false);
+    let bia = world.make(home, "bia", true);
+    world.make(bia, "carta.txt", false);
+    world.shut(ana, Some(1));
+    world.shut(bia, Some(2));
+    let service = Service::new(world);
+    service.settle();
+    let asks = [
+        ("segredo", &["/casa/ana/fundo/segredo.txt"][..]),
+        ("contém:segredo*", &["/casa/ana/fundo"]),
+        (
+            "descendente:segredo*",
+            &["", "/casa", "/casa/ana", "/casa/ana/fundo"],
+        ),
+        ("dupe:", &["/casa/ana/carta.txt", "/casa/bia/carta.txt"]),
+        (
+            "abaixo:ana",
+            &[
+                "/casa/ana/carta.txt",
+                "/casa/ana/fundo",
+                "/casa/ana/fundo/segredo.txt",
+            ],
+        ),
+    ];
+    service.open(None, |window| {
+        for (text, found) in asks {
+            assert_eq!(window.find(text), paths(found), "administrador, {text}");
+        }
+    });
+    service.open(Some(1), |window| {
+        for (text, found) in asks {
+            let found = if text == "dupe:" { &[][..] } else { found };
+            assert_eq!(window.find(text), paths(found), "a dona, {text}");
+        }
+    });
+    service.open(Some(2), |window| {
+        for (text, _) in asks {
+            assert_eq!(window.find(text), [""; 0], "{text}");
+        }
+        // O nome da pasta está à vista para quem abre a de cima.
+        assert_eq!(window.find("ana"), paths(&["/casa/ana"]));
+        assert_eq!(window.find("carta"), paths(&["/casa/bia/carta.txt"]));
+    });
+}
+
+/// A janela continua aberta enquanto as pastas se abrem, se fecham e trocam de lugar.
+#[test]
+fn conta_deixa_de_ver_a_pasta_assim_que_ela_se_fecha() {
+    let mut world = World::new(8);
+    let ana = world.make(ROOT, "ana", true);
+    let trip = world.make(ana, "viagem", true);
+    world.make(trip, "foto.jpg", false);
+    let service = Service::new(world);
+    service.settle();
+    service.open(Some(2), |window| {
+        let search = Search {
+            text: "foto".into(),
+            ..Search::default()
+        };
+        let (mut list, mut shown) = window.ask(Ask::Search(search), 0).unwrap();
+        let mut check = |context: &str, change: &dyn Fn(&mut World), found: &[&str]| {
+            change(&mut service.fake.world());
+            service.settle();
+            // A lista que já está na tela se refaz sozinha, depois de um descanso.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let new = window.ask(Ask::Refresh(Selection::default()), list);
+                (list, shown) = new.unwrap_or((list, std::mem::take(&mut shown)));
+                if shown == paths(found) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "{context}: {shown:?}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let (inside, outside) = (&["/ana/viagem/foto.jpg"][..], &["/viagem/foto.jpg"][..]);
+        check("aberta a todos", &|_| (), inside);
+        check("fechada", &|world| world.shut(ana, Some(1)), &[]);
+        check("aberta de novo", &|world| world.shut(ana, None), inside);
+        check("fechada outra vez", &|world| world.shut(ana, Some(1)), &[]);
+        check(
+            "saiu dela",
+            &|world| world.rename(trip, ROOT, "viagem", None),
+            outside,
+        );
+        check("só a de dentro", &|world| world.shut(trip, Some(1)), &[]);
+        check("agora é minha", &|world| world.shut(trip, Some(2)), outside);
+        check(
+            "voltou",
+            &|world| world.rename(trip, ana, "viagem", None),
+            &[],
+        );
+        check("a de fora se abriu", &|world| world.shut(ana, None), inside);
+        // Com a numeração nova, a resposta de antes fala de outras pastas.
+        service.engine.merge_after(0);
+        check("índice novo", &|world| world.shut(ana, Some(1)), &[]);
+        assert!(service.engine.epoch() > 0, "o índice não foi gravado");
+    });
+}
+
+/// O que foi para a Lixeira some das buscas de todos, e a pasta dela continua à vista.
+#[test]
+#[cfg(any(unix, snout_unix))]
+fn o_que_esta_na_lixeira_nao_aparece() {
+    let mut world = World::new(9);
+    let path = |world: &mut World, at: Key, names: &[&str]| {
+        names.iter().fold(at, |at, name| world.make(at, name, true))
+    };
+    let mut trashes = Vec::new();
+    for names in [
+        &["ana", ".local", "share", "Trash"][..],
+        &["pen", ".Trash-1000"],
+        &["disco", ".Trash", "1000"],
+    ] {
+        let trash = path(&mut world, ROOT, names);
+        world.make(trash, "info", true);
+        trashes.push(world.make(trash, "files", true));
+    }
+    // Estas só têm o nome parecido.
+    let games = world.make(ROOT, "jogos", true);
+    let fake = world.make(games, "Trash", true);
+    world.make(fake, "foto.jpg", false);
+    let other = world.make(games, "Trash-1", true);
+    for name in ["info", "files"] {
+        world.make(other, name, true);
+    }
+    world.make(other, "foto.jpg", false);
+    let photo = world.make(ROOT, "foto.jpg", false);
+    let service = Service::new(world);
+    service.settle();
+    for who in [None, Some(1)] {
+        service.open(who, |window| {
+            let kept = ["/jogos/Trash-1/foto.jpg", "/jogos/Trash/foto.jpg"];
+            let all = ["/foto.jpg", kept[0], kept[1]];
+            assert_eq!(window.find("foto"), all);
+            for trash in &trashes {
+                let mut move_to = |folder: Key| {
+                    service.fake.world().rename(photo, folder, "foto.jpg", None);
+                    service.settle();
+                    window.find("foto")
+                };
+                assert_eq!(move_to(*trash), kept, "apagada");
+                assert_eq!(move_to(ROOT), all, "devolvida ao lugar");
+            }
+            assert_eq!(window.find("files"), ["/jogos/Trash-1/files"]);
+            let folders = [
+                "/ana/.local/share/Trash",
+                "/jogos/Trash",
+                "/jogos/Trash-1",
+                "/pen/.Trash-1000",
+            ];
+            assert_eq!(window.find("pasta:trash !exato:.trash"), folders);
+        });
+    }
+    // Uma que acabou de nascer, com alguém olhando.
+    service.open(None, |window| {
+        let mut world = service.fake.world();
+        let trash = path(&mut world, ROOT, &["bia", "Trash"]);
+        world.make(trash, "info", true);
+        let files = world.make(trash, "files", true);
+        world.rename(photo, files, "foto.jpg", None);
+        drop(world);
+        service.settle();
+        let kept = ["/jogos/Trash-1/foto.jpg", "/jogos/Trash/foto.jpg"];
+        assert_eq!(window.find("foto"), kept);
+    });
 }

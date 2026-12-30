@@ -6,12 +6,18 @@ use crate::bits::{BitVec, BitVecBuf, Packed, PackedBuf};
 use crate::build::{Data, Moment};
 use crate::map::Map;
 use crate::names::{BLOCK, Names};
+use crate::slash::IS_UNIX;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::ops::Range;
 use std::path::Path;
 
-const MAGIC: [u8; 8] = *b"SNOUT\0\0\x02";
+/// O número do fim muda com o formato. O do Linux é outro porque lá as pastas dizem se são abertas a todos, e um índice de antes disso mostraria tudo a qualquer conta.
+const MAGIC: [u8; 8] = if IS_UNIX {
+    *b"SNOUT\0\0\x03"
+} else {
+    *b"SNOUT\0\0\x02"
+};
 /// Quantidade de blocos crus no arquivo, contando a lista de volumes.
 const RAWS: usize = 36;
 

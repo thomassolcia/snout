@@ -43,6 +43,11 @@ pub fn attend(folder: &Path, pipe: &str) -> io::Result<()> {
     let stops = hold_signals()?;
     std::fs::create_dir_all(folder)?;
     let source = Tree::new(Linux::new(log)?, log);
+    if let Err(e) = super::account::can_be_others() {
+        log(&format!(
+            "folders that are not open to everyone will only show up for root: {e}"
+        ));
+    }
     // O canal vem antes do índice, para quem busca saber que o serviço existe e está trabalhando.
     let mut listener = Listener::new(pipe)?;
     let engine: &'static Engine<Tree<Linux>> =

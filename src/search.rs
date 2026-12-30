@@ -51,6 +51,8 @@ pub struct Query {
     without: Vec<String>,
     /// Pastas que quem busca nem pode saber que existem, na numeração do catálogo.
     hidden: Vec<usize>,
+    /// Pastas que quem busca vê, mas sem nada do que há dentro delas.
+    shut: Vec<usize>,
 }
 
 /// Quais arquivos de cada grupo de iguais contam para um termo.
@@ -1211,6 +1213,12 @@ impl Query {
         self
     }
 
+    /// Esconde o que há dentro destas pastas, e deixa à vista o nome de cada uma.
+    pub(crate) fn shutting(mut self, folders: &[usize]) -> Self {
+        self.each_inside(&mut |query| query.shut = folders.to_vec());
+        self
+    }
+
     /// Esta busca e as que há dentro dela. O que uma não pode ver as outras também não podem: um `contém:repetidos:` diria que existe um igual lá.
     fn each_inside(&mut self, change: &mut dyn FnMut(&mut Self)) {
         change(self);
@@ -1722,7 +1730,6 @@ impl Catalog {
     }
 
     pub fn search(&self, query: &Query) -> Hits {
-        let v = self.view();
         let marks = self.marks(query);
         let clauses = query.clauses();
         let has = |is_it: fn(&Test) -> bool| clauses.iter().any(|clause| is_it(&clause.test));
@@ -1744,12 +1751,17 @@ impl Catalog {
         for (word, removed) in words.iter_mut().zip(&self.removed) {
             *word &= !removed;
         }
-        let out = self.outside(query);
+        let (out, whole) = self.outside(query);
         self.leave_out(&out, &mut words);
         for (i, is_in) in recent.iter_mut().enumerate() {
-            let is_out =
-                || out.has(v.folders + i) || out.has(self.parent_slot(Self::recent_ref(i)));
+            let is_out = || out.has(self.parent_slot(Self::recent_ref(i)));
             *is_in = *is_in && self.recent[i].alive && !is_out();
+        }
+        for folder in whole.into_iter().map(|slot| self.slot_ref(slot)) {
+            match Self::as_recent(folder) {
+                Some(at) => recent[at] = false,
+                None => words[folder as usize / 64] &= !(1 << (folder & 63)),
+            }
         }
         if !query.late.is_empty() {
             let found = Found { words, recent };
@@ -2112,11 +2124,12 @@ impl Catalog {
         left.for_each(|(name, _)| settle(name, &mut Vec::new()));
     }
 
-    /// As pastas que ficam fora desta busca e tudo o que há dentro delas.
-    fn outside(&self, query: &Query) -> Covered {
-        let mut found = self.folders_at(&query.without);
-        found.extend(&query.hidden);
-        self.all_in(found)
+    /// As pastas em que tudo o que há fica fora desta busca, e quais delas também ficam.
+    fn outside(&self, query: &Query) -> (Covered, Vec<usize>) {
+        let mut whole = self.folders_at(&query.without);
+        whole.extend(&query.hidden);
+        let all = [&whole[..], &query.shut].concat();
+        (self.all_in(all), whole)
     }
 
     /// Estas pastas e tudo o que há dentro delas.
@@ -2129,12 +2142,11 @@ impl Catalog {
         self.spread(state)
     }
 
-    /// Apaga de um mapa de achados os que estão nestas pastas.
+    /// Apaga de um mapa de achados os que estão dentro destas pastas.
     fn leave_out(&self, out: &Covered, words: &mut [u64]) {
         let Covered(Some(inside)) = out else {
             return;
         };
-        let v = self.view();
         let size = words.len().div_ceil(threads()).max(256);
         std::thread::scope(|s| {
             for (part, words) in words.chunks_mut(size).enumerate() {
@@ -2144,9 +2156,7 @@ impl Catalog {
                         while left != 0 {
                             let bit = left.isolate_lowest_one();
                             let item = (part * size + i) * 64 + left.trailing_zeros() as usize;
-                            let is_out = inside[self.parent_slot(item as u32)]
-                                || (v.folder.get(item) && inside[v.folder.rank(item)]);
-                            if is_out {
+                            if inside[self.parent_slot(item as u32)] {
                                 *word ^= bit;
                             }
                             left ^= bit;
