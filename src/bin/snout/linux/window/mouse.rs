@@ -1,5 +1,6 @@
 //! O que o mouse faz em cada parte da janela.
 
+use super::super::view::gives;
 use super::*;
 
 impl Window {
@@ -339,6 +340,9 @@ impl Window {
         if button != Button::Left {
             return;
         }
+        if self.held_column().is_some() {
+            self.freeze();
+        }
         let pressed = std::mem::take(&mut self.pressed);
         self.is_dirty = true;
         if let Some(layer) = self.over.filter(|layer| *layer > 0) {
@@ -400,13 +404,36 @@ impl Window {
         self.is_dirty = true;
     }
 
-    pub(super) fn take_split(&mut self, column: usize, count: u32) {
-        // As larguras passam a ser as que estão na tela, senão a primeira puxada daria um pulo.
+    /// As larguras passam a ser as que estão na tela, senão a coluna daria um pulo ao ser pega e outro ao ser solta.
+    fn freeze(&mut self) {
+        let zoom = self.zoom as i32;
         for (at, area) in &self.places.columns {
-            self.settings.widths[*at] = (area.w * 120 + self.zoom as i32 / 2) / self.zoom as i32;
+            self.settings.widths[*at] = (area.w * 120 + zoom / 2) / zoom;
         }
+    }
+
+    /// Dá esta largura a uma coluna, até onde ela pode ir. O nome e a pasta trocam espaço entre si, e a que cede para no mínimo dela.
+    fn widen(&mut self, column: usize, wide: i32) {
+        let (mut least, mut most) = (NAME_LEAST, MOST_WIDE as i32);
+        if gives(column) {
+            let others = self.places.columns.iter().filter(|(at, _)| *at != column);
+            let taken = others.map(|(at, area)| {
+                if gives(*at) {
+                    self.px(COLUMN_LEAST)
+                } else {
+                    area.w
+                }
+            });
+            least = COLUMN_LEAST;
+            most = (self.places.slide.w - taken.sum::<i32>()) * 120 / self.zoom as i32;
+        }
+        self.settings.widths[column] = wide.clamp(least, most.max(least));
+    }
+
+    pub(super) fn take_split(&mut self, column: usize, count: u32) {
+        self.freeze();
         if count == 2 {
-            self.settings.widths[column] = self.snug(column).clamp(NAME_LEAST, MOST_WIDE as i32);
+            self.widen(column, self.snug(column));
         }
         let place = self.places.columns.iter().find(|(at, _)| *at == column);
         let right = place.map_or(0, |(_, area)| area.right());
@@ -418,13 +445,7 @@ impl Window {
         let place = self.places.columns.iter().find(|(at, _)| *at == column);
         let Some((_, area)) = place else { return };
         let wide = (self.mouse.0 - self.grab) as i32 - area.x;
-        let wide = wide * 120 / self.zoom as i32;
-        let least = if column == 0 {
-            COLUMN_LEAST
-        } else {
-            NAME_LEAST
-        };
-        self.settings.widths[column] = wide.clamp(least, MOST_WIDE as i32);
+        self.widen(column, wide * 120 / self.zoom as i32);
         self.is_dirty = true;
     }
 

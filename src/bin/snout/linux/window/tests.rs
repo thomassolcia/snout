@@ -460,6 +460,22 @@ fn coluna_puxada_para_onde_o_mouse_foi() {
         assert_eq!(stage.window.places.columns[0].1.right(), right + by);
     }
     stage.hear(News::Release(Button::Left));
+    // Soltar não pode mudar o que o mouse deixou.
+    assert_eq!(stage.window.places.columns[0].1.right(), right - 60);
+    stage.window.click = None;
+    stage.click(at(right - 60));
+    assert_eq!(stage.window.places.columns[0].1.right(), right - 60);
+    stage.window.click = None;
+    // Puxada para longe demais, para no que a outra que cede ainda pode dar.
+    stage.point(at(right - 60));
+    stage.hear(News::Press(Button::Left));
+    stage.point(at(5000));
+    stage.hear(News::Release(Button::Left));
+    let places = &stage.window.places;
+    assert_eq!(places.columns[1].1.w, stage.window.px(COLUMN_LEAST));
+    assert!(stage.window.slider().is_none());
+    let right = places.columns[0].1.right() + 60;
+    stage.window.click = None;
     // Não some nem puxada até a borda, e o que não cabe mais se alcança rolando.
     stage.point(at(right - 60));
     stage.hear(News::Press(Button::Left));
@@ -508,6 +524,20 @@ fn painel_segura_o_teclado_e_fecha_com_um_clique_fora() {
     stage.click(Area::new(20, stage.window.places.list.below() - 10, 0, 0));
     assert!(stage.window.panel.is_none());
     assert!(!stage.window.is_over);
+}
+
+#[test]
+fn roda_com_ctrl_muda_o_texto_e_com_shift_anda_para_o_lado() {
+    let mut stage = Stage::new("roda", 1000);
+    let row = stage.window.row();
+    stage.hear(News::Hold([4, 0, 0, 0]));
+    stage.hear(News::Wheel(-3.0));
+    assert!(stage.window.row() > row && stage.window.top == 0.0);
+    stage.window.settings.widths[2] = 1500;
+    stage.draw();
+    stage.hear(News::Hold([1, 0, 0, 0]));
+    stage.hear(News::Wheel(3.0));
+    assert!(stage.window.left > 0 && stage.window.top == 0.0);
 }
 
 #[test]

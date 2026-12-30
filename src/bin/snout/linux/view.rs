@@ -51,6 +51,11 @@ fn fit(widths: &[i32], gap: i32, more: i32, room: i32) -> usize {
     widths.iter().take_while(is_in).count()
 }
 
+/// Se é uma das que dividem o que sobra da largura da lista.
+pub fn gives(column: usize) -> bool {
+    column == NAME || column == FOLDER
+}
+
 /// A largura de cada coluna que aparece. O nome e a pasta dividem o que sobra ou o que falta, e a que está sendo puxada fica como a pessoa a deixou.
 pub fn spread(
     widths: &[i32; COLUMNS],
@@ -61,7 +66,7 @@ pub fn spread(
     let shown = (0..COLUMNS).filter(|at| is_shown(*at));
     let mut out: Vec<(usize, i32)> = shown.map(|at| (at, widths[at])).collect();
     let mut spare = room - out.iter().map(|(_, wide)| wide).sum::<i32>();
-    let can_give = |at: usize| (at == NAME || at == FOLDER) && held != Some(at);
+    let can_give = |at: usize| gives(at) && held != Some(at);
     let giving: i32 = out.iter().filter(|c| can_give(c.0)).map(|c| c.1).sum();
     let mut left = giving;
     // A última recebe o que o arredondamento das outras deixou.
