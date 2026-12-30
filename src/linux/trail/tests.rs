@@ -180,7 +180,7 @@ impl World {
         at == of
     }
 
-    fn delete(&mut self, at: Key) {
+    pub fn delete(&mut self, at: Key) {
         for child in self.children(at) {
             self.delete(child);
         }
@@ -597,6 +597,12 @@ impl Service {
         while self.audit(world) {}
         assert!(!self.trail.is_behind());
         assert_eq!(rows(self.catalog()), world.rows(), "{context}");
+        for folder in self.trail.diary.folders() {
+            let path = String::from_utf8_lossy(folder);
+            let catalog = self.catalog.as_ref().unwrap();
+            let is_known = catalog.folder_of(folder).is_some();
+            assert!(is_known, "{context}: ainda fala de {path}");
+        }
         world.restless = restless;
     }
 }

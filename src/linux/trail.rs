@@ -5,6 +5,7 @@
 #[cfg(test)]
 pub(in crate::linux) mod tests;
 
+use super::diary::{self, Diary};
 use crate::build::{Builder, Data, Entry, Moment};
 use crate::catalog::{Catalog, Children, Fact};
 use crate::index::VolumeInfo;
@@ -104,6 +105,8 @@ struct Audit {
 struct Todo {
     stack: Vec<u32>,
     all: HashSet<u32>,
+    /// As que já estavam no disco, e só agora entraram no catálogo. O que há nelas não é novidade.
+    old: HashSet<u32>,
 }
 
 impl Todo {
@@ -113,10 +116,11 @@ impl Todo {
         }
     }
 
-    fn pop(&mut self) -> Option<u32> {
+    /// A próxima, e se ela já estava no disco.
+    fn pop(&mut self) -> Option<(u32, bool)> {
         let folder = self.stack.pop()?;
         self.all.remove(&folder);
-        Some(folder)
+        Some((folder, self.old.remove(&folder)))
     }
 
     fn contains(&self, folder: u32) -> bool {
@@ -130,6 +134,7 @@ impl Todo {
                 self.stack.push(folder);
             } else {
                 self.all.remove(&folder);
+                self.old.remove(&folder);
             }
         }
     }
@@ -144,6 +149,8 @@ pub struct Trail {
     doubtful: Vec<u32>,
     /// As que precisam ser comparadas com o disco, com tudo o que há nelas.
     wanted: Vec<u32>,
+    /// O que mudou por último. Ele só fala de caminhos, e continua valendo quando a numeração muda.
+    pub diary: Diary,
 }
 
 pub fn join(folder: &[u8], name: &[u8]) -> Vec<u8> {
@@ -187,14 +194,32 @@ struct Batch<'a, D> {
     /// Os nomes que há em cada pasta, só para os discos que não separam maiúsculas de minúsculas. Vale para a leva inteira: o que mudar depois da leitura ainda vai dar aviso.
     spelled: HashMap<u32, Option<HashSet<Vec<u8>>>>,
     is_auditing: bool,
+    diary: &'a mut Diary,
+    /// O que se achar agora mudou não se sabe quando, ou veio com um disco que acabou de ser montado. O catálogo precisa saber, e o diário não.
+    is_quiet: bool,
 }
 
 impl<D: Disk> Batch<'_, D> {
     fn drop_out(&mut self, item: u32) {
-        if self.catalog.is_dir(item) {
+        let gone = self.known(item, self.catalog.facts(item).created);
+        if gone.is_dir {
             self.gone.push(item);
         }
         self.catalog.drop_out(item);
+        if !self.is_quiet {
+            self.diary.gone(gone, self.now);
+        } else if gone.is_dir {
+            self.diary.forget(&gone.path);
+        }
+    }
+
+    /// Este item, como o diário fala dele.
+    fn known(&self, item: u32, created: u32) -> diary::Item {
+        diary::Item {
+            path: self.catalog.path(item),
+            is_dir: self.catalog.is_dir(item),
+            created,
+        }
     }
 
     fn add(&mut self, folder: u32, name: &[u8], fact: Fact) -> u32 {
@@ -202,6 +227,15 @@ impl<D: Disk> Batch<'_, D> {
         if fact.is_dir {
             self.todo.push(item);
             self.fresh.insert(item);
+            if self.is_quiet {
+                self.todo.old.insert(item);
+            }
+        }
+        if !self.is_quiet {
+            let born = self.known(item, fact.data.created);
+            if !self.diary.born(born, self.now) && fact.is_dir {
+                self.todo.old.insert(item);
+            }
         }
         item
     }
@@ -451,12 +485,15 @@ impl<D: Disk> Batch<'_, D> {
         if !self.is_same_item(item, fact) {
             return Ok(None);
         }
+        let before = self.catalog.path(item);
         let renamed = self
             .catalog
             .rename(item, to_folder, &to.name, fact, self.now);
         let Some(new) = renamed else {
             return Ok(None);
         };
+        let after = self.catalog.path(new);
+        self.diary.moved(&before, &after, fact.is_dir, self.now);
         self.changed.extend([from_folder, to_folder]);
         if self.changed.remove(&item) {
             self.changed.insert(new);
@@ -488,11 +525,41 @@ impl<D: Disk> Batch<'_, D> {
             Note::Renamed { from, to } => match self.carry(from, to)? {
                 Some(is_done) => Ok(is_done),
                 None => {
-                    let is_done = self.touch(from, true)?;
-                    Ok(self.touch(to, true)? && is_done)
+                    self.diary.start_pair();
+                    let is_done = self.touch_both(from, to);
+                    let there = self.diary.is_half().then(|| self.place(to)).flatten();
+                    let moved = self.diary.end_pair(there, self.now);
+                    let moved = moved.and_then(|path| self.catalog.folder_of(&path));
+                    if let Some(folder) = moved.filter(|folder| self.todo.contains(*folder)) {
+                        self.todo.old.insert(folder);
+                    }
+                    is_done
                 }
             },
         }
+    }
+
+    fn touch_both(&mut self, from: &Spot, to: &Spot) -> io::Result<bool> {
+        let is_done = self.touch(from, true)?;
+        self.diary.turn_pair();
+        Ok(self.touch(to, true)? && is_done)
+    }
+
+    /// Quem está neste lugar, com o nome escrito como no catálogo, se houver alguém e ele não ficar de fora.
+    fn place(&mut self, spot: &Spot) -> Option<diary::Item> {
+        let path = self.disk.path(spot.folder)?;
+        let proper = self.proper(&path);
+        let folder = self.catalog.folder_of(&proper)?;
+        let found = self.find(folder, &path, &spot.name).ok()?;
+        let (name, fact) = match (found.now, found.twin) {
+            (Some(fact), _) => (spot.name.clone(), fact),
+            (None, twin) => twin?,
+        };
+        Some(diary::Item {
+            path: join(&self.catalog.path(folder), &name),
+            is_dir: fact.is_dir,
+            created: fact.data.created,
+        })
     }
 
     fn follow_late(&mut self, note: &Note) -> io::Result<()> {
@@ -659,6 +726,8 @@ impl Trail {
             gone: Vec::new(),
             changed: HashSet::new(),
             todo: &mut self.todo,
+            diary: &mut self.diary,
+            is_quiet: false,
             doubtful: &mut self.doubtful,
             wanted: &mut self.wanted,
             is_auditing: self.audit.is_some(),
@@ -719,8 +788,13 @@ impl Trail {
         now: u32,
     ) -> io::Result<()> {
         let waiting = self.todo.all.clone();
+        if path == [BYTE] {
+            self.diary = Diary::default();
+        }
+        self.diary.forget(path);
         let mut batch = self.batch(catalog, disk, now);
         batch.fresh = waiting;
+        batch.is_quiet = true;
         let result = batch.bring(path, true);
         batch.end().and(result)
     }
@@ -733,12 +807,13 @@ impl Trail {
         until: Instant,
         now: u32,
     ) {
-        while let Some(folder) = self.todo.pop() {
+        while let Some((folder, is_old)) = self.todo.pop() {
             if !catalog.is_here(folder) {
                 continue;
             }
             let read = disk.list(&whole(catalog.path(folder)));
             let mut batch = self.batch(catalog, disk, now);
+            batch.is_quiet = is_old;
             let Some((_, read)) = read.ok().filter(|read| batch.is_it(folder, read.0)) else {
                 batch.doubtful.push(folder);
                 continue;
@@ -803,12 +878,16 @@ impl Trail {
 
     /// Larga tudo o que estava pela metade.
     pub fn forget(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            diary: std::mem::take(&mut self.diary),
+            ..Self::default()
+        };
     }
 
     /// Larga tudo porque a numeração do catálogo vai mudar. Devolve o que depois disso precisa ser pedido de novo em [`Trail::want`].
     pub fn leave(&mut self, catalog: &Catalog) -> Vec<Vec<u8>> {
-        let left = std::mem::take(self);
+        let mut left = std::mem::take(self);
+        self.diary = std::mem::take(&mut left.diary);
         let audited = left.audit.and_then(|audit| audit.places[0]);
         let mut all = left.todo.stack;
         all.extend(left.doubtful.into_iter().chain(left.wanted).chain(audited));
@@ -843,6 +922,7 @@ impl Trail {
         let waiting = self.todo.stack.len();
         let mut batch = self.batch(catalog, disk, now);
         batch.is_auditing = true;
+        batch.is_quiet = true;
         let result = batch.check(folder, &audit.known, chunk, places);
         // Quem percorre o disco também passa pelas pastas que entraram agora. As que já esperavam a vez continuam esperando: ele pode ter passado por elas antes dos avisos que foram deixados de lado.
         let places: HashSet<u32> = places.iter().flatten().copied().collect();

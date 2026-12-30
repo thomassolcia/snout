@@ -2,17 +2,19 @@
 //!
 //! Com o serviço parado ninguém guarda os avisos. Por isso, quando ele volta, o índice antigo já responde às buscas enquanto o disco inteiro é comparado com ele. O mesmo vale para uma pasta em que um disco acabou de ser montado e para os sistemas de arquivos que não dão avisos, que são comparados de tempos em tempos.
 
+use super::diary::Diary;
 use super::mounts::is_within;
 use super::trail::{Disk, Note, Trail, build};
 use super::walk::{Over, Walk};
 use crate::calendar;
 use crate::catalog::Catalog;
+use crate::changes::Latest;
 use crate::index::VolumeInfo;
 use crate::server::{Reading, Source};
 use crate::slash::BYTE;
 use std::collections::HashMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Quanto uma consulta pode durar. Quem está digitando espera por ela, e o que sobrar fica para a próxima.
@@ -33,6 +35,13 @@ pub enum Mail {
     Some,
     /// Alguns se perderam, e ninguém sabe o que mudou.
     Lost,
+}
+
+/// Quando esta pasta foi criada, se ela estiver no disco.
+fn created(disk: &mut impl Disk, folder: &[u8]) -> Option<u32> {
+    let fact = disk.stat(folder).ok().flatten();
+    fact.filter(|fact| fact.is_dir)
+        .map(|fact| fact.data.created)
 }
 
 /// O que se pergunta ao sistema além de olhar arquivos.
@@ -66,6 +75,8 @@ pub struct Tree<S> {
     /// Pastas que a primeira leitura não conseguiu ler.
     unread: Vec<Vec<u8>>,
     is_behind: bool,
+    /// Onde o diário espera o serviço voltar.
+    diary: Option<PathBuf>,
     log: fn(&str),
 }
 
@@ -80,8 +91,18 @@ impl<S: System> Tree<S> {
             left: Vec::new(),
             unread: Vec::new(),
             is_behind: true,
+            diary: None,
             log,
         }
+    }
+
+    /// Continua o diário guardado neste arquivo, e o guarda de novo quando o serviço parar.
+    pub fn with_diary(mut self, path: PathBuf) -> Self {
+        let raw = std::fs::read(&path).unwrap_or_default();
+        let diary = Diary::read(&raw, |folder| created(&mut self.system, folder));
+        self.trail.diary = diary.unwrap_or_default();
+        self.diary = Some(path);
+        self
     }
 
     fn drop_all(&mut self) {
@@ -251,6 +272,19 @@ impl<S: System> Source for Tree<S> {
         self.walk = None;
         self.left.extend(self.trail.leave(catalog));
         self.is_behind = true;
+    }
+
+    fn latest(&mut self, _: &Catalog) -> Latest {
+        self.trail.diary.latest()
+    }
+
+    fn end(&mut self) {
+        let Some(path) = &self.diary else { return };
+        let diary = &self.trail.diary;
+        let raw = diary.write(|folder| created(&mut self.system, folder));
+        if let Err(e) = std::fs::write(path, raw) {
+            (self.log)(&format!("could not keep the latest changes: {e}"));
+        }
     }
 
     fn lose(&mut self) {

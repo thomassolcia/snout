@@ -16,9 +16,9 @@ use std::rc::Rc;
 /// Os motivos que interessam aqui.
 pub const REASONS: u32 = FILE_CREATE | FILE_DELETE | RENAME_OLD_NAME | RENAME_NEW_NAME;
 /// Quem viveu menos que isto, em segundos, era um temporário de algum programa. Eles são tantos que esconderiam o resto.
-const SHORT_LIFE: u32 = 60;
+pub const SHORT_LIFE: u32 = 60;
 /// Muitos programas salvam gravando ao lado e trocando de lugar com o original. Quando o nome volta a existir dentro deste tempo, o arquivo foi só salvo.
-const SAVE_GAP: u32 = 5;
+pub const SAVE_GAP: u32 = 5;
 /// De quantas pastas se pergunta, em cada lista, se a pessoa pode ver. Cada uma é aberta para isso.
 const MAX_LOOKS: usize = 2000;
 /// Quanto a lista pode pesar, em bytes.
@@ -219,15 +219,41 @@ pub enum Folder {
     Unseen,
 }
 
-/// Se este caminho está na Lixeira de algum disco. No Linux o que vai para ela continua com o nome que tinha, e a lista mostra isso como uma mudança de pasta.
+/// As pastas do Linux em que o sistema e os programas mexem o tempo todo sem ninguém pedir.
+pub const SYSTEM: [&str; 7] = ["boot", "etc", "opt", "snap", "tmp", "usr", "var"];
+/// O que se põe entre as pastas que ficam de fora da lista para deixar de fora também as escondidas do Linux, que são as que têm o nome começado por um ponto.
+pub const HIDDEN: &str = ".";
+
+/// Se este item, ou alguma pasta em que ele está, é dos escondidos.
+fn is_hidden(path: &[u8]) -> bool {
+    path.windows(2).any(|pair| pair == [slash::BYTE, b'.'])
+}
+
+/// Se quem mexe neste lugar costuma ser um programa.
+pub fn is_busy(path: &[u8]) -> bool {
+    let first = path.split(|b| *b == slash::BYTE).nth(1);
+    is_hidden(path) || first.is_some_and(|first| SYSTEM.iter().any(|s| s.as_bytes() == first))
+}
+
+/// Se esta pasta é a Lixeira de algum disco, ou está nela.
 pub fn is_trash(folder: &[u8]) -> bool {
     if slash::IS_UNIX {
-        return false;
+        return is_in_unix_trash(folder);
     }
     let mut parts = folder.split(|b| *b == slash::BYTE).skip(1);
     parts
         .next()
         .is_some_and(|name| name.eq_ignore_ascii_case(TRASH.as_bytes()))
+}
+
+/// A de cada conta se chama `Trash`, e as dos outros discos ficam em `.Trash-1000` ou em `.Trash/1000`. Dentro delas os arquivos e os bilhetes têm cada um a sua pasta.
+fn is_in_unix_trash(folder: &[u8]) -> bool {
+    let parts: Vec<&[u8]> = folder.split(|b| *b == slash::BYTE).collect();
+    parts.windows(2).any(|pair| {
+        let is_part = pair[1] == b"files" || pair[1] == b"info";
+        let is_own = pair[0] == b"Trash" || pair[0].starts_with(b".Trash-");
+        is_part && is_own || pair[0] == b".Trash"
+    })
 }
 
 impl Step {
@@ -280,6 +306,9 @@ impl Step {
     }
 }
 
+/// Uma pasta e o nome que havia nela.
+type Spot = (Vec<u8>, Vec<u8>);
+
 /// Tudo o que mudou por último, ainda sem saber quem quer ver.
 pub struct Latest {
     /// Do mais antigo ao mais novo, cada um com o disco em que foi.
@@ -288,6 +317,33 @@ pub struct Latest {
 }
 
 impl Latest {
+    /// O mesmo a partir de caminhos, da mudança mais antiga para a mais nova: quando foi, se era uma pasta, de onde saiu e aonde chegou.
+    pub fn gather(told: impl IntoIterator<Item = (u32, bool, Option<Spot>, Option<Spot>)>) -> Self {
+        let mut numbers: HashMap<Vec<u8>, u32> = HashMap::new();
+        let mut number = |(folder, name): Spot| {
+            let next = numbers.len() as u32;
+            (*numbers.entry(folder).or_insert(next), name)
+        };
+        let step = |(time, is_dir, from, to): (u32, bool, Option<Spot>, Option<Spot>)| Step {
+            time,
+            is_dir,
+            from: from.map(&mut number),
+            to: to.map(&mut number),
+        };
+        let mut steps: Vec<(u8, Step)> = told.into_iter().map(step).map(|s| (0, s)).collect();
+        steps.sort_by_key(|(_, step)| step.time);
+        let folder = |(path, number): (Vec<u8>, u32)| {
+            let folder = if is_trash(&path) {
+                Folder::Trash
+            } else {
+                Folder::Seen(path.into())
+            };
+            ((0, number), folder)
+        };
+        let folders = numbers.into_iter().map(folder).collect();
+        Self { steps, folders }
+    }
+
     /// Junta o fim do diário de cada disco, que `recent` entrega em pedaços.
     pub fn read(
         catalog: &Catalog,
@@ -327,8 +383,12 @@ impl Latest {
         sees: impl Fn(&str) -> bool,
     ) -> Vec<News> {
         let words = Words::new(words);
+        let no_hidden = slash::IS_UNIX && without.iter().any(|folder| folder == HIDDEN);
         let without: Vec<Vec<u8>> = without.iter().map(|f| start(f.as_bytes())).collect();
-        let is_out = |folder: &[u8]| without.iter().any(|out| start(folder).starts_with(out));
+        let is_out = |name: &[u8], folder: &[u8]| {
+            without.iter().any(|out| start(folder).starts_with(out))
+                || no_hidden && is_hidden(&[folder, &[slash::BYTE], name].concat())
+        };
         let mut known: HashMap<(u8, u32), bool> = HashMap::new();
         let mut may_see = |key, path: &[u8]| {
             let looks = known.len();
@@ -349,8 +409,10 @@ impl Latest {
             let Some(news) = news.filter(|news| words.fit(news)) else {
                 continue;
             };
-            let old = news.before.as_ref().map(|(_, folder)| folder);
-            if is_out(&news.folder) && old.is_none_or(|folder| is_out(folder)) {
+            let old = news.before.as_ref();
+            if is_out(&news.name, &news.folder)
+                && old.is_none_or(|(name, folder)| is_out(name, folder))
+            {
                 continue;
             }
             size += news.weight();
@@ -388,7 +450,7 @@ impl Words {
         if self.0.is_empty() {
             return true;
         }
-        let path = |name: &[u8], folder: &[u8]| folded(&[folder, br"\", name].concat());
+        let path = |name: &[u8], folder: &[u8]| folded(&[folder, &[slash::BYTE], name].concat());
         let now = path(&news.name, &news.folder);
         let old = news
             .before
@@ -405,6 +467,7 @@ impl Words {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slash::test::way;
 
     struct Log {
         lines: Vec<Change>,
@@ -605,7 +668,7 @@ mod tests {
             "",
             "relatorio",
             "FINAL trabalho",
-            r"trabalho\rel",
+            &way(r"trabalho\rel"),
             "rascunho avulsos c:",
             "final !",
             "final !fotos",
@@ -620,6 +683,105 @@ mod tests {
             "final !AVULSOS",
         ] {
             assert!(!Words::new(text).fit(&news), "{text}");
+        }
+    }
+
+    /// A pasta e o nome deste caminho.
+    fn spot(path: &str) -> Option<Spot> {
+        let path = way(path);
+        let at = path.rfind(slash::SLASH).unwrap();
+        Some((path[..at].into(), path[at + 1..].into()))
+    }
+
+    fn lines(news: &[News]) -> Vec<String> {
+        let line = |news: &News| {
+            let name = String::from_utf8_lossy(&news.name);
+            let folder = String::from_utf8_lossy(&news.folder);
+            let path = format!("{folder}{}{name}", slash::SLASH);
+            format!("{:?} {}", news.event, path.replace(slash::SLASH, r"\"))
+        };
+        news.iter().map(line).collect()
+    }
+
+    #[test]
+    fn caminhos_viram_a_mesma_lista() {
+        let latest = Latest::gather([
+            (30, false, spot(r"C:\a\velho"), None),
+            (10, true, None, spot(r"C:\a\pasta")),
+            (20, false, spot(r"C:\a\x"), spot(r"C:\a\pasta\x")),
+            (40, false, spot(r"C:\fechada\y"), spot(r"C:\a\z")),
+        ]);
+        let all = [
+            r"Moved C:\a\z",
+            r"Deleted C:\a\velho",
+            r"Moved C:\a\pasta\x",
+            r"Created C:\a\pasta",
+        ];
+        assert_eq!(lines(&latest.tell("", &[], 10, |_| true)), all);
+        assert_eq!(lines(&latest.tell("", &[], 2, |_| true)), all[..2]);
+        assert_eq!(lines(&latest.tell("velho", &[], 10, |_| true)), all[1..2]);
+        // O que veio de uma pasta fechada aparece como novo, sem dizer de onde veio.
+        let closed = way(r"C:\fechada");
+        let news = latest.tell("", &[], 10, |folder| folder != closed);
+        assert_eq!(lines(&news)[0], r"Created C:\a\z");
+        assert_eq!(news[0].before, None);
+        assert_eq!(
+            latest.tell("fechada", &[], 10, |folder| folder != closed),
+            []
+        );
+    }
+
+    #[test]
+    #[cfg(any(unix, snout_unix))]
+    fn escondidos_do_linux_ficam_de_fora_se_pedido() {
+        let latest = Latest::gather([
+            (1, false, None, spot("/casa/ana/.config/app/x")),
+            (2, false, None, spot("/casa/ana/.perfil")),
+            (3, false, None, spot("/casa/ana/carta.txt")),
+            (
+                4,
+                false,
+                spot("/casa/ana/.rascunho"),
+                spot("/casa/ana/final.txt"),
+            ),
+            (5, false, None, spot("/var/log/x")),
+            (6, false, None, spot("/variados/x")),
+            (7, false, None, spot("/solto")),
+        ]);
+        let tell = |without: &[&str]| {
+            let without: Vec<String> = without.iter().map(|f| (*f).to_owned()).collect();
+            let news = latest.tell("", &without, 10, |_| true);
+            let mut times: Vec<u32> = news.iter().map(|news| news.time).collect();
+            times.reverse();
+            times
+        };
+        assert_eq!(tell(&[]), [1, 2, 3, 4, 5, 6, 7]);
+        // Quem saiu de escondido para a vista interessa.
+        assert_eq!(tell(&[HIDDEN]), [3, 4, 5, 6, 7]);
+        assert_eq!(tell(&[HIDDEN, "/var"]), [3, 4, 6, 7]);
+        assert_eq!(tell(&["/casa/ana/.config"]), [2, 3, 4, 5, 6, 7]);
+        for path in ["/var/log", "/etc", "/casa/ana/.config/app", "/tmp/x"] {
+            assert!(is_busy(path.as_bytes()), "{path}");
+        }
+        for path in ["/casa/ana", "/variados", "/casa/etc/x", "/solto", "/a.b/c"] {
+            assert!(!is_busy(path.as_bytes()), "{path}");
+        }
+    }
+
+    #[test]
+    #[cfg(any(unix, snout_unix))]
+    fn lixeira_do_linux_e_a_da_conta_ou_a_do_disco() {
+        for path in [
+            "/casa/ana/.local/share/Trash/files",
+            "/casa/ana/.local/share/Trash/files/pasta",
+            "/casa/ana/.local/share/Trash/info",
+            "/midia/disco/.Trash-1000/files",
+            "/midia/disco/.Trash/1000/files",
+        ] {
+            assert!(is_trash(path.as_bytes()), "{path}");
+        }
+        for path in ["/casa/ana/Trash", "/casa/Trash/fotos", "/files/x", ""] {
+            assert!(!is_trash(path.as_bytes()), "{path}");
         }
     }
 

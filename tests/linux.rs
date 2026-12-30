@@ -5,6 +5,7 @@
 #![cfg(all(unix, debug_assertions))]
 
 use snout::catalog::Fact;
+use snout::changes::{Event, News};
 use snout::linux::files::{Reader, stat};
 use snout::linux::mounts::Mounts;
 use snout::linux::service;
@@ -184,6 +185,32 @@ impl Place {
             done.stdout
         };
         (done.status.code().unwrap(), said)
+    }
+
+    /// O que mudou por último na pasta do teste, do mais antigo para o mais novo, como o serviço conta a uma conta.
+    fn news_as(&self, who: Option<(u32, &[u32])>, words: &str) -> Vec<(Event, String)> {
+        let (socket, words) = (self.socket(), words.to_owned());
+        let who = who.map(|(user, groups)| (user, groups.to_vec()));
+        let ask = move || {
+            if let Some((user, groups)) = who {
+                // SAFETY: as chamadas vão direto ao sistema, e assim só esta thread, que acaba aqui, troca de conta.
+                let done = unsafe {
+                    let list = groups.as_ptr();
+                    [
+                        libc::syscall(libc::SYS_setgroups, groups.len(), list),
+                        libc::syscall(libc::SYS_setresgid, user, user, user),
+                        libc::syscall(libc::SYS_setresuid, user, user, user),
+                    ]
+                };
+                assert_eq!(done, [0; 3], "{}", io::Error::last_os_error());
+            }
+            snout::client::news(&socket, &words, &[]).unwrap()
+        };
+        let news = std::thread::spawn(ask).join().unwrap();
+        let here =
+            |news: &News| Path::new(OsStr::from_bytes(&news.folder)).starts_with(&self.folder);
+        let line = |news: News| (news.event, String::from_utf8(news.name).unwrap());
+        news.into_iter().rev().filter(here).map(line).collect()
     }
 
     fn lines(&self, words: &[&str]) -> Vec<String> {
@@ -478,6 +505,15 @@ fn servico_de_verdade_acompanha_o_disco() {
     place.agree("arquivo salvo por cima");
     fs::write(place.folder.join(OsStr::from_bytes(b"latin-\xE9")), "").unwrap();
     place.agree("nome que não é texto");
+    // Quem abriu a pasta também pode saber o que houve nela, e salvar por cima não é uma mudança.
+    let story = [
+        (Event::Created, "novo.txt"),
+        (Event::Renamed, "depois"),
+        (Event::Created, "2.txt"),
+        (Event::Created, "copia.txt"),
+    ];
+    let news = place.news_as(None, "!latin");
+    assert_eq!(news, story.map(|(event, name)| (event, name.to_owned())));
     for at in 0..2000 {
         fs::create_dir_all(place.at(&format!("muitos/{at}/a/b"))).unwrap();
         fs::write(place.at(&format!("muitos/{at}/a/b/{at}.txt")), "x").unwrap();
@@ -584,6 +620,22 @@ fn cada_conta_so_acha_o_que_pode_abrir() {
         }
     };
     expect("como estavam", "1346", "46", "246");
+    for at in fs::read_dir(&place.folder).unwrap() {
+        let folder = at.unwrap().path();
+        let digit = &folder.file_name().unwrap().to_str().unwrap()[..1];
+        fs::write(folder.join(format!("fundo/mudou {digit}")), "").unwrap();
+    }
+    let told = |who: Option<(u32, &[u32])>| -> String {
+        let news = place.news_as(who, "mudou");
+        assert!(news.iter().all(|(event, _)| *event == Event::Created));
+        let mut all: Vec<_> = news.iter().map(|(_, name)| &name[6..]).collect();
+        all.sort_unstable();
+        all.concat()
+    };
+    assert_eq!(told(None), "123456");
+    assert_eq!(told(Some((ANA, &[ANA]))), "1346");
+    assert_eq!(told(Some((BIA, &[BIA]))), "46");
+    assert_eq!(told(Some((BIA, &[BIA, FAMILY]))), "246");
     let names = place.ask_as(Some((BIA, &[])), &["-path", here, "-name", "-ad", "da ana"]);
     let names = String::from_utf8(names.1).unwrap();
     assert_eq!(

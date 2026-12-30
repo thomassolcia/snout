@@ -3,10 +3,12 @@
 //! O serviço é do administrador e lê tudo. Quem decide o que uma conta vê não é ele, é o sistema: uma thread passa a agir com a conta e os grupos dela, tenta cada pasta e acaba. Assim valem também os grupos e as permissões dadas a uma pessoa só, sem o serviço precisar entender nenhuma regra.
 
 use super::files::open;
-use crate::server::Gate;
+use crate::server::{Gate, Sight};
+use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::sync::mpsc;
 
 // Nos sistemas de 32 bits, as chamadas daqui com o mesmo nome só levam números de conta de 16.
 const _: () = assert!(usize::BITS == 64);
@@ -135,6 +137,43 @@ fn is_open(path: &[u8]) -> bool {
         ok == 0
     };
     open(path, libc::O_PATH | libc::O_DIRECTORY).is_ok_and(can)
+}
+
+/// Se quem esta thread é agora chega até esta pasta abrindo uma por uma as que vêm antes dela, como faz quem procura.
+fn is_reached(path: &[u8], known: &mut HashMap<Vec<u8>, bool>) -> bool {
+    let ends = path.iter().enumerate().filter(|(_, b)| **b == b'/');
+    let above = ends.map(|(at, _)| &path[..at.max(1)]);
+    above.chain([path]).all(|folder| {
+        *known
+            .entry(folder.to_vec())
+            .or_insert_with(|| is_open(folder))
+    })
+}
+
+/// Quem diz, uma pasta de cada vez, o que esta conta pode ver. As perguntas vão todas para a mesma thread, que é a única a agir como ela e acaba quando ninguém mais tem o que perguntar.
+pub fn sight(account: Account) -> Sight {
+    let (ask, asked) = mpsc::channel::<Vec<u8>>();
+    let (tell, told) = mpsc::channel();
+    // SAFETY: a chamada não recebe nada.
+    let is_own = account.user == unsafe { libc::geteuid() };
+    let look = move || {
+        if !is_own && account.wear().is_err() {
+            return;
+        }
+        let mut known = HashMap::new();
+        for folder in asked {
+            if tell.send(is_reached(&folder, &mut known)).is_err() {
+                return;
+            }
+        }
+    };
+    let thread = std::thread::Builder::new().stack_size(64 << 10);
+    // Sem ela ninguém responde, e a resposta é não.
+    _ = thread.spawn(look);
+    Box::new(move |folder| {
+        let is_sent = ask.send(folder.as_bytes().to_vec()).is_ok();
+        is_sent && told.recv() == Ok(true)
+    })
 }
 
 /// O que as buscas de quem está nesta ponta não podem mostrar. O administrador vê tudo.

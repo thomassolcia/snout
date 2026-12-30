@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::catalog::Fact;
+use crate::changes::News;
 use crate::chosen::Selection;
 use crate::linux::trail::Key;
 use crate::linux::trail::tests::{ROOT, World, rows};
@@ -194,8 +195,7 @@ impl Line {
         self.ask(Ask::Search(search), 0).unwrap().1
     }
 
-    /// O número da lista e os caminhos dela, ou nada se a que está na tela continua valendo.
-    fn ask(&mut self, ask: Ask, list: u64) -> Option<(u64, Vec<String>)> {
+    fn talk(&mut self, ask: Ask, list: u64) -> Option<Reply> {
         let request = Request {
             ask,
             list,
@@ -206,7 +206,36 @@ impl Line {
         assert!(request.len() <= MAX_REQUEST);
         write_message(self, &request).unwrap();
         let reply = read_message(self, MAX_REPLY).unwrap().unwrap();
-        let results = match Reply::decode(&reply) {
+        Reply::decode(&reply)
+    }
+
+    /// O que mudou por último, da mais nova para a mais antiga.
+    fn news(&mut self, words: &str, without: &[&str]) -> Vec<String> {
+        let ask = Ask::Latest {
+            words: words.into(),
+            without: without.iter().map(|folder| (*folder).into()).collect(),
+        };
+        let Some(Reply::Latest(news)) = self.talk(ask, 0) else {
+            panic!("esperava as mudanças");
+        };
+        let text = |raw: &[u8]| String::from_utf8(raw.to_vec()).unwrap().replace(SLASH, "/");
+        let line = |news: News| {
+            let old = news.before.iter();
+            let old = old.map(|(name, folder)| format!(" < {}:{}", text(folder), text(name)));
+            let now = format!(
+                "{:?} {}:{}",
+                news.event,
+                text(&news.folder),
+                text(&news.name)
+            );
+            now + &old.collect::<String>()
+        };
+        news.into_iter().map(line).collect()
+    }
+
+    /// O número da lista e os caminhos dela, ou nada se a que está na tela continua valendo.
+    fn ask(&mut self, ask: Ask, list: u64) -> Option<(u64, Vec<String>)> {
+        let results = match self.talk(ask, list) {
             Some(Reply::Results(results)) => results,
             Some(Reply::Same) => return None,
             other => panic!("esperava resultados e veio {other:?}"),
@@ -257,7 +286,11 @@ impl Caller for Counter {
     }
 
     fn sight(&self) -> Option<Sight> {
-        None
+        let (who, fake) = (self.who, self.fake.clone());
+        Some(Box::new(move |folder| {
+            let world = fake.world();
+            who.is_none_or(|who| world.can_open(folder.as_bytes(), who))
+        }))
     }
 
     fn gate(&self) -> Option<Gate> {
@@ -625,4 +658,165 @@ fn o_que_esta_na_lixeira_nao_aparece() {
         let kept = ["/jogos/Trash-1/foto.jpg", "/jogos/Trash/foto.jpg"];
         assert_eq!(window.find("foto"), kept);
     });
+}
+
+/// Quem não pode abrir a pasta não fica sabendo do que houve nela, nem pelo outro lado de uma mudança.
+#[test]
+fn mudancas_recentes_seguem_as_permissoes() {
+    let mut world = World::new(11);
+    let home = world.make(ROOT, "casa", true);
+    let ana = world.make(home, "ana", true);
+    let all = world.make(home, "todos", true);
+    let old = world.make(ana, "antiga.txt", false);
+    let gone = world.make(ana, "apagada.txt", false);
+    world.shut(ana, Some(1));
+    world.notes.clear();
+    let service = Service::new(world);
+    service.settle();
+    // O que já estava no disco não é mudança.
+    service.open(None, |window| assert_eq!(window.news("", &[]), [""; 0]));
+    let mut world = service.fake.world();
+    world.make(ana, "nova.txt", false);
+    world.rename(old, all, "entregue.txt", None);
+    world.delete(gone);
+    let inner = world.make(all, "junho", true);
+    world.make(inner, "dentro.txt", false);
+    drop(world);
+    service.settle();
+    let hers = [
+        "Created /casa/todos/junho:dentro.txt",
+        "Created /casa/todos:junho",
+        "Deleted /casa/ana:apagada.txt",
+        "Moved /casa/todos:entregue.txt < /casa/ana:antiga.txt",
+        "Created /casa/ana:nova.txt",
+    ];
+    let sorted = |mut lines: Vec<String>| {
+        lines.sort();
+        lines
+    };
+    let wanted = sorted(hers.map(str::to_owned).to_vec());
+    for who in [None, Some(1)] {
+        service.open(who, |window| {
+            assert_eq!(sorted(window.news("", &[])), wanted);
+            assert_eq!(window.news("antiga", &[]), [hers[3]]);
+            let without = paths(&["/casa/todos"]);
+            assert_eq!(window.news("junho", &[&without[0]]), [""; 0]);
+        });
+    }
+    service.open(Some(2), |window| {
+        let seen = [hers[0], hers[1], "Created /casa/todos:entregue.txt"];
+        assert_eq!(
+            sorted(window.news("", &[])),
+            sorted(seen.map(str::to_owned).to_vec())
+        );
+        assert_eq!(window.news("antiga", &[]), [""; 0]);
+    });
+    // A pasta que se foi leva o que se sabia dela, e outra com o mesmo nome começa do nada.
+    let mut world = service.fake.world();
+    world.delete(ana);
+    world.make(home, "ana", true);
+    drop(world);
+    service.settle();
+    service.open(Some(2), |window| {
+        assert_eq!(window.news("ana", &[]), [""; 0]);
+    });
+}
+
+/// Com o serviço descansando, tudo isto chega junto. O que havia na pasta que mudou de lugar foi com ela, e não apareceu agora.
+#[test]
+fn pasta_que_vai_para_outra_nova_e_uma_mudanca_so() {
+    let mut world = World::new(14);
+    let photos = world.make(ROOT, "fotos", true);
+    let june = world.make(photos, "junho", true);
+    world.make(june, "praia.jpg", false);
+    world.make(photos, "gato.jpg", false);
+    world.notes.clear();
+    let service = Service::new(world);
+    service.settle();
+    let mut world = service.fake.world();
+    let new = world.make(ROOT, "arquivo", true);
+    world.rename(photos, new, "fotos", None);
+    world.make(new, "lista.txt", false);
+    drop(world);
+    service.settle();
+    service.open(None, |window| {
+        let found = paths(&["/arquivo/fotos/junho/praia.jpg"]);
+        assert_eq!(window.find("praia"), found);
+        let mut news = window.news("", &[]);
+        news.sort();
+        let wanted = [
+            "Created /:arquivo",
+            "Created /arquivo:lista.txt",
+            "Moved /arquivo:fotos < /:fotos",
+        ];
+        assert_eq!(news, wanted);
+    });
+}
+
+/// Um disco que chega traz arquivos, e não mudanças. O que já se sabia do que estava no lugar dele não serve mais.
+#[test]
+fn disco_que_chega_nao_e_mudanca() {
+    let mut world = World::new(12);
+    let pen = world.make(ROOT, "pen", true);
+    world.notes.clear();
+    let service = Service::new(world);
+    service.settle();
+    service.fake.world().make(pen, "antes.txt", false);
+    service.settle();
+    service.open(None, |window| {
+        assert_eq!(window.news("", &[]), ["Created /pen:antes.txt"]);
+        let mut world = service.fake.world();
+        world.make(pen, "fotos", true);
+        world.notes.clear();
+        world.turned.push(pen);
+        drop(world);
+        service.settle();
+        assert_eq!(window.find("fotos"), paths(&["/pen/fotos"]));
+        assert_eq!(window.news("", &[]), [""; 0]);
+    });
+}
+
+/// O computador desliga e liga de novo, e o que mudou ontem continua na lista.
+#[test]
+fn diario_volta_com_o_servico() {
+    let mut world = World::new(13);
+    let home = world.make(ROOT, "casa", true);
+    let work = world.make(ROOT, "trabalho", true);
+    let index = temp_index();
+    let diary = index.with_extension("diario");
+    let fake = Fake(Arc::new(Mutex::new(world)));
+    let start = || {
+        let tree = Tree::new(fake.clone(), |_| ()).with_diary(diary.clone());
+        let engine = Engine::new(index.clone(), tree, |_| ());
+        Service {
+            engine,
+            fake: fake.clone(),
+            index: index.clone(),
+        }
+    };
+    let service = start();
+    service.settle();
+    let photo = service.fake.world().make(home, "foto.jpg", false);
+    service.settle();
+    let mut world = service.fake.world();
+    world.make(work, "conta.pdf", false);
+    world.rename(photo, home, "praia.jpg", None);
+    drop(world);
+    service.settle();
+    service.engine.stop();
+    service.engine.run();
+    // Enquanto ele estava parado, uma das pastas virou outra.
+    let mut world = service.fake.world();
+    world.delete(work);
+    world.make(ROOT, "trabalho", true);
+    world.notes.clear();
+    drop(world);
+    service.engine.close();
+    let again = start();
+    again.settle();
+    again.open(None, |window| {
+        assert_eq!(window.news("", &[]), ["Created /casa:praia.jpg"]);
+    });
+    std::fs::remove_file(diary).unwrap();
+    std::mem::forget(service);
 }
