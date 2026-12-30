@@ -617,7 +617,7 @@ static PORTUGUESE: Text = Text {
         "O que o Windows sabe dizer de cada arquivo. Cada coluna aparece assim que é marcada."
     },
     more_keys: if IS_UNIX {
-        "Enter marca e desmarca. O nome à direita serve na busca: prop:System.Author:ana"
+        "Enter marca e desmarca. Para buscar: prop:System.Author:ana"
     } else {
         "Espaço marca e desmarca. O nome à direita serve na busca: prop:System.Author:ana"
     },
@@ -1423,7 +1423,7 @@ static ENGLISH: Text = Text {
         "What Windows can tell about each file. A column shows up as soon as you check it."
     },
     more_keys: if IS_UNIX {
-        "Enter checks and unchecks. Search by the name on the right: prop:System.Author:ana"
+        "Enter checks and unchecks. To search: prop:System.Author:ana"
     } else {
         "Space checks and unchecks. Search by the name on the right: prop:System.Author:ana"
     },
