@@ -54,15 +54,16 @@ pub fn seek(
     order: Option<(String, bool)>,
 ) -> Result<Found, Trouble> {
     let calendar = Calendar::now(search.habits);
-    let parts = divide(&search.text, &calendar);
+    let parts = divide(&search.text, search.manners, &calendar);
     if let Some(term) = parts.unclear {
         return Err(Trouble::Unclear(term, parts.is_mixed));
     }
-    if let Some(term) = Query::read(&parts.rest, &calendar).unclear() {
+    if let Some(term) = Query::read_as(&parts.rest, search.manners, &calendar).unclear() {
         return Err(Trouble::Unclear(term.to_owned(), false));
     }
     let job = Job {
         text: std::mem::replace(&mut search.text, parts.rest),
+        manners: search.manners,
         habits: search.habits,
         order,
     };

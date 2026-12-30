@@ -10,6 +10,7 @@ use crate::kind::{Kind, extension};
 use crate::pipe::wide;
 use crate::protocol::{Reader, put_text};
 use crate::runs::Run;
+use crate::search::Order;
 use crate::text::Text;
 use std::cmp::Ordering;
 use std::fs::File;
@@ -55,6 +56,26 @@ pub const LAST_RUN: &str = "Snout.LastRun";
 pub const OWN: [&str; 10] = [
     RUNS, LAST_RUN, WIDTH, HEIGHT, DIMENSIONS, BITRATE, CRC32, MD5, SHA1, SHA256,
 ];
+
+/// As que o índice já responde, com a ordem de cada uma. Ler de novo em cada arquivo daria o mesmo valor, bem mais devagar, e duas colunas iguais.
+const IN_INDEX: [(&str, Order); 9] = [
+    ("System.ItemNameDisplay", Order::Name),
+    ("System.FileName", Order::Name),
+    ("System.ItemFolderPathDisplay", Order::Path),
+    ("System.ItemTypeText", Order::Kind),
+    ("System.Size", Order::Size),
+    ("System.DateModified", Order::Modified),
+    ("System.DateCreated", Order::Created),
+    ("System.DateAccessed", Order::Accessed),
+    ("System.FileAttributes", Order::Attributes),
+];
+
+/// A ordem do índice que vale por esta propriedade, se houver uma.
+pub fn in_index(field: &str) -> Option<Order> {
+    let mut all = IN_INDEX.iter();
+    all.find(|known| known.0.eq_ignore_ascii_case(field))
+        .map(|known| known.1)
+}
 
 /// O maior nome de propriedade que alguém pode pedir, e quantas de uma vez.
 pub const LONGEST: usize = 200;
@@ -703,6 +724,10 @@ mod tests {
         let camera = &camera.expect("a câmera pode virar coluna").1;
         assert_eq!(label("System.Photo.CameraModel").as_ref(), Some(camera));
         assert_eq!(label("Nao.Existe"), None);
+        // Um nome errado aqui deixaria a coluna repetida.
+        for (field, _) in IN_INDEX {
+            assert!(all.iter().any(|a| a.0 == field), "{field}");
+        }
         for t in crate::text::BOTH {
             for field in OWN {
                 assert!(own_name(t, field).is_some_and(|name| !name.is_empty()));

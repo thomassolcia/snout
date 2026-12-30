@@ -1,7 +1,8 @@
 //! Registros do USN Journal, o diário em que o NTFS anota cada mudança do volume.
 
+use crate::build::short_time;
 use crate::fold::utf16le_into;
-use crate::mft::RECORD_MASK;
+use crate::mft::{RECORD_MASK, seconds};
 
 pub const DATA_OVERWRITE: u32 = 0x1;
 pub const DATA_EXTEND: u32 = 0x2;
@@ -14,6 +15,11 @@ pub const BASIC_INFO_CHANGE: u32 = 0x8000;
 pub const HARD_LINK_CHANGE: u32 = 0x1_0000;
 pub const CLOSE: u32 = 0x8000_0000;
 
+/// Comprimir, criptografar e virar ou deixar de ser um link mudam os atributos.
+const COMPRESSION_CHANGE: u32 = 0x2_0000;
+const ENCRYPTION_CHANGE: u32 = 0x4_0000;
+const REPARSE_POINT_CHANGE: u32 = 0x10_0000;
+
 /// Motivos que mudam algo guardado no índice. Permissões, atributos estendidos e o resto não interessam.
 pub const RELEVANT: u32 = DATA_OVERWRITE
     | DATA_EXTEND
@@ -23,7 +29,10 @@ pub const RELEVANT: u32 = DATA_OVERWRITE
     | RENAME_OLD_NAME
     | RENAME_NEW_NAME
     | BASIC_INFO_CHANGE
-    | HARD_LINK_CHANGE;
+    | HARD_LINK_CHANGE
+    | COMPRESSION_CHANGE
+    | ENCRYPTION_CHANGE
+    | REPARSE_POINT_CHANGE;
 
 /// Motivos que mudam o conteúdo da pasta em que o arquivo está.
 pub const ENTRY_CHANGE: u32 =
@@ -37,6 +46,8 @@ pub struct Change {
     pub sequence: u16,
     pub parent: u32,
     pub reason: u32,
+    /// Segundos desde 1970.
+    pub time: u32,
     pub is_dir: bool,
     pub name: Vec<u8>,
 }
@@ -71,6 +82,7 @@ fn change(b: &[u8]) -> Option<(Option<Change>, usize)> {
         sequence: u16_at(14)?,
         parent: u32::try_from(u64_at(16)? & RECORD_MASK).ok()?,
         reason: u32_at(40)?,
+        time: short_time(seconds(u64_at(32)?)),
         is_dir: u32_at(52)? & ATTRIBUTE_DIRECTORY != 0,
         name,
     };
@@ -80,6 +92,7 @@ fn change(b: &[u8]) -> Option<(Option<Change>, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build::EPOCH;
 
     fn raw(record: u64, name: &str, reason: u32, version: u16) -> Vec<u8> {
         let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -89,6 +102,7 @@ mod tests {
         b[4..6].copy_from_slice(&version.to_le_bytes());
         b[8..16].copy_from_slice(&(record | 9 << 48).to_le_bytes());
         b[16..24].copy_from_slice(&(5u64 | 5 << 48).to_le_bytes());
+        b[32..40].copy_from_slice(&((EPOCH + record) * 10_000_000).to_le_bytes());
         b[40..44].copy_from_slice(&reason.to_le_bytes());
         b[52..56].copy_from_slice(&0x30u32.to_le_bytes());
         b[56..58].copy_from_slice(&(units.len() as u16).to_le_bytes());
@@ -110,6 +124,7 @@ mod tests {
             (40, 9, 5, true)
         );
         assert_eq!((all[1].record, all[1].reason), (42, FILE_DELETE | CLOSE));
+        assert_eq!((all[0].time, all[1].time), (40, 42));
     }
 
     #[test]

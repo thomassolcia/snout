@@ -3,6 +3,7 @@
 //! Os itens ficam ordenados por nome, então a posição de um item já diz a ordem alfabética dele e itens de mesmo nome são vizinhos. As pastas têm uma numeração própria, menor, usada para apontar o pai de cada item. Como o arquivo é só mapeado, o Windows pode tirar as páginas da memória quando precisar e ler de novo depois.
 
 use crate::bits::{BitVec, BitVecBuf, Packed, PackedBuf};
+use crate::build::{Data, Moment};
 use crate::map::Map;
 use crate::names::{BLOCK, Names};
 use std::fs::File;
@@ -10,9 +11,9 @@ use std::io::{self, BufWriter, Write};
 use std::ops::Range;
 use std::path::Path;
 
-const MAGIC: [u8; 8] = *b"SNOUT\0\0\x01";
+const MAGIC: [u8; 8] = *b"SNOUT\0\0\x02";
 /// Quantidade de blocos crus no arquivo, contando a lista de volumes.
-const RAWS: usize = 23;
+const RAWS: usize = 36;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -133,6 +134,12 @@ pub struct View<'a> {
     pub path_order: Packed<'a>,
     pub record: &'a [u32],
     pub record_folder: Packed<'a>,
+    pub created: Packed<'a>,
+    pub accessed: Packed<'a>,
+    /// A posição de cada combinação em `kinds`.
+    pub attributes: Packed<'a>,
+    pub kinds: &'a [u32],
+    pub seen: Packed<'a>,
     pub volumes: &'a [VolumeInfo],
 }
 
@@ -219,7 +226,13 @@ impl<'a> Raws<'a> {
             path_order: self.packed(15, folders)?,
             record,
             record_folder: self.packed(19, record.len())?,
-            volumes: self.slice(22, 1)?,
+            created: self.packed(22, items)?,
+            accessed: self.packed(25, items)?,
+            attributes: self.packed(28, items)?,
+            kinds: self.slice(31, 0)?,
+            seen: self.packed(32, items)?,
+            // Sem disco nenhum na busca o índice fica vazio, e continua valendo.
+            volumes: self.slice(35, (items > 0) as usize)?,
         })
     }
 }
@@ -248,6 +261,32 @@ impl Index {
 }
 
 impl View<'_> {
+    pub fn data(&self, item: usize) -> Data {
+        Data {
+            size: self.size.get(item),
+            modified: self.modified.get(item) as u32,
+            created: self.created.get(item) as u32,
+            accessed: self.accessed.get(item) as u32,
+            seen: self.seen.get(item) as u32,
+            attributes: self.attributes(item),
+        }
+    }
+
+    pub fn attributes(&self, item: usize) -> u32 {
+        let kind = self.attributes.get(item) as usize;
+        self.kinds.get(kind).copied().unwrap_or(0)
+    }
+
+    pub fn moment(&self, item: usize, moment: Moment) -> u32 {
+        let column = match moment {
+            Moment::Modified => &self.modified,
+            Moment::Created => &self.created,
+            Moment::Accessed => &self.accessed,
+            Moment::Seen => &self.seen,
+        };
+        column.get(item) as u32
+    }
+
     pub fn name_id(&self, item: usize) -> usize {
         self.name_start.rank(item + 1) - 1
     }

@@ -4,14 +4,15 @@
 //!
 //! Na memória ela já tem o formato em que atravessa o canal, porque a de uma pasta de rede é lida pela janela e entregue ao serviço.
 
-use crate::build::{Builder, EPOCH, Entry};
+use crate::attributes::KEPT;
+use crate::build::{Builder, Data, Entry};
 use crate::fold::{to_utf16, utf16_into};
 use crate::index::VolumeInfo;
 use std::io;
 use std::path::Path;
 
-/// Pai, tipo, tamanho, data e comprimento do nome.
-const HEAD: usize = 4 + 1 + 8 + 4 + 2;
+/// Pai, tipo, tamanho, as três datas, atributos e comprimento do nome.
+const HEAD: usize = 4 + 1 + 8 + 4 * 4 + 2;
 /// Passa de um milhão de itens. Quem entrega uma lista ao serviço pode ser qualquer programa.
 pub const LARGEST: usize = 64 << 20;
 
@@ -26,10 +27,18 @@ pub struct Listing {
 pub struct Item<'a> {
     pub parent: u32,
     pub is_dir: bool,
-    pub size: u64,
-    /// Segundos desde 1970.
-    pub modified: u32,
+    pub data: Data,
     pub name: &'a [u8],
+}
+
+impl Item<'_> {
+    /// O que vale para o índice, em que o tamanho de uma pasta é a soma do que há nela.
+    pub fn data(&self) -> Data {
+        Data {
+            size: if self.is_dir { 0 } else { self.data.size },
+            ..self.data
+        }
+    }
 }
 
 /// As partes de um caminho. Num caminho de rede a primeira é o servidor, com as duas barras. Uma barra no fim deixa uma última parte vazia.
@@ -42,13 +51,20 @@ pub fn parts(path: &str) -> impl Iterator<Item = &str> {
 
 fn read_item(raw: &[u8]) -> Option<(Item<'_>, &[u8])> {
     let (head, rest) = raw.split_at_checked(HEAD)?;
-    let len = u16::from_le_bytes(head[17..19].try_into().ok()?);
+    let len = u16::from_le_bytes(head[29..31].try_into().ok()?);
+    let word = |at: usize| Some(u32::from_le_bytes(head[at..at + 4].try_into().ok()?));
     let (name, rest) = rest.split_at_checked(len as usize)?;
     let item = Item {
-        parent: u32::from_le_bytes(head[..4].try_into().ok()?),
+        parent: word(0)?,
         is_dir: head[4] != 0,
-        size: u64::from_le_bytes(head[5..13].try_into().ok()?),
-        modified: u32::from_le_bytes(head[13..17].try_into().ok()?),
+        data: Data {
+            size: u64::from_le_bytes(head[5..13].try_into().ok()?),
+            modified: word(13)?,
+            created: word(17)?,
+            accessed: word(21)?,
+            seen: 0,
+            attributes: word(25)? & KEPT,
+        },
         name,
     };
     Some((item, rest))
@@ -74,8 +90,11 @@ impl Listing {
     pub fn push(&mut self, item: Item) -> u32 {
         self.raw.extend(item.parent.to_le_bytes());
         self.raw.push(item.is_dir as u8);
-        self.raw.extend(item.size.to_le_bytes());
-        self.raw.extend(item.modified.to_le_bytes());
+        self.raw.extend(item.data.size.to_le_bytes());
+        let data = &item.data;
+        for word in [data.modified, data.created, data.accessed, data.attributes] {
+            self.raw.extend(word.to_le_bytes());
+        }
         self.raw.extend((item.name.len() as u16).to_le_bytes());
         self.raw.extend(item.name);
         self.len += 1;
@@ -124,8 +143,7 @@ impl Listing {
             let entry = Entry {
                 parent: item.parent,
                 is_dir: item.is_dir,
-                size: if item.is_dir { 0 } else { item.size },
-                modified: item.modified as u64 + EPOCH,
+                data: item.data(),
                 volume: 0,
                 record: 0,
             };
@@ -191,6 +209,13 @@ mod walk {
         }
     }
 
+    /// Se este erro só diz que não há nada na raiz de um disco. Toda outra pasta tem pelo menos o `.` e o `..`; a raiz não, e o Windows responde que não achou o arquivo.
+    pub(super) fn is_bare(error: &io::Error, folder: &[u16]) -> bool {
+        let folder = String::from_utf16_lossy(folder);
+        error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32)
+            && std::fs::metadata(folder + "\\").is_ok_and(|data| data.is_dir())
+    }
+
     /// Um problema só daquela pasta: ela sumiu no meio da leitura, é fechada para esta conta ou está estragada. Os outros são do disco ou da rede, e uma lista pela metade faria o resto parecer apagado.
     fn is_local(error: &io::Error) -> bool {
         const LOCAL: [u32; 9] = [
@@ -209,7 +234,7 @@ mod walk {
     }
 
     /// Com este prefixo o Windows aceita caminhos compridos e nomes que ele mesmo não deixaria criar.
-    fn literal(path: &str) -> Vec<u16> {
+    pub(super) fn literal(path: &str) -> Vec<u16> {
         let full = match path.strip_prefix(r"\\") {
             Some(rest) => format!(r"\\?\UNC\{rest}"),
             None => format!(r"\\?\{path}"),
@@ -221,10 +246,24 @@ mod walk {
         short_time(((time.dwHighDateTime as u64) << 32 | time.dwLowDateTime as u64) / 10_000_000)
     }
 
-    fn modified(path: &str) -> u32 {
-        use std::os::windows::fs::MetadataExt;
+    impl From<&std::fs::Metadata> for Data {
+        fn from(data: &std::fs::Metadata) -> Self {
+            use std::os::windows::fs::MetadataExt;
+            let time = |time: u64| short_time(time / 10_000_000);
+            Self {
+                size: if data.is_dir() { 0 } else { data.len() },
+                modified: time(data.last_write_time()),
+                created: time(data.creation_time()),
+                accessed: time(data.last_access_time()),
+                seen: 0,
+                attributes: data.file_attributes() & KEPT,
+            }
+        }
+    }
+
+    fn about(path: &str) -> Data {
         let data = std::fs::metadata(format!("{path}\\"));
-        data.map_or(0, |data| short_time(data.last_write_time() / 10_000_000))
+        data.as_ref().map_or(Data::default(), Data::from)
     }
 
     impl Listing {
@@ -240,16 +279,17 @@ mod walk {
                 at = out.push(Item {
                     parent: at,
                     is_dir: true,
-                    size: 0,
-                    modified: modified(&here),
+                    data: about(&here),
                     name: name.as_bytes(),
                 });
             }
             let base = literal(&here);
-            out.enter(base.clone(), at, true)?;
-            // Um disco tirado no meio da leitura pode responder só que as pastas não existem.
-            Search::new(&base)?;
-            Ok(out)
+            // A segunda pergunta é porque um disco tirado no meio da leitura pode responder só que as pastas não existem.
+            let read = out.enter(base.clone(), at, true);
+            match read.and_then(|()| Search::new(&base).map(drop)) {
+                Err(e) if !is_bare(&e, &base) => Err(e),
+                _ => Ok(out),
+            }
         }
 
         fn enter(&mut self, base: Vec<u16>, at: u32, is_strict: bool) -> io::Result<()> {
@@ -292,12 +332,18 @@ mod walk {
                     let item = Item {
                         parent: at,
                         is_dir,
-                        size: if is_dir {
-                            0
-                        } else {
-                            (data.nFileSizeHigh as u64) << 32 | data.nFileSizeLow as u64
+                        data: Data {
+                            size: if is_dir {
+                                0
+                            } else {
+                                (data.nFileSizeHigh as u64) << 32 | data.nFileSizeLow as u64
+                            },
+                            modified: seconds(data.ftLastWriteTime),
+                            created: seconds(data.ftCreationTime),
+                            accessed: seconds(data.ftLastAccessTime),
+                            seen: 0,
+                            attributes: data.dwFileAttributes & KEPT,
                         },
-                        modified: seconds(data.ftLastWriteTime),
                         name,
                     };
                     let this = self.push(item);
@@ -327,18 +373,21 @@ mod tests {
         Item {
             parent,
             is_dir: true,
-            size: 0,
-            modified: 5,
+            data: Data {
+                modified: 5,
+                created: 3,
+                accessed: 8,
+                attributes: 0x22,
+                ..Data::default()
+            },
             name: name.as_bytes(),
         }
     }
 
     fn file(parent: u32, name: &str) -> Item<'_> {
-        Item {
-            is_dir: false,
-            size: 7,
-            ..folder(parent, name)
-        }
+        let mut out = folder(parent, name);
+        (out.is_dir, out.data.size) = (false, 7);
+        out
     }
 
     fn listing(items: &[Item]) -> Listing {
@@ -408,6 +457,20 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn raiz_vazia_nao_e_um_erro() {
+        use super::walk::{is_bare, literal};
+        let error = io::Error::from_raw_os_error;
+        let folder = std::env::temp_dir();
+        let here = literal(folder.to_str().unwrap().trim_end_matches('\\'));
+        let gone = literal(folder.join("snout-nunca-existiu").to_str().unwrap());
+        assert!(is_bare(&error(2), &here));
+        // O disco que saiu responde o mesmo, mas a raiz dele também não está mais lá.
+        assert!(!is_bare(&error(2), &gone));
+        assert!(!is_bare(&error(21), &here));
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn le_a_pasta_e_tudo_abaixo_dela() {
         let base = std::env::temp_dir().join(format!("snout-lista-{}", std::process::id()));
         // Mais comprido do que o Windows aceita sem o prefixo.
@@ -430,7 +493,7 @@ mod tests {
             out.reverse();
             out.join("\\")
         };
-        let found = (0..items.len()).map(|at| (path(at), items[at].size));
+        let found = (0..items.len()).map(|at| (path(at), items[at].data.size));
         let mut found: Vec<(String, u64)> = found.collect();
         found.retain(|(path, _)| path.starts_with(base.to_str().unwrap()));
         assert!(found.contains(&(base.join("ação.txt").display().to_string(), 5)));
@@ -438,7 +501,11 @@ mod tests {
         assert!(found.contains(&(deep.join("fim.txt").display().to_string(), 1)));
         // A própria pasta, a vazia, a funda com doze dentro e os dois arquivos.
         assert_eq!(found.len(), 1 + 1 + 13 + 2);
-        assert!(items.last().unwrap().modified > 1_700_000_000);
+        let last = items.last().unwrap().data;
+        for time in [last.modified, last.created, last.accessed] {
+            assert!(time > 1_700_000_000);
+        }
+        assert_ne!(last.attributes, 0);
         // Passou pelo canal sem perder nada.
         assert_eq!(Listing::from_bytes(list.bytes().to_vec()), Some(list));
         std::fs::remove_dir_all(format!(r"\\?\{}", base.display())).unwrap();

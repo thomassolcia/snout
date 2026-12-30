@@ -5,6 +5,7 @@
 use super::http::encoded;
 use crate::build::EPOCH;
 use crate::format::Local;
+use crate::how::{Manner, Manners};
 use crate::kind::Kind;
 use crate::protocol::Row;
 use crate::search::Order;
@@ -17,6 +18,7 @@ use std::fmt::Write;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wish {
     pub text: String,
+    pub manners: Manners,
     /// Contando de 1, na ordem dos filtros da janela. Zero é tudo.
     pub filter: usize,
     pub order: Order,
@@ -85,6 +87,9 @@ pub fn login(t: &Text, trouble: Option<&str>) -> String {
 /// O endereço desta busca com alguma coisa trocada.
 fn link(wish: &Wish) -> String {
     let mut out = format!("/?q={}", encoded(&wish.text));
+    for manner in wish.manners.each() {
+        _ = write!(out, "&{}=1", manner_name(manner)[0]);
+    }
     if wish.filter > 0 {
         _ = write!(out, "&filter={}", wish.filter);
     }
@@ -98,6 +103,17 @@ fn link(wish: &Wish) -> String {
     escaped(&out)
 }
 
+/// O que liga cada jeito de comparar no endereço, por extenso e com uma letra. Também são os do servidor do Everything.
+pub fn manner_name(manner: Manner) -> [&'static str; 2] {
+    match manner {
+        Manner::Case => ["case", "i"],
+        Manner::Accents => ["diacritics", "m"],
+        Manner::Words => ["wholeword", "w"],
+        Manner::Path => ["path", "p"],
+        Manner::Regex => ["regex", "r"],
+    }
+}
+
 /// Os nomes que o servidor do Everything usa.
 fn order_name(order: Order) -> &'static str {
     match order {
@@ -107,6 +123,10 @@ fn order_name(order: Order) -> &'static str {
         Order::Modified => "date_modified",
         Order::Extension => "extension",
         Order::Kind => "type",
+        Order::Created => "date_created",
+        Order::Accessed => "date_accessed",
+        Order::Attributes => "attributes",
+        Order::Seen => "date_recently_changed",
     }
 }
 
@@ -188,11 +208,12 @@ pub fn search(t: &Text, wish: &Wish, list: Result<&List, &str>, has_lock: bool) 
         let name = escaped(&plain(name));
         _ = write!(body, "<option value=\"{at}\"{chosen}>{name}</option>");
     }
-    _ = write!(
-        body,
-        "</select>\n<button>{}</button>\n</form>",
-        t.web_search
-    );
+    body += "</select>\n";
+    for manner in wish.manners.each() {
+        let name = manner_name(manner)[0];
+        _ = writeln!(body, "<input type=\"hidden\" name=\"{name}\" value=\"1\">");
+    }
+    _ = write!(body, "<button>{}</button>\n</form>", t.web_search);
     if has_lock {
         _ = write!(
             body,
@@ -321,6 +342,7 @@ mod tests {
     fn wish(text: &str) -> Wish {
         Wish {
             text: text.into(),
+            manners: Manners::NONE,
             filter: 0,
             order: Order::Name,
             is_descending: false,
@@ -336,6 +358,7 @@ mod tests {
             folder: folder.into(),
             size: 1536,
             modified: 1_718_452_800,
+            ..Default::default()
         };
         List {
             total: 5,
@@ -392,6 +415,22 @@ mod tests {
         // A coluna em uso inverte, e as outras começam do jeito de sempre.
         assert!(first.contains("sort=size&amp;ascending=1\">"), "{first}");
         assert!(first.contains("sort=date_modified&amp;ascending=0"));
+    }
+
+    #[test]
+    fn jeito_de_comparar_segue_nos_enderecos_e_na_busca_seguinte() {
+        let manners = Manners::NONE.toggled(Manner::Case).toggled(Manner::Path);
+        let wish = Wish {
+            manners,
+            ..wish("x")
+        };
+        let page = search(BOTH[0], &wish, Ok(&list()), false);
+        assert!(page.contains("/?q=x&amp;case=1&amp;path=1&amp;offset=2\""));
+        for name in ["case", "path"] {
+            let kept = format!("<input type=\"hidden\" name=\"{name}\" value=\"1\">");
+            assert!(page.contains(&kept), "{page}");
+        }
+        assert!(!page.contains("regex"));
     }
 
     #[test]

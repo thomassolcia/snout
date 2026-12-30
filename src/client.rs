@@ -2,12 +2,13 @@
 //!
 //! Assim a janela nunca trava esperando, nem com o serviço parado ou lendo os discos. Se a pessoa digita mais rápido do que as respostas chegam, só a última busca é enviada.
 
+use crate::changes::News;
 use crate::chosen::{Chosen, Selection};
 use crate::listing::Listing;
 use crate::pipe::connect;
 use crate::protocol::{
-    Ask, Keep, MAX_PLACES, MAX_REPLY, MAX_ROWS, MAX_TEXT, PIECE, Reply, Request, Results, Row,
-    Search, read_message, write_message,
+    Alter, Ask, DiskInfo, Keep, MAX_NEWS, MAX_PLACES, MAX_REPLY, MAX_ROWS, MAX_TEXT, PIECE, Reply,
+    Request, Results, Row, Search, read_message, write_message,
 };
 use std::collections::VecDeque;
 use std::fs::File;
@@ -563,8 +564,8 @@ impl Shared {
                 }
                 view
             }
-            Ok(Reply::Taken(_) | Reply::Gone | Reply::Due(_) | Reply::Done | Reply::News(..))
-            | Err(_) => empty(Status::Offline),
+            // O resto é resposta de pedidos que esta conversa não faz.
+            Ok(_) | Err(_) => empty(Status::Offline),
         };
         let is_new = *wish.view != view;
         wish.view = Arc::new(view);
@@ -632,41 +633,70 @@ pub fn each_piece(
 
 /// Faz a busca e devolve o que se sabe da lista, sem nenhuma linha dela. Com o serviço ainda lendo os discos, espera.
 pub(crate) fn begin(stream: &mut File, search: Search) -> io::Result<Results> {
+    match persist(stream, Ask::Search(search), 0)? {
+        Reply::Results(results) => Ok(results),
+        _ => Err(io::ErrorKind::TimedOut.into()),
+    }
+}
+
+/// O que mudou por último, do mais novo para o mais antigo. Só o que aconteceu nas pastas que esta pessoa pode ver, fora das que estão em `without`.
+pub fn news(pipe: &str, words: &str, without: &[String]) -> io::Result<Vec<News>> {
+    let mut end = words.len().min(MAX_TEXT);
+    while !words.is_char_boundary(end) {
+        end -= 1;
+    }
+    let ask = Ask::Latest {
+        words: words[..end].to_owned(),
+        without: without.to_vec(),
+    };
+    match once(pipe, ask)? {
+        Reply::Latest(news) => Ok(news),
+        _ => Err(io::ErrorKind::TimedOut.into()),
+    }
+}
+
+/// Um pedido só, numa conversa que acaba com ele. Espera o serviço terminar o que estiver lendo.
+fn once(pipe: &str, ask: Ask) -> io::Result<Reply> {
+    persist(&mut connect(pipe)?, ask, MAX_NEWS)
+}
+
+fn persist(stream: &mut File, ask: Ask, count: u32) -> io::Result<Reply> {
     let request = Request {
-        ask: Ask::Search(search),
+        ask,
         list: 0,
         first: 0,
-        count: 0,
+        count,
     };
     for _ in 0..TRIES {
         match talk(stream, &request)? {
-            Reply::Results(results) => return Ok(results),
             Reply::Busy => std::thread::sleep(RETRY),
-            _ => break,
+            reply => return Ok(reply),
         }
     }
     Err(io::ErrorKind::TimedOut.into())
+}
+
+pub fn disks(pipe: &str) -> io::Result<Vec<DiskInfo>> {
+    match once(pipe, Ask::Disks)? {
+        Reply::Disks(disks) => Ok(disks),
+        _ => Err(io::ErrorKind::TimedOut.into()),
+    }
+}
+
+/// Muda os discos do índice. O serviço só atende um programa aberto como administrador.
+pub fn alter(pipe: &str, alter: Alter) -> io::Result<()> {
+    match once(pipe, Ask::Alter(alter))? {
+        Reply::Done => Ok(()),
+        Reply::Refused(code) => Err(io::Error::from_raw_os_error(code as i32)),
+        _ => Err(io::ErrorKind::TimedOut.into()),
+    }
 }
 
 /// Acerta com o serviço as pastas de rede desta pessoa e lê as que já estão na hora. O serviço não alcança essas pastas, porque a permissão de entrar nelas é da conta de quem está usando o computador.
 ///
 /// Uma que não abriu, com o servidor desligado por exemplo, fica como estava na última leitura. O erro dela volta no fim, depois de todas as outras.
 pub fn share(stream: &mut File, folders: &[String], is_hurried: bool) -> io::Result<()> {
-    let mut ask = |ask| {
-        let request = Request {
-            ask,
-            list: 0,
-            first: 0,
-            count: 0,
-        };
-        for _ in 0..TRIES {
-            match talk(stream, &request)? {
-                Reply::Busy => std::thread::sleep(RETRY),
-                reply => return Ok(reply),
-            }
-        }
-        Err(io::Error::from(io::ErrorKind::TimedOut))
-    };
+    let mut ask = |ask| persist(stream, ask, 0);
     let all = Ask::Shared {
         folders: folders.to_vec(),
         is_hurried,

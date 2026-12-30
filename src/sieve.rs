@@ -4,7 +4,9 @@
 
 use crate::calendar::{Calendar, Habits};
 use crate::content::{Coding, Sight, find, find_inside};
+use crate::how::Manners;
 use crate::local::{Expr, Known, Want, divide};
+use crate::needle::Needle;
 use crate::process::{Process, Talk};
 use crate::property::{self, Fact, Value};
 use crate::protocol::{MAX_REPLY, Reader, Reply, Row, put_text, read_message, write_message};
@@ -51,6 +53,8 @@ const TRIES: u32 = 3;
 pub struct Job {
     /// O texto do campo de busca. O que nele o índice já respondeu não conta.
     pub text: String,
+    /// Como ele é comparado.
+    pub manners: Manners,
     /// Como a pessoa escreve as datas.
     pub habits: Habits,
     /// A propriedade que ordena a lista, e se é da maior para a menor.
@@ -61,7 +65,7 @@ impl Job {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         put_text(&mut out, self.text.as_bytes());
-        out.push(self.habits.encode());
+        out.extend([self.manners.bits(), self.habits.encode()]);
         let order = self.order.as_ref();
         let (field, is_descending) = order.map_or(("", false), |order| (&order.0, order.1));
         put_text(&mut out, field.as_bytes());
@@ -73,6 +77,7 @@ impl Job {
         let mut from = Reader(raw);
         Some(Self {
             text: String::from_utf8(from.text()?).ok()?,
+            manners: Manners::new(from.u8()?)?,
             habits: Habits::decode(from.u8()?)?,
             order: {
                 let field = String::from_utf8(from.text()?).ok()?;
@@ -260,7 +265,7 @@ impl<'a> Case<'a> {
     /// Procura de uma vez todos os textos pedidos com este alfabeto.
     fn read(&mut self, coding: Coding, hand: &mut Hand) {
         let mut slots = Vec::new();
-        let mut texts: Vec<&[u8]> = Vec::new();
+        let mut texts: Vec<&Needle> = Vec::new();
         for (want, known) in &mut self.known {
             match want {
                 Want::Content(other, text) if *other == coding => {
@@ -315,8 +320,11 @@ impl<'a> Case<'a> {
                 continue;
             };
             *known = match &facts {
-                Some(facts) if test.accepts(&facts[at]) => Known::Yes,
-                Some(_) => Known::No,
+                Some(facts) => match test.accepts(&facts[at]) {
+                    Some(true) => Known::Yes,
+                    Some(false) => Known::No,
+                    None => Known::Never,
+                },
                 None => Known::Never,
             };
         }
@@ -388,11 +396,11 @@ fn read_facts(answer: &[u8], count: usize) -> Option<Vec<Fact>> {
     (0..count).map(|_| Fact::decode(&mut from)).collect()
 }
 
-fn ask_inside(path: &Path, texts: &[&[u8]], hand: &mut Hand) -> Option<Vec<bool>> {
+fn ask_inside(path: &Path, texts: &[&Needle], hand: &mut Hand) -> Option<Vec<bool>> {
     let mut question = vec![TEXTS];
     put_text(&mut question, path.to_str()?.as_bytes());
     for text in texts {
-        put_text(&mut question, text);
+        text.encode(&mut question);
     }
     let answer = hand.ask(&question, PATIENCE)?;
     let found: Vec<bool> = answer.iter().map(|b| *b != 0).collect();
@@ -450,7 +458,7 @@ pub fn run(
     next: impl FnMut() -> Option<Vec<Row>> + Send,
     tell: impl FnMut(&Told) -> bool + Send,
 ) {
-    let parts = divide(&job.text, &Calendar::now(job.habits));
+    let parts = divide(&job.text, job.manners, &Calendar::now(job.habits));
     if parts.unclear.is_some() || (parts.wants.is_none() && job.order.is_none()) {
         return;
     }
@@ -694,19 +702,21 @@ fn answer(question: &[u8]) -> Option<Vec<u8>> {
         return Some(out);
     }
     let path = String::from_utf8(from.text()?).ok()?;
-    let mut texts = Vec::new();
-    while let Some(text) = from.text() {
-        texts.push(text);
-    }
     if what == FACTS {
-        let texts = texts.into_iter().map(String::from_utf8);
-        let fields: Vec<String> = texts.collect::<Result<_, _>>().ok()?;
+        let mut fields = Vec::new();
+        while let Some(field) = from.text() {
+            fields.push(String::from_utf8(field).ok()?);
+        }
         let mut out = Vec::new();
         let facts = property::read(Path::new(&path), &fields).ok()?;
         facts.iter().for_each(|fact| fact.encode(&mut out));
         return Some(out);
     }
-    let texts: Vec<&[u8]> = texts.iter().map(Vec::as_slice).collect();
+    let mut texts = Vec::new();
+    while !from.0.is_empty() {
+        texts.push(Needle::decode(&mut from)?);
+    }
+    let texts: Vec<&Needle> = texts.iter().collect();
     let found = find_inside(Path::new(&path), &texts).ok()?;
     Some(found.into_iter().map(u8::from).collect())
 }
@@ -739,7 +749,7 @@ mod tests {
         };
         let calendar = Calendar::now(Habits::default());
         let mut passes = |text: &str, row: &Row| {
-            let expr = divide(text, &calendar).wants.unwrap();
+            let expr = divide(text, Manners::NONE, &calendar).wants.unwrap();
             let mut wants = Vec::new();
             expr.wants(&mut |want| wants.push(want));
             judge(&mut Case::new(row, &wants), &expr, &mut hand)
@@ -766,6 +776,7 @@ mod tests {
         for order in [None, Some(("System.Title".to_owned(), true))] {
             let job = Job {
                 text: "foto conteúdo:\"ação 🎉\"".into(),
+                manners: Manners::NONE.toggled(crate::how::Manner::Case),
                 habits: Habits {
                     month_first: true,
                     ..Default::default()

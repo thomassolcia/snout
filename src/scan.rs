@@ -1,16 +1,17 @@
 //! Varredura completa de um volume: transforma registros da MFT em itens do índice.
 
-use crate::build::{Builder, Entry, NONE};
+use crate::build::{Builder, Data, Entry, NONE};
 use crate::fold::utf16le_into;
 use crate::index::VolumeInfo;
-use crate::mft::{ROOT, Record, is_internal, restore_sectors, seconds};
+use crate::journal::Change;
+use crate::mft::{ROOT, Record, is_internal, restore_sectors};
+use std::collections::HashMap;
 
 /// Arquivo com atributos espalhados por mais de um registro. As partes podem chegar em qualquer ordem, então ele só é completado no fim.
 struct Split {
     record: u32,
     is_dir: bool,
-    size: u64,
-    modified: u64,
+    data: Data,
     items: std::ops::Range<u32>,
 }
 
@@ -31,6 +32,8 @@ pub struct Scanner<'b> {
     split: Vec<Split>,
     loose: Vec<LooseName>,
     loose_sizes: Vec<(u32, u64)>,
+    /// Registro → sequência e data da última linha do diário sobre ele.
+    seen: HashMap<u32, (u16, u32)>,
     name: Vec<u8>,
 }
 
@@ -46,7 +49,16 @@ impl<'b> Scanner<'b> {
             split: Vec::new(),
             loose: Vec::new(),
             loose_sizes: Vec::new(),
+            seen: HashMap::new(),
             name: Vec::new(),
+        }
+    }
+
+    /// Linhas do diário que vão ser relidas depois da varredura, da mais antiga para a mais nova. Sem a data delas já no índice, cada arquivo citado ficaria na memória como uma mudança.
+    pub fn note(&mut self, changes: &[Change]) {
+        for change in changes {
+            let last = (change.sequence, change.time);
+            self.seen.insert(change.record, last);
         }
     }
 
@@ -76,24 +88,21 @@ impl<'b> Scanner<'b> {
             return;
         }
         let first = self.builder.len() as u32;
-        let modified = seconds(record.modified.unwrap_or(0));
-        let size = record.size.unwrap_or(0);
+        let mut data = record.data();
+        if let Some((sequence, time)) = self.seen.get(&number)
+            && *sequence == record.sequence
+        {
+            data.seen = *time;
+        }
         if number as u64 == ROOT {
             let label = std::mem::take(&mut self.label);
-            self.add(number, number, label.as_bytes(), true, 0, modified);
+            self.add(number, number, label.as_bytes(), true, data);
         } else {
             let mut name = std::mem::take(&mut self.name);
             for link in &record.links {
                 name.clear();
                 utf16le_into(link.name, &mut name);
-                self.add(
-                    number,
-                    link.parent as u32,
-                    &name,
-                    record.is_dir,
-                    size,
-                    modified,
-                );
+                self.add(number, link.parent as u32, &name, record.is_dir, data);
             }
             self.name = name;
         }
@@ -102,29 +111,21 @@ impl<'b> Scanner<'b> {
             self.split.push(Split {
                 record: number,
                 is_dir: record.is_dir,
-                size,
-                modified,
+                data,
                 items,
             });
         }
     }
 
     /// O pai fica como número de registro até o fim, porque a pasta pode aparecer depois do arquivo.
-    fn add(
-        &mut self,
-        record: u32,
-        parent: u32,
-        name: &[u8],
-        is_dir: bool,
-        size: u64,
-        modified: u64,
-    ) {
-        let size = if is_dir { 0 } else { size };
+    fn add(&mut self, record: u32, parent: u32, name: &[u8], is_dir: bool, mut data: Data) {
+        if is_dir {
+            data.size = 0;
+        }
         let entry = Entry {
             parent,
             is_dir,
-            size,
-            modified,
+            data,
             volume: self.volume,
             record,
         };
@@ -143,10 +144,10 @@ impl<'b> Scanner<'b> {
         let mut split = std::mem::take(&mut self.split);
         for (base, size) in std::mem::take(&mut self.loose_sizes) {
             if let Ok(at) = split.binary_search_by_key(&base, |s| s.record) {
-                split[at].size = size;
+                split[at].data.size = size;
                 if !split[at].is_dir {
                     for item in split[at].items.clone() {
-                        self.builder.set_data(item, size, split[at].modified);
+                        self.builder.set_size(item, size);
                     }
                 }
             }
@@ -154,14 +155,7 @@ impl<'b> Scanner<'b> {
         for loose in std::mem::take(&mut self.loose) {
             if let Ok(at) = split.binary_search_by_key(&loose.base, |s| s.record) {
                 let s = &split[at];
-                self.add(
-                    loose.base,
-                    loose.parent,
-                    &loose.name,
-                    s.is_dir,
-                    s.size,
-                    s.modified,
-                );
+                self.add(loose.base, loose.parent, &loose.name, s.is_dir, s.data);
             }
         }
         for item in self.first_item..self.builder.len() {

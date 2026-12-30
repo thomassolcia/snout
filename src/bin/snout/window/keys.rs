@@ -15,6 +15,7 @@ use crate::actions::Action;
 use crate::lists;
 use crate::tastes::Taste;
 use snout::hotkey::HotKey;
+use snout::how::Manner;
 use snout::kind::Kind;
 use snout::text::Text;
 use std::io;
@@ -71,7 +72,14 @@ pub const FACTORY: &[(Command, HotKey)] = &[
     (Text(Zoom::Smaller), on(CTRL, VK_SUBTRACT)),
     (Text(Zoom::Normal), on(CTRL, VK_0)),
     (Text(Zoom::Normal), on(CTRL, VK_NUMPAD0)),
+    // As do Everything, menos a da palavra inteira: lá ela é Ctrl+B, que aqui é do painel de pastas.
+    (Compare(Manner::Case), on(CTRL, VK_I)),
+    (Compare(Manner::Accents), on(CTRL, VK_M)),
+    (Compare(Manner::Words), on(CTRL | SHIFT, VK_B)),
+    (Compare(Manner::Path), on(CTRL, VK_U)),
+    (Compare(Manner::Regex), on(CTRL, VK_R)),
     (Search, on(CTRL, VK_F)),
+    (Latest, on(CTRL, VK_J)),
     (AddFavorite, on(CTRL, VK_D)),
     (Organize, on(CTRL | SHIFT, VK_D)),
     (Help, on(NONE, VK_F1)),
@@ -320,7 +328,15 @@ mod tests {
         Tab(New); Tab(Close); Tab(Reopen); Tab(Next); Tab(Previous); Taste(Icon); Taste(CloseToIcon); \
         Taste(Folders); FullScreen; Taste(MenuBar); Taste(Foot); Taste(Clear); Taste(Stripes); \
         Taste(HideAll); Taste(OneClick); Taste(OpenFolder); Units(Automatic); Units(Bytes); Units(Kilo); \
-        Units(Mega); Act(Terminal); Act(Dates); Act(CopyFolder); Act(CopyStem); Act(CopyTable); Inside; \
+        Units(Mega); Latest; Drives; Compare(Case); Compare(Accents); Compare(Words); Compare(Path); \
+        Compare(Regex); Sort(Created); Sort(Accessed); Sort(Seen); Sort(Attributes); Show(Created); \
+        Show(Accessed); Show(Seen); Show(Attributes); Limit(Created, 0); Limit(Created, 1); \
+        Limit(Created, 2); Limit(Created, 3); Limit(Created, 4); Limit(Created, 5); Limit(Created, 6); \
+        Limit(Accessed, 0); Limit(Accessed, 1); Limit(Accessed, 2); Limit(Accessed, 3); Limit(Accessed, 4); \
+        Limit(Accessed, 5); Limit(Accessed, 6); Limit(Seen, 0); Limit(Seen, 1); Limit(Seen, 2); \
+        Limit(Seen, 3); Limit(Seen, 4); Limit(Seen, 5); Limit(Seen, 6); Limit(Attributes, 0); \
+        Limit(Attributes, 1); Limit(Attributes, 2); Limit(Attributes, 3); Limit(Attributes, 4); \
+        Limit(Attributes, 5); Limit(Attributes, 6); Act(Terminal); Act(Dates); Act(CopyFolder); Act(CopyStem); Act(CopyTable); Inside; \
         KeepRuns; ClearRuns; MoreColumns; InExplorer; InTerminal; OpenList; Web; StopExport";
 
     #[test]

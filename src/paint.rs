@@ -186,6 +186,23 @@ pub fn text(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: In
     }
 }
 
+/// Uma frase em até `most` linhas que cabem em `room`, partida só nos espaços. Uma palavra maior que a linha fica sozinha nela.
+pub fn lines(dc: HDC, units: &[u16], room: i32, most: usize) -> Vec<&[u16]> {
+    let is_space = |unit: &u16| *unit == b' ' as u16;
+    let (mut out, mut rest) = (Vec::new(), units);
+    while out.len() + 1 < most && width(dc, rest) > room {
+        let (fits, _) = measure(dc, rest, room);
+        let at = rest[..rest.len().min(fits + 1)].iter().rposition(is_space);
+        let Some(at) = at.or_else(|| rest.iter().position(is_space)) else {
+            break;
+        };
+        out.push(&rest[..at]);
+        rest = &rest[at + 1..];
+    }
+    out.push(rest);
+    out
+}
+
 /// Onde acaba a primeira linha de um texto que não cabe em `room`: depois de um espaço ou traço, se houver um perto do fim, ou onde der.
 fn split(dc: HDC, units: &[u16], room: i32) -> usize {
     if units.is_empty() {
@@ -677,6 +694,26 @@ pub mod tests {
                     "emoji partido em {room}"
                 );
             }
+        });
+    }
+
+    #[test]
+    fn frase_comprida_vira_linhas_sem_perder_nada() {
+        on_paper(|dc| {
+            let whole = "“foto|conteúdo:multa” não tem resposta: um depende de abrir";
+            let units = to_utf16(whole.as_bytes());
+            assert_eq!(lines(dc, &units, 5000, 4), [&units[..]]);
+            for room in [90, 150, 220, 300] {
+                let all = lines(dc, &units, room, 40);
+                assert!(all.len() > 1, "{room}");
+                assert_eq!(all.join(&(b' ' as u16)), units, "{room}");
+                for line in all {
+                    assert!(width(dc, line) <= room || !line.contains(&(b' ' as u16)));
+                }
+            }
+            let all = lines(dc, &units, 90, 2);
+            assert_eq!((all.len(), all.join(&(b' ' as u16))), (2, units.clone()));
+            assert_eq!(lines(dc, &[], 90, 2), [&[] as &[u16]]);
         });
     }
 

@@ -1,9 +1,11 @@
 //! Motor de busca de arquivos: lê a MFT, monta um índice compacto e procura nele.
 
+pub mod attributes;
 pub mod bits;
 pub mod build;
 pub mod calendar;
 pub mod catalog;
+pub mod changes;
 pub mod chosen;
 #[cfg(windows)]
 pub mod client;
@@ -13,6 +15,7 @@ pub mod com;
 pub mod command;
 #[cfg(windows)]
 pub mod content;
+pub mod dates;
 #[cfg(windows)]
 pub mod design;
 #[cfg(windows)]
@@ -26,6 +29,7 @@ pub mod fold;
 pub mod format;
 #[cfg(windows)]
 pub mod hotkey;
+pub mod how;
 pub mod index;
 pub mod journal;
 pub mod kind;
@@ -41,11 +45,13 @@ pub mod measure;
 pub mod memory;
 pub mod mft;
 pub mod names;
+pub mod needle;
 #[cfg(windows)]
 pub mod paint;
 #[cfg(windows)]
 pub mod panel;
 pub mod pattern;
+pub mod phrase;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
@@ -55,6 +61,7 @@ pub mod process;
 #[cfg(windows)]
 pub mod property;
 pub mod protocol;
+pub mod regex;
 #[cfg(windows)]
 pub mod runs;
 #[cfg(windows)]
@@ -77,6 +84,7 @@ pub mod terms;
 pub mod text;
 #[cfg(windows)]
 pub mod theme;
+mod tree;
 #[cfg(windows)]
 pub mod volume;
 #[cfg(windows)]

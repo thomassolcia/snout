@@ -8,12 +8,14 @@ use self::kept::{Draft, Kept};
 use crate::build::hash;
 use crate::calendar::{self, Calendar, Day};
 use crate::catalog::{Catalog, Fresh};
+use crate::changes::Latest;
 use crate::chosen::{Chosen, MAX_RANGES, Selection};
 use crate::index::VolumeInfo;
+use crate::journal::Change;
 use crate::listing::{LARGEST, Listing};
 use crate::protocol::{
-    Ask, MAX_REQUEST, MAX_ROWS, MAX_SHARED, Reply, Request, Results, Row, Search, read_message,
-    write_message,
+    Alter, Ask, DiskInfo, MAX_NEWS, MAX_REQUEST, MAX_ROWS, MAX_SHARED, Reply, Request, Results,
+    Row, Search, read_message, write_message,
 };
 use crate::search::{Hits, Order, Query};
 use std::collections::HashMap;
@@ -35,6 +37,8 @@ const IDLE_TICK: Duration = Duration::from_secs(15);
 const SCAN_REST: Duration = Duration::from_secs(10);
 /// Janelas atendidas ao mesmo tempo.
 const MAX_CLIENTS: usize = 32;
+/// De quanto em quanto tempo se refaz uma busca como `data:last2hours`, que muda com o relógio.
+const CLOCK_REST: Duration = Duration::from_secs(10);
 /// Uma busca só é refeita sozinha depois de passar este múltiplo do tempo que ela custou.
 const REST: u32 = 20;
 /// O mesmo para a leitura de um disco sem diário, quando se sabe que alguma coisa mudou nele.
@@ -59,6 +63,21 @@ pub trait Source: Send {
 
     /// A janela acabou de mexer num arquivo.
     fn hurry(&mut self) {}
+
+    /// Os discos que há agora, também os que alguém deixou de fora.
+    fn disks(&self, _: Option<&Catalog>) -> Vec<DiskInfo> {
+        Vec::new()
+    }
+
+    /// Muda os discos do índice. O efeito aparece aos poucos, em [`Source::follow`] e [`Source::turn`], e o índice de antes vale até lá.
+    fn alter(&mut self, _: Alter) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    /// Entrega o fim do diário deste volume, um pedaço de cada vez, do mais antigo para o mais novo. Quem não tem diário não entrega nada.
+    fn recent(&mut self, _: &VolumeInfo, _: &mut dyn FnMut(&[Change])) -> io::Result<()> {
+        Ok(())
+    }
 
     /// Que horas são para os discos, em segundos desde 1970.
     fn now(&self) -> u32 {
@@ -102,10 +121,19 @@ impl Reading {
     }
 }
 
+/// Diz se uma pessoa pode ver o que há nesta pasta.
+pub type Sight = Box<dyn Fn(&str) -> bool>;
+
 /// Quem está do outro lado do canal.
 pub trait Caller: Read + Write {
     /// Um número só desta pessoa, ou nada se não der para saber. Só pode ser perguntado depois da primeira mensagem.
     fn owner(&self) -> Option<u64>;
+
+    /// Se este programa foi aberto como administrador.
+    fn is_admin(&self) -> bool;
+
+    /// Quem diz se esta pessoa pode ver o que há numa pasta deste computador. Também só depois da primeira mensagem.
+    fn sight(&self) -> Option<Sight>;
 }
 
 struct State<S> {
@@ -136,8 +164,8 @@ pub struct Engine<S> {
     stopping: AtomicBool,
     hurry: Mutex<bool>,
     wake: Condvar,
-    /// Houve busca desde a última vez que a memória que sobrou foi devolvida.
-    has_searched: AtomicBool,
+    /// Pode haver memória sobrando desde a última vez que ela foi devolvida, por causa de uma busca ou da leitura do diário.
+    has_leftover: AtomicBool,
     /// Há uma lista de pasta de rede chegando. Só cabe uma de cada vez, porque ela fica inteira na memória.
     receiving: Arc<AtomicBool>,
     log: fn(&str),
@@ -185,7 +213,7 @@ impl<S: Source> State<S> {
         });
         self.stuck = (!is_done).then(Instant::now);
         // O índice inteiro passou pela memória.
-        engine.has_searched.store(true, Ordering::Relaxed);
+        engine.has_leftover.store(true, Ordering::Relaxed);
     }
     /// Um disco com problema falha a cada tentativa, e repetir a mesma linha só enche o registro.
     fn complain(&mut self, log: fn(&str), text: String) {
@@ -249,7 +277,7 @@ impl<S: Source> Engine<S> {
             stopping: AtomicBool::new(false),
             hurry: Mutex::new(false),
             wake: Condvar::new(),
-            has_searched: AtomicBool::new(false),
+            has_leftover: AtomicBool::new(false),
             receiving: Arc::default(),
             log,
         }
@@ -325,12 +353,13 @@ impl<S: Source> Engine<S> {
     pub fn run(&self) {
         while !self.stopping.load(Ordering::Acquire) {
             self.tick();
+            // Seguir o diário também deixa espaço reservado para trás, e sem janela nenhuma não há busca para lembrar de devolvê-lo.
+            let is_idle = self.clients.load(Ordering::Relaxed) == 0;
+            if is_idle {
+                self.has_leftover.store(true, Ordering::Relaxed);
+            }
             self.give_back();
-            let pause = if self.clients.load(Ordering::Relaxed) > 0 {
-                BUSY_TICK
-            } else {
-                IDLE_TICK
-            };
+            let pause = if is_idle { IDLE_TICK } else { BUSY_TICK };
             let hurry = self.hurry.lock().unwrap();
             let (mut hurry, _) = self
                 .wake
@@ -347,7 +376,7 @@ impl<S: Source> Engine<S> {
 
     /// Uma busca grande é dividida entre todos os núcleos, e cada pedaço deixa espaço reservado para trás.
     fn give_back(&self) {
-        if self.has_searched.swap(false, Ordering::Relaxed) {
+        if self.has_leftover.swap(false, Ordering::Relaxed) {
             #[cfg(windows)]
             crate::memory::give_back();
         }
@@ -401,7 +430,13 @@ impl<S: Source> Engine<S> {
                 session.owner = stream.owner();
                 is_known = true;
             }
-            let reply = session.answer(self, request).encode();
+            let reply = match &request.ask {
+                Ask::Latest { words, without } => self.news(stream, words, without, request.count),
+                Ask::Disks => self.disks(),
+                Ask::Alter(alter) => self.alter(stream, *alter),
+                _ => session.answer(self, request),
+            };
+            let reply = reply.encode();
             if let Err(e) = write_message(stream, &reply) {
                 break Err(e);
             }
@@ -445,7 +480,7 @@ impl<S: Source> Engine<S> {
         };
         let here: Vec<Option<u64>> = shared_by(catalog, owner).collect();
         if let Some(at) = here.iter().position(|here| *here == Some(folder)) {
-            catalog.refresh(at as u8, &listing);
+            catalog.refresh(at as u8, &listing, calendar::now() as u32);
         } else if here.iter().flatten().count() >= MAX_SHARED {
             return Reply::Gone;
         } else {
@@ -467,8 +502,76 @@ impl<S: Source> Engine<S> {
             state.turn(Turn { gone, new }, self);
         }
         state.shared.insert((owner, folder), Reading::done(cost));
-        self.has_searched.store(true, Ordering::Relaxed);
+        self.has_leftover.store(true, Ordering::Relaxed);
         Reply::Done
+    }
+}
+
+/// O número do Windows para "acesso negado".
+const DENIED: u32 = 5;
+
+impl<S: Source> Engine<S> {
+    fn disks(&self) -> Reply {
+        let mut state = self.lock();
+        state.follow(self, true);
+        let source = state.source.as_ref();
+        source.map_or(Reply::Busy, |source| {
+            Reply::Disks(source.disks(state.catalog.as_ref()))
+        })
+    }
+
+    /// Muda os discos do índice, que é de todos os usuários.
+    fn alter(&self, stream: &impl Caller, alter: Alter) -> Reply {
+        if !stream.is_admin() {
+            return Reply::Refused(DENIED);
+        }
+        let mut state = self.lock();
+        let Some(source) = &mut state.source else {
+            return Reply::Busy;
+        };
+        if let Err(e) = source.alter(alter) {
+            return Reply::Refused(e.raw_os_error().map_or(1, |code| code as u32));
+        }
+        (self.log)(&match alter {
+            Alter::LeaveOut(serial) => format!("disk {serial:08X} left out by an administrator"),
+            Alter::TakeIn(serial) => format!("disk {serial:08X} back in the index"),
+            Alter::Again => "reading every disk again".to_owned(),
+        });
+        // Quem mudou os discos à mão não espera o descanso de uma leitura que falhou antes.
+        state.failed = None;
+        state.follow(self, true);
+        self.hurry();
+        Reply::Done
+    }
+
+    /// O que mudou por último, a tempo de quem pede saber do que acabou de acontecer.
+    fn latest(&self) -> Option<Latest> {
+        let mut state = self.lock();
+        state.follow(self, true);
+        let State {
+            catalog: Some(catalog),
+            source: Some(source),
+            ..
+        } = &mut *state
+        else {
+            self.hurry();
+            return None;
+        };
+        self.has_leftover.store(true, Ordering::Relaxed);
+        Some(Latest::read(catalog, |volume, read| {
+            source.recent(volume, read)
+        }))
+    }
+
+    /// O que esta pessoa pode saber do que mudou. Olhar as permissões vai até o disco, e as buscas dos outros não esperam por isso.
+    fn news(&self, stream: &impl Caller, words: &str, without: &[String], most: u32) -> Reply {
+        let Some(sees) = stream.sight() else {
+            return Reply::Gone;
+        };
+        let most = most.min(MAX_NEWS) as usize;
+        self.latest().map_or(Reply::Busy, |latest| {
+            Reply::Latest(latest.tell(words, without, most, sees))
+        })
     }
 }
 
@@ -522,6 +625,8 @@ struct Found {
     cost: Duration,
     /// O dia em que a busca foi feita, se ela fala de datas. No dia seguinte "hoje" já é outra coisa.
     day: Option<Day>,
+    /// Ela conta o tempo a partir de agora, e a resposta envelhece mesmo com o disco parado.
+    is_rolling: bool,
     /// De onde saiu esta lista, se foi a janela que a ditou.
     kept: Option<Kept>,
 }
@@ -532,8 +637,11 @@ impl Found {
         if self.kept.as_ref().is_some_and(|kept| !kept.is_over) {
             return true;
         }
+        let age = self.at.elapsed();
+        let is_old = self.is_rolling && age >= CLOCK_REST.max(self.cost * REST);
         self.day.is_none_or(|day| day == today)
-            && (self.version == version || self.at.elapsed() < self.cost * REST)
+            && !is_old
+            && (self.version == version || age < self.cost * REST)
     }
 
     fn len(&self) -> usize {
@@ -790,9 +898,13 @@ impl Session {
                 let items = found.take(catalog, &chosen, range, descending);
                 return Reply::Taken(items.into_iter().map(|i| row(catalog, i)).collect());
             }
-            Ask::Shared { .. } | Ask::Share { .. } | Ask::Keep(_) | Ask::News => {
-                return Reply::Gone;
-            }
+            Ask::Shared { .. }
+            | Ask::Share { .. }
+            | Ask::Latest { .. }
+            | Ask::Disks
+            | Ask::Alter(_)
+            | Ask::Keep(_)
+            | Ask::News => return Reply::Gone,
         }
 
         let is_current = self
@@ -817,7 +929,7 @@ impl Session {
             if is_shown(&old) {
                 self.older = old;
             }
-            engine.has_searched.store(true, Ordering::Relaxed);
+            engine.has_leftover.store(true, Ordering::Relaxed);
         }
         let Some(found) = &self.found else {
             return Reply::Busy;
@@ -900,16 +1012,36 @@ impl Session {
     fn run(&self, catalog: &Catalog, epoch: u64, number: u64) -> Found {
         let start = Instant::now();
         let calendar = Calendar::now(self.search.habits);
-        let query = Query::read(&self.search.text, &calendar)
+        let query = Query::read_as(&self.search.text, self.search.manners, &calendar)
             .only(self.search.kind)
             .without(&self.search.without)
             .hiding(self.not_mine(catalog));
         let hits = catalog.search(&query);
-        let space = catalog.space(&hits);
-        let list = match self.search.order {
-            Order::Name => List::Named(hits),
-            order => List::Sorted(catalog.sorted(&hits, order)),
+        let (len, most) = (hits.len(), query.most().unwrap_or(usize::MAX));
+        // Os que ficam são os primeiros que a pessoa veria, e na ordem inversa eles estão no fim.
+        let kept = if self.search.descending {
+            len.saturating_sub(most)..len
+        } else {
+            0..len.min(most)
         };
+        let is_cut = kept.len() < len;
+        let mut space = if is_cut { 0 } else { catalog.space(&hits) };
+        let list = match self.search.order {
+            Order::Name if !is_cut => List::Named(hits),
+            Order::Name => List::Sorted(hits.page(kept)),
+            order => {
+                let mut items = catalog.sorted(&hits, order);
+                if is_cut {
+                    items = items[kept].to_vec();
+                }
+                List::Sorted(items)
+            }
+        };
+        if let List::Sorted(items) = &list
+            && is_cut
+        {
+            space = catalog.space_of(items);
+        }
         Found {
             number,
             list,
@@ -918,6 +1050,7 @@ impl Session {
             version: catalog.version(),
             at: Instant::now(),
             cost: start.elapsed(),
+            is_rolling: query.is_rolling(),
             day: query.has_date().then_some(calendar.today),
             kept: None,
         }
@@ -925,14 +1058,18 @@ impl Session {
 }
 
 fn row(catalog: &Catalog, item: u32) -> Row {
-    let (size, modified) = catalog.data(item);
+    let data = catalog.facts(item);
     let parent = catalog.parent(item);
     let mut name = Vec::new();
     catalog.read_name(item, &mut name);
     Row {
         is_dir: catalog.is_dir(item),
-        size,
-        modified,
+        size: data.size,
+        modified: data.modified,
+        created: data.created,
+        accessed: data.accessed,
+        seen: data.seen,
+        attributes: data.attributes,
         name,
         folder: if parent == item {
             Vec::new()
@@ -957,6 +1094,7 @@ mod tests {
             at: Instant::now(),
             cost: Duration::ZERO,
             day,
+            is_rolling: false,
             kept: None,
         };
         assert!(found(Some(100)).is_current(7, 100));
@@ -964,5 +1102,16 @@ mod tests {
         assert!(!found(Some(100)).is_current(8, 100));
         // Sem data na busca, só o disco importa.
         assert!(found(None).is_current(7, 101));
+
+        // As últimas duas horas são outras daqui a pouco, mas não a cada pergunta da janela.
+        let mut last = found(Some(100));
+        last.is_rolling = true;
+        assert!(last.is_current(7, 100));
+        last.at -= CLOCK_REST;
+        assert!(!last.is_current(7, 100));
+        last.cost = CLOCK_REST;
+        assert!(last.is_current(7, 100));
+        last.is_rolling = false;
+        assert!(last.is_current(7, 100));
     }
 }

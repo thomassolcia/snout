@@ -3,7 +3,7 @@
 use crate::build::Builder;
 use crate::catalog::State;
 use crate::index::VolumeInfo;
-use crate::journal::{Change, changes};
+use crate::journal::{Change, RELEVANT, changes};
 use crate::mft::{List, Record, Run, data_runs, listed_records};
 use crate::scan::Scanner;
 use std::fs::File;
@@ -28,6 +28,8 @@ const CHUNK: usize = 1 << 20;
 const PAGE: usize = 4096;
 /// Quanto do diário anterior à varredura é relido depois dela.
 const OVERLAP: i64 = 8 << 20;
+/// Quanto do diário entra na lista do que mudou por último.
+const TAIL: i64 = 16 << 20;
 /// Tamanho do diário criado em um volume que ainda não tem, e quanto ele cresce de cada vez. O Windows usa o mesmo no disco do sistema.
 const JOURNAL_SIZE: u64 = 32 << 20;
 const JOURNAL_STEP: u64 = 8 << 20;
@@ -51,9 +53,14 @@ impl Journal {
     ///
     /// A varredura lê o disco, e o Windows demora alguns segundos para gravar nele as mudanças da MFT. Um arquivo criado logo antes pode não estar lá, embora o diário já tenha passado por ele. Reler um trecho resolve, porque cada linha é conferida pelo estado atual do arquivo.
     fn rewind(&self) -> i64 {
+        self.back(OVERLAP)
+    }
+
+    /// Um ponto do diário a `bytes` do fim.
+    fn back(&self, bytes: i64) -> i64 {
         // Uma linha nunca atravessa duas páginas do diário, então o começo de uma página é sempre um ponto válido.
         let page = PAGE as i64;
-        ((self.next - OVERLAP) / page * page).max(self.first)
+        ((self.next - bytes) / page * page).max(self.first)
     }
 }
 
@@ -258,6 +265,30 @@ impl Volume {
         }
     }
 
+    /// Entrega o fim do diário, um pedaço de cada vez.
+    pub fn recent(&self, mask: u32, read: &mut dyn FnMut(&[Change])) -> io::Result<()> {
+        let journal = self.journal()?;
+        self.each_change(&journal, journal.back(TAIL), mask, read)
+    }
+
+    fn each_change(
+        &self,
+        journal: &Journal,
+        mut from: i64,
+        mask: u32,
+        read: &mut dyn FnMut(&[Change]),
+    ) -> io::Result<()> {
+        while from < journal.next {
+            let (next, changes) = self.changes(journal.id, from, mask)?;
+            if next <= from {
+                break;
+            }
+            read(&changes);
+            from = next;
+        }
+        Ok(())
+    }
+
     /// Lê as mudanças a partir de `from`. Devolve também de onde continuar.
     pub fn changes(&self, journal: u64, from: i64, mask: u32) -> io::Result<(i64, Vec<Change>)> {
         let ask = READ_USN_JOURNAL_DATA_V0 {
@@ -298,6 +329,10 @@ pub fn index_volumes(path: &Path, letters: &[char]) -> io::Result<()> {
         let journal = disk.journal().map_err(explain)?;
         let mut scanner =
             Scanner::new(&mut builder, i as u8, &format!("{letter}:"), disk.records());
+        // Só adianta o que vai voltar pelo diário de qualquer jeito, então um erro aqui não perde nada.
+        _ = disk.each_change(&journal, journal.rewind(), RELEVANT, &mut |changes| {
+            scanner.note(changes)
+        });
         disk.each_record(|number, raw| scanner.record(number, raw))
             .map_err(explain)?;
         let info = VolumeInfo {

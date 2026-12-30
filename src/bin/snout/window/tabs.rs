@@ -7,6 +7,7 @@ use super::{App, PATIENCE, send, warn_if};
 use crate::extras;
 use crate::start::Start;
 use snout::chosen::Selection;
+use snout::how::Manners;
 use snout::kind::Kind;
 use snout::pipe::wide;
 use snout::protocol::Row;
@@ -51,12 +52,30 @@ enum Kept {
 pub struct Tab {
     pub text: String,
     pub kind: Option<Kind>,
+    /// Os jeitos de comparar ligados no menu. São da aba, como o filtro: duas podem olhar o mesmo texto de jeitos diferentes.
+    manners: Manners,
     order: (Order, bool),
     /// A propriedade que a ordenava, se era por uma.
     by: extras::Order,
     /// O primeiro item que aparecia na tela.
     top: u32,
     kept: Kept,
+}
+
+impl Tab {
+    /// Uma aba nova. O que o pedido não diz continua como estava na da frente.
+    fn new(start: &Start, manners: Manners, order: (Order, bool), by: extras::Order) -> Self {
+        let is_asked = start.order.is_some() || start.by.is_some();
+        Self {
+            text: start.text.clone(),
+            kind: start.kind,
+            manners: manners.before(&start.text),
+            order: start.order.unwrap_or(order),
+            by: if is_asked { start.by.clone() } else { by },
+            top: 0,
+            kept: Kept::Nothing,
+        }
+    }
 }
 
 /// As abas que não estão na frente, na ordem da tira. A da frente não fica aqui, porque o estado dela é o da própria janela.
@@ -216,21 +235,9 @@ impl App {
         }
     }
 
-    /// Abre uma aba com esta busca, na ordem da que está na frente se o pedido não disser outra.
     pub fn new_tab(&self, start: &Start) {
-        let is_asked = start.order.is_some() || start.by.is_some();
-        let new = Tab {
-            text: start.text.clone(),
-            kind: start.kind,
-            order: start.order.unwrap_or(self.order.get()),
-            by: if is_asked {
-                start.by.clone()
-            } else {
-                self.extra_order.borrow().clone()
-            },
-            top: 0,
-            kept: Kept::Nothing,
-        };
+        let by = self.extra_order.borrow().clone();
+        let new = Tab::new(start, self.manners.get(), self.order.get(), by);
         self.swap_tab(|shelf, now| {
             shelf.open(now);
             Some(new)
@@ -274,6 +281,7 @@ impl App {
         let next = pick(&mut self.tabs.shelf.borrow_mut(), now);
         let Some(next) = next else { return };
         self.mark_filter(next.kind);
+        self.manners.set(next.manners);
         self.take_order(next.order, next.by);
         self.tabs.is_moving.set(true);
         // Assim o Ctrl+Z também esquece o texto da outra aba, que aqui não quer dizer nada.
@@ -317,6 +325,7 @@ impl App {
         Tab {
             text: self.asked.borrow().clone(),
             kind: self.kind.get(),
+            manners: self.manners.get(),
             order: self.order.get(),
             by: self.extra_order.borrow().clone(),
             top,
@@ -386,16 +395,19 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snout::how::Manner;
+
+    const BY_NAME: (Order, bool) = (Order::Name, false);
+
+    fn asks(text: &str) -> Start {
+        Start {
+            text: text.into(),
+            ..Start::default()
+        }
+    }
 
     fn tab(text: &str) -> Tab {
-        Tab {
-            text: text.into(),
-            kind: None,
-            order: (Order::Name, false),
-            by: None,
-            top: 0,
-            kept: Kept::Nothing,
-        }
+        Tab::new(&asks(text), Manners::NONE, BY_NAME, None)
     }
 
     /// A estante e o texto da aba que está na janela.
@@ -478,6 +490,41 @@ mod tests {
         window.swap(|shelf, now| shelf.go(3, now));
         assert!(window.swap(Shelf::close));
         assert_eq!(window.seen(), "a b [c]");
+    }
+
+    /// Um jeito de comparar esconde arquivos, então ele não pode passar de uma aba para outra sem a pessoa pedir, nem se perder no caminho.
+    #[test]
+    fn cada_aba_guarda_o_seu_jeito_de_comparar() {
+        let on = |manner| Manners::NONE.toggled(manner);
+        let (regex, case) = (on(Manner::Regex), on(Manner::Case));
+        let mut shelf = Shelf::default();
+        // A da frente tem as expressões ligadas. A nova começa igual, e a pessoa muda.
+        let first = Tab::new(&asks(""), regex, BY_NAME, None);
+        assert_eq!(first.manners, regex);
+        shelf.open(first);
+        let second = Tab::new(&asks(""), case, BY_NAME, None);
+        let back = shelf.go(0, second).unwrap();
+        assert_eq!(back.manners, regex);
+        let back = shelf.go(1, back).unwrap();
+        assert_eq!(back.manners, case);
+        let left = shelf.close(back).unwrap();
+        assert_eq!(left.manners, regex);
+        assert_eq!(shelf.reopen(left).unwrap().manners, case);
+    }
+
+    #[test]
+    fn aba_nova_continua_a_da_frente_so_no_que_nao_foi_pedido() {
+        let (regex, by_size) = (Manners::NONE.toggled(Manner::Regex), (Order::Size, true));
+        let empty = Tab::new(&Start::default(), regex, by_size, None);
+        assert_eq!((empty.manners, empty.order), (regex, by_size));
+        // Como expressão, a barra do caminho quereria dizer outra coisa.
+        let ready = Tab::new(&asks(r"c:\fotos\"), regex, by_size, None);
+        assert_eq!((ready.manners, ready.order), (Manners::NONE, by_size));
+        let start = Start {
+            order: Some(BY_NAME),
+            ..Start::default()
+        };
+        assert_eq!(Tab::new(&start, regex, by_size, None).order, BY_NAME);
     }
 
     #[test]

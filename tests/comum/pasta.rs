@@ -3,17 +3,37 @@
 use snout::build::{Builder, Entry};
 use snout::catalog::Catalog;
 use snout::index::VolumeInfo;
+use snout::journal::{CLOSE, Change, FILE_CREATE, FILE_DELETE, RENAME_NEW_NAME, RENAME_OLD_NAME};
 use snout::pipe::Listener;
+use snout::protocol::{Alter, DiskInfo, Standing};
 use snout::server::{Engine, Source};
 use std::fs::Metadata;
 use std::io;
-use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
-struct Folder(PathBuf);
+use std::time::UNIX_EPOCH;
+
+struct Folder {
+    path: PathBuf,
+    past: Vec<Change>,
+    disks: Vec<DiskInfo>,
+}
+
+/// Discos inventados, um de cada jeito.
+fn invented() -> Vec<DiskInfo> {
+    let letters = ['C', 'D', 'E', 'F'].into_iter().zip(Standing::ALL);
+    let about = |(letter, standing)| DiskInfo {
+        letter,
+        serial: letter as u32,
+        has_journal: true,
+        standing,
+    };
+    letters.map(about).collect()
+}
 
 struct Walk {
     builder: Builder,
     next: u32,
+    past: Vec<Change>,
 }
 
 impl Walk {
@@ -24,21 +44,51 @@ impl Walk {
         let entry = Entry {
             parent: parent.unwrap_or(at),
             is_dir: data.is_dir(),
-            size: if data.is_dir() { 0 } else { data.len() },
-            modified: data.last_write_time() / 10_000_000,
+            data: data.into(),
             volume: 0,
             record: self.next,
         };
         self.builder.push(name.as_bytes(), entry)
     }
 
-    fn enter(&mut self, folder: &Path, at: u32) -> io::Result<()> {
+    /// Uma pasta comum não tem diário, então o passado de cada arquivo é inventado: um foi criado, o outro ganhou este nome, outro veio da pasta de cima e o último apagou uma cópia.
+    fn invent(&mut self, name: &str, parent: u32, above: u32, time: u32) {
+        let old = format!("Cópia de {name}");
+        let record = self.next;
+        let mut add = |parent, name: &str, reason| {
+            self.past.push(Change {
+                record,
+                sequence: 1,
+                parent,
+                reason: reason | CLOSE,
+                time,
+                is_dir: false,
+                name: name.into(),
+            });
+        };
+        let (from, was) = match record % 4 {
+            0 => return add(parent, name, FILE_CREATE),
+            1 => return add(parent, &old, FILE_DELETE),
+            2 => (parent, &old[..]),
+            _ => (above, name),
+        };
+        add(from, was, RENAME_OLD_NAME);
+        add(parent, name, RENAME_NEW_NAME);
+    }
+
+    /// `at` é a posição da pasta na lista, e `records` são o registro dela e o da pasta de cima.
+    fn enter(&mut self, folder: &Path, at: u32, records: [u32; 2]) -> io::Result<()> {
         for item in std::fs::read_dir(folder)? {
             let item = item?;
             let data = item.metadata()?;
-            let child = self.push(&item.file_name().to_string_lossy(), Some(at), &data);
+            let name = item.file_name().to_string_lossy().into_owned();
+            let child = self.push(&name, Some(at), &data);
             if data.is_dir() && !data.is_symlink() {
-                self.enter(&item.path(), child)?;
+                self.enter(&item.path(), child, [self.next, records[0]])?;
+            } else {
+                let since = data.modified()?.duration_since(UNIX_EPOCH);
+                let time = since.map_or(0, |since| since.as_secs() as u32);
+                self.invent(&name, records[0], records[1], time);
             }
         }
         Ok(())
@@ -50,10 +100,11 @@ impl Source for Folder {
         let mut walk = Walk {
             builder: Builder::default(),
             next: 100,
+            past: Vec::new(),
         };
         let mut path = PathBuf::new();
         let mut at = None;
-        for part in self.0.components() {
+        for part in self.path.components() {
             path.push(part);
             match part {
                 Component::Prefix(disk) => {
@@ -69,7 +120,8 @@ impl Source for Folder {
             }
         }
         let at = at.ok_or_else(|| io::Error::other("preciso do caminho completo da pasta"))?;
-        walk.enter(&self.0, at)?;
+        walk.enter(&self.path, at, [walk.next, walk.next - 1])?;
+        self.past = walk.past;
         walk.builder.volume(VolumeInfo {
             letter: 'C' as u32,
             ..Default::default()
@@ -80,6 +132,27 @@ impl Source for Folder {
     fn follow(&mut self, _: &mut Catalog, _: bool) -> io::Result<bool> {
         Ok(true)
     }
+
+    fn disks(&self, _: Option<&Catalog>) -> Vec<DiskInfo> {
+        self.disks.clone()
+    }
+
+    fn alter(&mut self, alter: Alter) -> io::Result<()> {
+        for disk in &mut self.disks {
+            disk.standing = match alter {
+                Alter::LeaveOut(serial) if serial == disk.serial => Standing::Out,
+                Alter::TakeIn(serial) if serial == disk.serial => Standing::Reading,
+                Alter::Again if disk.standing != Standing::Out => Standing::Reading,
+                _ => continue,
+            };
+        }
+        Ok(())
+    }
+
+    fn recent(&mut self, _: &VolumeInfo, read: &mut dyn FnMut(&[Change])) -> io::Result<()> {
+        read(&self.past);
+        Ok(())
+    }
 }
 
 /// Atende neste canal até o processo acabar.
@@ -87,8 +160,12 @@ pub fn serve(folder: PathBuf, pipe: &str, log: fn(&str)) -> io::Result<()> {
     let name = pipe.rsplit('\\').next().unwrap_or_default();
     let index = std::env::temp_dir().join(format!("{name}-{}.snout", std::process::id()));
     let mut listener = Listener::new(pipe)?;
-    let engine: &'static Engine<Folder> =
-        Box::leak(Box::new(Engine::new(index, Folder(folder), log)));
+    let source = Folder {
+        path: folder,
+        past: Vec::new(),
+        disks: invented(),
+    };
+    let engine: &'static Engine<Folder> = Box::leak(Box::new(Engine::new(index, source, log)));
     std::thread::spawn(|| engine.run());
     loop {
         let mut stream = listener.accept()?;

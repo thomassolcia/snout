@@ -20,6 +20,7 @@ use crate::tastes::{Taste, Tastes};
 use snout::design::{SEARCH as LENS, STAR, TIGHT, sign};
 use snout::explorer;
 use snout::hotkey;
+use snout::how::Manner;
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
 use snout::prefs;
@@ -50,6 +51,8 @@ pub enum Command {
     Limit(What, usize),
     /// Só os arquivos com outro igual, ligado e desligado pelo próprio texto da busca.
     Repeated,
+    /// Um jeito de comparar, para a busca inteira.
+    Compare(Manner),
     /// Começa a busca de um texto dentro dos arquivos.
     Inside,
     /// Repete uma busca guardada, contando da mais nova.
@@ -73,9 +76,13 @@ pub enum Command {
     Preview,
     OnTop,
     Search,
+    /// O que foi criado, renomeado, movido ou apagado há pouco.
+    Latest,
     Help,
     About,
     Options,
+    /// Quais discos estão no índice.
+    Drives,
     Export,
     /// Larga no meio uma exportação que está lendo colunas.
     StopExport,
@@ -117,8 +124,15 @@ pub enum Sub {
     Filter,
     Size,
     Date,
+    /// As datas menos usadas e os atributos.
+    Others,
+    Created,
+    Accessed,
+    Seen,
+    Attributes,
     /// As buscas guardadas mudam, então este só é preenchido ao abrir.
     History,
+    Comparing,
     Columns,
     Looks,
     /// O que mais dá para copiar de um item, além dele, do nome e do caminho.
@@ -167,6 +181,7 @@ const FILE: &[Entry] = &[
     Item(OpenList),
     Sub(Sub::Outside),
     Item(Options),
+    Item(Drives),
     Item(Exit),
 ];
 const EDIT: &[Entry] = &[
@@ -216,10 +231,13 @@ const SEARCH: &[Entry] = &[
     Line,
     Sub(Sub::Size),
     Sub(Sub::Date),
+    Sub(Sub::Others),
     Item(Repeated),
     Item(Inside),
     Line,
+    Sub(Sub::Comparing),
     Sub(Sub::History),
+    Item(Latest),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(About)];
 /// Os favoritos mudam, então o menu deles só é preenchido ao abrir. Sem nada dentro o Windows nem o abriria.
@@ -266,6 +284,10 @@ const SORT: &[Entry] = &[
     Item(Sort(Order::Extension)),
     Item(Sort(Order::Size)),
     Item(Sort(Order::Modified)),
+    Item(Sort(Order::Created)),
+    Item(Sort(Order::Accessed)),
+    Item(Sort(Order::Seen)),
+    Item(Sort(Order::Attributes)),
     Line,
     Item(Descending(false)),
     Item(Descending(true)),
@@ -279,6 +301,10 @@ const COLUMNS: &[Entry] = &[
     Item(Show(Column::Kind)),
     Item(Show(Column::Size)),
     Item(Show(Column::Modified)),
+    Item(Show(Column::Created)),
+    Item(Show(Column::Accessed)),
+    Item(Show(Column::Seen)),
+    Item(Show(Column::Attributes)),
     Line,
     Sub(Sub::Units),
     Item(MoreColumns),
@@ -289,6 +315,14 @@ const COPY_MORE: &[Entry] = &[
     Item(Act(Action::CopyFolder)),
     Item(Act(Action::CopyStem)),
     Item(Act(Action::CopyTable)),
+];
+
+const COMPARING: &[Entry] = &[
+    Item(Compare(Manner::Case)),
+    Item(Compare(Manner::Accents)),
+    Item(Compare(Manner::Words)),
+    Item(Compare(Manner::Path)),
+    Item(Compare(Manner::Regex)),
 ];
 
 const THEMES: &[Entry] = &[
@@ -341,6 +375,16 @@ const UNITS: &[Entry] = &[
 
 const SIZES: &[Entry] = &limits(What::Size);
 const DATES: &[Entry] = &limits(What::Modified);
+const OTHERS: &[Entry] = &[
+    Sub(Sub::Created),
+    Sub(Sub::Accessed),
+    Sub(Sub::Seen),
+    Sub(Sub::Attributes),
+];
+const CREATED: &[Entry] = &limits(What::Created);
+const ACCESSED: &[Entry] = &limits(What::Accessed);
+const SEEN: &[Entry] = &limits(What::Seen);
+const ATTRIBUTES: &[Entry] = &limits(What::Attributes);
 
 /// Um risco separa a linha que tira o limite das que põem um.
 const fn limits(what: What) -> [Entry; 8] {
@@ -399,8 +443,9 @@ fn looks() -> &'static [Entry] {
 
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
-    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, THEMES, TEXTS,
-    WINDOWS, FRAME, LIST, UNITS, WRITING, OUTSIDE, COPY_MORE,
+    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, COMPARING,
+    CREATED, ACCESSED, SEEN, ATTRIBUTES, THEMES, TEXTS, WINDOWS, FRAME, LIST, UNITS, WRITING,
+    OUTSIDE, COPY_MORE,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -480,6 +525,14 @@ pub fn is_listed(command: Command) -> bool {
     number(command) != 0
 }
 
+/// O que fala da busca no computador inteiro. A janela de uma lista guardada só tem a lista, e lá isto fica apagado.
+fn is_of_computer(command: Command) -> bool {
+    matches!(
+        command,
+        Options | Web | Latest | Drives | Command::Taste(Taste::Folders)
+    )
+}
+
 /// A posição de cada filtro nos textos e na barra: primeiro "Tudo", depois os tipos.
 pub fn filter_place(kind: Option<Kind>) -> usize {
     kind.map_or(0, |kind| kind as usize + 1)
@@ -487,10 +540,13 @@ pub fn filter_place(kind: Option<Kind>) -> usize {
 
 /// A linha do menu e o que ela escreve no campo de busca.
 fn limit(t: &Text, what: What, at: usize) -> (&'static str, &'static str) {
-    if what == What::Size {
-        t.sizes[at]
-    } else {
-        t.dates[at]
+    match what {
+        What::Size => t.sizes[at],
+        What::Created => t.created[at],
+        What::Accessed => t.accessed[at],
+        What::Seen => t.seen[at],
+        What::Attributes => t.attributes[at],
+        _ => t.dates[at],
     }
 }
 
@@ -522,6 +578,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Only(kind) => t.filters[filter_place(kind)],
         Limit(what, at) => limit(t, what, at).0,
         Repeated => t.repeated.0,
+        Compare(manner) => t.manners[manner as usize],
         Inside => t.inside.0,
         // O texto destas é a própria busca.
         Again(_) | Command::Favorite(_) => "",
@@ -542,9 +599,11 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Preview => t.preview,
         OnTop => t.on_top,
         Search => t.go_search,
+        Latest => t.latest,
         Help => t.help,
         About => t.about,
         Options => t.options,
+        Drives => t.drives,
         Export => t.export,
         StopExport => t.stop_export,
         Exit => t.exit,
@@ -584,6 +643,7 @@ fn mark(command: Command) -> Mark {
         | Colors(_) => Mark::Dot,
         Show(_)
         | Repeated
+        | Compare(_)
         | FilterBar
         | Preview
         | OnTop
@@ -652,9 +712,11 @@ fn symbol(command: Command) -> u16 {
         Preview => sign::PANE,
         OnTop => sign::PIN,
         Search => LENS,
+        Latest => sign::LATEST,
         Help => sign::HELP,
         About => sign::ABOUT,
         Options => sign::OPTIONS,
+        Drives => sign::DRIVES,
         Export => sign::EXPORT,
         StopExport => sign::STOP,
         OpenList => sign::SAVED,
@@ -682,6 +744,7 @@ fn symbol(command: Command) -> u16 {
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
         | Again(_)
+        | Compare(_)
         | KeepHistory
         | Command::Taste(_)
         | ClearHistory
@@ -710,8 +773,14 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Filter => (t.filter, sign::FILTER, filters()),
         Sub::Size => (t.by_size, sign::SIZE, SIZES),
         Sub::Date => (t.by_date, sign::DATE, DATES),
+        Sub::Others => (t.by_others, sign::MORE, OTHERS),
+        Sub::Created => (t.others[0], 0, CREATED),
+        Sub::Accessed => (t.others[1], 0, ACCESSED),
+        Sub::Seen => (t.others[2], 0, SEEN),
+        Sub::Attributes => (t.others[3], 0, ATTRIBUTES),
         // Um submenu sem nada dentro o Windows nem abre.
         Sub::History => (t.history, sign::HISTORY, &[Line]),
+        Sub::Comparing => (t.comparing, sign::COMPARING, COMPARING),
         Sub::Columns => (t.show_columns, sign::COLUMNS, COLUMNS),
         Sub::Looks => (t.show_as, sign::VIEW, looks()),
         Sub::CopyMore => (t.copy_more, sign::COPY_MORE, COPY_MORE),
@@ -1054,6 +1123,7 @@ impl App {
             Only(kind) => self.kind.get() == kind,
             Limit(what, at) => says(&self.asked.borrow(), what, limit(text(), what, at).1),
             Repeated => says(&self.asked.borrow(), What::Repeated, text().repeated.1),
+            Compare(manner) => self.manners.get().has(manner),
             Sort(this) => this == order && extra.is_none(),
             Descending(this) => this == extra.unwrap_or(is_descending),
             Show(column) => self.columns.borrow().contains(&column),
@@ -1088,6 +1158,8 @@ impl App {
                 },
             },
             SelectAll | Invert | Export => self.view.borrow().total > 0,
+            // Com o campo inteiro sendo uma expressão, o termo que estas linhas escrevem seria um pedaço dela.
+            Limit(..) | Repeated => !self.manners.get().has(Manner::Regex),
             StopExport => self.export_state.get() == Some(false),
             ClearHistory => !history::load(SETTINGS).is_empty(),
             ClearRuns => !runs::is_empty(SETTINGS),
@@ -1096,8 +1168,7 @@ impl App {
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
             // A grade não tem colunas.
             Show(_) | MoreColumns => !self.look.get().is_grid(),
-            // O que elas mudam é a busca no computador, e a janela de uma lista só tem a lista.
-            Options | Web | Command::Taste(Taste::Folders) => self.shelf.is_none(),
+            _ if is_of_computer(command) => self.shelf.is_none(),
             Type(typing) => typing.suits(self.writing.get()),
             Command::Text(zoom) => zoom.from(self.tastes.get().text).is_some(),
             Tab(how) => self.tabs.can(how),
@@ -1205,6 +1276,7 @@ impl App {
                 let is_on = self.state(Repeated).1;
                 self.limit(What::Repeated, if is_on { "" } else { text().repeated.1 });
             }
+            Compare(manner) => self.compare(manner),
             Inside => self.look_inside(),
             Again(at) => {
                 if let Some(search) = history::load(SETTINGS).get(at) {
@@ -1256,12 +1328,14 @@ impl App {
             Preview => self.toggle_pane(),
             OnTop => self.keep_on_top(!self.is_on_top.get()),
             Search => self.focus_search(),
+            Latest => self.latest(),
             Help => self.help(),
             About => {
                 let version = env!("CARGO_PKG_VERSION");
                 self.tell("Snout", &text().about_body.replace('*', version));
             }
             Options => self.options(),
+            Drives => self.drives(self.window),
             Export => self.export(),
             StopExport => self.stop_exporting(),
             Type(typing) => typing.act(self.writing.get()),
@@ -1587,6 +1661,12 @@ mod tests {
             COLUMNS,
             SIZES,
             DATES,
+            OTHERS,
+            CREATED,
+            ACCESSED,
+            SEEN,
+            ATTRIBUTES,
+            COMPARING,
             &HISTORY[history::MOST..],
             &FAVORITES[..3],
             looks(),
@@ -1673,18 +1753,10 @@ mod tests {
         assert_eq!(mark(MoreColumns), Mark::Never);
         let columns = COLUMNS.strip_suffix(&[Item(MoreColumns)]).unwrap();
         // Uma lista de escolhas não mistura as duas marcas.
-        for list in [
-            SORT,
-            columns,
-            SIZES,
-            DATES,
-            THEMES,
-            FRAME,
-            LIST,
-            UNITS,
-            filters(),
-            looks(),
-        ] {
+        let limits = [SIZES, DATES, CREATED, ACCESSED, SEEN, ATTRIBUTES];
+        let others = [SORT, columns, COMPARING, filters(), looks()];
+        let tastes = [THEMES, FRAME, LIST, UNITS];
+        for list in limits.into_iter().chain(others).chain(tastes) {
             let marks = list.iter().filter_map(|entry| match entry {
                 Item(command) => Some(mark(*command)),
                 _ => None,
@@ -1804,6 +1876,13 @@ mod tests {
             let title = plain(t.bar[FAVORITES_IN_BAR as usize]);
             assert!(["Favoritos", "Favorites"].contains(&title.as_str()));
         }
+    }
+
+    #[test]
+    fn so_o_que_fala_do_computador_se_apaga_numa_lista_guardada() {
+        let off: Vec<Command> = commands().filter(|c| is_of_computer(*c)).collect();
+        let folders = Command::Taste(Taste::Folders);
+        assert_eq!(off, [Options, Drives, folders, Latest, Web]);
     }
 
     #[test]

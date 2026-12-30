@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn colunas_voltam_a_largura_que_tinham() {
-        let first = Column::WIDTHS;
+        let first = crate::settings::WIDTHS;
         let mut at = (first, NORMAL);
         let mut walk = |is_larger| {
             while let Some(size) = next_size(at.1, is_larger) {

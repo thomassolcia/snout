@@ -8,6 +8,7 @@ mod page;
 
 use crate::calendar::Calendar;
 use crate::format::Local;
+use crate::how::{Manner, Manners};
 use crate::lists;
 use crate::local::divide;
 use crate::pipe::wide;
@@ -381,8 +382,11 @@ impl Site {
         let number = |names: &[&str]| get(names).and_then(|value| value.parse::<u32>().ok());
         let order = get(&["sort"]).and_then(page::order_of);
         let filter = number(&["filter"]).unwrap_or(0) as usize;
+        let is_on = |manner: &Manner| get(&page::manner_name(*manner)) == Some("1");
+        let on = Manner::ALL.into_iter().filter(is_on);
         let wish = Wish {
             text: get(&["search", "s", "q"]).unwrap_or_default().to_owned(),
+            manners: on.fold(Manners::NONE, Manners::with),
             filter: page::kind(filter).map_or(0, |_| filter),
             order: order.unwrap_or(crate::search::Order::Name),
             is_descending: get(&["ascending"]) == Some("0"),
@@ -411,13 +415,14 @@ impl Site {
             return Err((400, t.web_odd.to_owned()));
         }
         // O que depende de abrir os arquivos não responde por aqui: dizer quais têm uma palavra já seria contar o que há dentro deles.
-        let parts = divide(&wish.text, &Calendar::now(habits));
+        let parts = divide(&wish.text, wish.manners, &Calendar::now(habits));
         if parts.wants.is_some() && parts.unclear.is_none() {
             return Err((400, t.web_content.to_owned()));
         }
         let broken = |_| (503, t.web_broken.to_owned());
         let search = Search {
             text: wish.text.clone(),
+            manners: wish.manners,
             kind: page::kind(wish.filter).flatten(),
             order: wish.order,
             descending: wish.is_descending,
@@ -546,6 +551,16 @@ mod tests {
             "content:a",
             "foto largura:>10",
             "crc32:0",
+            // Escondido onde nenhum dos dois lados responderia também não passa.
+            "<foto conteúdo:segredo>",
+            "case:<foto (conteúdo:segredo pdf)>",
+            "foto|conteúdo:segredo",
+            "!<foto conteúdo:segredo>",
+            "contém:conteúdo:segredo",
+            "contém:<foto conteúdo:segredo>",
+            "child-content:segredo",
+            "arquivo:regex:conteúdo:^segredo",
+            "repetidos: conteúdo:segredo",
         ] {
             let mut asked = asked("/", "localhost:8321");
             asked.query = vec![("q".into(), text.into()), ("j".into(), "1".into())];

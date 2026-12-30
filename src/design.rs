@@ -78,8 +78,15 @@ pub const RENAME_WIDE: i32 = 720;
 pub const DATES_WIDE: i32 = 460;
 pub const WEB_WIDE: i32 = 560;
 pub const HELP_WIDE: i32 = 880;
+pub const LATEST_WIDE: i32 = 880;
 /// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
 pub const EXAMPLE_WIDE: i32 = 148;
+/// O lugar do que houve e o de quando foi, na lista do que mudou por último.
+pub const EVENT_WIDE: i32 = 108;
+pub const WHEN_WIDE: i32 = 132;
+/// O sistema de arquivos de um disco e como ele está, na lista dos discos.
+pub const SYSTEM_WIDE: i32 = 72;
+pub const STANDING_WIDE: i32 = 128;
 
 /// Uma aba, enquanto houver lugar para todas.
 pub const TAB_WIDE: i32 = 200;
@@ -192,8 +199,11 @@ pub mod sign {
     /// Uma janela saindo para fora.
     pub const OUTSIDE: u16 = 0xE8A7;
     pub const HISTORY: u16 = 0xE81C;
+    pub const COMPARING: u16 = 0xE8D2;
     pub const STAR_OFF: u16 = 0xE8D9;
     pub const ORGANIZE: u16 = 0xE70F;
+    pub const LATEST: u16 = 0xE823;
+    pub const DRIVES: u16 = 0xEDA2;
 }
 
 /// Quanto cada texto é maior que a letra do Windows, como fração: o da lista, o das telas, o do campo de busca e o título de um aviso.
@@ -317,7 +327,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 29] = [
+    const FOLLOWERS: [&str; 31] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -329,10 +339,12 @@ mod tests {
         "bin/snout/window/extras.rs",
         "bin/snout/window/field.rs",
         "bin/snout/window/filters.rs",
+        "bin/snout/window/drives.rs",
         "bin/snout/window/form.rs",
         "bin/snout/window/grid.rs",
         "bin/snout/tray.rs",
         "bin/snout/window/help.rs",
+        "bin/snout/window/latest.rs",
         "bin/snout/window/hints.rs",
         "bin/snout/window/more.rs",
         "bin/snout/window/options.rs",

@@ -2,7 +2,8 @@
 //!
 //! A primeira linha diz o que há em cada coluna, e só a do caminho é obrigatória. As datas são as do Windows, em décimos de milionésimo de segundo desde 1601, ou escritas por extenso.
 
-use crate::build::{Builder, EPOCH, Entry};
+use crate::attributes;
+use crate::build::{Builder, Data, EPOCH, Entry, short_time};
 use crate::calendar::{self, Calendar, Day, Habits};
 use crate::index::VolumeInfo;
 use crate::protocol::Row;
@@ -33,14 +34,28 @@ const TICKS: u64 = 10_000_000;
 struct Item<'a> {
     path: Cow<'a, str>,
     size: Option<u64>,
-    /// Segundos desde 1601.
+    /// Segundos desde 1601, como as outras datas.
     modified: Option<u64>,
+    created: Option<u64>,
+    accessed: Option<u64>,
     attributes: Option<u32>,
 }
 
 impl Item<'_> {
     fn is_folder(&self) -> bool {
         self.attributes.is_some_and(|a| a & FOLDER != 0)
+    }
+
+    fn data(&self) -> Data {
+        let time = |at: Option<u64>| short_time(at.unwrap_or(0));
+        Data {
+            size: self.size.unwrap_or(0),
+            modified: time(self.modified),
+            created: time(self.created),
+            accessed: time(self.accessed),
+            seen: 0,
+            attributes: self.attributes.unwrap_or(0) & attributes::KEPT,
+        }
     }
 }
 
@@ -122,6 +137,9 @@ struct Layout {
     path: usize,
     size: Option<usize>,
     modified: Option<usize>,
+    created: Option<usize>,
+    /// O Everything não a grava sozinho, mas a entende se a lista a tiver.
+    accessed: Option<usize>,
     attributes: Option<usize>,
 }
 
@@ -135,6 +153,8 @@ impl Layout {
             path: find("Filename")?,
             size: find("Size"),
             modified: find("Date Modified"),
+            created: find("Date Created"),
+            accessed: find("Date Accessed"),
             attributes: find("Attributes"),
         })
     }
@@ -145,12 +165,15 @@ impl Layout {
             Some(hex) => u32::from_str_radix(hex, 16).ok(),
             None => text.parse().ok(),
         };
+        let mut time = |at| get(at).and_then(|cell| clock.read(cell));
         let item = Item {
             path: Cow::default(),
             size: get(self.size)
                 .and_then(|cell| cell.parse().ok())
                 .map(|size: u64| size.min(LARGEST)),
-            modified: get(self.modified).and_then(|cell| clock.read(cell)),
+            modified: time(self.modified),
+            created: time(self.created),
+            accessed: time(self.accessed),
             attributes: get(self.attributes).and_then(attributes),
         };
         let path = std::mem::take(cells.get_mut(self.path)?);
@@ -220,8 +243,7 @@ struct Folder {
     name: Box<str>,
     parent: u32,
     is_listed: bool,
-    size: u64,
-    modified: u64,
+    data: Data,
 }
 
 /// As pastas da lista e as que faltam nela para os caminhos existirem. Quem está dentro vem sempre depois.
@@ -260,8 +282,7 @@ impl Tree {
                 name: path[start..end].into(),
                 parent: up.unwrap_or(at),
                 is_listed: false,
-                size: 0,
-                modified: 0,
+                data: Data::default(),
             });
             self.places.insert(path[..end].to_lowercase(), at);
             up = Some(at);
@@ -274,8 +295,7 @@ impl Tree {
     fn list(&mut self, at: u32, item: &Item) {
         let folder = &mut self.folders[at as usize];
         folder.is_listed = true;
-        folder.size = item.size.unwrap_or(0);
-        folder.modified = item.modified.unwrap_or(0);
+        folder.data = item.data();
     }
 
     fn is_root(&self, at: usize) -> bool {
@@ -375,8 +395,7 @@ pub fn index(text: &str, base: &str, to: &Path) -> io::Result<()> {
         let entry = Entry {
             parent: folder.parent,
             is_dir: true,
-            size: 0,
-            modified: 0,
+            data: folder.data,
             volume: volumes[at],
             record: hidden | at as u32,
         };
@@ -393,13 +412,12 @@ pub fn index(text: &str, base: &str, to: &Path) -> io::Result<()> {
             return;
         }
         let at = tree.place(&path[..up]);
-        let size = item.size.unwrap_or(0);
-        inside[at as usize] = inside[at as usize].saturating_add(size);
+        let data = item.data();
+        inside[at as usize] = inside[at as usize].saturating_add(data.size);
         let entry = Entry {
             parent: at,
             is_dir: false,
-            size,
-            modified: item.modified.unwrap_or(0),
+            data,
             volume: volumes[at as usize],
             record: 0,
         };
@@ -407,8 +425,8 @@ pub fn index(text: &str, base: &str, to: &Path) -> io::Result<()> {
     });
     for (at, folder) in tree.folders.iter().enumerate().rev() {
         // A lista pode dizer o tamanho de uma pasta sem trazer tudo o que há nela.
-        let whole = folder.size.max(inside[at]);
-        builder.set_data(at as u32, whole - inside[at], folder.modified);
+        let whole = folder.data.size.max(inside[at]);
+        builder.set_size(at as u32, whole - inside[at]);
         if !tree.is_root(at) {
             let up = &mut inside[folder.parent as usize];
             *up = up.saturating_add(whole);
@@ -417,16 +435,16 @@ pub fn index(text: &str, base: &str, to: &Path) -> io::Result<()> {
     builder.finish(to)
 }
 
-/// Um item como ele vai para a lista. Do que o Snout não guarda, a data de criação e os outros atributos, a célula fica vazia.
+/// Um item como ele vai para a lista. Uma data que não se sabe fica vazia.
 pub fn line(row: &Row) -> String {
     let path = row.path();
     let path = quoted(&String::from_utf8_lossy(&path), ",");
-    let modified = match row.modified {
+    let [modified, created] = [row.modified, row.created].map(|at| match at {
         0 => String::new(),
         at => ((u64::from(at) + EPOCH) * TICKS).to_string(),
-    };
-    let attributes = if row.is_dir { "16" } else { "" };
-    format!("{path},{},{modified},,{attributes}\r\n", row.size)
+    });
+    let attributes = attributes::full(row.attributes, row.is_dir);
+    format!("{path},{},{modified},{created},{attributes}\r\n", row.size)
 }
 
 #[cfg(test)]
@@ -501,6 +519,7 @@ mod tests {
             size: Some(12),
             modified: Some(13_362_796_800),
             attributes: Some(32),
+            ..Default::default()
         };
         assert_eq!(all[0], first);
         assert_eq!((&*all[1].path, all[1].size), (r"C:\sem aspas.txt", None));
@@ -652,6 +671,8 @@ mod tests {
             Row {
                 size: 12,
                 modified: 1_718_452_800,
+                created: 1_600_000_000,
+                attributes: 3,
                 name: "a, b ção.txt".into(),
                 folder: r"C:\São João".into(),
                 ..Default::default()
@@ -659,6 +680,9 @@ mod tests {
             Row {
                 is_dir: true,
                 size: 700,
+                modified: 1_700_000_000,
+                created: 1_650_000_000,
+                attributes: 0x800,
                 name: "vazia".into(),
                 folder: "D:".into(),
                 ..Default::default()
@@ -672,9 +696,40 @@ mod tests {
         assert_eq!(items.len(), rows.len());
         for (item, row) in items.into_iter().zip(rows) {
             assert_eq!(catalog.path(item), row.path());
-            assert_eq!(catalog.data(item), (row.size, row.modified));
+            let wanted = Data {
+                size: row.size,
+                modified: row.modified,
+                created: row.created,
+                attributes: row.attributes,
+                ..Default::default()
+            };
+            assert_eq!(catalog.facts(item), wanted);
             assert_eq!(catalog.is_dir(item), row.is_dir);
         }
+    }
+
+    #[test]
+    fn criacao_acesso_e_atributos_respondem_a_busca() {
+        let list = List::new(
+            "datas",
+            "Filename,Date Created,Date Accessed,Attributes\r\n\
+            C:\\a,2020-03-01T12:00:00,,17\r\n\
+            C:\\a\\1.txt,2021-03-01T12:00:00,2022-03-01T12:00:00,2\r\n\
+            C:\\a\\2.txt,,2023-03-01T12:00:00,32\r\n\
+            C:\\a\\3.txt,133627968000000000,,\r\n",
+        );
+        let names = |search: &str| -> Vec<String> {
+            let found = list.find(search).into_iter();
+            found.map(|row| row.0.replace(r"C:\", "")).collect()
+        };
+        assert_eq!(names("dc:2020"), ["a"]);
+        assert_eq!(names("dc:>=2021"), [r"a\1.txt", r"a\3.txt"]);
+        assert_eq!(names("da:2022..2023"), [r"a\1.txt", r"a\2.txt"]);
+        assert_eq!(names("attrib:h"), [r"a\1.txt"]);
+        assert_eq!(names("attrib:rd"), ["a"]);
+        assert_eq!(names("attrib:n"), [r"a\3.txt"]);
+        // Uma pasta que só existe por causa do caminho não tem data que se possa contar.
+        assert_eq!(list.find("dc:").len(), 4);
     }
 
     #[test]

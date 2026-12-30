@@ -9,6 +9,8 @@ pub struct Text {
     pub offline: &'static str,
     pub busy: &'static str,
     pub nothing: &'static str,
+    /// Nada na busca, sem termo nem filtro que explique.
+    pub nothing_there: &'static str,
     pub nothing_in: &'static str,
     /// Um termo como `tamanho:` ou `data:` escrito de um jeito que o Snout não conhece.
     pub unclear: &'static str,
@@ -212,12 +214,12 @@ pub struct Text {
     /// Detalhes e os três tamanhos de miniatura.
     pub looks: [&'static str; 4],
     pub sort: &'static str,
-    /// Nome, pasta, tamanho, data, extensão e tipo.
-    pub orders: [&'static str; 6],
+    /// Nome, pasta, tamanho, data, extensão, tipo, criação, acesso, atributos e a mudança que o Snout viu.
+    pub orders: [&'static str; 10],
     pub ascending: &'static str,
     pub descending: &'static str,
-    /// Nome, pasta, tipo, tamanho e data.
-    pub columns: [&'static str; 5],
+    /// Nome, pasta, tipo, tamanho, data, criação, acesso, mudança e atributos.
+    pub columns: [&'static str; 9],
     /// Tudo, e depois os tipos na ordem de `Kind`, menos o último.
     pub filters: [&'static str; 9],
     pub other_filters: &'static str,
@@ -250,7 +252,50 @@ pub struct Text {
     /// Os tamanhos e as datas prontos do menu: a linha e o que ela escreve no campo. O primeiro tira o que houver.
     pub sizes: [(&'static str, &'static str); 7],
     pub dates: [(&'static str, &'static str); 7],
+    /// O submenu das outras datas e dos atributos, os quatro que há nele e o que cada um oferece.
+    pub by_others: &'static str,
+    pub others: [&'static str; 4],
+    pub created: [(&'static str, &'static str); 7],
+    pub accessed: [(&'static str, &'static str); 7],
+    pub seen: [(&'static str, &'static str); 7],
+    pub attributes: [(&'static str, &'static str); 7],
     pub repeated: (&'static str, &'static str),
+    /// O submenu do que se liga para a busca inteira, na ordem de `Manner`, e como o rodapé lembra que está ligado.
+    pub comparing: &'static str,
+    pub comparing_title: &'static str,
+    pub manners: [&'static str; 5],
+    pub manners_on: [&'static str; 5],
+    /// A lista do que mudou por último. Nela o `*` é a quantidade ou como era antes, e o `#` é a pasta de agora.
+    pub latest: &'static str,
+    pub latest_title: &'static str,
+    pub latest_note: &'static str,
+    pub latest_find: &'static str,
+    pub latest_all: &'static str,
+    pub latest_reading: &'static str,
+    pub latest_none: &'static str,
+    pub latest_one: &'static str,
+    pub latest_many: &'static str,
+    pub latest_most: &'static str,
+    pub latest_keys: &'static str,
+    pub latest_renamed: &'static str,
+    pub latest_moved: &'static str,
+    /// Na ordem de `Event`.
+    pub latest_events: [&'static str; 6],
+    /// A tela dos discos.
+    pub drives: &'static str,
+    /// O botão das opções que abre a tela.
+    pub drives_open: &'static str,
+    pub drives_title: &'static str,
+    pub drives_about: &'static str,
+    pub drives_notes: [&'static str; 2],
+    pub drives_put: &'static str,
+    pub drives_again: &'static str,
+    pub drives_asking: &'static str,
+    pub drives_left: &'static str,
+    pub drives_back: &'static str,
+    pub drives_reading: &'static str,
+    /// Na ordem de `Standing`.
+    pub drives_standing: [&'static str; 4],
     pub inside: (&'static str, &'static str),
     /// Os tipos na ordem de `Kind`, com o lugar da extensão.
     pub kinds: [&'static str; 9],
@@ -425,10 +470,11 @@ static PORTUGUESE: Text = Text {
     offline: "O serviço do Snout não está rodando.",
     busy: "Lendo os discos…",
     nothing: "Nada encontrado.",
+    nothing_there: "Nenhum disco está na busca. Para pôr um de volta, vá em Opções, Discos….",
     nothing_in: "Nada encontrado em *.",
     unclear: "Não entendi “*”. Aperte # para ver exemplos.",
     unclear_bare: "Não entendi “*”. Há exemplos no menu Ajuda.",
-    mixed: "Em “*”, os dois lados do | precisam ser termos do mesmo tipo.",
+    mixed: "“*” não tem resposta: o que depende de abrir os arquivos não se junta a outros termos por |, ! ou contém:, nem a repetidos: ou máximo:.",
     looking: "Lendo os arquivos: * de #",
     unread: "1 não pôde ser lido",
     unread_many: "* não puderam ser lidos",
@@ -511,20 +557,26 @@ O que procurar
   -path <pasta>          só dentro desta pasta; um ponto é a pasta de agora
   -filter <tipo>         pasta, documento, imagem, vídeo, áudio, compactado,
                          programa, código ou outro
-  /ad  /a-d              só pastas, ou só arquivos
+  /ad  /a-d              só pastas, ou só arquivos; /ah-s pede os ocultos que
+                         não são do sistema, com as letras do dir
+  -parent <pasta>        só o que está direto nesta pasta
+  -r <expressão>         uma expressão regular, como -r \"^img_\\d+\"
+  -i -a -w -p            conta maiúsculas, conta acentos, só palavras inteiras
+                         ou olha o caminho inteiro
   -search <texto>        a busca inteira num texto só, como na janela
   -all                   também as pastas que as opções deixam de fora
   -filelist <arquivo>    numa lista guardada, e não no computador
 
 Em que ordem e quantos
-  -sort <coluna>         name, path, size, date, ext, type ou uma
-                         propriedade, como width
+  -sort <coluna>         name, path, size, date, ext, type, attributes,
+                         date-created, date-accessed, date-recently-changed
+                         ou uma propriedade, como width
   -ascending -descending
   -n <número>            no máximo tantos
   -offset <número>       pula os primeiros
 
 O que mostrar
-  -name -folder -ext -type -size -date
+  -name -folder -ext -type -size -date -dc -da -rc -attributes
                          as colunas, na ordem em que aparecem. Também as
                          propriedades, como -width, -artist e -md5
   -columns <a,b,c>       as mesmas, numa lista só
@@ -689,10 +741,24 @@ serviço do Snout não está rodando.
         "&Data de modificação",
         "&Extensão",
         "&Tipo",
+        "Data de cr&iação",
+        "Últim&o acesso",
+        "Atri&butos",
+        "Últi&ma mudança",
     ],
     ascending: "&Crescente",
     descending: "Dec&rescente",
-    columns: ["&Nome", "&Pasta", "&Tipo", "T&amanho", "&Modificado"],
+    columns: [
+        "&Nome",
+        "&Pasta",
+        "&Tipo",
+        "T&amanho",
+        "&Modificado",
+        "&Criado",
+        "Ac&essado",
+        "Ú&ltima mudança",
+        "Atri&butos",
+    ],
     filters: [
         "&Tudo",
         "&Pastas",
@@ -748,7 +814,102 @@ serviço do Snout não está rodando.
         ("Este &mês", "data:mês"),
         ("Este &ano", "data:ano"),
     ],
+    by_others: "Outras datas &e atributos",
+    others: [
+        "Data de &criação",
+        "Último &acesso",
+        "Última &mudança",
+        "A&tributos",
+    ],
+    created: [
+        ("&Qualquer data", ""),
+        ("&Hoje", "criação:hoje"),
+        ("&Ontem", "criação:ontem"),
+        ("Últimos &7 dias", "criação:7dias"),
+        ("Últimos &30 dias", "criação:30dias"),
+        ("Este &mês", "criação:mês"),
+        ("Este &ano", "criação:ano"),
+    ],
+    accessed: [
+        ("&Qualquer data", ""),
+        ("&Hoje", "acesso:hoje"),
+        ("&Ontem", "acesso:ontem"),
+        ("Últimos &7 dias", "acesso:7dias"),
+        ("Últimos &30 dias", "acesso:30dias"),
+        ("Este &mês", "acesso:mês"),
+        ("Este &ano", "acesso:ano"),
+    ],
+    seen: [
+        ("&Qualquer data", ""),
+        ("Últimos &10 minutos", "mudou:10min"),
+        ("Última h&ora", "mudou:1hora"),
+        ("&Hoje", "mudou:hoje"),
+        ("Últimos &7 dias", "mudou:7dias"),
+        ("Últimos &30 dias", "mudou:30dias"),
+        ("&Tudo o que mudou", "mudou:!desconhecida"),
+    ],
+    attributes: [
+        ("&Qualquer atributo", ""),
+        ("&Ocultos", "atributos:oculto"),
+        ("&Somente leitura", "atributos:somenteleitura"),
+        ("Do sis&tema", "atributos:sistema"),
+        ("&Comprimidos", "atributos:comprimido"),
+        ("C&riptografados", "atributos:criptografado"),
+        ("&Links", "atributos:link"),
+    ],
     repeated: ("&Arquivos repetidos", "repetidos:"),
+    comparing: "Comparar os &nomes",
+    comparing_title: "Comparar os nomes, nesta aba e nas próximas",
+    manners: [
+        "Diferenciar &maiúsculas",
+        "Diferenciar &acentos",
+        "&Palavra inteira",
+        "Procurar no &caminho todo",
+        "&Expressão regular",
+    ],
+    manners_on: [
+        "maiúsculas contam",
+        "acentos contam",
+        "palavra inteira",
+        "caminho todo",
+        "expressão regular",
+    ],
+    latest: "Mudança&s recentes…",
+    latest_title: "Mudanças recentes",
+    latest_note: "O que foi criado, renomeado, movido ou apagado nos discos NTFS, nas pastas que você pode abrir.",
+    latest_find: "Procurar no nome e na pasta",
+    latest_all: "Mostrar também as pastas do Windows e dos programas",
+    latest_reading: "Lendo o diário dos discos…",
+    latest_none: "Nenhuma mudança.",
+    latest_one: "1 mudança",
+    latest_many: "* mudanças",
+    latest_most: "As * mais novas",
+    latest_keys: "Enter mostra na pasta, Ctrl+C copia o caminho, F5 lê de novo.",
+    latest_renamed: "era *, em #",
+    latest_moved: "#, veio de *",
+    latest_events: [
+        "Criado",
+        "Renomeado",
+        "Movido",
+        "Na Lixeira",
+        "Restaurado",
+        "Apagado",
+    ],
+    drives: "Dis&cos na busca…",
+    drives_open: "Discos…",
+    drives_title: "Discos na busca",
+    drives_about: "Um disco pode sair da busca e voltar quando você quiser.",
+    drives_notes: [
+        "O índice é um só para todos os usuários deste computador.",
+        "Por isso o Windows pede um administrador para mudar qualquer coisa aqui.",
+    ],
+    drives_put: "Pôr de volta",
+    drives_again: "Ler de novo",
+    drives_asking: "Esperando a confirmação do Windows…",
+    drives_left: "O disco saiu da busca de todos. Os arquivos dele continuam como estão.",
+    drives_back: "O disco volta para a busca assim que a leitura terminar.",
+    drives_reading: "Lendo todos os discos de novo. Até lá a busca usa o índice de antes.",
+    drives_standing: ["Na busca", "Lendo…", "Não deu para ler", "Fora da busca"],
     inside: ("Te&xto dentro dos arquivos…", "conteúdo:\"\""),
     kinds: [
         "Pasta",
@@ -924,8 +1085,8 @@ serviço do Snout não está rodando.
                     "fotos JPG de 2024, com praia no nome e mais de 2 MB",
                 ),
                 (
-                    "ext:pdf;docx conteúdo:\"nota fiscal\"",
-                    "PDF e DOCX com nota fiscal no texto, lidos um a um",
+                    "<contrato|recibo> criado:2024 conteúdo:\"nota fiscal\"",
+                    "um dos dois no nome, criado em 2024, e com nota fiscal no texto",
                 ),
             ],
         },
@@ -986,10 +1147,11 @@ static ENGLISH: Text = Text {
     offline: "The Snout service is not running.",
     busy: "Reading your disks…",
     nothing: "Nothing found.",
+    nothing_there: "No disk is in the search. To put one back, go to Options, Disks….",
     nothing_in: "Nothing found in *.",
     unclear: "I don't understand “*”. Press # to see examples.",
     unclear_bare: "I don't understand “*”. The Help menu has examples.",
-    mixed: "In “*”, both sides of the | need to be terms of the same kind.",
+    mixed: "“*” has no answer: what depends on opening the files can't be joined to other terms by |, ! or child:, nor to dupe: or count:.",
     looking: "Reading files: * of #",
     unread: "1 couldn't be read",
     unread_many: "* couldn't be read",
@@ -1073,20 +1235,26 @@ What to look for
   -path <folder>         only inside this folder; a dot is the current one
   -filter <type>         folder, document, picture, video, audio, archive,
                          program, code or other
-  /ad  /a-d              only folders, or only files
+  /ad  /a-d              only folders, or only files; /ah-s asks for hidden
+                         ones that are not system, with the letters of dir
+  -parent <folder>       only what is right inside this folder
+  -r <expression>        a regular expression, such as -r \"^img_\\d+\"
+  -i -a -w -p            match case, match accents, whole words only or look
+                         at the whole path
   -search <text>         the whole search as one text, as in the window
   -all                   also the folders left out in the options
   -filelist <file>       in a saved list, not on this computer
 
 In what order and how many
-  -sort <column>         name, path, size, date, ext, type or a property,
-                         such as width
+  -sort <column>         name, path, size, date, ext, type, attributes,
+                         date-created, date-accessed, date-recently-changed
+                         or a property, such as width
   -ascending -descending
   -n <number>            at most this many
   -offset <number>       skips the first ones
 
 What to show
-  -name -folder -ext -type -size -date
+  -name -folder -ext -type -size -date -dc -da -rc -attributes
                          the columns, in the order given. Properties work
                          too, such as -width, -artist and -md5
   -columns <a,b,c>       the same, as one list
@@ -1244,10 +1412,24 @@ request and 8 if the Snout service is not running.
         "Date &modified",
         "&Extension",
         "&Type",
+        "Date &created",
+        "&Last access",
+        "Attri&butes",
+        "Last chan&ge",
     ],
     ascending: "&Ascending",
     descending: "&Descending",
-    columns: ["&Name", "&Folder", "&Type", "&Size", "&Modified"],
+    columns: [
+        "&Name",
+        "&Folder",
+        "&Type",
+        "&Size",
+        "&Modified",
+        "&Created",
+        "&Accessed",
+        "&Last change",
+        "Attri&butes",
+    ],
     filters: [
         "&All",
         "&Folders",
@@ -1303,7 +1485,97 @@ request and 8 if the Snout service is not running.
         ("This &month", "date:month"),
         ("This y&ear", "date:year"),
     ],
+    by_others: "O&ther dates and attributes",
+    others: [
+        "Date &created",
+        "Last &access",
+        "Last chan&ge",
+        "A&ttributes",
+    ],
+    created: [
+        ("&Any date", ""),
+        ("&Today", "created:today"),
+        ("&Yesterday", "created:yesterday"),
+        ("Last &7 days", "created:7days"),
+        ("Last &30 days", "created:30days"),
+        ("This &month", "created:month"),
+        ("This y&ear", "created:year"),
+    ],
+    accessed: [
+        ("&Any date", ""),
+        ("&Today", "accessed:today"),
+        ("&Yesterday", "accessed:yesterday"),
+        ("Last &7 days", "accessed:7days"),
+        ("Last &30 days", "accessed:30days"),
+        ("This &month", "accessed:month"),
+        ("This y&ear", "accessed:year"),
+    ],
+    seen: [
+        ("&Any date", ""),
+        ("Last &10 minutes", "changed:10min"),
+        ("Last &hour", "changed:1hour"),
+        ("&Today", "changed:today"),
+        ("Last &7 days", "changed:7days"),
+        ("Last &30 days", "changed:30days"),
+        ("&Everything that changed", "changed:!unknown"),
+    ],
+    attributes: [
+        ("&Any attribute", ""),
+        ("&Hidden", "attributes:hidden"),
+        ("&Read-only", "attributes:readonly"),
+        ("&System", "attributes:system"),
+        ("&Compressed", "attributes:compressed"),
+        ("&Encrypted", "attributes:encrypted"),
+        ("&Links", "attributes:reparse"),
+    ],
     repeated: ("Dup&licate files", "dupe:name;size"),
+    comparing: "Compare &names",
+    comparing_title: "Compare names, in this tab and new ones",
+    manners: [
+        "Match &case",
+        "Match &accents",
+        "Whole &word",
+        "Search the whole &path",
+        "&Regular expression",
+    ],
+    manners_on: [
+        "case matters",
+        "accents matter",
+        "whole word",
+        "whole path",
+        "regular expression",
+    ],
+    latest: "R&ecent changes…",
+    latest_title: "Recent changes",
+    latest_note: "What was created, renamed, moved or deleted on NTFS disks, in the folders you can open.",
+    latest_find: "Search in names and folders",
+    latest_all: "Include Windows and program folders",
+    latest_reading: "Reading the disk journals…",
+    latest_none: "No changes.",
+    latest_one: "1 change",
+    latest_many: "* changes",
+    latest_most: "The newest *",
+    latest_keys: "Enter shows it in its folder, Ctrl+C copies the path, F5 reads again.",
+    latest_renamed: "was *, in #",
+    latest_moved: "#, came from *",
+    latest_events: [
+        "Created", "Renamed", "Moved", "Recycled", "Restored", "Deleted",
+    ],
+    drives: "Disks in the sear&ch…",
+    drives_open: "Disks…",
+    drives_title: "Disks in the search",
+    drives_about: "A disk can leave the search and come back whenever you want.",
+    drives_notes: [
+        "Everyone who uses this computer shares the same index.",
+        "That is why Windows asks for an administrator to change anything here.",
+    ],
+    drives_put: "Put back",
+    drives_again: "Read again",
+    drives_asking: "Waiting for Windows to confirm…",
+    drives_left: "The disk left everyone's search. Its files stay as they are.",
+    drives_back: "The disk returns to the search as soon as it has been read.",
+    drives_reading: "Reading every disk again. Until then the search uses the previous index.",
+    drives_standing: ["In the search", "Reading…", "Couldn't be read", "Left out"],
     inside: ("Te&xt inside files…", "content:\"\""),
     kinds: [
         "Folder",
@@ -1472,8 +1744,8 @@ request and 8 if the Snout service is not running.
                     "JPG photos from 2024, with beach in the name and over 2 MB",
                 ),
                 (
-                    "ext:pdf;docx content:\"tax return\"",
-                    "PDF and DOCX with tax return in the text, read one by one",
+                    "<contract|receipt> created:2024 content:\"tax return\"",
+                    "either one in the name, created in 2024, with tax return in the text",
                 ),
             ],
         },
@@ -1563,9 +1835,11 @@ pub fn text() -> &'static Text {
 mod tests {
     use super::*;
     use crate::calendar::Calendar;
+    use crate::how::Manners;
     use crate::local::divide;
+    use crate::phrase::terms as split;
     use crate::search::Query;
-    use crate::terms::{Same, What, repeated, split};
+    use crate::terms::{Same, What};
 
     /// Um exemplo que o próprio Snout não entendesse seria pior do que exemplo nenhum.
     #[test]
@@ -1603,7 +1877,7 @@ mod tests {
             assert!(meanings.all(|(_, meaning)| !meaning.is_empty()));
             let cited = cited.map(|(_, term)| term);
             for term in examples.into_iter().chain(cited).chain(ready) {
-                let parts = divide(term, &Calendar::now(Default::default()));
+                let parts = divide(term, Manners::NONE, &Calendar::now(Default::default()));
                 assert_eq!(parts.unclear, None, "{term}");
                 assert_eq!(Query::parse(&parts.rest).unclear(), None, "{term}");
             }
@@ -1615,7 +1889,7 @@ mod tests {
                 }
             }
             let read = split(t.repeated.1);
-            assert_eq!(repeated(&read[0].value()), Some(Same::NameAndSize));
+            assert_eq!(read[0].same(), Some(Same::NAME.with(Same::SIZE)));
         }
     }
 

@@ -17,8 +17,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::{SS_CENTERIMAGE, SS_NOPREFIX};
 use windows_sys::Win32::UI::Controls::{
-    CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR,
-    ODS_FOCUS, ODS_SELECTED, WM_MOUSELEAVE,
+    CDIS_DISABLED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW,
+    NMHDR, ODS_FOCUS, ODS_SELECTED, WM_MOUSELEAVE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -135,6 +135,11 @@ impl Form {
         let old = self.main.replace(button);
         debug_assert!(old.is_null(), "dois botões principais na mesma tela");
         button
+    }
+
+    /// Uma caixa que se marca sozinha com o clique. Quem pede precisa desenhá-la com `draw_tick`.
+    pub fn tick(&self, words: &str, id: usize) -> HWND {
+        self.child(w!("BUTTON"), words, BS_AUTOCHECKBOX as u32 | WS_TABSTOP, id)
     }
 
     /// Uma lista. O leitor de tela dá a ela o nome do rótulo criado logo antes.
@@ -409,13 +414,14 @@ impl Form {
         (area, is_chosen)
     }
 
-    /// Uma caixa de marcar com o texto dela. Quem sabe se ela está marcada é o botão do Windows.
-    pub fn draw_box(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
+    /// Uma caixa de marcar ou, numa escolha de uma só, a bolinha dela.
+    pub fn draw_tick(&self, draw: &NMCUSTOMDRAW, is_choice: bool) -> LRESULT {
         if !paint::is_time(draw) {
             return CDRF_DODEFAULT as LRESULT;
         }
+        let brush = self.brush();
         let (dc, mut area, window) = (draw.hdc, draw.rc, draw.hdr.hwndFrom);
-        let (brush, label) = (self.brush(), paint::label(window));
+        let label = paint::label(window);
         let wide = self.with_letter(dc, Letter::Normal, || paint::width(dc, &label));
         paint::fill(dc, &area, brush.palette.back);
         // SAFETY: a chamada só consulta.
@@ -434,12 +440,19 @@ impl Form {
             right: left + side,
             bottom: top + side,
         };
-        let is_on = send(window, BM_GETCHECK, 0, 0) != 0;
+        let (is_on, is_hot) = (send(window, BM_GETCHECK, 0, 0) != 0, paint::is_hot(draw));
         self.with_letter(dc, Letter::Symbol, || {
-            brush.check(dc, &square, is_on, paint::is_hot(draw));
+            if is_choice {
+                brush.radio(dc, &square, is_on, is_hot);
+            } else {
+                brush.check(dc, &square, is_on, is_hot);
+            }
         });
         area.left = square.right + self.scale(SMALL);
-        self.write(dc, &area, &label, Letter::Normal, brush.palette.text);
+        let p = brush.palette;
+        let is_off = draw.uItemState & CDIS_DISABLED != 0;
+        let color = if is_off { p.off } else { p.text };
+        self.write(dc, &area, &label, Letter::Normal, color);
         CDRF_SKIPDEFAULT as LRESULT
     }
 

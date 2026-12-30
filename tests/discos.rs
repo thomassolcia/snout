@@ -6,14 +6,14 @@
 
 use snout::disks::Disks;
 use snout::protocol::{Ask, MAX_REPLY, Reply, Request, Row, Search, read_message, write_message};
-use snout::server::{Caller, Engine};
+use snout::server::{Caller, Engine, Sight};
 use std::fs::File;
 use std::io::{self, Cursor, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::FSCTL_LOCK_VOLUME;
@@ -40,9 +40,19 @@ impl Caller for Talk {
     fn owner(&self) -> Option<u64> {
         None
     }
+
+    fn is_admin(&self) -> bool {
+        true
+    }
+
+    fn sight(&self) -> Option<Sight> {
+        None
+    }
 }
 
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Trancar um disco para ver se ele está livre o derruba por um instante, e o serviço reclamaria se o olhasse bem nessa hora, a pedido de quem está mexendo em outro.
+static BUSY: RwLock<()> = RwLock::new(());
 
 fn log(line: &str) {
     println!("  serviço: {line}");
@@ -74,8 +84,10 @@ fn search(engine: &Engine<Disks>, text: &str) -> Option<(u32, Vec<Row>)> {
 fn wait(engine: &Engine<Disks>, text: &str, count: u32) -> Vec<Row> {
     let start = Instant::now();
     loop {
+        let busy = BUSY.read().unwrap();
         engine.tick();
         let found = search(engine, text);
+        drop(busy);
         if let Some((total, rows)) = &found
             && *total == count
         {
@@ -93,6 +105,7 @@ fn wait(engine: &Engine<Disks>, text: &str, count: u32) -> Vec<Row> {
 
 /// Só dá certo se mais ninguém estiver com o disco aberto, que é o que o Windows pergunta antes de deixar removê-lo.
 fn is_free(disk: &str) -> bool {
+    let _alone = BUSY.write().unwrap();
     let file = File::options()
         .read(true)
         .write(true)

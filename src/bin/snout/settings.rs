@@ -2,19 +2,29 @@
 //!
 //! Fica no registro, na parte de quem usa. O filtro por tipo não entra: abrir o Snout com metade dos arquivos escondida pareceria defeito.
 
+use crate::tastes::{NORMAL, Tastes};
 use snout::design::{PANE, PANE_LEAST};
+use snout::how::Manners;
 use snout::pipe::wide;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_BINARY, RRF_RT_REG_BINARY, RegGetValueW, RegSetKeyValueW,
 };
 
-pub const COLUMNS: usize = 5;
+pub const COLUMNS: usize = 9;
+/// As que existiam quando a posição das larguras foi decidida. As das outras vão no fim, com o resto do que veio depois.
+const FIRST_COLUMNS: usize = 5;
+/// As mesmas, que são as que aparecem para quem abre pela primeira vez. As outras só com um pedido.
+pub const FIRST_SHOWN: u32 = (1 << FIRST_COLUMNS) - 1;
+/// Larguras de quem abre pela primeira vez, em pixels de uma tela a 100%.
+pub const WIDTHS: [i32; COLUMNS] = [340, 300, 130, 96, 150, 150, 150, 150, 90];
 /// Muda quando o significado de algum campo mudar, para uma versão não ler errado o que outra gravou.
 const VERSION: u32 = 1;
-const FIELDS: usize = 15 + COLUMNS;
+const FIELDS: usize = 16 + COLUMNS;
+/// Onde começam as larguras das outras colunas.
+const MORE_WIDTHS: usize = OLD_FIELDS + 5;
 /// O que as versões de antes da grade gravavam. De lá para cá cada novidade pôs o que é dela no fim.
-const OLD_FIELDS: usize = 11 + COLUMNS;
+const OLD_FIELDS: usize = 11 + FIRST_COLUMNS;
 const NAME: &str = "Window";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,6 +47,8 @@ pub struct Settings {
     /// Se o painel de visualização está aberto, e a largura dele numa tela a 100%.
     pub has_preview: bool,
     pub preview: i32,
+    /// O que está ligado no menu Comparar os nomes.
+    pub manners: Manners,
 }
 
 impl Settings {
@@ -51,9 +63,12 @@ impl Settings {
         let mut out = vec![VERSION, self.shown, self.order];
         out.extend(flags.map(u32::from));
         out.extend(place.map(|n| n as u32));
-        out.extend(self.widths.map(|n| n as u32));
+        let widths = self.widths.map(|n| n as u32);
+        out.extend(&widths[..FIRST_COLUMNS]);
         out.extend([self.look, self.keeps_history as u32]);
         out.extend([self.has_preview as u32, self.preview as u32]);
+        out.push(self.manners.bits() as u32);
+        out.extend(&widths[FIRST_COLUMNS..]);
         out.into_iter().flat_map(u32::to_le_bytes).collect()
     }
 
@@ -66,8 +81,10 @@ impl Settings {
             return None;
         }
         let place = [7, 8, 9, 10].map(|i| words[i] as i32);
-        let mut widths = [0; COLUMNS];
-        for (width, word) in widths.iter_mut().zip(&words[11..]) {
+        let mut widths = WIDTHS;
+        let first = &words[11..OLD_FIELDS];
+        let more = words.get(MORE_WIDTHS..).unwrap_or_default();
+        for (width, word) in widths.iter_mut().zip(first.iter().chain(more)) {
             *width = (*word as i32).clamp(40, 4000);
         }
         let is_sane = place[2].checked_sub(place[0]).is_some_and(|w| w > 100)
@@ -87,6 +104,10 @@ impl Settings {
             preview: words
                 .get(OLD_FIELDS + 3)
                 .map_or(PANE, |word| (*word as i32).clamp(PANE_LEAST, 4000)),
+            manners: words
+                .get(OLD_FIELDS + 4)
+                .and_then(|word| Manners::new(u8::try_from(*word).ok()?))
+                .unwrap_or_default(),
         })
     }
 
@@ -108,12 +129,23 @@ impl Settings {
         if result != 0 {
             return None;
         }
-        Self::decode(&raw[..size as usize])
+        let mut settings = Self::decode(&raw[..size as usize])?;
+        if (size as usize) < raw.len() {
+            // As colunas que ainda não existiam quando isto foi gravado nascem na medida do texto da lista, que a pessoa pode já ter aumentado.
+            let text = Tastes::load(key).text as i32;
+            for width in &mut settings.widths[FIRST_COLUMNS..] {
+                *width = *width * text / NORMAL as i32;
+            }
+        }
+        Some(settings)
     }
 
     /// Não conseguir guardar só faz a janela abrir como da primeira vez, e não vale uma mensagem.
     pub fn save(&self, key: &str) {
-        let raw = self.encode();
+        Self::write(key, &self.encode());
+    }
+
+    fn write(key: &str, raw: &[u8]) {
         // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
         unsafe {
             RegSetKeyValueW(
@@ -141,12 +173,13 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lists::TestKey;
     use windows_sys::Win32::System::Registry::RegDeleteTreeW;
 
     fn some() -> Settings {
         Settings {
             shown: 0b10111,
-            widths: [300, 200, 130, 96, 150],
+            widths: [300, 200, 130, 96, 150, 151, 152, 153, 91],
             order: 3,
             is_descending: true,
             has_filters: false,
@@ -157,7 +190,15 @@ mod tests {
             keeps_history: false,
             has_preview: true,
             preview: 412,
+            manners: Manners::new(0b10010).unwrap(),
         }
+    }
+
+    /// As que já eram guardadas quando havia menos colunas.
+    fn first_widths() -> [i32; COLUMNS] {
+        let mut widths = WIDTHS;
+        widths[..FIRST_COLUMNS].copy_from_slice(&some().widths[..FIRST_COLUMNS]);
+        widths
     }
 
     #[test]
@@ -187,6 +228,8 @@ mod tests {
             keeps_history: true,
             has_preview: false,
             preview: PANE,
+            manners: Manners::default(),
+            widths: first_widths(),
             ..some()
         };
         assert_eq!(Settings::decode(&old), Some(expected));
@@ -202,6 +245,8 @@ mod tests {
             keeps_history: true,
             has_preview: false,
             preview: PANE,
+            manners: Manners::default(),
+            widths: first_widths(),
             ..some()
         };
         assert_eq!(Settings::decode(&old), Some(expected));
@@ -214,9 +259,49 @@ mod tests {
         let expected = Settings {
             has_preview: false,
             preview: PANE,
+            manners: Manners::default(),
+            widths: first_widths(),
             ..some()
         };
         assert_eq!(Settings::decode(&old), Some(expected));
+    }
+
+    #[test]
+    fn preferencias_de_antes_do_jeito_de_comparar_continuam_valendo() {
+        let mut old = some().encode();
+        old.truncate((OLD_FIELDS + 4) * 4);
+        let expected = Settings {
+            manners: Manners::default(),
+            widths: first_widths(),
+            ..some()
+        };
+        assert_eq!(Settings::decode(&old), Some(expected));
+    }
+
+    #[test]
+    fn preferencias_de_antes_das_outras_datas_continuam_valendo() {
+        let mut old = some().encode();
+        old.truncate(MORE_WIDTHS * 4);
+        let expected = Settings {
+            widths: first_widths(),
+            ..some()
+        };
+        assert_eq!(Settings::decode(&old), Some(expected));
+    }
+
+    /// Com o texto maior, uma data cortada seria a primeira coisa que a pessoa veria na coluna nova.
+    #[test]
+    fn coluna_nova_nasce_na_medida_do_texto_da_lista() {
+        let key = &TestKey::new("colunas-novas").0;
+        Tastes::keep_text(key, 150).unwrap();
+        let whole = some().encode();
+        Settings::write(key, &whole[..MORE_WIDTHS * 4]);
+        let read = Settings::load(key).unwrap();
+        assert_eq!(read.widths[..FIRST_COLUMNS], some().widths[..FIRST_COLUMNS]);
+        assert_eq!(read.widths[FIRST_COLUMNS..], [225, 225, 225, 135]);
+        // Depois de gravadas, elas já estão na medida certa.
+        read.save(key);
+        assert_eq!(Settings::load(key), Some(read));
     }
 
     #[test]
@@ -234,5 +319,6 @@ mod tests {
         assert_eq!(read.place, None);
         assert_eq!(read.widths, [40; COLUMNS]);
         assert_eq!(read.preview, PANE_LEAST);
+        assert_eq!(read.manners, Manners::default());
     }
 }

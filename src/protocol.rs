@@ -5,7 +5,9 @@
 //! O disco muda sozinho, e com ele a posição dos itens. Por isso cada lista tem um número, e quem fala de posições diz também de que lista elas são.
 
 use crate::calendar::Habits;
+use crate::changes::{Event, News};
 use crate::chosen::{Chosen, MAX_RANGES, Selection};
+use crate::how::Manners;
 use crate::kind::Kind;
 use crate::search::Order;
 use std::io::{self, Read, Write};
@@ -29,6 +31,10 @@ pub const MAX_SHARED: usize = 10;
 /// Quanto da lista de uma delas vai em cada pedido.
 pub const PIECE: usize = 256 << 10;
 const _: () = assert!(4 + (32 << 10) * 3 + PIECE < MAX_RANGES * 8);
+/// Linhas na lista do que mudou por último.
+pub const MAX_NEWS: u32 = 1000;
+/// Nela também ficam de fora as pastas do Windows e dos programas.
+pub const MAX_NEWS_WITHOUT: usize = MAX_WITHOUT + 5;
 /// Posições ditadas em cada pedido.
 pub const MAX_PLACES: usize = 100_000;
 const _: () = assert!(MAX_PLACES * 4 < MAX_RANGES * 8);
@@ -44,6 +50,8 @@ pub struct Search {
     pub kind: Option<Kind>,
     pub order: Order,
     pub descending: bool,
+    /// O que está ligado no menu para a busca inteira.
+    pub manners: Manners,
     /// O serviço roda em outra conta, que não sabe como esta pessoa escreve as datas.
     pub habits: Habits,
     /// Caminhos das pastas que esta pessoa não quer ver no resultado. O índice é um só para o computador inteiro, então quem as deixa de fora é cada busca.
@@ -59,6 +67,7 @@ impl Default for Search {
             kind: None,
             order: Order::Name,
             descending: false,
+            manners: Manners::default(),
             habits: Habits::default(),
             without: Vec::new(),
             is_local: false,
@@ -89,10 +98,52 @@ pub enum Ask {
         /// Quanto tempo a leitura levou, em milésimos.
         cost: u32,
     },
+    /// O que mudou por último, com todas estas palavras no nome ou na pasta e fora das pastas `without`. Só `count` vale aqui.
+    Latest {
+        words: String,
+        without: Vec<String>,
+    },
+    /// Os discos deste computador e como cada um está.
+    Disks,
+    /// Só um administrador pode, porque vale para todos.
+    Alter(Alter),
     /// Quais itens desta lista ficam, e em que ordem. É como a janela filtra e ordena pelo que só ela pode ler, porque o serviço nunca abre um arquivo em nome de alguém.
     Keep(Keep),
     /// Os itens que entraram na lista de onde saiu a ditada, ou que mudaram, e que a janela ainda não olhou.
     News,
+}
+
+/// Uma mudança nos discos do índice. Um disco é dito pelo número que ganhou ao ser formatado, porque a letra pode passar para outro.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Alter {
+    LeaveOut(u32),
+    TakeIn(u32),
+    /// Ler todos de novo.
+    Again,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Standing {
+    Ready,
+    /// Falta ler, ou está sendo lido de novo.
+    Reading,
+    /// Não deu para ler, como um bloqueado pelo BitLocker.
+    Closed,
+    /// Alguém o tirou da busca.
+    Out,
+}
+
+impl Standing {
+    pub const ALL: [Self; 4] = [Self::Ready, Self::Reading, Self::Closed, Self::Out];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DiskInfo {
+    pub letter: char,
+    pub serial: u32,
+    /// Acompanhado pelo diário, e não relido de tempos em tempos.
+    pub has_journal: bool,
+    pub standing: Standing,
 }
 
 /// Um pedaço do que a janela dita. O que veio nos anteriores continua valendo.
@@ -123,8 +174,14 @@ pub struct Request {
 pub struct Row {
     pub is_dir: bool,
     pub size: u64,
-    /// Segundos desde 1970.
+    /// Segundos desde 1970, como as outras datas.
     pub modified: u32,
+    pub created: u32,
+    pub accessed: u32,
+    /// Quando o Snout viu a última mudança, ou zero.
+    pub seen: u32,
+    /// Os de [`attributes::KEPT`](crate::attributes::KEPT).
+    pub attributes: u32,
     pub name: Vec<u8>,
     /// Pasta em que o item está, como `C:\Pasta`. Vazia para a raiz de um disco.
     pub folder: Vec<u8>,
@@ -159,6 +216,11 @@ pub enum Reply {
     /// Quais das pastas de rede já está na hora de ler, na ordem em que vieram.
     Due(Vec<bool>),
     Done,
+    /// Da mais nova para a mais antiga.
+    Latest(Vec<News>),
+    Disks(Vec<DiskInfo>),
+    /// Não deu, com o número que o Windows dá ao motivo.
+    Refused(u32),
     /// O mesmo que [`Reply::Results`], para uma lista que a janela ditou. O segundo diz se há o que perguntar com [`Ask::News`].
     Kept(Results, bool),
     /// A lista de onde sai a ditada, o tamanho dela e as posições que faltam olhar.
@@ -203,6 +265,38 @@ impl<'a> Reader<'a> {
     pub fn text(&mut self) -> Option<Vec<u8>> {
         let len = self.u32()? as usize;
         self.bytes(len).map(<[u8]>::to_vec)
+    }
+
+    /// O texto de uma busca, que é o que vem no fim do pedido.
+    fn words(&mut self) -> Option<String> {
+        let text = std::mem::take(&mut self.0);
+        let is_short = text.len() <= MAX_TEXT;
+        String::from_utf8(is_short.then_some(text)?.to_vec()).ok()
+    }
+
+    fn disk(&mut self) -> Option<DiskInfo> {
+        Some(DiskInfo {
+            letter: self.u8()? as char,
+            has_journal: self.u8()? != 0,
+            standing: *Standing::ALL.get(self.u8()? as usize)?,
+            serial: self.u32()?,
+        })
+    }
+
+    fn news(&mut self) -> Option<News> {
+        let event = *Event::ALL.get(self.u8()? as usize)?;
+        let marks = self.u8()?;
+        Some(News {
+            event,
+            is_dir: marks & 1 != 0,
+            time: self.u32()?,
+            name: self.text()?,
+            folder: self.text()?,
+            before: match marks & 2 {
+                0 => None,
+                _ => Some((self.text()?, self.text()?)),
+            },
+        })
     }
 
     fn folder(&mut self) -> Option<String> {
@@ -267,6 +361,10 @@ impl<'a> Reader<'a> {
                 is_dir: self.u8()? != 0,
                 size: self.u64()?,
                 modified: self.u32()?,
+                created: self.u32()?,
+                accessed: self.u32()?,
+                seen: self.u32()?,
+                attributes: self.u32()?,
                 name: self.text()?,
                 folder: self.text()?,
             })
@@ -278,6 +376,18 @@ impl<'a> Reader<'a> {
 pub(crate) fn put_text(out: &mut Vec<u8>, text: &[u8]) {
     out.extend((text.len() as u32).to_le_bytes());
     out.extend(text);
+}
+
+fn put_news(out: &mut Vec<u8>, news: &News) {
+    let marks = news.is_dir as u8 | (news.before.is_some() as u8) << 1;
+    out.extend([news.event as u8, marks]);
+    out.extend(news.time.to_le_bytes());
+    put_text(out, &news.name);
+    put_text(out, &news.folder);
+    if let Some((name, folder)) = &news.before {
+        put_text(out, name);
+        put_text(out, folder);
+    }
 }
 
 fn put_folders(out: &mut Vec<u8>, folders: &[String]) {
@@ -307,7 +417,10 @@ fn put_rows(out: &mut Vec<u8>, rows: &[Row]) {
     for row in rows {
         out.push(row.is_dir as u8);
         out.extend(row.size.to_le_bytes());
-        out.extend(row.modified.to_le_bytes());
+        let times = [row.modified, row.created, row.accessed, row.seen];
+        for word in times.into_iter().chain([row.attributes]) {
+            out.extend(word.to_le_bytes());
+        }
         for text in [&row.name, &row.folder] {
             put_text(out, text);
         }
@@ -332,7 +445,8 @@ impl Request {
                 let only = search.kind.map_or(0, |kind| kind as u8 + 1);
                 // Com um número próprio, um serviço que ainda não o conhece recusa a busca em vez de mostrar o que não devia.
                 let kind = if search.is_local { LOCAL } else { 0 };
-                vec![kind, search.order as u8, search.descending as u8, only]
+                let way = search.descending as u8 | search.manners.bits() << 1;
+                vec![kind, search.order as u8, way, only]
             }
             Ask::Rows => vec![1, 0, 0, 0],
             Ask::Refresh(_) => vec![2, 0, 0, 0],
@@ -341,6 +455,11 @@ impl Request {
             Ask::Share {
                 is_first, is_last, ..
             } => vec![5, *is_first as u8, *is_last as u8, 0],
+            Ask::Latest { .. } => vec![10, 0, 0, 0],
+            Ask::Disks => vec![11, 0, 0, 0],
+            Ask::Alter(Alter::LeaveOut(_)) => vec![12, 0, 0, 0],
+            Ask::Alter(Alter::TakeIn(_)) => vec![12, 1, 0, 0],
+            Ask::Alter(Alter::Again) => vec![12, 2, 0, 0],
             Ask::Keep(keep) => {
                 let order = keep.is_ranked as u8 | (keep.has_rest as u8) << 1;
                 vec![20, keep.is_last as u8, order, keep.is_over as u8]
@@ -370,6 +489,14 @@ impl Request {
                 put_text(&mut out, folder.as_bytes());
                 out.extend(bytes);
             }
+            Ask::Latest { words, without } => {
+                put_folders(&mut out, without);
+                out.extend(words.as_bytes());
+            }
+            Ask::Alter(Alter::LeaveOut(serial) | Alter::TakeIn(serial)) => {
+                out.extend(serial.to_le_bytes());
+            }
+            Ask::Disks | Ask::Alter(Alter::Again) => {}
             Ask::Keep(keep) => out.extend(keep.places.iter().flat_map(|at| at.to_le_bytes())),
             Ask::News => {}
         }
@@ -387,16 +514,14 @@ impl Request {
                 is_local: kind == LOCAL,
                 habits: Habits::decode(from.u8()?)?,
                 without: from.folders(MAX_WITHOUT)?,
-                text: match from.0 {
-                    text if text.len() > MAX_TEXT => return None,
-                    text => std::str::from_utf8(text).ok()?.to_owned(),
-                },
+                text: from.words()?,
                 kind: match only {
                     0 => None,
                     n => Some(*Kind::ALL.get(n as usize - 1)?),
                 },
                 order: *Order::ALL.get(order as usize)?,
-                descending: descending != 0,
+                descending: descending & 1 != 0,
+                manners: Manners::new(descending >> 1)?,
             }),
             1 => Ask::Rows,
             2 => Ask::Refresh(from.selection()?),
@@ -412,6 +537,17 @@ impl Request {
                 is_first: order != 0,
                 is_last: descending != 0,
             },
+            10 => Ask::Latest {
+                without: from.folders(MAX_NEWS_WITHOUT)?,
+                words: from.words()?,
+            },
+            11 => Ask::Disks,
+            12 => Ask::Alter(match order {
+                0 => Alter::LeaveOut(from.u32()?),
+                1 => Alter::TakeIn(from.u32()?),
+                2 => Alter::Again,
+                _ => return None,
+            }),
             20 => Ask::Keep(Keep {
                 places: from.places()?,
                 is_last: order != 0,
@@ -453,6 +589,26 @@ impl Reply {
                 out
             }
             Self::Done => vec![6],
+            Self::Latest(news) => {
+                let mut out = vec![10];
+                out.extend((news.len() as u32).to_le_bytes());
+                news.iter().for_each(|one| put_news(&mut out, one));
+                out
+            }
+            Self::Disks(disks) => {
+                let mut out = vec![11, disks.len() as u8];
+                for disk in disks {
+                    let journal = disk.has_journal as u8;
+                    out.extend([disk.letter as u8, journal, disk.standing as u8]);
+                    out.extend(disk.serial.to_le_bytes());
+                }
+                out
+            }
+            Self::Refused(why) => {
+                let mut out = vec![12];
+                out.extend(why.to_le_bytes());
+                out
+            }
             Self::Kept(results, has_news) => {
                 let mut out = vec![20, *has_news as u8];
                 put_results(&mut out, results);
@@ -481,6 +637,18 @@ impl Reply {
                 Self::Due(from.bytes(count)?.iter().map(|b| *b != 0).collect())
             }
             6 => Self::Done,
+            10 => {
+                let count = from.u32()?;
+                if count > MAX_NEWS {
+                    return None;
+                }
+                Self::Latest((0..count).map(|_| from.news()).collect::<Option<_>>()?)
+            }
+            11 => {
+                let count = from.u8()?;
+                Self::Disks((0..count).map(|_| from.disk()).collect::<Option<_>>()?)
+            }
+            12 => Self::Refused(from.u32()?),
             20 => {
                 let has_news = from.u8()? != 0;
                 Self::Kept(from.results()?, has_news)
@@ -532,6 +700,7 @@ mod tests {
                 kind,
                 order,
                 descending,
+                manners: Manners::new(if descending { 0b10101 } else { 0 }).unwrap(),
                 habits: Habits {
                     month_first: descending,
                     week_start: 6,
@@ -582,6 +751,18 @@ mod tests {
                 is_last: false,
                 cost: 70_000,
             },
+            Ask::Latest {
+                words: "São João".into(),
+                without: vec![r"C:\Windows".into()],
+            },
+            Ask::Latest {
+                words: String::new(),
+                without: Vec::new(),
+            },
+            Ask::Disks,
+            Ask::Alter(Alter::LeaveOut(0x8000_0001)),
+            Ask::Alter(Alter::TakeIn(7)),
+            Ask::Alter(Alter::Again),
             Ask::Keep(Keep::default()),
             Ask::Keep(Keep {
                 places: vec![7, 0, u32::MAX, 3],
@@ -616,8 +797,26 @@ mod tests {
             is_dir,
             size: 9_000_000_000,
             modified: 1_700_000_000,
+            created: 1_600_000_000,
+            accessed: 1_800_000_000,
+            seen: 1,
+            attributes: 0x22,
             name: name.into(),
             folder: folder.into(),
+        };
+        let disk = |standing| DiskInfo {
+            letter: 'C',
+            serial: 0xFEDC_BA98,
+            has_journal: standing == Standing::Ready,
+            standing,
+        };
+        let news = |before, is_dir| News {
+            event: Event::Moved,
+            is_dir,
+            time: 1_700_000_000,
+            name: "ação.txt".into(),
+            folder: "C:".into(),
+            before,
         };
         let rows = vec![
             row("C:", "", true),
@@ -644,6 +843,14 @@ mod tests {
             Reply::Gone,
             Reply::Due(vec![true, false]),
             Reply::Done,
+            Reply::Refused(5),
+            Reply::Disks(Vec::new()),
+            Reply::Disks(Standing::ALL.map(disk).into()),
+            Reply::Latest(Vec::new()),
+            Reply::Latest(vec![
+                news(None, false),
+                news(Some(("b".into(), "D:".into())), true),
+            ]),
             Reply::Kept(
                 Results {
                     list: 9,
@@ -696,6 +903,54 @@ mod tests {
             });
             assert!(long.encode().len() <= MAX_REQUEST);
             assert_eq!(Request::decode(&long.encode()).is_some(), is_fine);
+        }
+    }
+
+    #[test]
+    fn jeito_de_comparar_desconhecido_e_recusado() {
+        let mut raw = requests().remove(1).encode();
+        raw[2] = 0b111110;
+        assert!(Request::decode(&raw).is_some());
+        raw[2] = 0b1000000;
+        assert_eq!(Request::decode(&raw), None);
+    }
+
+    /// O número é o que a janela e o serviço de versões diferentes têm em comum. Um repetido, ou um que mudasse de dono, seria lido como outra coisa.
+    #[test]
+    fn cada_mensagem_tem_o_seu_numero() {
+        for request in requests() {
+            let number = match &request.ask {
+                Ask::Search(search) if search.is_local => 22,
+                Ask::Search(_) => 0,
+                Ask::Rows => 1,
+                Ask::Refresh(_) => 2,
+                Ask::Take(_) => 3,
+                Ask::Shared { .. } => 4,
+                Ask::Share { .. } => 5,
+                Ask::Latest { .. } => 10,
+                Ask::Disks => 11,
+                Ask::Alter(_) => 12,
+                Ask::Keep(_) => 20,
+                Ask::News => 21,
+            };
+            assert_eq!(request.encode()[0], number, "{request:?}");
+        }
+        for reply in replies() {
+            let number = match &reply {
+                Reply::Busy => 0,
+                Reply::Same => 1,
+                Reply::Results(_) => 2,
+                Reply::Taken(_) => 3,
+                Reply::Gone => 4,
+                Reply::Due(_) => 5,
+                Reply::Done => 6,
+                Reply::Latest(_) => 10,
+                Reply::Disks(_) => 11,
+                Reply::Refused(_) => 12,
+                Reply::Kept(..) => 20,
+                Reply::News(..) => 21,
+            };
+            assert_eq!(reply.encode()[0], number, "{reply:?}");
         }
     }
 

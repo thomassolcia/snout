@@ -2,9 +2,11 @@
 //!
 //! Os nomes das opções são os do `es.exe` do Everything onde ele tem uma igual, para quem já tem um script trocar só o programa. A mesma leitura serve para abrir a janela já com uma busca.
 
+use crate::attributes;
 use crate::calendar::moment;
 use crate::efu;
 use crate::fold::folded;
+use crate::how::{Manner, Manners};
 use crate::kind::{Kind, extension};
 use crate::local::field_of;
 use crate::property::{self, Fact, Value};
@@ -36,6 +38,11 @@ pub enum Column {
     Kind,
     Size,
     Modified,
+    Created,
+    Accessed,
+    /// Quando o Snout viu a última mudança.
+    Seen,
+    Attributes,
     /// Uma propriedade do arquivo, pelo nome que ela tem no Windows.
     Field(String),
 }
@@ -70,6 +77,8 @@ pub enum Place {
 pub struct Wish {
     /// Como ficaria no campo de busca.
     pub text: String,
+    /// Como ele é comparado, com o que as opções ligaram.
+    pub manners: Manners,
     pub kind: Option<Kind>,
     /// E se é da maior para a menor.
     pub sort: Option<(Sort, bool)>,
@@ -169,7 +178,19 @@ impl Word {
             "/ad" => Some("ad".to_owned()),
             "/a-d" => Some("a-d".to_owned()),
             "/?" => Some("help".to_owned()),
-            _ => None,
+            raw => {
+                let is_dir = |start: &str, letters: &str| {
+                    let rest = raw.strip_prefix(start);
+                    rest.is_some_and(|rest| {
+                        !rest.trim_matches('-').is_empty()
+                            && rest
+                                .trim_start_matches('-')
+                                .chars()
+                                .all(|c| letters.contains(c))
+                    })
+                };
+                (is_dir("/a", "rhsdantplcoiev-") || is_dir("/o", "nsed")).then(|| raw.to_owned())
+            }
         })
     }
 
@@ -246,7 +267,17 @@ fn plain(word: &str) -> Vec<u8> {
 
 fn column(word: &str) -> Option<Column> {
     if word.starts_with("system.") && word.len() <= property::LONGEST {
-        return Some(Column::Field(word.to_owned()));
+        return Some(match property::in_index(word) {
+            Some(Order::Name) => Column::Name,
+            Some(Order::Path) => Column::Folder,
+            Some(Order::Kind) => Column::Kind,
+            Some(Order::Size) => Column::Size,
+            Some(Order::Modified) => Column::Modified,
+            Some(Order::Created) => Column::Created,
+            Some(Order::Accessed) => Column::Accessed,
+            Some(Order::Attributes) => Column::Attributes,
+            _ => Column::Field(word.to_owned()),
+        });
     }
     Some(match &*plain(word) {
         b"path" | b"caminho" | b"fullpathandname" | b"filename" | b"filenamecolumn" => Column::Path,
@@ -258,6 +289,12 @@ fn column(word: &str) -> Option<Column> {
         b"date" | b"data" | b"dm" | b"modified" | b"datemodified" | b"modificado" => {
             Column::Modified
         }
+        b"dc" | b"created" | b"datecreated" | b"criado" | b"criacao" => Column::Created,
+        b"da" | b"accessed" | b"dateaccessed" | b"acessado" | b"acesso" => Column::Accessed,
+        b"rc" | b"changed" | b"daterecentlychanged" | b"recentchange" | b"mudou" | b"mudanca" => {
+            Column::Seen
+        }
+        b"attrib" | b"attribs" | b"attributes" | b"atributos" | b"atributo" => Column::Attributes,
         _ => Column::Field(field_of(word)?.to_owned()),
     })
 }
@@ -277,6 +314,10 @@ fn sort(word: &str) -> Option<(Sort, bool)> {
         Column::Kind => (Sort::By(Order::Kind), false),
         Column::Size => (Sort::By(Order::Size), true),
         Column::Modified => (Sort::By(Order::Modified), true),
+        Column::Created => (Sort::By(Order::Created), true),
+        Column::Accessed => (Sort::By(Order::Accessed), true),
+        Column::Seen => (Sort::By(Order::Seen), true),
+        Column::Attributes => (Sort::By(Order::Attributes), false),
         Column::Field(field) => (Sort::Field(field), false),
     };
     Some((sort, way.unwrap_or(usual)))
@@ -293,6 +334,11 @@ fn inside(folder: &str) -> Option<String> {
         std::path::absolute(folder).ok()?.to_str()?.to_owned()
     };
     Some(format!("\"{}\\\"", folder.trim_end_matches('\\')))
+}
+
+/// As letras do `dir`, como em `/ah-s`: oculto e que não é do sistema.
+fn attributes_of(letters: &str) -> String {
+    format!("attrib:{}", letters.replace('-', "!"))
 }
 
 /// Lê a linha inteira, com o nome do programa no começo.
@@ -330,6 +376,21 @@ pub fn read(line: &str) -> Result<Wish, Wrong> {
                 wish.kind = kind.ok_or_else(bad)?.1;
             }
             "path" => text.insert(0, inside(&value()?.plain).ok_or_else(bad)?),
+            "parent" | "parent-path" => {
+                let folder = inside(&value()?.plain).ok_or_else(bad)?;
+                text.insert(0, format!("parent:{folder}"));
+            }
+            // A expressão é só o valor dela, e o resto da linha continua a ser lido como sempre.
+            "r" | "regex" => {
+                let value = value()?.plain;
+                text.push(Manners::NONE.with(Manner::Regex).spelled(&value));
+            }
+            "i" | "case" => wish.manners = wish.manners.with(Manner::Case),
+            "a" | "diacritics" => wish.manners = wish.manners.with(Manner::Accents),
+            "w" | "ww" | "whole-word" | "whole-words" => {
+                wish.manners = wish.manners.with(Manner::Words);
+            }
+            "p" | "match-path" => wish.manners = wish.manners.with(Manner::Path),
             "ad" => text.push("pasta:".to_owned()),
             "a-d" => text.push("arquivo:".to_owned()),
             "search" => text.push(value()?.plain),
@@ -364,7 +425,23 @@ pub fn read(line: &str) -> Result<Wish, Wrong> {
             "no-result-error" => wish.fails_empty = true,
             "new-window" | "newwindow" => wish.place = Place::Window,
             "new-tab" | "newtab" => wish.place = Place::Tab,
-            _ => flags.push(column(&name).ok_or(Wrong::Option(word.raw))?),
+            _ => {
+                let order = name.strip_prefix("/o").map(|order| {
+                    let letter = order.trim_start_matches('-');
+                    let name = ["name", "size", "ext", "date"];
+                    let name = name.into_iter().find(|name| name.starts_with(letter));
+                    name.and_then(sort).map(|sort| (sort.0, order != letter))
+                });
+                if let Some(letters) = name.strip_prefix("/a") {
+                    text.push(attributes_of(letters));
+                } else if let Some(order) = order {
+                    wish.sort = Some(order.ok_or(Wrong::Option(word.raw))?);
+                } else if let Some(order) = name.strip_prefix("sort-").and_then(sort) {
+                    wish.sort = Some(order);
+                } else {
+                    flags.push(column(&name).ok_or(Wrong::Option(word.raw))?);
+                }
+            }
         }
     }
     if !flags.is_empty() {
@@ -410,6 +487,10 @@ impl Column {
             Self::Kind => "type",
             Self::Size => "size",
             Self::Modified => "modified",
+            Self::Created => "created",
+            Self::Accessed => "accessed",
+            Self::Seen => "changed",
+            Self::Attributes => "attributes",
             Self::Field(field) => field,
         }
     }
@@ -418,8 +499,8 @@ impl Column {
     fn room(&self) -> (usize, bool) {
         match self {
             Self::Size => (15, true),
-            Self::Modified => (19, false),
-            Self::Extension | Self::Kind => (8, false),
+            Self::Modified | Self::Created | Self::Accessed | Self::Seen => (19, false),
+            Self::Extension | Self::Kind | Self::Attributes => (8, false),
             Self::Name => (40, false),
             Self::Path | Self::Folder => (60, false),
             Self::Field(field) if property::is_sum(field) => (0, false),
@@ -573,6 +654,10 @@ impl Cell {
             }
             Column::Size => Self::Count(row.size),
             Column::Modified => Self::Date(row.modified.into()),
+            Column::Created => Self::Date(row.created.into()),
+            Column::Accessed => Self::Date(row.accessed.into()),
+            Column::Seen => Self::Date(row.seen.into()),
+            Column::Attributes => Self::Text(attributes::letters(row.attributes, row.is_dir)),
             Column::Field(_) => {
                 let fact = fact();
                 match &fact.value {
@@ -715,6 +800,10 @@ mod tests {
             (r#"-search "ext:pdf contrato""#, "ext:pdf contrato"),
             ("foto /ad", "foto pasta:"),
             ("/A-D foto", "arquivo: foto"),
+            ("/ah-s foto", "attrib:h!s foto"),
+            (r"-parent C:\Fotos praia", r#"parent:"C:\Fotos\" praia"#),
+            (r#"-r "^a b|\"c$" foto"#, r#"regex:"^a b|\x22c$" foto"#),
+            ("-regex ^foto", r#"regex:"^foto""#),
         ] {
             assert_eq!(asked(line).text, wanted, "{line}");
         }
@@ -755,6 +844,17 @@ mod tests {
             ("-sort dm -ascending", (Sort::By(Order::Modified), false)),
             ("-descending", (Sort::By(Order::Name), true)),
             ("-s", (Sort::By(Order::Path), false)),
+            ("-sort dc", (Sort::By(Order::Created), true)),
+            ("-sort date-accessed", (Sort::By(Order::Accessed), true)),
+            ("-sort rc-ascending", (Sort::By(Order::Seen), false)),
+            ("-sort atributos", (Sort::By(Order::Attributes), false)),
+            ("-sort-size", (Sort::By(Order::Size), true)),
+            (
+                "-sort-date-created-ascending",
+                (Sort::By(Order::Created), false),
+            ),
+            ("/o-s", (Sort::By(Order::Size), true)),
+            ("/od", (Sort::By(Order::Modified), false)),
             (
                 "-sort largura",
                 (Sort::Field(property::WIDTH.into()), false),
@@ -799,6 +899,41 @@ mod tests {
             fields(&[property::WIDTH, property::MD5, "system.author"])
         );
         assert_eq!(asked("-date-run -columns name").shown().len(), 2);
+        let index = [
+            Column::Created,
+            Column::Accessed,
+            Column::Seen,
+            Column::Attributes,
+            Column::Path,
+        ];
+        assert_eq!(asked("-dc -da -rc -attribs").shown(), index);
+        let words = "criação,date-accessed,date-recently-changed,atributos,caminho";
+        assert_eq!(asked(&format!("-columns {words}")).shown(), index);
+        // O nome do Windows para o que o índice já sabe não faz abrir arquivo nenhum.
+        let words = "system.datecreated,system.dateaccessed,rc,system.fileattributes,path";
+        assert_eq!(asked(&format!("-columns {words}")).shown(), index);
+        let sort = asked("-sort System.Size").sort;
+        assert_eq!(sort, Some((Sort::By(Order::Size), true)));
+    }
+
+    #[test]
+    fn jeitos_de_comparar_sao_os_do_es() {
+        for (line, wanted) in [
+            ("-i", Manner::Case),
+            ("-case", Manner::Case),
+            ("-a", Manner::Accents),
+            ("-diacritics", Manner::Accents),
+            ("-w", Manner::Words),
+            ("-ww", Manner::Words),
+            ("-whole-words", Manner::Words),
+            ("-p", Manner::Path),
+            ("-match-path", Manner::Path),
+        ] {
+            let wish = asked(&format!("{line} {line} foto"));
+            assert_eq!(wish.manners, Manners::NONE.with(wanted), "{line}");
+            assert_eq!(wish.text, "foto");
+        }
+        assert_eq!(asked("foto").manners, Manners::NONE);
     }
 
     #[test]
@@ -810,6 +945,8 @@ mod tests {
             ("-n muitos", "-n"),
             ("-n -5", "-n"),
             ("-sort cor", "-sort"),
+            ("-r", "-r"),
+            ("-parent", "-parent"),
             ("-filter azul", "-filter"),
             ("-columns nome,cor", "-columns"),
             ("-export-csv", "-export-csv"),
@@ -825,6 +962,7 @@ mod tests {
             size,
             name: name.into(),
             folder: folder.into(),
+            attributes: if is_dir { 6 } else { 0 },
             ..Default::default()
         };
         vec![
@@ -859,6 +997,10 @@ mod tests {
             "path,type,size,modified\r\n\"C:\\Fotos\\ação, 1.JPG\",picture,1536,\r\nD:\\,folder,9,\r\n"
         );
         assert_eq!(
+            written("-csv -name -dc -da -rc -attrib", &[]),
+            "name,created,accessed,changed,attributes\r\n\"ação, 1.JPG\",,,,N\r\nD:,,,,HSD\r\n"
+        );
+        assert_eq!(
             written("-tsv -no-header -name -ext", &[]),
             "ação, 1.JPG\tJPG\r\nD:\t\r\n"
         );
@@ -869,7 +1011,7 @@ mod tests {
         assert_eq!(
             written("-efu", &[]),
             format!(
-                "{}\r\n\"C:\\Fotos\\ação, 1.JPG\",1536,,,\r\nD:\\,9,,,16\r\n",
+                "{}\r\n\"C:\\Fotos\\ação, 1.JPG\",1536,,,128\r\nD:\\,9,,,22\r\n",
                 efu::HEADER
             )
         );

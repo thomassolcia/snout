@@ -5,11 +5,11 @@
 //! O arquivo é lido em pedaços, em qualquer dos alfabetos que um texto costuma ter. Os documentos do Word, do Excel, do PowerPoint e do LibreOffice são abertos por [`crate::zip`]; PDF, RTF, e-mails e os documentos antigos do Office passam pelos leitores de texto do Windows, os mesmos da indexação dele.
 
 use crate::com::{Object, This, check};
-use crate::fold::{fold_into, push_code, utf16_into};
+use crate::fold::{push_code, utf16_into};
 use crate::kind::extension;
+use crate::needle::{Hunt, Needle, cut_letter};
 use crate::pipe::wide;
 use crate::zip;
-use memchr::memmem::Finder;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -52,49 +52,6 @@ pub fn is_away(attributes: u32) -> bool {
     attributes & away != 0
 }
 
-/// Vários textos procurados numa passada só, aos pedaços. Os textos vêm como [`crate::fold::folded`] os deixa.
-struct Hunt<'a> {
-    wanted: Vec<Finder<'a>>,
-    found: Vec<bool>,
-    /// O fim do pedaço anterior, para um texto partido entre dois também ser achado.
-    text: Vec<u8>,
-    longest: usize,
-}
-
-impl<'a> Hunt<'a> {
-    fn new(wanted: &[&'a [u8]]) -> Self {
-        Self {
-            wanted: wanted.iter().map(|text| Finder::new(*text)).collect(),
-            found: vec![false; wanted.len()],
-            text: Vec::new(),
-            longest: wanted.iter().map(|text| text.len()).max().unwrap_or(0),
-        }
-    }
-
-    fn is_done(&self) -> bool {
-        self.found.iter().all(|found| *found)
-    }
-
-    /// Devolve se ainda falta achar algum.
-    fn see(&mut self, text: &[u8]) -> bool {
-        let old = self.text.len();
-        self.text
-            .drain(..old.saturating_sub(self.longest.saturating_sub(1)));
-        // Quase todo texto grande é só de letras simples, e aí dá para baixar todas de uma vez.
-        if text.is_ascii() {
-            let start = self.text.len();
-            self.text.extend(text);
-            self.text[start..].make_ascii_lowercase();
-        } else {
-            fold_into(text, &mut self.text);
-        }
-        for (wanted, found) in self.wanted.iter().zip(&mut self.found) {
-            *found = *found || wanted.find(&self.text).is_some();
-        }
-        !self.is_done()
-    }
-}
-
 /// O que [`find`] conseguiu.
 #[derive(Debug, PartialEq)]
 pub enum Sight {
@@ -118,11 +75,11 @@ fn ending(path: &Path) -> Vec<u8> {
 }
 
 /// Procura cada um dos textos no arquivo.
-pub fn find(path: &Path, wanted: &[&[u8]], coding: Coding) -> Sight {
+pub fn find(path: &Path, wanted: &[&Needle], coding: Coding) -> Sight {
     look(path, wanted, coding).unwrap_or(Sight::Unread)
 }
 
-fn look(path: &Path, wanted: &[&[u8]], coding: Coding) -> io::Result<Sight> {
+fn look(path: &Path, wanted: &[&Needle], coding: Coding) -> io::Result<Sight> {
     let about = std::fs::symlink_metadata(path)?;
     if is_away(about.file_attributes()) {
         return Ok(Sight::Unread);
@@ -138,18 +95,18 @@ fn look(path: &Path, wanted: &[&[u8]], coding: Coding) -> io::Result<Sight> {
             None => plain(&mut open(path)?, coding, &mut hunt)?,
         }
     }
-    Ok(Sight::Found(hunt.found))
+    Ok(hunt.end().map_or(Sight::Unread, Sight::Found))
 }
 
 /// O mesmo pelo leitor de texto que o Windows tem para este tipo de arquivo. A thread precisa ter ligado o COM.
-pub fn find_inside(path: &Path, wanted: &[&[u8]]) -> io::Result<Vec<bool>> {
+pub fn find_inside(path: &Path, wanted: &[&Needle]) -> io::Result<Vec<bool>> {
     let mut hunt = Hunt::new(wanted);
     if filtered(path, &ending(path), &mut hunt).is_err() {
         // Sem o leitor neste Windows, resta olhar o arquivo como ele é.
         hunt = Hunt::new(wanted);
         plain(&mut open(path)?, Coding::Any, &mut hunt)?;
     }
-    Ok(hunt.found)
+    hunt.end().ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
 
 /// Os que têm um leitor no próprio Windows e que, lidos como texto, não diriam nada.
@@ -411,21 +368,6 @@ fn plain(file: &mut impl Read, coding: Coding, hunt: &mut Hunt) -> io::Result<()
     }
 }
 
-/// Quantos bytes do fim são o começo de uma letra que continua no pedaço seguinte.
-fn cut_letter(raw: &[u8]) -> usize {
-    let tail = &raw[raw.len().saturating_sub(3)..];
-    let Some(at) = tail.iter().rposition(|b| *b >= 0xC0) else {
-        return 0;
-    };
-    let wanted = match tail[at] {
-        0xF0.. => 4,
-        0xE0.. => 3,
-        _ => 2,
-    };
-    let here = tail.len() - at;
-    if here < wanted { here } else { 0 }
-}
-
 /// Texto no alfabeto antigo deste Windows, em que cada letra é um byte.
 fn widen(raw: &[u8], units: &mut Vec<u16>) {
     units.resize(raw.len(), 0);
@@ -577,9 +519,13 @@ fn filtered(path: &Path, ending: &[u8], hunt: &mut Hunt) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fold::folded;
+    use crate::how::How;
     use std::path::PathBuf;
     use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+
+    fn needle(text: &str) -> Needle {
+        Needle::new(text, &How::default()).flatten().unwrap()
+    }
 
     struct Folder(PathBuf);
 
@@ -595,8 +541,8 @@ mod tests {
         fn has(&self, name: &str, data: &[u8], wanted: &[&str], coding: Coding) -> Vec<bool> {
             let path = self.0.join(name);
             std::fs::write(&path, data).unwrap();
-            let folded: Vec<Vec<u8>> = wanted.iter().map(|w| folded(w.as_bytes())).collect();
-            let wanted: Vec<&[u8]> = folded.iter().map(Vec::as_slice).collect();
+            let needles: Vec<Needle> = wanted.iter().map(|text| needle(text)).collect();
+            let wanted: Vec<&Needle> = needles.iter().collect();
             match find(&path, &wanted, coding) {
                 Sight::Found(found) => found,
                 Sight::Foreign => find_inside(&path, &wanted).unwrap(),
@@ -664,6 +610,45 @@ mod tests {
         }
     }
 
+    /// Num arquivo o começo e o fim são os de cada linha, em qualquer alfabeto.
+    #[test]
+    fn jeito_de_comparar_vale_dentro_do_arquivo() {
+        let folder = Folder::new("jeitos");
+        let text = "Rio Grande\r\nTotal: 1.234,00\r\no trio elétrico\r\n";
+        let how = How::default();
+        let all = [
+            ("Rio", How { case: true, ..how }, true),
+            ("rio", How { case: true, ..how }, true),
+            ("RIO", How { case: true, ..how }, false),
+            (
+                "eletrico",
+                How {
+                    accents: true,
+                    ..how
+                },
+                false,
+            ),
+            (r"^total: [\d.,]+$", How { regex: true, ..how }, true),
+            (r"grande.*total", How { regex: true, ..how }, false),
+        ];
+        let mut needles = Vec::new();
+        for (text, how, _) in &all {
+            needles.push(Needle::new(text, how).flatten().unwrap());
+        }
+        let needles: Vec<&Needle> = needles.iter().collect();
+        let wanted: Vec<bool> = all.iter().map(|one| one.2).collect();
+        let samples = [
+            text.as_bytes().to_vec(),
+            spelled(&format!("\u{FEFF}{text}"), u16::to_le_bytes),
+        ];
+        let path = folder.0.join("a.txt");
+        for raw in samples {
+            std::fs::write(&path, raw).unwrap();
+            let found = find(&path, &needles, Coding::Any);
+            assert_eq!(found, Sight::Found(wanted.clone()));
+        }
+    }
+
     #[test]
     fn documento_e_lido_por_dentro() {
         let folder = Folder::new("documentos");
@@ -707,7 +692,7 @@ mod tests {
         // Um que diz ser documento e não é fica como não lido, e não como quem não tem o texto.
         let path = folder.0.join("falso.docx");
         std::fs::write(&path, b"nada disso").unwrap();
-        assert_eq!(find(&path, &[b"nada"], Coding::Any), Sight::Unread);
+        assert_eq!(find(&path, &[&needle("nada")], Coding::Any), Sight::Unread);
     }
 
     #[test]
@@ -735,6 +720,9 @@ mod tests {
         // SAFETY: o caminho termina em zero.
         let ok = unsafe { SetFileAttributesW(units.as_ptr(), FILE_ATTRIBUTE_OFFLINE) };
         assert_ne!(ok, 0);
-        assert_eq!(find(&path, &[b"segredo"], Coding::Any), Sight::Unread);
+        assert_eq!(
+            find(&path, &[&needle("segredo")], Coding::Any),
+            Sight::Unread
+        );
     }
 }

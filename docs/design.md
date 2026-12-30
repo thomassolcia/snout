@@ -4,13 +4,13 @@ O Snout desenha a própria janela, então nada impede que cada tela saia com uma
 
 O tema é o do Windows ou o que a pessoa escolher em Opções, e vale para o Snout inteiro, com os menus e as barras de rolagem que o Windows desenha. O alto contraste passa na frente da escolha.
 
-As regras valem para a janela principal, os menus, a ajuda, Opções, Organizar favoritos, Atalhos de teclado, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
+As regras valem para a janela principal, os menus, a ajuda, Opções, Organizar favoritos, Atalhos de teclado, Mudanças recentes, Discos na busca, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
 
 ## Uma cor só chama atenção
 
 O âmbar marca onde a pessoa está e o que ela escolheu: o traço do campo em que se escreve, a barra da linha escolhida, a estrela de uma busca guardada, a marca do que está valendo num menu, o botão principal de uma tela. Se ele aparecer em qualquer outro lugar, deixa de dizer isso. A seta de ordenação, a lupa e os filtros usam as cores de texto.
 
-Cada tela tem um botão principal só, em âmbar: o que se espera que a pessoa aperte para sair dali. Em Opções e em Organizar favoritos ele é o "Fechar", porque ali cada mudança já vale na hora, e na ajuda também. Num aviso com um botão só, é esse. Os outros botões têm apenas o contorno.
+Cada tela tem um botão principal só, em âmbar: o que se espera que a pessoa aperte para sair dali. Em Opções, em Organizar favoritos, em Mudanças recentes e em Discos na busca ele é o "Fechar", porque ali cada mudança já vale na hora, e na ajuda também. Num aviso com um botão só, é esse. Os outros botões têm apenas o contorno.
 
 O grifo do trecho encontrado é o caso mais delicado, porque se repete em todas as linhas. Por isso ele é um fundo fraco com a letra mais viva, e não o âmbar cheio.
 

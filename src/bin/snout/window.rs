@@ -9,6 +9,8 @@ mod choice;
 mod columns;
 mod dates;
 mod display;
+mod drives;
+mod errand;
 mod extras;
 mod field;
 mod filters;
@@ -19,6 +21,7 @@ mod help;
 mod highlight;
 mod hints;
 mod keys;
+mod latest;
 mod menu;
 mod more;
 mod options;
@@ -66,6 +69,7 @@ use snout::client::{Client, Status, View};
 use snout::design::*;
 use snout::fold::to_utf16;
 use snout::hotkey::{self, HotKey};
+use snout::how::{Manner, Manners};
 use snout::kind::Kind;
 use snout::local::{Parts, Want, divide};
 use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
@@ -141,8 +145,8 @@ const _: () = assert!(SHARED_REST.as_millis() + 5_000 <= ROUND_AFTER as u128);
 
 /// Como a janela aparece para quem nunca a abriu.
 const FIRST: Settings = Settings {
-    shown: u32::MAX,
-    widths: Column::WIDTHS,
+    shown: settings::FIRST_SHOWN,
+    widths: settings::WIDTHS,
     order: 0,
     is_descending: false,
     has_filters: true,
@@ -153,6 +157,7 @@ const FIRST: Settings = Settings {
     keeps_history: true,
     has_preview: false,
     preview: PANE,
+    manners: Manners::NONE,
 };
 
 /// O lugar da letra da lista entre as outras. É a única que muda com o zoom.
@@ -175,6 +180,8 @@ struct App {
     order: Cell<(Order, bool)>,
     /// O tipo de arquivo mostrado. `None` mostra todos.
     kind: Cell<Option<Kind>>,
+    /// Os jeitos de comparar ligados na aba da frente.
+    manners: Cell<Manners>,
     columns: RefCell<Vec<Column>>,
     /// As que a pessoa escolheu entre as propriedades dos arquivos, à direita das outras, e a que ordena a lista no lugar de `order`.
     extras: RefCell<Vec<Extra>>,
@@ -569,6 +576,7 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
             serial: Cell::new(1),
             order: Cell::new(order),
             kind: Cell::new(None),
+            manners: Cell::new(saved.manners),
             columns: RefCell::new(columns::chosen_columns(saved.shown)),
             extras: RefCell::default(),
             extra_order: RefCell::default(),
@@ -644,6 +652,7 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
         format::list_in(app.tastes.get().units);
         app.load_extras();
         if start.order.is_some() || start.by.is_some() {
+            app.order.set(order);
             app.extra_order.replace(start.by.clone());
         }
         app.prepare();
@@ -732,6 +741,15 @@ impl Drop for App {
             DeleteObject(self.menu_back.get());
             DestroyMenu(self.spare_bar.get());
         }
+    }
+}
+
+/// Uma busca que não pede nada e não acha nada é sinal de que não há disco no índice. Numa lista guardada, só de que ela é vazia.
+fn empty_line(t: &'static Text, is_saved: bool, asked: &str) -> &'static str {
+    if !is_saved && asked.trim().is_empty() {
+        t.nothing_there
+    } else {
+        t.nothing
     }
 }
 
@@ -903,6 +921,7 @@ impl App {
             keeps_history: self.keeps_history.get(),
             has_preview: self.pane.is_on(),
             preview: self.pane.width(),
+            manners: self.manners.get(),
         };
         settings.save(SETTINGS);
         self.save_extras();
@@ -1334,17 +1353,21 @@ impl App {
             ..Default::default()
         };
         self.with_font(dc, 1, || {
-            let (wide, tall) = (paint::width(dc, &units), paint::height(dc));
-            let gap = self.scale(LARGE);
-            let top = ((area.bottom - side - gap - tall) * 2 / 5).max(self.scale(LARGE));
-            let left = ((area.right - wide) / 2).max(self.scale(MARGIN));
-            let line = RECT {
-                left,
-                top: top + side + gap,
-                right: area.right - self.scale(MARGIN),
-                bottom: top + side + gap + tall,
-            };
-            paint::text(dc, &line, &units, &[], ink);
+            let (margin, gap, tall) = (self.scale(MARGIN), self.scale(LARGE), paint::height(dc));
+            // Numa janela estreita, o porquê é o que não pode ficar cortado.
+            let lines = paint::lines(dc, &units, area.right - margin * 2, 4);
+            let deep = tall * lines.len() as i32;
+            let top = ((area.bottom - side - gap - deep) * 2 / 5).max(gap);
+            for (at, units) in lines.into_iter().enumerate() {
+                let top = top + side + gap + tall * at as i32;
+                let line = RECT {
+                    left: ((area.right - paint::width(dc, units)) / 2).max(margin),
+                    top,
+                    right: area.right - margin,
+                    bottom: top + tall,
+                };
+                paint::text(dc, &line, units, &[], ink);
+            }
             // SAFETY: o ícone é criado, usado e apagado aqui.
             unsafe {
                 let icon = load_icon(side);
@@ -2016,7 +2039,9 @@ impl App {
                 let filter = text().filters[menu::filter_place(kind)];
                 text().nothing_in.replace('*', &plain(filter))
             }
-            Status::Ready => text().nothing.to_owned(),
+            Status::Ready => {
+                empty_line(text(), self.shelf.is_some(), &self.asked.borrow()).to_owned()
+            }
         }
     }
 
@@ -2048,7 +2073,8 @@ impl App {
         unsafe { SetWindowTextW(self.window, self.caption(&text).as_ptr()) };
         self.name_tab();
         self.stop_sifting();
-        let parts = divide(&text, &Calendar::now(Local::current().habits));
+        let manners = self.manners.get();
+        let parts = divide(&text, manners, &Calendar::now(Local::current().habits));
         let extra_order = self.extra_order.borrow().clone();
         // Os que têm o mesmo valor ficam na ordem em que o serviço os entrega.
         let (order, descending) = match extra_order {
@@ -2061,6 +2087,7 @@ impl App {
             kind: self.kind.get(),
             order,
             descending,
+            manners,
             habits: Local::current().habits,
             without: self.without.borrow().clone(),
             ..Search::default()
@@ -2136,6 +2163,7 @@ impl App {
         self.stop_sifting();
         let job = Job {
             text: self.asked.borrow().clone(),
+            manners: self.manners.get(),
             habits: Local::current().habits,
             order: self.extra_order.borrow().clone(),
         };
@@ -2205,7 +2233,8 @@ impl App {
         let old = self.view.replace(view.clone());
         if is_new && view.serial == self.serial.get() {
             let calendar = Calendar::now(Local::current().habits);
-            let query = Query::read(&self.parts.borrow().rest, &calendar);
+            let rest = &self.parts.borrow().rest;
+            let query = Query::read_as(rest, self.manners.get(), &calendar);
             self.query.replace(query);
         }
         if is_new || old.total != view.total || old.status != view.status {
@@ -2301,7 +2330,8 @@ impl App {
             Status::Ready if self.is_idle() => self.explanation(),
             Status::Ready => {
                 let out = self.without.borrow().len();
-                let mut line = summary(Local::current(), view.total, view.space, out);
+                let line = summary(Local::current(), view.total, view.space, out);
+                let mut line = with_manners(text(), line, self.manners.get());
                 if let Some(now) = self.reading() {
                     line = format!("{now} · {line}");
                 } else {
@@ -2472,6 +2502,12 @@ impl App {
         }
     }
 
+    /// Liga ou desliga um jeito de comparar.
+    fn compare(&self, manner: Manner) {
+        self.manners.set(self.manners.get().toggled(manner));
+        self.search();
+    }
+
     /// Troca o que o campo diz sobre o tamanho ou a data, e deixa o cursor pronto para continuar a busca.
     fn limit(&self, what: What, term: &str) {
         let mut text = terms::replaced(&self.asked.borrow(), what, term);
@@ -2514,7 +2550,8 @@ impl App {
 
     /// A busca que está na janela, como ela seria guardada.
     fn favorite(&self) -> Option<Favorite> {
-        Favorite::new(&self.asked.borrow(), self.kind.get())
+        let search = self.manners.get().spelled(&self.asked.borrow());
+        Favorite::new(&search, self.kind.get())
     }
 
     /// Acerta a estrela com o que está na janela.
@@ -2549,10 +2586,16 @@ impl App {
         self.show_search(&this.search, this.kind);
     }
 
+    /// Escreve uma busca que veio pronta.
+    fn write_whole(&self, search: &str) {
+        self.manners.set(self.manners.get().before(search));
+        self.write(search);
+    }
+
     fn show_search(&self, text: &str, kind: Option<Kind>) {
         let old = self.serial.get();
         self.mark_filter(kind);
-        self.write(text);
+        self.write_whole(text);
         // Um campo que já estava vazio e continua vazio não avisa que mudou, e aí só o filtro é novo.
         if self.serial.get() == old {
             self.search();
@@ -2882,6 +2925,14 @@ fn summary(local: &Local, total: u32, space: u64, out: usize) -> String {
     line
 }
 
+/// O que está ligado para a busca inteira vai no fim da linha. Quem esqueceu de desligar precisa ver por que um arquivo não aparece.
+fn with_manners(t: &Text, mut line: String, manners: Manners) -> String {
+    for manner in manners.each() {
+        line += &format!(" · {}", t.manners_on[manner as usize]);
+    }
+    line
+}
+
 /// Quantos arquivos já foram lidos, ou que a leitura parou. Reler só o que mudou não precisa de aviso.
 fn reading(t: &Text, local: &Local, stage: Stage, is_again: bool, now: Progress) -> Option<String> {
     match stage {
@@ -2960,7 +3011,7 @@ fn next_order(now: (Order, bool), clicked: Order) -> (Order, bool) {
     if now.0 == clicked {
         (clicked, !now.1)
     } else {
-        (clicked, matches!(clicked, Order::Size | Order::Modified))
+        (clicked, clicked.starts_descending())
     }
 }
 
@@ -2986,6 +3037,15 @@ fn next_place(now: Option<u32>, key: VIRTUAL_KEY, step: u32, page: u32, total: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lista_guardada_vazia_nao_fala_dos_discos() {
+        for t in snout::text::BOTH {
+            assert_eq!(empty_line(t, false, " "), t.nothing_there);
+            assert_eq!(empty_line(t, false, "praia"), t.nothing);
+            assert_eq!(empty_line(t, true, ""), t.nothing);
+        }
+    }
 
     #[test]
     fn clique_na_coluna_inverte_ou_troca() {
@@ -3129,6 +3189,17 @@ mod tests {
             "{line}"
         );
         assert!(line.contains("61") && !line.contains(['*', '#']), "{line}");
+    }
+
+    #[test]
+    fn rodape_lembra_o_que_esta_ligado() {
+        for t in snout::text::BOTH {
+            let line = |manners| with_manners(t, "3".into(), manners);
+            assert_eq!(line(Manners::NONE), "3");
+            let some = Manners::NONE.toggled(Manner::Regex).toggled(Manner::Case);
+            let [case, .., regex] = t.manners_on;
+            assert_eq!(line(some), format!("3 · {case} · {regex}"));
+        }
     }
 
     #[test]

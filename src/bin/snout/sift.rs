@@ -203,7 +203,7 @@ impl State {
         notify: &dyn Fn(),
     ) -> Option<()> {
         let is_again = matches!(over, Over::News);
-        let has_wants = divide(&job.text, &Calendar::now(job.habits))
+        let has_wants = divide(&job.text, job.manners, &Calendar::now(job.habits))
             .wants
             .is_some();
         let (base, chosen) = match over {

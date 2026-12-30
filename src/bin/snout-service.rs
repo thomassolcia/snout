@@ -1,7 +1,11 @@
 //! O serviço do Windows e a linha de comando do motor.
 
 #[cfg(windows)]
-use snout::service;
+use snout::{
+    client,
+    protocol::{Alter, PIPE},
+    service,
+};
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -14,6 +18,10 @@ fn main() -> std::process::ExitCode {
         ["install"] => cli::install(),
         ["uninstall"] => cli::uninstall(),
         ["serve", folder] => service::attend_here(std::path::Path::new(folder)),
+        ["disks"] => cli::disks(),
+        ["leave-out", serial] => cli::alter(serial, Alter::LeaveOut),
+        ["take-in", serial] => cli::alter(serial, Alter::TakeIn),
+        ["rebuild"] => client::alter(PIPE, Alter::Again),
         [service::ARGUMENT] => service::run(),
         _ => {
             eprintln!("{}", cli::USAGE);
@@ -38,6 +46,9 @@ fn main() {
 #[cfg(windows)]
 mod cli {
     use snout::catalog::Catalog;
+    use snout::changes::{Latest, REASONS};
+    use snout::client;
+    use snout::protocol::{Alter, MAX_NEWS, PIPE};
     use snout::search::{Order, Query};
     use snout::volume::{Volume, index_volumes};
     use std::io::{self, BufRead, Write};
@@ -49,10 +60,14 @@ mod cli {
   snout-service install                      copy to Program Files and start the service (administrator)
   snout-service uninstall                    undo the installation (administrator)
   snout-service serve <folder>               act as the service in this terminal (administrator)
+  snout-service disks                        list the disks the service knows, with their numbers
+  snout-service leave-out <number>           take a disk out of everyone's search (administrator)
+  snout-service take-in <number>             put it back (administrator)
+  snout-service rebuild                      read every disk again (administrator)
   snout-service index <index> <letters...>   read the volumes and write the index (administrator)
   snout-service search <index> <terms...>    search a written index
   snout-service watch <index>                follow changes and answer searches typed here (administrator)
-                                             :order name|path|size|date   :memory   :merge   :quit";
+                                             :order name|path|size|date   :news [words...]   :memory   :merge   :quit";
 
     const SHOWN: usize = 20;
     /// Acima disso as mudanças em memória pesam mais que o custo de gravar um índice novo.
@@ -78,6 +93,25 @@ mod cli {
         snout::setup::uninstall()?;
         println!("service, programs and index removed");
         Ok(())
+    }
+
+    pub fn disks() -> io::Result<()> {
+        for disk in client::disks(PIPE)? {
+            let standing = format!("{:?}", disk.standing).to_lowercase();
+            let way = if disk.has_journal {
+                "journal"
+            } else {
+                "folders"
+            };
+            println!("{}: {:08X}  {way:<8} {standing}", disk.letter, disk.serial);
+        }
+        Ok(())
+    }
+
+    pub fn alter(serial: &str, what: impl Fn(u32) -> Alter) -> io::Result<()> {
+        let serial = u32::from_str_radix(serial, 16)
+            .map_err(|_| io::Error::other(format!("\"{serial}\" is not the number of a disk")))?;
+        client::alter(PIPE, what(serial))
     }
 
     pub fn index(index: &str, letters: &[&str]) -> io::Result<()> {
@@ -185,6 +219,25 @@ mod cli {
                 Some(":order path") => order = Order::Path,
                 Some(":order size") => order = Order::Size,
                 Some(":order date") => order = Order::Modified,
+                Some(":order created") => order = Order::Created,
+                Some(":order accessed") => order = Order::Accessed,
+                Some(":order changed") => order = Order::Seen,
+                Some(":order attributes") => order = Order::Attributes,
+                Some(text) if text.starts_with(":news") => {
+                    let start = Instant::now();
+                    let latest = Latest::read(&catalog, |volume, read| {
+                        let at = letters.iter().position(|l| *l as u32 == volume.letter);
+                        at.map_or(Ok(()), |at| disks[at].recent(REASONS, read))
+                    });
+                    let news = latest.tell(&text[5..], &[], MAX_NEWS as usize, |_| true);
+                    let time = start.elapsed();
+                    for one in news.iter().take(SHOWN) {
+                        let folder = String::from_utf8_lossy(&one.folder);
+                        let name = String::from_utf8_lossy(&one.name);
+                        println!("{:?}  {folder}\\{name}", one.event);
+                    }
+                    println!("{} changes in {time:.2?}", news.len());
+                }
                 Some(text) if text.starts_with(':') => println!("{USAGE}"),
                 Some(text) => answer(&catalog, text, order)?,
             }

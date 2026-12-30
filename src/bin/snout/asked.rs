@@ -23,7 +23,7 @@ pub fn start(wish: Wish) -> Start {
         None => (None, None),
     };
     Start {
-        text: wish.text,
+        text: wish.manners.spelled(&wish.text),
         kind: wish.kind,
         order,
         by,
@@ -64,6 +64,8 @@ mod tests {
             }
         );
         assert_eq!(asked("snout -new-tab x").place, start::Place::Tab);
+        // A janela em que ela vai aparecer pode estar com outro jeito ligado.
+        assert_eq!(asked("snout -i -p Foto").text, "case:path:<Foto>");
         assert_eq!(asked("snout -sort width x").order, None);
         assert_eq!(
             asked("snout -sort width-descending x").by,

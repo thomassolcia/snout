@@ -522,7 +522,7 @@ impl Screen for Renamer<'_> {
                     }
                     &*(l as *const NMCUSTOMDRAW)
                 };
-                return Some(self.form.draw_box(draw));
+                return Some(self.form.draw_tick(draw, false));
             }
             _ => return None,
         }

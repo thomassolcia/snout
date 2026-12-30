@@ -1,27 +1,14 @@
 //! A pasta que limita a busca, escrita no próprio campo como um caminho completo terminado em barra.
 //!
-//! Só conta como limite o caminho que está solto. Depois de um `!` ou ao lado de um `|` ele faz parte de alguma coisa que a pessoa montou, e dali não é lido nem trocado.
+//! Só conta como limite o caminho que está solto. Dentro de um grupo, depois de um `!`, de uma palavra com `:` ou ao lado de um `|` ele faz parte de alguma coisa que a pessoa montou, e dali não é lido nem trocado. Quem separa o texto é a leitura da própria busca, para as duas nunca discordarem.
 
+use snout::how::{How, Manner, Manners};
+use snout::phrase::{self, Piece};
+use snout::terms;
 use std::ops::Range;
 
-/// Os pedaços separados por espaços. O que está entre aspas não se separa.
-fn pieces(text: &str) -> Vec<Range<usize>> {
-    let (mut all, mut start, mut is_quoted) = (Vec::new(), None, false);
-    for (at, c) in text.char_indices() {
-        is_quoted ^= c == '"';
-        if !is_quoted && c.is_whitespace() {
-            all.extend(start.take().map(|start| start..at));
-        } else {
-            start.get_or_insert(at);
-        }
-    }
-    all.extend(start.map(|start| start..text.len()));
-    all
-}
-
-/// O caminho, se o pedaço for só o de uma pasta: de um disco ou de um servidor, e com a barra no fim.
-fn read(piece: &str) -> Option<String> {
-    let path = piece.replace('"', "");
+/// Se é só o caminho de uma pasta: de um disco ou de um servidor, e com a barra no fim.
+fn is_folder(path: &str) -> bool {
     let is_disk =
         matches!(path.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic());
     let is_far = || {
@@ -29,17 +16,28 @@ fn read(piece: &str) -> Option<String> {
         names.is_some_and(|names| names.take_while(|name| !name.is_empty()).count() >= 2)
     };
     let is_plain = path.ends_with('\\') && !path.contains(['*', '?', '|', '<', '>']);
-    (is_plain && (is_disk || is_far())).then_some(path)
+    is_plain && (is_disk || is_far())
 }
 
 fn place(text: &str) -> Option<(Range<usize>, String)> {
-    let all = pieces(text);
-    (0..all.len()).find_map(|at| {
-        let path = read(&text[all[at].clone()])?;
-        let near = |at: Option<usize>| at.and_then(|at| all.get(at)).map(|p| &text[p.clone()]);
-        let is_choice = near(at.checked_sub(1)).is_some_and(|old| old.ends_with('|'))
-            || near(Some(at + 1)).is_some_and(|next| next.starts_with('|'));
-        (!is_choice).then(|| (all[at].clone(), path))
+    let pieces = phrase::read(text);
+    let mut depth = 0;
+    pieces.iter().enumerate().find_map(|(at, piece)| {
+        let term = match piece {
+            Piece::Open(_) => {
+                depth += 1;
+                return None;
+            }
+            Piece::Close(_) => {
+                depth -= 1;
+                return None;
+            }
+            Piece::Term(term) => term,
+        };
+        let is_choice = term.is_or || pieces.get(at + 1).is_some_and(Piece::is_or);
+        let is_bare = term.what.is_none() && term.how == How::default();
+        let is_loose = depth == 0 && is_bare && !is_choice && !term.is_not;
+        (is_loose && is_folder(&term.text)).then(|| (piece.place().clone(), term.text.clone()))
     })
 }
 
@@ -71,41 +69,28 @@ pub fn with(text: &str, path: Option<&str>) -> String {
         }
         return out;
     };
-    // Aspas ainda abertas engoliriam o caminho.
-    if out.matches('"').count() % 2 == 1 {
-        out.push('"');
-    }
-    drop_loose_end(&mut out);
-    if !out.is_empty() {
-        out.push(' ');
-    }
     // Entre aspas, um espaço ou um parêntese do nome é só mais uma letra dele.
     let is_simple = path
         .chars()
         .all(|c| c.is_alphanumeric() || r"\:._-".contains(c));
     let quote = if is_simple { "" } else { "\"" };
-    format!("{out}{quote}{path}{quote} ")
+    terms::added(&out, &format!("{quote}{path}{quote}")) + " "
 }
 
-/// Tira do fim o `|` e o `!` que não têm nada depois, porque passariam a valer para o caminho.
-fn drop_loose_end(text: &mut String) {
-    loop {
-        let len = text
-            .trim_end_matches(|c: char| c == '|' || c.is_whitespace())
-            .len();
-        text.truncate(len);
-        let start = text.rfind([' ', '|']).map_or(0, |at| at + 1);
-        if start == text.len() || text[start..].contains(|c| c != '!') {
-            return;
+/// O mesmo, com o que está ligado para a busca inteira. Se forem as expressões, o campo todo é uma só, e o caminho seria um pedaço dela. Então ela passa a estar escrita no texto, e o que estava ligado sai.
+pub fn held(text: &str, manners: Manners, path: Option<&str>) -> (String, Manners) {
+    match path {
+        Some(_) if manners.has(Manner::Regex) => {
+            (with(&manners.spelled(text), path), Manners::NONE)
         }
-        text.truncate(start);
+        None if manners.has(Manner::Regex) => (text.to_owned(), manners),
+        _ => (with(text, path), manners),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snout::terms;
 
     #[test]
     fn so_um_caminho_completo_de_pasta_prende_a_busca() {
@@ -117,6 +102,10 @@ mod tests {
             (r#"C:\"Meus arquivos"\"#, r"C:\Meus arquivos\"),
             (r"\\nas\fotos\", r"\\nas\fotos\"),
             (r"\\nas\fotos\2024\", r"\\nas\fotos\2024\"),
+            (r"<praia|video> C:\fotos\", r"C:\fotos\"),
+            (r"C:\fotos\ (praia|video) !.jpg", r"C:\fotos\"),
+            (r"<praia D:\a\ >|video C:\fotos\", r"C:\fotos\"),
+            (r"regex:^img C:\fotos\ tamanho:> 1 mb", r"C:\fotos\"),
         ];
         for (text, path) in all {
             assert_eq!(folder(text).as_deref(), Some(path), "{text}");
@@ -134,6 +123,15 @@ mod tests {
             r"C:\fotos\| praia",
             r"<C:\fotos\ | praia>",
             r#""praia C:\fotos\ "#,
+            r"<praia C:\fotos\ >",
+            r"<praia C:\fotos\ >|video",
+            r"!<C:\fotos\ >",
+            r"(praia C:\fotos\ )|video",
+            r"foto|<praia> C:\fotos\ |video",
+            r"dentro: C:\fotos\",
+            r"maiusculas:C:\fotos\",
+            r"regex:C:\fotos\",
+            r"contém: C:\fotos\",
         ];
         for text in none {
             assert_eq!(folder(text), None, "{text}");
@@ -167,6 +165,59 @@ mod tests {
         assert_eq!(with("!", docs), r"C:\Docs\ ");
         assert_eq!(with("foto!", docs), r"foto! C:\Docs\ ");
         assert_eq!(with("férias|", docs), r"férias C:\Docs\ ");
+        assert_eq!(with("<foto|praia", docs), r"<foto|praia> C:\Docs\ ");
+        assert_eq!(with("(foto|mar", docs), r"(foto|mar) C:\Docs\ ");
+        // Estes tomariam o caminho para si, então ele vai na frente.
+        assert_eq!(with("tamanho:", docs), r"C:\Docs\ tamanho: ");
+        assert_eq!(with("foto contém:", docs), r"C:\Docs\ foto contém: ");
+    }
+
+    /// O resto do texto continua dizendo o mesmo, seja o que for, e a pasta é lida de volta e sai sem levar nada junto.
+    #[test]
+    fn pasta_entra_e_sai_do_meio_de_qualquer_busca() {
+        let all = [
+            "praia",
+            "foto|video",
+            "foto | video praia",
+            "!foto",
+            "<foto praia>|video",
+            "(foto praia) | video !.jpg",
+            r#""nota fiscal" ext:pdf"#,
+            r#"regex:"^img \d+" mar"#,
+            r"regex:^(a|b)\d+$",
+            "tamanho:> 1 gb",
+            "contém:<*.rs !teste>",
+            r"dentro:c:\fotos",
+            "maiusculas:<Foto|Praia>",
+            "foto (1).jpg",
+        ];
+        let read = |text: &str| -> Vec<String> {
+            let pieces = phrase::read(text);
+            let show = |piece: &Piece| match piece {
+                Piece::Term(t) => format!(
+                    "{} {:?} {:?} {} {}",
+                    t.text, t.what, t.how, t.is_not, t.is_or
+                ),
+                Piece::Open(open) => format!("{} {} {:?}", open.is_not, open.is_or, open.kin),
+                Piece::Close(_) => ">".to_owned(),
+            };
+            pieces.iter().map(show).collect()
+        };
+        for text in all {
+            for path in [r"C:\Docs\", r"D:\a (b)\!c d\"] {
+                let long = with(text, Some(path));
+                assert_eq!(folder(&long).as_deref(), Some(path), "{long}");
+                let (now, old) = (read(&long), read(text));
+                assert_eq!(now.len(), old.len() + 1, "{long}");
+                assert_eq!(now[..old.len()], old, "{long}");
+                assert_eq!(with(&long, None).trim_end(), text, "{long}");
+                assert_eq!(
+                    with(&long, Some(r"E:\")),
+                    with(text, Some(r"E:\")),
+                    "{long}"
+                );
+            }
+        }
     }
 
     /// O que se escreve precisa ser lido de volta aqui e pela busca, com qualquer nome que o Windows aceite.
@@ -180,12 +231,36 @@ mod tests {
                 let path = format!(r"{root}{name}\");
                 let text = with("praia", Some(&path));
                 assert_eq!(folder(&text).as_ref(), Some(&path), "{text}");
-                let all = terms::split(&text);
+                let all = phrase::read(&text);
                 assert_eq!(all.len(), 2, "{text}");
-                assert_eq!(all[1].what, None, "{text}");
-                assert!(!all[1].is_not && !all[1].is_or, "{text}");
+                let Piece::Term(last) = &all[1] else {
+                    panic!("{text}")
+                };
+                assert_eq!((&last.text, last.what), (&path, None), "{text}");
+                assert_eq!(last.how, How::default(), "{text}");
+                assert!(!last.is_not && !last.is_or, "{text}");
             }
         }
+    }
+
+    #[test]
+    fn expressao_no_campo_inteiro_continua_valendo_dentro_da_pasta() {
+        let (regex, case) = (Manner::Regex, Manner::Case);
+        let on = |all: &[Manner]| all.iter().fold(Manners::NONE, |now, m| now.toggled(*m));
+        let docs = Some(r"C:\Docs\");
+        let now = held(r"^img (a|b)\\", on(&[regex, case]), docs);
+        assert_eq!(now.0, r#"case:regex:"^img (a|b)\\" C:\Docs\ "#);
+        assert_eq!(now.1, Manners::NONE);
+        assert_eq!(folder(&now.0).as_deref(), docs);
+        assert_eq!(
+            held("", on(&[regex]), docs),
+            (r"C:\Docs\ ".into(), Manners::NONE)
+        );
+        // Sem pasta nenhuma para pôr, a expressão fica como está.
+        let bare = held(r"C:\\Docs\\", on(&[regex]), None);
+        assert_eq!(bare, (r"C:\\Docs\\".into(), on(&[regex])));
+        let other = held("Praia", on(&[case]), docs);
+        assert_eq!(other, (r"Praia C:\Docs\ ".into(), on(&[case])));
     }
 
     #[test]

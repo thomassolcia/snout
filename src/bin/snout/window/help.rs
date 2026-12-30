@@ -126,7 +126,7 @@ impl App {
     pub fn help(&self) {
         let favorite = self.keys.borrow().first(Command::AddFavorite);
         match Guide::show(self.window, favorite) {
-            Ok(Some(search)) => self.write(search),
+            Ok(Some(search)) => self.write_whole(search),
             Ok(None) => {}
             Err(_) => super::warn_if(true),
         }

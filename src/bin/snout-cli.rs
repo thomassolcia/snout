@@ -135,6 +135,7 @@ mod terminal {
         };
         let search = Search {
             text: wish.text.clone(),
+            manners: wish.manners,
             kind: wish.kind,
             order: order.0,
             descending: order.1,

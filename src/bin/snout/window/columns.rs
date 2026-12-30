@@ -3,10 +3,12 @@
 use super::{App, client_area, send};
 use crate::format::Local;
 use crate::settings;
+use snout::attributes::letters;
 use snout::design::COLUMN_LEAST;
 use snout::fold::folded;
 use snout::kind::{Kind, extension};
 use snout::pipe::wide;
+use snout::property;
 use snout::protocol::Row;
 use snout::search::Order;
 use snout::text::{plain, text};
@@ -24,6 +26,10 @@ pub enum Column {
     Kind,
     Size,
     Modified,
+    Created,
+    Accessed,
+    Seen,
+    Attributes,
 }
 
 impl Column {
@@ -33,9 +39,11 @@ impl Column {
         Self::Kind,
         Self::Size,
         Self::Modified,
+        Self::Created,
+        Self::Accessed,
+        Self::Seen,
+        Self::Attributes,
     ];
-    /// Larguras de quem abre pela primeira vez, em pixels de uma tela a 100%.
-    pub const WIDTHS: [i32; settings::COLUMNS] = [340, 300, 130, 96, 150];
 
     pub fn order(self) -> Order {
         match self {
@@ -44,12 +52,22 @@ impl Column {
             Self::Kind => Order::Kind,
             Self::Size => Order::Size,
             Self::Modified => Order::Modified,
+            Self::Created => Order::Created,
+            Self::Accessed => Order::Accessed,
+            Self::Seen => Order::Seen,
+            Self::Attributes => Order::Attributes,
         }
     }
 
     /// Se é esta coluna que mostra a ordem em uso. A extensão aparece dentro do tipo.
     pub fn shows(self, order: Order) -> bool {
         self.order() == order || (self == Self::Kind && order == Order::Extension)
+    }
+
+    /// A coluna que mostra o mesmo que esta propriedade do Windows.
+    pub fn of_field(field: &str) -> Option<Self> {
+        let order = property::in_index(field)?;
+        Self::ALL.into_iter().find(|column| column.order() == order)
     }
 
     pub fn title(self) -> String {
@@ -64,6 +82,10 @@ impl Column {
             Self::Kind => kind_name(row),
             Self::Size => local.listed(row.size),
             Self::Modified => local.date(row.modified),
+            Self::Created => local.date(row.created),
+            Self::Accessed => local.date(row.accessed),
+            Self::Seen => local.date(row.seen),
+            Self::Attributes => letters(row.attributes, row.is_dir),
         }
     }
 }
@@ -243,6 +265,29 @@ mod tests {
         let same = Column::Size.text(&row("a", false));
         assert!(!same.is_empty());
         assert_eq!(Column::Size.text(&row("a", true)), same);
+    }
+
+    #[test]
+    fn cada_data_vem_do_seu_lugar() {
+        let row = Row {
+            modified: 86_400 * 400,
+            created: 86_400 * 800,
+            accessed: 86_400 * 1200,
+            seen: 86_400 * 1600,
+            attributes: 0x22,
+            ..row("a", false)
+        };
+        let dates = [
+            (Column::Modified, 400),
+            (Column::Created, 800),
+            (Column::Accessed, 1200),
+            (Column::Seen, 1600),
+        ];
+        for (column, day) in dates {
+            assert_eq!(column.text(&row), Local::current().date(86_400 * day));
+        }
+        assert_eq!(Column::Attributes.text(&row), "HA");
+        assert_eq!(Column::Seen.text(&Row::default()), "");
     }
 
     #[test]

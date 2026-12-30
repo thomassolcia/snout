@@ -6,6 +6,7 @@
 
 use crate::format::Local;
 use crate::window::kind_name;
+use snout::attributes::letters;
 use snout::calendar::moment;
 use snout::client::each_piece;
 use snout::efu;
@@ -220,6 +221,10 @@ impl<W: Write> Sheet<W> {
                     // Em bytes, para dar para somar e comparar.
                     row.size.to_string(),
                     moment(row.modified.into()),
+                    moment(row.created.into()),
+                    moment(row.accessed.into()),
+                    moment(row.seen.into()),
+                    letters(row.attributes, row.is_dir),
                 ];
                 cells.extend(extras);
                 self.line(&cells)
@@ -576,9 +581,26 @@ mod tests {
             assert_eq!(lines.next(), Some(&titles[..]));
             let line = lines.next().unwrap();
             assert!(line.starts_with(r"a.txt;C:\São João;"), "{line}");
-            assert!(line.ends_with(";1536;"), "{line}");
+            assert!(line.ends_with(";1536;;;;;N"), "{line}");
             assert_eq!((lines.next(), lines.next()), (Some(""), None));
         }
+    }
+
+    #[test]
+    fn planilha_traz_todas_as_datas_e_os_atributos() {
+        let row = Row {
+            modified: 86_400 * 400,
+            created: 86_400 * 800,
+            accessed: 86_400 * 1200,
+            seen: 86_400 * 1600,
+            attributes: 3,
+            ..row("C:", "a.txt", 7)
+        };
+        let sheet = written(Format::Csv, ";", BOTH[0], std::slice::from_ref(&row));
+        let dates = [row.modified, row.created, row.accessed, row.seen];
+        let dates = dates.map(|at| moment(at.into()));
+        let end = format!(";7;{};RH\r\n", dates.join(";"));
+        assert!(sheet.ends_with(&end), "{sheet}");
     }
 
     #[test]

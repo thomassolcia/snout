@@ -2,10 +2,10 @@
 
 use crate::calendar::Calendar;
 use crate::fold::folded;
+use crate::how::How;
+use crate::needle::Needle;
 use crate::property::{Fact, Value, area};
-use crate::terms::{Point, between, dates, number};
-use memchr::memmem;
-use std::ops::Range;
+use crate::terms::{Limits, Point, dates, limits, number};
 
 /// Em que medida uma propriedade é escrita.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,12 +28,9 @@ pub enum Measure {
 /// O que o valor precisa ser. Com mais de um preenchido, vale o que servir para o tipo do valor que vier.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Test {
-    /// Já em minúsculas e sem acento.
-    text: Option<Vec<u8>>,
-    /// O texto tem de ser este inteiro.
-    is_exact: bool,
-    number: Option<Range<u64>>,
-    date: Option<Range<u64>>,
+    text: Option<Needle>,
+    number: Option<Limits>,
+    date: Option<Limits>,
     /// Qualquer valor serve, desde que haja um.
     is_any: bool,
 }
@@ -44,24 +41,30 @@ const SCALE: f64 = 1e6;
 const SECOND: u64 = 10_000_000;
 
 impl Measure {
-    /// O primeiro `None` quer dizer que não deu para entender, e o de dentro que falta escrever o valor.
-    pub fn read(self, value: &str, calendar: &Calendar) -> Option<Option<Test>> {
-        let value = String::from_utf8_lossy(&folded(value.trim().as_bytes())).into_owned();
-        if value == "*" {
+    /// Se depois dela pode vir um sinal, como em `largura:>1920`.
+    pub fn compares(self) -> bool {
+        self != Self::Text
+    }
+
+    /// O primeiro `None` quer dizer que não deu para entender, e o de dentro que falta escrever o valor. O jeito de comparar só muda os textos.
+    pub fn read(self, raw: &str, how: &How, calendar: &Calendar) -> Option<Option<Test>> {
+        let raw = raw.trim();
+        let value = String::from_utf8_lossy(&folded(raw.as_bytes())).into_owned();
+        if value == "*" && !how.regex {
             return Some(Some(Test {
                 is_any: true,
                 ..Default::default()
             }));
         }
         let number = |point: fn(&str) -> Option<Point>| {
-            let range = between(&value, point)?;
+            let range = limits(&value, 0, point)?;
             Some(range.map(|number| Test {
                 number: Some(number),
                 ..Default::default()
             }))
         };
         match self {
-            Self::Text => Some(words(&value)),
+            Self::Text => words(raw, how),
             Self::Number => number(plain),
             Self::Duration => number(duration),
             Self::Bitrate => number(bitrate),
@@ -75,9 +78,9 @@ impl Measure {
                 }))
             }
             Self::Any => {
-                let mut test = words(&value);
-                if let Some(test) = &mut test {
-                    test.number = between(&value, plain).flatten();
+                let mut test = words(raw, how)?;
+                if let Some(test) = test.as_mut().filter(|_| !how.regex) {
+                    test.number = limits(&value, 0, plain).flatten();
                     test.date = dates(&value, calendar).flatten();
                 }
                 Some(test)
@@ -86,13 +89,21 @@ impl Measure {
     }
 }
 
-fn words(value: &str) -> Option<Test> {
-    let text = value.trim_start_matches('=');
-    (!text.is_empty()).then(|| Test {
-        text: Some(text.as_bytes().to_vec()),
-        is_exact: text.len() < value.len(),
+fn words(value: &str, how: &How) -> Option<Option<Test>> {
+    let text = if how.regex {
+        value
+    } else {
+        value.trim_start_matches('=')
+    };
+    let needle = Needle::new(text, how)?;
+    Some(needle.map(|needle| Test {
+        text: Some(if text.len() < value.len() {
+            needle.whole()
+        } else {
+            needle
+        }),
         ..Default::default()
-    })
+    }))
 }
 
 /// O valor em volta do qual vale o que foi escrito. `half` é meia casa da última que a pessoa escreveu: a lente que o Windows guarda como 2,799999 é a que se procura com `2,8`.
@@ -201,28 +212,26 @@ fn dimensions(text: &str) -> Option<Point> {
 }
 
 impl Test {
-    pub fn accepts(&self, fact: &Fact) -> bool {
-        let in_words = |text: &str| {
-            let text = folded(text.as_bytes());
-            self.text.as_ref().is_some_and(|wanted| {
-                if self.is_exact {
-                    text == *wanted
-                } else {
-                    memmem::find(&text, wanted).is_some()
-                }
-            })
+    /// `None` se a expressão deu trabalho demais para se saber.
+    pub fn accepts(&self, fact: &Fact) -> Option<bool> {
+        let in_words = |text: &str| match &self.text {
+            Some(wanted) => wanted.is_in(text),
+            None => Some(false),
         };
-        match &fact.value {
-            Value::None => false,
-            _ if self.is_any => true,
-            Value::Text(text) => in_words(text),
+        let is_in = match &fact.value {
+            Value::None => return Some(false),
+            _ if self.is_any => return Some(true),
+            Value::Text(text) => return in_words(text),
             Value::Number(value) => {
                 let value = (value * SCALE).round() as u64;
-                self.number.as_ref().is_some_and(|n| n.contains(&value)) || in_words(&fact.shown)
+                self.number.as_ref().is_some_and(|number| number.has(value))
             }
-            Value::Date(at) => {
-                self.date.as_ref().is_some_and(|date| date.contains(at)) || in_words(&fact.shown)
-            }
+            Value::Date(at) => self.date.as_ref().is_some_and(|date| date.has(*at)),
+        };
+        if is_in {
+            Some(true)
+        } else {
+            in_words(&fact.shown)
         }
     }
 }
@@ -234,14 +243,14 @@ mod tests {
 
     fn calendar() -> Calendar {
         let today = day(2024, 12, 28).unwrap();
-        Calendar::fixed(today, Habits::default(), |t| (t / 86_400) as i64)
+        Calendar::fixed(today, Habits::default())
     }
 
     fn accepts(measure: Measure, text: &str, value: Value) -> bool {
-        let test = measure.read(text, &calendar());
+        let test = measure.read(text, &How::default(), &calendar());
         let test = test.flatten().unwrap_or_else(|| panic!("{text}"));
         let shown = String::new();
-        test.accepts(&Fact { value, shown })
+        test.accepts(&Fact { value, shown }).unwrap()
     }
 
     #[test]
@@ -263,6 +272,11 @@ mod tests {
             (Number, "1/125", 0.008, true),
             (Number, "1/125", 0.016, false),
             (Number, "2020", 2021.0, false),
+            (Number, "1280;1920", 1920.0, true),
+            (Number, "1280;1920", 1600.0, false),
+            (Number, "!1920", 1600.0, true),
+            (Number, "0", 0.0, true),
+            (Number, "0", 1.0, false),
             (Duration, ">10min", minutes(10.0), false),
             (Duration, ">10min", minutes(10.1), true),
             (Duration, "3min", minutes(3.2), true),
@@ -310,8 +324,42 @@ mod tests {
             value: Value::Number(6.0),
             shown: "Girar 90 graus".into(),
         };
-        let test = Measure::Text.read("girar", &calendar()).flatten().unwrap();
-        assert!(test.accepts(&fact), "o número tem um nome na lista");
+        let how = How::default();
+        let test = Measure::Text.read("girar", &how, &calendar());
+        let test = test.flatten().unwrap();
+        let why = "o número tem um nome na lista";
+        assert_eq!(test.accepts(&fact), Some(true), "{why}");
+    }
+
+    #[test]
+    fn jeito_de_comparar_vale_nos_textos() {
+        let how = How::default();
+        for (how, text, wanted) in [
+            (How { case: true, ..how }, "João", true),
+            (How { case: true, ..how }, "joão", false),
+            (
+                How {
+                    accents: true,
+                    ..how
+                },
+                "joao",
+                false,
+            ),
+            (How { case: true, ..how }, "=Quarteto de João", true),
+            (How { regex: true, ..how }, "^quarteto .* joao$", true),
+            (How { regex: true, ..how }, "^joao", false),
+        ] {
+            for measure in [Measure::Text, Measure::Any] {
+                let test = measure.read(text, &how, &calendar()).flatten().unwrap();
+                let fact = Fact {
+                    value: Value::Text("Quarteto de João".into()),
+                    shown: String::new(),
+                };
+                assert_eq!(test.accepts(&fact), Some(wanted), "{text}");
+            }
+        }
+        let how = How { regex: true, ..how };
+        assert_eq!(Measure::Text.read("(joão", &how, &calendar()), None);
     }
 
     #[test]
@@ -325,7 +373,8 @@ mod tests {
             (Measure::Date, ">"),
             (Measure::Any, ""),
         ] {
-            assert_eq!(measure.read(text, &calendar()), Some(None), "{text}");
+            let test = measure.read(text, &How::default(), &calendar());
+            assert_eq!(test, Some(None), "{text}");
         }
         for (measure, text) in [
             (Measure::Number, "azul"),
@@ -337,7 +386,8 @@ mod tests {
             (Measure::Bitrate, "muito"),
             (Measure::Date, "azul"),
         ] {
-            assert_eq!(measure.read(text, &calendar()), None, "{text}");
+            let test = measure.read(text, &How::default(), &calendar());
+            assert_eq!(test, None, "{text}");
         }
     }
 }

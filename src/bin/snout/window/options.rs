@@ -15,6 +15,7 @@ use crate::{excluded, network};
 use snout::design::*;
 use snout::fold::to_utf16;
 use snout::hotkey::{self, Flaw, HotKey};
+use snout::how::Manner;
 use snout::paint;
 use snout::panel::explain;
 use snout::pipe::wide;
@@ -27,10 +28,7 @@ use std::io;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
-use windows_sys::Win32::UI::Controls::{
-    CDIS_DISABLED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW,
-    NMHDR,
-};
+use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
@@ -51,21 +49,38 @@ enum Block {
 #[derive(Clone, Copy)]
 enum Another {
     Shortcuts,
+    Drives,
     Web,
 }
 
 impl Another {
-    fn words(self, t: &Text) -> [&'static str; 2] {
+    #[cfg(test)]
+    const ALL: [Self; 3] = [Self::Shortcuts, Self::Drives, Self::Web];
+
+    /// O título, o que há na tela e o que o botão diz.
+    fn words(self, t: &Text) -> [&'static str; 3] {
         match self {
-            Self::Shortcuts => [t.shortcuts_title, t.shortcuts_about],
-            Self::Web => [t.web_title, t.web_about],
+            Self::Shortcuts => [t.shortcuts_title, t.shortcuts_about, t.shortcuts_change],
+            Self::Drives => [t.drives_title, t.drives_about, t.drives_open],
+            Self::Web => [t.web_title, t.web_about, t.shortcuts_change],
         }
     }
 
     fn id(self) -> usize {
         match self {
             Self::Shortcuts => SHORTCUTS,
+            Self::Drives => DRIVES,
             Self::Web => WEB,
+        }
+    }
+
+    /// O que abre a mesma tela pelo menu.
+    #[cfg(test)]
+    fn command(self) -> Command {
+        match self {
+            Self::Shortcuts => Command::Shortcuts,
+            Self::Drives => Command::Drives,
+            Self::Web => Command::Web,
         }
     }
 }
@@ -130,14 +145,27 @@ const PARTS: [&[Block]; 6] = [
             ],
         ),
     ],
-    &[Block::Boxes(
-        |t| t.history,
-        &[
-            Command::KeepHistory,
-            Command::Taste(Taste::Suggest),
-            Command::KeepRuns,
-        ],
-    )],
+    &[
+        Block::Boxes(
+            |t| t.history,
+            &[
+                Command::KeepHistory,
+                Command::Taste(Taste::Suggest),
+                Command::KeepRuns,
+            ],
+        ),
+        Block::Boxes(
+            |t| t.comparing_title,
+            &[
+                Command::Compare(Manner::Case),
+                Command::Compare(Manner::Accents),
+                Command::Compare(Manner::Words),
+                Command::Compare(Manner::Path),
+                Command::Compare(Manner::Regex),
+            ],
+        ),
+        Block::Another(Another::Drives),
+    ],
     &[Block::Folders(Which::Out), Block::Folders(Which::Network)],
     &[
         Block::Boxes(
@@ -200,7 +228,9 @@ const CLOSE: usize = 3;
 const LISTS: [[usize; 3]; 2] = [[4, 5, 6], [7, 8, 9]];
 const PARTS_LIST: usize = 10;
 const SHORTCUTS: usize = 11;
-const WEB: usize = 12;
+/// Abre a tela dos discos.
+const DRIVES: usize = 12;
+const WEB: usize = 13;
 const FIRST_SWITCH: usize = 20;
 /// Cada lista de pastas, na ordem em que aparecem.
 #[derive(Clone, Copy, PartialEq)]
@@ -358,12 +388,12 @@ impl Maker<'_> {
     }
 
     fn another(&mut self, which: Another, t: &Text) {
-        let [title, about] = which.words(t);
+        let [title, about, open] = which.words(t);
         self.title(title);
         let about = self.form.line(about);
         let wide = ROOM - BUTTON_WIDTH - SMALL;
         self.put(about, [LEFT, self.top + TITLE, wide, BUTTON]);
-        self.button(t.shortcuts_change, which.id(), TITLE);
+        self.button(open, which.id(), TITLE);
     }
 
     fn folders(&mut self, which: Which, t: &Text) -> Folders {
@@ -734,6 +764,7 @@ impl<'a> Options<'a> {
             }
             CLOSE => self.form.close(),
             SHORTCUTS => self.app.shortcuts(self.form.window),
+            DRIVES => self.app.drives(self.form.window),
             WEB => self.app.web(self.form.window),
             _ if id < PARTS_LIST => {
                 for folders in &self.folders {
@@ -800,48 +831,6 @@ impl<'a> Options<'a> {
             self.form
                 .write(item.hDC, &area, &units, Letter::Normal, color);
         }
-    }
-    fn draw_switch(&self, switch: &Switch, draw: &NMCUSTOMDRAW) -> LRESULT {
-        if !paint::is_time(draw) {
-            return CDRF_DODEFAULT as LRESULT;
-        }
-        let (form, brush) = (&self.form, self.form.brush());
-        let (dc, mut area, window) = (draw.hdc, draw.rc, draw.hdr.hwndFrom);
-        let label = paint::label(window);
-        let wide = form.with_letter(dc, Letter::Normal, || paint::width(dc, &label));
-        paint::fill(dc, &area, brush.palette.back);
-        // SAFETY: a chamada só consulta.
-        let has_focus = unsafe { GetFocus() } == window && paint::shows_focus(form.window);
-        let around = RECT {
-            right: area.left + form.scale(TIGHT + BOX + SMALL) + wide + form.scale(SMALL),
-            ..area
-        };
-        brush.body(dc, &around, brush.palette.back, has_focus, false);
-        let side = form.scale(BOX);
-        let (left, top) = (
-            area.left + form.scale(TIGHT),
-            area.top + (area.bottom - area.top - side) / 2,
-        );
-        let square = RECT {
-            left,
-            top,
-            right: left + side,
-            bottom: top + side,
-        };
-        let (is_on, is_hot) = (send(window, BM_GETCHECK, 0, 0) != 0, paint::is_hot(draw));
-        form.with_letter(dc, Letter::Symbol, || {
-            if switch.is_choice {
-                brush.radio(dc, &square, is_on, is_hot);
-            } else {
-                brush.check(dc, &square, is_on, is_hot);
-            }
-        });
-        area.left = square.right + form.scale(SMALL);
-        let p = brush.palette;
-        let is_off = draw.uItemState & CDIS_DISABLED != 0;
-        let color = if is_off { p.off } else { p.text };
-        form.write(dc, &area, &label, Letter::Normal, color);
-        CDRF_SKIPDEFAULT as LRESULT
     }
 }
 impl Screen for Options<'_> {
@@ -932,7 +921,7 @@ impl Screen for Options<'_> {
                     }
                     let mut switches = self.switches.iter();
                     let switch = switches.find(|switch| switch.window == header.hwndFrom);
-                    return switch.map(|switch| self.draw_switch(switch, draw));
+                    return switch.map(|switch| self.form.draw_tick(draw, switch.is_choice));
                 }
             }
             _ => return None,
@@ -988,11 +977,12 @@ mod tests {
             for flaw in [Flaw::Key, Flaw::Few, Flaw::Types("ß".into()), Flaw::Taken] {
                 fits(&reason(t, &flaw, &name), ROOM);
             }
-            for [title, about] in [Another::Shortcuts, Another::Web].map(|which| which.words(t)) {
+            for [title, about, open] in Another::ALL.map(|which| which.words(t)) {
                 ruler.fits(title, Letter::Strong, ROOM);
                 fits(about, ROOM - BUTTON_WIDTH - SMALL);
+                fits(open, BUTTON_WIDTH - LARGE);
             }
-            for label in [t.add, t.take, t.close, t.shortcuts_change] {
+            for label in [t.add, t.take, t.close] {
                 fits(label, BUTTON_WIDTH - LARGE);
             }
             for block in PARTS.into_iter().flatten() {
@@ -1024,8 +1014,9 @@ mod tests {
             }
         }
         assert!(!seen.is_empty());
-        assert!(menu::is_listed(Command::Shortcuts));
-        assert!(menu::is_listed(Command::Web));
+        for command in Another::ALL.map(Another::command) {
+            assert!(menu::is_listed(command), "{command:?}");
+        }
     }
     #[test]
     fn motivo_diz_a_combinacao_e_nao_deixa_marcas() {
