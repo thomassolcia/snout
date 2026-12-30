@@ -5,12 +5,13 @@
 <h1 align="center">Snout</h1>
 
 <p align="center">
-  <b>Busca instantânea de arquivos no Windows, com pouca memória.</b>
+  <b>Busca instantânea de arquivos no Windows e no Linux, com pouca memória.</b>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/vers%C3%A3o-0.1.0-f2b33d?style=flat-square&labelColor=4a4640" alt="Versão 0.1.0">
   <img src="https://img.shields.io/badge/Windows-11-f2b33d?style=flat-square&labelColor=4a4640" alt="Windows 11">
+  <img src="https://img.shields.io/badge/Linux-Wayland_e_X11-f2b33d?style=flat-square&labelColor=4a4640" alt="Linux, no Wayland e no X11">
   <img src="https://img.shields.io/badge/feito_em-Rust-f2b33d?style=flat-square&labelColor=4a4640" alt="Feito em Rust">
   <img src="https://img.shields.io/badge/mem%C3%B3ria_da_janela-4%2C4_MB-f2b33d?style=flat-square&labelColor=4a4640" alt="Memória da janela: 4,4 MB">
 </p>
@@ -60,13 +61,15 @@ O Everything ganha nas buscas por caminho, tamanho e data. O Snout abre mão de 
 
 ## Instalar
 
-Ainda não há versão pronta para baixar. Para gerar o instalador é preciso ter o Rust estável com as ferramentas de compilação da Microsoft:
+Ainda não há versão pronta para baixar. No Windows, para gerar o instalador é preciso ter o Rust estável com as ferramentas de compilação da Microsoft:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File empacotar.ps1
 ```
 
 No fim o script mostra onde ficou o `snout-setup.exe`, um arquivo de 5 MB com tudo dentro. Ele pede administrador uma vez, para registrar o serviço que lê os discos, e o Snout aparece no menu Iniciar. Para remover, use a lista de aplicativos do Windows.
+
+No Linux, `sh empacotar.sh` gera um `.deb`, para Ubuntu, Debian e parecidos, e um `.tar.gz` para os outros. O que precisa estar instalado antes, e como instalar e remover, está em [docs/linux.md](docs/linux.md#instalar).
 
 ## Buscar
 
@@ -93,7 +96,7 @@ O índice guarda cada nome uma vez só e fica num arquivo que o Windows pode tir
 
 ## Bom saber
 
-- Só foi testado no Windows 11. A versão para [Linux](docs/linux.md) já tem a janela e a busca, mas ainda não tem instalador nem tudo o que a do Windows faz.
+- No Windows só foi testado no 11. No [Linux](docs/linux.md) ele já abre, busca, mostra e organiza os arquivos, mas ainda não faz tudo o que faz no Windows, e só rodou em telas virtuais.
 - Em pendrives FAT32 ou exFAT e em pastas de rede não há diário para acompanhar. Uma mudança pode levar 15 segundos para aparecer no pendrive, e um minuto na rede.
 - Qualquer usuário do computador vê os nomes dos arquivos dos outros. O conteúdo continua protegido pelo Windows.
 - O instalador não tem assinatura digital. Se ele vier da internet, o Windows avisa antes de abrir.
@@ -120,6 +123,6 @@ O exemplo `pasta` faz o papel do serviço com uma pasta comum, sem administrador
 | [Como funciona](docs/como-funciona.md) | o índice, o serviço, a janela e o instalador |
 | [Memória e velocidade](docs/medidas.md) | as medições ao lado do Everything |
 | [Limites conhecidos](docs/limites.md) | o que ele ainda não faz |
-| [No Linux](docs/linux.md) | o que já funciona, as medidas e como rodar |
+| [No Linux](docs/linux.md) | como instalar, o que já funciona e as medidas |
 | [Para desenvolver](docs/desenvolver.md) | como rodar e testar |
 | [O visual](docs/design.md) | cores, medidas e regras das telas |
