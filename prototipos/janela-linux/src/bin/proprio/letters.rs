@@ -1,0 +1,481 @@
+//! As letras: o fontconfig diz em que arquivo está a fonte, o HarfBuzz escolhe e posiciona os desenhos e o FreeType os pinta. São as mesmas três bibliotecas que o GTK usa, chamadas sem nada no meio.
+
+use crate::canvas::Canvas;
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
+use std::io;
+use std::ops::Range;
+use std::ptr::{null, null_mut};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Vector {
+    x: c_long,
+    y: c_long,
+}
+
+#[repr(C)]
+struct Bitmap {
+    rows: c_uint,
+    width: c_uint,
+    pitch: c_int,
+    buffer: *const u8,
+    num_grays: u16,
+    pixel_mode: u8,
+    palette_mode: u8,
+    palette: *const c_void,
+}
+
+#[repr(C)]
+struct Slot {
+    links: [*const c_void; 3],
+    glyph_index: c_uint,
+    generic: [*const c_void; 2],
+    metrics: [c_long; 8],
+    linear: [c_long; 2],
+    advance: Vector,
+    format: c_uint,
+    bitmap: Bitmap,
+    left: c_int,
+    top: c_int,
+}
+
+#[repr(C)]
+struct Sizes {
+    face: *const c_void,
+    generic: [*const c_void; 2],
+    ppem: [u16; 2],
+    scale: [c_long; 2],
+    ascender: c_long,
+    descender: c_long,
+}
+
+/// Só o começo da estrutura do FreeType, até onde interessa.
+#[repr(C)]
+struct Face {
+    counts: [c_long; 5],
+    names: [*const c_char; 2],
+    num_fixed_sizes: c_int,
+    available_sizes: *const c_void,
+    num_charmaps: c_int,
+    charmaps: *const c_void,
+    generic: [*const c_void; 2],
+    bbox: [c_long; 4],
+    units: [u16; 8],
+    glyph: *const Slot,
+    size: *const Sizes,
+}
+
+#[repr(C)]
+struct Info {
+    codepoint: u32,
+    mask: u32,
+    cluster: u32,
+    vars: [u32; 2],
+}
+
+#[repr(C)]
+struct Place {
+    x_advance: i32,
+    y_advance: i32,
+    x_offset: i32,
+    y_offset: i32,
+    var: u32,
+}
+
+#[link(name = "freetype")]
+unsafe extern "C" {
+    fn FT_Init_FreeType(library: *mut *mut c_void) -> c_int;
+    fn FT_New_Face(
+        library: *mut c_void,
+        path: *const c_char,
+        index: c_long,
+        face: *mut *mut Face,
+    ) -> c_int;
+    fn FT_Set_Pixel_Sizes(face: *mut Face, wide: c_uint, high: c_uint) -> c_int;
+    fn FT_Get_Char_Index(face: *mut Face, letter: std::ffi::c_ulong) -> c_uint;
+    fn FT_Set_Transform(face: *mut Face, matrix: *const c_void, delta: *const Vector);
+    fn FT_Load_Glyph(face: *mut Face, glyph: c_uint, flags: i32) -> c_int;
+}
+
+#[link(name = "harfbuzz")]
+unsafe extern "C" {
+    fn hb_ft_font_create_referenced(face: *mut Face) -> *mut c_void;
+    fn hb_ft_font_changed(font: *mut c_void);
+    fn hb_ft_font_set_load_flags(font: *mut c_void, flags: c_int);
+    fn hb_buffer_create() -> *mut c_void;
+    fn hb_buffer_clear_contents(buffer: *mut c_void);
+    fn hb_buffer_add_utf8(
+        buffer: *mut c_void,
+        text: *const u8,
+        len: c_int,
+        start: c_uint,
+        count: c_int,
+    );
+    fn hb_buffer_guess_segment_properties(buffer: *mut c_void);
+    fn hb_shape(font: *mut c_void, buffer: *mut c_void, features: *const c_void, count: c_uint);
+    fn hb_buffer_get_glyph_infos(buffer: *mut c_void, len: *mut c_uint) -> *const Info;
+    fn hb_buffer_get_glyph_positions(buffer: *mut c_void, len: *mut c_uint) -> *const Place;
+}
+
+#[link(name = "fontconfig")]
+unsafe extern "C" {
+    fn FcNameParse(name: *const c_char) -> *mut c_void;
+    fn FcCharSetCreate() -> *mut c_void;
+    fn FcCharSetAddChar(set: *mut c_void, letter: u32) -> c_int;
+    fn FcCharSetDestroy(set: *mut c_void);
+    fn FcPatternAddCharSet(
+        pattern: *mut c_void,
+        object: *const c_char,
+        set: *const c_void,
+    ) -> c_int;
+    fn FcConfigSubstitute(config: *mut c_void, pattern: *mut c_void, kind: c_uint) -> c_int;
+    fn FcDefaultSubstitute(pattern: *mut c_void);
+    fn FcFontMatch(config: *mut c_void, pattern: *mut c_void, result: *mut c_uint) -> *mut c_void;
+    fn FcPatternGetString(
+        pattern: *const c_void,
+        object: *const c_char,
+        at: c_int,
+        out: *mut *const c_char,
+    ) -> c_uint;
+    fn FcPatternGetInteger(
+        pattern: *const c_void,
+        object: *const c_char,
+        at: c_int,
+        out: *mut c_int,
+    ) -> c_uint;
+    fn FcPatternDestroy(pattern: *mut c_void);
+    fn FcFini();
+}
+
+/// O contorno só é ajustado na vertical, que é como o GTK desenha: as letras ficam nítidas sem mudar de largura.
+const LIGHT: i32 = 1 << 16;
+const RENDER: i32 = 1 << 2;
+const GRAY: u8 = 2;
+
+/// O arquivo da fonte `family` que tem `letter`, e qual das que estão dentro dele.
+fn find(family: &str, letter: Option<char>) -> Option<(CString, c_long)> {
+    let family = CString::new(family).ok()?;
+    // SAFETY: os objetos são criados e soltos aqui, e o caminho é copiado antes de soltar quem o guarda.
+    unsafe {
+        let pattern = FcNameParse(family.as_ptr());
+        if let Some(letter) = letter {
+            let set = FcCharSetCreate();
+            FcCharSetAddChar(set, letter as u32);
+            FcPatternAddCharSet(pattern, c"charset".as_ptr(), set);
+            FcCharSetDestroy(set);
+        }
+        FcConfigSubstitute(null_mut(), pattern, 0);
+        FcDefaultSubstitute(pattern);
+        let mut result = 0;
+        let found = FcFontMatch(null_mut(), pattern, &mut result);
+        FcPatternDestroy(pattern);
+        if found.is_null() {
+            return None;
+        }
+        let (mut path, mut index) = (null(), 0);
+        let status = FcPatternGetString(found, c"file".as_ptr(), 0, &mut path);
+        FcPatternGetInteger(found, c"index".as_ptr(), 0, &mut index);
+        let path = (status == 0).then(|| CStr::from_ptr(path).to_owned());
+        FcPatternDestroy(found);
+        Some((path?, c_long::from(index)))
+    }
+}
+
+struct Font {
+    face: *mut Face,
+    shaper: *mut c_void,
+    path: (CString, c_long),
+    size: i32,
+}
+
+/// Um desenho pronto, com o canto dele em relação à ponta da caneta.
+struct Glyph {
+    left: i32,
+    top: i32,
+    wide: i32,
+    start: usize,
+    end: usize,
+}
+
+struct Piece {
+    font: usize,
+    glyph: u32,
+    /// Em 64 avos de ponto, a partir do começo do texto.
+    x: i32,
+    y: i32,
+    cluster: usize,
+}
+
+/// Um texto já medido, para desenhar e para saber onde fica cada letra.
+#[derive(Default)]
+pub struct Run {
+    pieces: Vec<Piece>,
+    wide: i32,
+}
+
+impl Run {
+    pub fn wide(&self) -> f32 {
+        self.wide as f32 / 64.0
+    }
+
+    /// Onde começa a letra que está na posição `at` do texto.
+    pub fn at(&self, at: usize) -> f32 {
+        let found = self.pieces.iter().find(|p| p.cluster >= at);
+        found.map_or(self.wide(), |p| p.x as f32 / 64.0)
+    }
+
+    /// A posição do texto mais perto de `x`, para o clique.
+    pub fn near(&self, x: f32, len: usize) -> usize {
+        let ends = self.pieces.iter().map(|p| p.cluster).chain([len]);
+        let far = |at: &usize| (self.at(*at) - x).abs();
+        ends.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(len)
+    }
+}
+
+pub struct Letters {
+    library: *mut c_void,
+    buffer: *mut c_void,
+    family: String,
+    fonts: Vec<Font>,
+    /// A fonte que tem cada letra que falta na principal. Procurar custa caro e o resultado não muda.
+    others: HashMap<char, usize>,
+    glyphs: HashMap<(usize, i32, u32, u8), Glyph>,
+    ink: Vec<u8>,
+}
+
+impl Letters {
+    pub fn open(family: &str) -> io::Result<Self> {
+        let mut library = null_mut();
+        // SAFETY: o endereço recebe a biblioteca, que dura até o fim do programa.
+        if unsafe { FT_Init_FreeType(&mut library) } != 0 {
+            return Err(io::Error::other("FreeType"));
+        }
+        let mut letters = Self {
+            library,
+            // SAFETY: a chamada não recebe nada.
+            buffer: unsafe { hb_buffer_create() },
+            family: family.to_owned(),
+            fonts: Vec::new(),
+            others: HashMap::new(),
+            glyphs: HashMap::new(),
+            ink: Vec::new(),
+        };
+        let first = find(family, None).and_then(|path| letters.load(path));
+        // A lista de todas as fontes do computador só volta para a memória se faltar uma letra.
+        // SAFETY: nada do fontconfig ficou guardado.
+        unsafe { FcFini() };
+        first.map(|_| letters).ok_or(io::ErrorKind::NotFound.into())
+    }
+
+    fn load(&mut self, path: (CString, c_long)) -> Option<usize> {
+        if let Some(at) = self.fonts.iter().position(|f| f.path == path) {
+            return Some(at);
+        }
+        let mut face = null_mut();
+        // SAFETY: o caminho termina em zero, e a fonte só é usada se abriu.
+        unsafe {
+            if FT_New_Face(self.library, path.0.as_ptr(), path.1, &mut face) != 0 {
+                return None;
+            }
+            FT_Set_Pixel_Sizes(face, 0, 13);
+            let shaper = hb_ft_font_create_referenced(face);
+            hb_ft_font_set_load_flags(shaper, LIGHT);
+            self.fonts.push(Font {
+                face,
+                shaper,
+                path,
+                size: 13,
+            });
+        }
+        Some(self.fonts.len() - 1)
+    }
+
+    fn resize(&mut self, font: usize, size: i32) {
+        let font = &mut self.fonts[font];
+        if font.size != size {
+            font.size = size;
+            // SAFETY: a fonte está aberta.
+            unsafe {
+                FT_Set_Pixel_Sizes(font.face, 0, size as c_uint);
+                hb_ft_font_changed(font.shaper);
+            }
+        }
+    }
+
+    fn font_of(&mut self, letter: char) -> usize {
+        // SAFETY: a primeira fonte está sempre aberta.
+        if unsafe { FT_Get_Char_Index(self.fonts[0].face, letter as _) } != 0 || letter.is_control()
+        {
+            return 0;
+        }
+        if let Some(font) = self.others.get(&letter) {
+            return *font;
+        }
+        let found = find(&self.family.clone(), Some(letter));
+        let font = found.and_then(|path| self.load(path)).unwrap_or(0);
+        self.others.insert(letter, font);
+        font
+    }
+
+    /// Quanto a letra sobe e desce a partir da linha de base.
+    pub fn heights(&mut self, size: i32) -> (i32, i32) {
+        self.resize(0, size);
+        // SAFETY: a fonte aberta tem as medidas do tamanho escolhido.
+        let sizes = unsafe { &*(*self.fonts[0].face).size };
+        let whole = |v: c_long| (v as f32 / 64.0).round() as i32;
+        (whole(sizes.ascender), whole(-sizes.descender))
+    }
+
+    pub fn measure(&mut self, text: &str, size: i32) -> Run {
+        let mut run = Run::default();
+        let mut start = 0;
+        while start < text.len() {
+            let mut letters = text[start..].char_indices();
+            let font = self.font_of(letters.next().unwrap().1);
+            // Um espaço ou um acento solto não troca de fonte no meio da palavra.
+            let end = letters.find(|(_, c)| !c.is_whitespace() && self.font_of(*c) != font);
+            let end = end.map_or(text.len(), |(at, _)| start + at);
+            self.shape(text, start..end, font, size, &mut run);
+            start = end;
+        }
+        run
+    }
+
+    fn shape(&mut self, text: &str, part: Range<usize>, font: usize, size: i32, run: &mut Run) {
+        self.resize(font, size);
+        // SAFETY: o pedaço está dentro do texto, e as duas listas têm o tamanho que a biblioteca informa.
+        unsafe {
+            hb_buffer_clear_contents(self.buffer);
+            let (len, count) = (text.len() as c_int, part.len() as c_int);
+            hb_buffer_add_utf8(self.buffer, text.as_ptr(), len, part.start as c_uint, count);
+            hb_buffer_guess_segment_properties(self.buffer);
+            hb_shape(self.fonts[font].shaper, self.buffer, null(), 0);
+            let mut len = 0;
+            let infos = hb_buffer_get_glyph_infos(self.buffer, &mut len);
+            let places = hb_buffer_get_glyph_positions(self.buffer, &mut len);
+            for at in 0..len as usize {
+                let (info, place) = (&*infos.add(at), &*places.add(at));
+                run.pieces.push(Piece {
+                    font,
+                    glyph: info.codepoint,
+                    x: run.wide + place.x_offset,
+                    y: place.y_offset,
+                    cluster: info.cluster as usize,
+                });
+                run.wide += place.x_advance;
+            }
+        }
+    }
+
+    /// Desenha com a linha de base em `y`. `color` recebe a posição no texto, para o trecho grifado ter outra cor.
+    pub fn draw(
+        &mut self,
+        canvas: &mut Canvas,
+        run: &Run,
+        size: i32,
+        (x, y): (f32, i32),
+        color: impl Fn(usize) -> u32,
+    ) {
+        for piece in &run.pieces {
+            let pen = (x * 64.0) as i32 + piece.x;
+            // Quatro posições dentro do ponto bastam para o espaço entre as letras parecer igual.
+            let (whole, quarter) = (pen >> 6, (pen & 63) >> 4);
+            let key = (piece.font, size, piece.glyph, quarter as u8);
+            if !self.glyphs.contains_key(&key) {
+                self.paint(key);
+            }
+            let glyph = &self.glyphs[&key];
+            let (left, top) = (whole + glyph.left, y - glyph.top - (piece.y >> 6));
+            let ink = &self.ink[glyph.start..glyph.end];
+            let color = color(piece.cluster);
+            for (row, line) in ink.chunks_exact(glyph.wide.max(1) as usize).enumerate() {
+                for (column, weight) in line.iter().enumerate() {
+                    let (x, y) = (left + column as i32, top + row as i32);
+                    canvas.dot(x, y, color, u32::from(*weight));
+                }
+            }
+        }
+    }
+
+    fn paint(&mut self, key: (usize, i32, u32, u8)) {
+        let (font, size, glyph, quarter) = key;
+        self.resize(font, size);
+        let face = self.fonts[font].face;
+        let start = self.ink.len();
+        let delta = Vector {
+            x: c_long::from(quarter) * 16,
+            y: 0,
+        };
+        let mut made = Glyph {
+            left: 0,
+            top: 0,
+            wide: 0,
+            start,
+            end: start,
+        };
+        // SAFETY: a fonte está aberta, e o desenho é copiado antes de ela pintar outro.
+        unsafe {
+            FT_Set_Transform(face, null(), &delta);
+            let status = FT_Load_Glyph(face, glyph, LIGHT | RENDER);
+            FT_Set_Transform(face, null(), null());
+            let slot = &*(*face).glyph;
+            let map = &slot.bitmap;
+            if status == 0 && map.pixel_mode == GRAY && !map.buffer.is_null() {
+                (made.left, made.top) = (slot.left, slot.top);
+                made.wide = map.width as i32;
+                for row in 0..map.rows as isize {
+                    let line = map.buffer.offset(row * map.pitch as isize);
+                    let line = std::slice::from_raw_parts(line, map.width as usize);
+                    self.ink.extend_from_slice(line);
+                }
+                made.end = self.ink.len();
+            }
+        }
+        self.glyphs.insert(key, made);
+    }
+
+    /// O maior começo de `text` que cabe em `wide`, com as reticências, e quanto dele sobrou.
+    pub fn fit(&mut self, text: &str, size: i32, wide: f32) -> (Run, usize) {
+        let run = self.measure(text, size);
+        if run.wide() <= wide {
+            return (run, text.len());
+        }
+        let room = wide - self.measure("…", size).wide();
+        let ends = text.char_indices().map(|(at, _)| at);
+        let end = ends
+            .take_while(|at| run.at(*at) <= room)
+            .last()
+            .unwrap_or(0);
+        (self.measure(&format!("{}…", &text[..end]), size), end)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texto_comprido_cabe_com_reticencias() {
+        let mut letters = Letters::open("sans").unwrap();
+        let text = "um nome de arquivo bem comprido, com violão no meio.mkv";
+        let whole = letters.measure(text, 13).wide();
+        for wide in [20.0, 60.0, 140.0, whole - 1.0] {
+            let (run, end) = letters.fit(text, 13, wide);
+            assert!(run.wide() <= wide, "{wide}");
+            assert!(end < text.len() && text.is_char_boundary(end));
+        }
+        assert_eq!(letters.fit(text, 13, whole).1, text.len());
+    }
+
+    #[test]
+    fn clique_cai_na_letra_mais_perto() {
+        let mut letters = Letters::open("sans").unwrap();
+        let text = "violão";
+        let run = letters.measure(text, 16);
+        for (at, _) in text.char_indices() {
+            assert_eq!(run.near(run.at(at) + 0.5, text.len()), at);
+        }
+        assert_eq!(run.near(9999.0, text.len()), text.len());
+    }
+}
