@@ -1,6 +1,6 @@
-//! A tira das abas, em cima do campo de busca. Ela só existe enquanto há mais de uma aba.
+//! The tab strip, above the search field. It only exists while there is more than one tab.
 //!
-//! É o controle de abas do Windows, para um leitor de tela dizer quantas são e qual está na frente. O desenho é todo nosso, feito no lugar do dele e não por cima, e o mouse também, porque o dele não sabe fechar uma aba.
+//! It is the Windows tab control, so that a screen reader can say how many tabs there are and which one is in front. The drawing is all ours, done in place of its own and not on top of it, and so is the mouse handling, because its own doesn't know how to close a tab.
 
 use super::{App, client_area, repaint, send, unpacked};
 use crate::shelf::{Tabbing, name, share};
@@ -21,14 +21,14 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Número da tira e do botão que abre uma aba, depois dos filtros.
+/// Number of the strip and of the button that opens a tab, after the filters.
 const STRIP: usize = 120;
 const PLUS: usize = 121;
 const TABS: u32 = TCS_FIXEDWIDTH | TCS_SINGLELINE | TCS_FOCUSNEVER | TCS_TOOLTIPS;
-/// O controle deixa esta folga antes da primeira aba, em qualquer escala.
+/// The control leaves this gap before the first tab, at any scale.
 const LEAD: i32 = 2;
 
-/// O que há embaixo do mouse.
+/// What is under the mouse.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Part {
     Tab(usize),
@@ -47,23 +47,23 @@ impl Part {
 pub struct Strip {
     window: Cell<HWND>,
     plus: Cell<HWND>,
-    /// A largura de cada aba.
+    /// The width of each tab.
     wide: Cell<i32>,
     hot: Cell<Option<Part>>,
-    /// Onde o botão do mouse desceu.
+    /// Where the mouse button went down.
     held: Cell<Option<Part>>,
-    /// O texto da dica, que precisa durar mais que o aviso que pede por ele.
+    /// The text of the tooltip, which must outlive the notification that asks for it.
     tip: RefCell<Vec<u16>>,
 }
 
-/// Diz ao controle o tamanho das abas, que é por onde ele sabe em qual delas o mouse e o leitor de tela estão.
+/// Tells the control the size of the tabs, which is how it knows which one the mouse and the screen reader are on.
 fn fit(window: HWND, wide: i32, tall: i32) {
     send(window, TCM_SETMINTABWIDTH, 0, 1);
     let size = (tall as isize) << 16 | wide as isize;
     send(window, TCM_SETITEMSIZE, 0, size);
 }
 
-/// O botão de fechar, na ponta direita da aba.
+/// The close button, at the right end of the tab.
 fn close_area(tab: &RECT, tight: i32) -> RECT {
     let side = tab.bottom - tab.top - tight * 2;
     RECT {
@@ -74,7 +74,7 @@ fn close_area(tab: &RECT, tight: i32) -> RECT {
     }
 }
 
-/// Se numa aba desta largura o botão de fechar ainda deixa lugar para o nome.
+/// Whether in a tab of this width the close button still leaves room for the name.
 fn has_close(tab: &RECT) -> bool {
     tab.right - tab.left >= (tab.bottom - tab.top) * 2
 }
@@ -84,7 +84,7 @@ impl App {
         !window.is_null() && window == self.tabs.strip.window.get()
     }
 
-    /// O lugar que a tira ocupa acima do campo, já na escala do monitor.
+    /// The room the strip takes above the field, already at the scale of the monitor.
     pub fn strip_height(&self) -> i32 {
         if self.tabs.count() > 1 {
             self.scale(ROW + TIGHT)
@@ -97,7 +97,7 @@ impl App {
         Some(self.tabs.strip.window.get()).filter(|window| !window.is_null())
     }
 
-    /// Cria ou desfaz a tira conforme o número de abas, e acerta o nome de cada uma.
+    /// Creates or destroys the strip according to the number of tabs, and sets the name of each one.
     pub fn show_strip(&self) {
         let strip = &self.tabs.strip;
         let count = self.tabs.count();
@@ -106,7 +106,7 @@ impl App {
             if !old.is_null() {
                 strip.window.set(std::ptr::null_mut());
                 let plus = strip.plus.replace(std::ptr::null_mut());
-                // SAFETY: as duas janelas são nossas.
+                // SAFETY: both windows are ours.
                 unsafe {
                     DestroyWindow(old);
                     DestroyWindow(plus);
@@ -138,7 +138,7 @@ impl App {
             send(window, TCM_DELETEITEM, at as usize, 0);
         }
         send(window, TCM_SETCURSEL, self.tabs.current(), 0);
-        // Fechar uma aba traz outra para baixo do mouse sem ele se mexer.
+        // Closing a tab brings another under the mouse without it moving.
         strip.hot.set(None);
         strip.held.set(None);
         if old.is_null() {
@@ -149,7 +149,7 @@ impl App {
         repaint(window);
     }
 
-    /// Acerta o nome da aba da frente, que é o que está escrito no campo.
+    /// Sets the name of the front tab, which is what is written in the field.
     pub fn name_tab(&self) {
         if !self.tabs.strip.window.get().is_null() && !self.tabs.is_moving() {
             self.show_strip();
@@ -164,7 +164,7 @@ impl App {
     }
 
     fn make_strip(&self) -> bool {
-        // SAFETY: os textos terminam em zero e vivem durante as chamadas. O `App` só sai da memória depois das janelas.
+        // SAFETY: the texts end in zero and live through the calls. The `App` only leaves memory after the windows.
         unsafe {
             let controls = INITCOMMONCONTROLSEX {
                 dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -204,7 +204,7 @@ impl App {
         true
     }
 
-    /// A dica é a única parte da tira que o Windows desenha.
+    /// The tooltip is the only part of the strip that Windows draws.
     pub fn dress_strip(&self) {
         if let Some(window) = self.strip_stop() {
             let tips = send(window, TCM_GETTOOLTIPS, 0, 0) as HWND;
@@ -212,7 +212,7 @@ impl App {
         }
     }
 
-    /// Põe a tira no lugar, com todas as abas à vista.
+    /// Puts the strip in place, with all the tabs in view.
     pub fn place_strip(&self) {
         let strip = &self.tabs.strip;
         let window = strip.window.get();
@@ -227,7 +227,7 @@ impl App {
         fit(window, wide, tall);
         let all = wide * count as i32;
         let (left, top) = (s(MARGIN), s(TIGHT));
-        // SAFETY: as janelas são nossas. A sobra é a folga do próprio controle, sem a qual ele põe setas para rolar.
+        // SAFETY: the windows are ours. The extra is the control's own gap, without which it puts up scroll arrows.
         unsafe {
             let (wide, tall) = (all + LEAD * 2, tall + LEAD);
             MoveWindow(window, left - LEAD, top - LEAD, wide, tall, 1);
@@ -266,7 +266,7 @@ impl App {
         paint::fill(dc, area, p.back);
         let strip = &self.tabs.strip;
         let window = strip.window.get();
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let has_focus = unsafe { GetFocus() } == window && paint::shows_focus(window);
         for at in 0..self.tabs.count() {
             let (is_on, hot) = (at == self.tabs.current(), strip.hot.get());
@@ -320,7 +320,7 @@ impl App {
         }
     }
 
-    /// O botão que abre uma aba, com o desenho dos filtros.
+    /// The button that opens a tab, drawn like the filters.
     fn draw_plus(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
         if !paint::is_time(draw) {
             return CDRF_DODEFAULT as LRESULT;
@@ -340,21 +340,21 @@ impl App {
         CDRF_SKIPDEFAULT as LRESULT
     }
 
-    /// Um aviso da tira, do botão ou da dica. `None` se for de outro.
+    /// A notification from the strip, the button or the tooltip. `None` if it is from something else.
     ///
     /// # Safety
-    /// `l` precisa ser o endereço que veio em um WM_NOTIFY.
+    /// `l` must be the address that came in a WM_NOTIFY.
     pub unsafe fn strip_notice(&self, l: LPARAM) -> Option<LRESULT> {
         let strip = &self.tabs.strip;
         let window = self.strip_stop()?;
-        // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira.
+        // SAFETY: every notification starts with an NMHDR, and its code says which the whole structure is.
         unsafe {
             let header = &*(l as *const NMHDR);
             if header.hwndFrom == strip.plus.get() && header.code == NM_CUSTOMDRAW {
                 return Some(self.draw_plus(&*(l as *const NMCUSTOMDRAW)));
             }
             if header.hwndFrom == window && header.code == TCN_SELCHANGE {
-                // Só um leitor de tela troca por aqui.
+                // Only a screen reader switches this way.
                 let to = send(window, TCM_GETCURSEL, 0, 0);
                 self.go_to_tab(usize::try_from(to).ok()?);
                 return Some(0);
@@ -369,7 +369,7 @@ impl App {
         None
     }
 
-    /// O nome inteiro da aba, se ele foi cortado. Vazio quer dizer nenhuma dica.
+    /// The whole name of the tab, if it was cut off. Empty means no tooltip.
     fn strip_tip(&self, at: usize) -> Vec<u16> {
         if at >= self.tabs.count() {
             return vec![0];
@@ -408,12 +408,12 @@ impl App {
             hwndTrack: window,
             dwHoverTime: 0,
         };
-        // SAFETY: a janela é nossa e a estrutura tem o tamanho informado.
+        // SAFETY: the window is ours and the structure has the size given.
         unsafe { TrackMouseEvent(&mut track) };
         repaint(window);
     }
 
-    /// Uma mensagem da tira. `None` deixa com o Windows.
+    /// A message of the strip. `None` leaves it to Windows.
     fn strip_message(&self, message: u32, l: LPARAM) -> Option<LRESULT> {
         let strip = &self.tabs.strip;
         match message {
@@ -446,7 +446,7 @@ impl App {
                 }
             }
             WM_RBUTTONUP => {
-                // Os comandos do menu falam da aba da frente, então a do clique vem para ela.
+                // The menu commands refer to the front tab, so the clicked one comes to the front.
                 if let Some(part) = self.strip_part(l) {
                     self.go_to_tab(part.at());
                 }
@@ -454,7 +454,7 @@ impl App {
             }
             WM_MOUSEMOVE => {
                 self.feel_strip(self.strip_part(l));
-                // É por ele que o controle sabe a hora da dica.
+                // It is how the control knows when to show the tooltip.
                 return None;
             }
             WM_MOUSELEAVE => self.feel_strip(None),
@@ -476,10 +476,10 @@ unsafe extern "system" fn procedure(
     _: usize,
     app: usize,
 ) -> LRESULT {
-    // SAFETY: `app` é o endereço de um `App`, que só sai da memória depois de todas as janelas dele.
+    // SAFETY: `app` is the address of an `App`, which only leaves memory after all of its windows.
     unsafe {
         let app = &*(app as *const App);
-        // Enquanto a tira nasce ou some, ela ainda não é, ou já não é, a que está guardada.
+        // While the strip is being created or destroyed, it is not yet, or no longer is, the one stored.
         let ours = app
             .is_strip(window)
             .then(|| app.strip_message(message, l))
@@ -499,10 +499,10 @@ mod tests {
         bottom: 30,
     };
 
-    /// O desenho é nosso e o lugar das abas é do controle. Se os dois não combinarem, a dica e o leitor de tela falam de uma aba e o olho vê outra.
+    /// The drawing is ours and the place of the tabs is the control's. If the two don't match, the tooltip and the screen reader talk about one tab while the eye sees another.
     #[test]
-    fn controle_poe_as_abas_onde_sao_desenhadas() {
-        // SAFETY: a janela nunca aparece e é destruída aqui. Os textos vivem durante as chamadas.
+    fn control_puts_the_tabs_where_they_are_drawn() {
+        // SAFETY: the window never shows up and is destroyed here. The texts live through the calls.
         unsafe {
             let controls = INITCOMMONCONTROLSEX {
                 dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -546,17 +546,17 @@ mod tests {
                     assert_eq!((area.left, area.right), (left, left + wide_one));
                     assert_eq!((area.top, area.bottom), (LEAD, LEAD + tall));
                 }
-                // As setas de rolar, que o controle cria quando sobra aba fora do lugar, precisam continuar escondidas.
+                // The scroll arrows, which the control creates when some tab is out of place, must stay hidden.
                 let arrows = GetWindow(window, GW_CHILD);
                 let is_shown = GetWindowLongW(arrows, GWL_STYLE) as u32 & WS_VISIBLE != 0;
-                assert!(!is_shown, "{count} de {wide_one}");
+                assert!(!is_shown, "{count} of {wide_one}");
                 DestroyWindow(window);
             }
         }
     }
 
     #[test]
-    fn botao_de_fechar_fica_dentro_da_aba() {
+    fn close_button_stays_inside_the_tab() {
         let close = close_area(&TAB, 4);
         assert_eq!(
             (close.left, close.top, close.right, close.bottom),

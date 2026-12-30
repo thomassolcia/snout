@@ -1,4 +1,4 @@
-//! Quem percorre o disco: várias threads leem pastas ao mesmo tempo, e o que cada uma leu sai por uma fila só, com cada pasta depois daquela em que ela está.
+//! Whoever walks the disk: several threads read folders at the same time, and what each one read comes out through a single queue, with each folder after the one it is in.
 
 use super::trail::{Chunk, join};
 use crate::catalog::Fact;
@@ -10,15 +10,15 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{Builder, JoinHandle};
 use std::time::Instant;
 
-/// Quantas pastas lidas esperam por quem vai usá-las. Sem um limite, o disco inteiro caberia na fila.
+/// How many folders that were read wait for whoever will use them. Without a limit, the whole disk would fit in the queue.
 const WAITING: usize = 256;
 const STACK: usize = 128 << 10;
 
 #[derive(Default)]
 struct Work {
-    /// A última que entrou é a próxima a ser lida. Descer antes de seguir para o lado deixa a lista curta.
+    /// The last one in is the next to be read. Going down before moving sideways keeps the list short.
     stack: Vec<(u32, Vec<u8>)>,
-    /// Quantas threads estão lendo, e podem trazer mais pastas.
+    /// How many threads are reading, and may bring more folders.
     busy: usize,
 }
 
@@ -31,7 +31,7 @@ struct Shared {
 }
 
 impl Shared {
-    /// A próxima pasta. `None` quando não há mais nenhuma nem quem possa achar outra.
+    /// The next folder. `None` when there are no more and no one who could find another.
     fn next(&self) -> Option<(u32, Vec<u8>)> {
         let mut work = self.work.lock().unwrap();
         loop {
@@ -54,12 +54,12 @@ impl Shared {
         work.busy -= 1;
         work.stack.extend(folders);
         drop(work);
-        // Também acorda quem espera para saber que acabou.
+        // Also wakes whoever is waiting, so they learn it is over.
         self.wake.notify_all();
     }
 
     fn stop(&self) {
-        // Com a fila na mão, ninguém está entre olhar se acabou e começar a esperar.
+        // With the queue in hand, no one is between checking whether it is over and starting to wait.
         let work = self.work.lock().unwrap();
         self.is_over.store(true, Ordering::Relaxed);
         drop(work);
@@ -86,7 +86,7 @@ impl Shared {
                 path,
                 read,
             };
-            // As pastas que há nesta só podem ser lidas depois de ela estar na fila.
+            // The folders in this one can only be read after it is in the queue.
             if out.send(chunk).is_err() {
                 self.stop();
             }
@@ -95,7 +95,7 @@ impl Shared {
     }
 }
 
-/// Não há mais nenhuma pasta para ler.
+/// There are no more folders to read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Over;
 
@@ -107,7 +107,7 @@ pub struct Walk {
 }
 
 impl Walk {
-    /// Começa a ler a partir de `path`. Cada thread tem o seu leitor, que é criado nela.
+    /// Starts reading from `path`. Each thread has its own reader, which is created on it.
     pub fn start<R>(
         path: Vec<u8>,
         threads: usize,
@@ -135,7 +135,7 @@ impl Walk {
         Ok(walk)
     }
 
-    /// A próxima pasta que já foi lida. `None` se ainda não há nenhuma.
+    /// The next folder that has already been read. `None` if there is none yet.
     pub fn try_next(&self) -> Result<Option<Chunk>, Over> {
         let chunks = self.chunks.as_ref().ok_or(Over)?;
         match chunks.try_recv() {
@@ -161,7 +161,7 @@ impl Iterator for Walk {
 impl Drop for Walk {
     fn drop(&mut self) {
         self.shared.stop();
-        // Sem ninguém do outro lado, quem está preso na fila cheia também para.
+        // With no one on the other side, whoever is stuck on the full queue stops too.
         self.chunks = None;
         for thread in self.threads.drain(..) {
             _ = thread.join();
@@ -179,7 +179,7 @@ mod tests {
     const DEEP: usize = 5;
     const WIDE: usize = 6;
 
-    /// Cada pasta tem seis, até a quinta de profundidade, e um arquivo. Uma delas não abre.
+    /// Each folder has six, down to the fifth level, and one file. One of them does not open.
     fn read(path: &[u8]) -> io::Result<(Fact, Listing)> {
         let depth = path[1..].split(|b| *b == BYTE).filter(|p| !p.is_empty());
         let depth = depth.count();
@@ -207,36 +207,40 @@ mod tests {
     }
 
     #[test]
-    fn cada_pasta_vem_depois_daquela_em_que_esta() {
+    fn each_folder_comes_after_the_one_it_is_in() {
         for threads in [1, 8] {
             let walk = Walk::start(vec![BYTE], threads, || read).unwrap();
             let mut paths = vec![Some(vec![BYTE])];
             let (mut count, mut closed) = (0, 0);
             for chunk in walk {
                 let path = paths[chunk.number as usize].clone();
-                assert_eq!(path.as_ref(), Some(&chunk.path), "chegou antes da de cima");
+                assert_eq!(
+                    path.as_ref(),
+                    Some(&chunk.path),
+                    "it arrived before the one above"
+                );
                 count += 1;
                 closed += chunk.read.is_none() as usize;
                 let items = chunk.read.iter().flat_map(|read| read.1.items());
                 for (at, item) in (chunk.first as usize..).zip(items.filter(|i| i.is_dir)) {
                     paths.resize(paths.len().max(at + 1), None);
-                    assert!(paths[at].is_none(), "dois com o mesmo número");
+                    assert!(paths[at].is_none(), "two with the same number");
                     paths[at] = Some(join(&chunk.path, item.name));
                 }
             }
-            // 1 + 6 + 36 + 30·(6 + 36 + 216), porque seis das pastas do segundo nível não abrem.
+            // 1 + 6 + 36 + 30·(6 + 36 + 216), because six of the second-level folders do not open.
             assert_eq!((count, closed), (1 + 6 + 36 + 30 * (6 + 36 + 216), 6));
         }
     }
 
     #[test]
-    fn quem_desiste_no_meio_nao_fica_esperando() {
+    fn giving_up_midway_does_not_leave_anyone_waiting() {
         for taken in [0, 1, 300] {
             let mut walk = Walk::start(vec![BYTE], 4, || read).unwrap();
             assert_eq!(walk.by_ref().take(taken).count(), taken);
             drop(walk);
         }
-        // E quem espera até o fim sabe que acabou.
+        // And whoever waits until the end knows it is over.
         let mut walk = Walk::start(vec![BYTE], 2, || read).unwrap();
         while walk.next().is_some() {}
         assert_eq!(walk.try_next(), Err(Over));

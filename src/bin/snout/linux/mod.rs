@@ -1,4 +1,4 @@
-//! A janela do Linux, com desenho próprio: fala direto com o gerenciador de janelas e pinta cada ponto, como o Snout faz no Windows. As contas que levaram a isso estão em `docs/linux.md`.
+//! The Linux window, with its own drawing: it talks directly to the window manager and paints each pixel, as Snout does on Windows. The reasoning that led to this is in `docs/linux.md`.
 
 mod actions;
 mod arrow;
@@ -63,26 +63,26 @@ use voice::Voice;
 use watch::Watch;
 use window::{Listed, Window, Wish};
 
-/// O nome do Snout para o resto da área de trabalho. É também o do arquivo que o põe no menu de programas, e é por ele que a janela ganha o ícone.
+/// Snout's name for the rest of the desktop. It is also that of the file that puts it in the application menu, and it is by it that the window gets its icon.
 const APP: &str = "io.github.thomassolcia.Snout";
 const APP_PATH: &str = "/io/github/thomassolcia/Snout";
-/// O que é só entre um Snout e outro.
+/// What is only between one Snout and another.
 const APP_FACE: &str = "io.github.thomassolcia.Snout";
-/// O nome de quem espera a tecla e mostra o ícone.
+/// The name of the one that waits for the shortcut and shows the icon.
 const WAITER: &str = "io.github.thomassolcia.Snout.Wait";
-/// O nome a mais da janela que está guardada no ícone, e a pergunta se ele está na tela.
+/// The extra name of the window that is put away in the tray icon, and the question whether it is on screen.
 const TUCKED: &str = "io.github.thomassolcia.Snout.Tucked";
 const HAS_ICON: &str = "HasIcon";
-/// O aviso para todas as janelas fecharem.
+/// The notice for all windows to close.
 const QUIT: &str = "Quit";
-/// Traz a janela que já está aberta, ou abre uma.
+/// Brings up the window that is already open, or opens one.
 const CALL: &str = "--call";
 const WAIT: &str = "--wait";
 
-/// O Wayland, se a sessão for dele, ou o X. O `SNOUT_TELA=x11` escolhe à mão, para comparar os dois na mesma sessão.
+/// Wayland, if the session is Wayland, or X. `SNOUT_DISPLAY=x11` chooses by hand, to compare the two in the same session.
 fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
     let (size, is_wide) = (settings.size, settings.is_wide);
-    let is_x11 = std::env::var("SNOUT_TELA").is_ok_and(|name| name == "x11");
+    let is_x11 = std::env::var("SNOUT_DISPLAY").is_ok_and(|name| name == "x11");
     let has_wayland = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
         .iter()
         .any(|name| std::env::var_os(name).is_some());
@@ -96,9 +96,9 @@ fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
     Ok(Box::new(x11::open(post.clone(), settings)?))
 }
 
-/// Por onde se fala com o serviço. Uma versão de teste conversa com um só dela.
+/// Where the service is reached. A test build only talks to its own.
 fn pipe() -> String {
-    std::env::var("SNOUT_CANAL").unwrap_or_else(|_| PIPE.to_owned())
+    std::env::var("SNOUT_PIPE").unwrap_or_else(|_| PIPE.to_owned())
 }
 
 fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
@@ -147,7 +147,7 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
     Ok(())
 }
 
-/// Desenha o que mudou. O que o sistema ainda não deixa desenhar fica para a próxima volta.
+/// Draws what changed. What the system does not let be drawn yet waits for the next round.
 fn paint(window: &mut Window, screen: &mut dyn Screen, watch: &mut Watch) -> io::Result<()> {
     if window.is_dirty && window.is_ready && !window.is_away() {
         window.place();
@@ -174,7 +174,7 @@ fn paint(window: &mut Window, screen: &mut dyn Screen, watch: &mut Watch) -> io:
     Ok(())
 }
 
-/// Dorme até alguém mandar alguma coisa ou o tempo passar. Diz quem acordou.
+/// Sleeps until someone sends something or the time runs out. Says who woke it.
 fn sleep(fds: &[RawFd], rest: Option<std::time::Duration>) -> Vec<bool> {
     let watch = |fd: &RawFd| libc::pollfd {
         fd: *fd,
@@ -183,12 +183,12 @@ fn sleep(fds: &[RawFd], rest: Option<std::time::Duration>) -> Vec<bool> {
     };
     let mut all: Vec<_> = fds.iter().map(watch).collect();
     let rest = rest.map_or(-1, |rest| rest.as_millis() as i32 + 1);
-    // SAFETY: a lista tem o tamanho informado.
+    // SAFETY: the list has the size given.
     unsafe { libc::poll(all.as_mut_ptr(), all.len() as libc::nfds_t, rest) };
     all.iter().map(|one| one.revents != 0).collect()
 }
 
-/// Liga ou desliga a conversa com o leitor de tela, e conta a ele o que mudou.
+/// Turns the conversation with the screen reader on or off, and tells it what changed.
 fn speak(voice: &mut Option<Voice>, window: &mut Window) {
     if voice.is_some() != window.reader.is_some() {
         *voice = window.reader.as_deref().and_then(|at| Voice::open(at).ok());
@@ -202,7 +202,7 @@ fn speak(voice: &mut Option<Voice>, window: &mut Window) {
     }
 }
 
-/// Atende o navegador. Quem o abriu fica sabendo pelo número com que ele termina por que não deu, e quase sempre é a porta.
+/// Serves the browser. Whoever opened it learns why it failed from the number it exits with, and it is almost always the port.
 fn attend() -> ! {
     let code = web::run().map_or_else(
         |error| {
@@ -226,20 +226,20 @@ pub fn run() -> io::Result<()> {
     snout::memory::share_one_heap();
     let (post, letters) = Post::new()?;
     let home = shelf::home();
-    // Para quem guarda a janela no ícone, abrir o Snout é trazê-la de volta.
+    // For someone who keeps the window put away in the icon, opening Snout means bringing it back.
     let is_plain = std::env::args_os().len() == 1;
     if is_plain && Tastes::load(&home).has(Taste::CloseToIcon) && wait::call(TUCKED) {
         return Ok(());
     }
     let needs_waiter = Outside::load(&home).needs_waiter();
     if web::load(&home).is_on {
-        // Quem ligou isto espera que funcione, mesmo num ambiente que não abre nada ao entrar.
+        // Whoever turned this on expects it to work, even on a desktop that opens nothing at login.
         std::thread::spawn(|| myself().map(|program| web::start(&program)));
     }
     let settings = Settings::load(&home);
     let mut screen = connect(&post, &settings)?;
     let screen = &mut *screen;
-    // Uma opção que ele não conhece não pode impedir a janela de abrir.
+    // An option it does not know must not keep the window from opening.
     let words = std::env::args_os().skip(1);
     let words = words.map(|word| word.to_string_lossy().into_owned());
     let mut asked = command::read_args(words).unwrap_or_default();
@@ -281,7 +281,7 @@ pub fn run() -> io::Result<()> {
             let voice = voice.as_ref().and_then(Voice::rest);
             [window.rest(), voice].into_iter().flatten().min()
         };
-        // Quem não está no ar leva um número que o sistema pula.
+        // One that is not running gets a number the system skips.
         let desk = window.desk.as_ref().map_or(-1, Desk::fd);
         let fds = [
             screen.fd(),
@@ -320,7 +320,7 @@ pub fn run() -> io::Result<()> {
     stay(screen, size, &post, &mut news)
 }
 
-/// Quem copiou aqui e fechou a janela ainda espera colar. No Linux o que se copia mora em quem copiou, e por isso o programa fica, sem janela nenhuma, até alguém copiar outra coisa. Fica também até acabar de copiar, mover ou excluir os arquivos que mandaram.
+/// Someone who copied here and closed the window still expects to paste. On Linux what is copied lives in whoever copied it, so the program stays, with no window at all, until someone copies something else. It also stays until it finishes copying, moving or deleting the files it was told to.
 fn stay(
     screen: &mut dyn Screen,
     size: (i32, i32),
@@ -334,7 +334,7 @@ fn stay(
     snout::memory::give_back();
     while screen.is_owner() || work::is_busy() {
         screen.flush()?;
-        // Quem termina toca a campainha um instante antes de acabar mesmo.
+        // Whoever is finishing rings the bell a moment before really ending.
         let soon = work::is_busy().then_some(std::time::Duration::from_millis(200));
         let now = screen.is_waiting().then_some(std::time::Duration::ZERO);
         let rest = now.or(soon);
@@ -351,13 +351,13 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// O sistema liga a janela ao ícone e ao menu de programas pelo nome, e um engano aqui não dá erro nenhum.
+    /// The system links the window to the icon and the application menu by name, and a mistake here gives no error at all.
     #[test]
-    fn atalho_do_menu_tem_o_nome_que_a_janela_usa() {
+    fn menu_entry_has_the_name_the_window_uses() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/linux");
         let text = fs::read_to_string(format!("{folder}/{APP}.desktop")).unwrap();
         for line in [format!("Icon={APP}"), format!("StartupWMClass={APP}")] {
-            assert!(text.lines().any(|one| one == line), "falta {line}");
+            assert!(text.lines().any(|one| one == line), "{line} is missing");
         }
     }
 }

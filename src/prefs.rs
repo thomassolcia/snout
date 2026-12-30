@@ -1,6 +1,6 @@
-//! As preferências que são um número só, cada uma com um valor próprio no registro da pessoa.
+//! The preferences that are a single number, each with its own value in the user's registry.
 //!
-//! O valor `Window`, que guarda o tamanho e as colunas da janela, tem os campos em posições fixas, e uma versão antiga recusa um que cresceu. Separadas, uma versão que não conhece uma preferência passa por ela sem ver, e a que conhece encontra tudo no lugar.
+//! The `Window` value, which keeps the window's size and columns, has its fields in fixed positions, and an old version refuses one that grew. Kept separate, a version that does not know a preference passes by it without seeing, and the one that knows it finds everything in place.
 
 use crate::pipe::wide;
 use crate::setup::{LIST_WINDOW, WINDOW};
@@ -15,13 +15,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetWindowThreadProcessId, PostMessageW, SendMessageW, WM_APP,
 };
 
-/// Uma preferência mudou, nesta janela ou em outra.
+/// A preference changed, in this window or another.
 pub const RELOAD: u32 = WM_APP + 30;
 
-/// `None` se ninguém mexeu nela, ou se o que está lá não é um número.
+/// `None` if no one has changed it, or if what is there is not a number.
 pub fn number(key: &str, name: &str) -> Option<u32> {
     let (mut value, mut size) = (0u32, 4);
-    // SAFETY: os textos terminam em zero e o destino tem os quatro bytes informados.
+    // SAFETY: the texts end in zero and the destination has the four bytes passed.
     let result = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -36,16 +36,16 @@ pub fn number(key: &str, name: &str) -> Option<u32> {
     (result == 0).then_some(value)
 }
 
-/// Guarda o número ou, sem nenhum, volta ao que o Snout traz de fábrica.
+/// Keeps the number or, without one, goes back to Snout's factory default.
 pub fn keep(key: &str, name: &str, value: Option<u32>) -> io::Result<()> {
     let data = value.map(u32::to_le_bytes);
     write(key, name, REG_DWORD, data.as_ref().map(|d| &d[..]))
 }
 
-/// Grava um valor no registro da pessoa ou, sem dados, apaga.
+/// Writes a value to the user's registry or, without data, deletes it.
 pub fn write(key: &str, name: &str, kind: u32, data: Option<&[u8]>) -> io::Result<()> {
     let (key, name) = (wide(key), wide(name));
-    // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
+    // SAFETY: the texts end in zero and the data has the size passed.
     let result = unsafe {
         match data {
             Some(data) => RegSetKeyValueW(
@@ -66,17 +66,17 @@ pub fn write(key: &str, name: &str, kind: u32, data: Option<&[u8]>) -> io::Resul
     }
 }
 
-/// Conta a todas as janelas abertas que uma preferência mudou. A desta thread já fica sabendo antes de a chamada voltar.
+/// Tells all open windows that a preference changed. The one on this thread already knows before the call returns.
 pub fn announce() {
     tell_all(RELOAD);
 }
 
-/// Manda um aviso sem dados a todas as janelas abertas, também às das listas guardadas, que são de outros processos.
+/// Sends a message without data to all open windows, also to those of the saved lists, which belong to other processes.
 pub fn tell_all(message: u32) {
     for class in [WINDOW, LIST_WINDOW] {
         let mut window: HWND = std::ptr::null_mut();
         loop {
-            // SAFETY: a classe é constante, a janela anterior nula quer dizer começar do início, e o aviso não leva endereço.
+            // SAFETY: the class is constant, the null previous window means starting from the beginning, and the message takes no address.
             unsafe {
                 window = FindWindowExW(std::ptr::null_mut(), window, class, std::ptr::null());
                 if window.is_null() {
@@ -103,7 +103,7 @@ mod tests {
         WNDCLASSEXW, WS_POPUP,
     };
 
-    /// Um número que nenhuma versão do Snout usa, porque uma janela da pessoa também o recebe.
+    /// A number no version of Snout uses, because a window of the user's receives it too.
     const NOTHING: u32 = WM_APP + 999;
     static HEARD: AtomicU32 = AtomicU32::new(0);
 
@@ -111,12 +111,12 @@ mod tests {
         if message == NOTHING {
             HEARD.fetch_add(1, Relaxed);
         }
-        // SAFETY: a mensagem é a que o Windows entregou.
+        // SAFETY: the message is the one Windows delivered.
         unsafe { DefWindowProcW(window, message, w, l) }
     }
 
     #[test]
-    fn aviso_chega_nas_janelas_de_busca_e_nas_de_lista() {
+    fn message_reaches_search_windows_and_list_windows() {
         for class in [WINDOW, LIST_WINDOW] {
             let new = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -126,7 +126,7 @@ mod tests {
             };
             let none = std::ptr::null_mut();
             HEARD.store(0, Relaxed);
-            // SAFETY: a classe e a janela são deste teste, que as desfaz no fim, e a janela nem chega a aparecer.
+            // SAFETY: the class and the window belong to this test, which destroys them at the end, and the window never even appears.
             unsafe {
                 RegisterClassExW(&new);
                 let window = CreateWindowExW(
@@ -152,10 +152,10 @@ mod tests {
     }
 
     #[test]
-    fn numero_vai_e_volta_e_some_quando_volta_ao_de_fabrica() {
+    fn number_round_trips_and_goes_away_at_the_factory_default() {
         let key = format!(r"Software\snout-teste-numero-{}", std::process::id());
         assert_eq!(number(&key, "Um"), None);
-        // Tirar o que nunca esteve lá não é erro.
+        // Removing what was never there is not an error.
         keep(&key, "Um", None).unwrap();
         keep(&key, "Um", Some(7)).unwrap();
         keep(&key, "Dois", Some(u32::MAX)).unwrap();
@@ -163,10 +163,10 @@ mod tests {
         assert_eq!(number(&key, "Dois"), Some(u32::MAX));
         keep(&key, "Um", None).unwrap();
         assert_eq!(number(&key, "Um"), None);
-        // Um texto no lugar do número é de outro programa, e não vale.
+        // A text in place of the number is from another program, and does not count.
         write(&key, "Um", REG_SZ, Some(&[b'7', 0, 0, 0])).unwrap();
         assert_eq!(number(&key, "Um"), None);
-        // SAFETY: o nome termina em zero e a chave é só deste teste.
+        // SAFETY: the name ends in zero and the key belongs to this test alone.
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&key).as_ptr()) };
     }
 }

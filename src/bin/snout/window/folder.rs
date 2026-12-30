@@ -1,4 +1,4 @@
-//! O que a janela deixa para o processo de `picker`: tudo o que precisa de uma pasta escolhida pela pessoa, os atalhos na área de trabalho e a lista que vai para um arquivo.
+//! What the window leaves to the `picker` process: everything that needs a folder chosen by the user, the shortcuts on the desktop and the list that goes to a file.
 
 use super::App;
 use crate::actions;
@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 impl App {
-    /// Quem responde às buscas desta janela.
+    /// Who answers this window's searches.
     fn pipe(&self) -> String {
         let shelf = self.shelf.as_ref();
         shelf.map_or(PIPE, |shelf| &shelf.pipe).to_owned()
@@ -26,7 +26,7 @@ impl App {
         self.asking.get() != 0
     }
 
-    /// Pergunta por uma pasta, ou por um arquivo novo, por cima de `owner` e volta assim que a pessoa escolhe ou desiste. Quem perguntou continua sozinho com o que houver em `data`.
+    /// Asks for a folder, or a new file, on top of `owner` and returns as soon as the user chooses or gives up. Whoever asked carries on alone with whatever is in `data`.
     pub fn ask_folder(
         &self,
         owner: HWND,
@@ -38,7 +38,7 @@ impl App {
         self.ask_with(owner, purpose, count, start)
     }
 
-    /// O mesmo, com o processo aberto por `start`.
+    /// The same, with the process opened by `start`.
     fn ask_with(
         &self,
         owner: HWND,
@@ -46,7 +46,7 @@ impl App {
         count: usize,
         start: impl FnOnce(&Path, &str) -> io::Result<Process>,
     ) -> io::Result<Option<PathBuf>> {
-        // O seletor apaga a janela quando aparece, mas até lá passa um instante, e o mesmo comando pode vir de novo.
+        // The picker dims the window when it appears, but until then an instant passes, and the same command may come again.
         if self.is_asking() {
             return Ok(None);
         }
@@ -66,12 +66,12 @@ impl App {
         result
     }
 
-    /// Espera o processo sem deixar de atender o Windows: a janela dele pertence a uma nossa, e as duas travariam juntas.
+    /// Waits for the process without ceasing to serve Windows: its window belongs to one of ours, and both would freeze together.
     fn wait(&self, child: &Process) -> io::Result<Option<PathBuf>> {
         let handle = child.raw();
         let mut message = MSG::default();
         loop {
-            // Antes de olhar a resposta, porque ele pode responder e terminar entre uma coisa e outra.
+            // Before looking at the answer, because it may answer and finish between one thing and the other.
             let ended = child.result();
             if let Some(folder) = self.answer.take() {
                 return Ok(Some(folder));
@@ -81,13 +81,13 @@ impl App {
                 Some(ERROR_CANCELLED) => return Ok(None),
                 Some(code) => return Err(io::Error::from_raw_os_error(code as i32)),
             }
-            // SAFETY: o identificador vale enquanto `child` existir, e a estrutura só é preenchida e repassada.
+            // SAFETY: the handle is valid while `child` exists, and the structure is only filled in and passed on.
             unsafe {
                 MsgWaitForMultipleObjects(1, &handle, 0, INFINITE, QS_ALLINPUT);
                 while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                     if message.message == WM_QUIT {
                         child.end();
-                        // O aviso de encerrar chega uma vez só, e quem está esperando por baixo também precisa dele.
+                        // The notice to quit arrives only once, and whoever is waiting underneath also needs it.
                         PostQuitMessage(0);
                         return Ok(None);
                     }
@@ -97,22 +97,22 @@ impl App {
         }
     }
 
-    /// Guarda a resposta, se ela veio do processo que está perguntando agora. Devolve se guardou.
+    /// Keeps the answer, if it came from the process that is asking now. Returns whether it kept it.
     pub fn folder_sent(&self, from: WPARAM, l: LPARAM) -> bool {
         if !self.is_asking() || from != self.asking.get() as usize {
             return false;
         }
-        // SAFETY: quem chama está atendendo um WM_COPYDATA.
+        // SAFETY: the caller is handling a WM_COPYDATA.
         let folder = unsafe { picker::answered(l) };
         let is_good = folder.is_some();
-        // O que o Explorer perguntar durante a cópia é do outro processo, e sem isto ficaria atrás desta janela.
-        // SAFETY: a chamada só recebe o número do processo.
+        // What Explorer asks during the copy belongs to the other process, and without this it would be behind this window.
+        // SAFETY: the call only takes the process number.
         unsafe { AllowSetForegroundWindow(self.asking.get()) };
         self.answer.replace(folder);
         is_good
     }
 
-    /// Cria um atalho para cada item na área de trabalho. O aviso de que ficaram prontos chega depois, em `LINKED`.
+    /// Creates a shortcut for each item on the desktop. The notice that they are ready arrives later, in `LINKED`.
     pub fn link(&self, rows: &[Row]) {
         let request = Request {
             purpose: Purpose::Link,
@@ -125,14 +125,14 @@ impl App {
         let child = std::env::current_exe()
             .and_then(|program| Process::feed(&program, &request.arguments(), &paths));
         match child {
-            // Se a área de trabalho não aceitar, quem explica é o Explorer, e sem isto a explicação ficaria atrás desta janela.
-            // SAFETY: a chamada só recebe o número do processo.
+            // If the desktop does not accept it, Explorer is what explains, and without this the explanation would be behind this window.
+            // SAFETY: the call only takes the process number.
             Ok(child) => _ = unsafe { AllowSetForegroundWindow(child.id) },
             Err(error) => self.tell(text().failed, &explain(&error)),
         }
     }
 
-    /// Copia ou move os itens para uma pasta que a pessoa escolhe.
+    /// Copies or moves the items to a folder the user chooses.
     pub fn transfer(&self, purpose: Purpose, rows: &[Row]) {
         let paths = if purpose == Purpose::Move {
             actions::paths(actions::outermost(rows))
@@ -145,7 +145,7 @@ impl App {
         }
     }
 
-    /// Pergunta qual lista guardada abrir. Ela aparece em outra janela, de um processo só dela.
+    /// Asks which saved list to open. It shows up in another window, of a process of its own.
     pub fn open_list(&self) {
         let opened = self
             .ask_folder(self.window, Purpose::List, 0, &[])
@@ -158,9 +158,9 @@ impl App {
         }
     }
 
-    /// Guarda num arquivo os itens escolhidos, se forem mais de um, ou a lista inteira. Um só costuma ser o resto de um clique, e o título da pergunta diz quantos vão.
+    /// Saves to a file the selected items, if more than one, or the whole list. A single one is usually the leftover of a click, and the title of the question says how many go.
     pub fn export(&self) {
-        // Com uma busca a caminho, o que está na tela ainda é da anterior.
+        // With a search on its way, what is on screen still belongs to the previous one.
         if self.view.borrow().serial != self.serial.get() {
             return;
         }
@@ -183,11 +183,11 @@ impl App {
                 Err(trouble) => return self.explain(trouble),
             }
         } else if is_kept {
-            // Fazer a busca de novo do outro lado leria todos os arquivos outra vez. As linhas saem da lista que está na tela.
+            // Doing the search again on the other side would read all the files once more. The rows come from the list on screen.
             let (helper, list) = (self.client.helper(), self.view.borrow().list);
             let start = |program: &Path, arguments: &str| {
                 Process::pour(program, arguments, move |mut to| {
-                    // Se a pessoa desistir ou a lista mudar no meio, o outro lado percebe que falta um pedaço.
+                    // If the user gives up or the list changes in the middle, the other side notices that a piece is missing.
                     _ = to.write_all(&head);
                     _ = export::send(to, total, |range| helper.rows(list, range));
                 })
@@ -204,7 +204,7 @@ impl App {
         }
     }
 
-    /// A exportação leu mais alguns itens. O rodapé conta quantos, a não ser que a pessoa já esteja vendo outra coisa nele. Devolve se é para parar.
+    /// The export read a few more items. The status bar counts how many, unless the user is already seeing something else in it. Returns whether to stop.
     pub fn exporting(&self, done: usize, total: usize) -> bool {
         let is_over = self.export_state.get() == Some(true);
         if !is_over {
@@ -217,7 +217,7 @@ impl App {
     }
 
     pub fn stop_exporting(&self) {
-        // Sem nenhuma em andamento, isto pararia a próxima.
+        // With none in progress, this would stop the next one.
         if self.export_state.get().is_some() {
             self.export_state.set(Some(true));
         }
@@ -237,7 +237,7 @@ mod tests {
     use snout::text::BOTH;
 
     #[test]
-    fn andamento_diz_quantos_foram_e_quantos_sao() {
+    fn progress_says_how_many_are_done_and_how_many_there_are() {
         for t in BOTH {
             let line = export_line(t, Local::current(), 7, 93);
             let (at, all) = (line.find('7').unwrap(), line.find("93").unwrap());

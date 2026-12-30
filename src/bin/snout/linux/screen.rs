@@ -1,4 +1,4 @@
-//! O que a janela pede ao sistema e o que ela ouve dele, igual no Wayland e no X11. Quem cuida de cada um está em `wayland.rs` e em `x11.rs`.
+//! What the window asks of the system and what it hears from it, the same on Wayland and on X11. Each one is handled in `wayland.rs` and in `x11.rs`.
 
 use super::canvas::Area;
 use super::carry::Reply;
@@ -11,10 +11,10 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-/// Uma das nossas janelas: a principal é a zero, e os menus abertos vêm depois, na ordem em que um abriu o outro.
+/// One of our windows: the main one is zero, and the open menus come after it, in the order in which one opened the other.
 pub type Layer = usize;
 
-/// As bordas da janela, uma em cada bit, na conta do Wayland.
+/// The edges of the window, one in each bit, as Wayland counts them.
 pub mod edge {
     pub const TOP: u32 = 1;
     pub const BELOW: u32 = 2;
@@ -26,28 +26,28 @@ pub mod edge {
 pub enum Cursor {
     Arrow,
     Text,
-    /// Em cima do que abre com um clique só.
+    /// Over what opens with a single click.
     Hand,
-    /// Entre duas colunas.
+    /// Between two columns.
     Column,
     Edge(u32),
 }
 
-/// O que só o gerenciador de janelas sabe fazer com a nossa.
+/// What only the window manager knows how to do with ours.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Deed {
     Move,
     Edge(u32),
     Least,
     Most,
-    /// De volta ao tamanho de antes.
+    /// Back to the size from before.
     Back,
-    /// A tela inteira, sem moldura nenhuma, e a volta dela.
+    /// The whole screen, with no frame at all, and the way back from it.
     Fill,
     Unfill,
-    /// Fica na frente das outras, ou deixa de ficar.
+    /// Stays in front of the others, or stops doing so.
     Top(bool),
-    /// O menu que toda janela tem, neste lugar dela.
+    /// The menu every window has, at this place in it.
     Menu(i32, i32),
 }
 
@@ -58,38 +58,38 @@ pub enum Button {
     Right,
 }
 
-/// De onde um menu sai.
+/// Where a menu comes out from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Side {
-    /// Embaixo de `Area`, a partir da esquerda dela.
+    /// Below `Area`, starting at its left.
     Below,
-    /// Embaixo, acabando na direita dela.
+    /// Below, ending at its right.
     BelowRight,
-    /// Ao lado, para um menu que sai da linha de outro.
+    /// To the side, for a menu that comes out of a line of another one.
     Beside,
 }
 
-/// O desenho do teclado.
+/// The keyboard layout.
 #[derive(Debug)]
 pub enum Board {
     File(OwnedFd, u32),
-    /// As regras, o modelo, o idioma, a variante e as opções, para quem só sabe os nomes.
+    /// The rules, the model, the language, the variant and the options, for whoever only knows the names.
     Names([String; 5]),
 }
 
-/// O que vai para a área de transferência. Quem cola escolhe a forma que entende.
+/// What goes to the clipboard. Whoever pastes picks the form they understand.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Clip {
     pub text: String,
-    /// Os caminhos dos arquivos, vazio quando só há texto.
+    /// The paths of the files, empty when there is only text.
     pub files: Vec<Vec<u8>>,
     pub is_cut: bool,
 }
 
-/// Quanto o que se leva com o mouse fica longe da ponta da seta, sem contar a ampliação.
+/// How far what is dragged with the mouse stays from the tip of the arrow, not counting the scaling.
 pub const ASIDE: i32 = 14;
 
-/// O desenho que acompanha a seta do mouse enquanto se leva um arquivo, já na ampliação da tela.
+/// The drawing that follows the mouse arrow while a file is dragged, already at the screen's scale.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tag {
     pub dots: Vec<u32>,
@@ -98,73 +98,73 @@ pub struct Tag {
 
 #[derive(Debug)]
 pub enum News {
-    /// Uma janela passou a ter este tamanho, sem contar a ampliação da tela.
+    /// A window now has this size, not counting the screen's scaling.
     Size(Layer, i32, i32),
-    /// Quanto a tela amplia, em 120 avos.
+    /// How much the screen scales, in 120ths.
     Zoom(u32),
-    /// Se quem desenha a moldura é o sistema.
+    /// Whether the system is the one drawing the frame.
     Framed(bool),
     State {
         is_active: bool,
         is_wide: bool,
         is_full: bool,
     },
-    /// Se a janela fica na frente das outras. Só diz isso o sistema em que um programa pode pedir.
+    /// Whether the window stays in front of the others. Only a system where a program can ask for that says so.
     Top(bool),
     Close,
-    /// A janela foi minimizada. No Wayland o programa não fica sabendo.
+    /// The window was minimized. On Wayland the program doesn't find out.
     Least,
-    /// O que está na tela se perdeu, e precisa ser desenhado de novo.
+    /// What is on the screen was lost, and has to be drawn again.
     Lost(Layer),
-    /// O mouse está nesta janela, sem contar a ampliação.
+    /// The mouse is on this window, not counting the scaling.
     Point(Layer, f32, f32),
     Leave,
     Press(Button),
     Release(Button),
-    /// Quantas linhas a roda andou.
+    /// How many lines the wheel moved.
     Wheel(f32),
     Board(Board),
     Hold([u32; 4]),
-    /// Quantas vezes por segundo uma tecla segurada se repete, e depois de quanto tempo. Zero quando é o sistema quem repete.
+    /// How many times per second a held key repeats, and after how long. Zero when the system is the one repeating.
     Pace(u32, u32),
     Key {
         key: u32,
         is_down: bool,
     },
-    /// As teclas passaram a ir para outra janela.
+    /// The keys now go to another window.
     Unheard,
-    /// O programa chamado para abrir isto disse que não deu.
+    /// The program called to open this said it couldn't.
     Unopened(String),
-    /// Os itens que a pessoa mandou excluir já foram, ou não deu.
+    /// The items the user asked to delete are gone, or it didn't work.
     Away(Outcome),
-    /// O que se copia ou move andou mais um pouco, e no fim como foi.
+    /// What is being copied or moved went a bit further, and at the end how it went.
     Carrying,
     Carried(Reply),
-    /// Os nomes de vários itens mudaram, ou não.
+    /// The names of several items changed, or didn't.
     Renamed(super::names::Reply),
-    /// A lista está no arquivo, ou não deu.
+    /// The list is in the file, or it didn't work.
     Exported(Result<usize, crate::export::Trouble>),
-    /// O que mudou por último, para a pergunta deste número, ou nada se ninguém respondeu.
+    /// What changed last, for the question with this number, or nothing if nobody answered.
     Latest(u64, Option<Vec<snout::changes::News>>),
-    /// Como os discos estão, ou nada se o serviço não respondeu, e como acabou o que se pediu ao administrador.
+    /// How the disks are, or nothing if the service didn't answer, and how what was asked of the administrator ended.
     Drives(Option<Vec<crate::drives::Drive>>),
     Altered(super::drives::Ended),
-    /// O que ficou valendo na busca pelo navegador, ou por que não deu, e a porta pedida.
+    /// What is now in effect for search through the browser, or why it didn't work, and the port asked for.
     Served(u16, io::Result<snout::web::Config>),
-    /// O que deu a troca do ícone ou da tecla que abre o Snout.
+    /// How the change of the icon or of the key that opens Snout went.
     Outside(Swap, Report),
-    /// Ficaram prontas miniaturas da grade, ou o arquivo do painel.
+    /// Thumbnails of the grid are ready, or the file of the preview pane.
     Pictured,
-    /// O que há num nível da árvore de pastas.
+    /// What there is at one level of the folder tree.
     Folders(super::window::Arrival),
-    /// Quantas linhas a roda ou o touchpad andou para o lado.
+    /// How many lines the wheel or the touchpad moved sideways.
     Slide(f32),
-    /// O sistema fechou os menus.
+    /// The system closed the menus.
     Dismissed,
     Pasted(String),
 }
 
-/// Por onde as outras threads mandam notícias, com uma campainha para acordar a janela.
+/// Where the other threads send news through, with a bell to wake the window.
 #[derive(Clone)]
 pub struct Post {
     out: Sender<News>,
@@ -173,7 +173,7 @@ pub struct Post {
 
 impl Post {
     pub fn new() -> io::Result<(Self, Receiver<News>)> {
-        // SAFETY: a chamada só recebe números, e a campainha dura até o fim do programa.
+        // SAFETY: the call only takes numbers, and the bell lasts until the end of the program.
         let bell = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
         if bell < 0 {
             return Err(io::Error::last_os_error());
@@ -188,13 +188,13 @@ impl Post {
 
     pub fn ring(&self) {
         let one = 1u64;
-        // SAFETY: a campainha recebe oito bytes.
+        // SAFETY: the bell takes eight bytes.
         unsafe { libc::write(self.bell, (&raw const one).cast(), 8) };
     }
 
     pub fn hush(&self) {
         let mut value = 0u64;
-        // SAFETY: a campainha sempre entrega oito bytes.
+        // SAFETY: the bell always hands over eight bytes.
         unsafe { libc::read(self.bell, (&raw mut value).cast(), 8) };
     }
 
@@ -207,9 +207,9 @@ impl Post {
 pub trait Screen {
     fn fd(&self) -> RawFd;
     fn flush(&mut self) -> io::Result<()>;
-    /// Lê o que já chegou. Pode não haver nada de novo.
+    /// Reads what has already arrived. There may be nothing new.
     fn read(&mut self, news: &mut Vec<News>) -> io::Result<()>;
-    /// Uma folha de `size` pontos para desenhar, ou nada se ainda não é hora. `is_clear` pede uma que deixa ver o que está atrás, e volta `false` se o sistema não tem isso.
+    /// A sheet of `size` pixels to draw on, or nothing if it isn't time yet. `is_clear` asks for one that shows what is behind it, and comes back `false` if the system doesn't have that.
     fn sheet(
         &mut self,
         layer: Layer,
@@ -220,33 +220,33 @@ pub trait Screen {
     fn title(&mut self, title: &str);
     fn cursor(&mut self, cursor: Cursor);
     fn act(&mut self, deed: Deed);
-    /// Abre um menu com este tamanho, sem contar a ampliação, preso a uma área da janela mais de cima. Ele pode sair menor, se não couber na tela.
+    /// Opens a menu with this size, not counting the scaling, attached to an area of the topmost window. It may come out smaller if it doesn't fit on the screen.
     fn open(&mut self, from: Area, side: Side, size: (i32, i32));
-    /// Fecha os menus até sobrarem `left`.
+    /// Closes menus until `left` remain.
     fn close(&mut self, left: usize);
     fn copy(&mut self, clip: Clip);
-    /// Leva isto junto com o mouse, que está com o botão apertado, até o programa em que ele for solto.
+    /// Carries this along with the mouse, whose button is down, to the program where it is released.
     fn drag(&mut self, clip: Clip, tag: Tag);
-    /// Pede o texto da área de transferência, que chega depois como notícia.
+    /// Asks for the text of the clipboard, which arrives later as news.
     fn paste(&mut self);
-    /// Se o que copiamos ainda está valendo. Sem o programa aberto ele se perde.
+    /// Whether what we copied still holds. Without the program open it is lost.
     fn is_owner(&self) -> bool;
-    /// Tira a janela da tela sem sair do programa. Quem a traz de volta é `rise`, com o tamanho `size`, que é o de quando ela não ocupa a tela inteira.
+    /// Takes the window off the screen without quitting the program. `rise` is what brings it back, with the size `size`, which is the one it has when it doesn't fill the whole screen.
     fn vanish(&mut self, size: (i32, i32));
-    /// Põe a janela na frente das outras. O `token` é a senha do ambiente para isso, que nem todos dão.
+    /// Puts the window in front of the others. The `token` is the desktop's pass for that, which not all of them give.
     fn rise(&mut self, token: Option<String>) -> io::Result<()>;
-    /// Se já há notícias lidas esperando, e então não é hora de dormir.
+    /// Whether there is already news read and waiting, so it isn't time to sleep.
     fn is_waiting(&self) -> bool {
         false
     }
 }
 
-/// As formas em que o mesmo conteúdo é oferecido, da mais completa para a mais simples.
+/// The forms in which the same content is offered, from the most complete to the simplest.
 pub mod form {
     pub const FILES: &str = "text/uri-list";
-    /// O que o gerenciador de arquivos do GNOME, o do Cinnamon e o do Xfce esperam.
+    /// What the file managers of GNOME, Cinnamon and Xfce expect.
     pub const GNOME: &str = "x-special/gnome-copied-files";
-    /// Diz ao do KDE que é para mover.
+    /// Tells KDE's that it is a move.
     pub const CUT: &str = "application/x-kde-cutselection";
     pub const TEXTS: [&str; 5] = [
         "text/plain;charset=utf-8",
@@ -286,15 +286,15 @@ impl Clip {
     }
 }
 
-/// O endereço de um arquivo.
+/// The address of a file.
 pub fn link(path: &[u8]) -> String {
     format!("file://{}", escaped(path))
 }
 
-/// O caminho de um endereço `file://`, de volta aos bytes que ele tem no disco.
+/// The path in a `file://` address, back to the bytes it has on disk.
 pub fn path_in(link: &str) -> Option<PathBuf> {
     let link = link.strip_prefix("file://")?;
-    // Entre as barras pode vir o nome do próprio computador.
+    // Between the slashes there may be the name of the computer itself.
     let mut rest = link.as_bytes().get(link.find('/')?..)?;
     let mut path = Vec::with_capacity(rest.len());
     while let [byte, tail @ ..] = rest {
@@ -310,7 +310,7 @@ pub fn path_in(link: &str) -> Option<PathBuf> {
     Some(PathBuf::from(OsString::from_vec(path)))
 }
 
-/// Um caminho com o que não é letra, número ou sinal simples escrito em hexadecimal.
+/// A path with whatever isn't a letter, a digit or a plain sign written in hexadecimal.
 pub fn escaped(path: &[u8]) -> String {
     let mut out = String::with_capacity(path.len());
     for byte in path {
@@ -329,7 +329,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arquivos_saem_no_jeito_que_cada_programa_entende() {
+    fn files_go_out_the_way_each_program_understands() {
         let clip = Clip {
             text: "/a/b c.txt\n/ç".to_owned(),
             files: vec![b"/a/b c.txt".to_vec(), "/ç".as_bytes().to_vec()],
@@ -359,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn so_texto_nao_oferece_arquivo() {
+    fn text_only_offers_no_file() {
         let clip = Clip {
             text: "oi".to_owned(),
             ..Clip::default()
@@ -367,9 +367,9 @@ mod tests {
         assert_eq!(clip.forms(), form::TEXTS);
     }
 
-    /// Um nome que não é texto continua levando ao mesmo arquivo.
+    /// A name that isn't text still leads to the same file.
     #[test]
-    fn endereco_guarda_todos_os_bytes() {
+    fn address_keeps_every_byte() {
         assert_eq!(link(b"/a%\xFF#?"), "file:///a%25%FF%23%3F");
         for path in [&b"/a%\xFF#?"[..], "/ç é/x".as_bytes()] {
             let back = path_in(&link(path)).unwrap();

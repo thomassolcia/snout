@@ -1,6 +1,6 @@
-//! A caixa em que rodam os programas de fora que abrem os arquivos da pessoa.
+//! The box in which the outside programs that open the user's files run.
 //!
-//! Abrir um arquivo qualquer é o que há de mais arriscado num programa que mexe com o disco inteiro: um vídeo ou um PDF baixado e nunca aberto pode ter sido feito para atacar quem o lê. Por isso quem o lê roda no bubblewrap, onde só existem os programas do sistema e o que for posto lá de propósito, sem rede. Sem o bubblewrap, nenhum é chamado.
+//! Opening an arbitrary file is the riskiest thing there is in a program that deals with the whole disk: a video or a PDF downloaded and never opened may have been made to attack whoever reads it. So whatever reads it runs in bubblewrap, where only the system programs and what is put there on purpose exist, without network. Without bubblewrap, none is called.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
@@ -8,10 +8,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 const BOX: &str = "/usr/bin/bwrap";
-/// Onde o arquivo aparece para [`read`]. O nome de verdade não interessa a quem está na caixa.
+/// Where the file shows up for [`read`]. The real name is of no interest to whoever is in the box.
 pub const INSIDE: &str = "/tmp/in";
 
-/// O que há numa pasta do sistema além da `/usr`, e que alguns programas só acham assim.
+/// What there is in a system folder besides `/usr`, and that some programs only find this way.
 const ROOTS: [&str; 5] = ["/bin", "/lib", "/lib32", "/lib64", "/sbin"];
 const EXTRAS: [&str; 4] = [
     "/etc/ld.so.cache",
@@ -20,12 +20,12 @@ const EXTRAS: [&str; 4] = [
     "/var/cache/fontconfig",
 ];
 
-/// Se dá para prender alguém neste computador.
+/// Whether it is possible to lock anyone up on this computer.
 pub fn is_here() -> bool {
     Path::new(BOX).is_file()
 }
 
-/// Onde está um programa do sistema. Os de fora da `/usr` não existem dentro da caixa.
+/// Where a system program is. Those outside `/usr` do not exist inside the box.
 pub fn program(name: &str) -> Option<String> {
     let is_ours = |path: &str| {
         let is_in = path.starts_with("/usr/") || ROOTS.iter().any(|root| path.starts_with(root));
@@ -40,7 +40,7 @@ pub fn program(name: &str) -> Option<String> {
         .find(|path| is_ours(path))
 }
 
-/// Quem chama põe depois disto o que mais houver na caixa, um `--` e o programa. Aqui há os programas do sistema só para leitura, uma pasta temporária vazia e mais nada.
+/// The caller puts after this whatever else there is in the box, a `--` and the program. Here there are the system programs read-only, an empty temporary folder and nothing else.
 pub fn new() -> Command {
     let mut call = Command::new(BOX);
     call.args([
@@ -70,7 +70,7 @@ pub fn new() -> Command {
     call
 }
 
-/// Chama um programa com este arquivo em [`INSIDE`] e entrega aos pedaços o que ele escreve. `see` devolve se é para continuar. Quem limita o tempo é quem chamou: o programa cai junto com este processo.
+/// Calls a program with this file at [`INSIDE`] and hands over in pieces what it writes. `see` returns whether to continue. The one who limits the time is the caller: the program dies together with this process.
 pub fn read(
     name: &str,
     words: &[&str],
@@ -89,7 +89,7 @@ pub fn read(
         match from.read(&mut piece) {
             Ok(0) => break,
             Ok(len) if see(&piece[..len]) => {}
-            // Já se sabe o que se queria, ou não se vai saber.
+            // What was wanted is already known, or is not going to be.
             other => {
                 _ = child.kill();
                 child.wait()?;
@@ -109,7 +109,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn programa_de_fora_do_sistema_nao_serve() {
+    fn program_outside_the_system_does_not_serve() {
         assert_eq!(program("sh").as_deref(), Some("/usr/bin/sh"));
         assert_eq!(program("/usr/bin/sh").as_deref(), Some("/usr/bin/sh"));
         assert_eq!(program("/tmp/sh"), None);

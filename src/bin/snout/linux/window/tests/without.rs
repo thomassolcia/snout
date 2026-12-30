@@ -1,4 +1,4 @@
-//! As pastas fora da busca, do menu até o que cada busca pede.
+//! The folders left out of the search, from the menu to what each search asks for.
 
 use super::super::super::desk::Errand;
 use super::super::super::form::Purpose;
@@ -21,19 +21,19 @@ fn button(stage: &mut Stage, label: &str) {
     stage.draw();
 }
 
-/// O que as próximas buscas vão pedir para não mostrar.
+/// What the next searches will ask not to be shown.
 fn asked(stage: &Stage) -> Vec<String> {
     stage.window.without.clone()
 }
 
 #[test]
-fn pasta_sai_da_busca_e_volta() {
+fn folder_leaves_the_search_and_comes_back() {
     let room = Room::new("fora-tela");
     let mut stage = Stage::new("fora-tela", 3);
     let t = text();
     stage.window.run(Command::Without);
     assert!(names(&stage).is_empty());
-    // Ninguém pergunta a pasta por nós neste teste, e ela é escrita à mão.
+    // Nobody asks for the folder on our behalf in this test, and it is typed by hand.
     button(&mut stage, t.add);
     let form = stage.window.panel.as_ref().unwrap().as_form().unwrap();
     assert!(matches!(form.purpose, Purpose::Into(Errand::LeaveOut)));
@@ -44,8 +44,11 @@ fn pasta_sai_da_busca_e_volta() {
     stage.key(key::ENTER);
     assert_eq!(names(&stage), std::slice::from_ref(&path));
     assert_eq!(asked(&stage), std::slice::from_ref(&path));
-    assert!(stage.window.serial > serial, "a busca é refeita na hora");
-    // Uma de dentro já estava de fora.
+    assert!(
+        stage.window.serial > serial,
+        "the search is done again at once"
+    );
+    // One inside it was already left out.
     std::fs::create_dir(room.0.join("casa/quarto")).unwrap();
     let serial = stage.window.serial;
     stage.window.leave_out(&room.0.join("casa/quarto"));
@@ -55,7 +58,7 @@ fn pasta_sai_da_busca_e_volta() {
     assert_eq!(stage.window.serial, serial);
     button(&mut stage, t.take);
     assert!(names(&stage).is_empty() && asked(&stage).is_empty());
-    // Sem nenhuma, não há o que tirar.
+    // With none, there is nothing to remove.
     button(&mut stage, t.take);
     assert!(stage.window.panel.is_some());
     button(&mut stage, t.close);
@@ -63,7 +66,7 @@ fn pasta_sai_da_busca_e_volta() {
 }
 
 #[test]
-fn desistir_da_pasta_volta_para_a_tela() {
+fn giving_up_on_the_folder_returns_to_the_dialog() {
     let mut stage = Stage::new("fora-desiste", 3);
     let t = text();
     for way in 0..2 {
@@ -80,9 +83,9 @@ fn desistir_da_pasta_volta_para_a_tela() {
     }
 }
 
-/// Outra janela do Snout muda a lista, e esta passa a valer na busca seguinte. Uma lista estragada não solta o que estava de fora.
+/// Another Snout window changes the list, and this one starts applying it on the next search. A broken list doesn't release what was left out.
 #[test]
-fn lista_que_outra_janela_mudou_vale_na_busca_seguinte() {
+fn list_changed_by_another_window_applies_on_the_next_search() {
     let mut stage = Stage::new("fora-outra", 3);
     let home = stage.window.home.clone();
     lists::save(&home, lists::EXCLUDED, &["/fotos".to_owned()]).unwrap();
@@ -98,7 +101,7 @@ fn lista_que_outra_janela_mudou_vale_na_busca_seguinte() {
 }
 
 #[test]
-fn del_tira_a_pasta_apontada() {
+fn del_removes_the_pointed_folder() {
     let mut stage = Stage::new("fora-del", 3);
     let home = stage.window.home.clone();
     let all = ["/a", "/b", "/c"].map(str::to_owned);

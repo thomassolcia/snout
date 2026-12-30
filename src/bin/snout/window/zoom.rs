@@ -1,4 +1,4 @@
-//! O tamanho do texto da lista, que muda sem mexer no do Windows. O campo de busca, os filtros e os menus ficam como estão.
+//! The size of the text in the list, which changes without touching the Windows one. The search field, the filters and the menus stay as they are.
 
 use super::{App, Column, send};
 use crate::cells::Look;
@@ -12,7 +12,7 @@ use windows_sys::Win32::UI::Controls::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::WHEEL_DELTA;
 
-/// O que se pede ao tamanho do texto.
+/// What is asked of the text size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Zoom {
     Larger,
@@ -21,7 +21,7 @@ pub enum Zoom {
 }
 
 impl Zoom {
-    /// O tamanho que vem depois de `size`, ou `None` se já é ele.
+    /// The size that comes after `size`, or `None` if it is already that one.
     pub fn from(self, size: u32) -> Option<u32> {
         match self {
             Self::Larger => next_size(size, true),
@@ -31,7 +31,7 @@ impl Zoom {
     }
 }
 
-/// Um passo da roda. O texto cresce até o maior tamanho e, dali em diante, a lista vira miniaturas. O caminho de volta é o mesmo.
+/// One step of the wheel. The text grows up to the largest size and, from there on, the list turns into thumbnails. The way back is the same.
 fn step(look: Look, size: u32, is_larger: bool) -> (Look, u32) {
     match next_size(size, is_larger) {
         Some(size) if !look.is_grid() => (look, size),
@@ -39,7 +39,7 @@ fn step(look: Look, size: u32, is_larger: bool) -> (Look, u32) {
     }
 }
 
-/// Um tamanho ou uma data que coube na coluna continua cabendo. O nome e a pasta dividem o que sobra, porque os dois crescendo não caberiam na janela.
+/// A size or a date that fit in the column still fits. The name and the folder split what is left, because with both growing they wouldn't fit in the window.
 fn widened<const N: usize>(mut widths: [i32; N], old: u32, new: u32) -> [i32; N] {
     let (old, new) = (old as i32, new as i32);
     for column in Column::ALL {
@@ -52,7 +52,7 @@ fn widened<const N: usize>(mut widths: [i32; N], old: u32, new: u32) -> [i32; N]
 }
 
 impl App {
-    /// Ctrl com a roda do mouse. Um touchpad manda a volta da roda em pedaços.
+    /// Ctrl with the mouse wheel. A touchpad sends a wheel turn in pieces.
     pub fn turn(&self, by: i32) {
         let turned = self.wheel.get() + by;
         self.wheel.set(turned % WHEEL_DELTA as i32);
@@ -77,7 +77,7 @@ impl App {
         prefs::announce();
     }
 
-    /// Refaz a lista com o tamanho de agora, sem tirar da tela o que estava nela.
+    /// Rebuilds the list at the current size, without taking off the screen what was in it.
     pub fn fit_text(&self, old: u32) {
         let first = self.first_shown();
         self.keep_widths();
@@ -92,7 +92,7 @@ impl App {
         super::repaint(self.list);
     }
 
-    /// Dá às colunas as larguras guardadas.
+    /// Gives the columns their saved widths.
     pub fn put_widths(&self) {
         if self.look.get().is_grid() {
             return;
@@ -103,10 +103,10 @@ impl App {
         }
     }
 
-    /// A altura das linhas acompanha a do texto, e nunca corta o ícone.
+    /// The height of the rows follows that of the text, and never cuts the icon.
     pub fn fit_rows(&self) {
         let (mut wide, mut tall) = (0, 0);
-        // SAFETY: a lista de ícones é do sistema, e a imagem antiga só é apagada depois de trocada.
+        // SAFETY: the icon list belongs to the system, and the old image is only deleted after being replaced.
         unsafe {
             ImageList_GetIconSize(self.images.get(), &mut wide, &mut tall);
             let row = self.scale(ROW) * self.tastes.get().text as i32 / NORMAL as i32;
@@ -126,7 +126,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn roda_passa_pelos_tamanhos_do_texto_e_depois_pelas_miniaturas() {
+    fn wheel_goes_through_text_sizes_and_then_thumbnails() {
         let mut at = (Look::Details, NORMAL);
         let mut turns = 0;
         while at != step(at.0, at.1, true) {
@@ -138,13 +138,13 @@ mod tests {
             at = step(at.0, at.1, false);
         }
         assert_eq!(at, (Look::Details, NORMAL));
-        // Quem está nas miniaturas não mexe no texto sem ver.
+        // Whoever is in thumbnails doesn't change the text without seeing it.
         assert_eq!(step(Look::Medium, 115, false), (Look::Details, 115));
         assert_eq!(step(Look::Details, 80, false), (Look::Details, 80));
     }
 
     #[test]
-    fn colunas_voltam_a_largura_que_tinham() {
+    fn columns_go_back_to_the_width_they_had() {
         let first = crate::settings::WIDTHS;
         let mut at = (first, NORMAL);
         let mut walk = |is_larger| {
@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn pedido_que_nao_muda_nada_e_nenhum() {
+    fn request_that_changes_nothing_is_none() {
         assert_eq!(Zoom::Normal.from(NORMAL), None);
         assert_eq!(Zoom::Normal.from(150), Some(NORMAL));
         assert_eq!(Zoom::Larger.from(200), None);

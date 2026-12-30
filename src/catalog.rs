@@ -1,8 +1,8 @@
-//! O índice em uso: a parte pronta, mapeada do disco, mais o que mudou depois dela.
+//! The index in use: the finished part, mapped from disk, plus what changed after it.
 //!
-//! O arquivo de índice nunca é alterado. Item apagado ganha uma marca, tamanho e data novos ficam numa tabela à parte e item novo entra numa lista pequena. De vez em quando [`Catalog::merge`] grava tudo num índice novo e a lista volta a ficar vazia.
+//! The index file is never altered. A deleted item gets a mark, new size and date go in a separate table and a new item goes in a small list. From time to time [`Catalog::merge`] writes everything into a new index and the list is empty again.
 //!
-//! Uma mudança do diário nunca é aplicada pelo que ela diz, e sim consultando como o arquivo está agora. Isso dispensa simular renomeações e hard links passo a passo, e repetir uma mudança não faz mal. Se a consulta enxergar um estado mais novo que a mudança, as próximas linhas do diário acertam o que faltar.
+//! A change from the journal is never applied by what it says, but by checking how the file is now. This saves simulating renames and hard links step by step, and repeating a change does no harm. If the check sees a state newer than the change, the next lines of the journal settle whatever is missing.
 
 mod fences;
 mod named;
@@ -21,21 +21,21 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-/// Uma referência com este bit aponta para a lista de itens recentes; sem ele, para o arquivo de índice.
+/// A reference with this bit points to the list of recent items; without it, to the index file.
 const RECENT: u32 = 1 << 31;
 
-/// Como um arquivo está no disco neste momento.
+/// How a file is on disk at this moment.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub sequence: u16,
     pub is_dir: bool,
     pub data: Data,
-    /// Registro da pasta e nome. Hard links têm mais de um.
+    /// Record of the folder, and name. Hard links have more than one.
     pub links: Vec<(u32, Vec<u8>)>,
 }
 
 impl State {
-    /// Junta o registro principal com os que o continuam.
+    /// Joins the main record with the ones that continue it.
     pub fn read(main: &Record, others: &[Vec<u8>]) -> Self {
         let mut out = Self {
             sequence: main.sequence,
@@ -72,11 +72,11 @@ pub(crate) struct Recent {
     volume: u8,
     pub is_dir: bool,
     pub alive: bool,
-    /// A versão do catálogo em que o item chegou aqui ou trocou de nome. O lugar de um arquivo apagado é reaproveitado, e só isto diz que quem está nele agora é outro.
+    /// The catalog version in which the item arrived here or changed names. The slot of a deleted file is reused, and only this says that whoever is in it now is another.
     born: u64,
 }
 
-/// Os dados novos de um item do arquivo de índice. A data de criação quase nunca muda e fica à parte, para isto pesar menos.
+/// The new data of an item of the index file. The creation date almost never changes and is kept apart, so this weighs less.
 #[derive(Clone, Copy)]
 struct Changed {
     size: u64,
@@ -86,45 +86,45 @@ struct Changed {
     attributes: u32,
 }
 
-/// Quem um item era antes de trocar de nome ou de pasta. `item` só foi este arquivo da versão `since` até a `until`: antes e depois, a mesma referência pode ter sido de outro.
+/// Who an item was before changing its name or folder. `item` was only this file from version `since` to `until`: before and after, the same reference may have belonged to another.
 struct Before {
     item: u32,
     since: u64,
     until: u64,
 }
 
-/// Registro e sequência de um arquivo → o item que ele era e desde quando.
+/// Record and sequence of a file → the item it was and since when.
 type Leaving = HashMap<(u32, u16), (u32, u64)>;
 
 pub struct Catalog {
     index: Index,
     volumes: Vec<VolumeInfo>,
     pub(crate) removed: Vec<u64>,
-    /// Itens do arquivo de índice cujo tamanho e data atuais estão em `changed`.
+    /// Items of the index file whose current size and date are in `changed`.
     touched: Vec<u64>,
     changed: HashMap<u32, Changed>,
-    /// A data de criação dos que trocaram de uma para outra. Também estão em `changed`.
+    /// The creation date of those whose date changed from one to another. They are in `changed` too.
     reborn: HashMap<u32, u32>,
-    /// Número da pasta no arquivo de índice → posição dela entre os recentes.
+    /// Number of the folder in the index file → its position among the recent ones.
     moved: HashMap<u32, u32>,
-    /// O contrário de `moved`, só nos discos em que as mudanças chegam pelo nome.
+    /// The reverse of `moved`, only on disks where changes arrive by name.
     was: HashMap<u32, u32>,
     pub(crate) recent: Vec<Recent>,
     free: Vec<u32>,
     by_record: BTreeSet<(u8, u32, u32)>,
     renamed: HashMap<u32, Before>,
-    /// Itens do arquivo de índice que voltaram depois de apagados, e quando. Quem voltou pode ser outro arquivo com o mesmo nome.
+    /// Items of the index file that came back after being deleted, and when. What came back may be another file with the same name.
     revived: HashMap<u32, u64>,
-    /// Número da pasta no arquivo de índice → quando ela foi apagada do disco pela última vez. O registro dela pode já ser de outra pasta.
+    /// Number of the folder in the index file → when it was last deleted from disk. Its record may already belong to another folder.
     buried: HashMap<u32, u64>,
-    /// Registros que ainda não têm onde ficar: a pasta deles não chegou, ou ainda está dentro deles.
+    /// Records that have nowhere to go yet: their folder has not arrived, or something is still inside them.
     waiting: BTreeMap<(u8, u32), u32>,
     version: u64,
-    /// Muda quando uma pasta entra, sai, troca de lugar ou passa a ser aberta a outras pessoas.
+    /// Changes when a folder comes in, goes out, moves or becomes open to other people.
     fences: u64,
 }
 
-/// Um nome do disco e um escrito por alguém. O do disco pode nem ser um texto válido, e aí não é igual a nenhum.
+/// A name from disk and one written by someone. The one from disk may not even be valid text, and then it equals none.
 fn is_same_name(raw: &[u8], name: &str) -> bool {
     let lower = |text: &str| {
         text.chars()
@@ -171,12 +171,12 @@ impl Catalog {
         &self.volumes
     }
 
-    /// Mudanças acumuladas em memória. Quando fica grande, vale chamar [`Catalog::merge`].
+    /// Changes accumulated in memory. When it gets large, it is worth calling [`Catalog::merge`].
     pub fn pending(&self) -> usize {
         self.recent.len() + self.changed.len() + self.moved.len()
     }
 
-    /// Tira da busca as pastas com registro daqui em diante. O caminho de quem está dentro delas continua o mesmo.
+    /// Takes out of the search the folders with a record from here on. The path of what is inside them stays the same.
     pub fn hide(&mut self, from: u32) {
         let v = self.index.view();
         for (at, record) in v.record.iter().enumerate() {
@@ -188,7 +188,7 @@ impl Catalog {
         self.version += 1;
     }
 
-    /// Muda sempre que algo na lista muda. Igual ao de antes, uma busca já feita continua valendo.
+    /// Changes whenever something in the list changes. If equal to before, a search already done is still valid.
     pub fn version(&self) -> u64 {
         self.version
     }
@@ -210,28 +210,28 @@ impl Catalog {
             .map_or_else(|| !bit(&self.removed, item), |r| r.alive)
     }
 
-    /// Se a referência tirada de uma lista feita em `version` ainda é do mesmo item.
+    /// Whether the reference taken from a list made at `version` still belongs to the same item.
     pub fn is_same(&self, item: u32, version: u64) -> bool {
         self.is_alive(item)
             && match self.recent_at(item) {
                 Some(r) => r.born <= version,
-                // Quem voltou com o mesmo nome na mesma pasta ocupa o lugar do que saiu, como quando um editor salva. Numa pasta que só herdou o registro da outra, não.
+                // Whatever came back with the same name in the same folder takes the place of what left, as when an editor saves. Not in a folder that only inherited the record of the other.
                 None => !(self.came_back(item, version) && self.is_in_heir(item, version)),
             }
     }
 
-    /// Se a pasta em que este item do arquivo de índice estava foi apagada do disco depois de `version`.
+    /// Whether the folder this item of the index file was in was deleted from disk after `version`.
     fn is_in_heir(&self, item: u32, version: u64) -> bool {
         let folder = self.view().parent.get(item as usize) as u32;
         self.buried.get(&folder).is_some_and(|at| *at > version)
     }
 
-    /// Se o item sumiu e voltou depois de `version`. Quem voltou pode ser outro arquivo com o mesmo nome.
+    /// Whether the item vanished and came back after `version`. What came back may be another file with the same name.
     pub(crate) fn came_back(&self, item: u32, version: u64) -> bool {
         self.revived.get(&item).is_some_and(|at| *at > version)
     }
 
-    /// Os itens que uma lista feita em `version` conhece por outra referência, porque trocaram de nome ou de pasta depois dela: a de antes e a de agora. Se outro arquivo já ocupou o nome antigo, é ele que vale para [`Catalog::is_same`], e o par não aparece aqui.
+    /// The items that a list made at `version` knows by another reference, because they changed name or folder after it: the old one and the current one. If another file has already taken the old name, that one counts for [`Catalog::is_same`], and the pair does not show up here.
     pub(crate) fn renamed_since(&self, version: u64) -> impl Iterator<Item = (u32, u32)> {
         self.renamed
             .iter()
@@ -240,12 +240,12 @@ impl Catalog {
             .map(|(now, b)| (b.item, *now))
     }
 
-    /// Posição do item numa numeração única: primeiro os do arquivo de índice, depois os recentes.
+    /// Position of the item in a single numbering: first those of the index file, then the recent ones.
     pub(crate) fn number(&self, item: u32) -> usize {
         Self::as_recent(item).map_or(item as usize, |at| self.view().items + at)
     }
 
-    /// Quantos números [`Catalog::number`] pode dar.
+    /// How many numbers [`Catalog::number`] can give.
     pub(crate) fn numbers(&self) -> usize {
         self.view().items + self.recent.len()
     }
@@ -265,7 +265,7 @@ impl Catalog {
         }
     }
 
-    /// Tamanho em bytes e data de modificação em segundos desde 1970.
+    /// Size in bytes and modification date in seconds since 1970.
     pub fn data(&self, item: u32) -> (u64, u32) {
         if let Some(r) = self.recent_at(item) {
             return (r.data.size, r.data.modified);
@@ -289,7 +289,7 @@ impl Catalog {
         }
     }
 
-    /// Tudo o que se sabe do item além do nome e do lugar.
+    /// Everything known about the item besides the name and the place.
     pub fn facts(&self, item: u32) -> Data {
         if let Some(r) = self.recent_at(item) {
             return r.data;
@@ -318,12 +318,12 @@ impl Catalog {
         }
     }
 
-    /// Só os que uma pessoa pode ver.
+    /// Only those a person can see.
     pub fn attributes(&self, item: u32) -> u32 {
         self.marks_of(item) & KEPT
     }
 
-    /// Os atributos com as anotações que são só do índice.
+    /// The attributes with the notes that belong only to the index.
     fn marks_of(&self, item: u32) -> u32 {
         if item & RECENT != 0 || bit(&self.touched, item) {
             self.facts(item).attributes
@@ -343,7 +343,7 @@ impl Catalog {
             self.recent[(item & !RECENT) as usize].data = data;
             return;
         }
-        // Quem voltou a ser como está no índice não precisa pesar aqui.
+        // Whatever is back to how it is in the index does not need to weigh here.
         if self.view().data(item as usize) == data {
             self.touched[item as usize >> 6] &= !(1 << (item & 63));
             self.changed.remove(&item);
@@ -366,13 +366,13 @@ impl Catalog {
         }
     }
 
-    /// O que o disco diz de uma pasta, com o tamanho que já se sabia dela.
+    /// What the disk says about a folder, with the size already known for it.
     fn store_folder(&mut self, folder: u32, data: Data) {
         let size = self.data(folder).0;
         self.store(folder, Data { size, ..data });
     }
 
-    /// Posição de uma pasta numa numeração única: primeiro as do arquivo de índice, depois os recentes.
+    /// Position of a folder in a single numbering: first those of the index file, then the recent ones.
     pub(crate) fn slot(&self, folder: u32) -> usize {
         let v = self.view();
         if folder & RECENT != 0 {
@@ -390,7 +390,7 @@ impl Catalog {
             .map_or(number, |at| self.view().folders + *at as usize)
     }
 
-    /// Pasta em que o item está, na numeração de [`Catalog::slot`]. A raiz está em si mesma.
+    /// Folder the item is in, in the numbering of [`Catalog::slot`]. The root is in itself.
     pub(crate) fn parent_slot(&self, item: u32) -> usize {
         match self.recent_at(item) {
             Some(r) => self.slot(r.parent),
@@ -410,7 +410,7 @@ impl Catalog {
         self.slot_ref(self.parent_slot(item))
     }
 
-    /// Caminho completo, como `C:\Pasta\arquivo.txt` ou `/pasta/arquivo.txt`. O da raiz do Linux fica vazio.
+    /// Full path, like `C:\Pasta\arquivo.txt` or `/pasta/arquivo.txt`. That of the Linux root is empty.
     pub fn path(&self, mut item: u32) -> Vec<u8> {
         let mut parts = Vec::new();
         loop {
@@ -427,7 +427,7 @@ impl Catalog {
         parts.join(&slash::BYTE)
     }
 
-    /// As pastas que estão nestes caminhos, na numeração de [`Catalog::slot`]. Como no Windows, maiúsculas não importam e acentos sim. O que não existir é pulado.
+    /// The folders at these paths, in the numbering of [`Catalog::slot`]. As on Windows, case does not matter and accents do. Whatever does not exist is skipped.
     pub(crate) fn folders_at(&self, paths: &[String]) -> Vec<usize> {
         if paths.is_empty() {
             return Vec::new();
@@ -450,7 +450,7 @@ impl Catalog {
         paths.iter().flat_map(find).collect()
     }
 
-    /// Duas pastas do mesmo servidor são dois volumes, e a raiz dos dois tem o nome dele.
+    /// Two folders of the same server are two volumes, and the root of both has its name.
     fn roots_named(&self, disk: &str) -> impl Iterator<Item = usize> {
         let v = self.view();
         let roots = v.volumes.iter().map(|r| r.root as usize);
@@ -461,7 +461,7 @@ impl Catalog {
         })
     }
 
-    /// A pasta com este nome dentro da `up`. `recent` são as que não estão no arquivo de índice.
+    /// The folder with this name inside `up`. `recent` are those not in the index file.
     fn folder_in(&self, up: usize, name: &str, recent: &[usize]) -> Option<usize> {
         let v = self.view();
         let among_recent = |is_it: &dyn Fn(&[u8]) -> bool| {
@@ -481,7 +481,7 @@ impl Catalog {
             })?;
             Some(v.folder.rank(item))
         };
-        // Numa pasta usada pelo Linux podem estar duas que só diferem nas maiúsculas, e aí vale a que foi escrita igual.
+        // A folder used by Linux can hold two that differ only in case, and then the one written the same wins.
         let exact = among_recent(&|raw| raw == name.as_bytes())
             .or_else(|| v.names.find(name.as_bytes()).and_then(indexed));
         if exact.is_some() {
@@ -489,7 +489,7 @@ impl Catalog {
         }
         let is_alike = |raw: &[u8]| is_same_name(raw, name);
         among_recent(&is_alike).or_else(|| {
-            // As grafias de um nome são vizinhas na tabela, dos dois lados desta.
+            // The spellings of a name are neighbors in the table, on both sides of this one.
             let (here, fold) = (v.names.upper(name.as_bytes()), folded(name.as_bytes()));
             let read = |id: usize| {
                 let mut raw = Vec::new();
@@ -503,7 +503,7 @@ impl Catalog {
             near.find_map(|(id, _)| indexed(id))
         })
     }
-    /// Percorre os nomes do arquivo de índice em ordem, com os itens que têm cada um.
+    /// Goes through the names of the index file in order, with the items that have each one.
     pub(crate) fn each_raw_name(
         &self,
         blocks: Range<usize>,
@@ -545,12 +545,12 @@ impl Catalog {
         self.is_alive(item).then_some(item)
     }
 
-    /// O caminho da pasta que tem este registro agora.
+    /// The path of the folder that has this record now.
     pub fn folder_path(&self, volume: u8, record: u32) -> Option<Vec<u8>> {
         self.folder(volume, record).map(|folder| self.path(folder))
     }
 
-    /// Se a pasta é a deste registro, mesmo que já esteja marcada como apagada.
+    /// Whether the folder is that of this record, even if already marked as deleted.
     fn is_record(&self, folder: u32, volume: u8, record: u32) -> bool {
         if let Some(r) = self.recent_at(folder) {
             return (r.volume, r.record) == (volume, record);
@@ -560,16 +560,16 @@ impl Catalog {
         indexed.is_some_and(|f| v.folder_item(f) as u32 == folder)
     }
 
-    /// Arquivo com este nome no arquivo de índice, mesmo que já esteja marcado como apagado.
+    /// File with this name in the index file, even if already marked as deleted.
     ///
-    /// A pasta é procurada pelo registro, viva ou não: ela pode ter sido apagada antes de as linhas sobre os arquivos dela serem lidas.
+    /// The folder is looked up by record, alive or not: it may have been deleted before the lines about its files were read.
     fn indexed_file(&self, volume: u8, folder: u32, name: &[u8]) -> Option<u32> {
         let v = self.view();
         let item = v.child(v.folder_by_record(volume as usize, folder)?, name)?;
         (!v.folder.get(item)).then_some(item as u32)
     }
 
-    /// Soma `delta` no tamanho da pasta e de todas acima dela. Pasta apagada segura a conta: o tamanho dela não está nas de cima.
+    /// Adds `delta` to the size of the folder and of all those above it. A deleted folder holds back the count: its size is not in the ones above.
     fn grow(&mut self, mut folder: u32, delta: i64) {
         if delta == 0 {
             return;
@@ -603,13 +603,13 @@ impl Catalog {
         r.alive = false;
         r.name = Box::default();
         self.by_record.remove(&(r.volume, r.record, at));
-        // O lugar de uma pasta não é reaproveitado, porque algum item atrasado ainda pode apontar para ela.
+        // The slot of a folder is not reused, because some late item may still point to it.
         if !r.is_dir {
             self.free.push(at);
         }
     }
 
-    /// Devolve `false` se o item não estava apagado.
+    /// Returns `false` if the item was not deleted.
     fn revive(&mut self, item: u32) -> bool {
         if self.is_alive(item) {
             return false;
@@ -622,7 +622,7 @@ impl Catalog {
         true
     }
 
-    /// O item que ainda está com o nome da linha do diário, quando o arquivo já não o tem mais, e desde quando ele é este arquivo.
+    /// The item that still has the name of the journal line, when the file no longer has it, and since when it has been this file.
     fn leaving(&self, volume: u8, c: &Change, s: &State) -> Option<(u32, u64)> {
         if s.has(c.parent, &c.name) {
             return None;
@@ -668,14 +668,14 @@ impl Catalog {
         at | RECENT
     }
 
-    /// Aplica um bloco de mudanças. `state` diz como um registro está agora, ou `None` se estiver livre.
+    /// Applies a block of changes. `state` says how a record is now, or `None` if it is free.
     pub fn apply(
         &mut self,
         volume: u8,
         changes: &[Change],
         mut state: impl FnMut(u32) -> io::Result<Option<State>>,
     ) -> io::Result<()> {
-        // Gravar um arquivo gera várias linhas iguais. Só a última conta, porque todas levam ao mesmo estado.
+        // Writing a file produces several identical lines. Only the last one counts, because they all lead to the same state.
         let mut last = HashMap::new();
         for (i, c) in changes.iter().enumerate() {
             last.insert((c.record, c.sequence, c.parent, &c.name), i);
@@ -693,7 +693,7 @@ impl Catalog {
                     if let Some(old) = old {
                         leaving.insert((c.record, c.sequence), old);
                     }
-                    // Arquivo do índice não guarda o registro, então só esta linha sabe que o nome antigo era dele.
+                    // A file of the index does not keep the record, so only this line knows that the old name was its own.
                     if let Some((item, _)) = old
                         && !s.is_dir
                         && Self::as_recent(item).is_none()
@@ -705,7 +705,7 @@ impl Catalog {
                 None => self.forget(volume, c),
             }
         }
-        // O estado lido pode estar à frente do que já foi aplicado, e aí a pasta de destino ainda não existe aqui. Cada item colocado pode abrir lugar para outro.
+        // The state read may be ahead of what has been applied, and then the destination folder does not exist here yet. Each item placed can make room for another.
         loop {
             let before = self.waiting.len();
             let all = self.waiting.clone();
@@ -722,13 +722,13 @@ impl Catalog {
                 break;
             }
         }
-        // Criar, renomear ou apagar muda a data da pasta, e o diário não traz linha nenhuma sobre ela.
+        // Creating, renaming or deleting changes the date of the folder, and the journal brings no line about it.
         let entries = changes.iter().filter(|c| c.reason & ENTRY_CHANGE != 0);
         for parent in entries.map(|c| c.parent).collect::<BTreeSet<_>>() {
             if let Some(folder) = self.folder(volume, parent)
                 && let Some(s) = state(parent)?
             {
-                // Não foi ela que mudou, e sim o que há nela.
+                // It was not the folder that changed, but what is in it.
                 let seen = self.moment(folder, Moment::Seen);
                 self.store_folder(folder, Data { seen, ..s.data });
             }
@@ -736,7 +736,7 @@ impl Catalog {
         Ok(())
     }
 
-    /// Deixa o registro como ele está no disco. `leaving` tem os itens que perderam o nome neste bloco e ainda não apareceram com outro, por registro e sequência: a pasta para onde um deles foi pode só chegar algumas linhas depois.
+    /// Leaves the record as it is on disk. `leaving` has the items that lost their name in this block and have not shown up with another yet, by record and sequence: the folder one of them went to may only arrive some lines later.
     fn sync(&mut self, volume: u8, record: u32, s: &State, leaving: &mut Leaving) {
         let mut new = Vec::new();
         let placed = if s.is_dir {
@@ -747,7 +747,7 @@ impl Catalog {
         for item in &new {
             self.renamed.remove(item);
         }
-        // Saiu um nome e entrou um só: é o mesmo arquivo com outro nome.
+        // One name left and only one came in: it is the same file with another name.
         if let [new] = new[..]
             && let Some((item, since)) = leaving.remove(&(record, s.sequence))
         {
@@ -784,7 +784,7 @@ impl Catalog {
         }
     }
 
-    /// Devolve `false` se algum dos nomes ficou sem lugar.
+    /// Returns `false` if any of the names was left without a place.
     fn sync_file(&mut self, volume: u8, record: u32, s: &State, new: &mut Vec<u32>) -> bool {
         let mut known = Vec::new();
         for item in self.recents(volume, record) {
@@ -837,11 +837,11 @@ impl Catalog {
         placed
     }
 
-    /// Devolve `false` se a pasta ficou sem lugar.
+    /// Returns `false` if the folder was left without a place.
     fn sync_folder(&mut self, volume: u8, record: u32, s: &State, new: &mut Vec<u32>) -> bool {
         let v = self.view();
         let indexed = v.folder_by_record(volume as usize, record);
-        // Uma pasta nova pode ter o registro de outra já apagada. Ela ocupa o mesmo lugar, para herdar também o que ainda falta tirar de lá.
+        // A new folder can have the record of another that was deleted. It takes the same slot, so it also inherits what is still to be removed from there.
         let place = indexed.map(|f| self.slot_ref(self.settle(f)));
         if record as u64 == ROOT {
             if let Some(root) = place {
@@ -863,7 +863,7 @@ impl Catalog {
         }
         let current = recents.into_iter().find(|i| self.is_dir(*i)).or(place);
         let Some(parent) = self.folder(volume, *parent) else {
-            // Quase sempre é uma pasta apagada com alguém ainda usando, que o NTFS guarda numa área interna. Se for só o destino que ainda não chegou, ela volta logo; mas uma pasta que só existe entre os recentes não reencontraria o que tem dentro.
+            // It is almost always a deleted folder that someone is still using, which NTFS keeps in an internal area. If it is just that the destination has not arrived yet, it comes back soon; but a folder that only exists among the recent ones would not find again what it has inside.
             let is_needed = indexed.is_none()
                 && current.is_some_and(|f| self.recent.iter().any(|r| r.alive && r.parent == f));
             if let Some(item) = current.filter(|_| !is_needed) {
@@ -939,7 +939,7 @@ impl Catalog {
         }
     }
 
-    /// Referências de todos os itens vivos: primeiro os do arquivo de índice, em ordem de nome.
+    /// References of all live items: first those of the index file, in name order.
     fn all_items(&self) -> impl Iterator<Item = u32> {
         let recents = (0..self.recent.len()).map(Self::recent_ref);
         (0..self.view().items as u32)
@@ -947,13 +947,13 @@ impl Catalog {
             .filter(|i| self.is_alive(*i))
     }
 
-    /// Grava um índice novo com as mudanças incorporadas e passa a usá-lo.
+    /// Writes a new index with the changes folded in and starts using it.
     pub fn merge(self, path: &Path) -> io::Result<Self> {
         let all: Vec<usize> = (0..self.volumes.len()).collect();
         self.join(&all, None, path)
     }
 
-    /// O mesmo, só com os volumes `kept` deste catálogo e, depois deles, os de `more`. É assim que um disco entra ou sai sem que os outros precisem ser lidos de novo.
+    /// The same, with only the volumes `kept` of this catalog and, after them, those of `more`. This is how a disk comes in or goes out without the others having to be read again.
     pub fn join(self, kept: &[usize], more: Option<&Catalog>, path: &Path) -> io::Result<Self> {
         let count = kept.len() + more.map_or(0, |more| more.volumes.len());
         if count > u8::MAX as usize {
@@ -973,7 +973,7 @@ impl Catalog {
                 Some(((numbers[*volume as usize]?, *record), *seen))
             })
             .collect();
-        // O Windows não troca um arquivo que ainda está mapeado.
+        // Windows does not replace a file that is still mapped.
         drop(self);
         std::fs::rename(&next, path)?;
         Ok(Self {
@@ -982,7 +982,7 @@ impl Catalog {
         })
     }
 
-    /// Copia estes volumes para um índice em montagem, numerados a partir de `first`. Devolve o número novo de cada um.
+    /// Copies these volumes into an index being built, numbered from `first`. Returns the new number of each one.
     fn pour(&self, builder: &mut Builder, kept: &[usize], first: usize) -> Vec<Option<u8>> {
         let v = self.view();
         let mut numbers = vec![None; v.volumes.len()];
@@ -1041,9 +1041,9 @@ impl Catalog {
         numbers
     }
 
-    /// Deixa o volume como ele está na lista, que traz tudo o que há nele. Serve para os que não têm diário.
+    /// Leaves the volume as it is in the listing, which brings everything there is in it. It serves those that have no journal.
     ///
-    /// Aqui um arquivo que trocou de nome é um que sumiu e outro que apareceu: sem o registro da MFT não há como saber que é o mesmo. `now` fica como a data em que o Snout viu cada mudança, em segundos desde 1970.
+    /// Here a file that was renamed is one that vanished and another that appeared: without the MFT record there is no way to know it is the same. `now` is stored as the date Snout saw each change, in seconds since 1970.
     pub fn refresh(&mut self, volume: u8, listing: &Listing, now: u32) {
         let root = self.volumes[volume as usize].root;
         let mut known = self.inside(volume);
@@ -1086,12 +1086,12 @@ impl Catalog {
         }
     }
 
-    /// Põe em dia um item que continua com o mesmo nome no mesmo lugar.
+    /// Brings up to date an item that still has the same name in the same place.
     fn renew(&mut self, item: u32, mut data: Data, now: u32) {
         let before = self.facts(item);
         let mut is_new = (data.created, data.attributes) != (before.created, before.attributes);
         if self.is_dir(item) {
-            // A data dela muda com o que entra e sai, e isso não é uma mudança dela.
+            // Its date changes with what goes in and out, and that is not a change of its own.
             data.size = before.size;
         } else {
             is_new |= (data.size, data.modified) != (before.size, before.modified);
@@ -1102,7 +1102,7 @@ impl Catalog {
         self.grow(self.parent(item), data.size as i64 - before.size as i64);
     }
 
-    /// Tudo o que há num volume além da raiz, pela pasta e pelo nome. O nome inteiro não é guardado, porque um número de 64 bits já separa os que estão numa pasta.
+    /// Everything in a volume besides the root, by folder and name. The whole name is not kept, because a 64-bit number is already enough to tell apart those in one folder.
     fn inside(&self, volume: u8) -> HashMap<(u32, u64), u32> {
         let v = self.view();
         let info = &v.volumes[volume as usize];
@@ -1149,7 +1149,7 @@ impl Catalog {
         builder.push(name, entry)
     }
 
-    /// Traz as mudanças do volume até agora. Devolve `false` se o diário foi recriado ou já descartou parte do que faltava, caso em que só uma leitura completa resolve.
+    /// Brings the changes of the volume up to now. Returns `false` if the journal was recreated or has already discarded part of what was missing, in which case only a full read solves it.
     #[cfg(windows)]
     pub fn follow(&mut self, volume: usize, disk: &crate::volume::Volume) -> io::Result<bool> {
         let journal = disk.journal()?;
@@ -1171,7 +1171,7 @@ impl Catalog {
     }
 }
 
-/// Um índice à parte, só com o que acabou de chegar. Serve para ser somado ao outro, e o arquivo dele some junto.
+/// A separate index, with only what has just arrived. It serves to be added to the other, and its file goes away with it.
 pub struct Fresh {
     catalog: Option<Catalog>,
     path: PathBuf,
@@ -1197,7 +1197,7 @@ impl Fresh {
 
 impl Drop for Fresh {
     fn drop(&mut self) {
-        // Nesta ordem, porque o Windows não apaga um arquivo mapeado.
+        // In this order, because Windows does not delete a mapped file.
         self.catalog = None;
         _ = std::fs::remove_file(&self.path);
     }

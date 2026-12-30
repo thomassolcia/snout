@@ -1,4 +1,4 @@
-//! O desenho de um menu aberto e onde fica cada linha dele. As medidas e as cores são as do Windows, em `window/popup.rs`.
+//! The drawing of an open menu and where each of its lines is. The measures and colors are those of Windows, in `window/popup.rs`.
 
 use super::canvas::{Area, Canvas};
 use super::letters::{Letters, Style, letter};
@@ -7,43 +7,43 @@ use super::signs::sign;
 use snout::design::*;
 use snout::palette::Palette;
 
-/// Como uma linha mostra que está valendo.
+/// How a line shows that it is in effect.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Mark {
-    /// Não mostra, porque só faz alguma coisa.
+    /// Does not show it, because it only does something.
     #[default]
     Never,
-    /// Liga e desliga.
+    /// Turns on and off.
     Check,
-    /// Uma entre várias.
+    /// One among several.
     Dot,
 }
 
-/// O que acontece com a linha escolhida.
+/// What happens with the chosen line.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Then {
-    /// Um risco.
+    /// A separator.
     #[default]
     Rule,
-    /// Um aviso no lugar das linhas que o menu teria.
+    /// A notice in place of the lines the menu would have.
     Note,
     Do(Command),
     Open(Vec<Piece>),
 }
 
-/// Uma linha de menu.
+/// A menu line.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Piece {
-    /// Com o `&` antes da letra que a escolhe pelo teclado.
+    /// With `&` before the letter that chooses it from the keyboard.
     pub label: String,
-    /// O atalho ou, nos favoritos, o filtro.
+    /// The shortcut or, in favorites, the filter.
     pub keys: String,
-    /// Zero para nenhum.
+    /// Zero for none.
     pub symbol: u16,
     pub mark: Mark,
     pub is_on: bool,
     pub is_off: bool,
-    /// A que o duplo clique faz.
+    /// The one a double click does.
     pub is_first: bool,
     pub then: Then,
 }
@@ -53,7 +53,7 @@ impl Piece {
         self.then == Then::Rule
     }
 
-    /// Se dá para escolher.
+    /// Whether it can be chosen.
     pub fn is_open(&self) -> bool {
         !self.is_off && matches!(self.then, Then::Do(_) | Then::Open(_))
     }
@@ -66,14 +66,14 @@ impl Piece {
         }
     }
 
-    /// A letra que escolhe a linha, em minúscula.
+    /// The letter that chooses the line, in lowercase.
     pub fn letter(&self) -> Option<char> {
         let (label, at) = shown(&self.label);
         label[at?..].chars().next()?.to_lowercase().next()
     }
 }
 
-/// O texto como ele aparece e onde está a letra que o escolhe. Um `&` de verdade vem dobrado.
+/// The text as it appears and where the letter that chooses it is. A real `&` comes doubled.
 pub fn shown(label: &str) -> (String, Option<usize>) {
     let (mut out, mut at) = (String::new(), None);
     let mut letters = label.chars();
@@ -96,19 +96,19 @@ const RULE: i32 = SMALL + HAIR;
 
 pub struct Popup {
     pub pieces: Vec<Piece>,
-    /// A linha apontada.
+    /// The pointed line.
     pub at: Option<usize>,
-    /// A linha do submenu que está aberto.
+    /// The line of the submenu that is open.
     pub inside: Option<usize>,
-    /// Um número só dele, e onde ele deve estar na janela, a 100%.
+    /// A number of its own, and where it should be in the window, at 100%.
     pub born: u32,
     pub corner: (i32, i32),
-    /// O tamanho que ele quer ter, sem contar a ampliação da tela.
+    /// The size it wants to be, not counting the screen's scale.
     pub size: (i32, i32),
-    /// O que ele conseguiu, em pontos da tela, e quanto já rolou.
+    /// What it got, in screen pixels, and how much it has scrolled.
     pub room: (i32, i32),
     pub top: i32,
-    /// A altura de todas as linhas juntas.
+    /// The height of all the lines together.
     whole: i32,
     places: [i32; 3],
 }
@@ -120,7 +120,7 @@ impl Popup {
         let step = |is_there: bool| if is_there { SYMBOL + SMALL } else { 0 };
         let symbol = MARGIN + step(has_marks);
         let places = [MARGIN, symbol, symbol + step(has_symbols)];
-        // As larguras são medidas no tamanho em que as letras vão aparecer, porque elas não crescem todas por igual.
+        // The widths are measured at the size the letters will appear in, because they do not all grow equally.
         let letter = letter(zoom, LIST_TEXT);
         let mut wide = |text: &str, style| {
             let run = letters.measure_as(text, letter, style);
@@ -155,7 +155,7 @@ impl Popup {
         }
     }
 
-    /// Onde está cada linha, em pontos da tela, contando o que já rolou.
+    /// Where each line is, in screen pixels, counting what has already scrolled.
     pub fn area(&self, at: usize, zoom: u32) -> Area {
         let above: i32 = self.pieces[..at].iter().map(high).sum();
         let top = px(zoom, TIGHT + above) - self.top;
@@ -170,7 +170,7 @@ impl Popup {
         })
     }
 
-    /// Rola até a linha apontada aparecer inteira.
+    /// Scrolls until the pointed line shows whole.
     pub fn follow(&mut self, zoom: u32) {
         if let Some(at) = self.at {
             let edge = px(zoom, TIGHT);
@@ -185,7 +185,7 @@ impl Popup {
         self.top = (self.top + by).clamp(0, (self.whole - self.room.1).max(0));
     }
 
-    /// A linha seguinte ou a anterior que não é um risco. Do fim volta para o começo.
+    /// The next line or the previous one that is not a separator. From the end it goes back to the start.
     pub fn step(&mut self, is_down: bool) {
         let count = self.pieces.len();
         let mut at = self.at;
@@ -204,7 +204,7 @@ impl Popup {
         }
     }
 
-    /// A linha que tem esta letra, a partir da apontada. `true` se é a única.
+    /// The line that has this letter, starting from the pointed one. `true` if it is the only one.
     pub fn find(&self, letter: char) -> Option<(usize, bool)> {
         let count = self.pieces.len();
         let start = self.at.map_or(0, |at| at + 1);
@@ -246,7 +246,7 @@ impl Popup {
             if back != p.back {
                 canvas.round(body, scale(ROUND) as f32, back);
             } else if is_at {
-                // Uma linha apagada não muda de cor, e quem anda pelo teclado se perderia nela.
+                // A disabled line does not change color, and someone moving with the keyboard would get lost on it.
                 canvas.outline(body, scale(ROUND) as f32, hair as f32, p.line);
             }
             let cell = |left: i32| Area::new(scale(left), area.y, scale(SYMBOL), area.h);
@@ -264,7 +264,7 @@ impl Popup {
             let (label, chosen) = shown(&piece.label);
             let run = letters.measure_as(&label, letter, piece.style());
             letters.draw(canvas, &run, letter, (left, base), |_| ink);
-            // O risco embaixo da letra só aparece para quem está usando o teclado.
+            // The underline of the letter only appears for someone using the keyboard.
             if let Some(start) = chosen.filter(|_| has_keys) {
                 let len = label[start..].chars().next().map_or(0, char::len_utf8);
                 let (from, to) = (run.at(start), run.at(start + len));
@@ -294,12 +294,12 @@ fn high(piece: &Piece) -> i32 {
     if piece.is_rule() { RULE } else { ROW }
 }
 
-/// De uma tela a 100% para a que está em uso, com a ampliação em 120 avos.
+/// From a screen at 100% to the one in use, with the scale in 120ths.
 pub fn px(zoom: u32, value: i32) -> i32 {
     (value * zoom as i32 + 60).div_euclid(120)
 }
 
-/// As cores de uma linha: o fundo, o texto, o símbolo, a marca e o atalho.
+/// The colors of a line: the background, the text, the symbol, the mark and the shortcut.
 fn colors(p: &Palette, piece: &Piece, is_at: bool) -> [u32; 5] {
     if !piece.is_open() {
         [p.back, p.muted, p.line, p.line, p.muted]
@@ -335,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn setas_pulam_os_riscos_e_dao_a_volta() {
+    fn arrows_skip_separators_and_wrap_around() {
         let mut menu = popup();
         let mut seen = Vec::new();
         for is_down in [true, true, true, true, false, false] {
@@ -346,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn letra_repetida_passa_de_uma_linha_para_a_outra() {
+    fn repeated_letter_moves_from_one_line_to_the_other() {
         let mut menu = popup();
         assert_eq!(menu.find('a'), Some((0, false)));
         menu.at = Some(0);
@@ -355,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_que_nao_cabe_rola_ate_a_linha() {
+    fn menu_that_does_not_fit_scrolls_to_the_line() {
         let mut menu = popup();
         menu.room.1 = 40;
         for is_down in [true, true, true, true, false] {
@@ -369,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn linhas_nao_deixam_buraco_em_nenhuma_ampliacao() {
+    fn lines_leave_no_gap_at_any_scale() {
         let mut letters = Letters::open("sans").unwrap();
         for zoom in [120, 150, 180, 210, 240, 300] {
             let pieces = vec![line("um"), Piece::default(), line("dois"), line("três")];

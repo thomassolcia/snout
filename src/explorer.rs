@@ -1,6 +1,6 @@
-//! A linha "Pesquisar aqui com o Snout" no botão direito das pastas do Explorer.
+//! The "Pesquisar aqui com o Snout" line in the right-click menu of Explorer folders.
 //!
-//! Ela é só um registro na conta da pessoa, que o Explorer lê na hora de montar o menu. Nada do Snout fica carregado dentro dele, então quem não usa não paga por isso e quem usa também não.
+//! It is just a registry entry in the user's account, which Explorer reads when building the menu. Nothing of Snout stays loaded inside it, so whoever doesn't use it doesn't pay for it and whoever does doesn't either.
 
 use crate::pipe::wide;
 use crate::text::text;
@@ -11,12 +11,12 @@ use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
 
-/// Uma versão de teste não mexe no Explorer de ninguém.
-const CLASSES: &str = match option_env!("SNOUT_CHAVE") {
+/// A test version does not touch anyone's Explorer.
+const CLASSES: &str = match option_env!("SNOUT_KEY") {
     Some(_) if cfg!(debug_assertions) => r"Software\Snout-teste-explorer",
     _ => r"Software\Classes",
 };
-/// Uma pasta, o espaço vazio dentro de uma pasta aberta e um disco.
+/// A folder, the empty space inside an open folder and a disk.
 const PLACES: [&str; 3] = [
     r"Directory\shell\Snout",
     r"Directory\Background\shell\Snout",
@@ -32,7 +32,7 @@ fn check(result: u32) -> io::Result<()> {
 
 fn set(key: &str, name: &str, value: &str) -> io::Result<()> {
     let (key, name, value) = (wide(key), wide(name), wide(value));
-    // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
+    // SAFETY: the texts end in zero and the data has the size given.
     check(unsafe {
         let size = value.len() as u32 * 2;
         let (key, name, value) = (key.as_ptr(), name.as_ptr(), value.as_ptr());
@@ -44,10 +44,10 @@ fn remove(classes: &str) -> io::Result<()> {
     let mut result = Ok(());
     for place in PLACES {
         let key = wide(&format!(r"{classes}\{place}"));
-        // SAFETY: o nome termina em zero.
+        // SAFETY: the name ends in zero.
         match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) } {
             ERROR_FILE_NOT_FOUND => {}
-            // Uma que não saia não segura as outras.
+            // One that doesn't go does not hold back the others.
             code => result = result.and(check(code)),
         }
     }
@@ -60,7 +60,7 @@ fn put(classes: &str, program: &Path) -> io::Result<()> {
         let key = format!(r"{classes}\{place}");
         set(&key, "MUIVerb", text().explorer_line)?;
         set(&key, "Icon", &format!("\"{program}\""))?;
-        // O `%V` é a pasta nos três lugares. No espaço vazio o `%1` não existe.
+        // The `%V` is the folder in all three places. In the empty space the `%1` does not exist.
         let line = format!("\"{program}\" -path \"%V\"");
         set(&format!(r"{key}\command"), "", &line)?;
     }
@@ -70,7 +70,7 @@ fn put(classes: &str, program: &Path) -> io::Result<()> {
 fn has(classes: &str) -> bool {
     PLACES.iter().any(|place| {
         let key = wide(&format!(r"{classes}\{place}\command"));
-        // SAFETY: o nome termina em zero, e a chamada sem destino só diz se o valor existe.
+        // SAFETY: the name ends in zero, and the call without a destination only says whether the value exists.
         let result = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,
@@ -86,12 +86,12 @@ fn has(classes: &str) -> bool {
     })
 }
 
-/// Se a linha está no menu desta pessoa.
+/// Whether the line is in the menu of this user.
 pub fn is_on() -> bool {
     has(CLASSES)
 }
 
-/// Põe a linha no menu ou a tira. Se não der para pôr em todos os lugares, não fica em nenhum.
+/// Puts the line in the menu or removes it. If it can't be put in all the places, it stays in none.
 pub fn turn(is_on: bool) -> io::Result<()> {
     if !is_on {
         return remove(CLASSES);
@@ -103,7 +103,7 @@ pub fn turn(is_on: bool) -> io::Result<()> {
     done
 }
 
-/// Tira a linha na desinstalação, porque o programa que ela abre deixa de existir. A de um Snout que esteja em outra pasta também não funcionaria mais, já que o serviço é um só.
+/// Removes the line on uninstall, because the program it opens ceases to exist. That of a Snout in another folder would not work anymore either, since there is only one service.
 pub(crate) fn forget() -> io::Result<()> {
     remove(CLASSES)
 }
@@ -116,7 +116,7 @@ mod tests {
     fn read(key: &str, name: &str) -> String {
         let (key, name) = (wide(key), wide(name));
         let (mut units, mut size) = ([0u16; 512], 1024);
-        // SAFETY: os textos terminam em zero e o tamanho informado é o do destino.
+        // SAFETY: the texts end in zero and the size given is that of the destination.
         check(unsafe {
             let to = units.as_mut_ptr().cast();
             let (key, name, any) = (key.as_ptr(), name.as_ptr(), std::ptr::null_mut());
@@ -135,13 +135,13 @@ mod tests {
     }
 
     #[test]
-    fn linha_entra_nos_tres_lugares_e_sai_sem_levar_as_dos_outros() {
+    fn line_goes_in_the_three_places_and_leaves_others_alone() {
         let classes = format!(r"Software\snout-teste-explorer-{}", std::process::id());
         let program = Path::new(r"C:\Program Files\Snout\snout.exe");
         let other = format!(r"{classes}\Directory\shell\Outro\command");
         set(&other, "", "outro.exe").unwrap();
         assert!(!has(&classes));
-        // Ligar duas vezes não pode deixar nada para trás.
+        // Turning it on twice must not leave anything behind.
         for _ in 0..2 {
             put(&classes, program).unwrap();
             assert!(has(&classes));
@@ -156,19 +156,19 @@ mod tests {
         assert_eq!(read(&other, ""), "outro.exe");
         remove(&classes).unwrap();
         let key = wide(&classes);
-        // SAFETY: o nome termina em zero.
+        // SAFETY: the name ends in zero.
         check(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) }).unwrap();
     }
 
     #[test]
-    fn pasta_do_explorer_vira_a_busca_dela() {
+    fn explorer_folder_becomes_its_search() {
         let classes = format!(r"Software\snout-teste-linha-{}", std::process::id());
         put(&classes, Path::new(r"C:\Program Files\Snout\snout.exe")).unwrap();
         let line = read(&format!(r"{classes}\{}\command", PLACES[0]), "");
         let key = wide(&classes);
-        // SAFETY: o nome termina em zero.
+        // SAFETY: the name ends in zero.
         check(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) }).unwrap();
-        // De um disco o Explorer manda a barra no fim, e ela não pode escapar as aspas.
+        // For a disk Explorer sends the backslash at the end, and it must not escape the quotes.
         for (folder, search) in [
             (r"C:\Meus dados", r#""C:\Meus dados\""#),
             (r"D:\", r#""D:\""#),

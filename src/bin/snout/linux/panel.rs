@@ -1,4 +1,4 @@
-//! A ajuda, o Sobre e os avisos, que abrem por cima da lista. No Windows cada um é uma janela, e aqui são desenhados na nossa, que assim não depende de como cada área de trabalho arruma as janelas pequenas.
+//! Help, About and the notices, which open on top of the list. On Windows each one is a window, and here they are drawn in ours, which this way does not depend on how each desktop arranges small windows.
 
 mod options;
 
@@ -17,62 +17,62 @@ use snout::palette::Palette;
 use snout::protocol::Row;
 use snout::text::{Lesson, Text, text};
 
-/// O que fica sempre embaixo: os botões e o espaço em volta deles.
+/// What always stays at the bottom: the buttons and the space around them.
 const FOOT: i32 = BUTTON + LARGE + EDGE;
-/// O que sobra da ajuda para as duas colunas.
+/// What is left of the help for the two columns.
 const HELP_ROOM: i32 = HELP_WIDE - EDGE * 2;
 
-/// O que fazer quando a pessoa aperta alguma coisa.
+/// What to do when the user presses something.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     Close,
-    /// Escreve isto no campo de busca.
+    /// Writes this into the search field.
     Search(String),
     Go(Action, Vec<Row>),
-    /// Fica sem tecla para abrir o Snout.
+    /// Is left with no shortcut to open Snout.
     Unbind,
-    /// Copia ou move, com o que fazer com os nomes repetidos já decidido.
+    /// Copies or moves, with what to do about repeated names already decided.
     Carry(Job),
-    /// O botão principal de uma tela em que se escreve, uma caixa dela e os botões da lista.
+    /// The main button of a screen where something is typed, one of its checkboxes and the buttons of the list.
     Give,
     Toggle(usize),
     Pick,
     Add,
     Drop,
-    /// Deixa um comando sem tecla, e devolve a ele ou a todos as de fábrica. O último diz se a pessoa já confirmou.
+    /// Leaves a command without a shortcut, and gives it or all of them back the default ones. The last one says whether the user has already confirmed.
     Unset,
     Restore,
     RestoreAll(bool),
-    /// Sobe ou desce a linha escolhida, e pergunta em que pasta pôr o favorito dela.
+    /// Moves the chosen line up or down, and asks which folder to put its favorite in.
     Shift(bool),
     File,
-    /// Lê todos os discos de novo.
+    /// Reads all the disks again.
     Again,
-    /// Abre no navegador a busca que ele faz.
+    /// Opens in the browser the search that the browser does.
     Browse,
-    /// Mostra outra parte das Opções, ou abre a tela que faz isto por cima dela.
+    /// Shows another part of the Options, or opens the screen that does this on top of it.
     Section(usize),
     Open(Command),
 }
 
-/// Quantas linhas uma lista mostra, e com quantas ela ainda serve numa janela baixa.
+/// How many lines a list shows, and with how many it is still usable in a short window.
 const LISTED: i32 = 8;
 const LISTED_LEAST: i32 = 3;
-/// Nas listas que existem para ser percorridas, e não para conferir o que vai mudar.
+/// In the lists that exist to be gone through, and not to check what is going to change.
 const LISTED_LONG: i32 = 12;
-/// Com menos que isto para o nome e a pasta, a data sai da linha. A lista já está em ordem de data.
+/// With less than this for the name and the folder, the date leaves the line. The list is already in date order.
 const MIDDLE_LEAST: i32 = 320;
 
 enum What {
-    /// Um aviso, com os botões da direita para a esquerda a partir do principal.
+    /// A notice, with the buttons from right to left starting with the main one.
     Words {
         title: String,
         body: String,
         buttons: Vec<(String, Answer)>,
     },
-    /// A tecla que guarda um favorito, se há uma.
+    /// The shortcut that saves a favorite, if there is one.
     Help(Option<String>),
-    /// A combinação que abre o Snout, e o que se sabe dela.
+    /// The shortcut that opens Snout, and what is known about it.
     Key {
         shown: String,
         notes: String,
@@ -81,7 +81,7 @@ enum What {
     Form(Box<Form>),
 }
 
-/// Um texto já no lugar dele, contando do canto do painel.
+/// A text already in its place, counting from the corner of the panel.
 struct Line {
     text: String,
     area: Area,
@@ -90,7 +90,7 @@ struct Line {
     is_muted: bool,
 }
 
-/// O que há num lugar em que o teclado para.
+/// What there is at a place where the keyboard stops.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Place {
     Example,
@@ -98,27 +98,27 @@ pub enum Place {
     Input(usize),
     Check(usize),
     List,
-    /// O campo que recebe uma combinação de teclas.
+    /// The field that receives a shortcut.
     Catch,
-    /// Uma parte das Opções, e uma das bolinhas de uma escolha.
+    /// A part of the Options, and one of the radio buttons of a choice.
     Section(usize),
     Radio(usize),
 }
 
-/// O que se pode apertar.
+/// What can be pressed.
 struct Spot {
     kind: Place,
     label: String,
     area: Area,
     answer: Answer,
-    /// O que um exemplo acha, ao lado dele.
+    /// What an example finds, beside it.
     meaning: Option<(String, Area)>,
-    /// Fica sempre embaixo, mesmo com o resto rolando.
+    /// Always stays at the bottom, even with the rest scrolling.
     is_foot: bool,
     is_off: bool,
 }
 
-/// O mesmo, para quem ouve a janela.
+/// The same, for whoever listens to the window.
 pub struct Shown<'a> {
     pub kind: Place,
     pub label: &'a str,
@@ -129,33 +129,33 @@ pub struct Shown<'a> {
 
 pub struct Panel {
     what: What,
-    /// Onde ele está na janela.
+    /// Where it is in the window.
     pub area: Area,
     lines: Vec<Line>,
     spots: Vec<Spot>,
     badge: Option<Area>,
-    /// O campo que mostra a combinação.
+    /// The field that shows the shortcut.
     field: Option<Area>,
-    /// Onde se diz o que há de errado com o que está escrito.
+    /// Where it says what is wrong with what is written.
     news: Option<Area>,
-    /// O que o teclado está apontando, e se foi ele que apontou.
+    /// What the keyboard is pointing at, and whether it was what pointed.
     at: usize,
     has_keys: bool,
     top: i32,
-    /// O que fica parado em cima, com o resto rolando.
+    /// What stays fixed at the top, with the rest scrolling.
     head: i32,
-    /// A altura do que rola e o lugar que há para isso.
+    /// The height of what scrolls and the room there is for it.
     whole: i32,
     room: i32,
     zoom: u32,
 }
 
-/// Uma linha de exemplo que serve aqui, com a barra daqui. O que depende de letra de disco fica de fora.
+/// An example line that works here, with the slash used here. What depends on a disk letter is left out.
 fn example(line: &str) -> Option<String> {
     (!line.contains("c:")).then(|| line.replace('\\', "/"))
 }
 
-/// O contorno do teclado numa caixa ou numa bolinha. Ele vai em volta do texto também, porque âmbar encostado em âmbar não se vê.
+/// The keyboard outline on a checkbox or a radio button. It goes around the text too, because amber touching amber cannot be seen.
 fn focus(b: &mut Brush, area: Area) {
     let (aside, color) = (b.px(TIGHT), b.p.accent);
     let around = Area::new(area.x - aside, area.y, area.w + aside, area.h);
@@ -164,7 +164,7 @@ fn focus(b: &mut Brush, area: Area) {
 
 type Example = (String, &'static str);
 
-/// Os grupos de exemplos que valem neste sistema.
+/// The groups of examples that apply on this system.
 fn lessons(t: &Text) -> Vec<(&'static str, Vec<Example>)> {
     let of = |lesson: &Lesson| {
         let examples = lesson.examples.iter();
@@ -206,7 +206,7 @@ impl Panel {
         })
     }
 
-    /// `shown` é a combinação, ou nada se não houver nenhuma.
+    /// `shown` is the shortcut, or nothing if there is none.
     pub fn key(shown: Option<String>, notes: String) -> Self {
         Self::new(What::Key {
             has_one: shown.is_some(),
@@ -237,7 +237,7 @@ impl Panel {
         }
     }
 
-    /// Leva o teclado ao primeiro campo ou, sem nenhum, à lista.
+    /// Takes the keyboard to the first field or, with none, to the list.
     pub fn point_first(&mut self) {
         let find = |is_it: fn(&Place) -> bool| self.spots.iter().position(|spot| is_it(&spot.kind));
         let first = find(|kind| matches!(kind, Place::Input(_)));
@@ -252,7 +252,7 @@ impl Panel {
         }
     }
 
-    /// O que fazer com os que já existem no destino. O que não perde nada é o principal.
+    /// What to do with those that already exist at the destination. The one that loses nothing is the main one.
     pub fn clash([title, body]: [String; 2], job: &Job) -> Self {
         let t = text();
         let with = |clash| {
@@ -284,7 +284,7 @@ impl Panel {
         )
     }
 
-    /// O título, o texto e o botão que faz o que se pergunta.
+    /// The title, the text and the button that does what is being asked.
     pub fn question([title, body, go]: [&str; 3], answer: Answer) -> Self {
         Self::new(What::Words {
             title: title.to_owned(),
@@ -296,7 +296,7 @@ impl Panel {
         })
     }
 
-    /// Põe cada coisa no lugar, para uma janela deste tamanho em pontos.
+    /// Puts each thing in its place, for a window of this size in pixels.
     pub fn lay(&mut self, (wide, high): (i32, i32), letters: &mut Letters, zoom: u32) {
         (self.lines, self.spots) = Default::default();
         (self.badge, self.field, self.news) = (None, None, None);
@@ -341,7 +341,7 @@ impl Panel {
         });
     }
 
-    /// Os botões de baixo, com o principal na ponta direita.
+    /// The bottom buttons, with the main one at the right end.
     fn put_buttons(&mut self, all: Vec<(String, Answer)>, letters: &mut Letters, zoom: u32) {
         let s = |value: i32| px(zoom, value);
         let mut right = self.area.w - s(EDGE);
@@ -429,7 +429,7 @@ impl Panel {
         y + s(SMALL)
     }
 
-    /// Uma parte que não é um botão de baixo.
+    /// A part that is not a bottom button.
     fn put_spot(&mut self, kind: Place, label: &str, area: Area, answer: Answer) {
         self.spots.push(Spot {
             kind,
@@ -453,7 +453,7 @@ impl Panel {
         self.put(form.title.clone(), head, HEAD_TEXT, Style::Strong, false);
         y += s(HEAD + SMALL);
         let size = letter(zoom, SCREEN_TEXT);
-        // A lista fica com o que sobra da janela, e só abaixo do mínimo dela a tela inteira passa a rolar.
+        // The list gets what is left of the window, and only below its minimum does the whole screen start to scroll.
         let (mut listed, mut aside) = (None, 0);
         for part in &form.parts {
             match part {
@@ -477,7 +477,7 @@ impl Panel {
                         let run = letters.measure_as(form.inputs[at].title, size, Style::Strong);
                         run.wide() <= half as f32
                     };
-                    // Com a janela estreita ou outra fonte, um fica embaixo do outro.
+                    // With a narrow window or another font, one goes below the other.
                     if !(fits(*one) && fits(*two)) {
                         for at in [*one, *two] {
                             self.lay_input(&form, at, Area::new(left, y, wide, 0), letters, zoom);
@@ -529,7 +529,7 @@ impl Panel {
             let spare = (most - s(FOOT) - y - s(SMALL)) / s(ROW);
             let is_long = matches!(form.purpose, Purpose::Latest { .. } | Purpose::Columns(_));
             let most = if is_long { LISTED_LONG } else { LISTED };
-            // Os botões ao lado dela não passam dela.
+            // The buttons beside it do not go past it.
             let least = (aside - s(TIGHT) * 2 + s(ROW) - 1) / s(ROW);
             let rows = spare.clamp(LISTED_LEAST.max(least), most);
             let high = rows * s(ROW) + s(TIGHT) * 2;
@@ -554,7 +554,7 @@ impl Panel {
         y + s(SMALL)
     }
 
-    /// Os botões ao lado da lista, que cede a eles o lado direito. Devolve a altura de todos.
+    /// The buttons beside the list, which gives them its right side. Returns the height of all of them.
     fn lay_beside(&mut self, form: &Form, place: Area, letters: &mut Letters, zoom: u32) -> i32 {
         let s = |value: i32| px(zoom, value);
         let all = &form.list.beside;
@@ -581,7 +581,7 @@ impl Panel {
         y - s(SMALL) - place.y
     }
 
-    /// Uma caixa só ocupa o texto dela, e não a linha inteira. Devolve quanto ele pede.
+    /// A checkbox takes up only its text, not the whole line. Returns how much it asks for.
     fn lay_check(
         &mut self,
         form: &Form,
@@ -630,7 +630,7 @@ impl Panel {
         }
     }
 
-    /// O nome do comando, a tecla dele e os botões que a tiram e a devolvem.
+    /// The name of the command, its shortcut and the buttons that remove it and bring it back.
     fn lay_catch(&mut self, form: &Form, place: Area, letters: &mut Letters, zoom: u32) {
         let s = |value: i32| px(zoom, value);
         let Purpose::Shortcuts(board) = &form.purpose else {
@@ -685,7 +685,7 @@ impl Panel {
         y += s(HEAD + SMALL);
         let mut groups = lessons(t);
         let last = groups.pop();
-        // Numa janela estreita as duas colunas viram uma.
+        // In a narrow window the two columns become one.
         let is_double = room >= s(HELP_ROOM);
         let wide = if is_double {
             (room - s(EDGE)) / 2
@@ -702,7 +702,7 @@ impl Panel {
         if let Some((title, examples)) = last {
             y = self.lay_group((title, Vec::new()), Area::new(left, y, room, 0), zoom);
             y -= s(LARGE);
-            // Aqui o exemplo é comprido, e o que ele acha vem depois do fim dele.
+            // Here the example is long, and what it finds comes after its end.
             for (line, what) in examples {
                 let run = letters.measure(&line, letter(zoom, LIST_TEXT));
                 let mine = (run.wide().ceil() as i32 + s(SMALL) * 2).min(room);
@@ -732,12 +732,12 @@ impl Panel {
             }
         }
         self.put_buttons(vec![(t.close.to_owned(), Answer::Close)], letters, zoom);
-        // O principal é o primeiro que o teclado aponta.
+        // The main one is the first the keyboard points at.
         self.spots.rotate_right(1);
         y + s(SMALL)
     }
 
-    /// Um grupo de exemplos numa coluna. Devolve onde ele acaba, já com o espaço até o próximo.
+    /// A group of examples in a column. Returns where it ends, including the space to the next one.
     fn lay_group(&mut self, (title, examples): (&str, Vec<Example>), at: Area, zoom: u32) -> i32 {
         let s = |value: i32| px(zoom, value);
         let mut y = at.y;
@@ -791,13 +791,13 @@ impl Panel {
         })
     }
 
-    /// O que este lugar faz, ou nada se ele está apagado.
+    /// What this place does, or nothing if it is disabled.
     pub fn answer(&self, at: usize) -> Option<Answer> {
         let spot = self.spots.get(at).filter(|spot| !spot.is_off)?;
         Some(spot.answer.clone())
     }
 
-    /// O mesmo, para o mouse, que num campo ou na lista só aponta.
+    /// The same, for the mouse, which in a field or in the list only points.
     pub fn take(&mut self, at: usize) -> Option<Answer> {
         match self.kind(at)? {
             Place::Input(_) | Place::List | Place::Catch => None,
@@ -817,23 +817,23 @@ impl Panel {
         self.spots.iter().position(|spot| spot.kind == kind)
     }
 
-    /// Se este campo é o de uma senha.
+    /// Whether this field is that of a password.
     pub fn is_secret(&self, at: usize) -> bool {
         let input = self.as_form().and_then(|form| form.inputs.get(at));
         input.is_some_and(|input| input.field.is_secret)
     }
 
-    /// Se o teclado ficou num lugar que se apagou.
+    /// Whether the keyboard was left on a place that became disabled.
     pub fn is_lost(&self) -> bool {
         self.spots.get(self.at).is_some_and(|spot| spot.is_off)
     }
 
-    /// Leva o teclado a este lugar.
+    /// Takes the keyboard to this place.
     pub fn point(&mut self, at: usize) {
         self.at = at;
     }
 
-    /// O campo em que o teclado está, com o lugar do texto dele na janela.
+    /// The field the keyboard is in, with the place of its text in the window.
     pub fn pen(&self) -> Option<(&Field, Area)> {
         let spot = self.spots.get(self.at)?;
         let Place::Input(input) = spot.kind else {
@@ -855,7 +855,7 @@ impl Panel {
         Area::new(area.x + aside, area.y, area.w - aside * 2, area.h)
     }
 
-    /// Onde está a lista, e a linha dela nesta altura da janela.
+    /// Where the list is, and its line at this height of the window.
     fn listed(&self) -> Option<Area> {
         let spot = self.spots.iter().find(|spot| spot.kind == Place::List)?;
         Some(self.place(spot))
@@ -868,7 +868,7 @@ impl Panel {
         Some(list.top + at).filter(|to| at < list.room && *to < list.items.len())
     }
 
-    /// Onde cada linha da lista está na janela.
+    /// Where each line of the list is in the window.
     pub fn list_lines(&self) -> Vec<(usize, Area)> {
         let (Some(area), Some(form)) = (self.listed(), self.as_form()) else {
             return Vec::new();
@@ -883,7 +883,7 @@ impl Panel {
         shown.map(place).collect()
     }
 
-    /// A roda do mouse, que rola a lista se está em cima dela.
+    /// The mouse wheel, which scrolls the list if it is over it.
     pub fn wheel(&mut self, (x, y): (f32, f32), by: i32) {
         let is_on = self.listed().is_some_and(|area| area.has(x, y));
         let row = px(self.zoom, ROW);
@@ -897,7 +897,7 @@ impl Panel {
         }
     }
 
-    /// O título e o texto, para quem ouve a janela.
+    /// The title and the text, for whoever listens to the window.
     pub fn words(&self) -> (&str, &str) {
         match &self.what {
             What::Words { title, body, .. } => (title, body),
@@ -907,7 +907,7 @@ impl Panel {
         }
     }
 
-    /// A combinação que está no campo.
+    /// The shortcut that is in the field.
     pub fn combo(&self) -> Option<(&str, Area)> {
         match (&self.what, self.field) {
             (What::Key { shown, .. }, Some(field)) => Some((shown, self.moved(field))),
@@ -923,7 +923,7 @@ impl Panel {
         }
     }
 
-    /// O que se pode apertar, o que cada um acha e onde ele está.
+    /// What can be pressed, what each one finds and where it is.
     pub fn buttons(&self) -> impl Iterator<Item = Shown<'_>> {
         self.spots.iter().map(|spot| Shown {
             kind: spot.kind,
@@ -938,17 +938,17 @@ impl Panel {
         self.at
     }
 
-    /// Se quem apontou foi o teclado.
+    /// Whether the keyboard was what pointed.
     pub fn has_keys(&self) -> bool {
         self.has_keys
     }
 
-    /// O que o teclado está apontando.
+    /// What the keyboard is pointing at.
     pub fn chosen(&self) -> Option<Answer> {
         self.answer(self.at)
     }
 
-    /// Passa para o próximo ou o anterior, dando a volta, e rola até ele aparecer.
+    /// Goes to the next or the previous one, wrapping around, and scrolls until it shows.
     pub fn step(&mut self, is_down: bool) {
         let count = self.spots.len().max(1);
         for _ in 0..count {
@@ -962,20 +962,20 @@ impl Panel {
                 break;
             }
         }
-        // Quem chega a um campo pelo teclado o encontra marcado, pronto para ser trocado.
+        // Whoever gets to a field with the keyboard finds it selected, ready to be replaced.
         if let Some(field) = self.pen_mut() {
             field.mark_all();
         }
         self.follow();
     }
 
-    /// Leva o teclado à lista, ou a outro lugar de que só há um.
+    /// Takes the keyboard to the list, or to another place of which there is only one.
     pub fn point_to(&mut self, kind: Place) {
         self.at = self.find(kind).unwrap_or(self.at);
         self.follow();
     }
 
-    /// Foi o teclado que apontou, e o lugar tem de aparecer.
+    /// The keyboard was what pointed, and the place has to show.
     fn follow(&mut self) {
         self.has_keys = true;
         if let Some(spot) = self.spots.get(self.at).filter(|spot| !spot.is_foot) {
@@ -989,7 +989,7 @@ impl Panel {
         }
     }
 
-    /// `is_lit` diz se o cursor do texto está aceso agora.
+    /// `is_lit` says whether the text cursor is lit right now.
     pub fn draw(&self, b: &mut Brush, over: Option<usize>, down: Option<usize>, is_lit: bool) {
         let p = b.p;
         b.canvas.veil(p.back, VEIL);
@@ -997,7 +997,7 @@ impl Panel {
         b.outline(self.area, ROUND, HAIR, p.line);
         let whole = b.canvas.clip;
         let inside = self.area.inset(b.hair());
-        // Só o que rola pode ser cortado, em cima pelo que fica parado e embaixo pelos botões.
+        // Only what scrolls can be clipped, at the top by what stays fixed and at the bottom by the buttons.
         let rolling = Area {
             y: inside.y + self.head,
             h: self.room - b.hair() - self.head,
@@ -1006,7 +1006,7 @@ impl Panel {
         b.canvas.clip = rolling;
         let moved = |area: Area| self.moved(area);
         if let Some(field) = self.field.map(moved) {
-            // Ele ouve o teclado o tempo todo, e o traço diz isso.
+            // It listens to the keyboard all the time, and the line says so.
             b.field(field, true);
         }
         if let Some(badge) = self.badge.map(moved) {
@@ -1100,7 +1100,7 @@ impl Panel {
             let y = self.area.y + self.room;
             let line = Area::new(inside.x, y, inside.w, b.hair());
             b.canvas.fill(line, p.line);
-            // O quanto falta ver, no mesmo jeito da lista.
+            // How much is left to see, the same way as in the list.
             let (room, whole) = (self.room - self.head, self.whole - self.head);
             let part = |value: i32| (i64::from(value) * i64::from(room) / i64::from(whole)) as i32;
             let x = inside.right() - b.px(SCROLL) - b.px(TIGHT);
@@ -1129,7 +1129,7 @@ impl Panel {
         b.line(line, area, Ink::new(SCREEN_TEXT, p.text));
     }
 
-    /// `caret` é nada quando o teclado está em outro lugar, e aí o trecho marcado também não aparece.
+    /// `caret` is nothing when the keyboard is somewhere else, and then the selected stretch does not show either.
     fn draw_input(&self, b: &mut Brush, at: usize, typed: Area, area: Area, caret: Option<bool>) {
         let Some(input) = self.as_form().and_then(|form| form.inputs.get(at)) else {
             return;
@@ -1202,7 +1202,7 @@ impl Panel {
             let line = draw_ends(b, item, line, back);
             let front = if item.is_faint { back } else { front };
             let mut left = line;
-            // O caminho de cada comando começa na mesma coluna, seja qual for o tamanho da tecla dele.
+            // The path of each command starts in the same column, whatever the size of its shortcut.
             let keyed = item.key.as_ref().map_or(0, |key| {
                 let size = letter(b.zoom, LIST_TEXT);
                 let mine = b.letters.measure(key, size).wide().ceil() as i32;
@@ -1214,7 +1214,7 @@ impl Panel {
             if !item.more.is_empty() || item.state != State::About {
                 let spare = line.w - b.px(MARGIN);
                 left.w = match item.edges {
-                    // Uma pasta costuma ser mais comprida que um nome.
+                    // A folder is usually longer than a name.
                     Some(_) => spare * 2 / 5,
                     None => spare / 2,
                 };
@@ -1266,13 +1266,13 @@ impl Panel {
         b.round(thumb, SCROLL / 2, b.p.line);
     }
 
-    /// O botão principal, embaixo.
+    /// The main button, at the bottom.
     pub fn main(&self) -> usize {
         self.spots.iter().position(|spot| spot.is_foot).unwrap_or(0)
     }
 }
 
-/// A caixa de marcar, no começo da linha. Devolve quanto dela já foi usado.
+/// The checkbox, at the start of the line. Returns how much of it has been used.
 fn draw_box(b: &mut Brush, line: Area, is_on: bool, is_over: bool) -> i32 {
     let (p, side) = (b.p, b.px(BOX));
     let square = Area::new(line.x, line.y + (line.h - side) / 2, side, side);
@@ -1290,7 +1290,7 @@ fn draw_box(b: &mut Brush, line: Area, is_on: bool, is_over: bool) -> i32 {
     side + b.px(SMALL)
 }
 
-/// O que houve e quando, nas pontas da linha. Devolve o que sobra no meio.
+/// What happened and when, at the ends of the line. Returns what is left in the middle.
 fn draw_edges(b: &mut Brush, item: &Item, line: Area, color: u32) -> Area {
     let Some((event, when)) = &item.edges else {
         return line;
@@ -1316,7 +1316,7 @@ fn draw_edges(b: &mut Brush, item: &Item, line: Area, color: u32) -> Area {
     middle
 }
 
-/// O sistema de arquivos do disco e como ele está. Devolve o que sobra para o nome.
+/// The file system of the disk and how it is doing. Returns what is left for the name.
 fn draw_ends(b: &mut Brush, item: &Item, line: Area, color: u32) -> Area {
     let Some((system, standing)) = &item.ends else {
         return line;
@@ -1373,9 +1373,9 @@ mod tests {
         Letters::open("sans").unwrap()
     }
 
-    /// Um exemplo que não funciona ensina errado.
+    /// An example that does not work teaches wrong.
     #[test]
-    fn todo_exemplo_da_ajuda_e_entendido_aqui() {
+    fn every_help_example_is_understood_here() {
         let calendar = Calendar::now(Habits::default());
         let groups = lessons(text());
         assert_eq!(groups.len(), 5);
@@ -1392,7 +1392,7 @@ mod tests {
     }
 
     #[test]
-    fn painel_cabe_em_qualquer_janela() {
+    fn panel_fits_in_any_window() {
         let mut letters = letters();
         for zoom in [120, 180, 240] {
             for (wide, high) in [LEAST_SIZE, FIRST_SIZE, (1920, 1080)] {
@@ -1416,9 +1416,9 @@ mod tests {
         }
     }
 
-    /// O que se diz embaixo de uma lista cabe numa linha só, e as palavras da ponta direita também.
+    /// What is said below a list fits in a single line, and so do the words at the right end.
     #[test]
-    fn aviso_embaixo_da_lista_nunca_e_cortado() {
+    fn note_below_the_list_is_never_cut() {
         let mut letters = letters();
         for (t, zoom) in BOTH
             .into_iter()
@@ -1426,7 +1426,7 @@ mod tests {
         {
             let mut fits = |line: &str, size, wide: i32| {
                 let run = letters.measure(line, letter(zoom, size));
-                assert!(run.wide() <= px(zoom, wide) as f32, "{line} em {zoom}");
+                assert!(run.wide() <= px(zoom, wide) as f32, "{line} at {zoom}");
             };
             let disks = [
                 t.drives_asking_here,
@@ -1461,9 +1461,9 @@ mod tests {
         }
     }
 
-    /// Dois campos lado a lado dividem a largura, e o nome de cada um tem de caber na metade dele.
+    /// Two fields side by side split the width, and the name of each one has to fit in its half.
     #[test]
-    fn nome_de_campo_nunca_e_cortado() {
+    fn field_name_is_never_cut() {
         let mut letters = letters();
         for (names, zoom) in BOTH
             .map(|t| t.dates_names)
@@ -1495,7 +1495,7 @@ mod tests {
                 assert_eq!(named.len(), 2);
                 for line in &named {
                     let run = letters.measure_as(&line.text, letter(zoom, line.size), line.style);
-                    assert!(run.wide() <= line.area.w as f32, "{} em {zoom}", line.text);
+                    assert!(run.wide() <= line.area.w as f32, "{} at {zoom}", line.text);
                 }
                 let fields = panel
                     .spots
@@ -1509,7 +1509,7 @@ mod tests {
     }
 
     #[test]
-    fn teclado_passa_por_tudo_e_mostra_onde_esta() {
+    fn keyboard_goes_through_everything_and_shows_where_it_is() {
         let mut letters = letters();
         let mut panel = Panel::help(None);
         panel.lay(LEAST_SIZE, &mut letters, 120);

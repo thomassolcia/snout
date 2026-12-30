@@ -1,4 +1,4 @@
-//! A busca que abre os arquivos, do lado da janela. Aqui não há serviço que responda, e o programa destes testes não sabe ler nada: o que se confere é o que a janela faz com isso. A leitura de verdade está em `tests/peneira.rs`.
+//! The search that opens the files, on the window's side. Here there is no service to answer, and the program of these tests can't read anything: what is checked is what the window does with that. The real reading is in `tests/peneira.rs`.
 
 use super::*;
 use crate::linux::menu;
@@ -9,20 +9,20 @@ fn found(stage: &Stage, base: Option<u32>, has_news: bool) -> View {
     view
 }
 
-/// Espera a leitura parar, o que sem serviço é logo.
+/// Waits for the reading to stop, which without a service is soon.
 fn settle(stage: &Stage) {
     let start = Instant::now();
     while stage.window.is_growing() {
         assert!(
             start.elapsed() < Duration::from_secs(10),
-            "a leitura ficou esperando"
+            "the read was left waiting"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 #[test]
-fn leitura_que_nao_da_certo_e_dita_e_nao_passa_por_lista_vazia() {
+fn failed_read_is_said_and_does_not_pass_for_an_empty_list() {
     let t = text();
     let mut stage = Stage::new("dentro", 0);
     stage.window.write("conteúdo:nota");
@@ -32,15 +32,15 @@ fn leitura_que_nao_da_certo_e_dita_e_nao_passa_por_lista_vazia() {
     settle(&stage);
     assert_eq!(stage.window.explanation(), t.look_failed);
     assert!(stage.window.note().starts_with(t.look_failed));
-    // Outra busca esquece a leitura da anterior.
+    // Another search forgets the reading of the previous one.
     stage.window.write("nota");
     stage.window.view = Arc::new(found(&stage, None, false));
     assert_eq!(stage.window.explanation(), t.nothing);
 }
 
-/// Só começa a ler quem pediu isso, e o que mudou no disco espera a vez dele.
+/// Reading only starts for whoever asked for it, and what changed on disk waits its turn.
 #[test]
-fn leitura_so_comeca_quando_precisa() {
+fn reading_only_starts_when_needed() {
     let mut stage = Stage::new("dentro-quando", 0);
     for (search, base, is_wanted) in [
         ("nota", Some(3), false),
@@ -58,7 +58,11 @@ fn leitura_so_comeca_quando_precisa() {
     let mut old = found(&stage, Some(3), false);
     old.serial -= 1;
     stage.window.look_into(&old);
-    assert_eq!(stage.window.reading(), None, "a lista era de outra busca");
+    assert_eq!(
+        stage.window.reading(),
+        None,
+        "the list was from another search"
+    );
 
     let view = found(&stage, None, true);
     stage.window.look_into(&view);
@@ -68,13 +72,13 @@ fn leitura_so_comeca_quando_precisa() {
     assert_eq!(
         stage.window.inside.due,
         Some(due),
-        "a hora marcada não anda"
+        "the set time does not move"
     );
     assert!(stage.window.rest().is_some());
 }
 
 #[test]
-fn menu_poe_o_termo_com_o_cursor_entre_as_aspas() {
+fn menu_adds_the_term_with_the_caret_between_the_quotes() {
     let term = text().inside.1;
     let mut stage = Stage::new("dentro-menu", 0);
     stage.window.write("nota ");
@@ -86,7 +90,7 @@ fn menu_poe_o_termo_com_o_cursor_entre_as_aspas() {
     stage.window.wrote();
     let wanted = format!("nota {}lua\"", &term[..term.len() - 1]);
     assert_eq!(stage.window.field.text, wanted);
-    // Com um termo desses já no campo, só o teclado volta para lá.
+    // With such a term already in the field, only the keyboard goes back there.
     stage.window.run(menu::Command::Inside);
     assert_eq!(stage.window.field.text, wanted);
 }

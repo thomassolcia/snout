@@ -1,6 +1,6 @@
-//! O que um arquivo diz de si mesmo: a largura de uma foto, o artista de uma música, as páginas de um documento. E as somas de verificação, que dizem se dois arquivos são iguais por dentro.
+//! What a file says about itself: the width of a photo, the artist of a song, the pages of a document. And the checksums, which say whether two files are the same inside.
 //!
-//! No Windows quem lê é o sistema de propriedades dele, o mesmo das colunas do Explorer. Ele chama os leitores que cada programa instalou, então isto só roda num processo preso, que pode cair. No Linux quem lê é [`crate::media`], no mesmo processo à parte. Uma propriedade é pedida pelo nome que ela tem no Windows, como `System.Image.HorizontalSize`, e as que são daqui começam por `Snout.`.
+//! On Windows the reading is done by its property system, the same one behind Explorer's columns. It calls the readers each program installed, so this only runs in a caged process, which may crash. On Linux the reading is done by [`crate::media`], in the same separate process. A property is requested by the name it has on Windows, such as `System.Image.HorizontalSize`, and the ones that are our own start with `Snout.`.
 
 #[cfg(any(unix, test))]
 pub(crate) mod hash;
@@ -34,16 +34,16 @@ pub const MD5: &str = "Snout.MD5";
 pub const SHA1: &str = "Snout.SHA1";
 pub const SHA256: &str = "Snout.SHA256";
 
-/// Quantas vezes o item foi aberto pelo Snout e quando foi a última. Quem sabe é [`crate::runs`], e não o arquivo.
+/// How many times the item was opened through Snout and when the last time was. [`crate::runs`] is what knows, not the file.
 pub const RUNS: &str = "Snout.Runs";
 pub const LAST_RUN: &str = "Snout.LastRun";
 
-/// As que são daqui, na ordem dos nomes delas em [`Text::own_fields`].
+/// The ones that are our own, in the order of their names in [`Text::own_fields`].
 pub const OWN: [&str; 10] = [
     RUNS, LAST_RUN, WIDTH, HEIGHT, DIMENSIONS, BITRATE, CRC32, MD5, SHA1, SHA256,
 ];
 
-/// As que o índice já responde, com a ordem de cada uma. Ler de novo em cada arquivo daria o mesmo valor, bem mais devagar, e duas colunas iguais.
+/// The ones the index already answers, with the order of each. Reading again from each file would give the same value, much more slowly, and two identical columns.
 const IN_INDEX: [(&str, Order); 9] = [
     ("System.ItemNameDisplay", Order::Name),
     ("System.FileName", Order::Name),
@@ -56,30 +56,30 @@ const IN_INDEX: [(&str, Order); 9] = [
     ("System.FileAttributes", Order::Attributes),
 ];
 
-/// A ordem do índice que vale por esta propriedade, se houver uma.
+/// The index order that stands for this property, if there is one.
 pub fn in_index(field: &str) -> Option<Order> {
     let mut all = IN_INDEX.iter();
     all.find(|known| known.0.eq_ignore_ascii_case(field))
         .map(|known| known.1)
 }
 
-/// O maior nome de propriedade que alguém pode pedir, e quantas de uma vez.
+/// The longest property name anyone may ask for, and how many at once.
 pub const LONGEST: usize = 200;
 pub const MOST: usize = 40;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Value {
-    /// O arquivo não tem essa propriedade.
+    /// The file does not have this property.
     #[default]
     None,
     Number(f64),
-    /// Em segundos desde 1970, como as datas do índice.
+    /// In seconds since 1970, like the index's dates.
     Date(u64),
     Text(String),
 }
 
 impl Value {
-    /// A ordem de uma coluna. Quem não tem a propriedade fica no fim nas duas direções, senão ordenar as fotos pela data esconderia todas embaixo do resto.
+    /// The order of a column. Whatever lacks the property goes to the end in both directions, otherwise sorting photos by date would hide them all below the rest.
     pub fn compare(&self, other: &Self, is_descending: bool) -> Ordering {
         let rank = |value: &Self| match value {
             Self::Number(_) => 0,
@@ -101,7 +101,7 @@ impl Value {
     }
 }
 
-/// Um valor e como ele aparece na lista, que quem formata é o Windows.
+/// A value and how it shows up in the list, which Windows is the one to format.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fact {
     pub value: Value,
@@ -151,7 +151,7 @@ impl Fact {
     }
 }
 
-/// Uma propriedade daqui junta as do sistema que querem dizer a mesma coisa: a largura de uma foto tem um nome, e a de um vídeo, outro. As que não são daqui vão direto para `one`.
+/// One of our own properties joins the system ones that mean the same thing: the width of a photo has one name, and that of a video another. The ones that are not ours go straight to `one`.
 fn joined(field: &str, one: &dyn Fn(&str) -> Fact) -> Fact {
     let first = |fields: [&str; 2]| {
         let mut all = fields.into_iter().map(one);
@@ -185,10 +185,10 @@ pub fn is_run(field: &str) -> bool {
     [RUNS, LAST_RUN].contains(&field)
 }
 
-/// O que há para mostrar das aberturas. A data vai sem texto, porque quem a escreve é a janela, como nas outras datas dela.
+/// What there is to show about the openings. The date goes without text, because the window is what writes it, as with its other dates.
 pub fn run_fact(field: &str, run: Run) -> Fact {
     if run == Run::default() {
-        // Zero é uma resposta: `aberturas:0` acha o que nunca foi aberto.
+        // Zero is an answer: `aberturas:0` finds what has never been opened.
         let is_count = field == RUNS;
         return Fact {
             value: if is_count {
@@ -212,13 +212,13 @@ pub fn run_fact(field: &str, run: Run) -> Fact {
     }
 }
 
-/// O nome para o título da coluna. `None` se for uma do Windows, que só ele sabe dizer.
+/// The name for the column title. `None` if it is a Windows one, which only Windows can tell.
 pub fn own_name(t: &Text, field: &str) -> Option<&'static str> {
     let at = OWN.iter().position(|own| *own == field)?;
     Some(t.own_fields[at])
 }
 
-/// Se vale a pena abrir um arquivo deste tipo atrás desta propriedade. Sem isto, ordenar o disco pela largura abriria cada programa e cada texto dele.
+/// Whether it is worth opening a file of this type for this property. Without this, sorting the disk by width would open every program and every text file on it.
 pub fn may_have(field: &str, name: &[u8], is_dir: bool) -> bool {
     if is_dir && (is_sum(field) || OWN.contains(&field)) {
         return false;
@@ -235,7 +235,7 @@ pub fn may_have(field: &str, name: &[u8], is_dir: bool) -> bool {
     !is_media || matches!(kind, Kind::Picture | Kind::Video | Kind::Audio)
 }
 
-/// As dimensões num número só, para comparar e ordenar pelo tamanho da imagem. A fração desempata: 1920 por 1080 e 1080 por 1920 têm a mesma área e não são iguais.
+/// The dimensions in a single number, to compare and sort by image size. The fraction breaks ties: 1920 by 1080 and 1080 by 1920 have the same area and are not equal.
 pub fn area(wide: f64, tall: f64) -> f64 {
     wide * tall + wide / f64::from(1 << 20)
 }
@@ -245,7 +245,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn valores_passam_inteiros_de_um_processo_para_o_outro() {
+    fn values_pass_whole_from_one_process_to_the_other() {
         let facts = [
             Fact::default(),
             Fact::text("ação 🎉".into()),
@@ -269,7 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn quem_nao_tem_a_propriedade_fica_no_fim() {
+    fn items_without_the_property_go_to_the_end() {
         let text = |t: &str| Value::Text(t.into());
         let mut values = vec![Value::None, text("b"), text("Á"), Value::None, text("c")];
         values.sort_by(|a, b| a.compare(b, false));
@@ -288,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn so_abre_quem_pode_ter_a_propriedade() {
+    fn only_opens_what_may_have_the_property() {
         assert!(may_have(WIDTH, b"a.jpg", false) && may_have(WIDTH, b"a.MKV", false));
         assert!(!may_have(WIDTH, b"a.rs", false) && !may_have(WIDTH, b"a.jpg", true));
         assert!(!may_have("System.Music.Artist", b"a.exe", false));

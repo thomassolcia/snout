@@ -1,4 +1,4 @@
-//! Mede as buscas num índice já gravado, sem precisar de administrador nem de disco nenhum: `tempos <índice> [busca...]`. Serve para comparar duas versões do motor no mesmo índice.
+//! Times the searches on an already saved index, without needing administrator or any disk: `tempos <índice> [busca...]`. It is for comparing two versions of the engine on the same index.
 
 use snout::catalog::Catalog;
 use snout::search::{Order, Query};
@@ -27,7 +27,7 @@ const SEARCHES: &[&str] = &[
 fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((index, searches)) = args.split_first() else {
-        eprintln!("uso: tempos <índice> [busca...]");
+        eprintln!("usage: timings <index> [search...]");
         std::process::exit(2);
     };
     let catalog = Catalog::open(Path::new(index))?;
@@ -35,7 +35,7 @@ fn main() -> std::io::Result<()> {
         [] => SEARCHES.to_vec(),
         some => some.iter().map(String::as_str).collect(),
     };
-    // O melhor tempo é o que menos depende do que mais a máquina está fazendo.
+    // The best time is the one that depends least on what else the machine is doing.
     let best = |f: &dyn Fn()| {
         let times = (0..61).map(|_| {
             let start = Instant::now();
@@ -44,17 +44,17 @@ fn main() -> std::io::Result<()> {
         });
         times.fold(f64::MAX, f64::min)
     };
-    println!("{} itens", catalog.view().items);
+    println!("{} items", catalog.view().items);
     for text in searches {
         let query = Query::parse(text);
         let found = catalog.search(&query).len();
         let time = best(&|| _ = catalog.search(&query).page(0..50));
-        println!("{text:>24}: {found:>7} em {time:>6.2} ms");
+        println!("{text:>24}: {found:>7} in {time:>6.2} ms");
     }
     let all = catalog.search(&Query::parse(""));
     for order in Order::ALL {
         let time = best(&|| _ = catalog.sorted(&all, order));
-        println!("  ordenar tudo por {order:?}: {time:.1} ms");
+        println!("  sorting everything by {order:?}: {time:.1} ms");
     }
     Ok(())
 }

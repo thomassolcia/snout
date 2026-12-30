@@ -1,6 +1,6 @@
-//! A árvore de discos e pastas à esquerda da lista. Escolher uma pasta escreve o caminho dela no campo de busca, e mexer no campo leva a árvore até a pasta que está escrita lá.
+//! The tree of disks and folders to the left of the list. Picking a folder writes its path in the search field, and editing the field takes the tree to the folder written there.
 //!
-//! Só existe enquanto o painel está aberto. As linhas que aparecem ficam numa lista só, cada uma com a profundidade dela, e o caminho se monta subindo por elas. Um nível é lido quando se abre e esquecido quando se fecha, então abrir de novo sempre mostra o que há no disco.
+//! It only exists while the pane is open. The lines that show are in a single list, each with its depth, and the path is built by going up through them. A level is read when it is opened and forgotten when it is closed, so opening again always shows what is on disk.
 
 use super::super::branches::{self, Root};
 use super::super::brush::{Brush, Ink};
@@ -14,15 +14,15 @@ use crate::within;
 use snout::memory::give_back;
 use std::ops::Range;
 
-/// O que cada linha é.
+/// What each line is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
-    /// A primeira linha, que solta a busca.
+    /// The first line, which unpins the search.
     Everything,
     Home,
     Disk,
     Folder,
-    /// A que diz quantas pastas não couberam no nível.
+    /// The one that says how many folders didn't fit in the level.
     Rest,
 }
 
@@ -40,29 +40,29 @@ impl Part {
 
 #[derive(Clone, Debug)]
 pub struct Line {
-    /// Continua o mesmo enquanto ela existir, mesmo que outras entrem antes dela.
+    /// Stays the same as long as it exists, even if others come in before it.
     pub id: u32,
     pub part: Part,
     pub name: String,
     pub depth: u16,
-    /// Se há o que abrir, e se já está aberto.
+    /// Whether there is something to open, and whether it is already open.
     pub opens: bool,
     pub is_open: bool,
 }
 
-/// O que uma leitura trouxe.
+/// What a read brought.
 #[derive(Debug)]
 pub enum Arrival {
     Roots(Vec<Root>),
-    /// A linha que se abriu, as pastas do nível e quantas ficaram de fora.
+    /// The line that was opened, the folders of the level and how many were left out.
     Level(u32, Vec<Branch>, usize),
 }
 
-/// Onde está a pasta que se procura na árvore.
+/// Where the folder being looked for is in the tree.
 #[derive(Debug, PartialEq)]
 enum Step {
     Here(usize),
-    /// A última que já existe, e que precisa ser aberta para continuar.
+    /// The last one that already exists, and that has to be opened to go on.
     Open(usize),
     Nowhere,
 }
@@ -70,17 +70,17 @@ enum Step {
 #[derive(Debug, Default)]
 pub struct Folders {
     pub lines: Vec<Line>,
-    /// O caminho de cada linha por onde a árvore começa.
+    /// The path of each line where the tree starts.
     roots: Vec<(u32, String)>,
     born: u32,
     chosen: Option<u32>,
-    /// Quanto ela já rolou, em pontos, para baixo e para o lado.
+    /// How far it has scrolled, in pixels, down and sideways.
     top: f64,
     left: i32,
-    /// A pasta escrita no campo, e se a árvore ainda está abrindo os níveis até ela.
+    /// The folder written in the field, and whether the tree is still opening the levels down to it.
     goal: Option<String>,
     is_going: bool,
-    /// As linhas cujas pastas estão sendo lidas.
+    /// The lines whose folders are being read.
     reading: Vec<u32>,
 }
 
@@ -115,7 +115,7 @@ impl Folders {
         self.at(self.chosen?)
     }
 
-    /// As linhas que estão dentro desta, em qualquer profundidade.
+    /// The lines that are inside this one, at any depth.
     fn inside(&self, at: usize) -> Range<usize> {
         let (start, depth) = (at + 1, self.lines[at].depth);
         let len = self.lines[start..].iter().position(|l| l.depth <= depth);
@@ -127,7 +127,7 @@ impl Folders {
         self.lines[..at].iter().rposition(|line| line.depth < depth)
     }
 
-    /// O caminho da pasta de uma linha. `None` na primeira, que é de todas.
+    /// The path of a line's folder. `None` on the first one, which stands for all.
     pub fn path(&self, at: usize) -> Option<String> {
         let (mut names, mut at) = (Vec::new(), at);
         loop {
@@ -141,7 +141,7 @@ impl Folders {
         }
     }
 
-    /// Tira as linhas de dentro desta. A marca que estava em alguma delas passa para esta.
+    /// Removes the lines inside this one. The mark that was on one of them passes to this one.
     fn close(&mut self, at: usize) {
         let id = self.lines[at].id;
         let gone: Vec<Line> = self.lines.drain(self.inside(at)).collect();
@@ -154,7 +154,7 @@ impl Folders {
     }
 
     fn put_level(&mut self, id: u32, all: Vec<Branch>, left: usize) {
-        // Uma linha que saiu da árvore durante a leitura já não está na espera.
+        // A line that left the tree during the read is no longer in the waiting list.
         let Some(place) = self.reading.iter().position(|now| *now == id) else {
             return;
         };
@@ -174,7 +174,7 @@ impl Folders {
         self.lines.splice(at + 1..at + 1, new);
     }
 
-    /// Acerta os começos sem fechar os que continuam ali.
+    /// Fixes up the starting points without closing those that are still there.
     fn put_roots(&mut self, new: Vec<Root>) {
         let old = std::mem::take(&mut self.roots);
         let mut now = vec![self.lines[0].clone()];
@@ -198,7 +198,7 @@ impl Folders {
     }
 
     fn find(&self, goal: &str) -> Step {
-        // A pasta da pessoa está dentro da raiz, e o começo mais comprido é o mais perto.
+        // The user's home folder is inside the root, and the longest starting point is the closest.
         let roots = self.roots.iter().filter(|(_, path)| goal.starts_with(path));
         let root = roots.max_by_key(|(_, path)| path.len());
         let Some((Some(mut at), path)) = root.map(|(id, path)| (self.at(*id), path)) else {
@@ -225,7 +225,7 @@ impl Folders {
         Step::Here(at)
     }
 
-    /// A linha a `by` desta, pulando a que só diz quantas faltam.
+    /// The line `by` away from this one, skipping the one that only says how many are missing.
     fn walk(&self, by: i64) -> Option<usize> {
         let last = self.lines.len() as i64 - 1;
         let Some(now) = self.chosen() else {
@@ -243,7 +243,7 @@ impl Folders {
 }
 
 impl Window {
-    /// Abre ou fecha o painel, conforme o que a pessoa escolheu.
+    /// Opens or closes the pane, according to what the user chose.
     pub(super) fn show_folders(&mut self) {
         let is_on = self.tastes.has(Taste::Folders) && self.suits(Command::Taste(Taste::Folders));
         if is_on == self.folders.is_some() {
@@ -265,14 +265,14 @@ impl Window {
         std::thread::spawn(move || post.send(News::Folders(job())));
     }
 
-    /// Procura de novo por onde a árvore começa, porque um pendrive pode ter chegado ou saído.
+    /// Looks again for where the tree starts, because a USB stick may have arrived or left.
     pub(super) fn reread_roots(&self) {
         if self.folders.is_some() {
             self.read_folders(|| Arrival::Roots(branches::roots()));
         }
     }
 
-    /// Põe na árvore o que uma leitura trouxe.
+    /// Puts in the tree what a read brought.
     pub(super) fn grown(&mut self, arrival: Arrival) {
         let Some(tree) = &mut self.folders else {
             return;
@@ -292,9 +292,9 @@ impl Window {
         }
     }
 
-    /// Leva a árvore até a pasta que o campo diz agora.
+    /// Takes the tree to the folder the field says now.
     pub(super) fn follow_folders(&mut self) {
-        // Com o campo inteiro sendo uma expressão, um caminho ali é só um pedaço dela.
+        // With the whole field being a regular expression, a path there is only a piece of it.
         let is_regex = self.settings.manners.has(Manner::Regex);
         let Some(tree) = &mut self.folders else {
             return;
@@ -312,7 +312,7 @@ impl Window {
         };
         let step = match &tree.goal {
             None => Step::Here(0),
-            // Os discos ainda não chegaram.
+            // The disks haven't arrived yet.
             Some(_) if tree.roots.is_empty() => return tree.is_going = true,
             Some(goal) => tree.find(goal),
         };
@@ -323,13 +323,13 @@ impl Window {
                 tree.chosen = Some(tree.lines[at].id);
                 self.bring_folder(at);
             }
-            // Marcar outra pasta diria que a busca está presa nela.
+            // Marking another folder would say the search is pinned to it.
             Step::Nowhere => tree.chosen = None,
             Step::Open(at) => self.open_folder(at),
         }
     }
 
-    /// Pede as pastas de dentro de uma linha, se elas já não estiverem a caminho.
+    /// Asks for the folders inside a line, if they aren't on the way already.
     fn open_folder(&mut self, at: usize) {
         let Some(tree) = &mut self.folders else {
             return;
@@ -355,7 +355,7 @@ impl Window {
         };
         if tree.lines[at].is_open {
             tree.close(at);
-            // Fechada no meio do caminho, ela não pode se abrir de novo sozinha.
+            // Closed halfway there, it can't open again on its own.
             tree.is_going = false;
             self.is_dirty = true;
             self.hold_folders();
@@ -364,7 +364,7 @@ impl Window {
         }
     }
 
-    /// A pessoa escolheu uma pasta: o limite antigo sai do campo e o novo entra.
+    /// The user picked a folder: the old limit leaves the field and the new one goes in.
     pub(super) fn pick_folder(&mut self, at: usize) {
         let Some(tree) = &mut self.folders else {
             return;
@@ -383,7 +383,7 @@ impl Window {
         self.search();
     }
 
-    /// Um clique na linha que já estava marcada só busca de novo se a busca estiver presa em outro lugar.
+    /// A click on the line that was already marked only searches again if the search is pinned somewhere else.
     pub(super) fn click_folder(&mut self, at: usize) {
         self.focus = Focus::Folders;
         let Some(tree) = &self.folders else { return };
@@ -393,7 +393,7 @@ impl Window {
         }
     }
 
-    /// Uma tecla com o teclado na árvore. Devolve se ela era daqui.
+    /// A key with the keyboard on the tree. Returns whether it belonged here.
     pub(super) fn key_in_folders(&mut self, key: &Pressed) -> bool {
         let Some(tree) = &self.folders else {
             return false;
@@ -442,13 +442,13 @@ impl Window {
         true
     }
 
-    // O lugar e o desenho.
+    // The place and the drawing.
 
     pub fn has_folders(&self) -> bool {
         self.folders.is_some()
     }
 
-    /// Segura a rolagem dentro da árvore. Sem lugar para ela na janela, o teclado volta ao campo.
+    /// Holds the scrolling inside the tree. With no room for it in the window, the keyboard goes back to the field.
     pub fn hold_folders(&mut self) {
         if self.places.tree.w == 0 && self.focus == Focus::Folders {
             self.focus = Focus::Field;
@@ -460,7 +460,7 @@ impl Window {
         }
     }
 
-    /// Rola até a linha aparecer, também para o lado: uma pasta funda ficaria marcada sem ninguém ver qual é.
+    /// Scrolls until the line shows, sideways too: a deep folder would be marked without anyone seeing which one it is.
     fn bring_folder(&mut self, at: usize) {
         let row = f64::from(self.px(ROW));
         let (start, end) = self.folder_ends(at);
@@ -475,7 +475,7 @@ impl Window {
         self.hold_folders();
     }
 
-    /// De onde até onde vai uma linha, contando a seta e o símbolo, a partir da borda da árvore.
+    /// Where a line starts and ends, counting the arrow and the symbol, from the edge of the tree.
     fn folder_ends(&self, at: usize) -> (i32, i32) {
         let Some(tree) = &self.folders else {
             return (0, 0);
@@ -488,12 +488,12 @@ impl Window {
         (start, start + lead + wide.ceil() as i32)
     }
 
-    /// A largura em que os nomes aparecem.
+    /// The width in which the names show.
     fn folder_room(&self) -> i32 {
         self.folder_area(0).w - self.px(SMALL)
     }
 
-    /// O corpo de uma linha.
+    /// The body of a line.
     fn folder_area(&self, at: usize) -> Area {
         let (all, row) = (self.places.tree, self.px(ROW));
         let top = self.folders.as_ref().map_or(0.0, |tree| tree.top);
@@ -504,7 +504,7 @@ impl Window {
         Area::new(all.x + tight, y as i32, wide, row - self.px(HAIR))
     }
 
-    /// Por onde a árvore rola, ao lado da borda que se puxa.
+    /// Where the tree scrolls, beside the edge you drag.
     pub(super) fn folders_track(&self) -> Area {
         let (all, wide) = (self.places.tree, self.px(SMALL));
         Area::new(all.right() - wide * 2, all.y, wide, all.h)
@@ -538,7 +538,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// A borda da direita, que muda a largura da árvore.
+    /// The right edge, which changes the width of the tree.
     pub(super) fn drag_folders_grip(&mut self) {
         let room = self.dots().0 - self.places.pane.w;
         let wanted = (self.mouse.0 + self.grab) as i32;
@@ -548,7 +548,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Se o mouse está em cima da árvore, que rola separada da lista.
+    /// Whether the mouse is over the tree, which scrolls separately from the list.
     pub(super) fn is_on_folders(&self) -> bool {
         self.places.tree.has(self.mouse.0, self.mouse.1)
     }
@@ -599,7 +599,7 @@ impl Window {
         })
     }
 
-    /// Se o nome desta linha não aparece inteiro, e por isso precisa de uma dica.
+    /// Whether the name on this line doesn't show whole, and so needs a tooltip.
     pub(super) fn is_folder_cut(&self, at: usize) -> bool {
         let (start, end) = self.folder_ends(at);
         start < 0 || end > self.folder_room()
@@ -614,7 +614,7 @@ impl Window {
         [line.name.clone()].into_iter().chain(path).collect()
     }
 
-    /// As linhas que aparecem agora.
+    /// The lines that show now.
     pub(super) fn seen_folders(&self) -> Range<usize> {
         let Some(tree) = &self.folders else {
             return 0..0;
@@ -625,7 +625,7 @@ impl Window {
         first..(last.ceil() as usize).min(tree.lines.len())
     }
 
-    /// Onde está na tela o que se diz a um leitor de tela sobre uma linha.
+    /// Where on screen is what is told to a screen reader about a line.
     pub(super) fn folder_place(&self, at: usize) -> Area {
         self.real(self.folder_area(at))
     }

@@ -1,22 +1,22 @@
-//! O que a árvore de pastas tem de igual no Windows e no Linux. Como cada um lê um nível está em `window/branches.rs` e em `linux/branches.rs`.
+//! What the folder tree has in common on Windows and on Linux. How each one reads a level is in `window/branches.rs` and in `linux/branches.rs`.
 
 use crate::reader::fit;
 
-/// Quantas pastas cabem num nível. O resto vira uma linha que diz quantas são, porque ninguém acha nada rolando milhares delas.
+/// How many folders fit in a level. The rest becomes a line saying how many there are, because nobody finds anything by scrolling through thousands of them.
 pub const MOST: usize = 5000;
-/// Até quantas pastas por nível se abre uma a uma para saber se há outras dentro, e quantas entradas se olha em cada. Passou disso, supõe-se que há.
+/// Up to how many folders per level are opened one by one to know whether there are others inside, and how many entries are looked at in each. Past that, it is assumed there are.
 pub const PEEKS: usize = 300;
 pub const GLANCE: usize = 2000;
 
-/// Uma pasta de um nível da árvore.
+/// A folder of one level of the tree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Branch {
     pub name: String,
-    /// Se há outras pastas dentro dela.
+    /// Whether there are other folders inside it.
     pub opens: bool,
 }
 
-/// Quanto rolar para uma linha que vai de `start` a `end` caber em `room`. Sem lugar para ela inteira, vale o começo.
+/// How much to scroll for a line going from `start` to `end` to fit in `room`. With no room for all of it, the start wins.
 pub fn aside(start: i32, end: i32, room: i32) -> i32 {
     if start < 0 {
         start
@@ -25,7 +25,7 @@ pub fn aside(start: i32, end: i32, room: i32) -> i32 {
     }
 }
 
-/// Quanto ocupam a árvore e o painel do arquivo, cada um de um lado da lista. Numa janela estreita demais para os três quem some é a árvore, porque a pasta escolhida continua escrita no campo.
+/// How much the tree and the file pane take, each on one side of the list. In a window too narrow for the three, the tree is the one that goes, because the chosen folder is still written in the search field.
 pub fn share(
     room: i32,
     tree: Option<i32>,
@@ -48,17 +48,17 @@ mod tests {
     const LEASTS: [i32; 3] = [TREE_LEAST, PANE_LEAST, LIST_LEAST];
 
     #[test]
-    fn os_tres_dividem_a_janela_e_a_arvore_e_a_primeira_a_sair() {
+    fn the_three_share_the_window_and_the_tree_leaves_first() {
         let sides = |room, tree, pane| share(room, tree, pane, LEASTS);
         assert_eq!(sides(1100, None, None), [0, 0]);
         assert_eq!(sides(1100, Some(240), None), [240, 0]);
         assert_eq!(sides(1100, Some(240), Some(320)), [240, 320]);
         assert_eq!(sides(1100, None, Some(900)), [0, 780]);
-        // Quem foi puxado demais cede, e a lista fica com o mínimo dela.
+        // Whoever was pulled too far gives way, and the list keeps its minimum.
         assert_eq!(sides(1100, Some(900), None), [780, 0]);
         assert_eq!(sides(1100, Some(900), Some(320)), [460, 320]);
         assert_eq!(sides(1100, Some(240), Some(900)), [160, 620]);
-        // Na menor janela a árvore cabe com a lista, mas não com os dois.
+        // In the smallest window the tree fits with the list, but not with both.
         let least = LEAST_SIZE.0;
         assert_eq!(sides(least, Some(240), None), [240, 0]);
         assert_eq!(sides(least, Some(240), Some(200)), [0, 200]);
@@ -77,12 +77,12 @@ mod tests {
     }
 
     #[test]
-    fn linha_funda_rola_para_o_lado_ate_o_nome_aparecer() {
+    fn deep_line_scrolls_sideways_until_the_name_shows() {
         assert_eq!(aside(10, 100, 200), 0);
         assert_eq!(aside(150, 260, 200), 60);
-        // O nome não cabe inteiro, e o começo dele é que interessa.
+        // The name does not fit whole, and its start is what matters.
         assert_eq!(aside(150, 900, 200), 150);
-        // De volta a uma linha rasa, que ficou para trás à esquerda.
+        // Back to a shallow line, which was left behind on the left.
         assert_eq!(aside(-90, 40, 200), -90);
         assert_eq!(aside(-90, 900, 200), -90);
     }

@@ -1,6 +1,6 @@
-//! Compara o motor com o Everything que estiver aberto: mesmos itens, tamanhos, datas e quantidade de achados.
+//! Compares the engine with whatever Everything is open: same items, sizes, dates and number of hits.
 //!
-//! `comparar everything` só conversa com o Everything e não precisa de administrador. Com buscas depois, mostra o que ele acha em cada uma, para ver como ele as entende. `comparar buscas <índice>` abre um índice já gravado, segue o diário e confere só as buscas, as da lista daqui ou as que vierem depois. `comparar tudo <índice>` abre um índice já gravado, segue o diário e faz a comparação completa, inclusive criando e apagando arquivos numa pasta de teste.
+//! `comparar everything` only talks to Everything and does not need administrator. With searches after it, shows what it finds for each one, to see how it understands them. `comparar buscas <índice>` opens an already saved index, follows the journal and checks only the searches, those of the list here or the ones that come after. `comparar tudo <índice>` opens an already saved index, follows the journal and does the full comparison, including creating and deleting files in a test folder.
 
 #[cfg(not(windows))]
 fn main() {}
@@ -12,12 +12,12 @@ fn main() -> std::io::Result<()> {
     match args[..] {
         ["everything"] => compare::everything_only(),
         ["everything", ref searches @ ..] => compare::ask(searches),
-        ["buscas", index] => compare::searches(index, compare::WORDS),
-        ["buscas", index, ref searches @ ..] => compare::searches(index, searches),
-        ["tudo", index] => compare::all(index),
+        ["searches", index] => compare::searches(index, compare::WORDS),
+        ["searches", index, ref searches @ ..] => compare::searches(index, searches),
+        ["all", index] => compare::all(index),
         _ => {
             eprintln!(
-                "uso: comparar everything [busca...] | comparar buscas <índice> [busca...] | comparar tudo <índice>"
+                "usage: compare everything [search...] | compare searches <index> [search...] | compare all <index>"
             );
             std::process::exit(2);
         }
@@ -26,7 +26,7 @@ fn main() -> std::io::Result<()> {
 
 #[cfg(windows)]
 mod everything {
-    //! O protocolo de mensagens do Everything, publicado no SDK dele.
+    //! Everything's message protocol, published in its SDK.
 
     use std::cell::RefCell;
     use std::io;
@@ -63,27 +63,27 @@ mod everything {
 
     unsafe extern "system" fn receive(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         if msg == WM_COPYDATA {
-            // SAFETY: o Windows garante a estrutura e os bytes dela durante a mensagem.
+            // SAFETY: Windows guarantees the structure and its bytes during the message.
             unsafe {
                 let data = &*(l as *const COPYDATASTRUCT);
                 if data.dwData == REPLY as usize {
                     let bytes =
                         std::slice::from_raw_parts(data.lpData.cast(), data.cbData as usize);
                     ANSWER.set(Some(bytes.to_vec()));
-                    // Mensagem enviada é entregue sem que `GetMessageW` volte, então esta aqui serve só para acordá-lo.
+                    // A sent message is delivered without `GetMessageW` returning, so this one is only there to wake it.
                     PostMessageW(window, WM_APP, 0, 0);
                 }
             }
             return 1;
         }
-        // SAFETY: repassa os mesmos argumentos recebidos.
+        // SAFETY: passes on the same arguments it received.
         unsafe { DefWindowProcW(window, msg, w, l) }
     }
 
     impl Everything {
         pub fn connect() -> io::Result<Self> {
-            let class = wide("snout_comparar");
-            // SAFETY: as cadeias terminam em zero e vivem até o fim das chamadas.
+            let class = wide("snout_compare");
+            // SAFETY: the strings are zero-terminated and live until the calls end.
             unsafe {
                 let info = WNDCLASSW {
                     lpfnWndProc: Some(receive),
@@ -108,7 +108,7 @@ mod everything {
                 if window.is_null() {
                     return Err(io::Error::last_os_error());
                 }
-                // Rodando como administrador, a resposta de um programa comum seria barrada.
+                // Running as administrator, the reply from an ordinary program would be blocked.
                 ChangeWindowMessageFilterEx(
                     window,
                     WM_COPYDATA,
@@ -118,7 +118,7 @@ mod everything {
                 let name = wide("EVERYTHING_TASKBAR_NOTIFICATION");
                 let target = FindWindowW(name.as_ptr(), std::ptr::null());
                 if target.is_null() {
-                    return Err(io::Error::other("o Everything não está aberto"));
+                    return Err(io::Error::other("Everything is not open"));
                 }
                 Ok(Self { window, target })
             }
@@ -144,7 +144,7 @@ mod everything {
                 lpData: message.as_ptr() as *mut _,
             };
             ANSWER.set(None);
-            // SAFETY: `SendMessageW` só volta depois que o destino copiou os dados. A resposta chega na nossa janela, nesta mesma thread.
+            // SAFETY: `SendMessageW` only returns after the target has copied the data. The reply arrives at our window, on this same thread.
             unsafe {
                 SendMessageW(
                     self.target,
@@ -159,7 +159,7 @@ mod everything {
                         return Err(io::Error::last_os_error());
                     }
                     if msg.message == WM_TIMER {
-                        return Err(io::Error::other("o Everything não respondeu em 10 s"));
+                        return Err(io::Error::other("Everything did not answer in 10 s"));
                     }
                     DispatchMessageW(&msg);
                 }
@@ -172,7 +172,7 @@ mod everything {
             Ok(u32_at(&self.ask(text, 0, 0, FULL_PATH)?, 0) as usize)
         }
 
-        /// Lista tudo em partes, para o Everything não precisar montar uma resposta gigante.
+        /// Lists everything in parts, so Everything does not have to build one giant reply.
         pub fn list(&self, text: &str) -> io::Result<Vec<Item>> {
             const PART: u32 = 20_000;
             let mut out = Vec::new();
@@ -249,7 +249,7 @@ mod compare {
         "c:\\users\\",
         "d:",
         "microsoft dll",
-        // O Everything só sabe o tamanho das pastas se alguém ligar essa opção nele, então a comparação é entre arquivos.
+        // Everything only knows the size of folders if someone turns that option on in it, so the comparison is between files.
         "file: size:0",
         "file: size:<1kb",
         "file: size:>1gb",
@@ -305,7 +305,7 @@ mod compare {
         let other = Everything::connect()?;
         for text in searches {
             let found = other.list(text)?;
-            println!("{text}\n  {} itens", found.len());
+            println!("{text}\n  {} items", found.len());
             for item in found.iter().take(20) {
                 println!("  {}", item.path);
             }
@@ -319,11 +319,11 @@ mod compare {
         for word in WORDS {
             let count = other.count(word)?;
             let time = timed(|| _ = other.count(word));
-            println!("{word:>16}: {count:>7} itens, {time:.2} ms");
+            println!("{word:>16}: {count:>7} items, {time:.2} ms");
         }
         let start = Instant::now();
         let all = other.list("")?;
-        println!("listagem de {} itens em {:.2?}", all.len(), start.elapsed());
+        println!("listed {} items in {:.2?}", all.len(), start.elapsed());
         for item in all.iter().step_by(all.len() / 5 + 1) {
             println!("  {item:?}");
         }
@@ -347,7 +347,7 @@ mod compare {
     fn follow(catalog: &mut Catalog, disks: &[Volume]) -> io::Result<()> {
         for (i, disk) in disks.iter().enumerate() {
             if !catalog.follow(i, disk)? {
-                return Err(io::Error::other("o diário não cobre mais o índice"));
+                return Err(io::Error::other("the journal no longer covers the index"));
             }
         }
         Ok(())
@@ -379,7 +379,7 @@ mod compare {
         let start = Instant::now();
         follow(&mut catalog, &disks)?;
         println!(
-            "diário em dia em {:.2?}, {} mudanças",
+            "journal caught up in {:.2?}, {} changes",
             start.elapsed(),
             catalog.pending()
         );
@@ -392,7 +392,7 @@ mod compare {
         other: &Everything,
         words: &[&str],
     ) -> io::Result<()> {
-        println!("\n== rapidez e quantidade de achados (mediana de 15)");
+        println!("\n== speed and number of results (median of 15)");
         for word in words {
             follow(catalog, disks)?;
             let query = Query::parse(word);
@@ -400,18 +400,18 @@ mod compare {
             let theirs = other.count(word)?;
             let our_time = timed(|| _ = catalog.search(&query).page(0..50));
             let their_time = timed(|| _ = other.count(word));
-            let mark = if ours == theirs { "" } else { "  <- difere" };
+            let mark = if ours == theirs { "" } else { "  <- differs" };
             println!(
-                "{word:>16}: {ours:>7} em {our_time:>6.2} ms | Everything {theirs:>7} em {their_time:>6.2} ms{mark}"
+                "{word:>16}: {ours:>7} in {our_time:>6.2} ms | Everything {theirs:>7} in {their_time:>6.2} ms{mark}"
             );
         }
         let hits = catalog.search(&Query::parse(""));
         for order in [Order::Path, Order::Size, Order::Modified] {
             let time = timed(|| _ = catalog.sorted(&hits, order));
-            println!("  ordenar {} itens por {order:?}: {time:.1} ms", hits.len());
+            println!("  sorting {} items by {order:?}: {time:.1} ms", hits.len());
         }
 
-        println!("\n== o que explica as quantidades diferentes");
+        println!("\n== what explains the different counts");
         for word in words {
             let theirs = other.list(word)?;
             follow(catalog, disks)?;
@@ -436,7 +436,7 @@ mod compare {
             let real: Vec<_> = missing.iter().filter(|p| on_disk(p).is_some()).collect();
             let ghosts: Vec<_> = extra.iter().filter(|p| on_disk(p).is_none()).collect();
             println!(
-                "{word:>16}: só deles {} (existem no disco: {}), só nossos {} (não existem: {})",
+                "{word:>16}: only theirs {} (on the disk: {}), only ours {} (not on the disk: {})",
                 missing.len(),
                 real.len(),
                 extra.len(),
@@ -444,11 +444,11 @@ mod compare {
             );
             real.iter()
                 .take(5)
-                .for_each(|p| println!("      falta {p}"));
+                .for_each(|p| println!("      missing {p}"));
             ghosts
                 .iter()
                 .take(5)
-                .for_each(|p| println!("      sobra {p}"));
+                .for_each(|p| println!("      extra {p}"));
         }
         Ok(())
     }
@@ -459,7 +459,7 @@ mod compare {
         let other = Everything::connect()?;
         compare_searches(&mut catalog, &disks, &other, WORDS)?;
 
-        println!("\n== itens, tamanhos e datas");
+        println!("\n== items, sizes and dates");
         follow(&mut catalog, &disks)?;
         let before = rows(&catalog);
         let theirs = other.list("")?;
@@ -467,27 +467,27 @@ mod compare {
         let after = rows(&catalog);
         compare(&before, &after, theirs);
 
-        println!("\n== mudanças ao vivo");
+        println!("\n== live changes");
         live(&mut catalog, &disks, index)?;
 
-        println!("\n== índice acompanhado contra uma leitura nova do disco");
-        let fresh_path = index.with_extension("novo-disco.snout");
-        // Criados logo antes da leitura: parte deles ainda não deve estar gravada na MFT.
-        let hurried = index.with_file_name("snout-teste-pressa");
+        println!("\n== followed index against a fresh read of the disk");
+        let fresh_path = index.with_extension("new-disk.snout");
+        // Created right before the read: some of them should not be written to the MFT yet.
+        let hurried = index.with_file_name("snout-test-rush");
         fs::create_dir_all(&hurried)?;
         for i in 0..500 {
-            fs::write(hurried.join(format!("apressado-qzxk-{i}.txt")), "x")?;
+            fs::write(hurried.join(format!("hurried-qzxk-{i}.txt")), "x")?;
         }
         let start = Instant::now();
         index_volumes(&fresh_path, &letters)?;
-        println!("  leitura completa em {:.2?}", start.elapsed());
+        println!("  full read in {:.2?}", start.elapsed());
         let mut fresh = Catalog::open(&fresh_path)?;
-        let count = |catalog: &Catalog| catalog.search(&Query::parse("apressado-qzxk")).len();
+        let count = |catalog: &Catalog| catalog.search(&Query::parse("hurried-qzxk")).len();
         let before = count(&fresh);
         let start = Instant::now();
         follow(&mut fresh, &disks)?;
         println!(
-            "  arquivos criados logo antes: {before} de 500 na varredura, {} depois do diário ({:.2?}, {} mudanças)",
+            "  files created just before: {before} of 500 in the scan, {} after the journal ({:.2?}, {} changes)",
             count(&fresh),
             start.elapsed(),
             fresh.pending()
@@ -495,21 +495,21 @@ mod compare {
         fs::remove_dir_all(&hurried)?;
         follow(&mut catalog, &disks)?;
         follow(&mut fresh, &disks)?;
-        // Entre uma linha e outra acima o disco pode mudar, então a conferência usa o mesmo instante nos dois.
+        // Between one line above and the other the disk can change, so the check uses the same instant for both.
         follow(&mut catalog, &disks)?;
-        same("antes da fusão", &rows(&catalog), &rows(&fresh));
+        same("before the merge", &rows(&catalog), &rows(&fresh));
         let start = Instant::now();
         catalog = catalog.merge(index)?;
-        println!("  fusão em {:.2?}", start.elapsed());
+        println!("  merged in {:.2?}", start.elapsed());
         follow(&mut catalog, &disks)?;
         follow(&mut fresh, &disks)?;
         follow(&mut catalog, &disks)?;
-        same("depois da fusão", &rows(&catalog), &rows(&fresh));
+        same("after the merge", &rows(&catalog), &rows(&fresh));
         drop(fresh);
         fs::remove_file(fresh_path)
     }
 
-    /// Tipo, tamanho e data como o Windows informa agora. É o juiz quando os dois índices discordam.
+    /// Type, size and date as Windows reports them now. It is the judge when the two indexes disagree.
     fn on_disk(path: &str) -> Option<(bool, u64, u32)> {
         let path = if path.len() == 2 {
             format!("{path}\\")
@@ -535,7 +535,7 @@ mod compare {
             }
         }
         println!(
-            "    {title}: nós certos {ours}, Everything certo {theirs}, nenhum {none}, sem acesso {gone}"
+            "    {title}: we are right {ours}, Everything is right {theirs}, neither {none}, no access {gone}"
         );
     }
 
@@ -572,36 +572,39 @@ mod compare {
             .map(|(path, r)| (path, r.0))
             .collect();
         println!(
-            "  nosso: {} itens; Everything: {} ({folders} pastas)",
+            "  ours: {} items; Everything: {} ({folders} folders)",
             after.len(),
             theirs.len()
         );
-        println!("  idênticos em caminho, tipo, tamanho e data: {equal}");
-        sample("só no Everything", &only_theirs);
+        println!("  same path, type, size and date: {equal}");
+        sample("only in Everything", &only_theirs);
         let real: Vec<_> = only_theirs
             .iter()
             .filter(|i| on_disk(i.0).is_some())
             .collect();
-        sample("  desses, os que existem no disco", &real);
-        sample("só no nosso", &only_ours);
+        sample("  of these, the ones that exist on the disk", &real);
+        sample("only in ours", &only_ours);
         let ghosts: Vec<_> = only_ours
             .iter()
             .filter(|i| on_disk(i.0).is_none())
             .collect();
-        sample("  desses, os que não existem no disco", &ghosts);
-        sample("tamanho diferente (nosso, deles)", &sizes);
+        sample(
+            "  of these, the ones that do not exist on the disk",
+            &ghosts,
+        );
+        sample("different size (ours, theirs)", &sizes);
         println!(
-            "    dos quais pastas: {}",
+            "    of which folders: {}",
             sizes.iter().filter(|s| s.1).count()
         );
-        sample("data diferente (nossa, deles)", &dates);
+        sample("different date (ours, theirs)", &dates);
         println!(
-            "    dos quais pastas: {}",
+            "    of which folders: {}",
             dates.iter().filter(|s| s.1).count()
         );
         let files = sizes.iter().filter(|s| !s.1);
         verdict(
-            "tamanho de arquivos",
+            "size of files",
             files.map(|s| (s.2, s.3, on_disk(s.0).map(|d| d.1))),
         );
         let (folders, files): (Vec<_>, Vec<_>) = dates.iter().partition(|d| d.1);
@@ -610,37 +613,34 @@ mod compare {
                 .map(|d| (d.2, d.3, on_disk(d.0).map(|t| t.2)))
                 .collect::<Vec<_>>()
         };
-        verdict("data de arquivos", judge(files).into_iter());
-        verdict("data de pastas", judge(folders).into_iter());
+        verdict("date of files", judge(files).into_iter());
+        verdict("date of folders", judge(folders).into_iter());
     }
 
     fn same(title: &str, a: &Rows, b: &Rows) {
         let mut diff: Vec<String> = Vec::new();
         for (path, row) in a {
             if b.get(path) != Some(row) {
-                diff.push(format!(
-                    "{path}: acompanhado {row:?}, disco {:?}",
-                    b.get(path)
-                ));
+                diff.push(format!("{path}: followed {row:?}, disk {:?}", b.get(path)));
             }
         }
         diff.extend(
             b.keys()
                 .filter(|p| !a.contains_key(*p))
-                .map(|p| format!("{p}: só no disco")),
+                .map(|p| format!("{p}: only on the disk")),
         );
         let missing = a.keys().filter(|p| !b.contains_key(*p)).count()
             + b.keys().filter(|p| !a.contains_key(*p)).count();
         println!(
-            "  {title}: {} itens contra {}, {missing} só em um dos dois",
+            "  {title}: {} items against {}, {missing} in only one of the two",
             a.len(),
             b.len()
         );
-        sample("diferenças", &diff);
+        sample("differences", &diff);
     }
 
     fn live(catalog: &mut Catalog, disks: &[Volume], index: &Path) -> io::Result<()> {
-        let base = index.with_file_name("snout-teste-vivo");
+        let base = index.with_file_name("snout-test-live");
         let mut check =
             |title: &str, name: &str, expected: Option<(&Path, u64)>| -> io::Result<()> {
                 let start = Instant::now();
@@ -661,64 +661,64 @@ mod compare {
                     .iter()
                     .map(|(p, size)| (p.display().to_string(), *size))
                     .collect();
-                let verdict = if found == wanted { "ok" } else { "FALHOU" };
+                let verdict = if found == wanted { "ok" } else { "FAILED" };
                 println!("  {verdict}: {title} ({time:.2?})");
                 if found != wanted {
-                    println!("      esperado {wanted:?}\n      achado   {found:?}");
+                    println!("      expected {wanted:?}\n      found    {found:?}");
                 }
                 Ok(())
             };
-        fs::create_dir_all(base.join("pasta-qzx-um"))?;
-        fs::create_dir_all(base.join("pasta-qzx-dois"))?;
-        let first = base.join("pasta-qzx-um").join("arquivo-qzxw.txt");
+        fs::create_dir_all(base.join("folder-qzx-one"))?;
+        fs::create_dir_all(base.join("folder-qzx-two"))?;
+        let first = base.join("folder-qzx-one").join("file-qzxw.txt");
         fs::write(&first, "0123456789")?;
-        check("criar", "arquivo-qzxw", Some((&first, 10)))?;
+        check("create", "file-qzxw", Some((&first, 10)))?;
         fs::write(&first, vec![b'x'; 5000])?;
-        check("gravar mais", "arquivo-qzxw", Some((&first, 5000)))?;
-        let second = first.with_file_name("renomeado-qzxw.txt");
+        check("write more", "file-qzxw", Some((&first, 5000)))?;
+        let second = first.with_file_name("renamed-qzxw.txt");
         fs::rename(&first, &second)?;
-        check("renomear: nome antigo some", "arquivo-qzxw", None)?;
+        check("rename: the old name goes away", "file-qzxw", None)?;
         check(
-            "renomear: nome novo aparece",
-            "renomeado-qzxw",
+            "rename: the new name appears",
+            "renamed-qzxw",
             Some((&second, 5000)),
         )?;
-        let third = base.join("pasta-qzx-dois").join("renomeado-qzxw.txt");
+        let third = base.join("folder-qzx-two").join("renamed-qzxw.txt");
         fs::rename(&second, &third)?;
         check(
-            "mover para outra pasta",
-            "renomeado-qzxw",
+            "move to another folder",
+            "renamed-qzxw",
             Some((&third, 5000)),
         )?;
-        let folder = base.join("pasta-qzx-tres");
-        fs::rename(base.join("pasta-qzx-dois"), &folder)?;
-        let moved = folder.join("renomeado-qzxw.txt");
+        let folder = base.join("folder-qzx-three");
+        fs::rename(base.join("folder-qzx-two"), &folder)?;
+        let moved = folder.join("renamed-qzxw.txt");
         check(
-            "renomear a pasta de cima",
-            "renomeado-qzxw",
+            "rename the folder above",
+            "renamed-qzxw",
             Some((&moved, 5000)),
         )?;
-        check("tamanho da pasta", "pasta-qzx-tres", Some((&folder, 5000)))?;
         check(
-            "buscar pelo caminho novo",
-            "qzx-tres\\renomeado",
+            "size of the folder",
+            "folder-qzx-three",
+            Some((&folder, 5000)),
+        )?;
+        check(
+            "search by the new path",
+            "qzx-three\\renamed",
             Some((&moved, 5000)),
         )?;
-        fs::hard_link(&moved, folder.join("outro-qzxy.txt"))?;
+        fs::hard_link(&moved, folder.join("other-qzxy.txt"))?;
         check(
             "hard link",
-            "outro-qzxy",
-            Some((&folder.join("outro-qzxy.txt"), 5000)),
+            "other-qzxy",
+            Some((&folder.join("other-qzxy.txt"), 5000)),
         )?;
-        fs::remove_file(folder.join("outro-qzxy.txt"))?;
-        check("apagar o hard link", "outro-qzxy", None)?;
-        check(
-            "o original continua",
-            "renomeado-qzxw",
-            Some((&moved, 5000)),
-        )?;
+        fs::remove_file(folder.join("other-qzxy.txt"))?;
+        check("delete the hard link", "other-qzxy", None)?;
+        check("the original stays", "renamed-qzxw", Some((&moved, 5000)))?;
         fs::remove_dir_all(&base)?;
-        check("apagar tudo", "-qzx", None)?;
+        check("delete everything", "-qzx", None)?;
         Ok(())
     }
 }

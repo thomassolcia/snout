@@ -1,6 +1,6 @@
-//! Os ícones grandes da grade, tirados direto do arquivo em que estão.
+//! The large icons of the grid, taken straight from the file they are in.
 //!
-//! O caminho mais curto seria pedir a imagem ao Explorer, mas ele guarda dentro do programa cada ícone que faz, e não solta mais. Bastava rolar uma pasta de atalhos para a memória da janela ficar seis vezes maior.
+//! The shortest way would be to ask Explorer for the image, but it keeps inside the program every icon it makes, and never lets go. Scrolling through a folder of shortcuts was enough to make the window's memory six times larger.
 
 use crate::image::{Icon, Image, Picture};
 use snout::com::{Object, This, check};
@@ -21,10 +21,10 @@ const SHELL_LINK: GUID = GUID::from_u128(0x00021401_0000_0000_c000_000000000046)
 const ISHELL_LINK: GUID = GUID::from_u128(0x000214f9_0000_0000_c000_000000000046);
 const PERSIST_FILE: GUID = GUID::from_u128(0x0000010b_0000_0000_c000_000000000046);
 
-/// Cada um destes traz o próprio desenho, em vez do ícone do tipo. Os `.url` também trazem, mas buscá-lo carrega metade do Internet Explorer e pode até ir à rede.
+/// Each of these brings its own drawing, instead of the type icon. `.url` files do too, but fetching it loads half of Internet Explorer and may even go to the network.
 const WITH_OWN_ICON: [&[u8]; 5] = [b"exe", b"lnk", b"ico", b"cur", b"scr"];
 
-/// O ícone do tipo. `ending` é a extensão, sem o ponto.
+/// The type icon. `ending` is the extension, without the dot.
 pub fn of_type(ending: &[u8], is_dir: bool, side: i32) -> Option<Image> {
     let mut example = to_utf16(b"C:\\x");
     let attributes = if is_dir {
@@ -40,22 +40,22 @@ pub fn of_type(ending: &[u8], is_dir: bool, side: i32) -> Option<Image> {
     let mut place = SHFILEINFOW::default();
     let size = size_of::<SHFILEINFOW>() as u32;
     let how = SHGFI_ICONLOCATION | SHGFI_USEFILEATTRIBUTES;
-    // SAFETY: o exemplo termina em zero e a estrutura tem o tamanho informado.
+    // SAFETY: the example is zero-terminated and the structure has the size given.
     unsafe { SHGetFileInfoW(example.as_ptr(), attributes, &mut place, size, how) };
-    // Alguns programas, como os da Loja, desenham o ícone na hora em vez de dizer em que arquivo ele está. Esses só o Explorer sabe fazer, e são poucos tipos.
+    // Some programs, such as the Store ones, draw the icon on the fly instead of saying which file it is in. Only Explorer knows how to make those, and they are few types.
     extract(&place.szDisplayName, place.iIcon, side)
         .or_else(|| Picture::icon_of(&example, side).ok().map(Image::Picture))
         .or_else(|| unknown(is_dir, side))
 }
 
-/// O desenho do Windows para o que ele não conhece. Para um arquivo sem extensão, às vezes ele responde que o ícone não está em arquivo nenhum, e daí em diante responde sempre assim, até o programa fechar.
+/// The Windows drawing for what it does not know. For a file without an extension, it sometimes answers that the icon is in no file at all, and from then on always answers that way, until the program closes.
 fn unknown(is_dir: bool, side: i32) -> Option<Image> {
     let which = if is_dir { SIID_FOLDER } else { SIID_DOCNOASSOC };
     let mut place = SHSTOCKICONINFO {
         cbSize: size_of::<SHSTOCKICONINFO>() as u32,
         ..Default::default()
     };
-    // SAFETY: a estrutura tem o tamanho informado. Se a chamada falhar, o caminho continua vazio e nada é tirado dele.
+    // SAFETY: the structure has the size given. If the call fails, the path stays empty and nothing is taken from it.
     unsafe { SHGetStockIconInfo(which, SHGSI_ICONLOCATION, &mut place) };
     extract(&place.szPath, place.iIcon, side)
 }
@@ -64,7 +64,7 @@ pub fn is_own(ending: &[u8]) -> bool {
     WITH_OWN_ICON.contains(&ending)
 }
 
-/// O desenho que o próprio arquivo traz. `path` termina em zero.
+/// The drawing the file itself brings. `path` is zero-terminated.
 pub fn of_file(path: &[u16], ending: &[u8], side: i32) -> Option<Image> {
     if ending == b"lnk" {
         return of_link(path, side).ok().flatten();
@@ -72,21 +72,21 @@ pub fn of_file(path: &[u16], ending: &[u8], side: i32) -> Option<Image> {
     extract(path, 0, side)
 }
 
-/// Tira de `file` o ícone de número `at`. O nome termina em zero.
+/// Takes icon number `at` from `file`. The name is zero-terminated.
 fn extract(file: &[u16], at: i32, side: i32) -> Option<Image> {
     if file.first().is_none_or(|unit| *unit == 0) || !file.contains(&0) {
         return None;
     }
     let (mut icon, none) = (std::ptr::null_mut(), std::ptr::null_mut());
-    // SAFETY: o nome termina em zero e a saída só é preenchida.
+    // SAFETY: the name is zero-terminated and the output is only written to.
     unsafe { SHDefExtractIconW(file.as_ptr(), at, 0, &mut icon, none, side as u32) };
     Icon::of(icon, side).map(Image::Icon)
 }
 
-/// Um caminho com `%SystemRoot%` e parecidos já trocados.
+/// A path with `%SystemRoot%` and the like already replaced.
 fn expand(path: &[u16]) -> Vec<u16> {
     let mut out = vec![0; 1024];
-    // SAFETY: o texto termina em zero e a saída tem o tamanho informado.
+    // SAFETY: the text is zero-terminated and the output has the size given.
     let len = unsafe { ExpandEnvironmentStringsW(path.as_ptr(), out.as_mut_ptr(), 1024) };
     if len == 0 || len > 1024 {
         out = path.to_vec();
@@ -94,7 +94,7 @@ fn expand(path: &[u16]) -> Vec<u16> {
     out
 }
 
-/// O ícone escolhido para o atalho, ou o do destino dele.
+/// The icon chosen for the shortcut, or that of its target.
 fn of_link(path: &[u16], side: i32) -> io::Result<Option<Image>> {
     type Load = unsafe extern "system" fn(This, *const u16, u32) -> HRESULT;
     type GetIcon = unsafe extern "system" fn(This, *mut u16, i32, *mut i32) -> HRESULT;
@@ -103,7 +103,7 @@ fn of_link(path: &[u16], side: i32) -> io::Result<Option<Image>> {
     const LEN: usize = 1024;
     let (mut place, mut target) = (vec![0u16; LEN], vec![0u16; LEN]);
     let (mut at, mut about) = (0, WIN32_FIND_DATAW::default());
-    // SAFETY: as posições são as de IPersistFile (Load 5) no objidl.h e de IShellLinkW (GetPath 3, GetIconLocation 16) no shobjidl_core.h. O caminho termina em zero, e as saídas têm o tamanho informado.
+    // SAFETY: the positions are those of IPersistFile (Load 5) in objidl.h and of IShellLinkW (GetPath 3, GetIconLocation 16) in shobjidl_core.h. The path is zero-terminated, and the outputs have the size given.
     unsafe {
         let link = Object::create(&SHELL_LINK, &ISHELL_LINK)?;
         let file = link.query(&PERSIST_FILE)?;
@@ -127,7 +127,7 @@ fn of_link(path: &[u16], side: i32) -> io::Result<Option<Image>> {
     }
     let is_away = |path: &[u16]| path.starts_with(&[b'\\' as u16; 2]);
     let (place, target) = (expand(&place), expand(&target));
-    // Um ícone em outro computador faria a grade esperar pela rede, e daria a ele o nome de quem está usando.
+    // An icon on another computer would make the grid wait for the network, and would give that computer the user's name.
     if place[0] != 0 && !is_away(&place) {
         let icon = extract(&place, at, side);
         if icon.is_some() {
@@ -155,7 +155,7 @@ mod tests {
     use snout::pipe::wide;
 
     #[test]
-    fn todo_tipo_tem_um_icone_grande() {
+    fn every_type_has_a_large_icon() {
         let _com = Com::start();
         for (ending, is_dir) in [("", true), ("", false), ("txt", false), ("zzz9", false)] {
             let icon = of_type(ending.as_bytes(), is_dir, 64);
@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn o_que_o_windows_nao_conhece_tambem_tem_icone() {
+    fn what_windows_does_not_know_has_an_icon_too() {
         let _com = Com::start();
         for is_dir in [false, true] {
             for side in [16, 48, 256] {
@@ -177,7 +177,7 @@ mod tests {
         type Set = unsafe extern "system" fn(This, *const u16) -> HRESULT;
         type SetIcon = unsafe extern "system" fn(This, *const u16, i32) -> HRESULT;
         type Save = unsafe extern "system" fn(This, *const u16, i32) -> HRESULT;
-        // SAFETY: SetPath é o 20 e SetIconLocation o 17 de IShellLinkW, e Save o 6 de IPersistFile. Os textos vivem durante as chamadas.
+        // SAFETY: SetPath is number 20 and SetIconLocation number 17 of IShellLinkW, and Save number 6 of IPersistFile. The texts live during the calls.
         unsafe {
             let link = Object::create(&SHELL_LINK, &ISHELL_LINK).unwrap();
             let set: Set = link.method(20);
@@ -193,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn atalho_mostra_o_icone_dele_ou_o_do_destino() {
+    fn shortcut_shows_its_icon_or_that_of_the_target() {
         let _com = Com::start();
         let folder = std::env::temp_dir().join(format!("snout-atalhos-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -206,7 +206,7 @@ mod tests {
             (here("nota.txt"), ""),
             (windows.clone(), ""),
             (here("nota.txt"), "%SystemRoot%\\explorer.exe"),
-            // Um ícone na rede nem é procurado, e fica o do destino.
+            // An icon on the network is not even looked for, and the target's is used.
             (here("nota.txt"), "\\\\outro.invalid\\x\\y.ico"),
         ];
         let mut found = Vec::new();

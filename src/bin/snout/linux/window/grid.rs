@@ -1,4 +1,4 @@
-//! A grade de miniaturas: o que muda em relação aos detalhes, como cada item é desenhado e a dica com o que não cabe nele.
+//! The thumbnail grid: what changes compared with the details view, how each item is drawn and the tooltip with what doesn't fit in it.
 
 use super::super::brush::{Brush, Ink, Lean};
 use super::super::png::Picture;
@@ -8,10 +8,10 @@ use crate::cells::{BETWEEN, INSIDE, Look};
 use crate::thumbs::Thumbs;
 use snout::memory::give_back;
 
-/// Quanto o mouse precisa parar em cima de um item para a dica dele aparecer.
+/// How long the mouse has to rest on an item for its tooltip to show.
 const TIP_AFTER: Duration = Duration::from_millis(500);
 
-/// A dica de um item da grade, de uma aba ou de uma pasta da árvore, esperando a hora ou já na tela.
+/// The tooltip of a grid item, of a tab or of a folder of the tree, waiting for its time or already on screen.
 #[derive(Clone, Copy, Debug)]
 pub struct Tip {
     spot: Spot,
@@ -26,7 +26,7 @@ impl Tip {
     }
 }
 
-/// Faz o trabalho de uma thread e devolve a memória que ele usou.
+/// Does the work of a thread and gives back the memory it used.
 pub fn with_care(work: &mut dyn FnMut()) {
     work();
     give_back();
@@ -50,7 +50,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Um passo da roda com o Ctrl. O texto cresce até o maior tamanho e, dali em diante, a lista vira miniaturas. O caminho de volta é o mesmo.
+    /// A wheel step with Ctrl. The text grows up to the largest size and, from there on, the list turns into thumbnails. The way back is the same.
     pub(super) fn turn(&mut self, is_larger: bool) {
         let look = self.settings.look;
         if !look.is_grid() && next_size(self.tastes.text, is_larger).is_some() {
@@ -65,14 +65,14 @@ impl Window {
         }
     }
 
-    /// O canto de um item, na janela.
+    /// The corner of an item, in the window.
     pub fn corner(&self, at: u32) -> (i32, i32) {
         let p = &self.places;
         let (x, y) = p.flow.place(at, self.top);
         (p.list.x + x, p.list.y + y)
     }
 
-    /// O que se vê de um item. Entre um e outro da grade há um intervalo que não é de nenhum.
+    /// What is seen of an item. Between one and the next in the grid there is a gap that belongs to neither.
     pub fn item_area(&self, at: u32) -> Area {
         let (x, y) = self.corner(at);
         if self.is_grid() {
@@ -82,7 +82,7 @@ impl Window {
         Area::new(x, y, self.places.list.w, self.row())
     }
 
-    /// Onde fica o nome de um item da grade, em até duas linhas.
+    /// Where the name of a grid item goes, on up to two lines.
     pub fn name_area(&self, at: u32) -> Area {
         let (body, cells, inside) = (self.item_area(at), self.places.cells, self.px(INSIDE));
         let top = body.y + inside * 2 + cells.picture;
@@ -94,7 +94,7 @@ impl Window {
         )
     }
 
-    /// Pede as miniaturas do que está na tela.
+    /// Asks for the thumbnails of what is on screen.
     pub fn want_pictures(&mut self) {
         let (true, Some(pictures)) = (self.is_grid(), &self.pictures) else {
             return;
@@ -113,13 +113,13 @@ impl Window {
         thumbs.show(seen.filter_map(|at| view.row(at)));
     }
 
-    /// Ficaram prontas algumas miniaturas, ou o arquivo do painel.
+    /// Some thumbnails are ready, or the file of the preview pane.
     pub(super) fn pictured(&mut self) {
         self.is_dirty |= self.thumbs.as_mut().is_some_and(Thumbs::collect);
         self.previewed();
     }
 
-    /// Solta as miniaturas e quem as busca.
+    /// Releases the thumbnails and whoever fetches them.
     pub fn drop_pictures(&mut self) {
         if self.thumbs.take().is_some() {
             give_back();
@@ -170,7 +170,7 @@ impl Window {
         self.draw_name(b, &name, &marks, area, (self.listed(), front, Lean::Middle));
     }
 
-    /// Escreve um nome em até duas linhas, com os trechos que a busca achou, e devolve a altura que ele ocupou.
+    /// Writes a name on up to two lines, with the parts the search matched, and returns the height it took.
     pub fn draw_name(
         &self,
         b: &mut Brush,
@@ -212,9 +212,9 @@ impl Window {
         top - area.y
     }
 
-    // A dica.
+    // The tooltip.
 
-    /// O mouse andou, ou a lista andou embaixo dele.
+    /// The mouse moved, or the list moved under it.
     pub(super) fn follow_tip(&mut self) {
         let is_free = self.menus.is_empty() && self.pressed == Spot::Nothing;
         let spot = self.hover;
@@ -247,7 +247,7 @@ impl Window {
         self.is_dirty |= self.tip.take().is_some_and(|tip| tip.is_on);
     }
 
-    /// O que a dica diz: o nome inteiro, a pasta, o tamanho e a data.
+    /// What the tooltip says: the full name, the folder, the size and the date.
     pub(super) fn tip_lines(item: &Row) -> [String; 3] {
         let about = [line::cell(item, line::SIZE), line::date(item.modified)];
         let about: Vec<_> = about.into_iter().filter(|part| !part.is_empty()).collect();
@@ -290,7 +290,7 @@ impl Window {
         let (line, inside) = (up + down + b.px(HAIR), b.px(SMALL));
         let (w, h) = (wide + inside * 2, line * lines.len() as i32 + inside * 2);
         let whole = b.canvas.clip;
-        // Abaixo da seta do mouse. Sem lugar, acima dela.
+        // Below the mouse arrow. With no room, above it.
         let (x, y) = (tip.corner.0 as i32, tip.corner.1 as i32);
         let below = y + b.px(EDGE);
         let top = if below + h <= whole.below() {
@@ -304,7 +304,7 @@ impl Window {
         b.outline(area, ROUND, HAIR, p.line);
         let mut place = Area::new(area.x + inside, area.y + inside, wide, line);
         for (words, ink) in &lines {
-            // Uma sobra da conta das letras não pode virar reticências.
+            // A leftover from measuring the letters must not turn into an ellipsis.
             let whole = Area {
                 w: place.w + 1,
                 ..place
@@ -315,7 +315,7 @@ impl Window {
     }
 }
 
-/// A miniatura no meio de `room` ou, sem ela, o símbolo do tipo, com `side` de lado numa tela a 100%.
+/// The thumbnail in the middle of `room` or, without it, the symbol of the type, `side` on a side on a screen at 100%.
 pub fn draw_picture(
     b: &mut Brush,
     room: Area,

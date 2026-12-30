@@ -1,4 +1,4 @@
-//! Copiar e mover com arquivos de verdade, do menu até o que o rodapé diz.
+//! Copy and move with real files, from the menu to what the status bar says.
 
 use super::super::super::carry::{self, Meter, Outcome, Reply};
 use super::super::super::form::{Form, Purpose};
@@ -9,7 +9,7 @@ use super::*;
 use std::fs;
 use std::sync::mpsc::Receiver;
 
-/// Uma janela com arquivos de verdade na lista e quem copie e mova por ela.
+/// A window with real files in the list and someone to copy and move for it.
 struct Table {
     stage: Stage,
     room: Room,
@@ -59,7 +59,7 @@ impl Table {
         self.stage.hear(News::Pasted(folder));
     }
 
-    /// Faz o que o laço faria com os pedidos, até o trabalho acabar.
+    /// Does what the loop would do with the requests, until the work is done.
     fn work(&mut self) {
         for wish in self.stage.wishes() {
             if let Wish::Carry(job, meter) = wish {
@@ -70,14 +70,14 @@ impl Table {
         self.stage.draw();
     }
 
-    /// Com todos os da lista, que sem o serviço ninguém traz de volta.
+    /// With all those in the list, which without the service nobody brings back.
     fn act_on_all(&mut self, action: Action) {
         let rows = self.stage.window.view.rows.clone();
         self.stage.window.go(action, rows);
         self.stage.draw();
     }
 
-    /// O que chegou de quem trabalha à parte.
+    /// What arrived from whoever works on the side.
     fn arrived(&mut self, is_it: fn(&News) -> bool) {
         loop {
             let news = self.news.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -108,13 +108,13 @@ impl Table {
 }
 
 #[test]
-fn copiar_para_pede_a_pasta_copia_e_conta() {
+fn copy_to_asks_for_the_folder_copies_and_tells() {
     let mut table = Table::new("copiar-para");
     table.stage.click(table.stage.row(0));
     table.act(Action::CopyTo);
     let t = text();
     assert_eq!(table.title(), t.copy_into.replace('*', "1 item"));
-    // Uma pasta que não existe não dá para escolher.
+    // A folder that doesn't exist can't be picked.
     table.write("nada");
     let form = |table: &Table| {
         let panel = table.stage.window.panel.as_ref().unwrap();
@@ -134,16 +134,16 @@ fn copiar_para_pede_a_pasta_copia_e_conta() {
     assert!(table.has("para/a.txt") && table.has("de/a.txt"));
     assert_eq!(table.stage.window.note(), t.copied[0].replace('#', "para"));
     assert!(!table.stage.window.is_carrying());
-    // A busca não tem nada com o que se escreveu ali.
+    // The search has nothing to do with what was typed there.
     assert_eq!(table.stage.window.field.text, "");
-    // A próxima vez começa na mesma pasta.
+    // The next time starts in the same folder.
     table.act(Action::MoveTo);
     let pen = table.stage.window.pen().0.text.clone();
     assert_eq!(pen, table.room.0.join("para").to_string_lossy());
 }
 
 #[test]
-fn nome_repetido_pergunta_e_cada_botao_faz_o_que_diz() {
+fn repeated_name_asks_and_each_button_does_what_it_says() {
     let mut table = Table::new("repetido");
     let t = text();
     for name in ["para/a.txt", "para/b.txt"] {
@@ -163,7 +163,7 @@ fn nome_repetido_pergunta_e_cada_botao_faz_o_que_diz() {
     table.act(Action::MoveTo);
     table.stage.key(key::ENTER);
     table.work();
-    // O Enter fica com o que não perde nada.
+    // Enter goes to the one that loses nothing.
     table.stage.key(key::ENTER);
     table.work();
     assert!(!table.has("de/a.txt") && table.has("para/a (2).txt"));
@@ -173,7 +173,7 @@ fn nome_repetido_pergunta_e_cada_botao_faz_o_que_diz() {
 }
 
 #[test]
-fn enquanto_copia_as_linhas_do_menu_mudam_e_da_para_parar() {
+fn while_copying_menu_lines_change_and_it_can_be_stopped() {
     let mut table = Table::new("andamento");
     table.stage.click(table.stage.row(0));
     let can = |table: &Table, command| table.stage.window.state(command).0;
@@ -195,7 +195,7 @@ fn enquanto_copia_as_linhas_do_menu_mudam_e_da_para_parar() {
         note.contains("0% ") && note.contains(&line::size(2_000_000)),
         "{note}"
     );
-    // Uma segunda não entra por cima.
+    // A second one doesn't come in on top.
     table.stage.window.carry(job);
     assert_eq!(table.stage.window.note(), text().carry_busy);
     table.stage.window.run(Command::Halt);
@@ -205,7 +205,7 @@ fn enquanto_copia_as_linhas_do_menu_mudam_e_da_para_parar() {
 }
 
 #[test]
-fn o_que_nao_deu_vira_aviso() {
+fn what_failed_becomes_a_notice() {
     let mut table = Table::new("aviso");
     let t = text();
     table.list(&["de"]);
@@ -224,9 +224,9 @@ fn o_que_nao_deu_vira_aviso() {
     assert_eq!(table.title(), t.nothing_to_move);
 }
 
-/// O que o mouse e as teclas fazem num campo de uma tela é o mesmo que fazem no da busca.
+/// What the mouse and the keys do in a field of a dialog is the same as what they do in the search one.
 #[test]
-fn campo_da_tela_se_edita_com_o_mouse_e_com_as_teclas() {
+fn dialog_field_is_edited_with_mouse_and_keys() {
     let mut table = Table::new("campo");
     table.stage.click(table.stage.row(0));
     table.act(Action::CopyTo);
@@ -260,7 +260,7 @@ fn campo_da_tela_se_edita_com_o_mouse_e_com_as_teclas() {
         ..Clip::default()
     });
     assert!(table.stage.wishes().contains(&copied));
-    // O Tab vai do campo aos botões que valem, e o que está apagado fica de fora.
+    // Tab goes from the field to the buttons that work, and what is disabled is left out.
     table.stage.key(key::TAB);
     let panel = table.stage.window.panel.as_ref().unwrap();
     assert_eq!(panel.chosen(), Some(Answer::Close));
@@ -272,7 +272,7 @@ fn campo_da_tela_se_edita_com_o_mouse_e_com_as_teclas() {
 }
 
 #[test]
-fn leitor_de_tela_ouve_o_campo_da_tela() {
+fn screen_reader_hears_the_dialog_field() {
     let mut table = Table::new("ouvida");
     table.stage.click(table.stage.row(0));
     table.act(Action::CopyTo);
@@ -285,22 +285,22 @@ fn leitor_de_tela_ouve_o_campo_da_tela() {
     );
     assert!(tree.text.ends_with("nada") && tree.nodes[tree.typed].id == field.id);
     let find = |name: &str| tree.nodes.iter().find(|node| node.name == name).unwrap();
-    // O botão que ainda não vale é dito como apagado, e não dá para acionar.
+    // The button that doesn't work yet is said as disabled, and can't be activated.
     let button = find(text().copy_here);
     assert_eq!(button.states & is::ENABLED, 0);
     assert_eq!(button.touch, None);
     assert_ne!(find(text().cancel).states & is::ENABLED, 0);
     let dialog = tree.nodes.iter().find(|node| node.role == Role::Dialog);
     assert_eq!(dialog.unwrap().about, text().folder_wrong);
-    // O leitor também escreve.
+    // The reader also types.
     table.stage.window.put_text(0..tree.text.len(), "/");
     assert_eq!(table.stage.window.pen().0.text, "/");
     assert_eq!(table.stage.window.field.text, "");
 }
 
-/// O total vem do índice, e pode ser menor que o que o arquivo tem agora.
+/// The total comes from the index, and may be smaller than what the file has now.
 #[test]
-fn andamento_nunca_passa_de_cem() {
+fn progress_never_goes_past_a_hundred() {
     let meter = Meter::new(&[]);
     assert_eq!((meter.percent(), meter.whole()), (0, 0));
 }
@@ -313,7 +313,7 @@ fn pick(name: &str, is_usual: bool) -> Program {
 }
 
 #[test]
-fn abrir_com_filtra_pelo_nome_e_escolhe_pelas_setas() {
+fn open_with_filters_by_name_and_selects_with_arrows() {
     let mut table = Table::new("abrir-com");
     table.stage.click(table.stage.row(0));
     table.act(Action::OpenWith);
@@ -324,7 +324,7 @@ fn abrir_com_filtra_pelo_nome_e_escolhe_pelas_setas() {
         table.stage.window.check_form();
         table.stage.draw();
     };
-    // Os programas do computador do teste não importam.
+    // The programs of the test computer don't matter.
     form(&mut table, &|form| {
         let all = [("Zebra", true), ("Edição", false), ("Editor", false)];
         let all = all.map(|(name, is_usual)| pick(name, is_usual)).to_vec();
@@ -344,7 +344,7 @@ fn abrir_com_filtra_pelo_nome_e_escolhe_pelas_setas() {
     assert_eq!(shown(&table).1, Some(0));
     table.stage.key(key::DOWN);
     assert_eq!(shown(&table).1, Some(1));
-    // As letras vão para o campo, e o primeiro dos que sobram fica escolhido.
+    // The letters go to the field, and the first of those left gets selected.
     table.stage.hear(News::Pasted("EDICA".to_owned()));
     assert_eq!(shown(&table), (vec!["Edição".to_owned()], Some(0), true));
     table.stage.hear(News::Pasted("x".to_owned()));
@@ -353,7 +353,7 @@ fn abrir_com_filtra_pelo_nome_e_escolhe_pelas_setas() {
     assert!(table.stage.window.panel.is_some());
     table.stage.with(key::CTRL, key::A);
     table.stage.key(key::DEL);
-    // Quem ouve sabe o que cada linha é, e em qual está.
+    // Whoever is listening knows what each line is, and which one they are on.
     table.stage.draw();
     let tree = table.stage.window.tree();
     let row = tree.nodes.iter().find(|node| node.name == "Zebra").unwrap();
@@ -362,7 +362,7 @@ fn abrir_com_filtra_pelo_nome_e_escolhe_pelas_setas() {
         (row.place, row.states & is::SELECTED != 0),
         (Some((1, 3)), true)
     );
-    // Clicar numa linha a escolhe, e o segundo clique abre.
+    // Clicking a line selects it, and the second click opens.
     let lines = table.stage.window.panel.as_ref().unwrap().list_lines();
     table.stage.click(lines[2].1);
     assert_eq!(shown(&table).1, Some(2));
@@ -373,20 +373,20 @@ fn abrir_com_filtra_pelo_nome_e_escolhe_pelas_setas() {
 }
 
 #[test]
-fn abrir_com_e_de_um_arquivo_por_vez() {
+fn open_with_is_for_one_file_at_a_time() {
     let mut table = Table::new("um-por-vez");
     table.list(&["de", "de/a.txt", "de/b.txt"]);
     let can = |table: &Table| table.stage.window.state(Command::Act(Action::OpenWith)).0;
     table.stage.click(table.stage.row(0));
-    assert!(!can(&table), "uma pasta");
+    assert!(!can(&table), "a folder");
     table.stage.click(table.stage.row(1));
     assert!(can(&table));
     table.stage.with(key::SHIFT, key::DOWN);
-    assert!(!can(&table), "dois arquivos");
+    assert!(!can(&table), "two files");
 }
 
 #[test]
-fn datas_mudam_so_no_campo_mexido() {
+fn dates_change_only_in_the_edited_field() {
     let mut table = Table::new("mudar-datas");
     let t = text();
     let of = |table: &Table| {
@@ -401,7 +401,7 @@ fn datas_mudam_so_no_campo_mexido() {
         let form = panel.as_form().unwrap();
         (form.can, form.news.1)
     };
-    // Aberta agora, não há nada para mudar.
+    // Just opened, there is nothing to change.
     assert_eq!(form(&table), (false, false));
     table.stage.hear(News::Pasted("ontem".to_owned()));
     assert_eq!(form(&table), (false, true));
@@ -419,7 +419,7 @@ fn datas_mudam_so_no_campo_mexido() {
     assert!(shown.ends_with(" 04:05:06"), "{shown}");
 }
 
-/// O que a tela aberta tem: as linhas da lista, se dá para confirmar e o que ela diz.
+/// What the open dialog has: the lines of the list, whether it can be confirmed and what it says.
 fn shown(table: &Table) -> (Vec<String>, bool, String) {
     let panel = table.stage.window.panel.as_ref().unwrap();
     let form = panel.as_form().unwrap();
@@ -428,14 +428,14 @@ fn shown(table: &Table) -> (Vec<String>, bool, String) {
 }
 
 #[test]
-fn varios_ganham_nome_por_um_modelo() {
+fn several_are_named_by_a_pattern() {
     let mut table = Table::new("renomear-varios");
     table.room.put("de/c.md", "c");
     table.list(&["de/a.txt", "de/b.txt", "de/c.md"]);
     table.stage.click(table.stage.row(0));
     table.stage.with(key::SHIFT, key::DOWN);
     table.stage.with(key::SHIFT, key::DOWN);
-    // A tecla é a mesma que renomeia um só, e com vários ela não abre o campo na lista.
+    // The key is the same one that renames a single item, and with several it doesn't open the field in the list.
     assert!(table.stage.window.state(Command::Act(Action::Rename)).0);
     table.stage.key(key::F2);
     assert!(table.stage.window.naming.is_none());
@@ -445,7 +445,7 @@ fn varios_ganham_nome_por_um_modelo() {
     let (lines, can, news) = shown(&table);
     assert_eq!((lines.len(), can, news.as_str()), (3, false, t.rename_none));
     table.stage.hear(News::Pasted("foto <".to_owned()));
-    // Com o modelo pela metade, fica a última lista que fazia sentido.
+    // With the pattern half typed, the last list that made sense stays.
     let (lines, can, news) = shown(&table);
     assert_eq!((lines[0].as_str(), can), ("a.txt", false));
     assert!(news.contains("“<”"), "{news}");
@@ -453,7 +453,7 @@ fn varios_ganham_nome_por_um_modelo() {
     let (lines, can, _) = shown(&table);
     assert_eq!(lines, ["foto 01.txt", "foto 02.txt", "foto 03.md"]);
     assert!(can);
-    // Quem ouve sabe o que cada um passa a ser.
+    // Whoever is listening knows what each one becomes.
     table.stage.draw();
     let tree = table.stage.window.tree();
     let said = t.rename_spoken.replace('*', "a.txt");
@@ -473,7 +473,7 @@ fn varios_ganham_nome_por_um_modelo() {
 }
 
 #[test]
-fn botao_inserir_poe_a_parte_onde_esta_o_cursor() {
+fn insert_button_puts_the_part_where_the_caret_is() {
     let mut table = Table::new("inserir-parte");
     table.list(&["de/a.txt", "de/b.txt"]);
     table.act_on_all(Action::Rename);
@@ -481,7 +481,7 @@ fn botao_inserir_poe_a_parte_onde_esta_o_cursor() {
     table.stage.key(key::END);
     table.button(t.rename_insert);
     assert_eq!(table.stage.window.menus.len(), 1);
-    // O teclado agora é do menu, e Esc fecha só ele.
+    // The keyboard now belongs to the menu, and Esc closes only it.
     table.stage.key(key::ESC);
     assert!(table.stage.window.menus.is_empty() && table.stage.window.panel.is_some());
     table.button(t.rename_insert);
@@ -495,7 +495,7 @@ fn botao_inserir_poe_a_parte_onde_esta_o_cursor() {
 }
 
 #[test]
-fn nome_que_nao_vale_apaga_o_botao_e_diz_por_que() {
+fn invalid_name_disables_the_button_and_says_why() {
     let mut table = Table::new("nome-ruim");
     table.list(&["de/a.txt", "de/b.txt"]);
     table.room.put("de/x.txt", "dono");
@@ -506,7 +506,7 @@ fn nome_que_nao_vale_apaga_o_botao_e_diz_por_que() {
     assert!(!can && news.contains(t.flaw_twice), "{news}");
     table.stage.key(key::ENTER);
     assert!(table.stage.window.panel.is_some());
-    // Trocar só o que foi pedido, com a expressão regular ligada pela caixa.
+    // Replacing only what was asked, with the regular expression turned on through the checkbox.
     table.stage.with(key::CTRL, key::A);
     table.stage.hear(News::Pasted("<nome>".to_owned()));
     table.stage.key(key::TAB);
@@ -523,7 +523,7 @@ fn nome_que_nao_vale_apaga_o_botao_e_diz_por_que() {
 }
 
 #[test]
-fn lista_grande_espera_a_pessoa_parar_de_escrever() {
+fn large_list_waits_for_the_user_to_stop_typing() {
     let mut table = Table::new("lista-grande");
     let rows = (0..500).map(|at| Row {
         name: format!("{at}.txt").into(),
@@ -544,7 +544,7 @@ fn lista_grande_espera_a_pessoa_parar_de_escrever() {
     std::thread::sleep(Duration::from_millis(125));
     table.stage.window.tick(false);
     assert_eq!(shown(&table).0[499], "n500.txt");
-    // Quem aperta Enter antes disso confirma o que escreveu, e não o que estava na tela.
+    // Whoever presses Enter before that confirms what they typed, not what was on screen.
     table.stage.hear(News::Pasted("/".to_owned()));
     table.stage.key(key::ENTER);
     assert!(table.stage.window.panel.is_some());

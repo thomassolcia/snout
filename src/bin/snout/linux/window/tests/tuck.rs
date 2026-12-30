@@ -1,4 +1,4 @@
-//! A janela que o X guarda no ícone. Quem responde por ele e pelas outras janelas é o próprio teste.
+//! The window that the X stores in the tray icon. The test itself answers for the icon and for the other windows.
 
 use super::super::super::bus::{Bus, Message, Value};
 use super::super::super::desk::{Desk, Told};
@@ -12,7 +12,7 @@ use crate::shelf::Tabbing;
 use crate::tastes::{Taste, Tastes};
 use snout::kind::Kind as Only;
 
-/// O que a pessoa escolheu: guardar no ícone, ter o ícone e limpar a busca.
+/// What the user chose: close to the icon, have the icon and clear the search.
 fn stage(name: &str, [closes, has_icon, clears]: [bool; 3]) -> (Stage, Bus) {
     let home = TestKey::new(name);
     Tastes::keep(&home.0, Taste::CloseToIcon, closes).unwrap();
@@ -33,10 +33,10 @@ fn stage(name: &str, [closes, has_icon, clears]: [bool; 3]) -> (Stage, Bus) {
 fn asked(system: &mut Bus, member: &str) -> Message {
     let all = system.read().unwrap();
     let found = all.into_iter().find(|one| one.member == member);
-    found.unwrap_or_else(|| panic!("ninguém pediu {member}"))
+    found.unwrap_or_else(|| panic!("nobody asked for {member}"))
 }
 
-/// Aperta o X e responde às duas perguntas que ele faz.
+/// Presses the X and answers the two questions it asks.
 fn close(stage: &mut Stage, system: &mut Bus, count: usize) {
     stage.hear(News::Close);
     assert!(!stage.window.is_over && !stage.window.is_away());
@@ -53,7 +53,7 @@ fn close(stage: &mut Stage, system: &mut Bus, count: usize) {
 const ALL: [bool; 3] = [true, true, false];
 
 #[test]
-fn janela_guardada_volta_como_estava() {
+fn hidden_window_returns_as_it_was() {
     let (mut stage, mut system) = stage("icone-volta", ALL);
     stage.window.write("praia");
     stage.window.run(Command::Only(Some(Only::Picture)));
@@ -61,7 +61,7 @@ fn janela_guardada_volta_como_estava() {
     close(&mut stage, &mut system, 1);
     assert!(stage.window.is_away() && !stage.window.is_over);
     assert_eq!(stage.wishes(), [Wish::Hide(FIRST_SIZE)]);
-    // Parada, ela não acorda nem para piscar o cursor.
+    // Idle, it doesn't wake up even to blink the caret.
     assert_eq!(stage.window.rest(), None);
     let name = asked(&mut system, "RequestName");
     assert_eq!(name.text(0), TUCKED);
@@ -74,14 +74,14 @@ fn janela_guardada_volta_como_estava() {
     let field = &stage.window.field;
     assert_eq!((&*field.text, field.chosen()), ("praia", "praia"));
     assert_eq!(stage.window.kind, Some(Only::Picture));
-    // E pode ser guardada outra vez.
+    // And it can be hidden again.
     close(&mut stage, &mut system, 1);
     assert!(stage.window.is_away());
 }
 
 #[test]
-fn sem_onde_guardar_ela_fecha() {
-    // Quem não pediu isso, ou não tem o ícone, nem pergunta.
+fn with_nowhere_to_hide_it_closes() {
+    // Whoever didn't ask for this, or doesn't have the icon, isn't even asked about.
     for (at, choice) in [[false, true, false], [true, false, false]]
         .into_iter()
         .enumerate()
@@ -92,9 +92,9 @@ fn sem_onde_guardar_ela_fecha() {
     }
     let (mut stage, mut system) = self::stage("icone-fecha", ALL);
     close(&mut stage, &mut system, 2);
-    assert!(stage.window.is_over, "havia outra janela");
+    assert!(stage.window.is_over, "there was another window");
 
-    // O ícone pode não ter aparecido, e quem o mostra pode ser de uma versão que não sabe responder.
+    // The icon may not have appeared, and whoever shows it may be from a version that doesn't know how to answer.
     for has_answer in [true, false] {
         let (mut stage, mut system) = self::stage("icone-sumiu", ALL);
         stage.hear(News::Close);
@@ -108,7 +108,7 @@ fn sem_onde_guardar_ela_fecha() {
         assert!(stage.window.is_over);
     }
 
-    // Ninguém respondeu.
+    // Nobody answered.
     let (mut stage, _system) = self::stage("icone-mudo", ALL);
     stage.hear(News::Close);
     let rest = stage.window.rest().unwrap();
@@ -121,15 +121,12 @@ fn sem_onde_guardar_ela_fecha() {
     let list = Listed::at(std::path::Path::new("/x/HD.efu"), "nada".to_owned());
     stage.window = stage.window.of_list(list);
     stage.hear(News::Close);
-    assert!(
-        stage.window.is_over,
-        "o ícone não sabe trazer de volta uma lista"
-    );
+    assert!(stage.window.is_over, "the icon cannot bring back a list");
 }
 
-/// Com a busca vazia o Esc é o X da aba, e o da única aba é o da janela. O Sair fecha de verdade.
+/// With the search empty Esc is the tab's X, and that of the only tab is the window's. Quit really closes.
 #[test]
-fn esc_fecha_a_aba_e_depois_guarda_a_janela() {
+fn esc_closes_the_tab_and_then_hides_the_window() {
     let (mut stage, mut system) = stage("icone-esc", ALL);
     stage.window.run(Command::Tab(Tabbing::New));
     assert_eq!(stage.window.shelf.count(), 2);
@@ -144,7 +141,7 @@ fn esc_fecha_a_aba_e_depois_guarda_a_janela() {
 }
 
 #[test]
-fn chamada_antes_da_resposta_a_janela_nem_sai() {
+fn called_before_the_answer_the_window_never_leaves() {
     let (mut stage, mut system) = stage("icone-pressa", ALL);
     stage.hear(News::Close);
     let icon = asked(&mut system, HAS_ICON);
@@ -155,7 +152,7 @@ fn chamada_antes_da_resposta_a_janela_nem_sai() {
 }
 
 #[test]
-fn janela_guardada_nao_fica_perdida() {
+fn hidden_window_does_not_get_lost() {
     let (mut stage, mut system) = stage("icone-orfa", ALL);
     close(&mut stage, &mut system, 1);
     let owner = |new: &str| {
@@ -168,7 +165,7 @@ fn janela_guardada_nao_fica_perdida() {
         told.unwrap();
         stage.window.listen();
     };
-    // Trocar a tecla troca quem mostra o ícone, e o novo entra logo depois.
+    // Changing the key changes who shows the icon, and the new one comes in right after.
     tell(&mut stage, "");
     assert!(stage.window.rest().is_some());
     tell(&mut stage, ":1.6");
@@ -191,7 +188,7 @@ fn janela_guardada_nao_fica_perdida() {
 }
 
 #[test]
-fn busca_so_se_limpa_para_quem_quis() {
+fn search_is_only_cleared_for_those_who_wanted_it() {
     for clears in [false, true] {
         let left = if clears { "" } else { "praia" };
         let (mut stage, mut system) = stage(&format!("limpa-{clears}"), [true, true, clears]);
@@ -204,7 +201,7 @@ fn busca_so_se_limpa_para_quem_quis() {
         stage.window.hear(Told::Called(Called::Rise(None)));
         assert_eq!(stage.window.field.text, left);
         assert_eq!(stage.window.kind.is_none(), clears);
-        // Minimizar pelo botão dela e por fora.
+        // Minimizing with its own button and from outside.
         for is_ours in [true, false] {
             fill(&mut stage);
             stage.wishes();
@@ -225,7 +222,7 @@ fn busca_so_se_limpa_para_quem_quis() {
 }
 
 #[test]
-fn guardar_no_icone_so_acende_com_o_icone() {
+fn close_to_tray_only_enables_with_the_icon() {
     for has_icon in [true, false] {
         let (stage, _system) = stage(&format!("icone-menu-{has_icon}"), [true, has_icon, false]);
         let state = stage.window.state(Command::Taste(Taste::CloseToIcon));

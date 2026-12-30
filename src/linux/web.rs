@@ -1,6 +1,6 @@
-//! O que atender o navegador precisa do Linux: o arquivo da escolha, a senha e a trava que diz quem está atendendo.
+//! What serving the browser needs from Linux: the file with the choice, the password and the lock that tells who is serving.
 //!
-//! Só um processo atende por pessoa, e quem sabe qual é ele é o sistema: ele segura a trava de um arquivo vazio, que é solta quando o processo acaba, seja como for. Assim ninguém precisa ficar ouvindo ordens, e um número antigo nunca passa pelo de quem está no ar.
+//! Only one process serves per user, and the one that knows which it is is the system: the process holds the lock on an empty file, which is released when it ends, however it ends. This way no one has to sit listening for orders, and an old number never passes for that of whoever is running.
 
 use super::ARGUMENT;
 use super::stretch;
@@ -19,37 +19,37 @@ use std::sync::mpsc;
 
 const NAME: &str = "Web";
 const LOCK: &str = "snout-web.lock";
-/// O nome do arquivo que faz o ambiente atender quando a pessoa entra.
+/// The name of the file that makes the desktop environment start serving when the user logs in.
 const START: &str = "io.github.thomassolcia.Snout.Web";
-/// O número com que o processo termina quando o motivo não é um erro do sistema.
+/// The number the process exits with when the reason is not a system error.
 const UNKNOWN: i32 = 255;
 
-/// Onde ficam as preferências desta pessoa.
+/// Where this user's preferences are.
 pub fn key() -> String {
     shelf::home()
 }
 
-/// Por onde se fala com o serviço. Uma versão de teste conversa com um só dela.
+/// How the service is reached. A test build only talks to a service of its own.
 pub fn pipe() -> String {
-    std::env::var("SNOUT_CANAL").unwrap_or_else(|_| PIPE.to_owned())
+    std::env::var("SNOUT_PIPE").unwrap_or_else(|_| PIPE.to_owned())
 }
 
-/// O programa que passa a atender.
+/// The program that takes over serving.
 pub fn program() -> io::Result<PathBuf> {
     process::myself().ok_or(io::ErrorKind::NotFound.into())
 }
 
-/// O nome deste computador na rede.
+/// The name of this computer on the network.
 pub fn name() -> Option<String> {
     let mut raw = [0u8; 256];
-    // SAFETY: o tamanho informado deixa o último byte de fora, e por isso sempre há um zero no fim.
+    // SAFETY: the size passed leaves out the last byte, so there is always a zero at the end.
     let ok = unsafe { libc::gethostname(raw.as_mut_ptr().cast(), raw.len() - 1) };
     let end = raw.iter().position(|byte| *byte == 0)?;
     let name = str::from_utf8(&raw[..end]).ok()?;
     (ok == 0 && !name.is_empty()).then(|| name.to_owned())
 }
 
-/// O que foi guardado, se houver. É o mesmo que o Windows põe no registro, escrito em letras.
+/// What was saved, if anything. It is the same thing Windows puts in the registry, written as letters.
 pub fn read(key: &str) -> Option<Vec<u8>> {
     let lines = lists::load(key, NAME).ok()?;
     let text = lines.first()?.as_bytes();
@@ -60,13 +60,13 @@ pub fn read(key: &str) -> Option<Vec<u8>> {
     bytes.collect::<Option<_>>().filter(|_| pairs.1.is_empty())
 }
 
-/// Guarda ou, sem nada, apaga.
+/// Saves or, with nothing, deletes.
 pub fn write(key: &str, raw: Option<&[u8]>) -> io::Result<()> {
     let line = |raw: &[u8]| raw.iter().map(|byte| format!("{byte:02x}")).collect();
     lists::save(key, NAME, raw.map(line).as_slice())
 }
 
-/// Faz o ambiente começar a atender quando a pessoa entrar, ou deixar de fazer isso.
+/// Makes the desktop environment start serving when the user logs in, or stop doing that.
 pub fn save_start(program: Option<&Path>) -> io::Result<()> {
     let program = program.map(|program| program.to_string_lossy());
     start::save(START, program.as_deref(), ARGUMENT)
@@ -76,50 +76,50 @@ pub fn listen(place: Ipv4Addr, port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((place, port))
 }
 
-/// A trava fica onde as outras contas não entram.
+/// The lock is kept where other accounts cannot get in.
 fn place() -> PathBuf {
     shelf::runtime().join(LOCK)
 }
 
-/// Pede a trava ou pergunta por ela. O sistema devolve quem a tem.
+/// Asks for the lock or asks about it. The system returns who holds it.
 fn lock(file: &File, what: libc::c_int) -> io::Result<libc::flock> {
-    // SAFETY: a estrutura só tem números, e zero neles quer dizer o arquivo inteiro.
+    // SAFETY: the structure only has numbers, and zero in them means the whole file.
     let mut lock: libc::flock = unsafe { std::mem::zeroed() };
     lock.l_type = libc::F_WRLCK as _;
-    // SAFETY: o arquivo está aberto, e a estrutura vive durante a chamada.
+    // SAFETY: the file is open, and the structure lives for the duration of the call.
     match unsafe { libc::fcntl(file.as_raw_fd(), what, &mut lock) } {
         -1 => Err(io::Error::last_os_error()),
         _ => Ok(lock),
     }
 }
 
-/// O processo que está atendendo.
+/// The process that is serving.
 fn holder() -> Option<libc::pid_t> {
     let file = File::open(place()).ok()?;
     let lock = lock(&file, libc::F_GETLK).ok()?;
     (lock.l_type != libc::F_UNLCK as libc::c_short).then_some(lock.l_pid)
 }
 
-/// Se há alguém atendendo.
+/// Whether anyone is serving.
 pub fn is_up() -> bool {
     holder().is_some()
 }
 
-/// Encerra quem está atendendo e espera ele acabar, para a porta já estar livre.
+/// Kills whoever is serving and waits for it to end, so the port is already free.
 pub fn stop() {
     const PATIENCE: i32 = 2000;
-    // O número de quem está fora do nosso alcance, como noutra máquina que divide a mesma pasta, não é positivo.
+    // The number of one that is out of our reach, as on another machine that shares the same folder, is not positive.
     let Some(pid) = holder().filter(|pid| *pid > 0) else {
         return;
     };
-    // SAFETY: a chamada só leva números, e o que ela abre ganha um dono só.
+    // SAFETY: the call only takes numbers, and what it opens gets a single owner.
     let handle = unsafe {
         match libc::syscall(libc::SYS_pidfd_open, pid, 0) {
             -1 => return,
             handle => OwnedFd::from_raw_fd(handle as i32),
         }
     };
-    // Se ele ainda tem a trava, foi ele mesmo que abrimos, e não outro que herdou o número.
+    // If it still holds the lock, it is the one we opened, and not another that inherited the number.
     if holder() != Some(pid) {
         return;
     }
@@ -129,7 +129,7 @@ pub fn stop() {
         events: libc::POLLIN,
         revents: 0,
     };
-    // SAFETY: o processo está aberto, o endereço nulo quer dizer um sinal comum, e a estrutura vive durante a espera.
+    // SAFETY: the process is open, the null address means an ordinary signal, and the structure lives for the duration of the wait.
     unsafe {
         let none = std::ptr::null::<libc::siginfo_t>();
         libc::syscall(libc::SYS_pidfd_send_signal, handle, libc::SIGTERM, none, 0);
@@ -137,7 +137,7 @@ pub fn stop() {
     }
 }
 
-/// O número com que o processo que atende termina, para quem o abriu saber por que não deu. Os erros do sistema cabem nele.
+/// The number the serving process exits with, so whoever opened it knows why it did not work. System errors fit in it.
 pub fn code(error: &io::Error) -> i32 {
     error.raw_os_error().unwrap_or(UNKNOWN)
 }
@@ -150,14 +150,14 @@ fn reason(status: io::Result<ExitStatus>) -> io::Error {
     }
 }
 
-/// Abre o processo que atende. O que volta diz por que ele terminou, se terminou.
+/// Opens the serving process. What comes back says why it ended, if it did.
 pub fn launch(program: &Path) -> io::Result<impl FnMut() -> Option<io::Error>> {
     let mut command = Command::new(program);
     command.arg(ARGUMENT).process_group(0).stdin(Stdio::null());
     command.stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = command.env_remove("XDG_ACTIVATION_TOKEN").spawn()?;
     let (tell, told) = mpsc::channel();
-    // Alguém precisa esperar por ele enquanto a janela estiver aberta, senão o processo morto fica na lista do sistema.
+    // Someone has to wait for it while the window is open, otherwise the dead process stays in the system's list.
     let wait = move || _ = tell.send(child.wait());
     std::thread::Builder::new()
         .stack_size(64 << 10)
@@ -165,7 +165,7 @@ pub fn launch(program: &Path) -> io::Result<impl FnMut() -> Option<io::Error>> {
     Ok(move || told.try_recv().ok().map(reason))
 }
 
-/// Avisa que a porta é nossa, com a trava, e atende até alguém encerrar o processo.
+/// Announces that the port is ours, with the lock, and serves until someone kills the process.
 pub fn stay(serve: impl FnOnce()) -> io::Result<()> {
     crate::memory::share_one_heap();
     let place = place();
@@ -176,7 +176,7 @@ pub fn stay(serve: impl FnOnce()) -> io::Result<()> {
     options.write(true).create(true).truncate(false).mode(0o600);
     let file = options.open(place)?;
     lock(&file, libc::F_SETLK)?;
-    // Na pasta de onde foi aberto ele não deixaria ejetar o pendrive em que ela estivesse.
+    // In the folder it was opened from, it would not let the USB stick that folder is on be ejected.
     std::env::set_current_dir("/")?;
     crate::memory::give_back();
     serve();
@@ -185,7 +185,7 @@ pub fn stay(serve: impl FnOnce()) -> io::Result<()> {
 
 pub fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut out = [0; N];
-    // SAFETY: o destino tem o tamanho informado.
+    // SAFETY: the destination has the size passed.
     let len = unsafe { libc::getrandom(out.as_mut_ptr().cast(), N, 0) };
     if usize::try_from(len) != Ok(N) {
         return Err(io::Error::last_os_error());
@@ -193,19 +193,19 @@ pub fn random<const N: usize>() -> io::Result<[u8; N]> {
     Ok(out)
 }
 
-/// A conta demorada da senha, o PBKDF2 com o SHA-256.
+/// The slow password computation, PBKDF2 with SHA-256.
 pub fn stretch(password: &str, salt: &[u8], rounds: u32) -> io::Result<[u8; 32]> {
     Ok(stretch::stretch(password.as_bytes(), salt, rounds))
 }
 
-/// Como as tabelas de conexões do sistema escrevem um endereço: os números da memória, de quatro em quatro bytes.
+/// How the system's connection tables write an address: the numbers from memory, four bytes at a time.
 fn written(address: &[u8], port: u16) -> String {
     let words = address.as_chunks::<4>().0.iter();
     let words = words.map(|word| format!("{:08X}", u32::from_ne_bytes(*word)));
     format!("{}:{port:04X}", words.collect::<String>())
 }
 
-/// A conta dona da ponta `from` de uma conexão com `to`, numa dessas tabelas.
+/// The account that owns the `from` end of a connection to `to`, in one of these tables.
 fn owner(table: impl BufRead, from: &str, to: &str) -> Option<u32> {
     table.lines().map_while(Result::ok).find_map(|line| {
         let mut words = line.split_whitespace().skip(1);
@@ -216,11 +216,11 @@ fn owner(table: impl BufRead, from: &str, to: &str) -> Option<u32> {
     })
 }
 
-/// Se quem pediu é outra conta deste computador, ou se não deu para saber.
+/// Whether whoever asked is another account on this computer, or if it could not be found out.
 ///
-/// O serviço mostra a cada conta só o que ela pode abrir, e quem pergunta a ele aqui é esta pessoa. Responder a outra seria mostrar a ela as pastas fechadas desta. Nem o administrador passa: um programa dele pode estar só repassando o pedido de alguém.
+/// The service shows each account only what it can open, and the one asking it here is this user. Answering someone else would show them this user's closed folders. Not even the administrator gets through: a program of theirs may just be passing on someone else's request.
 pub fn is_stranger(stream: &TcpStream) -> bool {
-    // A tabela pode mudar enquanto é lida, e uma linha se perder no meio.
+    // The table may change while it is being read, and a line may be lost midway.
     const TRIES: usize = 3;
     let (Ok(SocketAddr::V4(from)), Ok(SocketAddr::V4(to))) =
         (stream.peer_addr(), stream.local_addr())
@@ -228,7 +228,7 @@ pub fn is_stranger(stream: &TcpStream) -> bool {
         return true;
     };
     let ends = [from, to];
-    // Um programa que fala os dois protocolos aparece na segunda, com o endereço antigo escrito dentro de um novo.
+    // A program that speaks both protocols shows up in the second one, with the old address written inside a new one.
     let old = ends.map(|end| written(&end.ip().octets(), end.port()));
     let new = ends.map(|end| written(&end.ip().to_ipv6_mapped().octets(), end.port()));
     let tables = [("/proc/net/tcp", old), ("/proc/net/tcp6", new)];
@@ -236,7 +236,7 @@ pub fn is_stranger(stream: &TcpStream) -> bool {
         owner(BufReader::new(File::open(table).ok()?), from, to)
     };
     let found = (0..TRIES).find_map(|_| tables.iter().find_map(look));
-    // SAFETY: a chamada não recebe nada.
+    // SAFETY: the call takes nothing.
     found != Some(unsafe { libc::getuid() })
 }
 
@@ -246,7 +246,7 @@ mod tests {
     use crate::lists::TestKey;
 
     #[test]
-    fn escolha_estragada_nao_e_lida() {
+    fn broken_choice_is_not_read() {
         let key = TestKey::new("web-linux");
         write(&key.0, Some(&[1, 0xAB, 0])).unwrap();
         assert_eq!(read(&key.0), Some(vec![1, 0xAB, 0]));
@@ -260,18 +260,18 @@ mod tests {
     }
 
     #[test]
-    fn nome_do_computador_vem_do_sistema() {
+    fn computer_name_comes_from_the_system() {
         let known = fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
         assert_eq!(name().as_deref(), Some(known.trim()));
     }
 
     #[test]
-    fn numeros_sorteados_nao_se_repetem() {
+    fn random_numbers_do_not_repeat() {
         assert_ne!(random::<32>().unwrap(), random::<32>().unwrap());
     }
 
     #[test]
-    fn porta_de_outro_programa_e_dita() {
+    fn port_of_another_program_is_reported() {
         for (theirs, ours) in [
             (Ipv4Addr::LOCALHOST, Ipv4Addr::UNSPECIFIED),
             (Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST),
@@ -284,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn motivo_vai_e_volta_pelo_numero_do_processo() {
+    fn reason_round_trips_through_the_exit_code() {
         use std::os::unix::process::ExitStatusExt;
         let back = |error: &io::Error| reason(Ok(ExitStatus::from_raw(code(error) << 8)));
         let taken = io::Error::from_raw_os_error(libc::EADDRINUSE);
@@ -299,13 +299,13 @@ mod tests {
     }
 
     #[test]
-    fn dono_da_conexao_sai_da_tabela_do_sistema() {
+    fn connection_owner_comes_from_the_system_table() {
         let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
             \x20  0: 0100007F:2081 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 23456 1 0 100 0 0 10 0\n\
             \x20  1: 0100007F:2081 0100007F:B2C4 01 00000000:00000000 00:00000000 00000000  1000        0 23458 1 0 20 4 0 10 -1\n\
             \x20  2: 0100007F:B2C4 0100007F:2081 01 00000000:00000000 00:00000000 00000000  1001        0 23457 1 0 20 4 0 10 -1\n";
         let find = |from, to| owner(table.as_bytes(), from, to);
-        // A nossa ponta também está lá, com o nosso número, e não pode responder pela outra.
+        // Our end is there too, with our number, and cannot answer for the other one.
         assert_eq!(find("0100007F:B2C4", "0100007F:2081"), Some(1001));
         assert_eq!(find("0100007F:2081", "0100007F:B2C4"), Some(1000));
         assert_eq!(find("0100007F:B2C5", "0100007F:2081"), None);
@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn a_propria_conta_nao_e_estranha() {
+    fn own_account_is_not_a_stranger() {
         let listener = listen(Ipv4Addr::LOCALHOST, 0).unwrap();
         let port = listener.local_addr().unwrap().port();
         let new = Ipv4Addr::LOCALHOST.to_ipv6_mapped();

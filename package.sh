@@ -1,6 +1,6 @@
 #!/bin/sh
-# Gera os pacotes do Linux: um .deb e um .tar.gz para quem não usa o apt.
-# sh empacotar.sh [pasta com os programas prontos] [onde deixar os pacotes]
+# Builds the Linux packages: a .deb, and a .tar.gz for systems without apt.
+# sh package.sh [folder with the built programs] [where to put the packages]
 set -eu
 cd "$(dirname "$0")"
 
@@ -15,7 +15,7 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
 arch=$(dpkg --print-architecture)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# As permissões de dentro do pacote não podem depender de quem o gera.
+# The permissions inside the package cannot depend on who builds it.
 umask 022
 
 tree=$work/snout
@@ -35,10 +35,11 @@ out=$(cd "$out" && pwd)
 folder=snout-$version-linux-$(uname -m)
 mkdir "$work/$folder"
 cp -r "$tree/usr" "$work/$folder/usr"
-install -m 755 assets/linux/instalar.sh "$work/$folder/instalar.sh"
+install -m 755 assets/linux/install.sh "$work/$folder/install.sh"
+install -m 644 LICENSE "$work/$folder/LICENSE"
 tar -C "$work" --owner=0 --group=0 --sort=name -czf "$out/$folder.tar.gz" "$folder"
 
-# Quem diz de que pacotes e versões cada programa precisa é o dpkg-shlibdeps, que olha as bibliotecas que ele pede. Ele só trabalha com as pastas arrumadas como as de um pacote do Debian.
+# dpkg-shlibdeps looks at the libraries each program asks for and says which packages and versions it needs. It only works with the folders laid out like those of a Debian package.
 mkdir "$tree/DEBIAN" "$work/debian"
 printf 'Source: snout\n\nPackage: snout\nArchitecture: any\n' > "$work/debian/control"
 needs=$(cd "$work" && dpkg-shlibdeps -O snout/usr/bin/snout snout/usr/bin/snout-cli snout/usr/lib/snout/snout-service)

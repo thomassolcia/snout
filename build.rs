@@ -1,6 +1,6 @@
-//! Embute nos programas o manifesto, o ícone e a ficha que o Windows mostra em Propriedades e no Gerenciador de Tarefas.
+//! Embeds in the programs the manifest, the icon and the version info that Windows shows in Properties and in Task Manager.
 //!
-//! O arquivo .res é montado aqui mesmo. O formato é simples, e assim o projeto não depende de achar o compilador de recursos da Microsoft.
+//! The .res file is built right here. The format is simple, so the project does not depend on finding Microsoft's resource compiler.
 
 use std::path::Path;
 
@@ -19,7 +19,7 @@ fn main() {
     if std::env::var_os("CARGO_FEATURE_SETUP").is_some() {
         pack(Path::new(&out));
     }
-    let icon = std::fs::read("assets/snout.ico").expect("falta assets/snout.ico");
+    let icon = std::fs::read("assets/snout.ico").expect("assets/snout.ico is missing");
     for (program, title, has_window) in [
         ("snout", "Snout", true),
         ("snout-service", "Snout search service", false),
@@ -29,7 +29,7 @@ fn main() {
         let path = Path::new(&out).join(format!("{program}.res"));
         std::fs::write(&path, resources(&icon, program, title)).unwrap();
         println!("cargo::rustc-link-arg-bin={program}={}", path.display());
-        // Bibliotecas só da pasta do sistema. Sem isso, uma DLL plantada na pasta de downloads entraria no instalador e ganharia administrador junto com ele.
+        // Libraries only from the system folder. Without this, a DLL planted in the downloads folder would be loaded into the installer and get administrator rights along with it.
         println!("cargo::rustc-link-arg-bin={program}=/DEPENDENTLOADFLAG:0x800");
         if program == "snout" {
             println!("cargo::rustc-link-arg-bin={program}=delayimp.lib");
@@ -38,34 +38,34 @@ fn main() {
             }
         }
         if has_window {
-            // O manifesto pede os controles com o visual atual do Windows e a nitidez certa em cada monitor.
+            // The manifest asks for controls with the current Windows look and for the right sharpness on each monitor.
             println!("cargo::rustc-link-arg-bin={program}=/MANIFEST:EMBED");
             println!("cargo::rustc-link-arg-bin={program}=/MANIFESTINPUT:{folder}\\snout.manifest");
         }
     }
 }
 
-/// As bibliotecas que só alguns recursos da janela usam: as somas e a senha, a leitura dos documentos e a rede. Elas entram na memória no primeiro uso, que quase sempre é num processo à parte.
+/// The libraries that only some features of the window use: the hashes and the password, reading documents, and the network. They are loaded into memory on first use, which is almost always in a separate process.
 ///
-/// O aviso de só procurar na pasta do sistema não vale para estas. Na janela isso não abre brecha, porque ela roda de uma pasta em que só o administrador escreve. No instalador abriria, e por isso ele fica de fora.
+/// The rule of searching only the system folder does not apply to these. In the window this opens no hole, because it runs from a folder only the administrator can write to. In the installer it would, so the installer is left out.
 const LATE: [&str; 3] = ["bcrypt.dll", "query.dll", "ws2_32.dll"];
 
-/// Traz os programas já compilados para dentro do instalador.
+/// Brings the already compiled programs into the installer.
 fn pack(out: &Path) {
-    // Os programas ficam na pasta que contém a "build" onde está OUT_DIR. Quantos níveis há entre as duas muda com a versão do Cargo.
+    // The programs are in the folder that contains the "build" one where OUT_DIR is. How many levels there are between the two changes with the Cargo version.
     let build = out.ancestors().find(|p| p.ends_with("build")).unwrap();
     let profile = build.parent().unwrap();
     for name in ["snout.exe", "snout-service.exe", "snout-cli.exe"] {
         let from = profile.join(name);
         println!("cargo::rerun-if-changed={}", from.display());
         let bytes = std::fs::read(&from).unwrap_or_else(|_| {
-            // Na versão de desenvolvimento um instalador vazio basta para conferir o código e ver a janela.
+            // In a development build an empty installer is enough to check the code and see the window.
             assert!(
                 std::env::var("PROFILE").unwrap() == "debug",
-                "compile os programas antes do instalador, ou use o empacotar.ps1"
+                "build the programs before the installer, or use package.ps1"
             );
             println!(
-                "cargo::warning=instalador sem {name}: serve para ver a janela, e não para instalar"
+                "cargo::warning=installer without {name}: good for looking at the window, not for installing"
             );
             Vec::new()
         });
@@ -75,11 +75,11 @@ fn pack(out: &Path) {
 
 fn resources(icon: &[u8], program: &str, title: &str) -> Vec<u8> {
     let mut out = Vec::new();
-    // Todo arquivo .res começa por um recurso vazio.
+    // Every .res file starts with an empty resource.
     push(&mut out, 0, 0, &[]);
     let word = |at: usize| u16::from_le_bytes([icon[at], icon[at + 1]]);
     let long = |at: usize| u32::from_le_bytes(icon[at..at + 4].try_into().unwrap()) as usize;
-    // Num .ico cada tamanho aponta para um lugar do arquivo. No programa, para o número de um recurso.
+    // In an .ico each size points to a place in the file. In the program, to the number of a resource.
     let mut group = icon[..6].to_vec();
     for i in 0..word(4) {
         let entry = 6 + 16 * i as usize;
@@ -98,7 +98,7 @@ fn push(out: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
     const LANGUAGE: u16 = 0x0409;
     out.extend((data.len() as u32).to_le_bytes());
     out.extend(HEADER.to_le_bytes());
-    // O 0xFFFF avisa que tipo e nome são números, e não texto.
+    // The 0xFFFF says that type and name are numbers, not text.
     for n in [0xFFFF, kind, 0xFFFF, id] {
         out.extend(n.to_le_bytes());
     }
@@ -119,7 +119,7 @@ fn wide(text: &str) -> Vec<u8> {
     units.flat_map(u16::to_le_bytes).collect()
 }
 
-/// Um nó da árvore da ficha: tamanho total, tamanho do valor, se é texto, nome, valor e filhos.
+/// A node of the version info tree: total size, value size, whether it is text, name, value and children.
 fn node(key: &str, value: &[u8], is_text: bool, children: &[Vec<u8>]) -> Vec<u8> {
     let count = if is_text {
         value.len() / 2
@@ -150,16 +150,16 @@ fn version(program: &str, title: &str) -> Vec<u8> {
     let low = part("PATCH") << 16;
     let full = std::env::var("CARGO_PKG_VERSION").unwrap();
     let fixed: Vec<u8> = [
-        0xFEEF_04BD, // assinatura
-        0x0001_0000, // versão desta estrutura
+        0xFEEF_04BD, // signature
+        0x0001_0000, // version of this structure
         high,
         low,
         high,
         low,
-        0x3F,        // quais avisos abaixo valem
-        0,           // nenhum aviso
+        0x3F,        // which flags below are valid
+        0,           // no flags
         0x0004_0004, // Windows
-        1,           // programa
+        1,           // program
         0,
         0,
         0,
@@ -180,7 +180,7 @@ fn version(program: &str, title: &str) -> Vec<u8> {
     .iter()
     .map(|(key, value)| node(key, &wide(value), true, &[]))
     .collect();
-    // Inglês dos Estados Unidos, em Unicode.
+    // US English, in Unicode.
     let table = node("040904B0", &[], true, &texts);
     let strings = node("StringFileInfo", &[], true, &[table]);
     let languages = node("Translation", &[0x09, 0x04, 0xB0, 0x04], false, &[]);

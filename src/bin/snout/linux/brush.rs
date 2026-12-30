@@ -1,4 +1,4 @@
-//! O que toda parte da janela usa para desenhar: medidas na ampliação da tela, uma linha de texto, um símbolo e um botão. É o mesmo papel do `Brush` do Windows, em `paint.rs`.
+//! What every part of the window uses to draw: measures at the screen's scale, a line of text, a symbol and a button. It plays the same role as the `Brush` on Windows, in `paint.rs`.
 
 use super::canvas::{Area, Canvas, blend};
 use super::letters::{Letters, Style, letter};
@@ -8,7 +8,7 @@ use snout::design::*;
 use snout::palette::Palette;
 use std::ops::Range;
 
-/// Onde um texto encosta no lugar que ele tem.
+/// Where a text sits in the space it has.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Lean {
     #[default]
@@ -19,7 +19,7 @@ pub enum Lean {
 
 #[derive(Clone, Copy)]
 pub struct Ink {
-    /// Uma das frações de `design`.
+    /// One of the fractions of `design`.
     pub size: (i32, i32),
     pub style: Style,
     pub color: u32,
@@ -41,14 +41,14 @@ impl Ink {
     }
 }
 
-/// Como um botão está.
+/// The state of a button.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Touch {
     pub is_main: bool,
     pub is_over: bool,
     pub is_down: bool,
     pub has_focus: bool,
-    /// Ainda não dá para apertar.
+    /// It cannot be pressed yet.
     pub is_off: bool,
 }
 
@@ -64,7 +64,7 @@ impl Brush<'_> {
         px(self.zoom, value)
     }
 
-    /// O traço mais fino que ainda aparece.
+    /// The thinnest stroke that still shows.
     pub fn hair(&self) -> i32 {
         self.px(HAIR).max(1)
     }
@@ -84,7 +84,7 @@ impl Brush<'_> {
         self.canvas.outline(area, corner, thick, color);
     }
 
-    /// Escreve uma linha no meio da altura de `area`, com reticências se ela não couber, e devolve onde ela começou e quanto ocupou.
+    /// Writes a line at mid-height of `area`, with an ellipsis if it does not fit, and returns where it started and how much it took.
     pub fn line(&mut self, text: &str, area: Area, ink: Ink) -> (f32, f32) {
         let size = letter(self.zoom, ink.size);
         let room = area.w.max(0) as f32;
@@ -102,7 +102,7 @@ impl Brush<'_> {
         (x, run.wide())
     }
 
-    /// O mesmo, com estes trechos acesos, como na lista. O texto fica sempre na frente do destaque, na cor que se lê sobre ele.
+    /// The same, with these stretches lit, as in the list. The text is always in front of the highlight, in the color that reads on it.
     pub fn marked(&mut self, text: &str, area: Area, ink: Ink, marks: &[Range<usize>]) {
         let size = letter(self.zoom, ink.size);
         let (run, end) = self.letters.fit(text, size, area.w.max(0) as f32);
@@ -126,13 +126,13 @@ impl Brush<'_> {
             .draw(&mut self.canvas, &run, size, (x, base), ink);
     }
 
-    /// A moldura de um campo, com o traço embaixo quando é ele que recebe as teclas.
+    /// The frame of a field, with the line underneath when it is the one receiving the keys.
     pub fn field(&mut self, area: Area, has_focus: bool) {
         let p = self.p;
         self.round(area, ROUND, p.field);
         self.outline(area, ROUND, HAIR, p.line);
         if has_focus {
-            // O traço acompanha os cantos do campo.
+            // The line follows the corners of the field.
             let thick = self.px(THICK);
             let line = Area::new(area.x, area.below() - thick, area.w, thick);
             let clip = std::mem::replace(&mut self.canvas.clip, line);
@@ -158,7 +158,7 @@ impl Brush<'_> {
             };
             self.round(area, ROUND, back);
             if touch.has_focus {
-                // Âmbar sobre âmbar não se vê, e o contorno vai por dentro.
+                // Amber on amber cannot be seen, so the outline goes on the inside.
                 let inside = area.inset(self.px(THICK));
                 self.outline(inside, ROUND_SMALL, HAIR, p.on_button);
             }

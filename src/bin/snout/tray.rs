@@ -1,6 +1,6 @@
-//! O ícone perto do relógio, para quem o ligou nas opções.
+//! The tray icon, for whoever turned it on in the options.
 //!
-//! Ele fica no processo que já espera a combinação de teclas, e não na janela: assim continua lá com ela fechada, sem custar os 4,4 MB dela. O menu dele tem o desenho dos outros, e tudo o que esse desenho usa só existe enquanto o menu está aberto.
+//! It lives in the process that already waits for the shortcut, and not in the window: that way it stays there with the window closed, without costing its 4.4 MB. Its menu has the same drawing as the others, and everything that drawing uses only exists while the menu is open.
 
 use crate::window::popup::{self, Piece, Sheet};
 use snout::design::*;
@@ -23,10 +23,10 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// O que o ícone manda para a janela dele.
+/// What the icon sends to its window.
 const TOUCHED: u32 = WM_APP + 1;
 
-/// O que há no menu.
+/// What is in the menu.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Choice {
     Open = 1,
@@ -48,13 +48,13 @@ impl Choice {
     }
 }
 
-/// Espera pela combinação que veio na linha de comando e, se a palavra dele estiver lá, mostra o ícone.
+/// Waits for the shortcut that came on the command line and, if its word is there, shows the icon.
 pub fn wait(mut args: impl Iterator<Item = String>) -> io::Result<()> {
     let code = args.next().unwrap_or_default();
     if !args.any(|word| word == hotkey::WITH_ICON) {
         return hotkey::wait(&code, false);
     }
-    // Com a combinação, é o Windows que não deixa haver dois. O ícone ele deixaria.
+    // With the shortcut, it is Windows that does not allow two of them. It would allow the icon.
     if hotkey::is_there() {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
@@ -67,14 +67,14 @@ pub fn wait(mut args: impl Iterator<Item = String>) -> io::Result<()> {
 struct Tray {
     window: HWND,
     icon: HICON,
-    /// O aviso de que a barra de tarefas nasceu de novo, sem ícone nenhum.
+    /// The notice that the taskbar was born again, with no icon at all.
     reborn: u32,
     opening: Cell<HMENU>,
-    /// O desenho do menu que está aberto.
+    /// The drawing of the menu that is open.
     sheet: RefCell<Option<Sheet>>,
 }
 
-/// O texto que aparece ao parar o mouse no ícone.
+/// The text that shows when the mouse rests on the icon.
 fn tip(t: &Text, key: Option<hotkey::HotKey>) -> [u16; 128] {
     let mut out = [0; 128];
     let line = match key {
@@ -88,9 +88,9 @@ fn tip(t: &Text, key: Option<hotkey::HotKey>) -> [u16; 128] {
 }
 
 impl Tray {
-    /// A janela é comum e nunca aparece. Uma só de mensagens não serviria: a barra de tarefas não a avisa quando nasce de novo, e o menu não fecharia com um clique fora dele.
+    /// The window is an ordinary one and never shows. A message-only window would not do: the taskbar does not tell it when it is born again, and the menu would not close with a click outside it.
     fn new() -> io::Result<&'static Self> {
-        // SAFETY: chamadas comuns da interface do Windows. O endereço guardado na janela é o de um `Tray` que nunca sai da memória.
+        // SAFETY: ordinary calls of the Windows interface. The address stored in the window is that of a `Tray` that never leaves memory.
         unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
             let class = WNDCLASSEXW {
@@ -148,10 +148,10 @@ impl Tray {
         }
     }
 
-    /// Logo depois de a pessoa entrar no Windows a barra de tarefas pode ainda não existir. Aí isto falha, e ela mesma avisa quando nascer.
+    /// Right after the user signs in to Windows the taskbar may not exist yet. Then this fails, and the taskbar itself says when it is born.
     fn show(&self) {
         let data = self.data();
-        // SAFETY: a estrutura tem o tamanho informado e vive durante as chamadas.
+        // SAFETY: the structure has the size given and lives during the calls.
         unsafe {
             Shell_NotifyIconW(NIM_ADD, &data);
             Shell_NotifyIconW(NIM_SETVERSION, &data);
@@ -159,7 +159,7 @@ impl Tray {
     }
 
     fn end(&self) {
-        // SAFETY: como acima. Sem isto o ícone ficaria na tela até alguém passar o mouse nele.
+        // SAFETY: as above. Without this the icon would stay on screen until someone moved the mouse over it.
         unsafe { Shell_NotifyIconW(NIM_DELETE, &self.data()) };
     }
 
@@ -180,7 +180,7 @@ impl Tray {
             Some(Choice::Options) => hotkey::open("--options"),
             Some(Choice::Exit) => {
                 setup::close_windows();
-                // SAFETY: a chamada só avisa esta thread de que acabou.
+                // SAFETY: the call only tells this thread that it is over.
                 unsafe { PostQuitMessage(0) };
             }
             None => {}
@@ -189,10 +189,10 @@ impl Tray {
         hotkey::rest();
     }
 
-    /// Mostra o menu e devolve o que foi escolhido.
+    /// Shows the menu and returns what was chosen.
     fn menu(&self, at: POINT) -> Option<Choice> {
         theme::follow_in_menus();
-        // SAFETY: a janela é nossa, e o menu, as letras e o fundo são criados e apagados aqui. A janela vai até o ponto do clique para ter a escala do monitor dele, e fica com o teclado para o menu fechar com um clique fora.
+        // SAFETY: the window is ours, and the menu, the fonts and the background are created and deleted here. The window goes to the point of the click to have the scale of its monitor, and takes the keyboard so that the menu closes with a click outside.
         unsafe {
             let still = SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER;
             SetWindowPos(self.window, std::ptr::null_mut(), at.x, at.y, 0, 0, still);
@@ -229,7 +229,7 @@ impl Tray {
 
 fn fill(t: &Text, palette: &Palette, back: HBRUSH) -> HMENU {
     let is_ours = !palette.is_system;
-    // SAFETY: quem recebe o menu fica dono dele.
+    // SAFETY: whoever receives the menu owns it.
     let menu = unsafe { CreatePopupMenu() };
     if is_ours {
         popup::paper(menu, back);
@@ -252,13 +252,13 @@ fn fill(t: &Text, palette: &Palette, back: HBRUSH) -> HMENU {
         };
         piece.add(menu, is_ours);
     }
-    // SAFETY: o menu é nosso. O clique no ícone faz o mesmo que esta linha, e por isso ela vem mais forte.
+    // SAFETY: the menu is ours. Clicking the icon does the same as this line, and that is why it is bolder.
     unsafe { SetMenuDefaultItem(menu, Choice::Open as u32, 0) };
     menu
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // SAFETY: o endereço é o de um `Tray` que nunca sai da memória, ou nulo antes de ele existir. Em cada aviso de desenho `l` aponta para a estrutura que o método espera.
+    // SAFETY: the address is that of a `Tray` that never leaves memory, or null before it exists. In each drawing notice `l` points to the structure the method expects.
     unsafe {
         let tray = (GetWindowLongPtrW(window, GWLP_USERDATA) as *const Tray).as_ref();
         let Some(tray) = tray else {
@@ -299,7 +299,7 @@ mod tests {
     use snout::theme::{DARK, LIGHT};
 
     #[test]
-    fn dica_do_icone_ensina_a_combinacao() {
+    fn icon_tooltip_teaches_the_shortcut() {
         let read = |key| {
             let units = tip(BOTH[0], key);
             let end = units.iter().position(|unit| *unit == 0).unwrap();
@@ -310,15 +310,15 @@ mod tests {
     }
 
     #[test]
-    fn menu_tem_tudo_e_abrir_e_o_do_clique() {
+    fn menu_has_everything_and_open_is_the_click_one() {
         for (t, palette) in [(BOTH[0], DARK), (BOTH[1], LIGHT)] {
             let menu = fill(t, &palette, std::ptr::null_mut());
-            // SAFETY: as chamadas só consultam, e o menu é destruído no fim.
+            // SAFETY: the calls only query, and the menu is destroyed at the end.
             unsafe {
                 let ids: Vec<u32> = (0..GetMenuItemCount(menu))
                     .map(|at| GetMenuItemID(menu, at))
                     .collect();
-                // O risco não tem número.
+                // The separator has no number.
                 assert_eq!(ids, [1, 2, 3, 0, 4]);
                 assert_eq!(GetMenuDefaultItem(menu, 0, 0), Choice::Open as u32);
                 DestroyMenu(menu);
@@ -327,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn letras_e_simbolos_do_menu_nao_se_repetem() {
+    fn menu_letters_and_symbols_do_not_repeat() {
         for t in BOTH {
             let (mut letters, mut signs) = (Vec::new(), Vec::new());
             for choice in Choice::ALL {

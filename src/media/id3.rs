@@ -1,8 +1,8 @@
-//! MP3: as etiquetas de uma música e quanto ela dura.
+//! MP3: the tags of a song and how long it lasts.
 
 use super::*;
 
-/// Os estilos que um número diz, na ordem de sempre.
+/// The genres a number stands for, in the usual order.
 #[rustfmt::skip]
 const GENRES: [&str; 148] = [
     "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz", "Metal",
@@ -26,7 +26,7 @@ pub fn genre(which: usize) -> Option<&'static str> {
     GENRES.get(which).copied()
 }
 
-/// `(17)`, `17` e `Rock` são o mesmo estilo.
+/// `(17)`, `17` and `Rock` are the same genre.
 fn genres(text: &str, tags: &mut Tags) {
     for one in text.split('\0') {
         let bare = one.strip_prefix('(').and_then(|rest| rest.split_once(')'));
@@ -56,11 +56,11 @@ fn text(raw: &[u8]) -> String {
     }
 }
 
-/// Num comentário o texto vem depois da língua e do nome dele.
+/// In a comment the text comes after the language and its name.
 fn comment(raw: &[u8]) -> Option<String> {
     let whole = text(&[&raw[..1], raw.get(4..)?].concat());
     let (name, text) = whole.split_once('\0')?;
-    // Os números que os programas de música guardam nos comentários não são de ninguém ler.
+    // The numbers music programs keep in comments are not for anyone to read.
     (!name.starts_with("iTun")).then(|| text.trim_start_matches('\u{FEFF}').to_owned())
 }
 
@@ -72,7 +72,7 @@ fn small(raw: &[u8], at: usize) -> Option<usize> {
     )
 }
 
-/// A etiqueta do começo. Devolve quanto ela ocupa.
+/// The tag at the start. Returns how much it takes up.
 pub fn tag(raw: &[u8], tags: &mut Tags) -> Option<usize> {
     let whole = small(raw, 6)? + 10;
     let (version, flags) = (raw[3], raw[5]);
@@ -167,7 +167,7 @@ fn frame(name: &[u8], body: &[u8], tags: &mut Tags) {
     }
 }
 
-/// Como está gravado um pedaço do som.
+/// How a piece of the sound is recorded.
 #[derive(Clone, Copy)]
 struct Frame {
     rate: u32,
@@ -236,7 +236,7 @@ impl Frame {
     }
 }
 
-/// Quantos pedaços o arquivo tem e quanto eles ocupam, quando cada um tem o seu tamanho.
+/// How many pieces the file has and how much they take up, when each has its own size.
 fn counted(raw: &[u8], frame: &Frame) -> Option<(u32, Option<u32>)> {
     let at = match (frame.is_first, frame.is_mono) {
         (true, false) => 36,
@@ -264,7 +264,7 @@ pub fn read<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()>
     let raw = from.some(start, 64 << 10);
     let is_frame = |at: usize| {
         let frame = Frame::read(raw.get(at..)?)?;
-        // Dois bytes parecidos com um começo aparecem em qualquer lugar. Dois começos à distância certa, não.
+        // Two bytes that look like a start show up anywhere. Two starts at the right distance do not.
         let next = raw.get(at + frame.len..);
         next.is_none_or(|next| next.len() < 4 || Frame::read(next).is_some())
             .then_some((at, frame))
@@ -286,7 +286,7 @@ pub fn read<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()>
         }
     }
     if let Some(old) = old {
-        // A etiqueta antiga, do fim, só vale no que a do começo não disse.
+        // The old tag, at the end, only counts for what the one at the start did not say.
         tags.text(names::TITLE, &loose(&old[..30]));
         tags.text(names::ARTIST, &loose(&old[30..60]));
         tags.text(names::ALBUM, &loose(&old[60..90]));
@@ -320,7 +320,7 @@ mod tests {
         [&b"ID3"[..], &[version, 0, 0], &size, &body].concat()
     }
 
-    /// Pedaços de MPEG-1 Layer III, 128 kbps, 44,1 kHz, com 417 bytes cada.
+    /// Pieces of MPEG-1 Layer III, 128 kbps, 44.1 kHz, with 417 bytes each.
     fn sound(count: usize) -> Vec<u8> {
         let mut one = vec![0xFF, 0xFB, 0x90, 0x00];
         one.resize(417, 0);
@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn musica_diz_quem_canta_e_quanto_dura() {
+    fn song_says_who_sings_and_how_long_it_lasts() {
         let wide: Vec<u8> = "\u{FEFF}Oração"
             .encode_utf16()
             .flat_map(u16::to_le_bytes)
@@ -362,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn musica_com_taxa_que_varia_conta_os_pedacos() {
+    fn variable_bitrate_song_counts_the_pieces() {
         let mut raw = sound(50);
         raw[36..52].copy_from_slice(b"Xing\0\0\0\x03\0\0\x0B\xB8\0\x10\0\0");
         let tags = read_all(raw, "mp3");
@@ -373,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn etiqueta_antiga_vale_quando_e_a_unica() {
+    fn old_tag_counts_when_it_is_the_only_one() {
         let mut raw = sound(10);
         let mut old = b"TAGSamba".to_vec();
         old.resize(128, 0);

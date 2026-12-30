@@ -1,6 +1,6 @@
-//! As teclas que valem agora: as de fábrica, com o que a pessoa trocou por cima.
+//! The keys in effect now: the default ones, with what the user changed on top.
 //!
-//! Só o que ela mudou fica guardado e na memória, e quem não mudou nada só tem a tabela, que já faz parte do programa. Os comandos e o que é uma tecla são de cada sistema, e o resto é igual.
+//! Only what they changed is saved and kept in memory, and someone who changed nothing only has the table, which is already part of the program. The commands and what a key is belong to each system, and the rest is the same.
 
 use crate::lists;
 use snout::fold::folded;
@@ -8,19 +8,19 @@ use snout::text::Text;
 use std::fmt::Debug;
 use std::io;
 
-/// Um comando que pode ter teclas.
+/// A command that can have keys.
 pub trait Keyed: Copy + PartialEq + Debug + 'static {
     type Key: Copy + PartialEq + Debug + 'static;
 
-    /// Um comando pode ter mais de uma, e a primeira é a que os menus mostram.
+    /// A command can have more than one, and the first is the one the menus show.
     const FACTORY: &'static [(Self, Self::Key)];
 
-    /// O que divide a tecla com este, quando dois são o mesmo gesto.
+    /// The one that shares the key with this one, when two are the same gesture.
     fn main(self) -> Self;
-    /// O comando que se chama assim no código.
+    /// The command that has this name in the code.
     fn named(name: &str) -> Option<Self>;
     fn write(key: Self::Key) -> String;
-    /// `None` se o que está guardado não for de uma tecla que a janela possa dar.
+    /// `None` if what is saved is not a key the window can assign.
     fn read(text: &str) -> Option<Self::Key>;
 }
 
@@ -28,9 +28,9 @@ const NAME: &str = "Shortcuts";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keymap<C: Keyed> {
-    /// Os comandos em que ela mexeu, cada um com todas as teclas que tem agora. Nenhuma quer dizer que ficou sem.
+    /// The commands the user touched, each with all the keys it has now. None means it was left without one.
     changed: Vec<(C, Vec<C::Key>)>,
-    /// O que está guardado e esta versão não entende. Quem volta de uma versão mais nova não perde o que escolheu nela.
+    /// What is saved and this version does not understand. Someone who goes back from a newer version does not lose what they chose in it.
     unknown: Vec<String>,
 }
 
@@ -64,7 +64,7 @@ impl<C: Keyed> Keymap<C> {
         lists::save(key, NAME, &lines)
     }
 
-    /// Todas as teclas de um comando. A primeira é a que os menus mostram.
+    /// All the keys of a command. The first is the one the menus show.
     pub fn of(&self, command: C) -> Vec<C::Key> {
         self.each(command).collect()
     }
@@ -80,7 +80,7 @@ impl<C: Keyed> Keymap<C> {
             .iter()
             .filter(move |row| row.0 == command && own.is_none())
             .map(|row| row.1)
-            // Uma versão nova pode trazer de fábrica uma tecla que a pessoa já deu a outro comando.
+            // A new version may bring as default a key the user has already given to another command.
             .filter(|key| !self.is_given(*key));
         own.into_iter().flatten().copied().chain(factory)
     }
@@ -111,7 +111,7 @@ impl<C: Keyed> Keymap<C> {
         !self.changed.is_empty()
     }
 
-    /// O comando passa a ter estas teclas, e só estas.
+    /// The command now has these keys, and only these.
     pub fn set(&mut self, command: C, all: Vec<C::Key>) {
         let command = command.main();
         self.changed.retain(|row| row.0 != command);
@@ -120,13 +120,13 @@ impl<C: Keyed> Keymap<C> {
         }
     }
 
-    /// O comando passa a ter só esta tecla, que sai de quem a tinha.
+    /// The command now has only this key, which is taken from whoever had it.
     pub fn give(&mut self, command: C, key: C::Key) {
         self.free(key, command);
         self.set(command, vec![key]);
     }
 
-    /// O comando volta a ter as de fábrica, mesmo as que estavam com outros. Devolve quais eram eles.
+    /// The command goes back to its default keys, even those that were with others. Returns which ones those were.
     pub fn restore(&mut self, command: C) -> Vec<C> {
         let command = command.main();
         self.set(command, factory(command));
@@ -134,7 +134,7 @@ impl<C: Keyed> Keymap<C> {
         losers.filter_map(|key| self.free(key, command)).collect()
     }
 
-    /// Tira a tecla de quem a tiver, menos deste.
+    /// Takes the key from whoever has it, except this one.
     fn free(&mut self, key: C::Key, except: C) -> Option<C> {
         let owner = self.command_of(key)?;
         if owner == except.main() {
@@ -145,13 +145,13 @@ impl<C: Keyed> Keymap<C> {
         Some(owner)
     }
 
-    /// O que se diz de um comando enquanto a pessoa não mexe nele: o de fábrica, se ela já o trocou, ou as outras teclas que ele tem.
+    /// What is said about a command while the user is not changing it: the default key, if they have already replaced it, or the other keys it has.
     pub fn note(&self, t: &Text, command: C, name: impl Fn(C::Key) -> String) -> String {
         let names = |all: Vec<C::Key>| {
             let mut names: Vec<String> = Vec::new();
             for key in all {
                 let name = name(key);
-                // O + do teclado comum e o do numérico têm o mesmo nome.
+                // The + of the main keyboard and that of the numeric keypad have the same name.
                 if !names.contains(&name) {
                     names.push(name);
                 }
@@ -177,7 +177,7 @@ pub fn factory<C: Keyed>(command: C) -> Vec<C::Key> {
     all.map(|row| row.1).collect()
 }
 
-/// Uma linha guardada: o nome do comando e os números das teclas. O nome é o que ele tem no código, e um teste impede que mude sem ninguém perceber.
+/// A saved line: the name of the command and the numbers of the keys. The name is the one it has in the code, and a test keeps it from changing without anyone noticing.
 pub fn read<C: Keyed>(line: &str) -> Option<(C, Vec<C::Key>)> {
     let (name, codes) = line.split_once('\t')?;
     let command = C::named(name)?;
@@ -186,20 +186,20 @@ pub fn read<C: Keyed>(line: &str) -> Option<(C, Vec<C::Key>)> {
     Some((command, keys?))
 }
 
-/// Por que uma tecla não pode ser de um comando.
+/// Why a key cannot belong to a command.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refusal {
-    /// Sem Ctrl nem Alt, ela serve para escrever.
+    /// Without Ctrl or Alt, it is for typing.
     Plain,
-    /// Já tem um uso na janela que não depende da pessoa: as setas, o Tab, colar.
+    /// It already has a use in the window that does not depend on the user: the arrows, Tab, paste.
     Fixed,
-    /// Neste teclado ela escreve isto, porque no Windows o AltGr é o mesmo que Ctrl+Alt.
+    /// On this keyboard it types this, because on Windows AltGr is the same as Ctrl+Alt.
     #[cfg(windows)]
     Types(String),
 }
 
 impl Refusal {
-    /// O mesmo, para mostrar abaixo do campo.
+    /// The same, to show below the field.
     pub fn reason(&self, t: &Text, name: &str) -> String {
         match self {
             Self::Plain => t.shortcuts_plain.replace('*', name),
@@ -210,14 +210,14 @@ impl Refusal {
     }
 }
 
-/// Um comando com o nome dele e o caminho até lá pelos menus, sem as marcas do teclado.
+/// A command with its name and the way to it through the menus, without the keyboard marks.
 pub struct Place<C> {
     pub command: C,
     pub name: String,
     pub path: String,
 }
 
-/// Os lugares de `all` que têm todas as palavras de `typed`: primeiro os que as têm no nome, depois os que precisam do caminho.
+/// The places in `all` that have all the words of `typed`: first those that have them in the name, then those that need the path.
 pub fn matching<C>(all: &[Place<C>], typed: &str) -> Vec<usize> {
     let typed = folded(typed.as_bytes());
     let words = typed.split(|b| *b == b' ').filter(|word| !word.is_empty());

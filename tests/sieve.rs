@@ -1,4 +1,4 @@
-//! O processo que lê os arquivos de uma busca, de verdade: o programa já compilado, com os ajudantes que ele abre.
+//! The process that reads the files of a search, for real: the already compiled program, with the helpers it opens.
 
 use snout::process::Process;
 use snout::protocol::{Reply, Row, read_message, write_message};
@@ -6,7 +6,7 @@ use snout::sieve::{Job, SIEVE, Told};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_snout");
 
-/// O que a peneira diz de tudo o que recebeu. Com uma ordem pedida, vale a última lista que ela mandou.
+/// What the sieve says of everything it received. With an order requested, the last list it sent counts.
 fn sift(job: &Job, rows: Vec<Row>) -> Told {
     let mut talk = Process::talk(PROGRAM.as_ref(), SIEVE, false).unwrap();
     write_message(&mut talk.to, &job.encode()).unwrap();
@@ -26,18 +26,18 @@ fn sift(job: &Job, rows: Vec<Row>) -> Told {
     all
 }
 
-/// Os leitores de fotos e de músicas trazem bibliotecas de outros programas, e por isso também ficam no ajudante, que mesmo sem poder escrever nada precisa conseguir usá-los.
+/// The photo and music readers bring libraries from other programs, and so they also stay in the helper, which even without being able to write anything needs to manage to use them.
 #[test]
-fn peneira_filtra_e_ordena_pelo_que_o_arquivo_diz_de_si() {
+fn sieve_filters_and_sorts_by_what_file_says_of_itself() {
     let folder = std::env::temp_dir().join(format!("snout-diz-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let samples = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/");
-    let photo = std::fs::read(format!("{samples}foto.jpg")).unwrap();
-    let sound = std::fs::read(format!("{samples}som.wav")).unwrap();
+    let photo = std::fs::read(format!("{samples}photo.jpg")).unwrap();
+    let sound = std::fs::read(format!("{samples}sound.wav")).unwrap();
     let files: [(&str, &[u8]); 4] = [
         ("nota.txt", b"abc"),
-        ("foto.jpg", &photo),
-        ("som.wav", &sound),
+        ("photo.jpg", &photo),
+        ("sound.wav", &sound),
         ("falsa.jpg", b"isto nao e uma foto"),
     ];
     let row = |(name, data): &(&str, &[u8])| {
@@ -70,7 +70,7 @@ fn peneira_filtra_e_ordena_pelo_que_o_arquivo_diz_de_si() {
     let md5 = "md5:900150983cd24fb0d6963f7d28e17f72";
     assert_eq!(ask(md5, None), [0]);
     assert_eq!(ask(&format!("{md5}|width:<50"), None), [0, 1]);
-    // Quem não tem a propriedade fica no fim nos dois sentidos, na ordem em que veio.
+    // What doesn't have the property goes to the end in both directions, in the order it came.
     let width = "System.Image.HorizontalSize";
     assert_eq!(ask("", Some((width, false))), [1, 0, 2, 3]);
     assert_eq!(ask("", Some((width, true))), [1, 0, 2, 3]);
@@ -82,14 +82,14 @@ fn peneira_filtra_e_ordena_pelo_que_o_arquivo_diz_de_si() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
-/// A peneira lê os arquivos com a permissão da pessoa. O PDF e o RTF passam pelos leitores do sistema, num ajudante que ela mesma abre e que não pode escrever nada.
+/// The sieve reads the files with the user's permission. PDF and RTF go through the system readers, in a helper that it opens itself and that can't write anything.
 #[test]
-fn peneira_acha_o_texto_dentro_dos_documentos() {
+fn sieve_finds_the_text_inside_documents() {
     let folder = std::env::temp_dir().join(format!("snout-dentro-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let samples = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/");
-    let page = std::fs::read(format!("{samples}texto.pdf")).unwrap();
-    let letter = std::fs::read(format!("{samples}carta.docx")).unwrap();
+    let page = std::fs::read(format!("{samples}text.pdf")).unwrap();
+    let letter = std::fs::read(format!("{samples}letter.docx")).unwrap();
     let files: [(&str, &[u8]); 6] = [
         ("contrato.pdf", &page),
         ("estragado.pdf", b"%PDF-1.4 contrato de aluguel"),
@@ -97,7 +97,7 @@ fn peneira_acha_o_texto_dentro_dos_documentos() {
             "contrato.rtf",
             br"{\rtf1\ansi Contrato de {\b aluguel}\par}",
         ),
-        ("carta.docx", &letter),
+        ("letter.docx", &letter),
         ("contrato.txt", "o CONTRATO de Aluguél".as_bytes()),
         ("outro.txt", b"nada"),
     ];
@@ -118,11 +118,11 @@ fn peneira_acha_o_texto_dentro_dos_documentos() {
         rows,
     );
     all.places.sort_unstable();
-    // O estragado o Windows não abre como PDF, e aí ele é lido como o texto que é. No Linux ele conta como um que não deu para ler, e o outro PDF também, se faltar o programa que os lê.
+    // Windows doesn't open the damaged one as a PDF, and then it is read as the text it is. On Linux it counts as one that couldn't be read, and so does the other PDF, if the program that reads them is missing.
     let wanted = if cfg!(windows) {
         (6, 0, vec![0, 1, 2, 3, 4])
     } else if all.unread == 2 {
-        eprintln!("sem bubblewrap ou pdftotext neste computador");
+        eprintln!("no bubblewrap or pdftotext on this computer");
         (6, 2, vec![2, 3, 4])
     } else {
         (6, 1, vec![0, 2, 3, 4])

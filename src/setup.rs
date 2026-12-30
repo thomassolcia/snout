@@ -1,6 +1,6 @@
-//! Instalar, atualizar e remover o Snout deste computador.
+//! Install, update and remove Snout on this computer.
 //!
-//! Tudo aqui pede administrador, menos `elevate`, que é por onde uma janela comum pede ao Windows para rodar o resto.
+//! Everything here needs administrator, except `elevate`, which is how an ordinary window asks Windows to run the rest.
 
 use crate::com::{self, Object, This};
 use crate::explorer;
@@ -37,25 +37,25 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::{BOOL, GUID, HRESULT, PCWSTR, w};
 
-/// Classe da janela de busca, por onde ela é achada quando já está aberta.
+/// Class of the search window, by which it is found when it is already open.
 pub const WINDOW: PCWSTR = w!("snout_window");
-/// Alguém abriu o Snout com ele já aberto.
+/// Someone opened Snout while it was already open.
 pub const CALLED: u32 = WM_APP + 2;
-/// Pasta em Arquivos de Programas.
+/// Folder in Program Files.
 const FOLDER: &str = "Snout";
 const PROGRAMS: [&str; 3] = ["snout.exe", "snout-service.exe", "snout-cli.exe"];
-/// Onde o Windows guarda a lista de aplicativos instalados.
+/// Where Windows keeps the list of installed apps.
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Snout";
-/// Onde a janela guarda o que lembra, na parte do registro de quem usa.
-/// Como em [`crate::protocol::PIPE`], uma versão de teste pode ter as preferências dela.
-pub const SETTINGS: &str = match option_env!("SNOUT_CHAVE") {
+/// Where the window keeps what it remembers, in the current user's part of the registry.
+/// As in [`crate::protocol::PIPE`], a test version can have its own preferences.
+pub const SETTINGS: &str = match option_env!("SNOUT_KEY") {
     Some(other) if cfg!(debug_assertions) => other,
     _ => r"Software\Snout",
 };
-/// Acesso total para o sistema e administradores, e nenhum para os outros.
+/// Full access for the system and administrators, and none for the others.
 const DATA_ACCESS: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
-/// Um erro do Windows e a etapa em que ele aconteceu.
+/// A Windows error and the step where it happened.
 #[derive(Debug)]
 struct Step {
     what: String,
@@ -77,7 +77,7 @@ fn during(what: impl Display) -> impl FnOnce(io::Error) -> io::Error {
     }
 }
 
-/// O código do Windows para este erro, que é o que um processo consegue contar a outro ao terminar. Sem código, 1.
+/// The Windows code for this error, which is what a process can tell another when it ends. With no code, 1.
 pub fn code(error: &io::Error) -> i32 {
     let inner = || error.get_ref()?.downcast_ref::<Step>();
     error
@@ -102,15 +102,15 @@ fn check_registry(result: u32) -> io::Result<()> {
     }
 }
 
-/// Um caminho terminado em zero.
+/// A zero-terminated path.
 pub fn units(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
-/// Pergunta ao Windows em vez de ler a variável de ambiente, que um programa sem privilégio consegue trocar.
+/// Asks Windows instead of reading the environment variable, which a program without privileges can change.
 pub fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     let mut raw = std::ptr::null_mut();
-    // SAFETY: em caso de sucesso `raw` aponta para um texto terminado em zero, liberado logo depois de copiado.
+    // SAFETY: on success `raw` points to a zero-terminated text, freed right after being copied.
     unsafe {
         let result = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut raw);
         let path = com::check(result).map(|()| {
@@ -126,12 +126,12 @@ pub fn install_folder() -> io::Result<PathBuf> {
     Ok(known_folder(&FOLDERID_ProgramFiles)?.join(FOLDER))
 }
 
-/// A janela de busca, no lugar em que a instalação a deixa.
+/// The search window, at the place where the installation leaves it.
 pub fn installed_program() -> io::Result<PathBuf> {
     Ok(install_folder()?.join(PROGRAMS[0]))
 }
 
-/// O serviço que veio junto com este programa.
+/// The service that came along with this program.
 pub fn service_beside() -> io::Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name(PROGRAMS[1]))
 }
@@ -140,15 +140,15 @@ fn shortcut() -> io::Result<PathBuf> {
     Ok(known_folder(&FOLDERID_CommonPrograms)?.join("Snout.lnk"))
 }
 
-/// Como se chama a versão que saiu do lugar e ainda está aberta. São várias porque o programa que espera o atalho de teclado atravessa as atualizações, e a janela pode ter vindo de outra depois dele.
+/// The names for the version that was moved out of the way and is still open. There are several because the program that waits for the global shortcut lives through updates, and the window may have come from another one after it.
 const OLD: [&str; 4] = ["old", "old2", "old3", "old4"];
 
-/// Troca o programa mesmo que ele esteja aberto: o Windows não deixa escrever por cima, mas deixa mudar o nome do que está lá.
+/// Replaces the program even if it is open: Windows doesn't let you write over it, but does let you rename what is there.
 ///
-/// O novo é gravado inteiro antes de o antigo sair do lugar, então uma queda de energia ou um disco cheio não deixam a instalação sem programa.
+/// The new one is written whole before the old one is moved away, so a power cut or a full disk don't leave the installation without a program.
 fn replace(bytes: &[u8], to: &Path) -> io::Result<()> {
     let new = to.with_extension("new");
-    // Todas as sobras que já dá para apagar saem agora, e a que ainda está aberta não cede o nome.
+    // All the leftovers that can already be deleted go now, and the one still open doesn't give up its name.
     let mut free = Vec::from(OLD.map(|extension| to.with_extension(extension)));
     free.retain(|old| remove(old, std::fs::remove_file(old)).is_ok());
     if std::fs::read(to).is_ok_and(|current| current == bytes) {
@@ -177,14 +177,14 @@ fn replace(bytes: &[u8], to: &Path) -> io::Result<()> {
 
 fn create_data_folder(path: &Path) -> io::Result<()> {
     let access = Access::new(DATA_ACCESS)?;
-    // SAFETY: o nome termina em zero e as permissões vivem durante a chamada.
+    // SAFETY: the name ends in zero and the permissions live during the call.
     match check(unsafe { CreateDirectoryW(units(path).as_ptr(), &access.attributes()) }) {
         Err(e) if e.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) => Err(e),
         _ => Ok(()),
     }
 }
 
-/// Põe os programas em Arquivos de Programas, na ordem de `PROGRAMS`, registra o serviço e aparece no menu Iniciar e na lista de aplicativos. Rodar de novo atualiza.
+/// Puts the programs in Program Files, in the order of `PROGRAMS`, registers the service and shows up in the Start menu and in the app list. Running it again updates.
 pub fn install(programs: [&[u8]; 3]) -> io::Result<PathBuf> {
     service::halt().map_err(during("could not stop the service"))?;
     let folder = install_folder()?;
@@ -198,7 +198,7 @@ pub fn install(programs: [&[u8]; 3]) -> io::Result<PathBuf> {
         Ok(())
     };
     if let Err(e) = copy() {
-        // A atualização falhou, mas a versão que estava aqui continua servindo.
+        // The update failed, but the version that was here keeps serving.
         _ = service::resume();
         return Err(e);
     }
@@ -212,7 +212,7 @@ pub fn install(programs: [&[u8]; 3]) -> io::Result<PathBuf> {
     Ok(folder)
 }
 
-/// Instala os programas que estão ao lado deste.
+/// Installs the programs that are beside this one.
 pub fn install_from_here() -> io::Result<PathBuf> {
     let here = std::env::current_exe()?;
     let read = |name: &str| {
@@ -223,7 +223,7 @@ pub fn install_from_here() -> io::Result<PathBuf> {
     install([&read(window)?, &read(service)?, &read(terminal)?])
 }
 
-/// Desfaz a instalação. Só remove o que ela criou, pelo nome.
+/// Undoes the installation. Only removes what it created, by name.
 pub fn uninstall() -> io::Result<()> {
     service::unregister().map_err(during("could not remove the service"))?;
     close_all();
@@ -245,7 +245,7 @@ pub fn uninstall() -> io::Result<()> {
     let shortcut = shortcut()?;
     remove(&shortcut, std::fs::remove_file(&shortcut))?;
     _ = forget_settings();
-    // Por último, para a pessoa ainda ter por onde tentar de novo se algo acima falhar.
+    // Last, so the user still has a way to try again if something above fails.
     remove_entry(HKEY_LOCAL_MACHINE, ENTRY)
         .map_err(during("could not take Snout off the list of apps"))
 }
@@ -260,16 +260,16 @@ fn remove(path: &Path, result: io::Result<()>) -> io::Result<()> {
     }
 }
 
-/// Apaga um programa mesmo que ele esteja aberto, que é o caso de quem está desinstalando.
+/// Deletes a program even if it is open, which is the case of whoever is uninstalling.
 ///
-/// O Windows não apaga um programa em uso, mas deixa mudar de lugar no mesmo disco. Ele vai para a pasta `aside` e some quando o computador reiniciar.
+/// Windows doesn't delete a program in use, but lets it be moved on the same disk. It goes to the `aside` folder and disappears when the computer restarts.
 fn discard(path: &Path, aside: &Path) -> io::Result<()> {
     let result = std::fs::remove_file(path);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let away = aside.join(format!("snout-{}-{name}", std::process::id()));
     let is_busy = matches!(&result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied);
     if is_busy && std::fs::rename(path, &away).is_ok() {
-        // SAFETY: o nome termina em zero, e destino nulo quer dizer apagar. Se falhar, sobra um arquivo sem uso na pasta temporária.
+        // SAFETY: the name ends in zero, and a null destination means delete. If it fails, an unused file is left in the temporary folder.
         unsafe {
             MoveFileExW(
                 units(&away).as_ptr(),
@@ -288,7 +288,7 @@ fn create_shortcut(link: &Path, target: &Path) -> io::Result<()> {
     const SHELL_LINK: GUID = GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
     const ISHELL_LINK: GUID = GUID::from_u128(0x000214f9_0000_0000_c000_000000000046);
     const IPERSIST_FILE: GUID = GUID::from_u128(0x0000010b_0000_0000_c000_000000000046);
-    // SAFETY: as posições são as de IShellLinkW (SetDescription 7, SetPath 20) e IPersistFile (Save 6) no shobjidl_core.h e no objidl.h. Os textos terminam em zero e vivem durante as chamadas.
+    // SAFETY: the positions are those of IShellLinkW (SetDescription 7, SetPath 20) and IPersistFile (Save 6) in shobjidl_core.h and objidl.h. The texts end in zero and live during the calls.
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
         let shell = Object::create(&SHELL_LINK, &ISHELL_LINK)?;
@@ -302,13 +302,13 @@ fn create_shortcut(link: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
-/// Escreve a ficha que o Windows mostra na lista de aplicativos. É dela que sai o botão de desinstalar.
+/// Writes the entry Windows shows in the app list. The uninstall button comes from it.
 fn add_entry(root: HKEY, key: &str, folder: &Path, size: usize) -> io::Result<()> {
     let key = wide(key);
     let (window, service) = (folder.join(PROGRAMS[0]), folder.join(PROGRAMS[1]));
     let set = |name: &str, kind: u32, data: &[u8]| {
         let name = wide(name);
-        // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
+        // SAFETY: the texts end in zero and the data has the stated size.
         check_registry(unsafe {
             RegSetKeyValueW(
                 root,
@@ -353,45 +353,45 @@ fn add_entry(root: HKEY, key: &str, folder: &Path, size: usize) -> io::Result<()
 }
 
 fn remove_entry(root: HKEY, key: &str) -> io::Result<()> {
-    // SAFETY: o nome termina em zero.
+    // SAFETY: the name ends in zero.
     match unsafe { RegDeleteTreeW(root, wide(key).as_ptr()) } {
         ERROR_FILE_NOT_FOUND => Ok(()),
         result => check_registry(result),
     }
 }
 
-/// Apaga o que a janela lembra de quem está rodando isto. Quem se tornou administrador com outra conta tem outra parte do registro, então a janela do desinstalador chama de novo como a pessoa que a abriu.
+/// Deletes what the window remembers about whoever is running this. Someone who became administrator with another account has another part of the registry, so the uninstaller window calls again as the user who opened it.
 pub fn forget_settings() -> io::Result<()> {
     hotkey::forget();
     web::forget();
     _ = explorer::forget();
-    // Antes das preferências, porque é nelas que está escrito o que pôr de volta.
+    // Before the preferences, because what to put back is written in them.
     terminal::forget();
     remove_entry(HKEY_CURRENT_USER, SETTINGS)
 }
 
-/// As janelas de listas guardadas. São outra classe para que quem abre o Snout de novo não caia numa delas.
+/// The windows of saved lists. They are another class so that whoever opens Snout again doesn't land in one of them.
 pub const LIST_WINDOW: PCWSTR = w!("snout_list");
 
 fn list_window() -> HWND {
-    // SAFETY: o nome da classe é constante.
+    // SAFETY: the class name is constant.
     unsafe { FindWindowW(LIST_WINDOW, std::ptr::null()) }
 }
 
 fn search_window() -> HWND {
-    // SAFETY: o nome da classe é constante.
+    // SAFETY: the class name is constant.
     unsafe { FindWindowW(WINDOW, std::ptr::null()) }
 }
 
-/// Traz para a frente a janela de busca que já está aberta, se houver uma.
+/// Brings to the front the search window that is already open, if there is one.
 pub fn show_window() -> bool {
     let window = search_window();
     if window.is_null() {
         return false;
     }
-    // SAFETY: uma janela que já fechou só faz as chamadas não terem efeito.
+    // SAFETY: a window that has already closed only makes the calls have no effect.
     unsafe {
-        // Uma que está escondida só pode ir para a frente depois de aparecer, e quem sabe fazer isso é ela.
+        // One that is hidden can only go to the front after showing up, and it is the one that knows how to do that.
         let mut owner = 0;
         GetWindowThreadProcessId(window, &mut owner);
         AllowSetForegroundWindow(owner);
@@ -403,12 +403,12 @@ pub fn show_window() -> bool {
     true
 }
 
-/// Fecha as janelas de busca, também a que estiver guardada no ícone perto do relógio.
+/// Closes the search windows, also the one kept in the tray icon.
 pub fn close_windows() {
     close(search_window);
 }
 
-/// Fecha o que estiver aberto do Snout, para não ficar rodando uma versão que já saiu do disco.
+/// Closes whatever is open of Snout, so no version that has already left the disk keeps running.
 pub fn close_all() {
     close_windows();
     close(list_window);
@@ -416,7 +416,7 @@ pub fn close_all() {
     web::stop();
 }
 
-/// Pede a uma janela para fechar e espera ela sumir.
+/// Asks a window to close and waits for it to disappear.
 pub(crate) fn close(find: fn() -> HWND) {
     let start = Instant::now();
     loop {
@@ -424,13 +424,13 @@ pub(crate) fn close(find: fn() -> HWND) {
         if window.is_null() || start.elapsed() > Duration::from_secs(2) {
             return;
         }
-        // SAFETY: uma janela que já fechou só faz o aviso se perder.
+        // SAFETY: a window that has already closed only makes the message get lost.
         unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
-/// Roda um programa como administrador, escondido, e espera terminar. É aqui que o Windows pede a confirmação.
+/// Runs a program as administrator, hidden, and waits for it to finish. This is where Windows asks for confirmation.
 pub fn elevate(program: &Path, arguments: &str) -> io::Result<()> {
     let (program, arguments) = (units(program), wide(arguments));
     let mut info = SHELLEXECUTEINFOW {
@@ -443,7 +443,7 @@ pub fn elevate(program: &Path, arguments: &str) -> io::Result<()> {
         ..Default::default()
     };
     let mut result = 1;
-    // SAFETY: os textos terminam em zero e vivem durante a chamada. O identificador do processo é nosso e é fechado depois do uso.
+    // SAFETY: the texts end in zero and live during the call. The process handle is ours and is closed after use.
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
         check(ShellExecuteExW(&mut info))?;
@@ -458,7 +458,7 @@ pub fn elevate(program: &Path, arguments: &str) -> io::Result<()> {
     }
 }
 
-/// A pessoa respondeu "Não" quando o Windows pediu a confirmação.
+/// The user answered "No" when Windows asked for confirmation.
 pub fn was_refused(error: &io::Error) -> bool {
     error.raw_os_error() == Some(ERROR_CANCELLED as i32)
 }
@@ -471,13 +471,13 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("snout-{name}-{}", std::process::id()));
-        // Pode haver resto de uma rodada que falhou com o mesmo número de processo.
+        // There may be leftovers from a run that failed with the same process number.
         _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         folder
     }
 
-    /// Um programa de verdade, aberto e parado esperando a entrada.
+    /// A real program, opened and sitting waiting for input.
     fn running(at: &Path) -> Child {
         let shell = known_folder(&FOLDERID_Windows).unwrap();
         std::fs::copy(shell.join(r"System32\cmd.exe"), at).unwrap();
@@ -488,12 +488,12 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        assert!(std::fs::remove_file(at).is_err(), "deveria estar em uso");
+        assert!(std::fs::remove_file(at).is_err(), "it should be in use");
         child
     }
 
     #[test]
-    fn instala_onde_so_administrador_escreve() {
+    fn installs_where_only_an_administrator_writes() {
         let folder = install_folder().unwrap();
         assert!(folder.is_absolute());
         assert_eq!(folder.file_name().unwrap(), FOLDER);
@@ -503,13 +503,13 @@ mod tests {
     }
 
     #[test]
-    fn programa_aberto_e_trocado() {
+    fn open_program_is_replaced() {
         let folder = scratch("troca");
         let to = folder.join("snout.exe");
         let mut child = running(&to);
         replace(b"novo", &to).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"novo");
-        // O programa antigo não pode ser apagado enquanto roda. Quem limpa a sobra é a atualização seguinte.
+        // The old program can't be deleted while it runs. The next update cleans up the leftover.
         let old = folder.join("snout.old");
         assert!(old.exists());
         child.kill().unwrap();
@@ -520,9 +520,9 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// Quem espera o atalho de teclado fica aberto de uma atualização para a outra, e a janela pode ser de uma versão mais nova que a dele.
+    /// Whoever waits for the global shortcut stays open from one update to the next, and the window may be from a newer version than its own.
     #[test]
-    fn programa_e_trocado_com_duas_versoes_abertas() {
+    fn program_is_replaced_with_two_versions_open() {
         let folder = scratch("duas");
         let to = folder.join("snout.exe");
         let mut first = running(&to);
@@ -534,14 +534,14 @@ mod tests {
             child.kill().unwrap();
             child.wait().unwrap();
         }
-        // Fechadas as duas, a atualização seguinte não deixa sobra de nenhuma.
+        // With both closed, the next update leaves no leftover of either.
         replace(b"o ultimo", &to).unwrap();
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
-    fn sobra_sai_mesmo_quando_a_versao_e_a_mesma() {
+    fn leftover_goes_even_when_the_version_is_the_same() {
         let folder = scratch("sobra");
         let (to, old) = (folder.join("snout.exe"), folder.join("snout.old"));
         std::fs::write(&to, b"igual").unwrap();
@@ -552,11 +552,11 @@ mod tests {
     }
 
     #[test]
-    fn copia_que_falha_nao_deixa_a_instalacao_sem_programa() {
+    fn failed_copy_does_not_leave_install_without_a_program() {
         let folder = scratch("falha");
         let to = folder.join("snout.exe");
         std::fs::write(&to, b"antigo").unwrap();
-        // Uma pasta no caminho do arquivo novo faz a gravação falhar, como um disco cheio faria.
+        // A folder in the way of the new file makes the write fail, as a full disk would.
         std::fs::create_dir(folder.join("snout.new")).unwrap();
         assert!(replace(b"novo", &to).is_err());
         assert_eq!(std::fs::read(&to).unwrap(), b"antigo");
@@ -564,12 +564,12 @@ mod tests {
     }
 
     #[test]
-    fn programa_aberto_sai_da_pasta_ao_desinstalar() {
+    fn open_program_leaves_the_folder_on_uninstall() {
         let (folder, aside) = (scratch("remove"), scratch("remove-fora"));
         let path = folder.join("snout.exe");
         let mut child = running(&path);
         discard(&path, &aside).unwrap();
-        // É a pasta vazia que importa: é ela que a pessoa vê, e sem isso o Windows não deixaria apagá-la.
+        // It is the empty folder that matters: it is what the user sees, and without this Windows wouldn't let them delete it.
         std::fs::remove_dir(&folder).unwrap();
         assert_eq!(std::fs::read_dir(&aside).unwrap().count(), 1);
         child.kill().unwrap();
@@ -579,19 +579,19 @@ mod tests {
     }
 
     #[test]
-    fn permissoes_da_pasta_sao_aceitas_pelo_windows() {
+    fn folder_permissions_are_accepted_by_windows() {
         assert!(Access::new(DATA_ACCESS).is_ok());
         assert!(Access::new("isto não é SDDL").is_err());
     }
 
     #[test]
-    fn atalho_aponta_para_o_programa() {
+    fn shortcut_points_to_the_program() {
         let folder = scratch("atalho");
         let (link, target) = (folder.join("Snout.lnk"), folder.join("snout.exe"));
         std::fs::write(&target, b"").unwrap();
         create_shortcut(&link, &target).unwrap();
         let bytes = std::fs::read(&link).unwrap();
-        // Todo atalho começa pelo tamanho do cabeçalho.
+        // Every shortcut starts with the header size.
         assert_eq!(bytes[..4], 0x4C_u32.to_le_bytes());
         let name: Vec<u8> = "snout.exe"
             .encode_utf16()
@@ -601,10 +601,10 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// Lê um valor do registro como bytes, ou o erro do Windows.
+    /// Reads a registry value as bytes, or the Windows error.
     fn read(key: &str, name: &str, kind: u32) -> Result<Vec<u8>, u32> {
         let (mut data, mut size) = (vec![0; 1024], 1024);
-        // SAFETY: os textos terminam em zero e o buffer tem o tamanho informado.
+        // SAFETY: the texts end in zero and the buffer has the stated size.
         let result = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,
@@ -621,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn ficha_na_lista_de_aplicativos_vai_e_volta() {
+    fn app_list_entry_round_trips() {
         let key = format!(r"Software\snout-teste-{}", std::process::id());
         let folder = Path::new(r"C:\Program Files\Snout");
         add_entry(HKEY_CURRENT_USER, &key, folder, 1025).unwrap();
@@ -633,7 +633,7 @@ mod tests {
                 .collect();
             String::from_utf16(&units).unwrap()
         };
-        // As aspas importam: o caminho tem espaço.
+        // The quotes matter: the path has a space.
         assert_eq!(
             text("UninstallString"),
             "\"C:\\Program Files\\Snout\\snout.exe\" --uninstall\0"
@@ -648,12 +648,12 @@ mod tests {
             read(&key, "DisplayName", RRF_RT_ANY),
             Err(ERROR_FILE_NOT_FOUND)
         );
-        // Remover o que não existe não é erro: a desinstalação pode ter parado no meio da primeira vez.
+        // Removing what doesn't exist is not an error: the uninstall may have stopped halfway the first time.
         remove_entry(HKEY_CURRENT_USER, &key).unwrap();
     }
 
     #[test]
-    fn codigo_do_erro_sobrevive_ao_nome_da_etapa() {
+    fn error_code_survives_the_step_name() {
         let error = during("could not write snout.exe")(io::Error::from_raw_os_error(112));
         assert_eq!(code(&error), 112);
         assert!(error.to_string().starts_with("could not write snout.exe: "));

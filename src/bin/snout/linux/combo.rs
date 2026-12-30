@@ -1,4 +1,4 @@
-//! A combinação de teclas que abre o Snout de qualquer lugar, e como cada ambiente a escreve.
+//! The shortcut that opens Snout from anywhere, and how each desktop environment writes it.
 
 const SPACE: u32 = 0x20;
 const F1: u32 = 0xFFBE;
@@ -9,23 +9,23 @@ pub struct Combo {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
-    /// A tecla do Windows, que no Linux se chama Super.
+    /// The Windows key, which on Linux is called Super.
     pub logo: bool,
-    /// O número do que está escrito na tecla, na conta do X e do Wayland. As letras são as minúsculas.
+    /// The number of what is written on the key, in the X and Wayland numbering. Letters are the lowercase ones.
     pub key: u32,
 }
 
-/// Por que uma combinação não serve.
+/// Why a shortcut will not do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Flaw {
-    /// Não é letra, número, F1 a F24 nem espaço.
+    /// It is not a letter, a number, F1 to F24 or space.
     Key,
-    /// Teclas de menos: tomaria o lugar de um atalho que todo programa usa, como Ctrl+C.
+    /// Too few keys: it would take the place of a shortcut every program uses, such as Ctrl+C.
     Few,
 }
 
 impl Combo {
-    /// A mesma conta do Windows, mais a tecla Super, que nenhum programa usa para si.
+    /// The same rule as on Windows, plus the Super key, which no program uses for itself.
     pub fn check(self) -> Result<(), Flaw> {
         let is_plain = char::from_u32(self.key).is_some_and(|key| key.is_ascii_alphanumeric());
         if !is_plain && self.key != SPACE && !(F1..=F24).contains(&self.key) {
@@ -65,17 +65,17 @@ impl Combo {
         all.join(between)
     }
 
-    /// Como ela aparece na tela. `space` é o nome da barra de espaço.
+    /// How it appears on screen. `space` is the name of the space bar.
     pub fn name(self, space: &str) -> String {
         self.joined(space, " + ")
     }
 
-    /// Como ela fica guardada, e como aparece onde o espaço é pouco.
+    /// How it is saved, and how it appears where space is tight.
     pub fn short(self, space: &str) -> String {
         self.joined(space, "+")
     }
 
-    /// `None` se o texto não for de uma combinação que a tela aceitaria.
+    /// `None` if the text is not a shortcut the screen would accept.
     pub fn read(text: &str) -> Option<Self> {
         let mut out = Self::default();
         let (marks, key) = text.rsplit_once('+')?;
@@ -92,7 +92,7 @@ impl Combo {
         out.check().is_ok().then_some(out)
     }
 
-    /// Como o GNOME e os derivados dele escrevem: `<Control><Alt>s`.
+    /// As GNOME and its derivatives write it: `<Control><Alt>s`.
     pub fn for_gnome(self) -> String {
         let marks = self.marks().into_iter().filter(|mark| mark.0);
         let marks = marks.map(|(_, name)| match name {
@@ -102,7 +102,7 @@ impl Combo {
         marks.collect::<String>() + &self.system_key()
     }
 
-    /// Lê o que o GNOME escreve. Uma que não poderia ser nossa, como a de uma tecla de volume, volta como nada.
+    /// Reads what GNOME writes. One that could not be ours, such as that of a volume key, comes back as nothing.
     pub fn from_gnome(text: &str) -> Option<Self> {
         let mut out = Self::default();
         let mut rest = text;
@@ -121,7 +121,7 @@ impl Combo {
         Some(out)
     }
 
-    /// Como os outros ambientes escrevem: `CTRL+ALT+s`.
+    /// As the other environments write it: `CTRL+ALT+s`.
     pub fn for_portal(self) -> String {
         let marks = self.marks().into_iter().filter(|mark| mark.0);
         let marks = marks.map(|(_, name)| match name {
@@ -131,7 +131,7 @@ impl Combo {
         marks.collect::<String>() + &self.system_key()
     }
 
-    /// O nome da tecla para o sistema, em que as letras são minúsculas.
+    /// The name of the key for the system, in which letters are lowercase.
     fn system_key(self) -> String {
         match self.key {
             F1..=F24 => self.key_name(""),
@@ -161,7 +161,7 @@ pub mod tests {
     }
 
     #[test]
-    fn cada_ambiente_escreve_do_seu_jeito() {
+    fn each_environment_writes_it_its_own_way() {
         for (text, gnome, portal) in [
             ("Ctrl+Alt+S", "<Control><Alt>s", "CTRL+ALT+s"),
             ("Super+Shift+7", "<Super><Shift>7", "LOGO+SHIFT+7"),
@@ -182,7 +182,7 @@ pub mod tests {
     }
 
     #[test]
-    fn combinacao_que_atrapalharia_outros_programas_e_recusada() {
+    fn shortcut_that_would_disrupt_other_programs_is_refused() {
         for text in [
             "Ctrl+C",
             "Alt+F4",

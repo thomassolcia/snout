@@ -1,6 +1,6 @@
-//! O que só se sabe de um item olhando as pastas em volta dele: a que profundidade ele está e o que há dentro de cada pasta.
+//! What is only known about an item by looking at the folders around it: how deep it is and what there is inside each folder.
 //!
-//! Nada disso fica guardado. Cada busca que precisa monta o seu, com um lugar para cada pasta na numeração única do catálogo, e joga fora no fim.
+//! None of this is stored. Each search that needs it builds its own, with a place for each folder in the catalog's single numbering, and throws it away at the end.
 
 use crate::build::threads;
 use crate::catalog::Catalog;
@@ -8,31 +8,31 @@ use crate::search::{Hits, units};
 use crate::terms::{Kin, Within};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-/// O que uma busca pergunta sobre as pastas.
+/// What a search asks about the folders.
 #[derive(Default)]
 pub(crate) struct Needs {
     pub depth: bool,
     pub length: bool,
     pub counts: bool,
-    /// Também o que há em qualquer nível abaixo de cada uma.
+    /// Also what there is at any level below each one.
     pub below: bool,
 }
 
-/// Nenhum achado nesta pasta, e mais de um.
+/// No hit in this folder, and more than one.
 const NOBODY: u32 = u32::MAX;
 const MANY: u32 = u32::MAX - 1;
 
-/// Quem tem como parente o que uma busca de dentro achou.
+/// Who has as a relative what an inner search found.
 enum Relatives {
-    /// As pastas que têm, direto nelas ou em qualquer nível.
+    /// The folders that have it, directly in them or at any level.
     Holders(Vec<bool>),
-    /// As pastas em que quem está dentro tem.
+    /// The folders in which whoever is inside has it.
     Homes(Vec<bool>),
-    /// O único achado de cada pasta, para ele não contar como irmão de si mesmo.
+    /// The only hit of each folder, so it doesn't count as its own sibling.
     Mates(Vec<u32>),
 }
 
-/// Quantos arquivos e quantas pastas há em cada pasta.
+/// How many files and how many folders there are in each folder.
 #[derive(Default)]
 struct Counts {
     files: Vec<u32>,
@@ -53,26 +53,26 @@ impl Counts {
 #[derive(Default)]
 pub(crate) struct Tree {
     depths: Vec<u32>,
-    /// O comprimento do caminho de cada pasta.
+    /// The length of each folder's path.
     lengths: Vec<u32>,
     direct: Counts,
     below: Counts,
-    /// Um para cada parentesco da busca.
+    /// One for each kinship of the search.
     relatives: Vec<Relatives>,
 }
 
 impl Tree {
-    /// Quantas pastas há acima do que está nesta.
+    /// How many folders there are above what is in this one.
     pub fn depth_in(&self, slot: usize) -> u64 {
         self.depths[slot] as u64 + 1
     }
 
-    /// Quantas letras tem o caminho desta pasta.
+    /// How many characters this folder's path has.
     pub fn length(&self, slot: usize) -> u64 {
         self.lengths[slot] as u64
     }
 
-    /// Quantos filhos ou descendentes a pasta neste lugar tem.
+    /// How many children or descendants the folder at this place has.
     pub fn count(&self, slot: usize, kin: Kin, what: Within) -> u64 {
         let counts = if kin == Kin::Descendant {
             &self.below
@@ -82,7 +82,7 @@ impl Tree {
         counts.get(slot, what)
     }
 
-    /// Se este item tem o parente que a busca nesta posição procura. `own` é o lugar dele, se for uma pasta, e `up` o da pasta em que está, que um disco não tem.
+    /// Whether this item has the relative the search at this position looks for. `own` is its place, if it is a folder, and `up` that of the folder it is in, which a disk doesn't have.
     pub fn is_related(
         &self,
         at: usize,
@@ -126,7 +126,7 @@ impl Catalog {
         out
     }
 
-    /// Quantos arquivos e quantas pastas há direto em cada pasta.
+    /// How many files and how many folders there are directly in each folder.
     fn counts(&self) -> Counts {
         let v = self.view();
         let slots = v.folders + self.recent.len();
@@ -158,7 +158,7 @@ impl Catalog {
             .for_each(|(at, _)| add(Self::recent_ref(at)));
         let plain = |list: Vec<AtomicU32>| list.into_iter().map(AtomicU32::into_inner);
         let mut folders: Vec<u32> = plain(folders).collect();
-        // A raiz de um disco consta como estando nela mesma.
+        // The root of a disk is listed as being inside itself.
         for volume in v.volumes {
             folders[volume.root as usize] -= 1;
         }
@@ -171,7 +171,7 @@ impl Catalog {
     fn relatives(&self, kin: Kin, hits: &Hits) -> Relatives {
         let slots = self.view().folders + self.recent.len();
         let hits = hits.page(0..hits.len());
-        // Um disco não está dentro de nada.
+        // A disk is inside nothing.
         let inner = hits.iter().filter(|item| self.parent(**item) != **item);
         let homes = inner.map(|item| (*item, self.parent_slot(*item)));
         match kin {
@@ -211,11 +211,11 @@ impl Catalog {
     }
 }
 
-/// Soma, para cada pasta, o que vale `own` nela e em todas as que há abaixo dela.
+/// Adds up, for each folder, what `own` is worth in it and in all the ones below it.
 fn gathered(up: &[u32], own: &[u32]) -> Vec<u32> {
     let mut out = own.to_vec();
     let is_root = |slot: usize| up[slot] as usize == slot;
-    // Uma pasta só passa a conta adiante depois de receber a de todas as de baixo.
+    // A folder only passes the count on after receiving that of all the ones below.
     let mut waiting = vec![0u32; up.len()];
     let inner = (0..up.len()).filter(|slot| !is_root(*slot));
     inner.for_each(|slot| waiting[up[slot] as usize] += 1);
@@ -234,7 +234,7 @@ fn gathered(up: &[u32], own: &[u32]) -> Vec<u32> {
     out
 }
 
-/// Soma, para cada pasta, o que ela e as de cima valem./// Soma, para cada pasta, o que ela e as de cima valem. `own` recebe a pasta e se ela é uma raiz, que está em si mesma.
+/// Adds up, for each folder, what it and the ones above are worth. `own` receives the folder and whether it is a root, which is in itself.
 fn summed(up: &[u32], mut own: impl FnMut(usize, bool) -> u32) -> Vec<u32> {
     const NOT_YET: u32 = u32::MAX;
     let mut out = vec![NOT_YET; up.len()];
@@ -267,8 +267,8 @@ mod tests {
     }
 
     #[test]
-    fn pasta_junta_o_que_ha_em_todas_as_de_baixo() {
-        //    1 é raiz, 0 está nela, 3 em 0 e 2 em 3; 4 é outra raiz.
+    fn folder_gathers_what_is_in_all_the_ones_below() {
+        //    1 is a root, 0 is in it, 3 in 0 and 2 in 3; 4 is another root.
         let below = gathered(&[1, 1, 3, 0, 4], &[1, 10, 100, 1000, 7]);
         assert_eq!(below, [1101, 1111, 100, 1100, 7]);
         assert_eq!(gathered(&[], &[]), []);
@@ -277,8 +277,8 @@ mod tests {
     }
 
     #[test]
-    fn profundidade_conta_as_pastas_de_cima() {
-        //    1 é raiz, 0 está nela, 3 em 0 e 2 em 3; 4 é outra raiz.
+    fn depth_counts_the_folders_above() {
+        //    1 is a root, 0 is in it, 3 in 0 and 2 in 3; 4 is another root.
         assert_eq!(depths(&[1, 1, 3, 0, 4]), [1, 0, 3, 2, 0]);
         assert_eq!(depths(&[]), []);
         let chain: Vec<u32> = (0..100_000u32).map(|i| i.saturating_sub(1)).collect();

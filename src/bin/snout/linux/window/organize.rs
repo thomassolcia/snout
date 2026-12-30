@@ -1,6 +1,6 @@
-//! A tela que dá nome, ordem e pasta aos favoritos.
+//! The dialog that gives favorites a name, an order and a folder.
 //!
-//! Como nas outras, cada mudança já vale. O nome é guardado enquanto a pessoa escreve.
+//! As in the others, each change takes effect at once. The name is saved as the user types.
 
 use super::super::field::Field;
 use super::super::form::{Form, Input, Item, List, Part, Purpose};
@@ -11,14 +11,14 @@ use super::*;
 use crate::arrange::{self, Row as Line};
 use favorites::LONGEST_NAME;
 
-/// Os favoritos como a tela os mostra.
+/// The favorites as the dialog shows them.
 #[derive(Default)]
 pub struct Shown {
     all: Vec<Favorite>,
     rows: Vec<Line>,
-    /// O que a tela pôs no campo. O que estiver diferente disso foi a pessoa que escreveu.
+    /// What the dialog put in the field. Anything different from it was typed by the user.
     named: String,
-    /// O que a linha escolhida pode: subir, descer e ir para uma pasta.
+    /// What the selected line can do: move up, move down and go into a folder.
     can: [bool; 3],
 }
 
@@ -27,7 +27,7 @@ impl Shown {
         self.all.is_empty()
     }
 
-    /// Se este botão não tem o que fazer agora.
+    /// Whether this button has nothing to do now.
     pub fn is_off(&self, answer: &Answer) -> bool {
         let [up, down, file] = self.can;
         match answer {
@@ -63,7 +63,7 @@ impl Shown {
     }
 }
 
-/// As partes da tela que mudam com ela aberta.
+/// The parts of the dialog that change while it is open.
 struct Board<'a> {
     shown: &'a mut Shown,
     list: &'a mut List,
@@ -73,7 +73,7 @@ struct Board<'a> {
 }
 
 impl Board<'_> {
-    /// A linha escolhida e o favorito dela, que numa pasta é o primeiro.
+    /// The selected line and its favorite, which in a folder is the first one.
     fn chosen(&self) -> Option<(Line, Favorite)> {
         let row = *self.shown.rows.get(self.list.at?)?;
         Some((row, self.shown.all[row.place()].clone()))
@@ -81,7 +81,7 @@ impl Board<'_> {
 }
 
 impl Window {
-    /// Abre a tela, já no favorito que está na janela.
+    /// Opens the dialog, already on the favorite that is in the window.
     pub(super) fn organize(&mut self) {
         let t = text();
         self.show_form(Form {
@@ -138,7 +138,7 @@ impl Window {
         })
     }
 
-    /// Mostra o que está guardado agora, no mesmo lugar da lista ou no último, se ele não existir mais.
+    /// Shows what is saved now, at the same place in the list or at the last one, if it doesn't exist anymore.
     fn fill_favorites(&mut self) {
         let all = favorites::load(&self.home);
         let Some(board) = self.organizer() else {
@@ -156,7 +156,7 @@ impl Window {
         self.check_star();
     }
 
-    /// Escolhe este, ou a pasta dele, onde quer que estejam agora.
+    /// Selects this one, or its folder, wherever they are now.
     fn point_favorite(&mut self, this: &Favorite, is_folder: bool) {
         let Some(board) = self.organizer() else {
             return;
@@ -169,7 +169,7 @@ impl Window {
         }
     }
 
-    /// Outra linha foi escolhida: acerta os botões, o campo do nome e o que se diz embaixo dele.
+    /// Another line was selected: updates the buttons, the name field and what is said below it.
     pub(super) fn pick_favorite(&mut self) {
         let t = text();
         let Some(board) = self.organizer() else {
@@ -186,12 +186,12 @@ impl Window {
         };
         *board.note = Part::Note(note.to_owned());
         let end = name.len();
-        // Um campo novo, para o Ctrl+Z não trazer o nome de outro.
+        // A new field, so Ctrl+Z doesn't bring back another one's name.
         *board.field = Field::with(name.clone(), end..end);
         board.field.most = Some(LONGEST_NAME);
         board.shown.named = name;
         self.place();
-        // Quem apertou um botão que acabou de se apagar continua na lista.
+        // Whoever pressed a button that has just been disabled stays on the list.
         let is_off = self.panel.as_ref().is_some_and(Panel::is_lost);
         if is_off || row.is_none() {
             self.rest_on_list();
@@ -199,7 +199,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Deixa o teclado na lista ou, sem nenhum favorito, no botão que fecha.
+    /// Leaves the keyboard on the list or, with no favorites, on the close button.
     fn rest_on_list(&mut self) {
         let is_empty = self.organizer().is_none_or(|board| board.shown.is_empty());
         if let Some(panel) = &mut self.panel {
@@ -215,7 +215,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// A pessoa mexeu no nome.
+    /// The user edited the name.
     pub(super) fn name_favorite(&mut self) {
         let home = self.home.clone();
         let Some(board) = self.organizer() else {
@@ -234,7 +234,7 @@ impl Window {
             Line::One(at) => favorites::rename(&home, &this, &name)
                 .map(|new| new.map(|new| all[at] = new).is_some()),
             Line::Folder(_) => {
-                // Uma pasta sem nome não existe, então com o campo vazio ela continua com o de antes.
+                // A folder with no name doesn't exist, so with the field empty it keeps the previous one.
                 if name.trim().is_empty() {
                     return self.tell_favorite((String::new(), false));
                 }
@@ -253,7 +253,7 @@ impl Window {
                 board.list.fill(board.shown.items());
                 self.tell_favorite((String::new(), false));
             }
-            // Outra janela do Snout tirou este.
+            // Another Snout window removed this one.
             Ok(false) => self.fill_favorites(),
             Err(error) => self.tell_favorite(trouble(&error)),
         }
@@ -284,7 +284,7 @@ impl Window {
         }
     }
 
-    /// Tira um favorito, ou desfaz uma pasta sem levar junto o que está nela.
+    /// Removes a favorite, or undoes a folder without taking what is in it along.
     pub(super) fn take_favorite(&mut self) {
         let Some((row, this)) = self.organizer().and_then(|board| board.chosen()) else {
             return;
@@ -307,7 +307,7 @@ impl Window {
         }
     }
 
-    /// Pergunta em que pasta pôr o favorito, embaixo do botão dela.
+    /// Asks which folder to put the favorite in, below its button.
     pub(super) fn ask_home(&mut self) {
         let Some(board) = self.organizer() else {
             return;
@@ -327,7 +327,7 @@ impl Window {
         }
     }
 
-    /// Uma linha daquele menu foi escolhida. Uma pasta nova já fica pronta para ganhar nome.
+    /// A line of that menu was picked. A new folder is already ready to be named.
     pub(super) fn file_favorite(&mut self, at: usize) {
         let home = self.home.clone();
         let Some(board) = self.organizer() else {
@@ -357,7 +357,7 @@ impl Window {
         }
     }
 
-    /// Leva o teclado ao nome, todo marcado, pronto para ser trocado.
+    /// Takes the keyboard to the name, all selected, ready to be replaced.
     fn edit_name(&mut self) {
         let is_empty = self.organizer().is_none_or(|board| board.shown.is_empty());
         let Some(panel) = self.panel.as_mut().filter(|_| !is_empty) else {
@@ -372,7 +372,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// O Enter: da lista vai para o nome, e do nome volta para ela.
+    /// Enter: from the list it goes to the name, and from the name it goes back to the list.
     pub(super) fn go_to_name(&mut self) {
         let is_writing = self.is_in_form();
         match self.panel.as_mut().filter(|_| is_writing) {
@@ -382,7 +382,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// As teclas que valem em qualquer lugar da tela. Devolve se esta era uma delas.
+    /// The keys that work anywhere in the dialog. Returns whether this was one of them.
     pub(super) fn key_in_organizer(&mut self, key: &Pressed) -> bool {
         if !self.is_organizing() {
             return false;

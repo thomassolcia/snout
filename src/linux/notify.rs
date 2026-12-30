@@ -1,6 +1,6 @@
-//! Os avisos do sistema sobre um disco inteiro.
+//! The system's notifications about a whole disk.
 //!
-//! O `fanotify` marca o sistema de arquivos de uma vez, sem precisar de uma marca por pasta como o `inotify`, e diz o nome de quem mudou e em que pasta foi. A pasta vem como um número do próprio disco, que continua dela depois de trocar de nome, e o caminho só se descobre perguntando. O sistema guarda os avisos numa fila até alguém ler, mas só enquanto quem os pediu está rodando.
+//! `fanotify` marks the filesystem all at once, without needing a mark per folder like `inotify`, and tells the name of what changed and which folder it was in. The folder comes as a number from the disk itself, which stays with it after a rename, and the path can only be found by asking. The system keeps the notifications in a queue until someone reads them, but only while whoever asked for them is running.
 
 use super::trail::{Key, Note, Spot};
 use std::collections::HashMap;
@@ -12,23 +12,23 @@ const DELETE: u64 = 0x200;
 const OVERFLOW: u64 = 0x4000;
 const RENAME: u64 = 0x1000_0000;
 
-/// Os três tipos de lugar que um aviso traz: o único, o de onde saiu e o para onde foi.
+/// The three kinds of place a notification carries: the only one, where it moved from and where it moved to.
 const PLACE: u8 = 2;
 const OLD_PLACE: u8 = 10;
 const NEW_PLACE: u8 = 12;
 
-/// O número de um disco para o sistema.
+/// The system's number for a disk.
 pub type DiskId = [u8; 8];
 
-/// Uma pasta como o sistema a conhece: o disco, e um número que só ele entende.
+/// A folder as the system knows it: the disk, and a number only the system understands.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Handle {
     pub disk: DiskId,
-    /// Com o tamanho e o tipo na frente, do jeito que o sistema quer de volta.
+    /// With the size and the type in front, the way the system wants it back.
     pub raw: Box<[u8]>,
 }
 
-/// As pastas de uma leva de avisos.
+/// The folders of a batch of notifications.
 #[derive(Default)]
 pub struct Handles {
     all: Vec<Handle>,
@@ -57,7 +57,7 @@ fn short(raw: &[u8], at: usize) -> Option<usize> {
     Some(u16::from_ne_bytes(raw).into())
 }
 
-/// Depois do disco vêm o tamanho do número, o tipo dele, o número e o nome, que termina em zero.
+/// After the disk come the size of the number, its type, the number and the name, which ends in zero.
 fn spot(record: &[u8], handles: &mut Handles) -> Option<Spot> {
     let disk = record.get(4..12)?.try_into().ok()?;
     let end = 20 + word(record, 12)? as usize;
@@ -69,7 +69,7 @@ fn spot(record: &[u8], handles: &mut Handles) -> Option<Spot> {
     })
 }
 
-/// Lê o que o sistema escreveu na fila. Devolve `false` se ele perdeu avisos, e aí ninguém sabe o que mudou.
+/// Reads what the system wrote to the queue. Returns `false` if it lost notifications, and then no one knows what changed.
 pub fn read(raw: &[u8], handles: &mut Handles, notes: &mut Vec<Note>) -> bool {
     let mut is_whole = true;
     let mut rest = raw;
@@ -117,22 +117,22 @@ mod system {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStringExt;
 
-    /// `FAN_MODIFY` ficou de fora: com ele, cada gravação de qualquer programa do computador leva o dobro do tempo. Sem ele, o tamanho de um arquivo que alguém deixa aberto, como um log, só se acerta quando ele é fechado, e no Windows também é assim.
+    /// `FAN_MODIFY` was left out: with it, every write by any program on the computer takes twice as long. Without it, the size of a file someone keeps open, such as a log, is only corrected when it is closed, and it is like that on Windows too.
     const ALWAYS: u64 = libc::FAN_ATTRIB
         | libc::FAN_CLOSE_WRITE
         | libc::FAN_CREATE
         | libc::FAN_DELETE
         | libc::FAN_ONDIR;
-    /// Cabem uns quinhentos avisos de cada vez.
+    /// About five hundred notifications fit at a time.
     const BUFFER: usize = 64 << 10;
 
     pub struct Watch {
         queue: OwnedFd,
-        /// Desde o 5.17 uma troca de nome é um aviso só, com os dois lados. Antes eram dois, sem nada que os ligasse.
+        /// Since 5.17 a rename is a single notification, with both sides. Before that it was two, with nothing to tie them together.
         has_renames: bool,
-        /// Onde cada disco está montado.
+        /// Where each disk is mounted.
         disks: HashMap<DiskId, Vec<u8>>,
-        /// Os que precisaram ser abertos para achar as pastas dos avisos.
+        /// The ones that had to be opened to find the folders in the notifications.
         open: HashMap<DiskId, OwnedFd>,
         buffer: Vec<u64>,
     }
@@ -146,7 +146,7 @@ mod system {
     }
 
     impl Watch {
-        /// Só o administrador pode, e o sistema precisa ser pelo menos o 5.9.
+        /// Only the administrator can, and the system has to be at least 5.9.
         pub fn new() -> io::Result<Self> {
             let flags = libc::FAN_CLASS_NOTIF
                 | libc::FAN_CLOEXEC
@@ -154,7 +154,7 @@ mod system {
                 | libc::FAN_UNLIMITED_QUEUE
                 | libc::FAN_UNLIMITED_MARKS
                 | libc::FAN_REPORT_DFID_NAME;
-            // SAFETY: não há ponteiros na chamada. Se deu certo, o número acabou de ser criado e é só nosso.
+            // SAFETY: the call takes no pointers. If it worked, the number has just been created and is ours alone.
             let queue = unsafe {
                 let fd = libc::fanotify_init(flags, libc::O_RDONLY as u32);
                 OwnedFd::from_raw_fd(check(fd)?)
@@ -176,17 +176,17 @@ mod system {
             };
             let flags = action | libc::FAN_MARK_FILESYSTEM;
             let (queue, folder) = (self.queue.as_raw_fd(), folder.as_raw_fd());
-            // SAFETY: os dois números são de arquivos abertos, e sem caminho a marca vai para o disco da pasta.
+            // SAFETY: both numbers belong to open files, and without a path the mark goes to the folder's disk.
             let ok = unsafe {
                 libc::fanotify_mark(queue, flags, ALWAYS | names, folder, std::ptr::null())
             };
             check(ok).map(drop)
         }
 
-        /// Pede os avisos do disco montado nesta pasta. Alguns sistemas de arquivos não os dão.
+        /// Asks for the notifications of the disk mounted on this folder. Some filesystems do not provide them.
         pub fn add(&mut self, point: &[u8]) -> io::Result<()> {
             let folder = open(point, libc::O_RDONLY | libc::O_DIRECTORY)?;
-            // SAFETY: zero vale para todos os campos, e o sistema só preenche a estrutura. O número do disco são oito bytes, que a biblioteca não deixa ler pelo nome.
+            // SAFETY: zero is valid for every field, and the system only fills in the structure. The disk's number is eight bytes, which the library does not let us read by name.
             let disk = unsafe {
                 let mut about: libc::statfs = std::mem::zeroed();
                 check(libc::fstatfs(folder.as_raw_fd(), &mut about))?;
@@ -201,36 +201,36 @@ mod system {
                 result = self.mark(&folder, libc::FAN_MARK_ADD);
             }
             result?;
-            // Um disco montado em dois lugares fica com o primeiro, que é o que entra na busca.
+            // A disk mounted in two places keeps the first one, which is the one that goes into the search.
             self.disks.entry(disk).or_insert_with(|| point.to_vec());
             Ok(())
         }
 
-        /// Deixa de pedir os avisos do disco montado nesta pasta. Um que nunca foi pedido dá erro, e não faz diferença.
+        /// Stops asking for the notifications of the disk mounted on this folder. One that was never asked for gives an error, and it makes no difference.
         pub fn leave(&mut self, point: &[u8]) -> io::Result<()> {
             let folder = open(point, libc::O_RDONLY | libc::O_DIRECTORY)?;
             self.mark(&folder, libc::FAN_MARK_REMOVE)
         }
 
-        /// Esquece onde os discos estão. As marcas continuam, e a de um disco que saiu some com ele.
+        /// Forgets where the disks are. The marks stay, and the mark of a disk that left disappears with it.
         pub fn forget_places(&mut self) {
             self.disks.clear();
             self.open.clear();
         }
 
-        /// Fecha os discos que [`Watch::path`] abriu. Até lá ninguém consegue ejetar um pendrive.
+        /// Closes the disks that [`Watch::path`] opened. Until then no one can eject a USB stick.
         pub fn close(&mut self) {
             self.open.clear();
         }
 
-        /// Lê uma parte dos avisos que esperam na fila. O primeiro número é quantos bytes vieram, e zero quer dizer que não há mais nada. O segundo é se eles vieram inteiros.
+        /// Reads part of the notifications waiting in the queue. The first number is how many bytes came, and zero means there is nothing left. The second is whether they came whole.
         pub fn read(
             &mut self,
             handles: &mut Handles,
             notes: &mut Vec<Note>,
         ) -> io::Result<(usize, bool)> {
             let (to, size) = (self.buffer.as_mut_ptr(), self.buffer.len() * 8);
-            // SAFETY: o sistema escreve no máximo o tamanho do buffer.
+            // SAFETY: the system writes at most the size of the buffer.
             let len = unsafe { libc::read(self.queue.as_raw_fd(), to.cast(), size) };
             if len < 0 {
                 let error = io::Error::last_os_error();
@@ -238,12 +238,12 @@ mod system {
                 return if is_empty { Ok((0, true)) } else { Err(error) };
             }
             let len = len as usize;
-            // SAFETY: estes bytes acabaram de ser escritos, e qualquer valor serve para um byte.
+            // SAFETY: these bytes have just been written, and any value is valid for a byte.
             let raw = unsafe { std::slice::from_raw_parts(to.cast::<u8>(), len) };
             Ok((len, read(raw, handles, notes)))
         }
 
-        /// Onde está agora a pasta de um aviso. `None` se ela não existe mais.
+        /// Where the folder of a notification is now. `None` if it no longer exists.
         pub fn path(&mut self, handle: &Handle) -> Option<Vec<u8>> {
             if !self.open.contains_key(&handle.disk) {
                 let point = self.disks.get(&handle.disk)?;
@@ -251,7 +251,7 @@ mod system {
                 self.open.insert(handle.disk, folder);
             }
             let disk = self.open[&handle.disk].as_raw_fd();
-            // O sistema lê números de quatro bytes daqui.
+            // The system reads four-byte numbers from here.
             let mut raw = vec![0u32; handle.raw.len().div_ceil(4)];
             let bytes = handle.raw.chunks(4).zip(&mut raw);
             for (bytes, word) in bytes {
@@ -260,14 +260,14 @@ mod system {
                 *word = u32::from_ne_bytes(four);
             }
             let flags = libc::O_PATH | libc::O_CLOEXEC;
-            // SAFETY: a estrutura começa pelo tamanho do número, que é o que veio no aviso, e o buffer tem ele inteiro. Se deu certo, o arquivo é só nosso.
+            // SAFETY: the structure starts with the size of the number, which is what came in the notification, and the buffer holds all of it. If it worked, the file is ours alone.
             let folder = unsafe {
                 let fd = libc::open_by_handle_at(disk, raw.as_mut_ptr().cast(), flags);
                 OwnedFd::from_raw_fd(check(fd).ok()?)
             };
             let link = format!("/proc/self/fd/{}", folder.as_raw_fd());
             let path = std::fs::read_link(link).ok()?.into_os_string().into_vec();
-            // Uma pasta apagada que alguém ainda usa vem com isto no fim do caminho. Mas também pode ser o nome dela.
+            // A deleted folder that someone is still using comes with this at the end of the path. But it may also be its name.
             if path.ends_with(b" (deleted)") {
                 let there = open(&path, libc::O_PATH).ok()?;
                 let is_it = identity(&there).ok()? == identity(&folder).ok()?;
@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn avisos_viram_lugares_para_olhar() {
+    fn notifications_become_places_to_look_at() {
         let raw = [
             event(CREATE | 0x8, &[place(PLACE, 1, "novo.txt")]),
             event(0x8, &[place(PLACE, 2, "carta longa.txt")]),
@@ -324,7 +324,7 @@ mod tests {
             ),
             event(0x4000_0004, &[place(PLACE, 1, ".")]),
             event(MOVED_TO, &[place(PLACE, 3, "é")]),
-            // Um tipo de registro que ainda não existe não atrapalha o que vem depois.
+            // A kind of record that does not exist yet does not get in the way of what comes after.
             event(DELETE, &[place(77, 9, "?"), place(PLACE, 1, "x")]),
         ]
         .concat();
@@ -353,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn fila_que_transbordou_e_fila_cortada() {
+    fn overflowed_queue_and_truncated_queue() {
         let (mut handles, mut notes) = (Handles::default(), Vec::new());
         assert!(read(&[], &mut handles, &mut notes));
         assert!(!read(&event(OVERFLOW, &[]), &mut handles, &mut notes));
@@ -361,7 +361,7 @@ mod tests {
         let whole = event(CREATE, &[place(PLACE, 1, "novo.txt")]);
         for end in 0..whole.len() {
             read(&whole[..end], &mut handles, &mut notes);
-            assert!(notes.is_empty(), "leu um aviso pela metade");
+            assert!(notes.is_empty(), "read half a notice");
         }
         read(&[0; 64], &mut handles, &mut notes);
         assert!(notes.is_empty());

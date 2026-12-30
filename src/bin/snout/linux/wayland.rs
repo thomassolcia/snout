@@ -1,4 +1,4 @@
-//! A janela no Wayland. Os números dos pedidos e dos avisos são os da ordem em que eles aparecem na descrição de cada protocolo.
+//! The window on Wayland. The numbers of the requests and events are those of the order in which they appear in each protocol's description.
 
 use super::APP;
 use super::arrow;
@@ -14,7 +14,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
-/// O que o gerenciador de janelas oferece. Zero quer dizer que ele não tem.
+/// What the window manager offers. Zero means it doesn't have it.
 #[derive(Default)]
 struct Offers {
     compositor: u32,
@@ -36,16 +36,16 @@ struct Page {
     is_clear: bool,
 }
 
-/// Uma janela ou um menu.
+/// A window or a menu.
 #[derive(Default)]
 struct Surface {
     id: u32,
     shell: u32,
-    /// O que faz dela uma janela comum ou um menu.
+    /// What makes it an ordinary window or a menu.
     role: u32,
     viewport: u32,
     pages: Vec<Page>,
-    /// A folha em que se está desenhando, e o tamanho dela.
+    /// The sheet being drawn on, and its size.
     page: usize,
     dots: (i32, i32),
     frame: u32,
@@ -54,12 +54,12 @@ struct Surface {
     is_ready: bool,
 }
 
-/// O que está sendo levado com o mouse para outro programa.
+/// What is being dragged with the mouse to another program.
 #[derive(Default)]
 struct Load {
     source: u32,
     clip: Clip,
-    /// O desenho que acompanha a seta, e quem diz o tamanho dele sem contar a ampliação.
+    /// The drawing that follows the arrow, and what tells its size without counting the scaling.
     icon: arrow::Pointer,
     viewport: u32,
 }
@@ -69,7 +69,7 @@ pub struct Wayland {
     post: Post,
     offers: Offers,
     registry: u32,
-    /// O pedido que volta quando a lista do que há terminou.
+    /// The request that comes back when the list of what there is has ended.
     end: u32,
     layers: Vec<Surface>,
     fraction: u32,
@@ -78,38 +78,38 @@ pub struct Wayland {
     shape: u32,
     keyboard: u32,
     zoom: u32,
-    /// O número da última coisa que a pessoa fez, que o Wayland pede para deixar copiar.
+    /// The number of the last thing the user did, which Wayland asks for to allow copying.
     serial: u32,
-    /// O número de quando ela apertou um botão ou uma tecla. O GNOME fecha na hora um menu pedido com o número de quando ela soltou.
+    /// The number of when they pressed a button or a key. GNOME closes at once a menu asked for with the number of when they released it.
     press: u32,
     enter: u32,
     over: Option<Layer>,
     cursor: Option<Cursor>,
     arrow: Option<arrow::Pointer>,
     clips: u32,
-    /// As formas de cada oferta que chegou, e a que está na área de transferência.
+    /// The forms of each offer that arrived, and the one in the clipboard.
     offered: HashMap<u32, Vec<String>>,
     holding: u32,
-    /// A do que está sendo arrastado por cima da janela.
+    /// That of what is being dragged over the window.
     passing: u32,
-    /// O que nós copiamos.
+    /// What we copied.
     source: u32,
     clip: Clip,
     load: Load,
-    /// O número de quando o botão do mouse desceu, que é o que vale para levar algo com ele.
+    /// The number of when the mouse button went down, which is the one that counts for dragging something with it.
     grip: u32,
-    /// Se quem leva pode dizer que é só para copiar. Os gerenciadores antigos não sabiam disso.
+    /// Whether whoever drags can say it is only for copying. Old managers didn't know about that.
     has_actions: bool,
-    /// A roda manda primeiro quantos passos deu, quando sabe.
+    /// The wheel first sends how many steps it took, when it knows.
     steps: Option<f32>,
-    /// Se a janela nasce maximizada.
+    /// Whether the window starts maximized.
     is_wide: bool,
     title: String,
-    /// A senha que quem abriu o programa deixou, para a janela já nascer na frente das outras.
+    /// The pass left by whoever launched the program, so the window already starts in front of the others.
     token: Option<String>,
 }
 
-/// Da primeira resposta até a janela existir passam só alguns avisos. Quem não tem o básico é recusado aqui, para a pessoa poder ser atendida pelo X11.
+/// Only a few events go by between the first answer and the window existing. Whoever lacks the basics is refused here, so the user can be served by X11.
 pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<Wayland> {
     let mut this = Wayland::new(Wire::open()?, post, size, is_wide);
     this.registry = this.wire.make(DISPLAY, 1, &[]);
@@ -183,7 +183,7 @@ impl Wayland {
         if offers.viewporter != 0 && offers.fractions != 0 {
             self.fraction = wire.make(offers.fractions, 1, &[U(main.id)]);
         }
-        if offers.decorations != 0 && std::env::var_os("SNOUT_MOLDURA").is_none() {
+        if offers.decorations != 0 && std::env::var_os("SNOUT_FRAME").is_none() {
             self.decoration = wire.make(offers.decorations, 1, &[U(main.role)]);
             wire.send(self.decoration, 1, &[U(2)]);
         }
@@ -213,7 +213,7 @@ impl Wayland {
         for page in surface.pages.drain(..) {
             self.wire.send(page.id, 0, &[]);
         }
-        // Do menor para o maior: quem faz dela um menu, a moldura e só então ela.
+        // From the smallest to the largest: what makes it a menu, the frame and only then the window itself.
         for (id, code) in [
             (surface.viewport, 0),
             (surface.role, 0),
@@ -269,7 +269,7 @@ impl Wayland {
                 self.wire.give_back(id);
             }
             (id, 0) if id == self.registry => self.offer(event),
-            // Tudo o que o gerenciador oferece já veio. O número volta a ser usado depois, e por isso é esquecido.
+            // Everything the manager offers has arrived. The number gets used again later, and so it is forgotten.
             (id, 0) if id == self.end => {
                 self.end = 0;
                 self.build()?;
@@ -303,7 +303,7 @@ impl Wayland {
         Ok(())
     }
 
-    /// O mouse e o teclado podem chegar, sumir e voltar com a janela aberta.
+    /// The mouse and the keyboard may arrive, vanish and come back with the window open.
     fn meet(&mut self, has: u32, news: &mut Vec<News>) {
         let seat = self.offers.seat;
         if has & 1 != 0 && self.pointer == 0 {
@@ -338,7 +338,7 @@ impl Wayland {
                     let serial = event.u();
                     wire.send(id, 4, &[U(serial)]);
                     (layer.size, layer.is_ready) = (layer.next, true);
-                    // Quem ainda espera por um quadro com o tamanho de antes não o receberia.
+                    // Whoever is still waiting for a frame with the previous size would not get it.
                     layer.frame = 0;
                     news.push(News::Size(at, layer.size.0, layer.size.1));
                 }
@@ -393,7 +393,7 @@ impl Wayland {
             }
             1 => {
                 event.u();
-                // Ao passar de uma janela nossa para outra, o aviso da nova pode já ter chegado.
+                // When going from one of our windows to another, the event for the new one may have arrived already.
                 if self.over == self.layer_of(event.u()) {
                     self.over = None;
                     news.push(News::Leave);
@@ -428,7 +428,7 @@ impl Wayland {
             4 => {
                 event.u();
                 let is_side = event.u() == 1;
-                // Um passo da roda vale 10 ou 15 pontos, conforme o gerenciador. O número de passos, quando vem, é o que diz a verdade.
+                // A wheel step is worth 10 or 15 pixels, depending on the manager. The number of steps, when it comes, is what tells the truth.
                 let far = event.fixed();
                 let lines = self.steps.take().unwrap_or(far / 5.0);
                 news.push(if is_side {
@@ -475,7 +475,7 @@ impl Wayland {
     fn hear_clips(&mut self, code: u16, mut event: Event) {
         match code {
             0 => _ = self.offered.insert(event.u(), Vec::new()),
-            // Algo arrastado por cima da janela, que pode ser nosso. Não aceitamos nada, mas jogar a oferta fora antes de ela sair desmancharia o arraste.
+            // Something dragged over the window, which may be ours. We accept nothing, but throwing the offer away before it leaves would undo the drag.
             1 => {
                 for _ in 0..4 {
                     event.u();
@@ -500,7 +500,7 @@ impl Wayland {
         }
     }
 
-    /// Oferece um conteúdo em todas as formas dele.
+    /// Offers a content in all its forms.
     fn present(&mut self, clip: &Clip) -> u32 {
         let source = self.wire.make(self.offers.clips, 0, &[]);
         for form in clip.forms() {
@@ -509,7 +509,7 @@ impl Wayland {
         source
     }
 
-    /// Alguém está colando o que copiamos ou recebendo o que levamos, ou isso acabou.
+    /// Someone is pasting what we copied or receiving what we dragged, or that is over.
     fn give(&mut self, id: u32, code: u16, mut event: Event) {
         let is_load = id == self.load.source;
         match code {
@@ -520,10 +520,10 @@ impl Wayland {
                 };
                 let clip = if is_load { &self.load.clip } else { &self.clip };
                 let data = clip.data(&form).unwrap_or_default();
-                // Quem cola pode demorar a ler, e a janela não espera por ele.
+                // Whoever pastes may take long to read, and the window doesn't wait for them.
                 std::thread::spawn(move || _ = File::from(file).write_all(&data));
             }
-            // Ninguém quis, ou quem recebeu já terminou de ler.
+            // Nobody wanted it, or whoever received it has finished reading.
             2 | 4 if is_load => self.unload(),
             2 => {
                 self.wire.send(std::mem::take(&mut self.source), 1, &[]);
@@ -557,7 +557,7 @@ impl Wayland {
         if let Some(at) = surface.pages.iter().position(|page| !page.is_busy) {
             return Ok(Some(at));
         }
-        // A segunda folha só existe com quem demora a soltar a primeira.
+        // The second sheet only exists with whoever takes long to release the first.
         if surface.pages.len() == 2 {
             return Ok(None);
         }
@@ -627,7 +627,7 @@ impl Screen for Wayland {
         wire.send(surface.id, 9, &[I(0), I(0), I(w), I(h)]);
         surface.frame = wire.make(surface.id, 3, &[]);
         wire.send(surface.id, 6, &[]);
-        // Antes de a janela aparecer não haveria o que pôr na frente.
+        // Before the window shows up there would be nothing to put in front.
         if let Some(token) = self
             .token
             .take_if(|_| layer == 0 && self.offers.activation != 0)
@@ -639,7 +639,7 @@ impl Screen for Wayland {
 
     fn title(&mut self, title: &str) {
         title.clone_into(&mut self.title);
-        // Guardada no ícone, a janela não existe para o sistema, e o título vai com ela quando voltar.
+        // Hidden in the tray, the window doesn't exist for the system, and the title goes with it when it comes back.
         if self.layers[0].role != 0 {
             self.wire.send(self.layers[0].role, 2, &[S(title)]);
         }
@@ -670,7 +670,7 @@ impl Screen for Wayland {
             self.wire.send(self.shape, 1, &[U(self.enter), U(number)]);
             return;
         }
-        // Um gerenciador mais antigo não desenha o cursor, e quem não manda um fica sem.
+        // An older manager doesn't draw the cursor, and whoever doesn't send one goes without.
         let zoom = self.zoom.div_ceil(120).max(1) as i32;
         let Some(image) = arrow::load(cursor, zoom) else {
             return;
@@ -691,12 +691,12 @@ impl Screen for Wayland {
                 self.wire.send(window, 6, &[U(seat), U(serial), U(edges)]);
             }
             Deed::Least => self.wire.send(window, 13, &[]),
-            // Só ele sabe se a janela já está grande, e o pedido certo sai do que ele disse por último.
+            // Only it knows whether the window is already maximized, and the right request comes from what it said last.
             Deed::Most => self.wire.send(window, 9, &[]),
             Deed::Back => self.wire.send(window, 10, &[]),
             Deed::Fill => self.wire.send(window, 11, &[U(0)]),
             Deed::Unfill => self.wire.send(window, 12, &[]),
-            // Aqui só a pessoa pode pedir isso, no menu que o sistema abre na barra de título.
+            // Here only the user can ask for this, in the menu the system opens on the title bar.
             Deed::Top(_) => {}
             Deed::Menu(x, y) => {
                 let args = [U(seat), U(serial), I(x), I(y)];
@@ -711,7 +711,7 @@ impl Screen for Wayland {
         self.wire.send(place, 1, &[I(w), I(h)]);
         let area = [I(from.x), I(from.y), I(from.w.max(1)), I(from.h.max(1))];
         self.wire.send(place, 2, &area);
-        // Um menu que não cabe passa para o outro lado e, em último caso, encolhe e rola.
+        // A menu that doesn't fit moves to the other side and, as a last resort, shrinks and scrolls.
         const SLIDE_X: u32 = 1;
         const SLIDE_Y: u32 = 2;
         const FLIP_X: u32 = 4;
@@ -749,7 +749,7 @@ impl Screen for Wayland {
         }
         let source = self.present(&clip);
         self.wire.send(self.clips, 1, &[U(source), U(self.serial)]);
-        // O de antes recebe o aviso de que perdeu o lugar quando já não é o nosso, e por isso sai aqui.
+        // The previous one gets the notice that it lost its place when it is no longer ours, and so it goes away here.
         let old = std::mem::replace(&mut self.source, source);
         if old != 0 {
             self.wire.send(old, 1, &[]);
@@ -771,7 +771,7 @@ impl Screen for Wayland {
         icon.surface = self.wire.make(self.offers.compositor, 0, &[]);
         let args = [source, self.layers[0].id, icon.surface, self.grip];
         self.wire.send(self.clips, 0, &args.map(U));
-        // O canto da figura fica na ponta da seta, e a folga transparente é o que a põe ao lado.
+        // The corner of the picture stays at the tip of the arrow, and the transparent gap is what puts it to the side.
         let aside = ASIDE * self.zoom as i32 / 120;
         let size = (tag.size.0 + aside, tag.size.1 + aside);
         let mut dots = vec![0; (size.0 * size.1) as usize];
@@ -816,7 +816,7 @@ impl Screen for Wayland {
             return;
         };
         let mut ends = [0; 2];
-        // SAFETY: a chamada só preenche os dois números, e cada ponta passa a ter um dono só.
+        // SAFETY: the call only fills in the two numbers, and each end then has a single owner.
         let (from, to) = unsafe {
             if libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
                 return;
@@ -857,7 +857,7 @@ impl Screen for Wayland {
         self.drop_surface(surface);
     }
 
-    /// Sem a senha, o Wayland não deixa um programa se pôr na frente. Uma janela nova, sim, então a nossa sai e entra de novo, no espaço de trabalho em que a pessoa está.
+    /// Without the pass, Wayland doesn't let a program put itself in front. A new window can, so ours leaves and enters again, on the workspace the user is on.
     fn rise(&mut self, token: Option<String>) -> io::Result<()> {
         let id = self.layers[0].id;
         if id == 0 {
@@ -886,9 +886,9 @@ mod tests {
         super::super::wire::split(&mut raw).remove(0)
     }
 
-    /// O botão desce, uma tecla é apertada no meio, e o que vale para levar os arquivos ainda é o número do botão.
+    /// The button goes down, a key is pressed in the middle, and what counts for dragging the files is still the button's number.
     #[test]
-    fn arquivos_vao_com_o_mouse_ate_quem_os_recebe() {
+    fn files_go_with_the_mouse_to_whoever_receives_them() {
         let (wire, mut other) = Wire::pair();
         let (post, _news) = Post::new().unwrap();
         let mut screen = Wayland::new(wire, post, (800, 600), false);
@@ -908,7 +908,7 @@ mod tests {
         };
         screen.drag(clip.clone(), tag.clone());
         screen.wire.flush().unwrap();
-        // A figura vai num pedido à parte, e o resto pode chegar antes dela.
+        // The picture goes in a separate request, and the rest may arrive before it.
         let (icon, mut asked) = (screen.load.icon.surface, Vec::new());
         while !asked
             .iter()
@@ -930,13 +930,13 @@ mod tests {
         let forms = asked.iter().filter(|e| e.object == source && e.code == 0);
         let forms: Vec<_> = forms.map(|event| event.clone().text()).collect();
         assert_eq!(forms, clip.forms());
-        assert_eq!(find(source, 2).u(), 1, "só para copiar");
-        // A figura tem a folga que a põe ao lado da seta.
+        assert_eq!(find(source, 2).u(), 1, "only to copy");
+        // The picture has the gap that puts it beside the arrow.
         let mut damage = find(icon, 9);
         damage.u();
         damage.u();
         assert_eq!((damage.i(), damage.i()), (3 + ASIDE, 2 + ASIDE));
-        // O que foi copiado antes não tem nada a ver com isto.
+        // What was copied before has nothing to do with this.
         assert!(!screen.is_owner());
         screen.give(source, 4, event(source, 4, &[]));
         assert_eq!((screen.load.source, screen.load.icon.surface), (0, 0));
@@ -944,7 +944,7 @@ mod tests {
         let left = other.read().unwrap();
         assert!(left.iter().any(|e| (e.object, e.code) == (source, 1)));
         assert!(left.iter().any(|e| (e.object, e.code) == (icon, 0)));
-        // Um gerenciador antigo derrubaria quem dissesse o que ele não conhece.
+        // An old manager would kill whoever said something it doesn't know.
         screen.has_actions = false;
         screen.drag(clip, tag);
         let source = screen.load.source;
@@ -953,9 +953,9 @@ mod tests {
         assert!(!asked.iter().any(|e| (e.object, e.code) == (source, 2)));
     }
 
-    /// Guardada no ícone, a janela deixa de existir para o sistema. Um pedido feito em nome dela derrubaria o programa.
+    /// Hidden in the tray, the window stops existing for the system. A request made on its behalf would bring the program down.
     #[test]
-    fn janela_guardada_nao_pede_nada_e_volta_do_mesmo_tamanho() {
+    fn hidden_window_asks_nothing_and_returns_at_the_same_size() {
         let (wire, mut other) = Wire::pair();
         let (post, _news) = Post::new().unwrap();
         let mut screen = Wayland::new(wire, post, (800, 600), false);
@@ -963,7 +963,7 @@ mod tests {
         (offers.compositor, offers.shm, offers.base) = (72, 73, 74);
         offers.activation = 75;
         screen.build().unwrap();
-        // Maximizada, ela volta sabendo o tamanho que tinha antes disso.
+        // Maximized, it comes back knowing the size it had before that.
         screen.layers[0].size = (1280, 777);
         screen.wire.flush().unwrap();
         other.read().unwrap();
@@ -980,19 +980,19 @@ mod tests {
         let mut asked = other.read().unwrap().into_iter();
         let title = asked.find(|event| (event.object, event.code) == (role, 2));
         assert_eq!(title.unwrap().text(), "praia - Snout");
-        // A senha só vale depois do primeiro desenho.
+        // The pass only counts after the first drawing.
         assert_eq!(screen.token.as_deref(), Some("abc"));
     }
 
-    /// O que levamos passa primeiro por cima da nossa janela. Jogar a oferta fora ali seria desistir dela em nome de todos.
+    /// What we drag passes over our own window first. Throwing the offer away there would give it up on everyone's behalf.
     #[test]
-    fn oferta_que_passa_por_cima_so_sai_quando_o_mouse_sai() {
+    fn offer_passing_over_is_dropped_only_when_the_mouse_leaves() {
         let (wire, mut other) = Wire::pair();
         let (post, _news) = Post::new().unwrap();
         let mut screen = Wayland::new(wire, post, (800, 600), false);
         const OFFER: u32 = 0xFF00_0000;
         let mut gone = |screen: &mut Wayland| {
-            // Um pedido qualquer no fim, para a leitura não ficar esperando.
+            // Any request at the end, so the reading doesn't keep waiting.
             screen.wire.send(1, 0, &[U(2)]);
             screen.wire.flush().unwrap();
             let asked = other.read().unwrap();
@@ -1010,7 +1010,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_e_pedido_com_o_numero_de_quando_a_pessoa_apertou() {
+    fn menu_is_asked_with_the_number_of_when_the_user_pressed() {
         let (wire, mut other) = Wire::pair();
         let (post, _news) = Post::new().unwrap();
         let mut screen = Wayland::new(wire, post, (800, 600), false);
@@ -1019,7 +1019,7 @@ mod tests {
         let press = |serial, is_down| event(9, 3, &[serial, 0, 0x110, is_down]);
         screen.point(3, press(5, 1), &mut news);
         screen.point(3, press(6, 0), &mut news);
-        // O teclado entra no menu que já está aberto, e o submenu é aberto só passando o mouse.
+        // The keyboard enters the menu that is already open, and the submenu is opened just by hovering.
         screen.type_in(1, event(9, 1, &[7, 0, 0]), &mut news);
         screen.open(Area::new(0, 0, 10, 10), Side::Beside, (50, 50));
         screen.act(Deed::Move);

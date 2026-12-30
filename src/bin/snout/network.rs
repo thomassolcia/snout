@@ -1,4 +1,4 @@
-//! As pastas de rede que a pessoa pôs na busca, e as rodadas em que elas são lidas de novo.
+//! The network folders the user added to the search, and the rounds in which they are read again.
 
 use crate::excluded::{is_under, real_path};
 use crate::lists;
@@ -14,17 +14,17 @@ const NAME: &str = "Network";
 
 #[derive(Debug, PartialEq)]
 pub enum Added {
-    /// A posição da pasta que acabou de entrar.
+    /// The position of the folder that has just come in.
     New(usize),
-    /// Já estava na lista, sozinha ou dentro desta outra.
+    /// It was already in the list, on its own or inside this other one.
     Old(usize),
-    /// Não cabe mais nenhuma, e nada mudou.
+    /// No more fit, and nothing changed.
     Full,
-    /// Fica num disco deste computador, que o serviço já lê.
+    /// It is on a disk of this computer, which the service already reads.
     Near,
 }
 
-/// Na ordem em que entraram. O serviço recusa uma lista maior que o limite.
+/// In the order in which they came in. The service refuses a list longer than the limit.
 pub fn load(key: &str) -> io::Result<Vec<String>> {
     let mut folders = lists::load(key, NAME)?;
     folders.truncate(MOST);
@@ -38,9 +38,9 @@ fn size(folders: &[String]) -> usize {
     folders.iter().map(String::len).sum()
 }
 
-/// Põe na lista uma pasta que a pessoa escolheu, do jeito que ela chegou lá: pela letra de uma unidade mapeada ou pelo nome do servidor.
+/// Adds to the list a folder the user picked, the way they got to it: through the letter of a mapped drive or through the server's name.
 pub fn include(key: &str, folder: &Path) -> io::Result<Added> {
-    // Sem abrir a pasta não dá para saber onde ela fica, e uma que não abre agora não teria o que mostrar.
+    // Without opening the folder there is no knowing where it is, and one that doesn't open now would have nothing to show.
     if real_path(folder)?.is_some() {
         return Ok(Added::Near);
     }
@@ -54,7 +54,7 @@ fn add(key: &str, folder: &str) -> io::Result<Added> {
     if let Some(at) = folders.iter().position(|old| is_under(folder, old)) {
         return Ok(Added::Old(at));
     }
-    // As que ficam dentro desta apareceriam duas vezes.
+    // Those inside this one would show up twice.
     folders.retain(|old| !is_under(old, folder));
     folders.push(folder.to_owned());
     if folders.len() > MOST || size(&folders) > MAX_WITHOUT_TEXT {
@@ -70,7 +70,7 @@ pub fn remove(key: &str, folder: &str) -> io::Result<()> {
     lists::save(key, NAME, &folders)
 }
 
-/// As rodadas de leitura. Cada uma tem a sua thread, que acaba junto com ela, e nunca há duas ao mesmo tempo.
+/// The reading rounds. Each has its own thread, which ends along with it, and there are never two at the same time.
 pub struct Rounds {
     pipe: Arc<str>,
     wish: Arc<Mutex<Wish>>,
@@ -79,7 +79,7 @@ pub struct Rounds {
 #[derive(Default)]
 struct Wish {
     folders: Vec<String>,
-    /// Há outra rodada a fazer, com pressa ou não.
+    /// There is another round to do, in a hurry or not.
     next: Option<bool>,
     is_running: bool,
 }
@@ -100,7 +100,7 @@ impl Rounds {
         !self.wish.lock().unwrap().folders.is_empty()
     }
 
-    /// Passa a acompanhar estas pastas. Devolve se elas são outras.
+    /// Starts following these folders. Returns whether they are different ones.
     pub fn change(&self, folders: &[String]) -> bool {
         let mut wish = self.wish.lock().unwrap();
         let is_new = wish.folders != folders;
@@ -108,7 +108,7 @@ impl Rounds {
         is_new
     }
 
-    /// Relê o que já está na hora. Com pressa, também o que foi lido há pouco, porque a janela acabou de mexer num arquivo.
+    /// Rereads what is due. In a hurry, also what was read a short while ago, because the window has just touched a file.
     pub fn start(&self, is_hurried: bool) {
         let mut wish = self.wish.lock().unwrap();
         wish.next = Some(is_hurried || wish.next == Some(true));
@@ -118,7 +118,7 @@ impl Rounds {
         let (pipe, wish) = (self.pipe.clone(), self.wish.clone());
         std::thread::spawn(move || {
             while let Some((folders, is_hurried)) = next(&wish) {
-                // Sem o serviço, ou com o servidor desligado, a próxima rodada tenta de novo.
+                // Without the service, or with the server off, the next round tries again.
                 _ = connect(&pipe).and_then(|mut stream| share(&mut stream, &folders, is_hurried));
             }
         });
@@ -138,14 +138,14 @@ mod tests {
     use crate::lists::TestKey;
 
     #[test]
-    fn pasta_de_rede_entra_uma_vez_e_sai() {
+    fn network_folder_is_added_once_and_removed() {
         let key = &TestKey::new("rede").0;
         assert_eq!(load(key).unwrap(), [""; 0]);
         assert_eq!(add(key, r"\\nas\fotos\2023").unwrap(), Added::New(0));
         assert_eq!(add(key, r"Z:\").unwrap(), Added::New(1));
         assert_eq!(add(key, r"\\NAS\Fotos\2023\praia").unwrap(), Added::Old(0));
         assert_eq!(add(key, r"z:\Documentos").unwrap(), Added::Old(1));
-        // A de fora toma o lugar da de dentro.
+        // The outer one takes the place of the inner one.
         assert_eq!(add(key, r"\\nas\fotos").unwrap(), Added::New(1));
         assert_eq!(load(key).unwrap(), [r"Z:\", r"\\nas\fotos"]);
         remove(key, r"Z:\").unwrap();
@@ -153,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn lista_de_rede_cheia_recusa_e_nao_perde_nenhuma() {
+    fn full_network_list_refuses_and_loses_none() {
         let key = &TestKey::new("rede-cheia").0;
         for at in 0..MOST {
             assert_eq!(add(key, &format!(r"\\nas\{at}")).unwrap(), Added::New(at));
@@ -166,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn pasta_deste_computador_nao_entra() {
+    fn folder_of_this_computer_is_not_added() {
         let key = &TestKey::new("rede-perto").0;
         let here = std::env::temp_dir();
         assert_eq!(include(key, &here).unwrap(), Added::Near);
@@ -174,12 +174,12 @@ mod tests {
         assert_eq!(load(key).unwrap(), [""; 0]);
     }
 
-    /// Dois pedidos no meio de uma rodada viram uma só, e a pressa de um deles não se perde.
+    /// Two requests in the middle of a round become a single one, and the hurry of one of them isn't lost.
     #[test]
-    fn rodadas_se_juntam() {
+    fn rounds_are_merged() {
         let wish = Mutex::new(Wish::default());
         assert_eq!(next(&wish), None);
-        let rounds = Rounds::new("canal que não existe", vec!["a".into()]);
+        let rounds = Rounds::new("a pipe that does not exist", vec!["a".into()]);
         rounds.wish.lock().unwrap().is_running = true;
         rounds.start(true);
         rounds.start(false);

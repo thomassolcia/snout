@@ -1,11 +1,11 @@
-//! A janela como uma lista de coisas com nome, para quem a ouve em vez de ver. Os pontos da tela não dizem nada a um leitor de tela, e é daqui que ele tira o que falar.
+//! The window as a list of things with names, for whoever hears it instead of seeing it. Screen pixels say nothing to a screen reader, and this is where it gets what to say.
 
 use super::super::form::{Purpose, State};
 use super::super::panel::Place;
 use super::*;
 use crate::shelf::Tabbing;
 
-/// O que cada coisa é, com o número que o AT-SPI dá a ela.
+/// What each thing is, with the number AT-SPI gives it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(u32)]
 pub enum Role {
@@ -40,7 +40,7 @@ pub enum Role {
 }
 
 impl Role {
-    /// O nome que os programas de leitura usam entre si. O que a pessoa ouve é a tradução deles.
+    /// The name that screen reading programs use among themselves. What the user hears is their translation.
     pub fn name(self) -> &'static str {
         match self {
             Self::Check => "check box",
@@ -74,7 +74,7 @@ impl Role {
     }
 }
 
-/// Como cada coisa está, um bit para cada estado do AT-SPI.
+/// How each thing is, one bit for each AT-SPI state.
 pub mod is {
     pub const ACTIVE: u64 = 1 << 1;
     pub const CHECKED: u64 = 1 << 4;
@@ -97,7 +97,7 @@ pub mod is {
     pub const HAS_POPUP: u64 = 1 << 42;
     pub const READ_ONLY: u64 = 1 << 43;
 
-    /// Os que mudam com a janela aberta, e que precisam ser avisados.
+    /// The ones that change with the window open, and that have to be announced.
     pub const NAMES: [(u64, &str); 6] = [
         (ACTIVE, "active"),
         (CHECKED, "checked"),
@@ -108,42 +108,42 @@ pub mod is {
     ];
 }
 
-/// O que acontece quando alguém aciona uma coisa sem usar o mouse nem o teclado.
+/// What happens when someone activates a thing without using the mouse or the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Touch {
     Press(Spot),
-    /// Uma linha de um menu aberto.
+    /// A line of an open menu.
     Piece(Layer, usize),
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Node {
-    /// O caminho dela, que continua o mesmo enquanto ela for a mesma coisa.
+    /// Its path, which stays the same as long as it is the same thing.
     pub id: String,
-    /// A posição de quem a contém.
+    /// The position of what contains it.
     pub parent: usize,
     pub role: Role,
     pub name: String,
     pub about: String,
-    /// A letra e o atalho que a acionam, na escrita do AT-SPI.
+    /// The letter and the shortcut that activate it, in AT-SPI's notation.
     pub keys: String,
-    /// Onde ela está na janela, numa tela a 100%.
+    /// Where it is in the window, on a screen at 100%.
     pub area: Area,
     pub states: u64,
     pub touch: Option<Touch>,
-    /// Qual ela é e quantas há, quando a lista é maior que o pedaço que aparece.
+    /// Which one it is and how many there are, when the list is larger than the part that shows.
     pub place: Option<(u32, u32)>,
-    /// A profundidade numa árvore, a partir de 1.
+    /// The depth in a tree, starting at 1.
     pub level: Option<u32>,
 }
 
-/// O que o rodapé diz e o que fez dizer isso. O total de arquivos muda sozinho o tempo todo, e só interessa falar dele quando a pessoa fez alguma coisa.
+/// What the status bar says and what made it say that. The total of files changes on its own all the time, and it is only worth speaking about when the user did something.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Said {
     pub why: (u64, u32, Option<Instant>),
     pub line: String,
-    /// O item que as setas escolheram sem o teclado sair do campo.
-    /// O que a pessoa acabou de fazer e só se vê, como a estrela que acendeu.
+    /// The item the arrows selected without the keyboard leaving the field.
+    /// What the user has just done and can only be seen, like the star that lit up.
     pub done: Option<(&'static str, Instant)>,
     pub picked: Option<String>,
 }
@@ -151,9 +151,9 @@ pub struct Said {
 #[derive(Default)]
 pub struct Tree {
     pub nodes: Vec<Node>,
-    /// Quem recebe as teclas, se a janela as recebe.
+    /// Who gets the keys, if the window gets them.
     pub focus: Option<usize>,
-    /// O campo em que se escreve, e o que há nele.
+    /// The field being typed in, and what is in it.
     pub typed: usize,
     pub text: String,
     pub caret: usize,
@@ -200,7 +200,7 @@ impl Tree {
     }
 }
 
-/// `Ctrl+Shift+C` e a letra sublinhada, como o AT-SPI os escreve.
+/// `Ctrl+Shift+C` and the underlined letter, as AT-SPI writes them.
 fn keys(letter: Option<char>, shortcut: &str) -> String {
     let mut out: String = letter.into_iter().collect();
     if !shortcut.is_empty() {
@@ -346,7 +346,7 @@ impl Window {
                 self.real(p.more),
             );
             more.states |= is::HAS_POPUP;
-            // Com o filtro escondido nele, é nele que o teclado para.
+            // With the filter hidden inside it, that is where the keyboard stops.
             if now >= p.filters.len() {
                 more.about = plain(&menu::filter_name(t, self.kind));
             }
@@ -406,14 +406,14 @@ impl Window {
             String::new()
         };
         let seen = p.flow.visible(self.top, p.list.h);
-        // O item em que o teclado está pode ter ficado para trás com a rolagem.
+        // The item the keyboard is on may have been left behind by the scrolling.
         let far = self.choice.now.focus.filter(|at| !seen.contains(at));
         for at in seen.chain(far) {
             let Some(item) = self.view.row(at) else {
                 continue;
             };
             let area = self.real(self.item_area(at));
-            // Na mesma busca, a linha continua sendo a mesma coisa mesmo que o arquivo nela mude.
+            // In the same search, the line is still the same thing even if the file on it changes.
             let id = format!("list/{}/{at}", self.view.serial);
             let node = tree.put(list, &id, Role::Row, &line::cell(item, line::NAME), area);
             node.about = self.cells(item, line::FOLDER).join(", ");
@@ -502,7 +502,7 @@ impl Window {
                 } else {
                     node.states &= !(is::ENABLED | is::SENSITIVE);
                 }
-                // Nos favoritos, o que vem no lugar do atalho é o filtro.
+                // In favorites, what goes in place of the shortcut is the filter.
                 if matches!(piece.then, Then::Do(Command::Favorite(_))) {
                     node.about.clone_from(&piece.keys);
                 } else {
@@ -512,7 +512,7 @@ impl Window {
         }
     }
 
-    /// A linha que abriu o menu desta posição.
+    /// The line that opened the menu at this position.
     fn opener(&self, at: usize) -> Option<&Piece> {
         let popup = self.menus.get(at.checked_sub(1)?)?;
         popup.pieces.get(popup.inside?)
@@ -596,7 +596,7 @@ impl Window {
         }
     }
 
-    /// As linhas que aparecem na lista de uma tela.
+    /// The lines that show in the list of a dialog.
     fn tree_of_lines(&self, tree: &mut Tree, list: usize, id: &str) {
         let Some(panel) = &self.panel else { return };
         let Some(form) = panel.as_form() else { return };
@@ -648,7 +648,7 @@ impl Window {
         let id = if let Some(panel) = self.panel.as_ref().filter(|_| self.menus.is_empty()) {
             let spot = panel.pointed();
             let line = panel.as_form().and_then(|form| form.list.at);
-            // Quem ouve a lista ouve a linha em que está, e não a lista.
+            // Whoever hears the list hears the line it is on, not the list.
             match line.filter(|_| panel.kind(spot) == Some(Place::List)) {
                 Some(at) => format!("panel/{spot}/{at}"),
                 None => format!("panel/{spot}"),
@@ -670,7 +670,7 @@ impl Window {
                     let line = tree.and_then(|tree| tree.lines.get(tree.chosen()?));
                     line.map_or("folders".to_owned(), |line| format!("folders/{}", line.id))
                 }
-                // O teclado não sai do campo, mas quem ouve precisa saber em qual linha as setas estão.
+                // The keyboard doesn't leave the field, but the listener needs to know which line the arrows are on.
                 Focus::Field => match self.hints.at.filter(|_| self.hints.by_keys) {
                     Some(at) => format!("hints/{at}"),
                     None => FIELD.to_owned(),
@@ -691,7 +691,7 @@ impl Window {
                 },
             }
         };
-        // Uma linha que ainda não chegou do serviço não tem nome para dizer.
+        // A line that hasn't arrived from the service yet has no name to say.
         tree.focus = tree.find(&id);
         if let Some(node) = tree.focus.and_then(|at| tree.nodes.get_mut(at)) {
             node.states |= is::FOCUSED;
@@ -701,7 +701,7 @@ impl Window {
     fn last_said(&self) -> Said {
         let many = self.choice.now.items.len();
         let notice = self.said.as_ref().map(|(_, at)| *at);
-        // Uma leitura que demora é dita uma vez quando começa e outra quando termina.
+        // A read that takes long is said once when it starts and again when it ends.
         let serial = if self.is_answered() {
             self.serial * 2 + u64::from(self.is_growing())
         } else {
@@ -712,7 +712,7 @@ impl Window {
             _ => self.note(),
         };
         Said {
-            // Um item só já é dito pelo nome dele.
+            // A single item is already said by its name.
             why: (serial, if many > 1 { many } else { 0 }, notice),
             line,
             picked: self.picked(),
@@ -727,7 +727,7 @@ impl Window {
         Some(self.cells(row, line::NAME).join(", "))
     }
 
-    /// Faz o que o clique naquela coisa faria.
+    /// Does what a click on that thing would do.
     pub fn touch(&mut self, touch: Touch) {
         self.is_dirty = true;
         self.end_naming(true);
@@ -751,7 +751,7 @@ impl Window {
                     self.point_at(touch);
                 }
             }
-            // O que está atrás de um aviso espera a resposta dele.
+            // What is behind a message box waits for its answer.
             Touch::Press(_) if self.panel.is_some() => {}
             Touch::Press(super::Spot::Field | super::Spot::Page) => self.point_at(touch),
             Touch::Press(super::Spot::Star) => self.star(),
@@ -772,7 +772,7 @@ impl Window {
         }
     }
 
-    /// Leva o teclado até lá, sem acionar.
+    /// Takes the keyboard there, without activating.
     pub fn point_at(&mut self, touch: Touch) {
         if let Some(panel) = &mut self.panel {
             if let Touch::Press(super::Spot::Panel(at)) = touch {
@@ -812,7 +812,7 @@ impl Window {
         }
     }
 
-    /// Onde está um trecho do campo, a 100%.
+    /// Where a piece of the field is, at 100%.
     pub fn text_area(&self, range: std::ops::Range<usize>) -> Area {
         if self.read_page().is_some() && !self.is_in_form() {
             return self.real(self.page_area(range));
@@ -822,9 +822,9 @@ impl Window {
         self.real(Area::new(from, typed.y, to - from, typed.h))
     }
 
-    /// Escreve no campo no lugar de um trecho, contando em bytes.
+    /// Writes into the field in place of a piece, counting in bytes.
     pub fn put_text(&mut self, range: std::ops::Range<usize>, text: &str) {
-        // O do painel só se lê.
+        // The pane's one is read only.
         if self.read_page().is_some() && !self.is_in_form() {
             return;
         }
@@ -839,7 +839,7 @@ impl Window {
         self.wrote();
     }
 
-    /// Marca um trecho do campo, ou só leva o cursor.
+    /// Selects a piece of the field, or only moves the caret.
     pub fn mark_text(&mut self, range: std::ops::Range<usize>) {
         if self.read_page().is_some() && !self.is_in_form() {
             return self.mark_page(range);

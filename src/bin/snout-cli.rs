@@ -1,6 +1,6 @@
-//! O Snout no terminal: faz uma busca, escreve o que achou e termina.
+//! Snout in the terminal: runs a search, writes what it found and exits.
 //!
-//! A janela não serve para isso porque o Windows não espera um programa de janela acabar, nem dá a ele a saída do terminal.
+//! The window does not work for this because Windows does not wait for a window program to finish, nor give it the terminal's output.
 
 use snout::command::{self, Coded, Column, END, Format, Sheet, Show, Sort, Wish, Wrong};
 use snout::protocol::{MAX_ROWS, MAX_TEXT, PIPE, Row, Search};
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Os códigos com que ele termina, que são os do `es`.
+/// The codes it exits with, which are those of `es`.
 const FAILED: u8 = 1;
 const BAD_OPTION: u8 = 6;
 const OFFLINE: u8 = 8;
@@ -27,7 +27,7 @@ fn main() -> ExitCode {
     ExitCode::from(help_out().unwrap_or_else(run))
 }
 
-/// Este mesmo programa também é o ajudante preso da peneira e quem serve uma lista guardada. Devolve o código com que ele termina, se foi para isso que o chamaram.
+/// This same program is also the confined helper of the sieve and the one that serves a saved list. Returns the code it exits with, if that is what it was called for.
 fn help_out() -> Option<u8> {
     match std::env::args_os().nth(1)?.to_str()? {
         sieve::HAND => Some(sieve::hand().is_err() as u8),
@@ -36,7 +36,7 @@ fn help_out() -> Option<u8> {
     }
 }
 
-/// A lista guardada em que procurar, ou por que ela não abriu.
+/// The saved list to search in, or why it did not open.
 fn list(wish: &Wish) -> Result<Option<Saved>, String> {
     let Some(path) = wish.list.as_deref() else {
         return Ok(None);
@@ -77,7 +77,7 @@ fn run() -> u8 {
             eprintln!("{}", line.replace('*', &term));
             BAD_OPTION
         }
-        // Quem lia a saída já tem o que queria, como em `snout-cli foto | select -First 1`.
+        // Whoever was reading the output already has what they wanted, as in `snout-cli foto | select -First 1`.
         Err(Trouble::Broken(e)) if e.kind() == io::ErrorKind::BrokenPipe => 0,
         Err(Trouble::Broken(e)) => {
             eprintln!("{}", t.cli_failed.replace('*', &e.to_string()));
@@ -86,18 +86,18 @@ fn run() -> u8 {
     }
 }
 
-/// O canal do serviço. Um teste conversa com o serviço dele, e não com o desta pessoa.
+/// The service's pipe. A test talks to its own service, not to this user's.
 fn pipe() -> String {
-    let other = std::env::var("SNOUT_CANAL_DO_TESTE").ok();
+    let other = std::env::var("SNOUT_TEST_PIPE").ok();
     other
         .filter(|_| cfg!(debug_assertions))
         .unwrap_or_else(|| PIPE.to_owned())
 }
 
-/// Para onde a lista vai quando não é para um arquivo.
+/// Where the list goes when it is not to a file.
 fn output(wish: &Wish) -> Coded<impl Write + use<>> {
     let out = io::stdout();
-    // No terminal quem cuida das letras é a biblioteca, e com qualquer página de código. Uma lista do Everything é sempre UTF-8, senão ela não abre de volta.
+    // In the terminal the library takes care of the characters, with any code page. An Everything list is always UTF-8, otherwise it does not open again.
     let is_plain = out.is_terminal() || wish.is_utf8 || wish.format == Format::Efu;
     Coded {
         page: if is_plain { 0 } else { system::page() },
@@ -105,7 +105,7 @@ fn output(wish: &Wish) -> Coded<impl Write + use<>> {
     }
 }
 
-/// Escreve o que foi pedido e devolve quantos itens foram.
+/// Writes what was asked for and returns how many items there were.
 fn answer(wish: &Wish, list: Option<&str>) -> Result<u64, Trouble> {
     let t = text();
     let mut out = output(wish);
@@ -187,7 +187,7 @@ fn show(
     };
     let mut count = 0;
     command::save(path, |out| {
-        // Num arquivo o texto é sempre UTF-8, e sem esta marca o Excel e o PowerShell trocam os acentos.
+        // In a file the text is always UTF-8, and without this mark Excel and PowerShell garble the accents.
         if cfg!(windows) && ![Format::Json, Format::Efu].contains(&wish.format) {
             out.write_all("\u{feff}".as_bytes())?;
         }
@@ -228,7 +228,7 @@ fn write(
     Ok(count)
 }
 
-/// Escreve as linhas com as propriedades de cada arquivo ao lado.
+/// Writes the lines with the properties of each file alongside.
 fn look_up(
     program: &Path,
     pages: &mut Pages,
@@ -249,7 +249,7 @@ fn look_up(
     result
 }
 
-/// As linhas da lista, uma de cada vez, pedidas ao serviço aos punhados.
+/// The lines of the list, one at a time, requested from the service in handfuls.
 struct Pages {
     found: Found,
     rows: VecDeque<Row>,
@@ -281,7 +281,7 @@ impl Iterator for Pages {
     }
 }
 
-/// O que muda de um sistema para o outro.
+/// What changes from one system to the other.
 #[cfg(windows)]
 mod system {
     use super::*;
@@ -296,7 +296,7 @@ mod system {
     }
 
     pub fn page() -> u32 {
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         unsafe { GetConsoleOutputCP() }
     }
 
@@ -309,7 +309,7 @@ mod system {
     }
 }
 
-/// O que muda de um sistema para o outro.
+/// What changes from one system to the other.
 #[cfg(unix)]
 mod system {
     use super::*;
@@ -327,7 +327,7 @@ mod system {
 
     pub fn excluded() -> io::Result<Vec<String>> {
         match lists::excluded(&prefs::home()) {
-            // Com `runuser` e parecidos, a pasta das preferências pode ser a de outra pessoa, e a lista dela não vale para esta conta.
+            // With `runuser` and the like, the preferences folder may be someone else's, and their list does not apply to this account.
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(Vec::new()),
             result => result,
         }

@@ -1,11 +1,11 @@
-//! O processo que atende o navegador no Linux, aberto e fechado como a janela faz: a escolha guardada, a porta, a trava e o início com a sessão.
+//! The process that serves the browser on Linux, opened and closed as the window does: the saved choice, the port, the lock and starting with the session.
 //!
-//! O que a pessoa escolheu fica em pastas ditas por variáveis do processo inteiro. Por isso cada teste chama a si mesmo com as de uma pessoa inventada, e as de verdade não são tocadas.
+//! What the user chose is in folders given by variables of the whole process. So each test calls itself with those of a made-up person, and the real ones are not touched.
 
 #![cfg(target_os = "linux")]
 
-#[path = "comum/pasta.rs"]
-mod pasta;
+#[path = "common/folder.rs"]
+mod folder;
 
 use snout::web::{self, Config, Secret};
 use std::fs;
@@ -17,10 +17,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_snout");
-/// Diz ao teste que ele já é a pessoa inventada, e qual é a pasta dela.
-const PERSON: &str = "SNOUT_PESSOA_DO_TESTE";
+/// Tells the test that it already is the made-up person, and which folder is theirs.
+const PERSON: &str = "SNOUT_TEST_PERSON";
 
-/// A pasta da pessoa inventada. `None` para quem só a criou, e aí o teste já foi feito pelo outro processo.
+/// The folder of the made-up person. `None` for whoever only created it, and then the test has already been done by the other process.
 fn person(test: &str) -> Option<PathBuf> {
     if let Some(folder) = std::env::var_os(PERSON) {
         return Some(folder.into());
@@ -32,7 +32,7 @@ fn person(test: &str) -> Option<PathBuf> {
         .env(PERSON, &folder)
         .env("XDG_CONFIG_HOME", folder.join("config"))
         .env("XDG_RUNTIME_DIR", folder.join("sessao"))
-        .env("SNOUT_CANAL", folder.join("canal"))
+        .env("SNOUT_PIPE", folder.join("canal"))
         .env("TMPDIR", &folder)
         .output()
         .unwrap();
@@ -42,7 +42,7 @@ fn person(test: &str) -> Option<PathBuf> {
     None
 }
 
-/// Não deixa ninguém atendendo depois do teste, nem quando ele falha.
+/// Leaves nobody serving after the test, not even when it fails.
 struct Quiet;
 
 impl Drop for Quiet {
@@ -68,7 +68,7 @@ fn get(port: u16, target: &str) -> io::Result<String> {
     Ok(out)
 }
 
-/// Espera a busca achar o arquivo do teste. O serviço pode ainda estar lendo a pasta.
+/// Waits for the search to find the test file. The service may still be reading the folder.
 fn finds(port: u16) -> bool {
     let end = Instant::now() + Duration::from_secs(20);
     while Instant::now() < end {
@@ -80,7 +80,7 @@ fn finds(port: u16) -> bool {
     false
 }
 
-/// Quem está atendendo, pelos processos que este abriu.
+/// Who is serving, by the processes this one opened.
 fn servers() -> Vec<String> {
     let all = fs::read_dir("/proc/self/task").unwrap();
     let children =
@@ -90,8 +90,8 @@ fn servers() -> Vec<String> {
 }
 
 #[test]
-fn escolha_da_pessoa_vale_na_hora_e_na_proxima_sessao() {
-    let Some(own) = person("escolha_da_pessoa_vale_na_hora_e_na_proxima_sessao") else {
+fn user_choice_applies_at_once_and_in_the_next_session() {
+    let Some(own) = person("user_choice_applies_at_once_and_in_the_next_session") else {
         return;
     };
     let _quiet = Quiet;
@@ -99,14 +99,14 @@ fn escolha_da_pessoa_vale_na_hora_e_na_proxima_sessao() {
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("contrato.txt"), "um segredo").unwrap();
     let pipe = own.join("canal").to_str().unwrap().to_owned();
-    std::thread::spawn(move || pasta::serve(folder, &pipe, |_| {}));
+    std::thread::spawn(move || folder::serve(folder, &pipe, |_| {}));
 
     let program = Path::new(PROGRAM);
     let load = || web::load(&snout::prefs::home());
     let start_file = own.join("config/autostart/io.github.thomassolcia.Snout.Web.desktop");
     web::start(program).unwrap();
-    assert!(servers().is_empty(), "ninguém ligou nada");
-    // Desligar o que já está desligado não é erro.
+    assert!(servers().is_empty(), "nobody turned anything on");
+    // Turning off what is already off is not an error.
     web::change_with(program, &Config::default()).unwrap();
     assert_eq!(
         Command::new(PROGRAM)
@@ -133,7 +133,7 @@ fn escolha_da_pessoa_vale_na_hora_e_na_proxima_sessao() {
         "{start}"
     );
 
-    // Só um atende. Quem chega depois sai dizendo que a porta tem dono, e quem pergunta se há alguém não abre outro.
+    // Only one serves. Whoever arrives later leaves saying the port has an owner, and whoever asks if there is someone doesn't open another.
     let before = servers();
     assert_eq!(before.len(), 1);
     web::start(program).unwrap();
@@ -148,7 +148,7 @@ fn escolha_da_pessoa_vale_na_hora_e_na_proxima_sessao() {
     web::change_with(program, &second).unwrap();
     assert!(finds(second.port) && get(first.port, "/").is_err());
 
-    // Uma escolha que não dá certo deixa valendo a de antes.
+    // A choice that doesn't work out leaves the previous one in effect.
     let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let taken = Config {
         port: other.local_addr().unwrap().port(),
@@ -159,13 +159,13 @@ fn escolha_da_pessoa_vale_na_hora_e_na_proxima_sessao() {
     assert_eq!(load(), second);
     assert!(finds(second.port) && start_file.exists());
 
-    // Quem caiu não deixa nada que impeça o próximo.
+    // Whoever crashed leaves nothing that stands in the way of the next one.
     let fallen = servers();
-    // SAFETY: o processo é um que este teste abriu.
+    // SAFETY: the process is one this test opened.
     unsafe { libc::kill(fallen[0].parse().unwrap(), libc::SIGKILL) };
     let end = Instant::now() + Duration::from_secs(5);
     while !servers().is_empty() {
-        assert!(Instant::now() < end, "o processo morto ficou na lista");
+        assert!(Instant::now() < end, "the dead process stayed in the list");
         std::thread::sleep(Duration::from_millis(10));
     }
     web::start(program).unwrap();

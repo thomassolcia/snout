@@ -1,6 +1,6 @@
-//! O tipo de cada item, tirado só da extensão do nome.
+//! The type of each item, taken only from the extension of the name.
 //!
-//! Olhar dentro do arquivo seria mais certo, mas pediria abrir centenas de milhares deles. A extensão já está na memória.
+//! Looking inside the file would be more accurate, but would require opening hundreds of thousands of them. The extension is already in memory.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -28,7 +28,7 @@ impl Kind {
         Self::Other,
     ];
 
-    /// `extension` em minúsculas e sem o ponto, como sai de [`extension`] com um nome já em forma comparável.
+    /// `extension` in lowercase and without the dot, as it comes out of [`extension`] with a name already in comparable form.
     pub fn of(is_dir: bool, extension: &[u8]) -> Self {
         if is_dir {
             return Self::Folder;
@@ -75,7 +75,7 @@ impl Kind {
     }
 }
 
-/// O que vem depois do último ponto. Um pedaço com espaço é resto de frase, como em `v1.2 final`, e não extensão.
+/// What comes after the last dot. A piece with a space is the rest of a sentence, as in `v1.2 final`, and not an extension.
 pub fn extension(name: &[u8]) -> &[u8] {
     match name.iter().rposition(|b| matches!(b, b'.' | b' ')) {
         Some(at) if name[at] == b'.' => &name[at + 1..],
@@ -93,7 +93,7 @@ mod tests {
     }
 
     #[test]
-    fn extensao_e_o_que_vem_depois_do_ultimo_ponto() {
+    fn extension_is_what_comes_after_the_last_dot() {
         for (name, found) in [
             ("foto.jpg", "jpg"),
             ("pacote.tar.gz", "gz"),
@@ -108,7 +108,7 @@ mod tests {
     }
 
     #[test]
-    fn tipo_ignora_maiusculas_e_pasta_vem_antes_do_nome() {
+    fn type_ignores_case_and_folder_comes_before_the_name() {
         assert_eq!(kind("Relatório.PDF"), Kind::Document);
         assert_eq!(kind("praia.JPeG"), Kind::Picture);
         assert_eq!(kind("aula.mkv"), Kind::Video);
@@ -118,12 +118,12 @@ mod tests {
         assert_eq!(kind("main.rs"), Kind::Code);
         assert_eq!(kind("kernel32.dll"), Kind::Other);
         assert_eq!(kind("LEIAME"), Kind::Other);
-        // Uma pasta chamada "fotos.zip" continua sendo pasta.
+        // A folder called "fotos.zip" is still a folder.
         assert_eq!(Kind::of(true, b"zip"), Kind::Folder);
     }
 
     #[test]
-    fn a_lista_de_tipos_esta_na_ordem_do_enum() {
+    fn type_list_is_in_the_order_of_the_enum() {
         assert!(Kind::ALL.is_sorted());
         assert_eq!(Kind::ALL.map(|k| k as usize), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
     }

@@ -1,6 +1,6 @@
-//! Os menus: o que há em cada um, os atalhos e o que cada comando faz.
+//! The menus: what is in each one, the shortcuts and what each command does.
 //!
-//! A barra de cima, o botão direito e o título das colunas usam as mesmas listas, então um comando novo entra num lugar só.
+//! The top bar, the right button and the column titles use the same lists, so a new command goes into a single place.
 
 use super::choice::Trouble;
 use super::keys::Keys;
@@ -50,25 +50,25 @@ pub enum Command {
     SelectAll,
     Invert,
     Only(Option<Kind>),
-    /// Um dos tamanhos ou das datas prontos, pela posição na lista de textos.
+    /// One of the ready made sizes or dates, by its position in the list of texts.
     Limit(What, usize),
-    /// Só os arquivos com outro igual, ligado e desligado pelo próprio texto da busca.
+    /// Only the files with another one alike, turned on and off by the search text itself.
     Repeated,
-    /// Um jeito de comparar, para a busca inteira.
+    /// A way of comparing, for the whole search.
     Compare(Manner),
-    /// Começa a busca de um texto dentro dos arquivos.
+    /// Starts the search for a text inside the files.
     Inside,
-    /// Repete uma busca guardada, contando da mais nova.
+    /// Repeats a saved search, counting from the newest.
     Again(usize),
     KeepHistory,
     ClearHistory,
-    /// Contar o que é aberto pelo Snout, e zerar a conta.
+    /// Counting what is opened through Snout, and resetting the count.
     KeepRuns,
     ClearRuns,
     AddFavorite,
     RemoveFavorite,
     Organize,
-    /// Abre um favorito, contando do primeiro guardado.
+    /// Opens a favorite, counting from the first one saved.
     Favorite(usize),
     Sort(Order),
     Descending(bool),
@@ -79,38 +79,38 @@ pub enum Command {
     Preview,
     OnTop,
     Search,
-    /// O que foi criado, renomeado, movido ou apagado há pouco.
+    /// What was created, renamed, moved or deleted a little while ago.
     Latest,
     Help,
     About,
     Options,
-    /// Quais discos estão no índice.
+    /// Which disks are in the index.
     Drives,
     Export,
-    /// Larga no meio uma exportação que está lendo colunas.
+    /// Drops halfway an export that is reading columns.
     StopExport,
     Exit,
-    /// A linha no botão direito das pastas do Explorer.
+    /// The line in the right-click menu of Explorer folders.
     InExplorer,
-    /// O `snout-cli` ao alcance de qualquer terminal.
+    /// `snout-cli` within reach of any terminal.
     InTerminal,
-    /// Uma lista guardada, em outra janela.
+    /// A saved list, in another window.
     OpenList,
-    /// A busca por um navegador, deste aparelho ou de outro.
+    /// Searching from a browser, on this device or another.
     Web,
-    /// O que se faz com o texto de um campo.
+    /// What is done with the text of a field.
     Type(Typing),
-    /// As cores da janela.
+    /// The colors of the window.
     Colors(Theme),
-    /// O tamanho do texto da lista.
+    /// The size of the list text.
     Text(Zoom),
     NewWindow,
     Tab(Tabbing),
     Taste(Taste),
-    /// A tela que dá uma tecla a cada comando.
+    /// The screen that gives each command a key.
     Shortcuts,
     FullScreen,
-    /// Como a coluna do tamanho escreve os números.
+    /// How the size column writes the numbers.
     Units(Units),
 }
 
@@ -127,34 +127,34 @@ pub enum Sub {
     Filter,
     Size,
     Date,
-    /// As datas menos usadas e os atributos.
+    /// The less used dates and the attributes.
     Others,
     Created,
     Accessed,
     Seen,
     Attributes,
-    /// As buscas guardadas mudam, então este só é preenchido ao abrir.
+    /// The saved searches change, so this one is only filled on opening.
     History,
     Comparing,
     Columns,
     Looks,
-    /// O que mais dá para copiar de um item, além dele, do nome e do caminho.
+    /// What else can be copied from an item, besides the item itself, the name and the path.
     CopyMore,
-    /// O que do Snout aparece em outros programas.
+    /// What of Snout shows up in other programs.
     Outside,
     Theme,
     Text,
     Windows,
-    /// O que se escolhe sobre a própria janela.
+    /// What is chosen about the window itself.
     Frame,
-    /// O que se escolhe sobre a lista.
+    /// What is chosen about the list.
     List,
     Units,
-    /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
+    /// Explorer's menu, which is only built if someone opens it: it loads pieces of other programs into memory.
     Explorer,
 }
 
-/// O destino escolhido para um favorito.
+/// The destination chosen for a favorite.
 #[derive(Debug, PartialEq)]
 pub enum Folder {
     Out,
@@ -243,11 +243,11 @@ const SEARCH: &[Entry] = &[
     Item(Latest),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(About)];
-/// Os favoritos mudam, então o menu deles só é preenchido ao abrir. Sem nada dentro o Windows nem o abriria.
+/// The favorites change, so their menu is only filled on opening. With nothing inside Windows would not even open it.
 const BAR: [&[Entry]; 6] = [FILE, EDIT, VIEW, SEARCH, &[Line], HELP];
 const FAVORITES_IN_BAR: i32 = 4;
 
-/// O botão direito em cima de um item.
+/// The right button on top of an item.
 const ITEM: &[Entry] = &[
     Item(Act(Action::Open)),
     Item(Act(Action::Reveal)),
@@ -270,7 +270,7 @@ const ITEM: &[Entry] = &[
     Sub(Sub::Explorer),
     Sub(Sub::Sort),
 ];
-/// O botão direito na área vazia.
+/// The right button on the empty area.
 const BACKGROUND: &[Entry] = &[
     Sub(Sub::Looks),
     Sub(Sub::Sort),
@@ -295,10 +295,10 @@ const SORT: &[Entry] = &[
     Item(Descending(false)),
     Item(Descending(true)),
 ];
-/// O Explorer olha arquivo por arquivo antes de montar o menu dele, e com mais que isto a janela ficaria parada.
+/// Explorer looks file by file before building its menu, and with more than this the window would stand still.
 const MOST_IN_SHELL: usize = 1000;
 
-/// O nome fica sempre: sem ele a lista não diz nada.
+/// The name always stays: without it the list says nothing.
 const COLUMNS: &[Entry] = &[
     Item(Show(Column::Folder)),
     Item(Show(Column::Kind)),
@@ -340,7 +340,7 @@ const TEXTS: &[Entry] = &[
     Item(Command::Text(Zoom::Normal)),
 ];
 
-/// O mesmo menu abre com o botão direito numa aba.
+/// The same menu opens with the right button on a tab.
 const WINDOWS: &[Entry] = &[
     Item(NewWindow),
     Item(Tab(Tabbing::New)),
@@ -389,7 +389,7 @@ const ACCESSED: &[Entry] = &limits(What::Accessed);
 const SEEN: &[Entry] = &limits(What::Seen);
 const ATTRIBUTES: &[Entry] = &limits(What::Attributes);
 
-/// Um risco separa a linha que tira o limite das que põem um.
+/// A separator sets the line that removes the limit apart from the ones that set one.
 const fn limits(what: What) -> [Entry; 8] {
     let mut out = [Line; 8];
     out[0] = Item(Limit(what, 0));
@@ -403,7 +403,7 @@ const fn limits(what: What) -> [Entry; 8] {
 
 const HISTORY: &[Entry] = &history();
 
-/// Um lugar para cada busca que pode estar guardada, e depois as linhas fixas.
+/// A place for each search that may be saved, and then the fixed lines.
 const fn history() -> [Entry; history::MOST + 7] {
     let mut out = [Line; history::MOST + 7];
     let mut at = 0;
@@ -434,17 +434,17 @@ const fn favorites() -> [Entry; favorites::MOST + 3] {
     out
 }
 
-/// Os filtros por tipo, sem o resto do menu Pesquisar.
+/// The filters by type, without the rest of the Search menu.
 fn filters() -> &'static [Entry] {
     &SEARCH[2..][..9]
 }
 
-/// A lista e os três tamanhos de miniatura, sem o resto do menu Exibir.
+/// The list and the three thumbnail sizes, without the rest of the View menu.
 fn looks() -> &'static [Entry] {
     &VIEW[..Look::ALL.len()]
 }
 
-/// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
+/// Every command that shows up in some menu. Its number in Windows is the position here, starting from 1.
 const ALL: &[&[Entry]] = &[
     FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, COMPARING,
     CREATED, ACCESSED, SEEN, ATTRIBUTES, THEMES, TEXTS, WINDOWS, FRAME, LIST, UNITS, WRITING,
@@ -470,7 +470,7 @@ fn command(number: u32) -> Option<Command> {
     commands().nth(number.checked_sub(1)? as usize)
 }
 
-/// Os comandos que podem ter uma tecla. As buscas e os favoritos guardados mudam de lugar, tirar um favorito é a mesma tecla de pôr, e as de um campo de texto são do próprio campo.
+/// The commands that can have a key. The saved searches and favorites change places, removing a favorite is the same key as adding it, and the ones of a text field belong to the field itself.
 pub fn choosable() -> impl Iterator<Item = Command> {
     commands().filter(|c| {
         !matches!(
@@ -480,7 +480,7 @@ pub fn choosable() -> impl Iterator<Item = Command> {
     })
 }
 
-/// Todos os que podem ter uma tecla, na ordem dos menus.
+/// All the ones that can have a key, in menu order.
 pub fn places(t: &Text) -> Vec<Place<Command>> {
     fn walk(t: &Text, entries: &[Entry], path: &str, all: &mut Vec<Place<Command>>) {
         for entry in entries {
@@ -515,13 +515,13 @@ pub fn places(t: &Text) -> Vec<Place<Command>> {
     all
 }
 
-/// Se o comando está em algum menu.
+/// Whether the command is in some menu.
 #[cfg(test)]
 pub fn is_listed(command: Command) -> bool {
     number(command) != 0
 }
 
-/// O que fala da busca no computador inteiro. A janela de uma lista guardada só tem a lista, e lá isto fica apagado.
+/// What is about searching the whole computer. The window of a saved list only has the list, and there this is grayed out.
 fn is_of_computer(command: Command) -> bool {
     matches!(
         command,
@@ -529,7 +529,7 @@ fn is_of_computer(command: Command) -> bool {
     )
 }
 
-/// A linha do menu e o que ela escreve no campo de busca.
+/// The menu line and what it writes in the search field.
 fn limit(t: &Text, what: What, at: usize) -> (&'static str, &'static str) {
     match what {
         What::Size => t.sizes[at],
@@ -571,7 +571,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Repeated => t.repeated.0,
         Compare(manner) => t.manners[manner as usize],
         Inside => t.inside.0,
-        // O texto destas é a própria busca.
+        // The text of these is the search itself.
         Again(_) | Command::Favorite(_) => "",
         KeepHistory => t.keep_history,
         ClearHistory => t.clear_history,
@@ -621,7 +621,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
     }
 }
 
-/// Os comandos que valem um por vez ganham uma bolinha, e os que se liga e desliga, um visto.
+/// The commands that apply one at a time get a little dot, and the ones turned on and off, a check mark.
 fn mark(command: Command) -> Mark {
     match command {
         Only(_)
@@ -663,7 +663,7 @@ fn kind_symbol(kind: Option<Kind>) -> u16 {
     }
 }
 
-/// O símbolo de um comando, ou zero para os dos menus que não têm nenhum.
+/// The symbol of a command, or zero for the ones in menus that have none.
 fn symbol(command: Command) -> u16 {
     match command {
         Act(action) => match action {
@@ -732,7 +732,7 @@ fn symbol(command: Command) -> u16 {
         Shortcuts => sign::KEYBOARD,
         FullScreen => sign::FULL_SCREEN,
         Command::Taste(Taste::Folders) => sign::TREE,
-        // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
+        // The favorite's one depends on the filter it keeps. The others are in menus made only of choices, where there is already the mark of what is in effect.
         Limit(..)
         | Again(_)
         | Compare(_)
@@ -754,10 +754,10 @@ fn symbol(command: Command) -> u16 {
     }
 }
 
-/// O símbolo de um aviso no lugar das linhas que um menu com ícones teria.
+/// The symbol of a note in place of the lines a menu with icons would have.
 const NOTE: u16 = sign::ABOUT;
 
-/// O título de um submenu, o símbolo dele e o que há dentro.
+/// The title of a submenu, its symbol and what is inside.
 fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
     match sub {
         Sub::Sort => (t.sort, sign::SORT, SORT),
@@ -769,7 +769,7 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Accessed => (t.others[1], 0, ACCESSED),
         Sub::Seen => (t.others[2], 0, SEEN),
         Sub::Attributes => (t.others[3], 0, ATTRIBUTES),
-        // Um submenu sem nada dentro o Windows nem abre.
+        // Windows does not even open a submenu with nothing inside.
         Sub::History => (t.history, sign::HISTORY, &[Line]),
         Sub::Comparing => (t.comparing, sign::COMPARING, COMPARING),
         Sub::Columns => (t.show_columns, sign::COLUMNS, COLUMNS),
@@ -781,13 +781,13 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Windows => (t.windows, sign::TABS, WINDOWS),
         Sub::Frame => (t.frame, sign::FRAME, FRAME),
         Sub::List => (t.list, sign::LIST, LIST),
-        // Fica no menu das colunas, que não tem símbolos.
+        // It is in the columns menu, which has no symbols.
         Sub::Units => (t.unit, 0, UNITS),
         Sub::Explorer => (t.more, sign::MORE, &[Line]),
     }
 }
 
-/// Uma busca como linha de menu, onde o `&` marcaria uma letra e uma linha comprida demais sairia da tela.
+/// A search as a menu line, where `&` would mark a letter and too long a line would go off screen.
 fn as_line(search: &str) -> String {
     let mut line: String = search.chars().take(favorites::LONGEST_NAME).collect();
     if line.len() < search.len() {
@@ -796,7 +796,7 @@ fn as_line(search: &str) -> String {
     line.replace('&', "&&")
 }
 
-/// Um favorito como linha de menu, com o filtro na coluna dos atalhos.
+/// A favorite as a menu line, with the filter in the shortcuts column.
 fn favorite_line(t: &Text, this: &Favorite) -> String {
     let title = as_line(&arrange::title(t, this));
     match arrange::filter(t, this) {
@@ -805,15 +805,15 @@ fn favorite_line(t: &Text, this: &Favorite) -> String {
     }
 }
 
-/// Tira tudo do menu, com os submenus que ele tiver.
+/// Takes everything out of the menu, with any submenus it has.
 fn clear(menu: HMENU) {
-    // SAFETY: a chamada recusa um menu que não existe.
+    // SAFETY: the call refuses a menu that does not exist.
     unsafe { while DeleteMenu(menu, 0, MF_BYPOSITION) != 0 {} }
 }
 impl App {
-    /// Monta a barra de cima. As linhas guardam o tamanho e o jeito de se desenhar, então ela é refeita quando muda o tema ou a escala do monitor.
+    /// Builds the top bar. The lines keep the size and the way of drawing themselves, so it is rebuilt when the theme or the monitor scale changes.
     pub fn set_bar(&self) {
-        // SAFETY: os menus passam a ser da janela, que os destrói junto com ela. A barra e o fundo antigos só saem depois de trocados.
+        // SAFETY: the menus now belong to the window, which destroys them along with itself. The old bar and background only go after being replaced.
         unsafe {
             EndMenu();
             popup::dress_frames(self.brush());
@@ -829,7 +829,7 @@ impl App {
                 title.add(bar, false);
             }
             self.stars.set(GetSubMenu(bar, FAVORITES_IN_BAR));
-            // Sem a moldura da janela o Windows desenha a barra dele, clara em qualquer tema.
+            // Without the window frame Windows draws its own bar, light in any theme.
             let is_shown = self.tastes.get().has(Taste::MenuBar) && !self.is_full();
             put_bar(self.window, &self.spare_bar, bar, is_shown);
             DeleteObject(old_back);
@@ -843,13 +843,13 @@ impl App {
     }
 
     fn bare(&self, entries: &[Entry]) -> HMENU {
-        // SAFETY: quem recebe o menu fica dono dele.
+        // SAFETY: whoever receives the menu owns it.
         let menu = unsafe { CreatePopupMenu() };
         self.fill_menu(menu, entries);
         menu
     }
 
-    /// Põe o nosso fundo atrás das linhas.
+    /// Puts our background behind the lines.
     fn paper(&self, menu: HMENU) {
         if self.palette.get().is_system {
             return;
@@ -861,7 +861,7 @@ impl App {
         piece.add(menu, !self.palette.get().is_system);
     }
 
-    /// Uma linha apagada, no lugar das que o menu teria.
+    /// A grayed out line, in place of the ones the menu would have.
     fn put_note(&self, menu: HMENU, note: &str, symbol: u16) {
         let note = Piece {
             label: note,
@@ -898,7 +898,7 @@ impl App {
                 Sub(sub) => {
                     let (title, symbol, inside) = about(t, *sub);
                     let inside = if *sub == Sub::Explorer {
-                        // O que entra aqui é de outros programas, e continua com o desenho do Windows.
+                        // What goes in here comes from other programs, and keeps the Windows drawing.
                         self.bare(inside)
                     } else {
                         self.popup(inside)
@@ -919,7 +919,7 @@ impl App {
             }
         }
     }
-    /// Põe no menu as buscas guardadas até agora, da mais nova para a mais velha.
+    /// Puts in the menu the searches saved so far, from newest to oldest.
     fn fill_past(&self, menu: HMENU) {
         clear(menu);
         let searches = history::load(SETTINGS);
@@ -978,11 +978,11 @@ impl App {
         }
     }
 
-    /// Pergunta em que pasta pôr um favorito, embaixo do botão da tela que está aberta. `now` é a pasta em que ele está. `None` se a pessoa desistiu.
+    /// Asks which folder to put a favorite in, below the button of the screen that is open. `now` is the folder it is in. `None` if the user gave up.
     pub fn folder_menu(&self, button: HWND, folders: &[String], now: &str) -> Option<Folder> {
         let t = text();
         let menu = self.popup(&[]);
-        // Depois dos números dos comandos, senão a abertura do menu tomaria estas linhas por eles.
+        // After the command numbers, otherwise the menu opening would take these lines for them.
         let first = commands().count() as u32 + 1;
         let put = |label: &str, at: usize, mark: Mark, is_on: bool| {
             let piece = Piece {
@@ -1001,7 +1001,7 @@ impl App {
         self.put(menu, Piece::default());
         put(t.new_folder, folders.len() + 1, Mark::Never, false);
         let mut area = RECT::default();
-        // SAFETY: a chamada só preenche o retângulo, e o menu foi criado aqui.
+        // SAFETY: the call only fills in the rectangle, and the menu was created here.
         let picked = unsafe {
             GetWindowRect(button, &mut area);
             let at = POINT {
@@ -1019,7 +1019,7 @@ impl App {
         })
     }
 
-    /// Os menus da barra num só, embaixo do campo, para a tela cheia. Com a letra de um deles, ele já se abre.
+    /// The menus of the bar in one, below the field, for full screen. With the letter of one of them, that one opens right away.
     pub fn whole_menu(&self, bar: HMENU, letter: usize) {
         let menu = self.popup(&[]);
         let field = self.field();
@@ -1027,7 +1027,7 @@ impl App {
             x: field.left,
             y: field.bottom + self.scale(TIGHT),
         };
-        // SAFETY: o menu é criado e destruído aqui, depois de devolver os submenus, que são da barra. As mensagens são para a nossa janela.
+        // SAFETY: the menu is created and destroyed here, after giving back the submenus, which belong to the bar. The messages are for our window.
         let picked = unsafe {
             for (place, title) in text().bar.into_iter().enumerate() {
                 let piece = Piece {
@@ -1052,16 +1052,16 @@ impl App {
         self.picked(picked);
     }
 
-    /// As buscas guardadas, logo abaixo da seta.
+    /// The saved searches, right below the arrow.
     pub fn past_menu(&self, by_key: bool) {
         let (mut at, side) = under(&self.past_button());
-        // SAFETY: o menu é criado e destruído aqui, e as mensagens são para a nossa janela.
+        // SAFETY: the menu is created and destroyed here, and the messages are for our window.
         let picked = unsafe {
             ClientToScreen(self.window, &mut at);
             let menu = self.popup(&[]);
             self.fill_past(menu);
             if by_key {
-                // Quem abriu pelo teclado espera já estar na primeira linha.
+                // Someone who opened it from the keyboard expects to be on the first line already.
                 PostMessageW(self.window, WM_KEYDOWN, VK_DOWN as usize, 0);
             }
             self.is_past_open.set(true);
@@ -1070,7 +1070,7 @@ impl App {
             self.is_past_open.set(false);
             self.feel_again();
             DestroyMenu(menu);
-            // O clique na seta com o menu aberto só o fecha. Sem isto ele abriria de novo.
+            // The click on the arrow with the menu open only closes it. Without this it would open again.
             let mut click = MSG::default();
             let (kind, look) = (WM_LBUTTONDOWN, PM_NOREMOVE);
             if PeekMessageW(&mut click, self.window, kind, kind, look) != 0
@@ -1083,7 +1083,7 @@ impl App {
         self.picked(picked);
     }
 
-    /// Se o comando pode ser usado agora e se já está valendo.
+    /// Whether the command can be used now and whether it is already in effect.
     pub fn state(&self, command: Command) -> (bool, bool) {
         let extra = self.extra_order.borrow().as_ref().map(|order| order.1);
         let (order, is_descending) = self.order.get();
@@ -1118,7 +1118,7 @@ impl App {
             Act(action) => match (&*self.menu_rows.borrow(), &*self.only.borrow()) {
                 (Some(rows), _) => action.suits(rows),
                 (None, Some((_, row))) => action.suits(std::slice::from_ref(row)),
-                // Quais são eles só se sabe perguntando ao serviço, e isso fica para quando alguém escolher o comando.
+                // Which ones they are is only known by asking the service, and that is left for when someone chooses the command.
                 (None, None) => match self.selection.borrow().items.len() {
                     0 => false,
                     1 => true,
@@ -1126,15 +1126,15 @@ impl App {
                 },
             },
             SelectAll | Invert | Export => self.view.borrow().total > 0,
-            // Com o campo inteiro sendo uma expressão, o termo que estas linhas escrevem seria um pedaço dela.
+            // With the whole field being an expression, the term these lines write would be a piece of it.
             Limit(..) | Repeated => !self.manners.get().has(Manner::Regex),
             StopExport => self.export_state.get() == Some(false),
             ClearHistory => !history::load(SETTINGS).is_empty(),
             ClearRuns => !runs::is_empty(SETTINGS),
             AddFavorite => self.star.get().is_some(),
-            // Se a lista não pôde ser lida, a tela diz por quê.
+            // If the list could not be read, the screen says why.
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
-            // A grade não tem colunas.
+            // The grid has no columns.
             Show(_) | MoreColumns => !self.look.get().is_grid(),
             _ if is_of_computer(command) => self.shelf.is_none(),
             Type(typing) => typing.suits(self.writing.get()),
@@ -1146,7 +1146,7 @@ impl App {
         (can, is_on)
     }
 
-    /// Com o que desenhar as linhas dos menus desta janela.
+    /// What to draw the lines of this window's menus with.
     pub fn sheet(&self) -> Sheet {
         let [common, _, symbols, arrows, _] = self.fonts.get();
         Sheet {
@@ -1156,7 +1156,7 @@ impl App {
         }
     }
 
-    /// Acerta os vistos e o que está apagado logo antes de um menu aparecer.
+    /// Sets the check marks and what is grayed out right before a menu shows up.
     pub fn menu_opening(&self, menu: HMENU) {
         self.opening.set(menu);
         if menu == self.more.get() {
@@ -1168,7 +1168,7 @@ impl App {
         } else if menu == self.stars.get() {
             self.fill_favorites(menu);
         }
-        // SAFETY: as chamadas só consultam e mudam o estado das linhas do menu que está abrindo.
+        // SAFETY: the calls only query and change the state of the lines of the menu that is opening.
         unsafe {
             for at in 0..GetMenuItemCount(menu).max(0) as u32 {
                 let Some(command) = command(GetMenuItemID(menu, at as i32)) else {
@@ -1192,13 +1192,13 @@ impl App {
         }
     }
 
-    /// Enche o submenu com o que o Explorer mostraria para os itens em que o menu foi aberto.
+    /// Fills the submenu with what Explorer would show for the items the menu was opened on.
     fn add_shell(&self, menu: HMENU) {
         if self.shell.borrow().is_some() {
             return;
         }
         let rows = self.menu_rows.borrow().clone();
-        // SAFETY: as chamadas só trocam o cursor e consultam o teclado. A linha removida é o risco que guardava o lugar.
+        // SAFETY: the calls only change the cursor and query the keyboard. The removed line is the separator that was holding the place.
         unsafe {
             let arrow = SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_WAIT));
             let all = super::is_down(VK_SHIFT);
@@ -1211,7 +1211,7 @@ impl App {
             match filled {
                 Ok(shell) => _ = self.shell.replace(Some(Rc::new(shell))),
                 Err(why) => {
-                    // O motivo, em uma linha apagada, no lugar dos comandos.
+                    // The reason, in a grayed out line, in place of the commands.
                     clear(menu);
                     self.paper(menu);
                     self.put_note(menu, why, 0);
@@ -1221,7 +1221,7 @@ impl App {
         }
     }
 
-    /// As mensagens que são assunto do menu do Explorer, enquanto ele estiver aberto.
+    /// The messages that concern Explorer's menu, while it is open.
     pub fn shell_message(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         let shell = self.shell.borrow().clone()?;
         shell.handle(message, w, l)
@@ -1308,7 +1308,7 @@ impl App {
             StopExport => self.stop_exporting(),
             Type(typing) => typing.act(self.writing.get()),
             Exit => {
-                // SAFETY: a janela é nossa.
+                // SAFETY: the window is ours.
                 unsafe { PostMessageW(self.window, WM_CLOSE, 0, 0) };
             }
             Colors(theme) => {
@@ -1322,7 +1322,7 @@ impl App {
                 let is_on = self.tastes.get().has(taste);
                 let mut done = Tastes::keep(SETTINGS, taste, !is_on);
                 if taste == Taste::Icon {
-                    // Quem mostra o ícone é outro processo, que só faz o que lhe pedem ao começar.
+                    // Another process shows the icon, and it only does what it is asked when it starts.
                     done = done.and_then(|()| hotkey::renew());
                 }
                 super::warn_if(done.is_err());
@@ -1349,13 +1349,13 @@ impl App {
         }
     }
 
-    /// Pede à própria janela para abrir a tela de opções depois que esta mensagem acabar.
+    /// Asks the window itself to open the options screen after this message is over.
     pub fn options_soon(&self) {
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe { PostMessageW(self.window, WM_COMMAND, number(Options) as usize, 0) };
     }
 
-    /// Relê as teclas e, se mudaram, refaz os menus, que as mostram ao lado de cada linha.
+    /// Reads the keys again and, if they changed, rebuilds the menus, which show them beside each line.
     pub fn follow_keys(&self) {
         let new = Keys::load(SETTINGS).unwrap_or_default();
         if *self.keys.borrow() != new {
@@ -1365,28 +1365,28 @@ impl App {
         }
     }
 
-    /// Mostra um menu e devolve o número da linha escolhida, ou zero.
+    /// Shows a menu and returns the number of the chosen line, or zero.
     pub fn track(&self, entries: &[Entry], at: POINT) -> u32 {
         let menu = self.popup(entries);
         let picked = self.show(menu, at, TPM_LEFTALIGN);
-        // SAFETY: o menu foi criado aqui e já fechou.
+        // SAFETY: the menu was created here and has already closed.
         unsafe { DestroyMenu(menu) };
         picked
     }
 
     fn show(&self, menu: HMENU, at: POINT, side: u32) -> u32 {
         let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | side;
-        // SAFETY: o menu e a janela são nossos.
+        // SAFETY: the menu and the window are ours.
         unsafe { TrackPopupMenuEx(menu, flags, at.x, at.y, self.window, std::ptr::null()) as u32 }
     }
 
-    /// Menu dos itens escolhidos, no lugar do clique ou, pelo teclado, ao lado do item.
+    /// Menu of the selected items, at the place of the click or, from the keyboard, beside the item.
     pub fn item_menu(&self, place: Option<POINT>) {
         self.settle();
         if self.selection.borrow().items.is_empty() {
             return;
         }
-        // A lista continua se atualizando com o menu aberto. O que vale são os itens em que ele foi aberto.
+        // The list keeps updating with the menu open. What counts are the items it was opened on.
         let rows: Result<Rc<[Row]>, Trouble> = self.chosen_rows().map(Rc::from);
         if rows == Err(Trouble::Gone) {
             return super::warn_if(true);
@@ -1413,16 +1413,16 @@ impl App {
         }
         if shell.is_some() {
             drop(shell);
-            // SAFETY: a chamada só descarrega bibliotecas que ninguém mais usa. Zero quer dizer sem esperar.
+            // SAFETY: the call only unloads libraries no one uses anymore. Zero means without waiting.
             unsafe { CoFreeUnusedLibrariesEx(0, 0) };
             snout::memory::give_back();
         }
     }
 
-    /// Um menu avulso com estas linhas, embaixo de `area`. Devolve a posição da escolhida.
+    /// A loose menu with these lines, below `area`. Returns the position of the chosen one.
     pub fn pick_line(&self, lines: &[&str], area: &RECT) -> Option<usize> {
         let menu = self.popup(&[]);
-        // Com o número de um comando, a linha ganharia a marca e o apagado dele.
+        // With the number of a command, the line would get that command's mark and grayed state.
         let first = commands().count() as u32 + 1;
         for (at, line) in lines.iter().enumerate() {
             let piece = Piece {
@@ -1437,7 +1437,7 @@ impl App {
             y: area.bottom,
         };
         let picked = self.show(menu, at, TPM_RIGHTALIGN);
-        // SAFETY: o menu foi criado aqui e já fechou.
+        // SAFETY: the menu was created here and has already closed.
         unsafe { DestroyMenu(menu) };
         picked.checked_sub(first).map(|at| at as usize)
     }
@@ -1457,14 +1457,14 @@ impl App {
         self.picked(picked);
     }
 
-    /// Todos os filtros, para quando não cabem na barra.
+    /// All the filters, for when they do not fit in the bar.
     pub fn filter_menu(&self, below: HWND) {
         let area = super::client_area(below);
         let mut at = POINT {
             x: area.left,
             y: area.bottom,
         };
-        // SAFETY: a janela é nossa e o ponto só é convertido.
+        // SAFETY: the window is ours and the point is only converted.
         unsafe { ClientToScreen(below, &mut at) };
         let picked = self.track(filters(), at);
         self.picked(picked);
@@ -1485,20 +1485,20 @@ impl App {
             at as usize,
             (&raw mut area) as isize,
         );
-        // O item pode ter rolado para fora da tela.
+        // The item may have scrolled off screen.
         let mut place = POINT {
             x: area.left,
             y: area.bottom.clamp(0, super::client_area(self.list).bottom),
         };
-        // SAFETY: a janela é nossa e o ponto só é convertido.
+        // SAFETY: the window is ours and the point is only converted.
         unsafe { ClientToScreen(self.list, &mut place) };
         self.item_menu(Some(place));
     }
 }
 
-/// Uma janela só destrói a barra que está nela, então a antiga é por nossa conta.
+/// A window only destroys the bar that is on it, so the old one is up to us.
 fn swap_bar(window: HWND, bar: HMENU) {
-    // SAFETY: a janela é nossa e a barra passa a ser dela. Destruir uma que não existe não faz nada.
+    // SAFETY: the window is ours and the bar now belongs to it. Destroying one that does not exist does nothing.
     unsafe {
         let old = GetMenu(window);
         SetMenu(window, bar);
@@ -1506,16 +1506,16 @@ fn swap_bar(window: HWND, bar: HMENU) {
     }
 }
 
-/// Põe uma barra nova no lugar da antiga. Quem não quer a barra à mostra fica com ela guardada em `spare`, para o Alt ter o que mostrar.
+/// Puts a new bar in place of the old one. Someone who does not want the bar showing has it kept in `spare`, so that Alt has something to show.
 fn put_bar(window: HWND, spare: &Cell<HMENU>, bar: HMENU, is_shown: bool) {
     let none = std::ptr::null_mut();
     let (here, aside) = if is_shown { (bar, none) } else { (none, bar) };
     swap_bar(window, here);
-    // SAFETY: a guardada não está em janela nenhuma. Se o Alt a estava mostrando, ela já saiu na linha de cima, e a chamada recusa.
+    // SAFETY: the stored one is on no window. If Alt was showing it, it already came off on the line above, and the call refuses.
     unsafe { DestroyMenu(spare.replace(aside)) };
 }
 
-/// Onde abre o menu de um botão que fica na ponta direita: embaixo dele, com as duas pontas alinhadas, e não na outra ponta da janela.
+/// Where the menu of a button on the right end opens: below it, with the two ends aligned, and not at the other end of the window.
 fn under(button: &RECT) -> (POINT, u32) {
     let corner = POINT {
         x: button.right,
@@ -1526,7 +1526,7 @@ fn under(button: &RECT) -> (POINT, u32) {
 
 fn cursor() -> POINT {
     let mut at = POINT::default();
-    // SAFETY: a estrutura só é preenchida.
+    // SAFETY: the structure is only filled in.
     unsafe { GetCursorPos(&mut at) };
     at
 }
@@ -1536,10 +1536,10 @@ impl Action {
         !matches!(self, Self::OpenWith | Self::Terminal)
     }
 
-    /// Se a ação faz sentido nestes itens. A raiz de um disco não se renomeia, não se leva para outro lugar nem se apaga por aqui.
+    /// Whether the action makes sense on these items. The root of a disk cannot be renamed, taken elsewhere or deleted from here.
     pub fn suits(self, rows: &[Row]) -> bool {
         let suits = |row: &Row| match self {
-            // O serviço manda sem nome o item que deixou de existir.
+            // The service sends without a name the item that ceased to exist.
             _ if row.name.is_empty() => false,
             Self::OpenWith => !row.is_dir,
             Self::Cut
@@ -1575,16 +1575,16 @@ mod tests {
     }
 
     #[test]
-    fn cada_comando_tem_um_numero_so_seu() {
+    fn each_command_has_its_own_number() {
         let all: Vec<Command> = commands().collect();
         for (at, this) in all.iter().enumerate() {
-            assert_eq!(number(*this), at as u32 + 1, "{this:?} aparece duas vezes");
+            assert_eq!(number(*this), at as u32 + 1, "{this:?} shows up twice");
             assert_eq!(command(at as u32 + 1), Some(*this));
         }
         assert_eq!(command(0), None);
         assert_eq!(command(all.len() as u32 + 1), None);
         assert!((all.len() as u32) < shell::FIRST);
-        // O botão direito não pode ter um comando que a barra não conhece.
+        // The right button cannot have a command the bar does not know.
         for entry in ITEM.iter().chain(BACKGROUND) {
             if let Item(command) = entry {
                 assert_ne!(number(*command), 0, "{command:?}");
@@ -1592,9 +1592,9 @@ mod tests {
         }
     }
 
-    /// A tela de atalhos precisa mostrar todos, e o nome sozinho às vezes não diz qual é.
+    /// The shortcuts screen has to show all of them, and the name alone sometimes does not say which one it is.
     #[test]
-    fn cada_comando_que_pode_ter_tecla_tem_nome_e_caminho() {
+    fn each_command_that_can_have_a_key_has_name_and_path() {
         for t in snout::text::BOTH {
             let all = places(t);
             let mut seen = HashSet::new();
@@ -1602,7 +1602,7 @@ mod tests {
                 assert!(!place.name.is_empty() && !place.name.contains('&'));
                 assert!(
                     seen.insert((&place.name, &place.path)),
-                    "{} em {} aparece duas vezes",
+                    "{} in {} shows up twice",
                     place.name,
                     place.path
                 );
@@ -1614,9 +1614,9 @@ mod tests {
         }
     }
 
-    /// Duas linhas com a mesma letra fazem o teclado só andar entre elas, em vez de escolher.
+    /// Two lines with the same letter make the keyboard only move between them, instead of choosing.
     #[test]
-    fn letras_dos_menus_nao_se_repetem() {
+    fn menu_letters_do_not_repeat() {
         let lists = [
             FILE,
             EDIT,
@@ -1658,14 +1658,14 @@ mod tests {
                 let letter = title
                     .split_once('&')
                     .and_then(|(_, rest)| rest.chars().next())
-                    .unwrap_or_else(|| panic!("{title} não tem letra"));
+                    .unwrap_or_else(|| panic!("{title} has no letter"));
                 let letter = letter.to_lowercase().to_string();
-                assert!(seen.insert(letter), "{title} repete a letra");
+                assert!(seen.insert(letter), "{title} repeats the letter");
             }
         }
     }
 
-    /// Os símbolos de cada menu, linha por linha. Os favoritos ficam de fora, porque o deles depende do filtro.
+    /// The symbols of each menu, line by line. The favorites are left out, because theirs depends on the filter.
     fn signs() -> Vec<Vec<(Entry, u16)>> {
         let rest = [ITEM, BACKGROUND, filters(), looks()];
         let menus = ALL.iter().copied().chain(rest).map(|menu| {
@@ -1679,32 +1679,35 @@ mod tests {
         menus.collect()
     }
 
-    /// Dois comandos com o mesmo desenho, um perto do outro, atrapalham mais do que ajudam.
+    /// Two commands with the same drawing, close to each other, hinder more than they help.
     #[test]
-    fn simbolos_de_um_menu_nao_se_repetem() {
+    fn symbols_of_a_menu_do_not_repeat() {
         for menu in signs() {
             let mut seen = HashSet::new();
             for (entry, sign) in menu {
-                assert!(sign == 0 || seen.insert(sign), "{entry:?} repete o símbolo");
+                assert!(
+                    sign == 0 || seen.insert(sign),
+                    "{entry:?} repeats the symbol"
+                );
             }
         }
     }
 
-    /// Uma linha sem ícone no meio de outras com ele parece um defeito, e não uma escolha.
+    /// A line with no icon among others with one looks like a bug, and not a choice.
     #[test]
-    fn menu_com_icones_tem_um_em_cada_linha() {
+    fn menu_with_icons_has_one_on_every_line() {
         for menu in signs() {
             let has_signs = menu.iter().any(|(_, sign)| *sign != 0);
             for (entry, sign) in menu {
-                assert_eq!(sign != 0, has_signs, "{entry:?} está sem ícone");
+                assert_eq!(sign != 0, has_signs, "{entry:?} has no icon");
             }
         }
         assert_ne!(NOTE, 0);
     }
 
-    /// O Windows 10 só tem a letra mais antiga, e um símbolo que falte nela aparece como um quadrado vazio.
+    /// Windows 10 only has the older font, and a symbol missing from it shows up as an empty box.
     #[test]
-    fn simbolos_existem_nas_duas_letras_do_windows() {
+    fn symbols_exist_in_both_windows_fonts() {
         let all = signs().concat().into_iter().map(|(_, sign)| sign);
         let units: Vec<u16> = all.chain([NOTE]).filter(|sign| *sign != 0).collect();
         for name in SYMBOLS {
@@ -1714,13 +1717,13 @@ mod tests {
     }
 
     #[test]
-    fn so_tem_marca_o_que_pode_estar_valendo() {
+    fn only_what_can_be_in_effect_has_a_mark() {
         assert_eq!(mark(Sort(Order::Name)), Mark::Dot);
         assert_eq!(mark(Show(Column::Size)), Mark::Check);
         assert_eq!(mark(Act(Action::Open)), Mark::Never);
         assert_eq!(mark(MoreColumns), Mark::Never);
         let columns = COLUMNS.strip_suffix(&[Item(MoreColumns)]).unwrap();
-        // Uma lista de escolhas não mistura as duas marcas.
+        // A list of choices does not mix the two marks.
         let limits = [SIZES, DATES, CREATED, ACCESSED, SEEN, ATTRIBUTES];
         let others = [SORT, columns, COMPARING, filters(), looks()];
         let tastes = [THEMES, FRAME, LIST, UNITS];
@@ -1735,7 +1738,7 @@ mod tests {
     }
 
     #[test]
-    fn busca_vira_linha_de_menu() {
+    fn search_becomes_a_menu_line() {
         assert_eq!(as_line("foto praia"), "foto praia");
         assert_eq!(as_line("fotos & vídeos"), "fotos && vídeos");
         let long = as_line(&"é".repeat(61));
@@ -1744,8 +1747,8 @@ mod tests {
     }
 
     #[test]
-    fn barra_nova_entra_no_lugar_da_antiga() {
-        // SAFETY: a janela nunca aparece, e é destruída aqui com a barra que estiver nela.
+    fn new_bar_takes_the_place_of_the_old_one() {
+        // SAFETY: the window never shows, and is destroyed here with whatever bar is on it.
         unsafe {
             let none = std::ptr::null_mut();
             let window = CreateWindowExW(
@@ -1768,7 +1771,7 @@ mod tests {
                 assert_eq!(GetMenu(window), bar);
             }
             assert_eq!(bars.map(|bar| IsMenu(bar)), [0, 0, 1]);
-            // Escondida, a barra continua inteira fora da janela, e volta para ela ou sai da memória quando chega outra.
+            // Hidden, the bar stays whole outside the window, and goes back to it or leaves memory when another one arrives.
             let spare = Cell::new(none);
             let bars = [CreateMenu(), CreateMenu(), CreateMenu(), CreateMenu()];
             for (bar, is_shown) in bars.into_iter().zip([true, false, false, true]) {
@@ -1784,7 +1787,7 @@ mod tests {
     }
 
     #[test]
-    fn historico_abre_embaixo_da_seta() {
+    fn history_opens_below_the_arrow() {
         let arrow = RECT {
             left: 938,
             top: 4,
@@ -1796,7 +1799,7 @@ mod tests {
     }
 
     #[test]
-    fn favorito_mostra_o_filtro_ao_lado() {
+    fn favorite_shows_the_filter_beside_it() {
         for t in snout::text::BOTH {
             let line = |search, kind| favorite_line(t, &Favorite::new(search, kind).unwrap());
             let pictures = plain(t.filters[filter_place(Some(Kind::Picture))]);
@@ -1808,7 +1811,7 @@ mod tests {
                 arrange::detail(t, &Favorite::new("", Some(Kind::Picture)).unwrap()),
                 ""
             );
-            // Com um nome é ele que aparece, e a busca fica para a tela de organizar.
+            // With a name, the name is what shows, and the search is left for the organize screen.
             let named = |search, kind| Favorite {
                 name: "Férias & cia".into(),
                 ..Favorite::new(search, kind).unwrap()
@@ -1830,15 +1833,15 @@ mod tests {
         }
     }
 
-    /// O maior nome que o campo aceita aparece inteiro no menu.
+    /// The longest name the field accepts shows whole in the menu.
     #[test]
-    fn nome_comprido_nao_e_cortado() {
+    fn long_name_is_not_cut() {
         let name = "é".repeat(favorites::LONGEST_NAME);
         assert_eq!(as_line(&name), name);
     }
 
     #[test]
-    fn menu_dos_favoritos_esta_onde_a_barra_diz() {
+    fn favorites_menu_is_where_the_bar_says() {
         assert_eq!(BAR[FAVORITES_IN_BAR as usize], [Line]);
         for t in snout::text::BOTH {
             let title = plain(t.bar[FAVORITES_IN_BAR as usize]);
@@ -1847,27 +1850,27 @@ mod tests {
     }
 
     #[test]
-    fn so_o_que_fala_do_computador_se_apaga_numa_lista_guardada() {
+    fn saved_list_only_grays_out_what_is_about_the_computer() {
         let off: Vec<Command> = commands().filter(|c| is_of_computer(*c)).collect();
         let folders = Command::Taste(Taste::Folders);
         assert_eq!(off, [Options, Drives, folders, Latest, Web]);
     }
 
     #[test]
-    fn filtros_sao_so_os_tipos() {
+    fn filters_are_only_the_types() {
         let all = std::iter::once(None).chain(Kind::ALL[..8].iter().copied().map(Some));
         let all: Vec<Entry> = all.map(|kind| Item(Only(kind))).collect();
         assert_eq!(filters(), all);
     }
 
     #[test]
-    fn exibir_como_tem_a_lista_e_os_tamanhos_na_ordem() {
+    fn view_as_has_the_list_and_the_sizes_in_order() {
         let all: Vec<Entry> = Look::ALL.map(|look| Item(As(look))).into();
         assert_eq!(looks(), all);
     }
 
     #[test]
-    fn raiz_do_disco_nao_se_apaga_nem_se_renomeia() {
+    fn disk_root_cannot_be_deleted_or_renamed() {
         let root = Row {
             is_dir: true,
             name: b"C:".to_vec(),
@@ -1886,13 +1889,16 @@ mod tests {
         for action in risky.into_iter().chain([Action::CopyTo, Action::MoveTo]) {
             assert!(!suits(action, &[&root]), "{action:?}");
             assert!(suits(action, &[&file]), "{action:?}");
-            // Um disco no meio dos outros vale para todos.
+            // One disk among the others counts for all.
             assert!(!suits(action, &[&file, &root]), "{action:?}");
         }
         assert!(suits(Action::Properties, &[&root]) && suits(Action::Link, &[&root, &file]));
         assert!(suits(Action::OpenWith, &[&file]) && !suits(Action::OpenWith, &[&root]));
 
-        assert!(!suits(Action::OpenWith, &[&file, &file]), "é de um por vez");
+        assert!(
+            !suits(Action::OpenWith, &[&file, &file]),
+            "it is one at a time"
+        );
         let several = [Action::Open, Action::Copy, Action::Link, Action::Delete];
         for action in several.into_iter().chain([Action::MoveTo, Action::Rename]) {
             assert!(suits(action, &[&file, &file]), "{action:?}");

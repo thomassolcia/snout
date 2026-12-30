@@ -1,10 +1,10 @@
-//! O que está escolhido na lista, em trechos de posições. No Windows quem faz esta conta é o controle da lista, e aqui as teclas e os cliques têm o mesmo efeito que nele.
+//! What is chosen in the list, in ranges of positions. On Windows the list control does this math, and here keys and clicks have the same effect as in it.
 
 use snout::chosen::{Chosen, MAX_RANGES, Selection};
 use snout::client::{Status, View};
 use snout::protocol::Row;
 
-/// As teclas seguradas durante um clique ou uma seta.
+/// The keys held during a click or an arrow.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Held {
     pub ctrl: bool,
@@ -14,11 +14,11 @@ pub struct Held {
 #[derive(Debug, Default)]
 pub struct Choice {
     pub now: Selection,
-    /// O número que o serviço deu à última escolha contada a ele. Zero quer dizer que ninguém escolheu nada nesta busca.
+    /// The number the service gave the last choice it was told about. Zero means nobody has chosen anything in this search.
     pub revision: u64,
-    /// O item escolhido, quando é um só. É por ele que se acha o item de novo se o serviço esquecer.
+    /// The chosen item, when there is only one. It is by it that the item is found again if the service forgets.
     pub only: Option<(u32, Row)>,
-    /// Mudou, e o serviço ainda não sabe.
+    /// It changed, and the service does not know yet.
     pub is_new: bool,
 }
 
@@ -55,7 +55,7 @@ impl Choice {
         self.put(items, to, anchor);
     }
 
-    /// Uma seta levou até `to`. Com Ctrl ela só anda, e quem escolhe depois é a barra de espaço.
+    /// An arrow led to `to`. With Ctrl it only moves, and the space bar chooses afterwards.
     pub fn walk(&mut self, to: u32, held: Held) {
         match held {
             Held { shift: true, ctrl } => self.stretch(to, ctrl),
@@ -75,7 +75,7 @@ impl Choice {
         }
     }
 
-    /// Põe ou tira um item.
+    /// Adds or removes an item.
     pub fn flip(&mut self, at: u32) {
         let mut items = std::mem::take(&mut self.now.items);
         let is_on = !items.has(at);
@@ -83,7 +83,7 @@ impl Choice {
         self.put(items, at, at);
     }
 
-    /// O botão direito em cima de um item já escolhido vale para todos os que estão com ele.
+    /// The right button on an already chosen item applies to all those chosen with it.
     pub fn point(&mut self, at: u32) {
         if self.now.items.has(at) {
             self.now.focus = Some(at);
@@ -103,7 +103,7 @@ impl Choice {
         }
     }
 
-    /// O retângulo passou a valer isto. `ends` são o item perto do mouse e o do outro lado, e sem nenhum o teclado continua onde estava.
+    /// The rectangle now covers this. `ends` are the item near the mouse and the one on the other side, and with neither the keyboard stays where it was.
     pub fn frame(&mut self, items: Chosen, ends: Option<(u32, u32)>) {
         if self.now.items == items {
             return;
@@ -127,17 +127,17 @@ impl Choice {
         self.put(items, focus, focus);
     }
 
-    /// Outra busca começa sem nada escolhido.
+    /// Another search starts with nothing chosen.
     pub fn forget(&mut self) {
         *self = Self::default();
     }
 
-    /// Se são pedaços demais para contar ao serviço.
+    /// Whether there are too many pieces to tell the service about.
     pub fn is_broken_up(&self) -> bool {
         self.now.items.ranges().len() > MAX_RANGES
     }
 
-    /// Se a lista nova chegou antes de o serviço saber da última escolha. Trocar agora perderia o que a pessoa marcou, e a resposta certa já está a caminho.
+    /// Whether the new list arrived before the service learned of the last choice. Switching now would lose what the user marked, and the right answer is already on its way.
     pub fn is_early(&self, old: &View, view: &View) -> bool {
         view.status == Status::Ready
             && view.serial == old.serial
@@ -146,7 +146,7 @@ impl Choice {
             && !self.is_empty()
     }
 
-    /// A lista é outra: põe a escolha nas posições novas. Devolve se o serviço precisa ficar sabendo.
+    /// The list is another one: puts the choice on the new positions. Returns whether the service needs to know.
     pub fn follow(&mut self, view: &View) -> bool {
         let is_told = view.status == Status::Ready && view.revision == self.revision;
         let wanted = if is_told {
@@ -155,7 +155,7 @@ impl Choice {
             Selection::default()
         };
         if view.status == Status::Ready && wanted.items.is_empty() {
-            // O serviço reiniciou, ou o arquivo foi trocado por outro com o mesmo nome, como faz um editor ao salvar.
+            // The service restarted, or the file was replaced by another with the same name, as an editor does on saving.
             let lost = self.only.take();
             if let Some(now) = lost.and_then(|(at, row)| view.find(at, &row)) {
                 self.only_at(now);
@@ -168,7 +168,7 @@ impl Choice {
     }
 }
 
-/// Para onde uma seta leva. Sem lugar nenhum ainda, a primeira vai para o começo.
+/// Where an arrow leads. With no place yet, the first one goes to the start.
 pub fn next(from: Option<u32>, by: i64, total: u32) -> Option<u32> {
     let last = i64::from(total.checked_sub(1)?);
     let to = from.map_or(0, |from| i64::from(from) + by);
@@ -198,9 +198,9 @@ mod tests {
         ranges.iter().flat_map(|range| range.clone()).collect()
     }
 
-    /// O mesmo que o controle do Windows faz com cada combinação.
+    /// The same as the Windows control does with each combination.
     #[test]
-    fn cliques_e_setas_escolhem_como_no_windows() {
+    fn clicks_and_arrows_choose_as_on_windows() {
         let mut choice = Choice::default();
         choice.click(5, NONE);
         assert_eq!(flat(&choice), [5]);
@@ -227,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn botao_direito_nao_desfaz_a_escolha_em_que_caiu() {
+    fn right_button_does_not_undo_the_choice_it_landed_on() {
         let mut choice = Choice::default();
         choice.click(2, NONE);
         choice.click(4, SHIFT);
@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn tudo_e_o_contrario() {
+    fn all_and_its_inverse() {
         let mut choice = Choice::default();
         choice.click(1, NONE);
         choice.invert(4);
@@ -250,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn setas_param_nas_pontas() {
+    fn arrows_stop_at_the_ends() {
         assert_eq!(next(None, 1, 10), Some(0));
         assert_eq!(next(Some(0), 1, 10), Some(1));
         assert_eq!(next(Some(8), 20, 10), Some(9));
@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn escolha_acompanha_o_item_quando_a_lista_muda() {
+    fn choice_follows_the_item_when_the_list_changes() {
         let mut choice = Choice::default();
         choice.click(1, NONE);
         choice.revision = 7;
@@ -278,10 +278,10 @@ mod tests {
         (view.list, view.total) = (2, 3);
         view.rows = vec![row("a"), row("x"), row("b")];
         assert!(choice.is_early(&old, &view));
-        // O serviço reiniciou e não conhece mais a escolha, mas o item continua ali.
+        // The service restarted and no longer knows the choice, but the item is still there.
         assert!(choice.follow(&view));
         assert_eq!(flat(&choice), [2]);
-        // Agora ele sabe, e diz onde ficou.
+        // Now it knows, and says where it ended up.
         choice.revision = 8;
         view.revision = 8;
         view.selection.items = Chosen::from(0..2);

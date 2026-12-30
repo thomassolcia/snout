@@ -3,7 +3,7 @@
 <policyconfig>
   <vendor>Snout</vendor>
   <icon_name>io.github.thomassolcia.Snout</icon_name>
-  <!-- A senha é pedida a cada vez. Lembrada por uns minutos, ela valeria para qualquer programa que chamasse o serviço nesse tempo, e não só para a janela. -->
+  <!-- The password is asked for every time. If it were remembered for a few minutes, it would work for any program that called the service in that time, and not only for the window. -->
   <action id="io.github.thomassolcia.Snout.disks">
     <description>Change the disks in the search</description>
     <description xml:lang="pt">Mudar os discos da busca</description>

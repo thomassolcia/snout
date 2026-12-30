@@ -1,9 +1,9 @@
-//! Os documentos do Word, do Excel, do PowerPoint e do LibreOffice e os livros em EPUB, que são arquivos ZIP com uma parte só para o que o documento diz de si.
+//! Word, Excel, PowerPoint and LibreOffice documents and EPUB books, which are ZIP files with a part just for what the document says about itself.
 
 use super::*;
 use crate::zip::{self, Part};
 
-/// O texto inteiro de uma dessas partes, que é sempre pequena.
+/// The whole text of one of these parts, which is always small.
 fn page<F: Read + Seek>(file: &mut F, parts: &[Part], name: &str) -> Option<String> {
     let part = parts.iter().find(|part| part.name == name)?;
     let mut raw = Vec::new();
@@ -15,7 +15,7 @@ fn page<F: Read + Seek>(file: &mut F, parts: &[Part], name: &str) -> Option<Stri
     Some(String::from_utf8_lossy(&raw).into_owned())
 }
 
-/// Quais elementos dizem cada propriedade. O primeiro que houver é o que vale.
+/// Which elements say each property. The first one present is the one that counts.
 const WORDS: [(&str, &str); 14] = [
     ("dc:title", names::TITLE),
     ("meta:initial-creator", names::AUTHOR),
@@ -47,7 +47,7 @@ fn words(xml: &str, tags: &mut Tags) {
             }
         }
     }
-    // O LibreOffice põe as contagens nos atributos de um elemento só.
+    // LibreOffice puts the counts in the attributes of a single element.
     for (name, field) in [
         ("meta:page-count=\"", names::PAGES),
         ("meta:word-count=\"", names::WORDS),
@@ -74,7 +74,7 @@ pub fn read<F: Read + Seek>(file: &mut F, ending: &[u8], tags: &mut Tags) -> Opt
     Some(())
 }
 
-/// O que o `pdfinfo` conta de um PDF, uma coisa em cada linha.
+/// What `pdfinfo` tells about a PDF, one thing per line.
 pub fn page_info(text: &str) -> Tags {
     let mut tags = Tags::default();
     for line in text.lines() {
@@ -99,7 +99,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn documento_diz_quem_escreveu_e_quantas_paginas_tem() {
+    fn document_says_who_wrote_it_and_how_many_pages() {
         let raw = zip::tests::stored(&[
             ("[Content_Types].xml", b"<Types/>"),
             (
@@ -129,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn pdf_conta_pelo_pdfinfo() {
+    fn pdf_is_read_through_pdfinfo() {
         let tags = page_info(
             "Title:           Ata: 12/03\nAuthor:  \nPages:           7\nEncrypted:       no\n",
         );

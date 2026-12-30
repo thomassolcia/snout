@@ -1,6 +1,6 @@
-//! O que o Snout deixa fora da janela dele: o ícone perto do relógio e a tecla que o abre de qualquer lugar.
+//! What Snout leaves outside its window: the tray icon and the shortcut that opens it from anywhere.
 //!
-//! Fica num arquivo à parte das preferências da janela. Aquelas são guardadas quando cada janela fecha, e uma que já estava aberta desfaria o que foi escolhido em outra.
+//! It is in a file apart from the window preferences. Those are saved when each window closes, and one that was already open would undo what was chosen in another.
 
 use super::combo::Combo;
 use super::screen::{News, Post};
@@ -21,18 +21,18 @@ pub struct Outside {
     pub combo: Option<Combo>,
 }
 
-/// O que aconteceu com uma das duas coisas.
+/// What happened to one of the two things.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Outcome {
-    /// Ninguém pediu.
+    /// Nobody asked.
     #[default]
     Off,
     Done,
-    /// A combinação já é de outro.
+    /// The shortcut already belongs to another.
     Taken,
-    /// O ambiente aceitou, mas é nele que se escolhe a tecla.
+    /// The desktop environment accepted, but the key is chosen there.
     Unset,
-    /// Este ambiente não tem como.
+    /// This environment has no way to do it.
     Lost,
 }
 
@@ -40,7 +40,7 @@ pub enum Outcome {
 pub struct Report {
     pub icon: Outcome,
     pub key: Outcome,
-    /// A combinação que ficou, quando não é a pedida.
+    /// The shortcut that ended up in effect, when it is not the requested one.
     pub real: Option<Combo>,
 }
 
@@ -64,14 +64,14 @@ impl Outcome {
 }
 
 impl Report {
-    /// Uma linha, que é o que quem espera diz para quem o abriu.
+    /// One line, which is what the waiter tells whoever opened it.
     pub fn line(self) -> String {
         let real = self.real.map(|combo| combo.short("Space"));
         let real = real.unwrap_or_default();
         format!("{} {} {real}", self.icon.name(), self.key.name())
     }
 
-    /// Quem morreu sem dizer nada não conseguiu nada.
+    /// One that died without saying anything achieved nothing.
     fn read(line: &str) -> Self {
         let mut words = line.split_whitespace();
         let mut next = || words.next().map_or(Outcome::Lost, Outcome::read);
@@ -102,13 +102,13 @@ impl Outside {
         _ = shelf::save(home, NAME, &lines);
     }
 
-    /// Se é preciso alguém parado esperando. No GNOME a tecla é do sistema.
+    /// Whether something has to sit waiting. On GNOME the shortcut belongs to the system.
     pub fn needs_waiter(&self) -> bool {
         self.has_icon || self.combo.is_some() && !gnome::is_here()
     }
 }
 
-/// Abre quem espera. `is_new` diz que a tecla é outra, e que o ambiente precisa esquecer a de antes. Se já havia um, é ele que dá o lugar, e se não há nada por que esperar o novo também sai.
+/// Starts the waiter. `is_new` says the shortcut is another one, and that the environment has to forget the previous one. If there was already one, it gives up its place, and if there is nothing to wait for the new one exits too.
 fn start(program: &str, is_new: bool) -> Option<Child> {
     let mut command = Command::new(program);
     command.arg(WAIT).args(is_new.then_some(ANEW));
@@ -121,7 +121,7 @@ fn start(program: &str, is_new: bool) -> Option<Child> {
         .ok()
 }
 
-/// Faz valer o que a pessoa quer, e espera para saber o que deu.
+/// Puts into effect what the user wants, and waits to learn the outcome.
 fn settle(
     home: &str,
     (old, wanted): (Outside, Outside),
@@ -130,7 +130,7 @@ fn settle(
 ) -> Report {
     wanted.save(home);
     let needs_waiter = wanted.needs_waiter();
-    // Sem este arquivo o ícone e a tecla ainda valem até a pessoa sair.
+    // Without this file the icon and the shortcut still work until the user logs out.
     _ = start::save(APP, needs_waiter.then_some(program), WAIT);
     let is_gnome = gnome::is_here();
     let is_bound = is_gnome && gnome::bind(wanted.combo, program);
@@ -149,37 +149,37 @@ fn settle(
         };
     }
     if let Some(combo) = report.real.filter(|combo| wanted.combo != Some(*combo)) {
-        // A próxima vez parte da tecla que está valendo.
+        // Next time starts from the shortcut that is in effect.
         let combo = Some(combo);
         Outside { combo, ..wanted }.save(home);
     }
     report
 }
 
-/// O que trocar.
+/// What to change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Swap {
     Icon(bool),
     Key(Option<Combo>),
 }
 
-/// O que fica depois de uma troca que não deu certo: o que já funcionava antes dela. Onde quem guarda a tecla é um portal, a de antes já foi esquecida (`has_old` falso), e pedi-la de novo abriria outra tela para confirmar.
+/// What remains after a change that did not work: what already worked before it. Where a portal keeps the shortcut, the previous one has already been forgotten (`has_old` false), and asking for it again would open another screen to confirm.
 fn fallen(old: Outside, new: Outside, report: Report, has_old: bool) -> Outside {
     let mut out = new;
     let is_bound = matches!(report.key, Outcome::Done | Outcome::Unset);
     if new.combo != old.combo && new.combo.is_some() && !is_bound {
         out.combo = old.combo.filter(|_| has_old);
     }
-    // Um ícone que não aparece deixaria um processo parado à toa.
+    // An icon that does not show would leave a process sitting idle for nothing.
     if new.has_icon && !old.has_icon && report.icon != Outcome::Done {
         out.has_icon = false;
     }
     out
 }
 
-/// Troca o que há fora da janela. A resposta chega depois como notícia, porque pode depender de a pessoa confirmar a tecla numa tela do ambiente.
+/// Changes what is outside the window. The answer arrives later as news, because it may depend on the user confirming the shortcut on a screen of the environment.
 pub fn change(home: String, change: Swap, post: &Post) {
-    // Duas trocas seguidas não podem correr juntas: a segunda parte do que a primeira deixou.
+    // Two changes in a row must not run together: the second starts from what the first left.
     static TURN: Mutex<()> = Mutex::new(());
     let post = post.clone();
     std::thread::spawn(move || {
@@ -211,14 +211,14 @@ pub fn change(home: String, change: Swap, post: &Post) {
         };
         drop(turn);
         post.send(News::Outside(change, report));
-        // Alguém precisa esperar por eles, senão o processo morto fica na lista do sistema.
+        // Someone has to wait for them, otherwise the dead process stays in the system's list.
         for mut child in children {
             _ = child.wait();
         }
     });
 }
 
-/// Abre quem espera, para quem abriu o Snout sem ter ninguém esperando.
+/// Starts the waiter, for someone who opened Snout with nobody waiting.
 pub fn wake() {
     std::thread::spawn(|| {
         let program = super::myself();
@@ -237,7 +237,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn o_que_se_guarda_volta_igual() {
+    fn what_is_saved_comes_back_the_same() {
         let home = std::env::temp_dir().join(format!("snout-fora-{}", std::process::id()));
         let home = home.to_str().unwrap();
         assert_eq!(Outside::load(home), Outside::default());
@@ -259,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn resposta_de_quem_espera_vai_e_volta() {
+    fn waiter_reply_round_trips() {
         for icon in Outcome::NAMES.map(|one| one.0) {
             for real in [None, Some(of("Super+Space"))] {
                 let key = Outcome::Taken;
@@ -276,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn troca_que_nao_deu_certo_deixa_o_que_funcionava() {
+    fn failed_change_keeps_what_worked() {
         let old = Outside {
             has_icon: false,
             combo: Some(of("Ctrl+Alt+S")),
@@ -296,7 +296,7 @@ mod tests {
             let none = fallen(old, new, report(bad, bad), false);
             assert_eq!(none, Outside::default());
         }
-        // Uma tecla que já valia não some porque a barra dos ícones caiu.
+        // A shortcut that already worked does not disappear because the icon tray went down.
         let icon = Outside {
             has_icon: true,
             ..old

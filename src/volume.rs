@@ -1,4 +1,4 @@
-//! Acesso direto a um volume NTFS. Precisa de administrador, porque passa por cima das permissões de cada arquivo.
+//! Direct access to an NTFS volume. It needs administrator, because it goes over each file's permissions.
 
 use crate::build::Builder;
 use crate::catalog::State;
@@ -26,11 +26,11 @@ use windows_sys::Win32::System::Ioctl::{
 
 const CHUNK: usize = 1 << 20;
 const PAGE: usize = 4096;
-/// Quanto do diário anterior à varredura é relido depois dela.
+/// How much of the journal from before the scan is read again after it.
 const OVERLAP: i64 = 8 << 20;
-/// Quanto do diário entra na lista do que mudou por último.
+/// How much of the journal goes into the list of what changed last.
 const TAIL: i64 = 16 << 20;
-/// Tamanho do diário criado em um volume que ainda não tem, e quanto ele cresce de cada vez. O Windows usa o mesmo no disco do sistema.
+/// Size of the journal created on a volume that doesn't have one yet, and how much it grows at a time. Windows uses the same on the system disk.
 const JOURNAL_SIZE: u64 = 32 << 20;
 const JOURNAL_STEP: u64 = 8 << 20;
 
@@ -49,16 +49,16 @@ pub struct Journal {
 }
 
 impl Journal {
-    /// De onde seguir o diário depois de uma varredura que começa agora.
+    /// From where to follow the journal after a scan that starts now.
     ///
-    /// A varredura lê o disco, e o Windows demora alguns segundos para gravar nele as mudanças da MFT. Um arquivo criado logo antes pode não estar lá, embora o diário já tenha passado por ele. Reler um trecho resolve, porque cada linha é conferida pelo estado atual do arquivo.
+    /// The scan reads the disk, and Windows takes a few seconds to write the MFT changes to it. A file created just before may not be there, although the journal has already gone past it. Reading a stretch again solves it, because each line is checked against the file's current state.
     fn rewind(&self) -> i64 {
         self.back(OVERLAP)
     }
 
-    /// Um ponto do diário a `bytes` do fim.
+    /// A point of the journal `bytes` from the end.
     fn back(&self, bytes: i64) -> i64 {
-        // Uma linha nunca atravessa duas páginas do diário, então o começo de uma página é sempre um ponto válido.
+        // A line never crosses two pages of the journal, so the start of a page is always a valid point.
         let page = PAGE as i64;
         ((self.next - bytes) / page * page).max(self.first)
     }
@@ -77,7 +77,7 @@ impl Volume {
             .open(format!(r"\\.\{letter}:"))?;
         let mut out = [0u64; size_of::<NTFS_VOLUME_DATA_BUFFER>().div_ceil(8)];
         control(&file, FSCTL_GET_NTFS_VOLUME_DATA, &[], bytes_mut(&mut out))?;
-        // SAFETY: a estrutura só tem inteiros e o buffer tem o tamanho e o alinhamento dela.
+        // SAFETY: the structure has only integers and the buffer has its size and alignment.
         let data = unsafe { &*out.as_ptr().cast::<NTFS_VOLUME_DATA_BUFFER>() };
         let record = data.BytesPerFileRecordSegment as usize;
         if record == 0 || data.BytesPerCluster == 0 {
@@ -96,7 +96,7 @@ impl Volume {
         self.records as usize
     }
 
-    /// Um registro da MFT como está agora, inclusive o que o Windows ainda não gravou. `None` se estiver livre.
+    /// An MFT record as it is now, including what Windows hasn't written yet. `None` if it is free.
     pub fn record(&self, number: u64) -> io::Result<Option<Vec<u8>>> {
         let mut out = vec![0u8; self.record + 16];
         let len = match control(
@@ -109,7 +109,7 @@ impl Volume {
             Err(e) if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => return Ok(None),
             Err(e) => return Err(e),
         };
-        // Para um registro livre o Windows devolve o anterior em uso.
+        // For a free record Windows returns the previous one in use.
         let found = u64::from_le_bytes(out[..8].try_into().unwrap()) & crate::mft::RECORD_MASK;
         if len < 12 || found != number {
             return Ok(None);
@@ -119,7 +119,7 @@ impl Volume {
         Ok(Some(out))
     }
 
-    /// Como o arquivo deste registro está agora.
+    /// How the file of this record is now.
     pub fn state(&self, number: u32) -> io::Result<Option<State>> {
         let Some(raw) = self.record(number as u64)? else {
             return Ok(None);
@@ -133,7 +133,7 @@ impl Volume {
         )))
     }
 
-    /// Os outros registros em que `record` continua.
+    /// The other records in which `record` continues.
     pub fn continuations(&self, number: u64, record: &Record) -> io::Result<Vec<Vec<u8>>> {
         let list = match &record.list {
             None => return Ok(Vec::new()),
@@ -192,13 +192,13 @@ impl Volume {
         Ok(())
     }
 
-    /// Lê a MFT inteira em ordem e entrega um registro por vez, ainda com os setores protegidos.
+    /// Reads the whole MFT in order and hands over one record at a time, still with the sectors protected.
     pub fn each_record(&self, mut f: impl FnMut(u64, &mut [u8])) -> io::Result<()> {
         let raw = self
             .record(0)?
             .ok_or_else(|| invalid("the MFT has no record zero"))?;
         let first = Record::parse(&raw).ok_or_else(|| invalid("record zero is unreadable"))?;
-        // Uma MFT muito fragmentada também pode continuar em outros registros.
+        // A very fragmented MFT may also continue in other records.
         let mut pieces = data_runs(&raw);
         for other in self.continuations(0, &first)? {
             pieces.extend(data_runs(&other));
@@ -209,7 +209,7 @@ impl Volume {
         let mut number = 0;
         let mut partial: Vec<u8> = Vec::new();
         self.read_runs(&runs, self.records * self.record as u64, |mut part| {
-            // Só acontece com clusters menores que um registro: ele começa num trecho e acaba em outro.
+            // Only happens with clusters smaller than a record: it starts in one run and ends in another.
             if !partial.is_empty() {
                 let (head, rest) = part.split_at_mut((self.record - partial.len()).min(part.len()));
                 partial.extend_from_slice(head);
@@ -238,7 +238,7 @@ impl Volume {
             &[],
             bytes_mut(&mut out),
         )?;
-        // SAFETY: a estrutura só tem inteiros e o buffer tem o tamanho e o alinhamento dela.
+        // SAFETY: the structure has only integers and the buffer has its size and alignment.
         let data = unsafe { &*out.as_ptr().cast::<USN_JOURNAL_DATA_V0>() };
         Ok(Journal {
             id: data.UsnJournalID,
@@ -247,7 +247,7 @@ impl Volume {
         })
     }
 
-    /// Liga o diário se o volume ainda não tiver um.
+    /// Turns on the journal if the volume doesn't have one yet.
     pub fn ensure_journal(&self) -> io::Result<()> {
         match self.journal() {
             Err(e) if e.raw_os_error() == Some(ERROR_JOURNAL_NOT_ACTIVE as i32) => {
@@ -255,7 +255,7 @@ impl Volume {
                     MaximumSize: JOURNAL_SIZE,
                     AllocationDelta: JOURNAL_STEP,
                 };
-                // SAFETY: a estrutura só tem inteiros, sem espaço vazio entre eles.
+                // SAFETY: the structure has only integers, with no padding between them.
                 let input = unsafe {
                     std::slice::from_raw_parts((&raw const ask).cast::<u8>(), size_of_val(&ask))
                 };
@@ -265,7 +265,7 @@ impl Volume {
         }
     }
 
-    /// Entrega o fim do diário, um pedaço de cada vez.
+    /// Hands over the end of the journal, one piece at a time.
     pub fn recent(&self, mask: u32, read: &mut dyn FnMut(&[Change])) -> io::Result<()> {
         let journal = self.journal()?;
         self.each_change(&journal, journal.back(TAIL), mask, read)
@@ -289,7 +289,7 @@ impl Volume {
         Ok(())
     }
 
-    /// Lê as mudanças a partir de `from`. Devolve também de onde continuar.
+    /// Reads the changes starting at `from`. Also returns from where to continue.
     pub fn changes(&self, journal: u64, from: i64, mask: u32) -> io::Result<(i64, Vec<Change>)> {
         let ask = READ_USN_JOURNAL_DATA_V0 {
             StartUsn: from,
@@ -299,7 +299,7 @@ impl Volume {
             BytesToWaitFor: 0,
             UsnJournalID: journal,
         };
-        // SAFETY: a estrutura só tem inteiros, sem espaço vazio entre eles.
+        // SAFETY: the structure has only integers, with no padding between them.
         let input =
             unsafe { std::slice::from_raw_parts((&raw const ask).cast::<u8>(), size_of_val(&ask)) };
         let mut out = vec![0u64; 8192];
@@ -319,17 +319,17 @@ impl Volume {
     }
 }
 
-/// Lê os volumes inteiros e grava o índice deles em `path`.
+/// Reads the whole volumes and writes their index to `path`.
 pub fn index_volumes(path: &Path, letters: &[char]) -> io::Result<()> {
     let mut builder = Builder::default();
     for (i, letter) in letters.iter().enumerate() {
         let explain = |e: io::Error| io::Error::new(e.kind(), format!("{letter}: {e}"));
         let disk = Volume::open(*letter).map_err(explain)?;
-        // O ponto do diário é anotado antes da leitura: o que mudar durante ela volta por ele.
+        // The journal point is noted before the read: what changes during it comes back through the journal.
         let journal = disk.journal().map_err(explain)?;
         let mut scanner =
             Scanner::new(&mut builder, i as u8, &format!("{letter}:"), disk.records());
-        // Só adianta o que vai voltar pelo diário de qualquer jeito, então um erro aqui não perde nada.
+        // It only brings forward what will come back through the journal anyway, so an error here loses nothing.
         _ = disk.each_change(&journal, journal.rewind(), RELEVANT, &mut |changes| {
             scanner.note(changes)
         });
@@ -350,13 +350,13 @@ pub fn index_volumes(path: &Path, letters: &[char]) -> io::Result<()> {
 }
 
 fn bytes_mut(words: &mut [u64]) -> &mut [u8] {
-    // SAFETY: qualquer `u64` é formado por bytes válidos.
+    // SAFETY: any `u64` is made of valid bytes.
     unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast(), size_of_val(words)) }
 }
 
 fn control(file: &File, code: u32, input: &[u8], output: &mut [u8]) -> io::Result<usize> {
     let mut returned = 0;
-    // SAFETY: os ponteiros e tamanhos vêm de fatias válidas durante a chamada, que é síncrona.
+    // SAFETY: the pointers and sizes come from slices that are valid during the call, which is synchronous.
     let ok = unsafe {
         DeviceIoControl(
             file.as_raw_handle(),

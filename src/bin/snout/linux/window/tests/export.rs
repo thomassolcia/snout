@@ -1,4 +1,4 @@
-//! A lista indo para um arquivo. Aqui não há quem mostre a tela de salvar, e então o caminho é escrito na nossa.
+//! The list going to a file. Here there is nobody to show the save dialog, so the path is typed in ours.
 
 use super::super::super::form::{Form, Purpose};
 use super::*;
@@ -16,7 +16,7 @@ fn write(stage: &mut Stage, path: &Path) {
     stage.window.wrote();
 }
 
-/// Espera a lista sair e entrega à janela a notícia de como foi.
+/// Waits for the list to be written and hands the window the news of how it went.
 fn wait(stage: &mut Stage) {
     while stage.window.leaving.is_some() {
         let news = stage.letters.recv_timeout(Duration::from_secs(20));
@@ -24,7 +24,7 @@ fn wait(stage: &mut Stage) {
     }
 }
 
-/// Dois escolhidos vêm do serviço, que aqui não existe, e por isso a encomenda é posta à mão.
+/// Two selected items come from the service, which doesn't exist here, and so the order is put in by hand.
 fn ask(stage: &mut Stage) {
     let rows = [0, 1].map(|at| stage.window.view.row(at).unwrap().clone());
     let parcel = super::super::Parcel {
@@ -37,7 +37,7 @@ fn ask(stage: &mut Stage) {
 }
 
 #[test]
-fn lista_vai_para_o_arquivo_escrito() {
+fn list_goes_to_the_typed_file() {
     let t = text();
     let folder = std::env::temp_dir().join(format!("snout-janela-lista-{}", std::process::id()));
     fs::create_dir_all(&folder).unwrap();
@@ -64,13 +64,13 @@ fn lista_vai_para_o_arquivo_escrito() {
     assert!(!stage.window.state(Command::Export).0);
     assert!(
         !stage.window.state(Command::StopExport).0,
-        "é rápido demais para parar"
+        "it is too fast to stop"
     );
     wait(&mut stage);
     assert_eq!(stage.window.note(), t.exported_many.replace('*', "2"));
     let text = fs::read_to_string(&path).unwrap();
     assert_eq!(text, "/fotos/praia/foto 0.jpg\n/fotos/praia/foto 1.jpg\n");
-    // A próxima começa na mesma pasta, e quem repete o nome é avisado.
+    // The next one starts in the same folder, and whoever repeats the name is warned.
     ask(&mut stage);
     assert!(form(&stage).text(0).starts_with(folder.to_str().unwrap()));
     write(&mut stage, &path);
@@ -82,17 +82,17 @@ fn lista_vai_para_o_arquivo_escrito() {
     stage.key(key::ENTER);
     assert!(
         stage.window.panel.is_some(),
-        "a pasta sumiu enquanto a tela estava aberta"
+        "the folder went away while the dialog was open"
     );
 }
 
 #[test]
-fn lista_que_nao_saiu_diz_por_que() {
+fn list_that_was_not_written_says_why() {
     let t = text();
     let folder = std::env::temp_dir().join(format!("snout-sem-lista-{}", std::process::id()));
     fs::create_dir_all(&folder).unwrap();
     let mut stage = Stage::new("exportar-nada", 5);
-    // Um endereço em que ninguém atende.
+    // An address nobody answers at.
     stage.window.pipe = "snout-teste-ninguem".to_owned();
     stage.window.run(Command::Export);
     let path = folder.join("lista.csv");
@@ -106,7 +106,7 @@ fn lista_que_nao_saiu_diz_por_que() {
 }
 
 #[test]
-fn colunas_da_tela_vao_junto_e_a_leitura_pode_parar() {
+fn on_screen_columns_go_along_and_the_read_can_stop() {
     let mut stage = Stage::new("exportar-colunas", 5);
     assert!(
         stage
@@ -115,7 +115,7 @@ fn colunas_da_tela_vao_junto_e_a_leitura_pode_parar() {
     );
     stage.window.run(Command::Export);
     let Purpose::Into(Errand::Save(parcel)) = &form(&stage).purpose else {
-        panic!("não perguntou onde salvar");
+        panic!("it did not ask where to save");
     };
     assert_eq!(parcel.count, 5);
     assert_eq!(parcel.extras[0].field, "System.Title");
@@ -130,7 +130,7 @@ fn colunas_da_tela_vao_junto_e_a_leitura_pode_parar() {
     stage.window.run(Command::StopExport);
     assert!(!stage.window.state(Command::StopExport).0);
     wait(&mut stage);
-    // Quem mandou parar já sabe que a lista não saiu.
+    // Whoever told it to stop already knows the list wasn't written.
     assert!(stage.window.panel.is_none());
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
     fs::remove_dir_all(&folder).unwrap();

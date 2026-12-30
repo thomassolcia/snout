@@ -1,6 +1,6 @@
-//! As teclas de cada comando, numa tabela só. É dela que saem o que a tecla faz e o que os menus mostram ao lado da linha.
+//! The keys of each command, in a single table. Both what a key does and what the menus show next to the line come from it.
 //!
-//! O que não é um comando de menu fica em `window/typing.rs`: as setas, o Tab, o Esc e as letras, que dependem de onde o teclado está.
+//! What isn't a menu command stays in `window/typing.rs`: the arrows, Tab, Esc and the letters, which depend on where the keyboard is.
 
 use super::field::Typing;
 use super::keys::{Pressed, letter};
@@ -17,7 +17,7 @@ use snout::how::Manner;
 use snout::kind::Kind;
 use snout::text::{Text, text};
 
-/// Os números das teclas que não são letras, os mesmos em todo teclado.
+/// The numbers of the keys that aren't letters, the same on every keyboard.
 pub mod sym {
     pub const BACK: u32 = 0xFF08;
     pub const TAB: u32 = 0xFF09;
@@ -47,7 +47,7 @@ pub mod sym {
     pub const SPACE: u32 = 0x20;
 }
 
-/// O teclado numérico manda números próprios, que aqui valem o mesmo que os outros.
+/// The numeric keypad sends numbers of its own, which here count the same as the others.
 pub fn common(sym: u32) -> u32 {
     match sym {
         0xFF8D => sym::ENTER,
@@ -65,17 +65,17 @@ pub fn common(sym: u32) -> u32 {
     }
 }
 
-/// Uma tecla com as de apoio que estavam apertadas junto.
+/// A key with the modifiers that were held down with it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stroke {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
-    /// O número do que está escrito nela, na conta do X e do Wayland. As letras são as maiúsculas.
+    /// The number of what is written on it, as X and Wayland count it. Letters are the uppercase ones.
     pub key: u32,
 }
 
-/// Onde começam, na conta do X, os sinais que não estão nas duas primeiras tabelas dele.
+/// Where the signs that aren't in X's first two tables start, as X counts them.
 const UNICODE: u32 = 0x0100_0000;
 
 fn number(letter: char) -> u32 {
@@ -85,7 +85,7 @@ fn number(letter: char) -> u32 {
     }
 }
 
-/// O sinal escrito na tecla, se ela escreve algum.
+/// The sign written on the key, if it writes any.
 fn sign(key: u32) -> Option<char> {
     match key {
         0x20..=0x7E | 0xA0..=0xFF => char::from_u32(key),
@@ -94,11 +94,11 @@ fn sign(key: u32) -> Option<char> {
 }
 
 impl Stroke {
-    /// `None` se não há como dizer que tecla é essa.
+    /// `None` if there is no way to say which key it is.
     pub fn of(pressed: &Pressed) -> Option<Self> {
         let sym = common(pressed.sym);
         let (key, has_shift) = match sym {
-            // O Shift com o Tab chega como uma tecla à parte.
+            // Shift with Tab arrives as a separate key.
             sym::BACK_TAB => (sym::TAB, true),
             sym::TAB | sym::ENTER | sym::DEL | sym::BACK | sym::ESC | sym::INSERT => {
                 (sym, pressed.shift)
@@ -108,7 +108,7 @@ impl Stroke {
                 let c = letter(sym)?;
                 let mut upper = c.to_uppercase();
                 let c = upper.next().filter(|_| upper.next().is_none()).unwrap_or(c);
-                // Num sinal o Shift já faz parte dele, como no + que está em cima do =.
+                // In a sign, Shift is already part of it, as in the + that sits above the =.
                 (number(c), pressed.shift && c.is_alphanumeric())
             }
         };
@@ -154,12 +154,12 @@ impl Stroke {
         all.join(between)
     }
 
-    /// Como ela aparece numa frase.
+    /// How it appears in a sentence.
     pub fn name(self) -> String {
         self.joined(" + ")
     }
 
-    /// Como ela aparece num menu, onde o espaço é pouco.
+    /// How it appears in a menu, where space is short.
     pub fn short(self) -> String {
         self.joined("+")
     }
@@ -181,24 +181,24 @@ impl Stroke {
         (this.code() == code).then_some(this)
     }
 
-    /// Se a janela não a usa para outra coisa. É também o que decide se uma guardada ainda serve.
+    /// Whether the window doesn't use it for something else. It is also what decides whether a saved one still works.
     fn is_free(self) -> bool {
         let has_main = self.ctrl || self.alt;
         match self.key {
             sym::ENTER | sym::DEL | sym::F1..=sym::F9 | sym::F11..=sym::F24 => true,
-            // Sozinha ela vai para a barra de menus, e com Shift abre o menu do item.
+            // On its own it goes to the menu bar, and with Shift it opens the item's menu.
             sym::F10 => has_main,
             sym::TAB => self.ctrl && !self.alt,
-            // Alt com a de baixo mostra as últimas buscas. Sem o Alt, todas andam pela lista ou pelo texto.
+            // Alt with the down arrow shows the latest searches. Without Alt, they all move through the list or the text.
             sym::DOWN => self.alt && self.ctrl,
             sym::HOME..=sym::END => self.alt,
-            // Na lista o espaço marca o item.
+            // In the list, space marks the item.
             sym::SPACE => false,
             key => sign(key).is_some() && has_main && !self.is_text(false, true),
         }
     }
 
-    /// Se num campo de texto ela é do próprio texto: ali Del apaga letras, e nunca arquivos, e Ctrl+C copia o que estiver marcado.
+    /// Whether in a text field it belongs to the text itself: there Del erases letters, never files, and Ctrl+C copies whatever is selected.
     pub fn is_text(self, has_marked: bool, is_empty: bool) -> bool {
         if self.alt {
             return false;
@@ -208,17 +208,17 @@ impl Stroke {
             (sym::DEL | sym::BACK | sym::INSERT, _) => true,
             (sym::HOME | sym::END | sym::LEFT | sym::RIGHT, _) => true,
             (_, Some('X' | 'C')) if is_ctrl => has_marked,
-            // Com o campo vazio não há letra para marcar.
+            // With the field empty there is no letter to select.
             (_, Some('A')) if is_ctrl => !is_empty,
             (_, Some('V' | 'Z')) => is_ctrl,
             _ => false,
         }
     }
 
-    /// Se ela pode ser de um comando, com estes menus.
+    /// Whether it can belong to a command, with these menus.
     pub fn check(self, t: &Text) -> Result<(), Refusal> {
         let is_alt = self.alt && !self.ctrl && !self.shift;
-        // Alt com uma letra da barra abre aquele menu.
+        // Alt with a letter of the bar opens that menu.
         let mut bar = t.bar.iter().filter_map(|title| {
             let (_, rest) = title.split_once('&')?;
             rest.chars().next().map(|c| c.to_ascii_uppercase())
@@ -252,13 +252,13 @@ const fn at(marks: u8, letter: char) -> Stroke {
     on(marks, letter as u32)
 }
 
-/// As teclas que valem agora na janela do Linux.
+/// The keys that are in effect now in the Linux window.
 pub type Strokes = Keymap<Command>;
 
 impl Keyed for Command {
     type Key = Stroke;
 
-    /// Os mesmos do Windows.
+    /// The same as on Windows.
     const FACTORY: &'static [(Command, Stroke)] = &[
         (Act(Action::Open), on(NONE, sym::ENTER)),
         (Act(Action::Reveal), on(CTRL, sym::ENTER)),
@@ -286,7 +286,7 @@ impl Keyed for Command {
         (Preview, at(CTRL | SHIFT, 'P')),
         (Taste(tastes::Taste::Folders), at(CTRL, 'B')),
         (FullScreen, on(NONE, sym::F11)),
-        // O segundo é para quem tem o + em cima do =.
+        // The second one is for those who have the + above the =.
         (Text(Zoom::Larger), at(CTRL, '+')),
         (Text(Zoom::Larger), at(CTRL, '=')),
         (Text(Zoom::Smaller), at(CTRL, '-')),
@@ -314,7 +314,7 @@ impl Keyed for Command {
         (OpenList, at(CTRL, 'O')),
     ];
 
-    /// Pôr e tirar dos favoritos é o mesmo gesto, e por isso a mesma tecla.
+    /// Adding to and removing from favorites is the same gesture, and so the same key.
     fn main(self) -> Self {
         match self {
             RemoveFavorite => AddFavorite,
@@ -332,14 +332,14 @@ impl Keyed for Command {
         key.code().to_string()
     }
 
-    /// O arquivo é da pessoa, e pode ter qualquer coisa.
+    /// The file belongs to the user, and may have anything in it.
     fn read(text: &str) -> Option<Stroke> {
         let key = text.parse().ok().and_then(Stroke::unpack);
         key.filter(|key| key.is_free())
     }
 }
 
-/// O que se faz com o texto de um campo tem sempre as mesmas teclas.
+/// What is done with the text of a field always has the same keys.
 pub fn typing(typing: Typing) -> &'static str {
     match typing {
         Typing::Undo => "Ctrl+Z",
@@ -358,7 +358,7 @@ mod tests {
     use crate::lists::{self, TestKey};
     use snout::text::BOTH;
 
-    /// Os nomes ficam guardados no arquivo de quem mudou um atalho. Trocar um deles no código faria a pessoa perder o que escolheu, então um que está aqui não sai nem muda.
+    /// The names are saved in the file of whoever changed a shortcut. Changing one of them in the code would make the user lose what they chose, so one that is here is never removed or changed.
     const SAVED: &str = "Act(Open); Act(OpenWith); Act(Reveal); Act(Terminal); Act(Link); Act(Rename); \
         Act(Dates); Act(Delete); Act(Erase); Act(Properties); Halt; NewWindow; Tab(New); Tab(Close); Tab(Reopen); Tab(Next); Tab(Previous); Export; StopExport; OpenList; Exit; Act(Cut); Act(Copy); \
         Act(CopyTo); Act(MoveTo); Act(CopyName); Act(CopyPath); Act(CopyFolder); Act(CopyStem); \
@@ -377,14 +377,14 @@ mod tests {
         KeepHistory; Taste(Suggest); ClearHistory; KeepRuns; ClearRuns; Latest; Drives; Web; Without; AddFavorite; Organize; Options; Help; Shortcuts; About";
 
     #[test]
-    fn nomes_ja_guardados_continuam_valendo() {
+    fn names_already_saved_still_work() {
         for name in SAVED.split("; ") {
             assert!(read::<Command>(&format!("{name}\t")).is_some(), "{name}");
         }
     }
 
     #[test]
-    fn cada_tecla_tem_um_comando_so_e_todos_estao_nos_menus() {
+    fn each_key_has_one_command_and_all_are_in_the_menus() {
         let (keys, all) = (Strokes::default(), menu::places(text()));
         for (at, (command, key)) in Command::FACTORY.iter().enumerate() {
             assert!(all.iter().any(|p| p.command == *command), "{command:?}");
@@ -392,7 +392,7 @@ mod tests {
             assert_eq!(same, Some(at), "{command:?}");
             assert_eq!(keys.command_of(*key), Some(*command));
             assert_eq!(Stroke::unpack(key.code()), Some(*key));
-            // Senão não daria para pô-las de volta à mão.
+            // Otherwise there would be no way to put them back by hand.
             for t in BOTH {
                 assert_eq!(key.check(t), Ok(()), "{command:?}");
             }
@@ -402,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn teclas_se_escrevem_como_nos_menus() {
+    fn keys_are_written_as_in_the_menus() {
         for (key, short) in [
             (at(CTRL | SHIFT, 'B'), "Ctrl+Shift+B"),
             (at(CTRL, '+'), "Ctrl++"),
@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn so_se_escolhe_tecla_que_nao_escreve_nem_tem_uso_na_janela() {
+    fn only_keys_that_do_not_type_and_are_unused_can_be_chosen() {
         let t = BOTH[0];
         for key in [
             on(NONE, sym::F5),
@@ -451,7 +451,7 @@ mod tests {
             on(NONE, sym::TAB),
             on(NONE, sym::ESC),
             on(SHIFT, sym::F10),
-            // Alt+A abre o menu Arquivo.
+            // Alt+A opens the File menu, called Arquivo in Portuguese.
             at(ALT, 'A'),
         ] {
             assert_eq!(key.check(t), Err(Refusal::Fixed), "{key:?}");
@@ -459,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn arquivo_com_tecla_de_escrever_nao_toma_o_campo() {
+    fn file_with_a_typing_key_does_not_take_over_the_field() {
         let key = &TestKey::new("atalhos-escrever").0;
         let lines = [
             format!("Exit\t{}", at(NONE, 'A').code()),
@@ -471,14 +471,14 @@ mod tests {
         assert_eq!(keys.command_of(at(NONE, 'A')), None);
         assert_eq!(keys.first(Exit), Some(on(ALT, sym::F4)));
         assert_eq!(keys.command_of(at(CTRL, 'W')), Some(Invert));
-        // O que esta versão não entende continua no arquivo.
+        // What this version doesn't understand stays in the file.
         keys.save(key).unwrap();
         let left = lists::load(key, "Shortcuts").unwrap();
         assert!(lines.iter().all(|line| left.contains(line)));
     }
 
     #[test]
-    fn campo_de_texto_fica_com_as_teclas_dele() {
+    fn text_field_keeps_its_own_keys() {
         for (key, has_marked, is_empty, expected) in [
             (on(NONE, sym::DEL), false, false, true),
             (on(SHIFT, sym::DEL), false, true, true),

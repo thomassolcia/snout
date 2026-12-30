@@ -1,42 +1,42 @@
-//! Levar arquivos com o mouse para outro programa no X11. O servidor não ajuda nisso: são os programas que combinaram entre si uma conversa, o XDND, em que quem leva procura quem está embaixo do mouse, conta o que tem e espera saber se ele quer.
+//! Dragging files with the mouse to another program on X11. The server doesn't help with this: the programs agreed among themselves on a conversation, XDND, in which the one dragging looks for who is under the mouse, tells what it has and waits to know whether they want it.
 
 use super::super::canvas::Area;
 use super::super::screen::{ASIDE, Clip, Tag};
 use super::{ATOM, Ask, BUTTONS, MOVES, X11, signed, word};
 use std::io;
 
-/// A versão da conversa que falamos, e a mais antiga que ainda dá para entender.
+/// The version of the conversation we speak, and the oldest one that can still be understood.
 const VERSION: u8 = 5;
 const LEAST: u8 = 3;
-/// A tecla que desiste, no número que o servidor dá a ela.
+/// The key that gives up, in the number the server gives it.
 const ESC: u8 = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
-    /// O botão continua apertado.
+    /// The button is still down.
     Held,
-    /// O botão subiu antes de o programa dizer se quer.
+    /// The button went up before the program said whether it wants it.
     Asked,
-    /// É do outro programa, que ainda pode estar lendo.
+    /// It belongs to the other program, which may still be reading.
     Given,
 }
 
-/// O que está sendo levado.
+/// What is being dragged.
 pub struct Load {
     pub clip: Clip,
     step: Step,
-    /// O desenho que acompanha a seta.
+    /// The drawing that follows the arrow.
     tag: u32,
-    /// Quem está embaixo do mouse, e a versão da conversa dele.
+    /// Who is under the mouse, and the version of its conversation.
     target: Option<(u32, u8)>,
-    /// Se ele ainda não respondeu ao último aviso, e se depois disso o mouse já foi para outro lugar.
+    /// Whether it hasn't answered the last message yet, and whether after that the mouse has already gone elsewhere.
     is_waiting: bool,
     is_late: bool,
     is_welcome: bool,
 }
 
 impl X11 {
-    /// Uma mensagem de um programa para o outro.
+    /// A message from one program to another.
     fn tell(&mut self, to: u32, what: &str, data: [u32; 5]) {
         let ask = Ask::new(25, 0)
             .all(&[to, 0])
@@ -68,7 +68,7 @@ impl X11 {
         self.carry_on()
     }
 
-    /// Uma janela sem moldura que o servidor pinta sozinho, com o desenho como fundo.
+    /// A window with no frame that the server paints on its own, with the drawing as background.
     fn tag(&mut self, tag: &Tag) -> u32 {
         let ((w, h), (x, y)) = (tag.size, self.beside());
         let window = self.window(Area::new(x, y, w, h), true).id;
@@ -78,7 +78,7 @@ impl X11 {
         let ask = Ask::new(72, 2).all(&[image, self.pen]);
         let ask = ask.u16(w as u16).u16(h as u16).u16(0).u16(0);
         let mut ask = ask.bytes(&[0, 24, 0, 0]);
-        // Aqui não há transparência, e os cantos ficam da cor do contorno.
+        // There is no transparency here, and the corners take the color of the outline.
         let line = tag.dots.get(w as usize / 2).copied().unwrap_or_default();
         let dots = tag.dots.iter();
         let dots = dots.map(|dot| if dot >> 24 == 0xFF { *dot } else { line });
@@ -95,7 +95,7 @@ impl X11 {
         (self.place.0 + aside, self.place.1 + aside)
     }
 
-    /// Quem recebe arquivos embaixo do mouse. As janelas ficam umas dentro das outras, e a que recebe pode estar no fundo da moldura.
+    /// Who receives files under the mouse. Windows sit inside one another, and the one that receives may be deep inside the frame.
     fn receiver(&mut self) -> io::Result<Option<(u32, u8)>> {
         const DEEPEST: usize = 16;
         let ((x, y), aware) = (self.place, self.atom("XdndAware"));
@@ -119,7 +119,7 @@ impl X11 {
         Ok(None)
     }
 
-    /// O mouse está em outro lugar.
+    /// The mouse is somewhere else.
     fn carry_on(&mut self) -> io::Result<()> {
         let (own, (x, y)) = (self.layers[0].id, self.beside());
         let Some(tag) = self.load.as_ref().map(|load| load.tag) else {
@@ -149,7 +149,7 @@ impl X11 {
         Ok(())
     }
 
-    /// Diz onde o mouse está a quem está embaixo dele. O aviso seguinte só sai depois da resposta deste.
+    /// Says where the mouse is to whoever is under it. The next message only goes out after this one is answered.
     fn point_there(&mut self) {
         let (own, (x, y)) = (self.layers[0].id, self.place);
         let copy = self.atom("XdndActionCopy");
@@ -164,7 +164,7 @@ impl X11 {
         self.tell(to, "XdndPosition", [own, 0, place, self.time, copy]);
     }
 
-    /// Enquanto se leva algo, o que o mouse e a tecla de desistir fazem é daqui. Devolve se o aviso era.
+    /// While something is dragged, what the mouse and the key that gives up do belongs here. Returns whether the event did.
     pub(super) fn drag_on(&mut self, raw: &[u8]) -> io::Result<bool> {
         if self.load.as_ref().is_none_or(|l| l.step != Step::Held) {
             return Ok(false);
@@ -184,7 +184,7 @@ impl X11 {
         Ok(true)
     }
 
-    /// Solta o mouse e tira o desenho da tela.
+    /// Releases the mouse and removes the drawing from the screen.
     fn release(&mut self) {
         if let Some(load) = &self.load {
             let tag = load.tag;
@@ -212,7 +212,7 @@ impl X11 {
         self.hand_over();
     }
 
-    /// Entrega, se o programa já disse que quer. Se ele ainda não respondeu, fica para quando responder.
+    /// Delivers, if the program has already said it wants it. If it hasn't answered yet, it waits for when it does.
     fn hand_over(&mut self) {
         let own = self.layers[0].id;
         let Some(load) = &mut self.load else { return };
@@ -228,7 +228,7 @@ impl X11 {
         }
     }
 
-    /// O que o outro programa respondeu. Devolve se a mensagem era desta conversa.
+    /// What the other program answered. Returns whether the message belonged to this conversation.
     pub(super) fn answered(&mut self, raw: &[u8]) -> bool {
         let (what, from, says) = (word(raw, 8), word(raw, 12), word(raw, 16));
         let is_status = what == self.atom("XdndStatus");
@@ -238,7 +238,7 @@ impl X11 {
         let Some(load) = &mut self.load else {
             return true;
         };
-        // Uma resposta atrasada de quem já ficou para trás não conta.
+        // A late answer from one already left behind doesn't count.
         if load.target.is_none_or(|(to, _)| to != from) {
             return true;
         }
@@ -273,7 +273,7 @@ mod tests {
     const TAKER: u32 = 3;
     const OWN: u32 = 9;
 
-    /// Faz o papel do servidor: à direita de x = 100 há um programa que recebe arquivos, dentro da moldura dele. O que não tem resposta vai para a lista.
+    /// Plays the server: to the right of x = 100 there is a program that receives files, inside its frame. What has no reply goes into the list.
     fn serve(mut socket: UnixStream, version: u32) -> Receiver<Vec<u8>> {
         let (out, asked) = channel();
         std::thread::spawn(move || {
@@ -346,15 +346,15 @@ mod tests {
             this
         }
 
-        /// Os pedidos sem resposta que já saíram.
+        /// The requests without a reply that have gone out.
         fn sent(&mut self) -> Vec<Vec<u8>> {
-            // Um pedido com resposta no fim garante que os de antes já foram lidos.
+            // A request with a reply at the end guarantees the earlier ones have been read.
             let ask = Ask::new(20, 0).all(&[ROOT, 0, 0, 0, 0]);
             self.screen.pipe.ask(ask).unwrap();
             self.asked.try_iter().collect()
         }
 
-        /// As mensagens que foram para o outro programa: o nome e os cinco números.
+        /// The messages that went to the other program: the name and the five numbers.
         fn said(&mut self) -> Vec<(&'static str, [u32; 5])> {
             let sent = self.sent().into_iter().filter(|raw| raw[0] == 25);
             let read = sent.map(|raw| {
@@ -380,7 +380,10 @@ mod tests {
             let mut news: Vec<News> = Vec::new();
             self.screen.handle(raw, &mut news).unwrap();
             let is_quiet = self.screen.load.is_none() || news.is_empty();
-            assert!(is_quiet, "a janela não pode saber deste mouse: {news:?}");
+            assert!(
+                is_quiet,
+                "the window cannot know about this mouse: {news:?}"
+            );
         }
 
         fn answer(&mut self, what: &str, says: u32) {
@@ -393,9 +396,9 @@ mod tests {
     }
 
     #[test]
-    fn arquivo_chega_a_quem_diz_que_quer() {
+    fn file_reaches_whoever_says_they_want_it() {
         let mut talk = Talk::new(5);
-        assert!(talk.said().is_empty(), "embaixo do mouse não há ninguém");
+        assert!(talk.said().is_empty(), "there is nobody under the mouse");
         talk.mouse(6, 150);
         let said = talk.said();
         let forms = [form::FILES, form::GNOME, form::TEXTS[0]].map(|f| talk.screen.atom(f));
@@ -406,31 +409,31 @@ mod tests {
         );
         let copy = talk.screen.atom("XdndActionCopy");
         assert_eq!(said[1], ("XdndPosition", [OWN, 0, 150 << 16 | 7, 60, copy]));
-        // Ele ainda não respondeu, e os lugares do meio do caminho não interessam.
+        // It hasn't answered yet, and the places in the middle of the way don't matter.
         talk.mouse(6, 160);
         talk.mouse(6, 170);
         assert!(talk.said().is_empty());
         talk.answer("XdndStatus", 1);
         assert_eq!(talk.said()[0].1[2], 170 << 16 | 7);
-        // O botão sobe antes da resposta, e a entrega espera por ela.
+        // The button goes up before the answer, and the delivery waits for it.
         talk.mouse(5, 170);
         assert!(talk.said().is_empty());
         talk.answer("XdndStatus", 1);
         assert_eq!(talk.names(), ["XdndDrop"]);
-        assert!(talk.screen.load.is_some(), "ele ainda vai ler");
+        assert!(talk.screen.load.is_some(), "it has yet to read");
         talk.answer("XdndFinished", 1);
         assert!(talk.screen.load.is_none());
     }
 
     #[test]
-    fn quem_nao_quer_nao_recebe() {
+    fn whoever_does_not_want_it_does_not_get_it() {
         let mut talk = Talk::new(5);
         talk.mouse(6, 150);
         talk.answer("XdndStatus", 0);
         talk.mouse(5, 150);
         assert_eq!(talk.names(), ["XdndEnter", "XdndPosition", "XdndLeave"]);
         assert!(talk.screen.load.is_none());
-        // Uma versão velha demais é como se não houvesse ninguém.
+        // A version that is too old is as if there were nobody.
         let mut talk = Talk::new(2);
         talk.mouse(6, 150);
         talk.mouse(5, 150);
@@ -439,14 +442,18 @@ mod tests {
     }
 
     #[test]
-    fn sair_de_cima_e_desistir_avisam_quem_estava_esperando() {
+    fn leaving_and_giving_up_tell_whoever_was_waiting() {
         let mut talk = Talk::new(4);
         talk.mouse(6, 150);
         talk.answer("XdndStatus", 1);
-        assert_eq!(talk.said()[0].1[1] >> 24, 4, "fala a versão do outro");
+        assert_eq!(
+            talk.said()[0].1[1] >> 24,
+            4,
+            "it speaks the version of the other one"
+        );
         talk.mouse(6, 20);
         assert_eq!(talk.names(), ["XdndLeave"]);
-        // A resposta de quem ficou para trás não vale para o lugar de agora.
+        // The answer from one left behind doesn't count for the current place.
         talk.answer("XdndStatus", 1);
         talk.mouse(6, 150);
         let mut esc = vec![0u8; 32];
@@ -456,9 +463,9 @@ mod tests {
         assert!(talk.screen.load.is_none());
     }
 
-    /// O que se leva e o que se copiou são coisas separadas, e cada um recebe o que pediu.
+    /// What is dragged and what was copied are separate things, and each one gets what it asked for.
     #[test]
-    fn cada_um_recebe_o_que_pediu() {
+    fn each_one_gets_what_it_asked_for() {
         let mut talk = Talk::new(5);
         talk.screen.clip.text = "copiado".to_owned();
         let given = |talk: &mut Talk, selection: &str| {

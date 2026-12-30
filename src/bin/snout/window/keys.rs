@@ -1,8 +1,8 @@
-//! As teclas de cada comando, numa tabela só. É dela que saem o que a tecla faz e o que os menus mostram ao lado da linha.
+//! The keys of each command, in a single table. From it come what the key does and what the menus show beside the line.
 //!
-//! O que não é um comando de menu fica em `App::key`: as setas, o Tab, o Esc e as letras, que dependem de onde o teclado está.
+//! What is not a menu command is in `App::key`: the arrows, Tab, Esc and the letters, which depend on where the keyboard is.
 //!
-//! A pessoa pode trocar a de qualquer comando na tela de `shortcuts`. Quem junta o que ela mudou com o que está aqui é o `keymap`.
+//! The user can change the key of any command on the `shortcuts` screen. `keymap` is what combines what they changed with what is here.
 
 use super::menu::{
     self,
@@ -34,7 +34,7 @@ const fn on(marks: u8, key: VIRTUAL_KEY) -> HotKey {
     }
 }
 
-/// Um comando pode ter mais de uma, e a primeira é a que os menus mostram.
+/// A command can have more than one, and the first is the one the menus show.
 const FACTORY: &[(Command, HotKey)] = &[
     (Act(Action::Open), on(NONE, VK_RETURN)),
     (Act(Action::Reveal), on(CTRL, VK_RETURN)),
@@ -55,7 +55,7 @@ const FACTORY: &[(Command, HotKey)] = &[
     (Only(Some(Kind::Archive)), on(CTRL, VK_7)),
     (Only(Some(Kind::Program)), on(CTRL, VK_8)),
     (Only(Some(Kind::Code)), on(CTRL, VK_9)),
-    // Os números do Explorer.
+    // Explorer's numbers.
     (As(Look::Details), on(CTRL | SHIFT, VK_6)),
     (As(Look::Medium), on(CTRL | SHIFT, VK_3)),
     (As(Look::Large), on(CTRL | SHIFT, VK_2)),
@@ -63,7 +63,7 @@ const FACTORY: &[(Command, HotKey)] = &[
     (Preview, on(CTRL | SHIFT, VK_P)),
     (Command::Taste(Taste::Folders), on(CTRL, VK_B)),
     (FullScreen, on(NONE, VK_F11)),
-    // Com o Shift, para quem tem o + em cima do =, e os do teclado numérico.
+    // With Shift, for those who have the + above the =, and the ones on the numeric keypad.
     (Text(Zoom::Larger), on(CTRL, VK_OEM_PLUS)),
     (Text(Zoom::Larger), on(CTRL | SHIFT, VK_OEM_PLUS)),
     (Text(Zoom::Larger), on(CTRL, VK_ADD)),
@@ -71,7 +71,7 @@ const FACTORY: &[(Command, HotKey)] = &[
     (Text(Zoom::Smaller), on(CTRL, VK_SUBTRACT)),
     (Text(Zoom::Normal), on(CTRL, VK_0)),
     (Text(Zoom::Normal), on(CTRL, VK_NUMPAD0)),
-    // As do Everything, menos a da palavra inteira: lá ela é Ctrl+B, que aqui é do painel de pastas.
+    // Those of Everything, except the whole word one: there it is Ctrl+B, which here belongs to the folder pane.
     (Compare(Manner::Case), on(CTRL, VK_I)),
     (Compare(Manner::Accents), on(CTRL, VK_M)),
     (Compare(Manner::Words), on(CTRL | SHIFT, VK_B)),
@@ -95,7 +95,7 @@ const FACTORY: &[(Command, HotKey)] = &[
     (Tab(Tabbing::Previous), on(CTRL | SHIFT, VK_TAB)),
 ];
 
-/// As teclas que valem agora na janela do Windows.
+/// The keys in effect now in the Windows window.
 pub type Keys = Keymap<Command>;
 
 impl Keyed for Command {
@@ -103,7 +103,7 @@ impl Keyed for Command {
 
     const FACTORY: &'static [(Command, HotKey)] = FACTORY;
 
-    /// Pôr e tirar dos favoritos é o mesmo gesto, e por isso a mesma tecla.
+    /// Adding to and removing from the favorites is the same gesture, hence the same key.
     fn main(self) -> Self {
         match self {
             RemoveFavorite => AddFavorite,
@@ -119,17 +119,17 @@ impl Keyed for Command {
         key.code().to_string()
     }
 
-    /// O registro é da pessoa, e pode ter qualquer coisa.
+    /// The registry belongs to the user, and can hold anything.
     fn read(text: &str) -> Option<HotKey> {
         let key = text.parse().ok().and_then(HotKey::unpack);
         key.filter(|key| is_free(*key))
     }
 }
 
-/// Se a tecla pode ser de um comando, neste teclado e com estes menus.
+/// Whether the key can belong to a command, on this keyboard and with these menus.
 pub fn check(key: HotKey, t: &Text) -> Result<(), Refusal> {
     let is_alt = key.alt && !key.ctrl && !key.shift;
-    // Alt com uma letra da barra abre aquele menu.
+    // Alt with a letter of the bar opens that menu.
     let mut bar = t.bar.iter().filter_map(|title| {
         let (_, rest) = title.split_once('&')?;
         rest.chars()
@@ -146,32 +146,32 @@ pub fn check(key: HotKey, t: &Text) -> Result<(), Refusal> {
         .map_or(Ok(()), |typed| Err(Refusal::Types(typed)))
 }
 
-/// Se a tecla escreve alguma coisa em qualquer teclado: letras, números e sinais.
+/// Whether the key types something on any keyboard: letters, numbers and punctuation.
 fn is_typed(key: VIRTUAL_KEY) -> bool {
     matches!(key, VK_SPACE | VK_0..=VK_9 | VK_A..=VK_Z | VK_NUMPAD0..=VK_DIVIDE)
         || matches!(key, VK_OEM_1..=VK_OEM_3 | VK_OEM_4..=VK_OEM_8 | VK_OEM_102)
         || matches!(key, VK_ABNT_C1 | VK_ABNT_C2)
 }
 
-/// Se a janela não usa a tecla para outra coisa. Vale em qualquer teclado e idioma, porque é também o que decide se uma guardada ainda serve.
+/// Whether the window does not use the key for something else. It applies to any keyboard and language, because it is also what decides whether a saved one is still usable.
 fn is_free(key: HotKey) -> bool {
     let has_main = key.ctrl || key.alt;
     match key.key {
         VK_RETURN | VK_DELETE => true,
         VK_F1..=VK_F9 | VK_F11..=VK_F24 => true,
-        // Sozinha ela vai para a barra de menus, e com Shift abre o menu do item.
+        // On its own it goes to the menu bar, and with Shift it opens the item's menu.
         VK_F10 => has_main,
         VK_TAB => key.ctrl && !key.alt,
-        // Alt com a de baixo mostra as últimas buscas. Sem o Alt, todas andam pela lista ou pelo texto.
+        // Alt with the down arrow shows the last searches. Without Alt, all of them move through the list or the text.
         VK_DOWN => key.alt && key.ctrl,
         VK_UP | VK_LEFT | VK_RIGHT | VK_HOME | VK_END | VK_PRIOR | VK_NEXT => key.alt,
-        // Na lista o espaço com Ctrl marca o item, e com Alt ele abre o menu da janela.
+        // In the list space with Ctrl marks the item, and with Alt it opens the window menu.
         VK_SPACE => false,
         other => is_typed(other) && has_main && !is_text(key, false, true),
     }
 }
 
-/// Se num campo de texto a tecla é do próprio texto: ali Delete apaga letras, e nunca arquivos, e Ctrl+C copia o que estiver marcado.
+/// Whether in a text field the key belongs to the text itself: there Delete erases letters, never files, and Ctrl+C copies whatever is marked.
 pub fn is_text(key: HotKey, has_marked: bool, is_empty: bool) -> bool {
     if key.alt {
         return false;
@@ -180,7 +180,7 @@ pub fn is_text(key: HotKey, has_marked: bool, is_empty: bool) -> bool {
     match key.key {
         VK_DELETE | VK_BACK | VK_INSERT | VK_HOME | VK_END | VK_LEFT | VK_RIGHT => true,
         VK_X | VK_C if is_ctrl => has_marked,
-        // Com o campo vazio não há letra para marcar.
+        // With the field empty there is no letter to mark.
         VK_A if is_ctrl => !is_empty,
         VK_V | VK_Z => is_ctrl,
         _ => false,
@@ -223,7 +223,7 @@ mod tests {
         KeepRuns; ClearRuns; MoreColumns; InExplorer; InTerminal; OpenList; Web; StopExport";
 
     #[test]
-    fn cada_tecla_tem_um_comando_so_e_todos_estao_nos_menus() {
+    fn each_key_has_one_command_and_all_are_in_the_menus() {
         let keys = Keys::default();
         let command_of = |key| keys.command_of(key);
         let key_of = |command| keys.first(command);
@@ -243,33 +243,33 @@ mod tests {
     const CLOSE: Command = Tab(Tabbing::Close);
 
     #[test]
-    fn tecla_nova_vale_no_lugar_da_de_fabrica() {
+    fn new_key_replaces_the_default_one() {
         let mut keys = Keys::default();
         keys.give(CLOSE, FREE);
         assert_eq!(keys.of(CLOSE), [FREE]);
         assert_eq!(keys.command_of(FREE), Some(CLOSE));
-        // As duas de fábrica deixam de valer, e não só a que aparecia no menu.
+        // Both default ones stop working, and not just the one that showed in the menu.
         assert_eq!(keys.command_of(on(CTRL, VK_W)), None);
         assert_eq!(keys.command_of(on(CTRL, VK_F4)), None);
         assert!(keys.is_changed(CLOSE) && !keys.is_changed(NEW));
-        // Escolher de novo a de fábrica não é uma mudança.
+        // Choosing the default one again is not a change.
         keys.set(CLOSE, factory(CLOSE));
         assert_eq!(keys, Keys::default());
     }
 
     #[test]
-    fn tecla_passa_de_um_comando_para_o_outro_e_volta() {
+    fn key_moves_from_one_command_to_another_and_back() {
         let (mut keys, taken) = (Keys::default(), on(CTRL, VK_W));
         keys.give(Invert, taken);
         assert_eq!(keys.command_of(taken), Some(Invert));
-        // Quem perdeu uma continua com a outra.
+        // The one that lost one keeps the other.
         assert_eq!(keys.of(CLOSE), [on(CTRL, VK_F4)]);
         assert_eq!(keys.restore(CLOSE), [Invert]);
         assert_eq!(keys.of(CLOSE), factory(CLOSE));
         assert_eq!(keys.of(Invert), []);
         assert_eq!(keys, Keys::default());
 
-        // Tirar a tecla de um comando deixa-a livre.
+        // Removing a command's key leaves it free.
         keys.set(NEW, Vec::new());
         assert_eq!(keys.first(NEW), None);
         assert_eq!(keys.command_of(on(CTRL, VK_T)), None);
@@ -277,16 +277,16 @@ mod tests {
     }
 
     #[test]
-    fn por_e_tirar_dos_favoritos_sao_o_mesmo_atalho() {
+    fn adding_and_removing_favorites_are_the_same_shortcut() {
         let mut keys = Keys::default();
         keys.give(RemoveFavorite, FREE);
         assert_eq!(keys.first(AddFavorite), Some(FREE));
         assert_eq!(keys.command_of(FREE), Some(AddFavorite));
     }
 
-    /// Uma versão nova pode dar de fábrica uma tecla que a pessoa já tinha posto em outro comando. A escolha dela vale mais.
+    /// A new version may give by default a key the user had already put on another command. The user's choice counts for more.
     #[test]
-    fn escolha_da_pessoa_vale_mais_que_a_de_fabrica() {
+    fn user_choice_beats_the_default() {
         let mut keys = Keys::default();
         keys.set(Invert, vec![on(CTRL, VK_T)]);
         assert_eq!(keys.command_of(on(CTRL, VK_T)), Some(Invert));
@@ -294,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn atalhos_vao_e_voltam_do_registro_e_o_que_nao_se_entende_fica() {
+    fn shortcuts_round_trip_and_unknown_entries_are_kept() {
         let key = &TestKey::new("atalhos").0;
         assert_eq!(Keys::load(key).unwrap(), Keys::default());
         let mut keys = Keys::default();
@@ -308,7 +308,7 @@ mod tests {
             "DoFuturo\t597",
             "Invert",
             "Exit\tum",
-            // Uma letra sozinha tomaria o lugar de quem está digitando.
+            // A letter alone would get in the way of whoever is typing.
             "Exit\t65",
             "Exit\t4000000000",
         ];
@@ -327,16 +327,16 @@ mod tests {
         assert_eq!(lists::load(key, NAME).unwrap(), [""; 0]);
     }
 
-    /// Os nomes ficam guardados no registro de quem mudou um atalho. Trocar um deles no código faria a pessoa perder o que escolheu, então um que está aqui não sai nem muda.
+    /// The names are stored in the registry of whoever changed a shortcut. Changing one of them in the code would make the user lose what they chose, so one that is here is neither removed nor changed.
     #[test]
-    fn nomes_ja_guardados_continuam_valendo() {
+    fn names_already_saved_still_work() {
         for name in SAVED.split("; ") {
             assert!(read::<Command>(&format!("{name}\t")).is_some(), "{name}");
         }
     }
 
     #[test]
-    fn so_se_escolhe_tecla_que_nao_escreve_nem_tem_uso_na_janela() {
+    fn only_keys_that_do_not_type_and_are_unused_can_be_chosen() {
         let t = &snout::text::BOTH[0];
         for key in [
             on(NONE, VK_F5),
@@ -366,19 +366,19 @@ mod tests {
             on(NONE, VK_ESCAPE),
             on(SHIFT, VK_F10),
             on(NONE, VK_VOLUME_UP),
-            // Alt+A abre o menu Arquivo.
+            // Alt+A opens the File menu, called Arquivo in Portuguese.
             on(ALT, VK_A),
         ] {
             assert_eq!(check(key, t), Err(Refusal::Fixed), "{key:?}");
         }
-        // As de fábrica passariam todas, senão não daria para pô-las de volta à mão.
+        // The default ones would all pass, otherwise there would be no way to put them back by hand.
         for (command, key) in FACTORY {
             assert_eq!(check(*key, t), Ok(()), "{command:?}");
         }
     }
 
     #[test]
-    fn campo_de_texto_fica_com_as_teclas_dele() {
+    fn text_field_keeps_its_own_keys() {
         for (key, has_marked, is_empty, expected) in [
             (on(NONE, VK_DELETE), false, false, true),
             (on(SHIFT, VK_DELETE), false, true, true),

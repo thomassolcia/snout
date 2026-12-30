@@ -1,8 +1,8 @@
-//! A conversa entre a janela e o serviço.
+//! The conversation between the window and the service.
 //!
-//! A janela pergunta e o serviço responde, uma mensagem de cada vez. Quem guarda a busca em andamento é o serviço: a janela só pede o pedaço da lista que está na tela, então meio milhão de achados não atravessam de um processo para o outro.
+//! The window asks and the service answers, one message at a time. The service is what holds the search in progress: the window only asks for the piece of the list that is on screen, so half a million hits do not cross from one process to the other.
 //!
-//! O disco muda sozinho, e com ele a posição dos itens. Por isso cada lista tem um número, e quem fala de posições diz também de que lista elas são.
+//! The disk changes on its own, and with it the position of the items. So each list has a number, and whoever talks about positions also says which list they belong to.
 
 use crate::calendar::Habits;
 use crate::changes::{Event, News};
@@ -13,52 +13,52 @@ use crate::search::Order;
 use crate::slash;
 use std::io::{self, Read, Write};
 
-/// Uma versão de teste pode ser compilada com outro canal, para conversar com o próprio serviço e não com o instalado.
-pub const PIPE: &str = match option_env!("SNOUT_CANAL") {
+/// A test build can be compiled with another pipe, to talk to its own service and not the installed one.
+pub const PIPE: &str = match option_env!("SNOUT_PIPE") {
     Some(other) if cfg!(debug_assertions) => other,
     _ if cfg!(unix) => "/run/snout/snout.sock",
     _ => r"\\.\pipe\snout",
 };
-/// Texto de busca mais longo aceito, em bytes.
+/// Longest search text accepted, in bytes.
 pub const MAX_TEXT: usize = 4096;
-/// Linhas em uma resposta.
+/// Rows in one reply.
 pub const MAX_ROWS: u32 = 256;
-/// Pastas fora da busca, e quanto os caminhos delas podem somar em bytes.
+/// Folders excluded from the search, and how many bytes their paths may add up to.
 pub const MAX_WITHOUT: usize = 30;
 pub const MAX_WITHOUT_TEXT: usize = 32 << 10;
 pub const MAX_REQUEST: usize = 20 + 12 + MAX_RANGES * 8;
 const _: () = assert!(2 + MAX_WITHOUT * 4 + MAX_WITHOUT_TEXT + MAX_TEXT < MAX_RANGES * 8);
-/// Pastas de rede de uma pessoa.
+/// A user's network folders.
 pub const MAX_SHARED: usize = 10;
-/// Quanto da lista de uma delas vai em cada pedido.
+/// How much of one of their lists goes in each request.
 pub const PIECE: usize = 256 << 10;
 const _: () = assert!(4 + (32 << 10) * 3 + PIECE < MAX_RANGES * 8);
-/// Linhas na lista do que mudou por último.
+/// Rows in the list of what changed last.
 pub const MAX_NEWS: u32 = 1000;
-/// Nela também ficam de fora as pastas do sistema e dos programas.
+/// The system and program folders are also left out of it.
 pub const MAX_NEWS_WITHOUT: usize = MAX_WITHOUT + 8;
-/// Posições ditadas em cada pedido.
+/// Positions dictated in each request.
 pub const MAX_PLACES: usize = 100_000;
 const _: () = assert!(MAX_PLACES * 4 < MAX_RANGES * 8);
-/// O número da busca que só olha os discos deste computador.
+/// The number of the search that only looks at this computer's disks.
 const LOCAL: u8 = 22;
-/// Um caminho do Windows tem até 32 mil letras, e a resposta precisa caber mesmo que todas as linhas sejam assim.
+/// A Windows path has up to 32 thousand characters, and the reply has to fit even if every row is like that.
 pub const MAX_REPLY: usize = 64 << 20;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Search {
     pub text: String,
-    /// Só os itens deste tipo.
+    /// Only items of this kind.
     pub kind: Option<Kind>,
     pub order: Order,
     pub descending: bool,
-    /// O que está ligado no menu para a busca inteira.
+    /// What is turned on in the menu for the whole search.
     pub manners: Manners,
-    /// O serviço roda em outra conta, que não sabe como esta pessoa escreve as datas.
+    /// The service runs under another account, which does not know how this user writes dates.
     pub habits: Habits,
-    /// Caminhos das pastas que esta pessoa não quer ver no resultado. O índice é um só para o computador inteiro, então quem as deixa de fora é cada busca.
+    /// Paths of the folders this user does not want to see in the results. The index is a single one for the whole computer, so each search is what leaves them out.
     pub without: Vec<String>,
-    /// Só o que está nos discos deste computador, sem as pastas de rede, nem as de quem pede. É para quem repassa a resposta a alguém que não se sabe quem é.
+    /// Only what is on this computer's disks, without network folders, not even the asker's. It is for whoever passes the reply on to someone unknown.
     pub is_local: bool,
 }
 
@@ -80,58 +80,58 @@ impl Default for Search {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     Search(Search),
-    /// Outro pedaço da mesma lista.
+    /// Another piece of the same list.
     Rows,
-    /// O mesmo pedaço, só se alguma coisa mudou no disco ou na escolha.
+    /// The same piece, only if something changed on disk or in the choice.
     Refresh(Selection),
-    /// Os itens escolhidos, em pedaços. Aqui `first` e `count` contam só entre eles.
+    /// The chosen items, in pieces. Here `first` and `count` count only among them.
     Take(Chosen),
-    /// As pastas de rede que esta pessoa quer na busca. As que estavam antes e não vieram agora saem. Com `is_hurried`, alguma coisa acabou de mudar num disco sem diário.
+    /// The network folders this user wants in the search. The ones that were there before and did not come now are dropped. With `is_hurried`, something has just changed on a disk without a change journal.
     Shared {
         folders: Vec<String>,
         is_hurried: bool,
     },
-    /// Um pedaço da lista de uma dessas pastas, que é lida pela janela: o serviço roda em outra conta, que não entra na rede em nome de ninguém.
+    /// A piece of the list of one of these folders, which is read by the window: the service runs under another account, which does not go on the network on anyone's behalf.
     Share {
         folder: String,
         bytes: Vec<u8>,
         is_first: bool,
         is_last: bool,
-        /// Quanto tempo a leitura levou, em milésimos.
+        /// How long the read took, in milliseconds.
         cost: u32,
     },
-    /// O que mudou por último, com todas estas palavras no nome ou na pasta e fora das pastas `without`. Só `count` vale aqui.
+    /// What changed last, with all these words in the name or the folder and outside the `without` folders. Only `count` applies here.
     Latest {
         words: String,
         without: Vec<String>,
     },
-    /// Os discos deste computador e como cada um está.
+    /// This computer's disks and the state of each.
     Disks,
-    /// Só um administrador pode, porque vale para todos.
+    /// Only an administrator can, because it applies to everyone.
     Alter(Alter),
-    /// Quais itens desta lista ficam, e em que ordem. É como a janela filtra e ordena pelo que só ela pode ler, porque o serviço nunca abre um arquivo em nome de alguém.
+    /// Which items of this list stay, and in what order. It is how the window filters and sorts by what only it can read, because the service never opens a file on anyone's behalf.
     Keep(Keep),
-    /// Os itens que entraram na lista de onde saiu a ditada, ou que mudaram, e que a janela ainda não olhou.
+    /// The items that entered the list the dictation came from, or that changed, and that the window has not looked at yet.
     News,
 }
 
-/// Uma mudança nos discos do índice. Um disco é dito pelo número que ganhou ao ser formatado, porque a letra pode passar para outro.
+/// A change to the index's disks. A disk is named by the number it got when formatted, because the letter may move to another.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Alter {
     LeaveOut(u32),
     TakeIn(u32),
-    /// Ler todos de novo.
+    /// Read them all again.
     Again,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Standing {
     Ready,
-    /// Falta ler, ou está sendo lido de novo.
+    /// Still to be read, or being read again.
     Reading,
-    /// Não deu para ler, como um bloqueado pelo BitLocker.
+    /// Could not be read, such as one locked by BitLocker.
     Closed,
-    /// Alguém o tirou da busca.
+    /// Someone took it out of the search.
     Out,
 }
 
@@ -143,30 +143,30 @@ impl Standing {
 pub struct DiskInfo {
     pub letter: char,
     pub serial: u32,
-    /// Acompanhado pelo diário, e não relido de tempos em tempos.
+    /// Followed through the change journal, and not reread from time to time.
     pub has_journal: bool,
     pub standing: Standing,
 }
 
-/// Um pedaço do que a janela dita. O que veio nos anteriores continua valendo.
+/// A piece of what the window dictates. What came in the previous ones still holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Keep {
-    /// Posições na lista de número `list`, como ela aparece na tela.
+    /// Positions in list number `list`, as it appears on screen.
     pub places: Vec<u32>,
-    /// A lista muda agora. Sem isto, ainda vêm mais posições antes.
+    /// The list changes now. Without this, more positions are still to come first.
     pub is_last: bool,
-    /// Os itens ficam na ordem em que vieram, na frente dos que já estavam. Sem isto, na ordem da lista de onde saíram.
+    /// The items stay in the order they came, ahead of the ones already there. Without this, in the order of the list they came from.
     pub is_ranked: bool,
-    /// Os que ninguém ditou também ficam, no fim.
+    /// The ones no one dictated stay too, at the end.
     pub has_rest: bool,
-    /// A janela já olhou tudo. Até lá a lista de onde saem as posições não muda, nem com o disco mudando.
+    /// The window has looked at everything. Until then the list the positions come from does not change, even with the disk changing.
     pub is_over: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Request {
     pub ask: Ask,
-    /// A lista que está na tela, ou zero se não houver.
+    /// The list that is on screen, or zero if there is none.
     pub list: u64,
     pub first: u32,
     pub count: u32,
@@ -176,21 +176,21 @@ pub struct Request {
 pub struct Row {
     pub is_dir: bool,
     pub size: u64,
-    /// Segundos desde 1970, como as outras datas.
+    /// Seconds since 1970, like the other dates.
     pub modified: u32,
     pub created: u32,
     pub accessed: u32,
-    /// Quando o Snout viu a última mudança, ou zero.
+    /// When Snout saw the last change, or zero.
     pub seen: u32,
-    /// Os de [`attributes::KEPT`](crate::attributes::KEPT).
+    /// Those of [`attributes::KEPT`](crate::attributes::KEPT).
     pub attributes: u32,
     pub name: Vec<u8>,
-    /// Pasta em que o item está, como `C:\Pasta`. Vazia para a raiz de um disco.
+    /// Folder the item is in, like `C:\Pasta`. Empty for the root of a disk.
     pub folder: Vec<u8>,
 }
 
 impl Row {
-    /// Caminho completo. A raiz de um disco leva a barra, porque `C:` sozinho quer dizer outra coisa no Windows. No Linux quem não tem nome é a raiz, e o que está nela também tem a pasta vazia.
+    /// Full path. A disk's root takes the backslash, because `C:` alone means something else on Windows. On Linux the root is the one without a name, and what is in it also has an empty folder.
     pub fn path(&self) -> Vec<u8> {
         let mut out = self.folder.clone();
         let is_root = if slash::IS_UNIX {
@@ -211,26 +211,26 @@ impl Row {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
-    /// O índice ainda está sendo montado.
+    /// The index is still being built.
     Busy,
-    /// Nada mudou desde a última resposta.
+    /// Nothing has changed since the last reply.
     Same,
     Results(Results),
-    /// Os itens escolhidos que ainda existem.
+    /// The chosen items that still exist.
     Taken(Vec<Row>),
-    /// A lista pedida não existe mais.
+    /// The requested list no longer exists.
     Gone,
-    /// Quais das pastas de rede já está na hora de ler, na ordem em que vieram.
+    /// Which of the network folders are already due to be read, in the order they came.
     Due(Vec<bool>),
     Done,
-    /// Da mais nova para a mais antiga.
+    /// From newest to oldest.
     Latest(Vec<News>),
     Disks(Vec<DiskInfo>),
-    /// Não deu, com o número que o Windows dá ao motivo.
+    /// It did not work, with the number Windows gives the reason.
     Refused(u32),
-    /// O mesmo que [`Reply::Results`], para uma lista que a janela ditou. O segundo diz se há o que perguntar com [`Ask::News`].
+    /// The same as [`Reply::Results`], for a list the window dictated. The second one says whether there is anything to ask with [`Ask::News`].
     Kept(Results, bool),
-    /// A lista de onde sai a ditada, o tamanho dela e as posições que faltam olhar.
+    /// The list the dictation comes from, its size and the positions still to be looked at.
     News(u64, u32, Chosen),
 }
 
@@ -238,11 +238,11 @@ pub enum Reply {
 pub struct Results {
     pub list: u64,
     pub total: u32,
-    /// Espaço ocupado por tudo o que foi achado, e não só por estas linhas.
+    /// Space taken up by everything that was found, and not only by these rows.
     pub space: u64,
-    /// O que a janela disse que estava escolhido, já nas posições desta lista.
+    /// What the window said was selected, already in this list's positions.
     pub selection: Selection,
-    /// Espaço ocupado pelos escolhidos. Só é calculado quando há mais de um.
+    /// Space taken up by the selected ones. Only computed when there is more than one.
     pub chosen_space: u64,
     pub first: u32,
     pub rows: Vec<Row>,
@@ -274,7 +274,7 @@ impl<'a> Reader<'a> {
         self.bytes(len).map(<[u8]>::to_vec)
     }
 
-    /// O texto de uma busca, que é o que vem no fim do pedido.
+    /// The text of a search, which is what comes at the end of the request.
     fn words(&mut self) -> Option<String> {
         let text = std::mem::take(&mut self.0);
         let is_short = text.len() <= MAX_TEXT;
@@ -448,9 +448,9 @@ impl Request {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = match &self.ask {
             Ask::Search(search) => {
-                // Zero quer dizer todos os tipos.
+                // Zero means all kinds.
                 let only = search.kind.map_or(0, |kind| kind as u8 + 1);
-                // Com um número próprio, um serviço que ainda não o conhece recusa a busca em vez de mostrar o que não devia.
+                // With a number of its own, a service that does not know it yet refuses the search instead of showing what it should not.
                 let kind = if search.is_local { LOCAL } else { 0 };
                 let way = search.descending as u8 | search.manners.bits() << 1;
                 vec![kind, search.order as u8, way, only]
@@ -510,7 +510,7 @@ impl Request {
         out
     }
 
-    /// `None` se a mensagem não fizer sentido. Quem está do outro lado pode ser qualquer programa.
+    /// `None` if the message makes no sense. Whoever is on the other side may be any program.
     pub fn decode(raw: &[u8]) -> Option<Self> {
         let mut from = Reader(raw);
         let (kind, order, descending, only) = (from.u8()?, from.u8()?, from.u8()?, from.u8()?);
@@ -673,7 +673,7 @@ pub fn write_message(to: &mut impl Write, message: &[u8]) -> io::Result<()> {
     to.write_all(&out)
 }
 
-/// `None` quando o outro lado foi embora entre uma mensagem e outra.
+/// `None` when the other side left between one message and the next.
 pub fn read_message(from: &mut impl Read, max: usize) -> io::Result<Option<Vec<u8>>> {
     let mut len = [0; 4];
     let mut got = 0;
@@ -872,7 +872,7 @@ mod tests {
     }
 
     #[test]
-    fn pedido_grande_demais_e_recusado() {
+    fn too_large_request_is_refused() {
         let mut long = requests().remove(0);
         long.ask = Ask::Search(Search {
             text: "a".repeat(MAX_TEXT + 1),
@@ -915,7 +915,7 @@ mod tests {
     }
 
     #[test]
-    fn jeito_de_comparar_desconhecido_e_recusado() {
+    fn unknown_way_of_comparing_is_refused() {
         let mut raw = requests().remove(1).encode();
         raw[2] = 0b111110;
         assert!(Request::decode(&raw).is_some());
@@ -923,9 +923,9 @@ mod tests {
         assert_eq!(Request::decode(&raw), None);
     }
 
-    /// O número é o que a janela e o serviço de versões diferentes têm em comum. Um repetido, ou um que mudasse de dono, seria lido como outra coisa.
+    /// The number is what the window and the service of different versions have in common. A repeated one, or one that changed owner, would be read as something else.
     #[test]
-    fn cada_mensagem_tem_o_seu_numero() {
+    fn each_message_has_its_own_number() {
         for request in requests() {
             let number = match &request.ask {
                 Ask::Search(search) if search.is_local => 22,
@@ -963,7 +963,7 @@ mod tests {
     }
 
     #[test]
-    fn mensagem_volta_igual_do_outro_lado() {
+    fn message_comes_out_the_same_on_the_other_side() {
         for request in requests() {
             assert_eq!(Request::decode(&request.encode()), Some(request));
         }
@@ -973,7 +973,7 @@ mod tests {
     }
 
     #[test]
-    fn mensagem_estragada_e_recusada_sem_travar() {
+    fn broken_message_is_refused_without_hanging() {
         for good in requests().iter().map(Request::encode) {
             for at in 0..good.len() {
                 Request::decode(&good[..at]);
@@ -993,7 +993,7 @@ mod tests {
     }
 
     #[test]
-    fn leitura_respeita_o_limite_e_o_fim() {
+    fn reading_respects_the_limit_and_the_end() {
         let mut wire = Vec::new();
         write_message(&mut wire, b"oi").unwrap();
         write_message(&mut wire, b"").unwrap();
@@ -1007,7 +1007,7 @@ mod tests {
     }
 
     #[test]
-    fn caminho_da_raiz_leva_barra() {
+    fn root_path_takes_a_separator() {
         let Reply::Taken(rows) = replies().remove(4) else {
             unreachable!()
         };

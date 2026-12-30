@@ -1,6 +1,6 @@
-//! A tela que dá a cada comando a tecla que a pessoa quiser.
+//! The screen that gives each command whatever key the user wants.
 //!
-//! Como nas outras, cada mudança já vale. Os comandos são os dos menus, com o caminho de cada um ao lado, porque é por ele que se reconhece um "Nome" ou um "Tudo".
+//! As in the others, each change takes effect right away. The commands are those of the menus, with the path of each one next to it, because that is how a "Name" or an "All" is recognized.
 
 use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
@@ -29,7 +29,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Medidas em pixels de uma tela a 100%. Cada parte começa onde a de cima acaba.
+/// Sizes in pixels of a screen at 100%. Each part starts where the one above ends.
 const WIDTH: i32 = SHORTCUTS_WIDE;
 const ROOM: i32 = WIDTH - EDGE * 2;
 const FIND_TOP: i32 = TOP + TITLE;
@@ -41,16 +41,16 @@ const KEY_WIDTH: i32 = ROOM - (BUTTON_WIDTH + SMALL) * 2;
 const NEWS_TOP: i32 = KEY_TOP + BUTTON + TIGHT;
 const FOOT: i32 = NEWS_TOP + LINE + LARGE;
 const HEIGHT: i32 = FOOT + BUTTON + EDGE;
-/// O botão que mexe em todos tem um texto mais comprido.
+/// The button that changes all of them has a longer text.
 const ALL_WIDTH: i32 = BUTTON_WIDTH + LARGE * 2;
 
-/// Cabe num monitor de 1080 linhas a 150%, com a barra de tarefas e o título.
+/// Fits on a 1080-line monitor at 150%, with the taskbar and the title bar.
 const _: () = assert!(HEIGHT * 3 / 2 <= 1080 - 120);
 
-/// Ninguém procura um comando por um texto maior que isto.
+/// Nobody searches for a command by a text longer than this.
 const LONGEST: usize = 60;
 
-/// Número de cada controle nos avisos do Windows.
+/// Number of each control in the Windows notifications.
 const FIND: usize = 1;
 const LIST: usize = 2;
 const KEY: usize = 3;
@@ -74,19 +74,19 @@ struct Board<'a> {
     key: HWND,
     take: HWND,
     restore: HWND,
-    /// O que aconteceu com a última mudança ou, sem nenhuma, o que se sabe do comando.
+    /// What happened with the last change or, with none, what is known about the command.
     news: HWND,
     restore_all: HWND,
     close: HWND,
     all: Vec<Place<Command>>,
-    /// Os que a procura deixou à mostra.
+    /// Those the search left showing.
     shown: RefCell<Vec<usize>>,
-    /// Uma tecla que já é de outro comando só passa para este se a pessoa a apertar de novo.
+    /// A key that already belongs to another command only moves to this one if the user presses it again.
     asked: Cell<Option<HotKey>>,
 }
 
 impl App {
-    /// Abre a tela por cima de `owner` e só volta quando ela fecha.
+    /// Opens the screen on top of `owner` and only returns when it closes.
     pub fn shortcuts(&self, owner: HWND) {
         super::warn_if(Board::show(self, owner).is_err());
     }
@@ -97,7 +97,7 @@ impl<'a> Board<'a> {
         let t = text();
         let (class, size) = (w!("snout_shortcuts"), [WIDTH, HEIGHT]);
         let form = Form::new::<Board>(class, t.shortcuts_title, owner, size)?;
-        // A ordem de criação é a do Tab, e o leitor de tela dá ao campo e à lista o nome do rótulo que vem antes deles.
+        // The creation order is the Tab order, and the screen reader names the field and the list after the label that comes before them.
         let board = Board {
             app,
             find_title: form.title(t.shortcuts_find),
@@ -128,7 +128,7 @@ impl<'a> Board<'a> {
         self.all.get(*self.shown.borrow().get(at)?)
     }
 
-    /// Mostra os comandos que a procura achou, no mesmo de antes se ele ainda estiver entre eles.
+    /// Shows the commands the search found, staying on the same one as before if it is still among them.
     fn fill(&self) {
         let old = self.chosen().map(|place| place.command);
         let typed = String::from_utf16_lossy(&paint::label(self.find));
@@ -136,7 +136,7 @@ impl<'a> Board<'a> {
         let many = self.shown.borrow().len();
         let how = if many == 0 { SW_HIDE } else { SW_SHOWNA };
         self.write_rows();
-        // SAFETY: a lista é nossa.
+        // SAFETY: the list is ours.
         unsafe { ShowWindow(self.list, how) };
         let same = self.shown.borrow().iter().position(|at| {
             let command = self.all[*at].command;
@@ -147,7 +147,7 @@ impl<'a> Board<'a> {
         repaint(self.form.window);
     }
 
-    /// Os textos das linhas, que são o que um leitor de tela diz. Trocá-los é tirar e pôr, e sem parar o desenho elas piscariam.
+    /// The texts of the rows, which are what a screen reader says. Changing them means removing and adding, and without stopping the drawing they would flicker.
     fn write_rows(&self) {
         let keys = self.app.keys.borrow();
         let at = send(self.list, LB_GETCURSEL, 0, 0);
@@ -167,7 +167,7 @@ impl<'a> Board<'a> {
         repaint(self.list);
     }
 
-    /// Outro comando foi escolhido: acerta o que está embaixo da lista.
+    /// Another command was chosen: update what is below the list.
     fn picked(&self) {
         self.asked.set(None);
         let chosen = self.chosen();
@@ -187,7 +187,7 @@ impl<'a> Board<'a> {
             .tell(self.news, note.as_deref().unwrap_or(""), false);
     }
 
-    /// Escreve no campo a tecla que está valendo.
+    /// Writes in the field the key that is in effect.
     fn write_key(&self) {
         let keys = self.app.keys.borrow();
         let now = self.chosen().and_then(|place| keys.first(place.command));
@@ -196,9 +196,9 @@ impl<'a> Board<'a> {
             (None, Some(_)) => text().shortcuts_unset.to_owned(),
             (None, None) => String::new(),
         };
-        // Nesta ordem, porque a cor do campo depende de o botão estar aceso.
+        // In this order, because the color of the field depends on whether the button is enabled.
         self.form.enable(self.take, now.is_some(), self.key);
-        // SAFETY: o controle é nosso e o texto termina em zero.
+        // SAFETY: the control is ours and the text ends in zero.
         unsafe { SetWindowTextW(self.key, wide(&line).as_ptr()) };
     }
 
@@ -206,7 +206,7 @@ impl<'a> Board<'a> {
         self.form.tell(self.news, line, is_trouble);
     }
 
-    /// Uma tecla com o campo em foco. Devolve se ela já foi atendida.
+    /// A key with the field focused. Returns whether it has already been handled.
     fn catch(&self, message: &MSG) -> bool {
         match press::read(
             message.message,
@@ -221,7 +221,7 @@ impl<'a> Board<'a> {
             }
             Press::Clear => self.take(),
             Press::Held(line) => {
-                // SAFETY: o campo é nosso e o texto termina em zero.
+                // SAFETY: the field is ours and the text ends in zero.
                 unsafe { SetWindowTextW(self.key, wide(&line).as_ptr()) };
             }
             Press::Key(key) => self.try_key(key),
@@ -289,7 +289,7 @@ impl<'a> Board<'a> {
         place.map(|place| place.name.clone()).unwrap_or_default()
     }
 
-    /// Muda, guarda e conta às janelas. `job` devolve de quem as teclas saíram. O que está guardado é relido antes, porque outra janela pode ter esta mesma tela aberta.
+    /// Changes, saves and tells the windows. `job` returns the commands that lost their keys. What is saved is read again first, because another window may have this same screen open.
     fn change(&self, job: impl FnOnce(&mut Keys) -> Vec<Command>) {
         let done = Keys::load(SETTINGS).and_then(|mut keys| {
             let losers = job(&mut keys);
@@ -334,7 +334,7 @@ impl<'a> Board<'a> {
         let none = to_utf16(text().shortcuts_none.as_bytes());
         let empty = self.shown.borrow().is_empty().then_some(&none[..]);
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the sheet is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, p.back);
@@ -346,7 +346,7 @@ impl<'a> Board<'a> {
         }
     }
 
-    /// O nome, o caminho nos menus sempre na mesma coluna, e a tecla encostada na direita. A que a pessoa escolheu vem na cor do texto, e a de fábrica, apagada.
+    /// The name, the path in the menus always in the same column, and the key flush right. The one the user chose comes in the text color, and the default one dimmed.
     fn draw_command(&self, item: &DRAWITEMSTRUCT) {
         let shown = self.shown.borrow();
         let Some(place) = shown
@@ -390,7 +390,7 @@ impl<'a> Board<'a> {
     fn go_to_key(&self) {
         if self.chosen().is_some() {
             self.form.show_focus();
-            // SAFETY: o campo é nosso.
+            // SAFETY: the field is ours.
             unsafe { SetFocus(self.key) };
         }
     }
@@ -404,7 +404,7 @@ impl Screen for Board<'_> {
     fn arrange(&self) {
         let s = |n| self.form.scale(n);
         let place = |window, left, top, wide, tall| {
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { MoveWindow(window, left, top, wide, tall, 0) };
         };
         let put = |window, left, top, wide, tall| {
@@ -425,7 +425,7 @@ impl Screen for Board<'_> {
         let top = field.top + (field.bottom - field.top - tall) / 2;
         let wide = field.right - field.left - s(MARGIN) * 2;
         place(self.find, field.left + s(MARGIN), top, wide, tall);
-        // Senão o texto não fica alinhado com a lista.
+        // Otherwise the text doesn't line up with the list.
         flatten(self.find);
     }
 
@@ -438,7 +438,7 @@ impl Screen for Board<'_> {
         }
         let (in_find, in_list) = (message.hwnd == self.find, message.hwnd == self.list);
         match message.wParam as VIRTUAL_KEY {
-            // Do campo já se anda pela lista, sem sair dele.
+            // From the field one can already move through the list, without leaving it.
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_find => {
                 send(self.list, WM_KEYDOWN, message.wParam, message.lParam);
             }
@@ -453,7 +453,7 @@ impl Screen for Board<'_> {
             WM_COMMAND => match (w & 0xFFFF, (w >> 16) as u32) {
                 (FIND, EN_CHANGE) => self.fill(),
                 (FIND, code @ (EN_SETFOCUS | EN_KILLFOCUS)) => {
-                    // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+                    // SAFETY: the window is ours and the rectangle lives through the call.
                     unsafe { InvalidateRect(self.form.window, &self.find_area(), 0) };
                     if code == EN_SETFOCUS {
                         send(self.find, EM_SETSEL, 0, -1);
@@ -461,15 +461,15 @@ impl Screen for Board<'_> {
                 }
                 (LIST, LBN_SELCHANGE) => self.picked(),
                 (LIST, LBN_DBLCLK) => self.go_to_key(),
-                // SAFETY: o campo é nosso.
+                // SAFETY: the field is ours.
                 (KEY, BN_CLICKED) => unsafe { _ = SetFocus(self.key) },
                 (TAKE, BN_CLICKED) => {
-                    // SAFETY: o campo é nosso, e o botão vai ficar apagado.
+                    // SAFETY: the field is ours, and the button is about to be disabled.
                     unsafe { SetFocus(self.key) };
                     self.take();
                 }
                 (RESTORE, BN_CLICKED) => {
-                    // SAFETY: igual ao de cima.
+                    // SAFETY: same as above.
                     unsafe { SetFocus(self.key) };
                     self.restore();
                 }
@@ -479,12 +479,12 @@ impl Screen for Board<'_> {
             },
             WM_PAINT => self.paint(),
             WM_DRAWITEM => {
-                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar, que aqui é sempre uma linha da lista.
+                // SAFETY: in this message `l` points to the description of what to draw, which here is always a row of the list.
                 self.draw_command(unsafe { &*(l as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
             WM_NOTIFY => {
-                // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira.
+                // SAFETY: every notification starts with an NMHDR, and its code says which the whole structure is.
                 unsafe {
                     let header = &*(l as *const NMHDR);
                     if header.code != NM_CUSTOMDRAW || header.hwndFrom != self.key {
@@ -508,11 +508,11 @@ mod tests {
     use crate::shelf::Tabbing;
     use snout::text::BOTH;
 
-    /// O que sobra para escrever numa linha da lista, sem o contorno, as folgas e a barra de rolagem.
+    /// What is left for writing in a row of the list, without the outline, the gaps and the scroll bar.
     const LINE_WIDE: i32 = ROOM - TIGHT * 2 - (MARGIN - TIGHT) - SMALL - LARGE - TIGHT;
 
     #[test]
-    fn textos_cabem_na_tela() {
+    fn texts_fit_on_the_screen() {
         let ruler = Ruler::new();
         let fits = |line: &str, room| ruler.fits(line, Letter::Normal, room);
         for t in BOTH {
@@ -555,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn procura_acha_pelo_nome_e_pelo_caminho_sem_ligar_para_acentos() {
+    fn search_matches_name_and_path_ignoring_accents() {
         let all = menu::places(BOTH[0]);
         let found = |typed: &str| {
             let found = matching(&all, typed).into_iter();
@@ -563,17 +563,17 @@ mod tests {
         };
         assert_eq!(found("").len(), all.len());
         assert_eq!(found("  ").len(), all.len());
-        // "Nova janela" também serve, porque fica em "Janelas e abas", mas não é o que se procura.
+        // "Nova janela" also works, because it is under "Janelas e abas", but it is not what one is looking for.
         let new = [Command::Tab(Tabbing::New), Command::NewWindow];
         assert_eq!(found("NOVA aba"), new);
         assert_eq!(found("historico limpar"), [Command::ClearHistory]);
-        // Quem procura pelo nome do menu quer ver o que há nele.
+        // Whoever searches by the name of the menu wants to see what is in it.
         assert!(found("colunas").len() > 1);
         assert_eq!(found("isto não existe"), []);
     }
 
     #[test]
-    fn explicacao_diz_o_de_fabrica_so_de_quem_mudou() {
+    fn hint_gives_the_default_only_for_changed_ones() {
         let t = &BOTH[0];
         let note = |keys: &Keys, command| keys.note(t, command, |key| key.name(t.space_bar));
         let (new, close) = (Command::Tab(Tabbing::New), Command::Tab(Tabbing::Close));

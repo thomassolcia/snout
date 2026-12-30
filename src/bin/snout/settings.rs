@@ -1,6 +1,6 @@
-//! O que a janela lembra de uma vez para a outra: tamanho, colunas e ordem.
+//! What the window remembers from one time to the next: size, columns and order.
 //!
-//! Fica no registro, na parte de quem usa. O filtro por tipo não entra: abrir o Snout com metade dos arquivos escondida pareceria defeito.
+//! It is kept in the registry, in the user's part. The filter by kind does not go in: opening Snout with half the files hidden would look like a bug.
 
 use crate::tastes::{NORMAL, Tastes};
 use snout::design::{PANE, PANE_LEAST};
@@ -12,42 +12,42 @@ use windows_sys::Win32::System::Registry::{
 };
 
 pub const COLUMNS: usize = 9;
-/// As que existiam quando a posição das larguras foi decidida. As das outras vão no fim, com o resto do que veio depois.
+/// The ones that existed when the place of the widths was decided. Those of the others go at the end, with the rest of what came later.
 const FIRST_COLUMNS: usize = 5;
-/// As mesmas, que são as que aparecem para quem abre pela primeira vez. As outras só com um pedido.
+/// The same ones, which are the ones shown to someone opening it for the first time. The others only on request.
 pub const FIRST_SHOWN: u32 = (1 << FIRST_COLUMNS) - 1;
-/// Larguras de quem abre pela primeira vez, em pixels de uma tela a 100%.
+/// Widths for someone opening it for the first time, in pixels of a screen at 100%.
 pub const WIDTHS: [i32; COLUMNS] = [340, 300, 130, 96, 150, 150, 150, 150, 90];
-/// Muda quando o significado de algum campo mudar, para uma versão não ler errado o que outra gravou.
+/// Changes when the meaning of some field changes, so that one version does not misread what another one saved.
 const VERSION: u32 = 1;
 const FIELDS: usize = 16 + COLUMNS;
-/// Onde começam as larguras das outras colunas.
+/// Where the widths of the other columns start.
 const MORE_WIDTHS: usize = OLD_FIELDS + 5;
-/// O que as versões de antes da grade gravavam. De lá para cá cada novidade pôs o que é dela no fim.
+/// What the versions from before the grid saved. Since then each new thing has put its own at the end.
 const OLD_FIELDS: usize = 11 + FIRST_COLUMNS;
 const NAME: &str = "Window";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
-    /// Um bit para cada coluna que aparece.
+    /// One bit for each column that shows.
     pub shown: u32,
-    /// Larguras em pixels de uma tela a 100%.
+    /// Widths in pixels of a screen at 100%.
     pub widths: [i32; COLUMNS],
     pub order: u32,
     pub is_descending: bool,
     pub has_filters: bool,
     pub is_on_top: bool,
     pub is_maximized: bool,
-    /// Lugar da janela fora do modo maximizado. `None` na primeira vez.
+    /// Place of the window outside maximized mode. `None` the first time.
     pub place: Option<[i32; 4]>,
-    /// Lista ou grade, na ordem de `Look`.
+    /// List or grid, in the order of `Look`.
     pub look: u32,
-    /// Se as buscas feitas são guardadas.
+    /// Whether the searches made are saved.
     pub keeps_history: bool,
-    /// Se o painel de visualização está aberto, e a largura dele numa tela a 100%.
+    /// Whether the preview pane is open, and its width on a screen at 100%.
     pub has_preview: bool,
     pub preview: i32,
-    /// O que está ligado no menu Comparar os nomes.
+    /// What is turned on in the menu for comparing names.
     pub manners: Manners,
 }
 
@@ -72,7 +72,7 @@ impl Settings {
         out.into_iter().flat_map(u32::to_le_bytes).collect()
     }
 
-    /// `None` se o conteúdo não for desta versão. O registro é de quem usa, e qualquer programa dela pode ter mexido ali.
+    /// `None` if the content is not from this version. The registry belongs to the user, and any program of theirs may have touched it.
     fn decode(raw: &[u8]) -> Option<Self> {
         let (words, rest) = raw.as_chunks::<4>();
         let words: Vec<u32> = words.iter().map(|w| u32::from_le_bytes(*w)).collect();
@@ -114,7 +114,7 @@ impl Settings {
     pub fn load(key: &str) -> Option<Self> {
         let mut raw = [0u8; FIELDS * 4];
         let mut size = raw.len() as u32;
-        // SAFETY: os textos terminam em zero e o buffer tem o tamanho informado. Conteúdo maior que ele dá erro em vez de transbordar.
+        // SAFETY: the texts end in zero and the buffer has the size given. Content larger than it is an error instead of an overflow.
         let result = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,
@@ -131,7 +131,7 @@ impl Settings {
         }
         let mut settings = Self::decode(&raw[..size as usize])?;
         if (size as usize) < raw.len() {
-            // As colunas que ainda não existiam quando isto foi gravado nascem na medida do texto da lista, que a pessoa pode já ter aumentado.
+            // The columns that did not exist yet when this was saved start out sized for the list text, which the user may have already enlarged.
             let text = Tastes::load(key).text as i32;
             for width in &mut settings.widths[FIRST_COLUMNS..] {
                 *width = *width * text / NORMAL as i32;
@@ -140,13 +140,13 @@ impl Settings {
         Some(settings)
     }
 
-    /// Não conseguir guardar só faz a janela abrir como da primeira vez, e não vale uma mensagem.
+    /// Failing to save only makes the window open as it did the first time, and is not worth a message.
     pub fn save(&self, key: &str) {
         Self::write(key, &self.encode());
     }
 
     fn write(key: &str, raw: &[u8]) {
-        // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
+        // SAFETY: the texts end in zero and the data has the size given.
         unsafe {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
@@ -194,7 +194,7 @@ mod tests {
         }
     }
 
-    /// As que já eram guardadas quando havia menos colunas.
+    /// The ones that were already saved when there were fewer columns.
     fn first_widths() -> [i32; COLUMNS] {
         let mut widths = WIDTHS;
         widths[..FIRST_COLUMNS].copy_from_slice(&some().widths[..FIRST_COLUMNS]);
@@ -202,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn preferencias_vao_e_voltam_pelo_registro() {
+    fn preferences_round_trip_through_the_registry() {
         let key = format!(r"Software\snout-teste-janela-{}", std::process::id());
         assert_eq!(Settings::load(&key), None);
         some().save(&key);
@@ -213,14 +213,14 @@ mod tests {
         };
         first.save(&key);
         assert_eq!(Settings::load(&key), Some(first));
-        // SAFETY: o nome termina em zero e a chave é só deste teste.
+        // SAFETY: the name ends in zero and the key belongs only to this test.
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&key).as_ptr()) };
         assert_eq!(Settings::load(&key), None);
     }
 
-    /// Atualizar o Snout não pode fazer a janela esquecer o tamanho e as colunas.
+    /// Updating Snout cannot make the window forget its size and columns.
     #[test]
-    fn preferencias_de_antes_da_grade_continuam_valendo() {
+    fn preferences_from_before_the_grid_still_apply() {
         let mut old = some().encode();
         old.truncate(OLD_FIELDS * 4);
         let expected = Settings {
@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn preferencias_de_antes_do_historico_continuam_valendo() {
+    fn preferences_from_before_history_still_apply() {
         let mut old = some().encode();
         old.truncate((OLD_FIELDS + 1) * 4);
         let expected = Settings {
@@ -253,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn preferencias_de_antes_do_painel_continuam_valendo() {
+    fn preferences_from_before_the_pane_still_apply() {
         let mut old = some().encode();
         old.truncate((OLD_FIELDS + 2) * 4);
         let expected = Settings {
@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn preferencias_de_antes_do_jeito_de_comparar_continuam_valendo() {
+    fn preferences_from_before_comparison_manners_still_apply() {
         let mut old = some().encode();
         old.truncate((OLD_FIELDS + 4) * 4);
         let expected = Settings {
@@ -279,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn preferencias_de_antes_das_outras_datas_continuam_valendo() {
+    fn preferences_from_before_the_other_dates_still_apply() {
         let mut old = some().encode();
         old.truncate(MORE_WIDTHS * 4);
         let expected = Settings {
@@ -289,9 +289,9 @@ mod tests {
         assert_eq!(Settings::decode(&old), Some(expected));
     }
 
-    /// Com o texto maior, uma data cortada seria a primeira coisa que a pessoa veria na coluna nova.
+    /// With larger text, a cut off date would be the first thing the user would see in the new column.
     #[test]
-    fn coluna_nova_nasce_na_medida_do_texto_da_lista() {
+    fn new_column_starts_sized_for_the_list_text() {
         let key = &TestKey::new("colunas-novas").0;
         Tastes::keep_text(key, 150).unwrap();
         let whole = some().encode();
@@ -299,20 +299,20 @@ mod tests {
         let read = Settings::load(key).unwrap();
         assert_eq!(read.widths[..FIRST_COLUMNS], some().widths[..FIRST_COLUMNS]);
         assert_eq!(read.widths[FIRST_COLUMNS..], [225, 225, 225, 135]);
-        // Depois de gravadas, elas já estão na medida certa.
+        // Once saved, they are already the right size.
         read.save(key);
         assert_eq!(Settings::load(key), Some(read));
     }
 
     #[test]
-    fn conteudo_estranho_e_ignorado_ou_corrigido() {
+    fn strange_content_is_ignored_or_fixed() {
         let good = some().encode();
         assert_eq!(Settings::decode(&[]), None);
         assert_eq!(Settings::decode(&good[..good.len() - 1]), None);
         let mut other = good.clone();
         other[0] += 1;
-        assert_eq!(Settings::decode(&other), None, "outra versão");
-        // Tudo em 0xFF depois da versão: larguras negativas e um lugar sem tamanho nenhum.
+        assert_eq!(Settings::decode(&other), None, "another version");
+        // Everything 0xFF after the version: negative widths and a place with no size at all.
         let mut wild = vec![0xFF; good.len()];
         wild[..4].copy_from_slice(&VERSION.to_le_bytes());
         let read = Settings::decode(&wild).unwrap();

@@ -1,8 +1,8 @@
 #!/bin/sh
-# Põe o Snout num Linux que não usa pacotes .deb.
-#   sudo sh instalar.sh           instala, ou atualiza o que já está instalado
-#   sudo sh instalar.sh remover   tira o programa e o índice
-# Com DESTDIR o programa vai para uma pasta à parte, e o serviço não é ligado.
+# Puts Snout on a Linux that does not use .deb packages.
+#   sudo sh install.sh          installs, or updates what is already installed
+#   sudo sh install.sh remove   takes out the program and the index
+# With DESTDIR the program goes to a separate folder, and the service is not started.
 set -eu
 cd "$(dirname "$0")"
 root=${DESTDIR:-}
@@ -11,35 +11,35 @@ stop() {
     exit 1
 }
 
-[ -n "$root" ] || [ "$(id -u)" = 0 ] || stop "Rode com sudo: o serviço precisa ser instalado pelo administrador."
+[ -n "$root" ] || [ "$(id -u)" = 0 ] || stop "Run it with sudo: the service has to be installed by the administrator."
 if [ -z "$root" ] && dpkg -s snout >/dev/null 2>&1; then
-    stop "O Snout já está instalado pelo pacote .deb. Use o apt para atualizar ou remover."
+    stop "Snout is already installed from the .deb package. Use apt to update or remove it."
 fi
 has_systemd() { [ -z "$root" ] && [ -d /run/systemd/system ]; }
 
-case ${1:-instalar} in
-instalar)
+case ${1:-install} in
+install)
     for program in usr/bin/snout usr/bin/snout-cli usr/lib/snout/snout-service; do
         lacks=$(LC_ALL=C ldd "$program" 2>&1 | grep "not found" || true)
-        [ -z "$lacks" ] || stop "Falta uma biblioteca para $program:
+        [ -z "$lacks" ] || stop "$program needs a library that is missing:
 $lacks"
     done
-    # O arquivo de um programa aberto não pode ser reescrito, mas pode ser trocado por outro. O install faz isso.
+    # The file of a running program cannot be rewritten, but it can be replaced by another. That is what install does.
     find usr -type f | while read -r file; do
         mode=644
         [ ! -x "$file" ] || mode=755
         install -D -m "$mode" "$file" "$root/$file"
     done
-    # Quem mostra os ícones só procura os novos quando a data desta pasta muda.
+    # Desktops only look for new icons when the date of this folder changes.
     touch "$root/usr/share/icons/hicolor"
     if has_systemd; then
         systemctl daemon-reload
         systemctl enable --quiet snout
         systemctl restart snout
     fi
-    echo "O Snout está instalado."
+    echo "Snout is installed."
     ;;
-remover)
+remove)
     if has_systemd; then
         systemctl disable --quiet --now snout 2>/dev/null || true
     fi
@@ -51,7 +51,7 @@ remover)
     if has_systemd; then
         systemctl daemon-reload
     fi
-    echo "O Snout foi removido."
+    echo "Snout was removed."
     ;;
-*) stop "Use: sudo sh instalar.sh [remover]" ;;
+*) stop "Usage: sudo sh install.sh [remove]" ;;
 esac

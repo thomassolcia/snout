@@ -1,4 +1,4 @@
-//! O painel de visualização.
+//! The preview pane.
 
 use super::super::super::canvas::Area;
 use super::super::super::glance::{Body, Found};
@@ -6,7 +6,7 @@ use super::super::super::png::Picture;
 use super::super::tree::{self, Role};
 use super::*;
 
-/// Uma pasta com arquivos de verdade, com os nomes deles na lista.
+/// A folder with real files, with their names in the list.
 struct Desk {
     stage: Stage,
     folder: std::path::PathBuf,
@@ -38,7 +38,7 @@ impl Desk {
         Self { stage, folder }
     }
 
-    /// Escolhe um item e espera o arquivo dele chegar ao painel.
+    /// Selects an item and waits for its file to reach the pane.
     fn see(&mut self, at: u32) {
         let window = &mut self.stage.window;
         window.choice.only_at(at);
@@ -52,7 +52,7 @@ impl Desk {
             if matches!(shown, Some((row, Some(_))) if row.name == wanted) {
                 break;
             }
-            assert!(Instant::now() < limit, "o arquivo não chegou ao painel");
+            assert!(Instant::now() < limit, "the file did not reach the pane");
             std::thread::sleep(Duration::from_millis(5));
         }
         self.stage.draw();
@@ -70,7 +70,7 @@ impl Drop for Desk {
 }
 
 #[test]
-fn painel_mostra_o_item_escolhido_e_larga_quando_nao_ha_um_so() {
+fn pane_shows_selected_item_and_drops_it_without_a_single() {
     let files = [
         ("a.txt", "olá"),
         ("b.txt", "mundo"),
@@ -97,14 +97,14 @@ fn painel_mostra_o_item_escolhido_e_larga_quando_nao_ha_um_so() {
 }
 
 #[test]
-fn arquivo_que_demora_deixa_o_anterior_so_por_um_instante() {
+fn slow_file_leaves_the_previous_one_only_for_an_instant() {
     let mut desk = Desk::new("demora", &[("a.txt", "olá"), ("b.txt", "mundo")]);
     desk.see(0);
     let window = &mut desk.stage.window;
     window.choice.only_at(1);
     window.settle();
     window.need();
-    // Ninguém foi buscar a resposta, que é como se ela não tivesse chegado.
+    // Nobody went to fetch the answer, which is as if it hadn't arrived.
     assert!(window.pane.page.is_some());
     assert!(window.rest().unwrap() <= Duration::from_millis(250));
     std::thread::sleep(Duration::from_millis(260));
@@ -118,7 +118,7 @@ fn arquivo_que_demora_deixa_o_anterior_so_por_um_instante() {
 }
 
 #[test]
-fn painel_e_lista_dividem_a_janela() {
+fn pane_and_list_share_the_window() {
     let mut desk = Desk::new("divide", &[("a.txt", "olá")]);
     desk.see(0);
     for zoom in [120, 180, 240] {
@@ -143,7 +143,7 @@ fn painel_e_lista_dividem_a_janela() {
 }
 
 #[test]
-fn borda_puxada_muda_a_largura_ate_o_limite() {
+fn dragged_edge_changes_the_width_up_to_the_limit() {
     let mut desk = Desk::new("borda", &[("a.txt", "olá")]);
     let pane = desk.stage.window.places.pane;
     let edge = Area::new(pane.x + 2, pane.y + 50, 0, 0);
@@ -162,13 +162,13 @@ fn borda_puxada_muda_a_largura_ate_o_limite() {
     assert_eq!(desk.stage.window.settings.pane, PANE_LEAST);
 }
 
-/// Cem linhas numeradas.
+/// A hundred numbered lines.
 fn long() -> String {
     (0..100).map(|at| format!("linha {at}\n")).collect()
 }
 
 #[test]
-fn texto_do_painel_rola_marca_e_copia() {
+fn pane_text_scrolls_selects_and_copies() {
     let text = long();
     let mut desk = Desk::new("texto-painel", &[("a.txt", &text)]);
     desk.see(0);
@@ -182,7 +182,7 @@ fn texto_do_painel_rola_marca_e_copia() {
     assert_eq!((page(stage), stage.window.top), (5.0, top));
     stage.hear(News::Wheel(-99.0));
     assert_eq!(page(stage), 0.0);
-    // Do começo da primeira linha até o meio da segunda.
+    // From the start of the first line to the middle of the second.
     let line = body.h / 40;
     stage.point(Area::new(body.x, body.y + 3, 0, 0));
     stage.hear(News::Press(Button::Left));
@@ -199,7 +199,7 @@ fn texto_do_painel_rola_marca_e_copia() {
     stage.with(key::CTRL, key::A);
     stage.with(key::CTRL, key::C);
     assert_eq!(copied(stage), (text, 0));
-    // Escrever ainda leva para a busca, e o texto do painel não muda.
+    // Typing still goes to the search, and the pane's text doesn't change.
     stage.key(key::E);
     assert_eq!(
         (stage.window.field.text.as_str(), stage.window.focus),
@@ -208,7 +208,7 @@ fn texto_do_painel_rola_marca_e_copia() {
 }
 
 #[test]
-fn teclado_anda_pelo_texto_do_painel() {
+fn keyboard_moves_through_the_pane_text() {
     let mut desk = Desk::new("teclado-painel", &[("a.txt", &long())]);
     desk.see(0);
     let stage = &mut desk.stage;
@@ -229,7 +229,7 @@ fn teclado_anda_pelo_texto_do_painel() {
     let page = stage.window.pane.page.as_ref().unwrap();
     assert_eq!(page.field.caret, page.field.text.len());
     assert!(page.top > 0.0);
-    // O cursor nunca some da vista.
+    // The caret never goes out of view.
     let area = stage.window.page_area(caret(stage)..caret(stage));
     let body = stage.window.places.body;
     assert!(area.y >= body.y && area.below() <= body.below());
@@ -241,7 +241,7 @@ fn teclado_anda_pelo_texto_do_painel() {
 }
 
 #[test]
-fn fim_da_linha_quebrada_nao_pula_para_a_de_baixo() {
+fn end_of_a_wrapped_line_does_not_jump_to_the_next() {
     let text = format!("{}\n{}", "ação ".repeat(60), "ã".repeat(300));
     let mut desk = Desk::new("quebra-painel", &[("a.txt", &text)]);
     desk.see(0);
@@ -249,7 +249,7 @@ fn fim_da_linha_quebrada_nao_pula_para_a_de_baixo() {
     stage.window.focus = Focus::Pane;
     let caret = |stage: &Stage| stage.window.pane.page.as_ref().unwrap().field.caret;
     let mut last = None;
-    // Quantas linhas forem, cada End para antes do começo da seguinte, e a seta anda uma por vez.
+    // However many lines there are, each End stops before the start of the next one, and the arrow moves one at a time.
     for _ in 0..200 {
         stage.key(key::HOME);
         let start = caret(stage);
@@ -268,7 +268,7 @@ fn fim_da_linha_quebrada_nao_pula_para_a_de_baixo() {
 }
 
 #[test]
-fn painel_fechado_nao_deixa_o_teclado_perdido() {
+fn closed_pane_does_not_leave_the_keyboard_lost() {
     let mut desk = Desk::new("fecha-painel", &[("a.txt", "olá"), ("b.bin", "\u{1}")]);
     desk.see(0);
     desk.stage.window.focus = Focus::Pane;
@@ -282,7 +282,7 @@ fn painel_fechado_nao_deixa_o_teclado_perdido() {
 }
 
 #[test]
-fn menu_do_texto_so_tem_o_que_da_para_fazer_nele() {
+fn text_menu_only_has_what_can_be_done_in_it() {
     let mut desk = Desk::new("menu-painel", &[("a.txt", "olá mundo")]);
     desk.see(0);
     let stage = &mut desk.stage;
@@ -294,7 +294,7 @@ fn menu_do_texto_so_tem_o_que_da_para_fazer_nele() {
         .filter(|piece| !piece.is_rule())
         .map(|piece| piece.is_off)
         .collect();
-    // Sem nada marcado não há o que copiar.
+    // With nothing selected there is nothing to copy.
     assert_eq!(lines, [true, false]);
     stage.key(key::ESC);
     stage.window.run(Command::Type(Typing::All));
@@ -303,7 +303,7 @@ fn menu_do_texto_so_tem_o_que_da_para_fazer_nele() {
 }
 
 #[test]
-fn imagem_fica_no_meio_e_diz_as_medidas() {
+fn image_sits_in_the_middle_and_says_its_dimensions() {
     let mut desk = Desk::new("imagem-painel", &[("a.bin", "\u{1}")]);
     desk.see(0);
     let row = desk.stage.window.view.row(0).unwrap().clone();
@@ -331,7 +331,7 @@ fn imagem_fica_no_meio_e_diz_as_medidas() {
 }
 
 #[test]
-fn leitor_de_tela_ouve_o_painel_e_le_o_texto() {
+fn screen_reader_hears_the_pane_and_reads_the_text() {
     let mut desk = Desk::new("ouve-painel", &[("a.txt", "olá\nmundo")]);
     let empty = desk.stage.window.tree();
     let pane = empty.find("pane").unwrap();
@@ -344,7 +344,7 @@ fn leitor_de_tela_ouve_o_painel_e_le_o_texto() {
         (tree.nodes[page].role, tree.nodes[page].parent),
         (Role::Text, pane)
     );
-    // Enquanto o teclado está no campo, o texto que se lê é o da busca.
+    // While the keyboard is in the field, the text being read is that of the search.
     assert_eq!(tree.text, "");
     let touch = tree.nodes[page].touch.unwrap();
     desk.stage.window.point_at(touch);

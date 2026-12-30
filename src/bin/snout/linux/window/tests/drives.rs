@@ -1,4 +1,4 @@
-//! A tela dos discos. Quem responde pelo serviço e pelo administrador é o próprio teste.
+//! The disks dialog. The test itself answers for the service and for the administrator.
 
 use super::super::super::drives::Ended;
 use super::super::super::panel::Place;
@@ -31,7 +31,7 @@ fn form(stage: &Stage) -> &super::super::super::form::Form {
     stage.window.panel.as_ref().unwrap().as_form().unwrap()
 }
 
-/// Abre a tela com a resposta do serviço já dada.
+/// Opens the dialog with the service's answer already given.
 fn open(name: &str, all: Vec<Drive>) -> Stage {
     let mut stage = Stage::new(name, 3);
     stage.window.run(Command::Drives);
@@ -42,13 +42,13 @@ fn open(name: &str, all: Vec<Drive>) -> Stage {
     stage
 }
 
-/// Quantas vezes o serviço foi perguntado desde a última conta.
+/// How many times the service was asked since the last count.
 fn asked(stage: &mut Stage) -> usize {
     let all = stage.wishes();
     all.iter().filter(|wish| **wish == Wish::Drives).count()
 }
 
-/// O que se pediu ao administrador.
+/// What was asked of the administrator.
 fn altered(stage: &mut Stage) -> Vec<Alter> {
     let all = stage.wishes().into_iter();
     all.filter_map(|wish| match wish {
@@ -63,7 +63,7 @@ fn place(stage: &Stage) -> Option<Place> {
     panel.kind(panel.pointed())
 }
 
-/// Os botões da tela, e se cada um está apagado.
+/// The buttons of the dialog, and whether each one is disabled.
 fn buttons(stage: &Stage) -> Vec<(String, bool)> {
     let panel = stage.window.panel.as_ref().unwrap();
     let all = panel.buttons();
@@ -80,7 +80,7 @@ fn press(stage: &mut Stage, label: &str) {
 }
 
 #[test]
-fn tela_diz_como_cada_disco_esta() {
+fn dialog_says_how_each_disk_is() {
     let t = text();
     let mut stage = Stage::new("discos-abre", 3);
     stage.window.run(Command::Drives);
@@ -88,7 +88,7 @@ fn tela_diz_como_cada_disco_esta() {
     assert_eq!(asked(&mut stage), 1);
     assert_eq!(form(&stage).title, t.drives_title);
     assert_eq!(form(&stage).list.empty, t.busy);
-    // Sem disco nenhum na lista, só há o que fechar.
+    // With no disk at all in the list, there is only closing left.
     let off = |off| {
         [
             (t.take.to_owned(), off),
@@ -111,7 +111,7 @@ fn tela_diz_como_cada_disco_esta() {
     let spoken = format!("/mnt/fotos, ext4, {}", t.drives_standing[1]);
     assert!(lines.contains(&spoken), "{lines:?}");
 
-    // Ninguém respondeu, e a tela continua perguntando.
+    // Nobody answered, and the dialog keeps asking.
     stage.hear(News::Drives(None));
     stage.draw();
     assert_eq!(form(&stage).list.empty, t.offline);
@@ -123,7 +123,7 @@ fn tela_diz_como_cada_disco_esta() {
 }
 
 #[test]
-fn disco_sai_e_volta_com_a_senha() {
+fn disk_leaves_and_returns_with_the_password() {
     let t = text();
     let mut stage = open("discos-tira", both(Standing::Ready));
     stage.key(key::DOWN);
@@ -131,7 +131,7 @@ fn disco_sai_e_volta_com_a_senha() {
     press(&mut stage, t.take);
     assert_eq!(altered(&mut stage), [Alter::LeaveOut(2)]);
     assert_eq!(form(&stage).news.0, t.drives_asking_here);
-    // Com a pergunta na tela não dá para fazer outra, e o que o serviço responde continua chegando.
+    // With the question on screen no other can be asked, and what the service answers keeps arriving.
     assert!(buttons(&stage)[..2].iter().all(|(_, is_off)| *is_off));
     assert_eq!(place(&stage), Some(Place::List));
     stage.key(key::DEL);
@@ -146,7 +146,7 @@ fn disco_sai_e_volta_com_a_senha() {
     let item = &form(&stage).list.items[1];
     assert!(item.is_faint);
     assert_eq!(buttons(&stage)[0], (t.drives_put.to_owned(), false));
-    // O Del não põe de volta, e o último que resta não sai.
+    // Del doesn't put back, and the last one left doesn't go.
     stage.key(key::DEL);
     assert_eq!(altered(&mut stage), []);
     stage.key(key::UP);
@@ -163,7 +163,7 @@ fn disco_sai_e_volta_com_a_senha() {
 }
 
 #[test]
-fn quem_desiste_ou_nao_pode_fica_sabendo() {
+fn whoever_gives_up_or_is_not_allowed_is_told() {
     let t = text();
     let mut stage = open("discos-nega", both(Standing::Ready));
     let mut ask = |ended: Ended| {
@@ -189,9 +189,9 @@ fn quem_desiste_ou_nao_pode_fica_sabendo() {
     }
 }
 
-/// O pedido continua valendo com a tela fechada, e a resposta não pode mexer na que estiver aberta agora.
+/// The request still holds with the dialog closed, and the answer can't touch the one that is open now.
 #[test]
-fn resposta_que_chega_com_a_tela_fechada() {
+fn answer_that_arrives_with_the_dialog_closed() {
     let mut stage = open("discos-fecha", both(Standing::Ready));
     press(&mut stage, text().drives_again);
     stage.key(key::ESC);

@@ -1,8 +1,8 @@
-//! O que uma foto, uma música, um vídeo ou um documento diz de si mesmo.
+//! What a photo, a song, a video or a document says about itself.
 //!
-//! No Windows quem lê isso é o próprio sistema. No Linux cada programa traz a sua biblioteca, e nenhuma delas dá para esperar que esteja no computador. Os leitores daqui só vão atrás do que a busca sabe perguntar: olham os cabeçalhos do arquivo, nunca a imagem nem o som, e param no primeiro valor que não faz sentido.
+//! On Windows the system itself reads this. On Linux each program brings its own library, and none of them can be expected to be on the computer. The readers here only go after what the search knows how to ask: they look at the file's headers, never at the picture or the sound, and stop at the first value that makes no sense.
 //!
-//! As propriedades têm os nomes e as unidades do Windows, para `largura:` e `duração:` serem uma coisa só nos dois.
+//! The properties have Windows's names and units, so `largura:` and `duração:` mean the same thing on both.
 
 mod boxes;
 mod exif;
@@ -17,14 +17,14 @@ pub use self::paper::page_info;
 use crate::property::Value;
 use std::io::{self, Read, Seek, SeekFrom};
 
-/// O maior pedaço que se lê de uma vez. Os cabeçalhos de um arquivo de verdade cabem com muita folga.
+/// The largest chunk read at once. The headers of a real file fit with plenty of room.
 const MOST: usize = 4 << 20;
-/// Um texto maior do que isto não é um título.
+/// A text longer than this is not a title.
 const LONGEST: usize = 4000;
-/// Quantas partes de um arquivo se olham. Um feito para dar voltas não prende a leitura.
+/// How many parts of a file are looked at. One made to go in circles does not trap the read.
 const PARTS: usize = 20_000;
 
-/// Quantas unidades do Windows, de 100 ns, há num segundo.
+/// How many Windows units, of 100 ns, there are in a second.
 const SECOND: f64 = 1e7;
 
 #[cfg(all(unix, test))]
@@ -117,7 +117,7 @@ mod names {
     ];
 }
 
-/// O que se achou até agora. O primeiro valor de cada propriedade é o que vale.
+/// What has been found so far. The first value of each property is the one that counts.
 #[derive(Debug, Default)]
 pub struct Tags(Vec<(&'static str, Value)>);
 
@@ -140,7 +140,7 @@ impl Tags {
         }
     }
 
-    /// Um texto, sem o que os programas põem em volta para completar o espaço.
+    /// A text, without what programs put around it to fill up the space.
     fn text(&mut self, field: &'static str, text: &str) {
         let is_edge = |c: char| c.is_whitespace() || c == '\0' || c == '\u{FEFF}';
         let text = text.trim_matches(is_edge);
@@ -150,7 +150,7 @@ impl Tags {
         }
     }
 
-    /// Mais um valor de uma propriedade que pode ter vários, como os artistas de uma música.
+    /// One more value of a property that may have several, such as the artists of a song.
     fn more(&mut self, field: &'static str, text: &str) {
         let text = text.trim();
         let old = self.0.iter_mut().find(|tag| tag.0 == field);
@@ -164,7 +164,7 @@ impl Tags {
         }
     }
 
-    /// O ano no começo de uma data, como em `2024-06-15`.
+    /// The year at the start of a date, as in `2024-06-15`.
     fn year(&mut self, text: &str) {
         let digits = text.trim().get(..4).unwrap_or_default();
         if let Ok(year @ 1000..) = digits.parse::<u16>() {
@@ -172,7 +172,7 @@ impl Tags {
         }
     }
 
-    /// O número de uma faixa, como em `3/12`.
+    /// The number of a track, as in `3/12`.
     fn track(&mut self, text: &str) {
         let first = text.split('/').next().unwrap_or_default();
         if let Ok(track) = first.trim().parse::<u16>() {
@@ -184,7 +184,7 @@ impl Tags {
         self.number(names::DURATION, (seconds * SECOND).round());
     }
 
-    /// Quantos bits por segundo, quando o arquivo não diz: o que ele ocupa dividido pelo tempo.
+    /// How many bits per second, when the file does not say: what it takes up divided by the time.
     fn rate_from(&mut self, field: &'static str, bytes: u64) {
         if let Some(Value::Number(ticks)) = self.get(names::DURATION) {
             let rate = bytes as f64 * 8.0 * SECOND / ticks;
@@ -193,18 +193,18 @@ impl Tags {
     }
 }
 
-/// O arquivo, com o que se lê dele em qualquer ordem.
+/// The file, with what is read from it in any order.
 struct Source<'a, F> {
     file: &'a mut F,
     len: u64,
 }
 
 impl<F: Read + Seek> Source<'_, F> {
-    /// Até `count` bytes a partir de `at`. No fim do arquivo vêm menos.
+    /// Up to `count` bytes from `at`. At the end of the file fewer come back.
     fn some(&mut self, at: u64, count: usize) -> Vec<u8> {
         let mut out = Vec::new();
         if at < self.len && self.file.seek(SeekFrom::Start(at)).is_ok() {
-            // O que já veio antes de um erro continua valendo.
+            // What already came before an error still counts.
             _ = (&mut *self.file)
                 .take(count.min(MOST) as u64)
                 .read_to_end(&mut out);
@@ -212,7 +212,7 @@ impl<F: Read + Seek> Source<'_, F> {
         out
     }
 
-    /// Exatamente `count` bytes.
+    /// Exactly `count` bytes.
     fn all(&mut self, at: u64, count: usize) -> Option<Vec<u8>> {
         let out = self.some(at, count);
         (out.len() == count).then_some(out)
@@ -239,7 +239,7 @@ fn le32(raw: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(raw.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// Um texto em UTF-8 ou, se não for, com um byte em cada letra.
+/// A text in UTF-8 or, if it is not, with one byte per character.
 fn loose(raw: &[u8]) -> String {
     match std::str::from_utf8(raw) {
         Ok(text) => text.to_owned(),
@@ -247,7 +247,7 @@ fn loose(raw: &[u8]) -> String {
     }
 }
 
-/// O que há dentro de cada elemento com este nome num XML. Serve para os poucos que se procuram aqui, que nunca têm outro igual dentro.
+/// What is inside each element with this name in an XML. It will do for the few looked for here, which never have another like them inside.
 fn elements<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
     let (mut out, mut rest) = (Vec::new(), xml);
     let (open, close) = (format!("<{name}"), format!("</{name}>"));
@@ -268,7 +268,7 @@ fn elements<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
     out
 }
 
-/// Um texto de XML sem as marcas nem os sinais escritos por extenso.
+/// An XML text without the tags or the signs written out as entities.
 fn plain(xml: &str) -> String {
     let mut out = String::new();
     for (at, part) in xml.split('<').enumerate() {
@@ -290,7 +290,7 @@ fn plain(xml: &str) -> String {
     out.trim().to_owned()
 }
 
-/// Lê o que o arquivo diz. O erro quer dizer que ninguém aqui conhece este formato, ou que ele não é o que o nome dele promete.
+/// Reads what the file says. The error means that no one here knows this format, or that the file is not what its name promises.
 pub fn read<F: Read + Seek>(file: &mut F, ending: &[u8]) -> io::Result<Tags> {
     let len = file.seek(SeekFrom::End(0))?;
     let mut from = Source { file, len };
@@ -316,7 +316,7 @@ pub fn read<F: Read + Seek>(file: &mut F, ending: &[u8]) -> io::Result<Tags> {
         _ => None,
     };
     is_read.ok_or(io::ErrorKind::Unsupported)?;
-    // Numa música, o autor é quem canta.
+    // For a song, the author is whoever sings.
     if let Some(Value::Text(artist)) = tags.get(names::ARTIST).cloned() {
         tags.text(names::AUTHOR, &artist);
     }
@@ -335,31 +335,31 @@ mod tests {
     pub fn number(tags: &Tags, field: &str) -> f64 {
         match tags.get(field) {
             Some(Value::Number(number)) => *number,
-            other => panic!("{field}: {other:?} em {tags:?}"),
+            other => panic!("{field}: {other:?} in {tags:?}"),
         }
     }
 
     pub fn text<'a>(tags: &'a Tags, field: &str) -> &'a str {
         match tags.get(field) {
             Some(Value::Text(text)) => text,
-            other => panic!("{field}: {other:?} em {tags:?}"),
+            other => panic!("{field}: {other:?} in {tags:?}"),
         }
     }
 
     #[test]
-    fn xml_entrega_o_que_se_procura() {
+    fn xml_gives_what_is_looked_for() {
         let xml = "<a><dc:title>Um &amp; <b>dois</b></dc:title><dc:titles>não</dc:titles><dc:title x='1'>três</dc:title><dc:title>";
         let found: Vec<String> = elements(xml, "dc:title").into_iter().map(plain).collect();
         assert_eq!(found, ["Um & dois", "três"]);
     }
 
-    /// Os dois sistemas têm de responder o mesmo sobre o mesmo arquivo. Com `SNOUT_AMOSTRAS`, uma pasta de fotos, músicas e vídeos também é comparada, e o que diferir só é contado.
+    /// Both systems have to answer the same about the same file. With `SNOUT_SAMPLES`, a folder of photos, songs and videos is also compared, and whatever differs is only counted.
     #[cfg(windows)]
     #[test]
-    fn windows_diz_o_mesmo() {
+    fn windows_says_the_same() {
         use crate::property;
         use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: a chamada só prepara esta thread, que termina com o teste.
+        // SAFETY: the call only prepares this thread, which ends with the test.
         unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
         let fields: Vec<String> = names::ALL.iter().map(|field| field.to_string()).collect();
         let compare = |path: &std::path::Path| {
@@ -374,10 +374,10 @@ mod tests {
             pairs.filter(|pair| pair.1 != pair.2).collect::<Vec<_>>()
         };
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-        for name in ["foto.jpg", "som.wav"] {
+        for name in ["photo.jpg", "sound.wav"] {
             assert_eq!(compare(&folder.join(name)), []);
         }
-        if let Ok(folder) = std::env::var("SNOUT_AMOSTRAS") {
+        if let Ok(folder) = std::env::var("SNOUT_SAMPLES") {
             for entry in std::fs::read_dir(folder).unwrap() {
                 let path = entry.unwrap().path();
                 for (field, ours, theirs, shown) in compare(&path) {
@@ -388,13 +388,13 @@ mod tests {
         }
     }
 
-    /// Um arquivo cortado em qualquer ponto, ou com um byte trocado, pode não dizer nada, mas não pode derrubar quem o lê.
+    /// A file cut at any point, or with a byte changed, may say nothing, but it cannot bring down whoever reads it.
     #[test]
-    fn arquivo_estragado_nao_derruba() {
+    fn broken_file_does_not_crash() {
         let samples: [(&str, &[u8]); 3] = [
-            ("jpg", include_bytes!("../tests/foto.jpg")),
-            ("wav", include_bytes!("../tests/som.wav")),
-            ("docx", include_bytes!("../tests/carta.docx")),
+            ("jpg", include_bytes!("../tests/photo.jpg")),
+            ("wav", include_bytes!("../tests/sound.wav")),
+            ("docx", include_bytes!("../tests/letter.docx")),
         ];
         for (ending, raw) in samples {
             assert!(read(&mut Cursor::new(raw.to_vec()), ending.as_bytes()).is_ok());

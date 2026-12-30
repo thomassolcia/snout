@@ -1,6 +1,6 @@
-//! As buscas que a pessoa escolheu guardar.
+//! The searches the user chose to keep.
 //!
-//! Diferente do histórico, aqui nada entra nem sai sozinho. Por isso uma lista cheia recusa a próxima em vez de esquecer a primeira, e uma que não pôde ser lida nunca é gravada por cima.
+//! Unlike the history, here nothing comes in or goes out on its own. So a full list refuses the next one instead of forgetting the first, and one that could not be read is never overwritten.
 
 use crate::lists;
 use snout::fold::folded;
@@ -8,28 +8,28 @@ use snout::kind::Kind;
 use snout::terms::ignores_case;
 use std::io;
 
-/// Mais que isso não cabe num menu sem rolar.
+/// More than this does not fit in a menu without scrolling.
 pub const MOST: usize = 30;
-/// O que ainda aparece inteiro numa linha de menu.
+/// What still shows whole in a menu line.
 pub const LONGEST_NAME: usize = 60;
 const NAME: &str = "Favorites";
-/// Começa a linha de um favorito com nome. Uma versão de antes dos nomes não conhece esta marca e deixa a linha como está, em vez de tomar o nome por parte da busca.
+/// Starts the line of a favorite with a name. A version from before names does not know this mark and leaves the line as it is, instead of taking the name as part of the search.
 const NAMED: &str = "named";
-/// Começa a linha de um favorito que está numa pasta, antes até do nome, e pelo mesmo motivo.
+/// Starts the line of a favorite that is in a folder, even before the name, and for the same reason.
 const INSIDE: &str = "in";
 
-/// Uma busca e o filtro da barra que estava valendo com ela.
+/// A search and the bar filter that was in effect with it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Favorite {
-    /// Vazio enquanto a pessoa não escolher um.
+    /// Empty until the user picks one.
     pub name: String,
-    /// A pasta em que ele está, ou vazio. Uma pasta não existe sozinha: ela é o que os favoritos dela dizem.
+    /// The folder it is in, or empty. A folder does not exist on its own: it is what its favorites say.
     pub folder: String,
     pub search: String,
     pub kind: Option<Kind>,
 }
 
-/// Um favorito que acabou de sair e o lugar em que ele estava. Quem se arrepende recebe os dois de volta, com o nome.
+/// A favorite that has just been removed and the place it was in. Whoever changes their mind gets both back, with the name.
 #[derive(Debug, PartialEq)]
 pub struct Lost {
     favorite: Favorite,
@@ -40,12 +40,12 @@ pub struct Lost {
 pub enum Change {
     Added,
     Removed,
-    /// Não mudou nada, porque não cabe mais nenhum.
+    /// Nothing changed, because no more fit.
     Full,
 }
 
 impl Favorite {
-    /// `None` se a janela está mostrando tudo, porque aí não há o que guardar.
+    /// `None` if the window is showing everything, because then there is nothing to keep.
     pub fn new(search: &str, kind: Option<Kind>) -> Option<Self> {
         let search = lists::tidy(search);
         (!search.is_empty() || kind.is_some()).then_some(Self {
@@ -56,7 +56,7 @@ impl Favorite {
         })
     }
 
-    /// Um nome igual à busca não diz nada de novo, e guardado ele ficaria para trás.
+    /// A name equal to the search says nothing new, and once saved it would be left behind.
     fn named(self, name: &str) -> Self {
         let mut name = lists::tidy(name);
         if name == self.search {
@@ -65,14 +65,14 @@ impl Favorite {
         Self { name, ..self }
     }
 
-    /// Se os dois acham as mesmas coisas, com qualquer nome. Maiúsculas e acentos não mudam uma busca, a menos que ela peça.
+    /// Whether the two find the same things, under any name. Capitals and accents do not change a search, unless it asks.
     pub fn is_same(&self, other: &Self) -> bool {
         let is_like = || folded(self.search.as_bytes()) == folded(other.search.as_bytes());
         self.kind == other.kind
             && (self.search == other.search || (is_like() && ignores_case(&self.search)))
     }
 
-    /// Se os dois estão na mesma pasta.
+    /// Whether the two are in the same folder.
     pub fn is_beside(&self, other: &Self) -> bool {
         !self.folder.is_empty() && is_same_folder(&self.folder, &other.folder)
     }
@@ -91,7 +91,7 @@ impl Favorite {
         let (folder, line) = marked(line, INSIDE)?;
         let (name, line) = marked(line, NAMED)?;
         let (first, rest) = line.split_once('\t')?;
-        // O último tipo é o de tudo o que não tem filtro na barra.
+        // The last kind is that of everything that has no filter in the bar.
         let kinds = Kind::ALL[..8].iter().copied().map(Some);
         let kind = std::iter::once(None)
             .chain(kinds)
@@ -104,7 +104,7 @@ impl Favorite {
     }
 }
 
-/// O que a marca do começo da linha diz, se ela estiver lá, e o resto da linha.
+/// What the mark at the start of the line says, if it is there, and the rest of the line.
 fn marked<'a>(line: &'a str, mark: &str) -> Option<(&'a str, &'a str)> {
     match line.split_once('\t')? {
         (first, rest) if first == mark => rest.split_once('\t'),
@@ -112,12 +112,12 @@ fn marked<'a>(line: &'a str, mark: &str) -> Option<(&'a str, &'a str)> {
     }
 }
 
-/// Como numa busca, maiúsculas e acentos não fazem outra pasta.
+/// As in a search, capitals and accents do not make another folder.
 fn is_same_folder(a: &str, b: &str) -> bool {
     folded(a.as_bytes()) == folded(b.as_bytes())
 }
 
-/// Os que estão fora de pastas, um por um, e cada pasta inteira no lugar do primeiro dela.
+/// Those outside folders, one by one, and each whole folder in the place of its first.
 type Groups = Vec<Vec<Favorite>>;
 
 fn gathered(all: impl IntoIterator<Item = Favorite>) -> Groups {
@@ -131,7 +131,7 @@ fn gathered(all: impl IntoIterator<Item = Favorite>) -> Groups {
     groups
 }
 
-/// O nome do filtro no registro. Estes nomes não podem mudar, senão os favoritos de quem já usa se perdem.
+/// The name of the filter in the registry. These names cannot change, otherwise the favorites of existing users are lost.
 fn tag(kind: Option<Kind>) -> &'static str {
     match kind {
         None => "all",
@@ -147,20 +147,20 @@ fn tag(kind: Option<Kind>) -> &'static str {
     }
 }
 
-/// Na ordem em que foram guardados ou na que a pessoa escolheu, com os de uma pasta sempre juntos.
+/// In the order they were saved or in the one the user chose, with those of a folder always together.
 pub fn load(key: &str) -> io::Result<Vec<Favorite>> {
     let lines = lists::load(key, NAME)?;
     let all = lines.iter().filter_map(|line| Favorite::decode(line));
     Ok(gathered(all).into_iter().flatten().collect())
 }
 
-/// O lugar deste entre as linhas guardadas. Uma linha que esta versão não entende não é de ninguém, e fica como está porque pode ser de uma mais nova.
+/// The place of this one among the saved lines. A line this version does not understand belongs to nobody, and stays as it is because it may be from a newer one.
 fn place(lines: &[String], this: &Favorite) -> Option<usize> {
     let is_this = |line: &String| Favorite::decode(line).is_some_and(|old| old.is_same(this));
     lines.iter().position(is_this)
 }
 
-/// Guarda, ou tira se já estava guardado. O que saiu por último fica em `lost`, e volta igual se for guardado de novo.
+/// Saves it, or removes it if it was already saved. The last one removed stays in `lost`, and comes back the same if saved again.
 pub fn toggle(key: &str, this: &Favorite, lost: &mut Option<Lost>) -> io::Result<Change> {
     if let Some(gone) = remove(key, this)? {
         *lost = Some(gone);
@@ -178,14 +178,14 @@ pub fn toggle(key: &str, this: &Favorite, lost: &mut Option<Lost>) -> io::Result
     Ok(Change::Added)
 }
 
-/// `None` se ele já não estava guardado.
+/// `None` if it was not saved anymore.
 pub fn remove(key: &str, this: &Favorite) -> io::Result<Option<Lost>> {
     let mut lines = lists::load(key, NAME)?;
     let Some(at) = place(&lines, this) else {
         return Ok(None);
     };
     let favorite = Favorite::decode(&lines[at]);
-    // Outro programa pode ter escrito o mesmo duas vezes.
+    // Another program may have written the same one twice.
     while let Some(at) = place(&lines, this) {
         lines.remove(at);
     }
@@ -193,7 +193,7 @@ pub fn remove(key: &str, this: &Favorite) -> io::Result<Option<Lost>> {
     Ok(favorite.map(|favorite| Lost { favorite, at }))
 }
 
-/// Dá um nome, ou tira o que ele tinha se `name` estiver em branco. `None` se ele não está mais guardado.
+/// Gives a name, or removes the one it had if `name` is blank. `None` if it is no longer saved.
 pub fn rename(key: &str, this: &Favorite, name: &str) -> io::Result<Option<Favorite>> {
     let mut lines = lists::load(key, NAME)?;
     let Some(at) = place(&lines, this) else {
@@ -205,7 +205,7 @@ pub fn rename(key: &str, this: &Favorite, name: &str) -> io::Result<Option<Favor
     Ok(Some(new))
 }
 
-/// Muda a ordem ou as pastas. `change` devolve se mexeu em alguma coisa. Uma linha que esta versão não entende fica no lugar em que estava.
+/// Changes the order or the folders. `change` returns whether it touched anything. A line this version does not understand stays where it was.
 fn arrange(key: &str, change: impl FnOnce(&mut Groups) -> bool) -> io::Result<bool> {
     let mut lines = lists::load(key, NAME)?;
     let (places, all): (Vec<_>, Vec<_>) = lines
@@ -224,13 +224,13 @@ fn arrange(key: &str, change: impl FnOnce(&mut Groups) -> bool) -> io::Result<bo
     Ok(true)
 }
 
-/// Em que grupo este está, e em que lugar dele.
+/// Which group this one is in, and where in it.
 fn find(groups: &Groups, this: &Favorite) -> Option<(usize, usize)> {
     let mut places = groups.iter().enumerate();
     places.find_map(|(at, group)| Some((at, group.iter().position(|old| old.is_same(this))?)))
 }
 
-/// Troca de lugar com o vizinho de cima ou de baixo. Quem já está na ponta fica onde está.
+/// Swaps places with the neighbor above or below. One already at the end stays where it is.
 fn step<T>(all: &mut [T], at: usize, is_up: bool) -> bool {
     let other = if is_up {
         at.checked_sub(1)
@@ -243,7 +243,7 @@ fn step<T>(all: &mut [T], at: usize, is_up: bool) -> bool {
     other.is_some()
 }
 
-/// Um que está numa pasta só anda dentro dela, e um que está fora passa por cima da pasta inteira.
+/// One that is in a folder only moves inside it, and one that is outside goes over the whole folder.
 pub fn shift(key: &str, this: &Favorite, is_up: bool) -> io::Result<()> {
     let moved = arrange(key, |groups| match find(groups, this) {
         Some((at, inside)) if !groups[at][inside].folder.is_empty() => {
@@ -255,7 +255,7 @@ pub fn shift(key: &str, this: &Favorite, is_up: bool) -> io::Result<()> {
     moved.map(drop)
 }
 
-/// Como acima, com a pasta em que este está.
+/// Like the above, with the folder this one is in.
 pub fn shift_folder(key: &str, this: &Favorite, is_up: bool) -> io::Result<()> {
     let moved = arrange(key, |groups| {
         find(groups, this).is_some_and(|(at, _)| step(groups, at, is_up))
@@ -263,7 +263,7 @@ pub fn shift_folder(key: &str, this: &Favorite, is_up: bool) -> io::Result<()> {
     moved.map(drop)
 }
 
-/// Põe no fim de uma pasta, que passa a existir se ainda não existia, ou tira da que ele estava se `folder` for vazio.
+/// Puts it at the end of a folder, which comes to exist if it did not yet, or takes it out of the one it was in if `folder` is empty.
 pub fn file(key: &str, this: &Favorite, folder: &str) -> io::Result<()> {
     let folder = lists::tidy(folder);
     let moved = arrange(key, |groups| {
@@ -274,13 +274,13 @@ pub fn file(key: &str, this: &Favorite, folder: &str) -> io::Result<()> {
         if groups[at].is_empty() {
             groups.remove(at);
         } else {
-            // Quem sai de uma pasta fica logo abaixo dela.
+            // One that leaves a folder lands right below it.
             at += 1;
         }
         this.folder = folder;
         match groups.iter_mut().find(|group| group[0].is_beside(&this)) {
             Some(group) => {
-                // O nome escrito de outro jeito não pode dividir a pasta.
+                // The name written differently must not split the folder.
                 this.folder.clone_from(&group[0].folder);
                 group.push(this);
             }
@@ -291,7 +291,7 @@ pub fn file(key: &str, this: &Favorite, folder: &str) -> io::Result<()> {
     moved.map(drop)
 }
 
-/// Troca o nome de uma pasta ou, com `to` vazio, a desfaz sem perder nenhum favorito. Devolve `false` se ela não existe mais ou se já há outra com o nome novo, porque as duas virariam uma só.
+/// Renames a folder or, with `to` empty, dissolves it without losing any favorite. Returns `false` if it no longer exists or if there is already another with the new name, because the two would become one.
 pub fn rename_folder(key: &str, from: &str, to: &str) -> io::Result<bool> {
     let to = lists::tidy(to);
     arrange(key, |groups| {
@@ -321,13 +321,13 @@ mod tests {
         Favorite::new(search, kind).unwrap()
     }
 
-    /// Sem se arrepender de nada.
+    /// With nothing to change one's mind about.
     fn toggle(key: &str, this: &Favorite) -> io::Result<Change> {
         super::toggle(key, this, &mut None)
     }
 
     #[test]
-    fn maiusculas_so_contam_na_busca_que_pede() {
+    fn case_only_counts_in_a_search_that_asks() {
         let is_same = |a, b| of(a, None).is_same(&of(b, None));
         assert!(is_same("Praia", "praia"));
         assert!(is_same("case:<Praia>", "case:<Praia>"));
@@ -340,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn nome_vai_e_volta_e_em_branco_some() {
+    fn name_round_trips_and_a_blank_one_disappears() {
         let key = &TestKey::new("favoritos-nome").0;
         let photos = of("fotos\\praia", Some(Kind::Picture));
         toggle(key, &photos).unwrap();
@@ -349,13 +349,13 @@ mod tests {
         assert_eq!(named.name, "Férias & 🎉");
         assert!(named.is_same(&photos));
         assert_eq!(load(key).unwrap(), [named.clone(), of("contrato", None)]);
-        // Os três jeitos de ficar sem nome.
+        // The three ways of ending up without a name.
         for blank in ["", "   ", "fotos\\praia"] {
             rename(key, &photos, "Férias").unwrap();
             assert_eq!(rename(key, &named, blank).unwrap(), Some(photos.clone()));
             assert_eq!(load(key).unwrap()[0], photos);
         }
-        // Só o filtro também pode ter um.
+        // Just the filter can have one too.
         let videos = of("", Some(Kind::Video));
         toggle(key, &videos).unwrap();
         rename(key, &videos, "all").unwrap();
@@ -365,9 +365,9 @@ mod tests {
     }
 
     #[test]
-    fn ordem_muda_um_lugar_por_vez_e_para_nas_pontas() {
+    fn order_moves_one_place_at_a_time_and_stops_at_the_ends() {
         let key = &TestKey::new("favoritos-ordem").0;
-        // A do meio é de outra versão, e não aparece para ninguém.
+        // The middle one is from another version, and does not show up for anyone.
         let lines = ["all\ta", "all\tb", "font\tarial", "all\tc"];
         lists::save(key, NAME, &lines.map(str::to_owned)).unwrap();
         let b = of("b", None);
@@ -386,9 +386,9 @@ mod tests {
         assert_eq!(searches(key), ["b", "a", "c"]);
     }
 
-    /// Um Ctrl+D sem querer não pode custar o nome e o lugar.
+    /// An accidental Ctrl+D must not cost the name and the place.
     #[test]
-    fn quem_se_arrepende_recebe_o_nome_e_o_lugar_de_volta() {
+    fn changing_your_mind_gives_back_the_name_and_the_place() {
         let key = &TestKey::new("favoritos-volta").0;
         for search in ["a", "b", "c"] {
             toggle(key, &of(search, None)).unwrap();
@@ -401,7 +401,7 @@ mod tests {
             let change = super::toggle(key, &b, &mut lost).unwrap();
             assert_eq!(change, Change::Removed);
             assert_eq!(searches(key), ["a", "c"]);
-            // Guardar outro no meio do caminho não gasta o que saiu.
+            // Saving another one in between does not use up the one removed.
             super::toggle(key, &of("d", None), &mut lost).unwrap();
             toggle(key, &of("d", None)).unwrap();
             let change = super::toggle(key, &b, &mut lost).unwrap();
@@ -409,7 +409,7 @@ mod tests {
             assert_eq!(load(key).unwrap(), before);
             assert_eq!(lost, None);
         }
-        // O lugar pode não existir mais.
+        // The place may not exist anymore.
         super::toggle(key, &of("c", None), &mut lost).unwrap();
         remove(key, &of("a", None)).unwrap();
         remove(key, &b).unwrap();
@@ -418,7 +418,7 @@ mod tests {
         assert_eq!(remove(key, &b).unwrap(), None);
     }
 
-    /// Cada favorito com a pasta na frente, na ordem em que aparecem.
+    /// Each favorite with its folder in front, in the order they appear.
     fn tree(key: &str) -> String {
         let all = load(key).unwrap();
         let line = |f: &Favorite| format!("{}/{}", f.folder, f.search);
@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn pasta_junta_os_favoritos_e_some_com_o_ultimo() {
+    fn folder_gathers_favorites_and_goes_with_the_last() {
         let key = &TestKey::new("favoritos-pasta").0;
         for search in ["a", "b", "c", "d"] {
             toggle(key, &of(search, None)).unwrap();
@@ -435,16 +435,16 @@ mod tests {
             file(key, &of(search, None), folder).unwrap();
             tree(key)
         };
-        // A pasta nasce no lugar do primeiro, e quem chega depois vai para o fim dela.
+        // The folder is born in the place of the first, and whoever comes later goes to its end.
         assert_eq!(put("b", " Fotos "), "/a Fotos/b /c /d");
         assert_eq!(put("d", "FÓTOS"), "/a Fotos/b Fotos/d /c");
         assert_eq!(put("a", "fotos"), "Fotos/b Fotos/d Fotos/a /c");
-        // Ir de uma pasta para outra, e sair dela, deixam o favorito por perto.
+        // Moving from one folder to another, and leaving it, keep the favorite nearby.
         assert_eq!(put("d", "Contas"), "Fotos/b Fotos/a Contas/d /c");
         assert_eq!(put("b", ""), "Fotos/a /b Contas/d /c");
         assert_eq!(put("d", ""), "Fotos/a /b /d /c");
         assert_eq!(put("outro", "Fotos"), "Fotos/a /b /d /c");
-        // O nome do favorito não se perde no caminho, nem a pasta quando ele muda de nome ou sai sem querer.
+        // The name of the favorite is not lost along the way, nor the folder when it is renamed or removed by accident.
         let a = of("a", None);
         rename(key, &load(key).unwrap()[0], "Praia").unwrap();
         let before = load(key).unwrap();
@@ -457,9 +457,9 @@ mod tests {
     }
 
     #[test]
-    fn pasta_anda_inteira_e_quem_esta_nela_so_la_dentro() {
+    fn folder_moves_whole_and_its_items_only_inside_it() {
         let key = &TestKey::new("favoritos-pasta-ordem").0;
-        // Guardados fora de ordem, como ficariam se uma versão antiga tivesse mexido neles.
+        // Saved out of order, as they would be if an old version had touched them.
         let lines = [
             "all\ta",
             "in\tF\tall\tb",
@@ -487,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn pasta_troca_de_nome_sem_engolir_outra() {
+    fn folder_is_renamed_without_swallowing_another() {
         let key = &TestKey::new("favoritos-pasta-nome").0;
         for (search, folder) in [("a", "Fotos"), ("b", "Contas"), ("c", "Fotos")] {
             toggle(key, &of(search, None)).unwrap();
@@ -501,14 +501,14 @@ mod tests {
         assert_eq!(call("Fotos", "contas"), (false, before.clone()));
         assert_eq!(call("Outra", "Nova"), (false, before.clone()));
         assert_eq!(call("", "Nova"), (false, before));
-        // A mesma pasta escrita de outro jeito é ela mesma.
+        // The same folder written differently is itself.
         assert_eq!(call("Fotos", "FOTOS").1, "FOTOS/a FOTOS/c Contas/b");
         assert_eq!(call("fotos", " Férias ").1, "Férias/a Férias/c Contas/b");
         assert_eq!(call("Férias", ""), (true, "/a /c Contas/b".into()));
     }
 
     #[test]
-    fn guardar_de_novo_tira() {
+    fn saving_again_removes() {
         let key = &TestKey::new("favoritos").0;
         let (big, photos) = (
             of("tamanho:>1gb", None),
@@ -518,10 +518,10 @@ mod tests {
         assert_eq!(toggle(key, &big).unwrap(), Change::Added);
         assert_eq!(toggle(key, &photos).unwrap(), Change::Added);
         assert_eq!(load(key).unwrap(), [big.clone(), photos.clone()]);
-        // A mesma busca em outro filtro é outro favorito.
+        // The same search under another filter is another favorite.
         let videos = of("tamanho:>1gb", Some(Kind::Video));
         assert_eq!(toggle(key, &videos).unwrap(), Change::Added);
-        // Escrita de outro jeito continua a mesma.
+        // Written differently it is still the same.
         let shouted = of("  TAMANHO:>1GB ", None);
         assert_eq!(toggle(key, &shouted).unwrap(), Change::Removed);
         assert_eq!(load(key).unwrap(), [photos.clone(), videos.clone()]);
@@ -531,9 +531,9 @@ mod tests {
     }
 
     #[test]
-    fn lista_cheia_nao_esquece_nenhum() {
+    fn full_list_forgets_none() {
         let key = &TestKey::new("favoritos-cheio").0;
-        // O texto mais comprido que o campo de busca aceita.
+        // The longest text the search field accepts.
         let long = "é".repeat(snout::protocol::MAX_TEXT / 4 - 3);
         let all: Vec<Favorite> = (0..MOST)
             .map(|i| of(&format!("{i:03}{long}"), None))
@@ -543,14 +543,14 @@ mod tests {
         }
         assert_eq!(toggle(key, &of("mais um", None)).unwrap(), Change::Full);
         assert_eq!(load(key).unwrap(), all);
-        // Tirar continua valendo, e abre lugar.
+        // Removing still works, and makes room.
         assert_eq!(toggle(key, &all[3]).unwrap(), Change::Removed);
         assert_eq!(toggle(key, &of("mais um", None)).unwrap(), Change::Added);
         assert_eq!(load(key).unwrap().len(), MOST);
     }
 
     #[test]
-    fn o_que_nao_foi_lido_nao_e_gravado_por_cima() {
+    fn what_was_not_read_is_not_overwritten() {
         let key = TestKey::new("favoritos-estragado");
         key.spoil(NAME);
         let photo = of("foto", None);
@@ -561,11 +561,11 @@ mod tests {
         assert!(shift_folder(&key.0, &photo, true).is_err());
         assert!(file(&key.0, &photo, "x").is_err());
         assert!(rename_folder(&key.0, "x", "y").is_err());
-        assert!(load(&key.0).is_err(), "o que estava lá foi trocado");
+        assert!(load(&key.0).is_err(), "what was there was replaced");
     }
 
     #[test]
-    fn linha_de_outra_versao_fica_no_lugar() {
+    fn line_from_another_version_stays_in_place() {
         let key = &TestKey::new("favoritos-futuro").0;
         let lines = [
             "font\tarial",
@@ -586,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn nomes_no_registro_nao_mudam() {
+    fn names_in_the_registry_do_not_change() {
         let names = [
             (None, "all\tx"),
             (Some(Kind::Folder), "folder\tx"),
@@ -615,7 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn so_o_filtro_ja_vale_e_nada_nao() {
+    fn filter_alone_counts_and_nothing_does_not() {
         assert_eq!(Favorite::new("  ", None), None);
         let videos = of("", Some(Kind::Video));
         assert_eq!(Favorite::decode(&videos.encode()), Some(videos));

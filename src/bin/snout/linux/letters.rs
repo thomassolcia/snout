@@ -1,4 +1,4 @@
-//! As letras: o fontconfig diz em que arquivo está a fonte, o HarfBuzz escolhe e posiciona os desenhos e o FreeType os pinta. São as mesmas três bibliotecas que o GTK usa, chamadas sem nada no meio.
+//! The letters: fontconfig says which file the font is in, HarfBuzz picks and positions the glyphs, and FreeType paints them. They are the same three libraries GTK uses, called with nothing in between.
 
 use super::canvas::{Area, Canvas};
 use super::popup::px;
@@ -52,7 +52,7 @@ struct Sizes {
     descender: c_long,
 }
 
-/// Só o começo da estrutura do FreeType, até onde interessa.
+/// Only the start of the FreeType structure, as far as it matters.
 #[repr(C)]
 struct Face {
     counts: [c_long; 5],
@@ -150,19 +150,19 @@ unsafe extern "C" {
     fn FcFini();
 }
 
-/// O contorno só é ajustado na vertical, que é como o GTK desenha: as letras ficam nítidas sem mudar de largura.
+/// The outline is only hinted vertically, which is how GTK draws: the letters are sharp without changing width.
 const LIGHT: i32 = 1 << 16;
 const RENDER: i32 = 1 << 2;
 const GRAY: u8 = 2;
 
-/// Soltar a lista de fontes enquanto outra thread procura nela derruba o programa. A janela tem uma thread só para isto, mas os testes têm várias.
+/// Releasing the font list while another thread is searching it crashes the program. The window has a single thread for this, but the tests have several.
 static LIST: Mutex<()> = Mutex::new(());
 
-/// O arquivo da fonte `family` que tem `letter`, e qual das que estão dentro dele.
+/// The file of the `family` font that has `letter`, and which of those inside it.
 fn find(family: &str, letter: Option<char>) -> Option<(CString, c_long)> {
     let family = CString::new(family).ok()?;
     let _list = LIST.lock();
-    // SAFETY: os objetos são criados e soltos aqui, e o caminho é copiado antes de soltar quem o guarda.
+    // SAFETY: the objects are created and released here, and the path is copied before releasing what holds it.
     unsafe {
         let pattern = FcNameParse(family.as_ptr());
         if let Some(letter) = letter {
@@ -195,7 +195,7 @@ struct Font {
     size: i32,
 }
 
-/// Um desenho pronto, com o canto dele em relação à ponta da caneta.
+/// A ready glyph, with its corner relative to the tip of the pen.
 struct Glyph {
     left: i32,
     top: i32,
@@ -207,13 +207,13 @@ struct Glyph {
 struct Piece {
     font: usize,
     glyph: u32,
-    /// Em 64 avos de ponto, a partir do começo do texto.
+    /// In 64ths of a pixel, from the start of the text.
     x: i32,
     y: i32,
     cluster: usize,
 }
 
-/// Um texto já medido, para desenhar e para saber onde fica cada letra.
+/// An already measured text, to draw and to know where each letter is.
 #[derive(Default)]
 pub struct Run {
     pieces: Vec<Piece>,
@@ -225,13 +225,13 @@ impl Run {
         self.wide as f32 / 64.0
     }
 
-    /// Onde começa a letra que está na posição `at` do texto.
+    /// Where the letter at position `at` of the text starts.
     pub fn at(&self, at: usize) -> f32 {
         let found = self.pieces.iter().find(|p| p.cluster >= at);
         found.map_or(self.wide(), |p| p.x as f32 / 64.0)
     }
 
-    /// A posição do texto mais perto de `x`, para o clique.
+    /// The position in the text closest to `x`, for clicks.
     pub fn near(&self, x: f32, len: usize) -> usize {
         let ends = self.pieces.iter().map(|p| p.cluster).chain([len]);
         let far = |at: &usize| (self.at(*at) - x).abs();
@@ -239,7 +239,7 @@ impl Run {
     }
 }
 
-/// O peso da letra.
+/// The font weight.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Style {
     #[default]
@@ -247,9 +247,9 @@ pub enum Style {
     Strong,
 }
 
-/// A letra comum numa tela a 100%, em pixels. As outras são uma fração dela, em `design`.
+/// The regular font size on a screen at 100%, in pixels. The others are a fraction of it, in `design`.
 const LETTER: i32 = 13;
-/// Os desenhos prontos ocupam no máximo isto. Uma lista com muitos alfabetos, vista em vários tamanhos, passaria do que o resto do programa inteiro gasta.
+/// The ready glyphs take at most this much. A list with many alphabets, seen at several sizes, would go past what the whole rest of the program uses.
 const MOST_INK: usize = 512 << 10;
 
 pub fn letter(zoom: u32, (up, down): (i32, i32)) -> i32 {
@@ -261,9 +261,9 @@ pub struct Letters {
     buffer: *mut c_void,
     family: String,
     fonts: Vec<Font>,
-    /// A forte, que só é aberta quando alguém a usa.
+    /// The bold one, which is only opened when someone uses it.
     strong: Option<usize>,
-    /// A fonte que tem cada letra que falta na principal. Procurar custa caro e o resultado não muda.
+    /// The font that has each letter missing from the main one. Looking for it is expensive and the result does not change.
     others: HashMap<char, usize>,
     glyphs: HashMap<(usize, i32, u32, u8), Glyph>,
     ink: Vec<u8>,
@@ -272,13 +272,13 @@ pub struct Letters {
 impl Letters {
     pub fn open(family: &str) -> io::Result<Self> {
         let mut library = null_mut();
-        // SAFETY: o endereço recebe a biblioteca, que dura até o fim do programa.
+        // SAFETY: the address receives the library, which lasts until the end of the program.
         if unsafe { FT_Init_FreeType(&mut library) } != 0 {
             return Err(io::Error::other("FreeType"));
         }
         let mut letters = Self {
             library,
-            // SAFETY: a chamada não recebe nada.
+            // SAFETY: the call takes nothing.
             buffer: unsafe { hb_buffer_create() },
             family: family.to_owned(),
             fonts: Vec::new(),
@@ -288,9 +288,9 @@ impl Letters {
             ink: Vec::new(),
         };
         let first = find(family, None).and_then(|path| letters.load(path));
-        // A lista de todas as fontes do computador só volta para a memória se faltar uma letra.
+        // The list of all the computer's fonts only comes back to memory if a letter is missing.
         let list = LIST.lock();
-        // SAFETY: nada do fontconfig ficou guardado, e ninguém mais está nele.
+        // SAFETY: nothing from fontconfig was kept, and nobody else is using it.
         unsafe { FcFini() };
         drop(list);
         first.map(|_| letters).ok_or(io::ErrorKind::NotFound.into())
@@ -301,7 +301,7 @@ impl Letters {
             return Some(at);
         }
         let mut face = null_mut();
-        // SAFETY: o caminho termina em zero, e a fonte só é usada se abriu.
+        // SAFETY: the path is zero-terminated, and the font is only used if it opened.
         unsafe {
             if FT_New_Face(self.library, path.0.as_ptr(), path.1, &mut face) != 0 {
                 return None;
@@ -323,7 +323,7 @@ impl Letters {
         let font = &mut self.fonts[font];
         if font.size != size {
             font.size = size;
-            // SAFETY: a fonte está aberta.
+            // SAFETY: the font is open.
             unsafe {
                 FT_Set_Pixel_Sizes(font.face, 0, size as c_uint);
                 hb_ft_font_changed(font.shaper);
@@ -332,7 +332,7 @@ impl Letters {
     }
 
     fn font_of(&mut self, letter: char, main: usize) -> usize {
-        // SAFETY: a fonte está aberta.
+        // SAFETY: the font is open.
         let has = unsafe { FT_Get_Char_Index(self.fonts[main].face, letter as _) } != 0;
         if has || letter.is_control() {
             return main;
@@ -346,16 +346,16 @@ impl Letters {
         font
     }
 
-    /// Quanto a letra sobe e desce a partir da linha de base.
+    /// How far the letter goes up and down from the baseline.
     pub fn heights(&mut self, size: i32) -> (i32, i32) {
         self.resize(0, size);
-        // SAFETY: a fonte aberta tem as medidas do tamanho escolhido.
+        // SAFETY: the open font has the metrics of the chosen size.
         let sizes = unsafe { &*(*self.fonts[0].face).size };
         let whole = |v: c_long| (v as f32 / 64.0).round() as i32;
         (whole(sizes.ascender), whole(-sizes.descender))
     }
 
-    /// A linha de base de um texto no meio da altura de `area`.
+    /// The baseline of a text at mid-height of `area`.
     pub fn base(&mut self, area: Area, size: i32) -> i32 {
         let (up, down) = self.heights(size);
         area.y + (area.h - up - down) / 2 + up
@@ -384,7 +384,7 @@ impl Letters {
         while start < text.len() {
             let mut letters = text[start..].char_indices();
             let font = self.font_of(letters.next().unwrap().1, main);
-            // Um espaço ou um acento solto não troca de fonte no meio da palavra.
+            // A space or a combining accent does not switch fonts in the middle of a word.
             let end = letters.find(|(_, c)| !c.is_whitespace() && self.font_of(*c, main) != font);
             let end = end.map_or(text.len(), |(at, _)| start + at);
             self.shape(text, start..end, font, size, &mut run);
@@ -395,7 +395,7 @@ impl Letters {
 
     fn shape(&mut self, text: &str, part: Range<usize>, font: usize, size: i32, run: &mut Run) {
         self.resize(font, size);
-        // SAFETY: o pedaço está dentro do texto, e as duas listas têm o tamanho que a biblioteca informa.
+        // SAFETY: the piece is inside the text, and both lists have the size the library reports.
         unsafe {
             hb_buffer_clear_contents(self.buffer);
             let (len, count) = (text.len() as c_int, part.len() as c_int);
@@ -407,7 +407,7 @@ impl Letters {
             let places = hb_buffer_get_glyph_positions(self.buffer, &mut len);
             for at in 0..len as usize {
                 let (info, place) = (&*infos.add(at), &*places.add(at));
-                // As fontes não têm desenho para ela, e cada editor escolhe a largura.
+                // The fonts have no glyph for it, and each editor picks the width.
                 if text.as_bytes()[info.cluster as usize] == b'\t' {
                     run.pieces.push(Piece {
                         font,
@@ -431,7 +431,7 @@ impl Letters {
         }
     }
 
-    /// Desenha com a linha de base em `y`. `color` recebe a posição no texto, para o trecho grifado ter outra cor.
+    /// Draws with the baseline at `y`. `color` gets the position in the text, so the highlighted stretch can have another color.
     pub fn draw(
         &mut self,
         canvas: &mut Canvas,
@@ -446,7 +446,7 @@ impl Letters {
         }
         for piece in &run.pieces {
             let pen = (x * 64.0) as i32 + piece.x;
-            // Quatro posições dentro do ponto bastam para o espaço entre as letras parecer igual.
+            // Four positions inside the pixel are enough for the spacing between letters to look even.
             let (whole, quarter) = (pen >> 6, (pen & 63) >> 4);
             let key = (piece.font, size, piece.glyph, quarter as u8);
             if !self.glyphs.contains_key(&key) {
@@ -481,7 +481,7 @@ impl Letters {
             start,
             end: start,
         };
-        // SAFETY: a fonte está aberta, e o desenho é copiado antes de ela pintar outro.
+        // SAFETY: the font is open, and the glyph is copied before it paints another.
         unsafe {
             FT_Set_Transform(face, null(), &delta);
             let status = FT_Load_Glyph(face, glyph, LIGHT | RENDER);
@@ -502,7 +502,7 @@ impl Letters {
         self.glyphs.insert(key, made);
     }
 
-    /// O maior começo de `text` que cabe em `wide`, com as reticências, e quanto dele sobrou.
+    /// The longest start of `text` that fits in `wide`, with the ellipsis, and how much of it was left.
     pub fn fit(&mut self, text: &str, size: i32, wide: f32) -> (Run, usize) {
         self.fit_as(text, size, wide, Style::Plain)
     }
@@ -522,13 +522,13 @@ impl Letters {
         (self.measure_as(&shown, size, style), end)
     }
 
-    /// Onde começa e acaba cada linha de um texto comprido para caber em `wide`. Quebra entre as palavras e, numa que não cabe sozinha, no meio dela.
+    /// Where each line of a long text starts and ends so it fits in `wide`. It breaks between words and, in one that does not fit by itself, in the middle of it.
     pub fn lines(&mut self, text: &str, size: i32, wide: f32) -> Vec<Range<usize>> {
         let mut out = Vec::new();
         let mut start = 0;
         for whole in text.split('\n') {
             let run = self.measure(whole, size);
-            // De trás para a frente, as letras vêm na ordem da tela e não na do texto.
+            // From back to front, the letters come in screen order and not in text order.
             let mut steps: Vec<(usize, f32)> = Vec::with_capacity(run.pieces.len());
             let ends = run.pieces.iter().skip(1).map(|piece| piece.x);
             for (piece, end) in run.pieces.iter().zip(ends.chain([run.wide])) {
@@ -536,7 +536,7 @@ impl Letters {
             }
             steps.sort_by_key(|step| step.0);
             let (mut from, mut x) = (0, 0.0);
-            // O fim da última palavra, e quanto a linha tinha até ali.
+            // The end of the last word, and how much the line had up to there.
             let mut word = None;
             for (at, step) in steps {
                 let is_gap = whole[at..].starts_with([' ', '\t']);
@@ -556,7 +556,7 @@ impl Letters {
         out
     }
 
-    /// Um nome em até duas linhas, com o trecho dele que está em cada uma. O que não couber na segunda vira reticências.
+    /// A name in up to two lines, with the stretch of it that is on each one. What does not fit on the second becomes an ellipsis.
     pub fn two_lines(&mut self, text: &str, size: i32, wide: f32) -> Vec<(Run, Range<usize>)> {
         let lines = self.lines(text, size, wide);
         let mut out = Vec::new();
@@ -570,7 +570,7 @@ impl Letters {
         out
     }
 
-    /// O texto em linhas que cabem em `wide`, quebrado entre as palavras. As quebras que ele já tem ficam.
+    /// The text in lines that fit in `wide`, broken between words. The breaks it already has stay.
     pub fn wrap(&mut self, text: &str, size: i32, wide: f32) -> Vec<String> {
         let mut out = Vec::new();
         for whole in text.lines() {
@@ -595,7 +595,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn texto_comprido_cabe_com_reticencias() {
+    fn long_text_fits_with_an_ellipsis() {
         let mut letters = Letters::open("sans").unwrap();
         let text = "um nome de arquivo bem comprido, com violão no meio.mkv";
         let whole = letters.measure(text, 13).wide();
@@ -608,13 +608,13 @@ mod tests {
     }
 
     #[test]
-    fn texto_comprido_vira_linhas_sem_perder_nada() {
+    fn long_text_becomes_lines_without_losing_anything() {
         let mut letters = Letters::open("sans").unwrap();
         let long = "x".repeat(300);
         let text = format!("um texto com várias palavras, que não cabe\n\n\tfim {long} e mais");
         for wide in [40.0, 90.0, 200.0, 5000.0] {
             let lines = letters.lines(&text, 13, wide);
-            // Juntas elas são o texto, sem as quebras que ele já tinha.
+            // Together they are the text, without the breaks it already had.
             let whole: String = lines.iter().map(|line| &text[line.clone()]).collect();
             assert_eq!(whole, text.replace('\n', ""), "{wide}");
             for line in &lines {
@@ -630,14 +630,14 @@ mod tests {
         assert_eq!((lines.len(), lines[1].len()), (3, 0));
         let only = |lines: Vec<Range<usize>>, one| assert_eq!(lines, std::slice::from_ref(&one));
         only(letters.lines("", 13, 50.0), 0..0);
-        // Uma palavra só passa para a outra linha se não couber nesta.
+        // A word only moves to the next line if it does not fit on this one.
         let whole = letters.measure("uma duas", 13).wide();
         only(letters.lines("uma duas", 13, whole), 0..8);
         assert_eq!(letters.lines("uma duas", 13, whole - 1.0), [0..4, 4..8]);
     }
 
     #[test]
-    fn nome_ocupa_no_maximo_duas_linhas() {
+    fn name_takes_at_most_two_lines() {
         let mut letters = Letters::open("sans").unwrap();
         let mut parts = |name: &str| -> Vec<Range<usize>> {
             let lines = letters.two_lines(name, 13, 100.0);
@@ -653,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn clique_cai_na_letra_mais_perto() {
+    fn click_lands_on_the_closest_letter() {
         let mut letters = Letters::open("sans").unwrap();
         let text = "violão";
         let run = letters.measure(text, 16);

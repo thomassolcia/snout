@@ -1,9 +1,9 @@
-//! O `snout-cli` de verdade, conversando com um serviço de faz de conta sobre uma pasta criada para isto.
+//! The real `snout-cli`, talking to a pretend service over a folder created for this.
 
 #![cfg(all(windows, debug_assertions))]
 
-#[path = "comum/pasta.rs"]
-mod pasta;
+#[path = "common/folder.rs"]
+mod folder;
 
 use snout::protocol::Search;
 use snout::saved::Lent;
@@ -26,12 +26,12 @@ impl Place {
         _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join("sub pasta")).unwrap();
         let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-        std::fs::copy(samples.join("foto.jpg"), folder.join("praia.jpg")).unwrap();
+        std::fs::copy(samples.join("photo.jpg"), folder.join("praia.jpg")).unwrap();
         std::fs::write(folder.join("ação.txt"), "a nota fiscal da ação").unwrap();
         std::fs::write(folder.join("vazio.txt"), "").unwrap();
         std::fs::write(folder.join(r"sub pasta\nota.txt"), "x".repeat(5000)).unwrap();
         Self {
-            // Os caminhos do índice são os do disco, e a pasta temporária pode ter vindo com o nome curto.
+            // The index paths are the disk's, and the temporary folder may have come with the short name.
             folder: std::fs::canonicalize(folder).unwrap(),
             pipe: format!(r"\\.\pipe\{name}"),
         }
@@ -39,7 +39,7 @@ impl Place {
 
     fn serve(self) -> Self {
         let (folder, pipe) = (self.path("").into(), self.pipe.clone());
-        std::thread::spawn(move || pasta::serve(folder, &pipe, |_| {}).unwrap());
+        std::thread::spawn(move || folder::serve(folder, &pipe, |_| {}).unwrap());
         while !Path::new(&self.pipe).exists() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -53,12 +53,12 @@ impl Place {
             .to_owned()
     }
 
-    /// O código com que ele terminou e o que escreveu. As pastas fora da busca de quem roda os testes não contam.
+    /// The code it ended with and what it wrote. The folders left out of the search of whoever runs the tests don't count.
     fn ask(&self, words: &[&str]) -> (i32, String) {
         let done = Command::new(PROGRAM)
             .args(["-utf8", "-all", "-path", &self.path("")])
             .args(words)
-            .env("SNOUT_CANAL_DO_TESTE", &self.pipe)
+            .env("SNOUT_TEST_PIPE", &self.pipe)
             .output()
             .unwrap();
         let said = if done.stdout.is_empty() {
@@ -86,7 +86,7 @@ impl Drop for Place {
 }
 
 #[test]
-fn busca_no_terminal_responde_como_a_janela() {
+fn terminal_search_answers_like_the_window() {
     let place = Place::new("busca").serve();
     let files = ["ação.txt", "praia.jpg", "vazio.txt"].map(|name| place.path(name));
     let nota = place.path(r"sub pasta\nota.txt");
@@ -103,7 +103,7 @@ fn busca_no_terminal_responde_como_a_janela() {
     let size = place.lines(&["-get-total-size", "ext:txt"]);
     assert_eq!(size, [(5000 + "a nota fiscal da ação".len()).to_string()]);
 
-    // Uma busca que não acha nada só é um erro para quem disse que é.
+    // A search that finds nothing is only an error to whoever said it is.
     assert_eq!(place.ask(&["não existe"]), (0, String::new()));
     assert_eq!(place.ask(&["não existe", "-no-result-error"]).0, 9);
     assert_eq!(place.ask(&["-cor"]).0, 6);
@@ -124,7 +124,7 @@ fn busca_no_terminal_responde_como_a_janela() {
 }
 
 #[test]
-fn terminal_abre_os_arquivos_quando_a_busca_pede() {
+fn terminal_opens_the_files_when_the_search_asks() {
     let place = Place::new("dentro").serve();
     let photo = place.path("praia.jpg");
     assert_eq!(
@@ -133,7 +133,7 @@ fn terminal_abre_os_arquivos_quando_a_busca_pede() {
     );
     assert_eq!(place.lines(&["width:48"]), [photo.as_str()]);
     assert_eq!(place.lines(&["-get-result-count", "width:48"]), ["1"]);
-    // Os que não têm a propriedade ficam no fim, e as colunas acompanham cada linha.
+    // The ones that don't have the property go to the end, and the columns go along with each row.
     let sorted = place.lines(&["-sort", "width", "-csv", "-name", "-width", "/a-d"]);
     assert_eq!(sorted[..2], ["name,Snout.Width", "praia.jpg,48"]);
     assert_eq!(sorted.len(), 5);
@@ -146,7 +146,7 @@ fn terminal_abre_os_arquivos_quando_a_busca_pede() {
 }
 
 #[test]
-fn lista_guardada_responde_sem_o_servico_e_sem_o_disco() {
+fn saved_list_answers_without_the_service_and_the_disk() {
     let place = Place::new("lista").serve();
     let list = place.path("lista.efu");
     assert_eq!(
@@ -154,7 +154,7 @@ fn lista_guardada_responde_sem_o_servico_e_sem_o_disco() {
         (0, String::new())
     );
     let raw = std::fs::read_to_string(&list).unwrap();
-    // O Everything lê a primeira coluna pelo nome, e a marca de UTF-8 grudaria nele.
+    // Everything reads the first column by name, and the UTF-8 mark would stick to it.
     assert!(raw.starts_with("Filename,Size,"), "{raw}");
     let before = place.lines(&["-csv", "/a-d"]);
     std::fs::remove_file(place.path("praia.jpg")).unwrap();
@@ -162,7 +162,7 @@ fn lista_guardada_responde_sem_o_servico_e_sem_o_disco() {
         let done = Command::new(PROGRAM)
             .args(["-utf8", "-filelist", &list])
             .args(words)
-            .env("SNOUT_CANAL_DO_TESTE", r"\\.\pipe\canal-que-nao-existe")
+            .env("SNOUT_TEST_PIPE", r"\\.\pipe\canal-que-nao-existe")
             .output()
             .unwrap();
         let text = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
@@ -182,9 +182,9 @@ fn lista_guardada_responde_sem_o_servico_e_sem_o_disco() {
     assert!(code == 1 && text.contains("lista.efu"), "{text}");
 }
 
-/// A janela não tem o motor da busca, e pede ao `snout-cli` que atenda a lista dela.
+/// The window doesn't have the search engine, and asks `snout-cli` to serve its list.
 #[test]
-fn lista_de_uma_janela_e_atendida_ate_ela_fechar() {
+fn list_of_a_window_is_served_until_it_closes() {
     let place = Place::new("emprestada");
     let list = place.folder.join("lista ação.efu");
     std::fs::write(
@@ -208,11 +208,11 @@ fn lista_de_uma_janela_e_atendida_ate_ela_fechar() {
     drop(lent);
     let start = std::time::Instant::now();
     while index.exists() {
-        assert!(start.elapsed().as_secs() < 20, "o processo não terminou");
+        assert!(start.elapsed().as_secs() < 20, "the process did not end");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 
-    // O motivo de não abrir chega inteiro a quem pediu.
+    // The reason it didn't open arrives whole to whoever asked.
     let kind = |path: &Path| Lent::open(Path::new(PROGRAM), path).err().unwrap().kind();
     assert_eq!(kind(&place.folder.join("outra.efu")), ErrorKind::NotFound);
     std::fs::write(&list, "qualquer coisa").unwrap();
@@ -220,7 +220,7 @@ fn lista_de_uma_janela_e_atendida_ate_ela_fechar() {
 }
 
 #[test]
-fn sem_servico_ele_diz_e_termina() {
+fn without_service_it_says_so_and_ends() {
     let place = Place::new("sozinho");
     let (code, said) = place.ask(&["foto"]);
     assert_eq!(code, 8);

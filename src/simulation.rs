@@ -1,6 +1,6 @@
-//! Disco de mentira para testar o motor inteiro: varredura, busca, ordenação, diário e fusão.
+//! A fake disk to test the whole engine: scan, search, sorting, journal and merge.
 //!
-//! O disco muda ao acaso (com sementes fixas) e o catálogo acompanha em pedaços, quase sempre consultando um estado mais novo que a linha do diário em mãos, como acontece no Windows. O resultado é comparado com uma listagem direta do disco.
+//! The disk changes at random (with fixed seeds) and the catalog follows in pieces, almost always looking at a state newer than the journal line in hand, as happens on Windows. The result is compared with a direct listing of the disk.
 
 use crate::build::{Builder, Data, EPOCH, Entry, Moment};
 use crate::calendar::{self, Calendar, Day, Habits};
@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as Atomic};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// A busca de verdade, com o texto dela passado para o sistema em que o teste roda.
+/// The real search, with its text converted to the system the test runs on.
 struct Query;
 
 impl Query {
@@ -53,10 +53,10 @@ impl Query {
 }
 
 const ROOT: u32 = 5;
-/// 31/12/2023. Cada mudança no disco anda quase três horas, para a busca por data ter dias e meses diferentes.
+/// December 31, 2023. Each change on the disk advances almost three hours, so the search by date has different days and months.
 const START: u64 = EPOCH + 1_704_000_000;
 const TICK: u64 = 10_007;
-/// Pasta interna do NTFS para onde vai o que foi apagado com alguém ainda usando.
+/// NTFS internal folder where what was deleted while someone was still using it goes.
 const HIDDEN: u32 = 11;
 const NAMES: &[&str] = &[
     "a",
@@ -110,18 +110,18 @@ struct Disk {
     nodes: BTreeMap<u32, Node>,
     sequences: HashMap<u32, u16>,
     journal: Vec<Change>,
-    /// Tudo o que já passou pelo diário, e a sequência que o registro da pasta tinha na hora.
+    /// Everything that has gone through the journal, and the sequence the folder's record had at the time.
     past: Vec<(Change, u16)>,
-    /// A data da última linha do diário já entregue sobre cada registro e sequência.
+    /// The date of the last journal line already delivered about each record and sequence.
     seen: HashMap<(u32, u16), u32>,
     seed: u64,
     clock: u64,
 }
 
-/// Caminho, se é pasta, tamanho, data de modificação e o resto: criação, acesso, a mudança que o Snout viu e atributos.
+/// Path, whether it is a folder, size, modification date and the rest: creation, access, the change Snout saw and attributes.
 type Row = (String, bool, u64, u32, [u32; 4]);
 
-/// Sem diário, a mudança tem a data de quando o disco foi lido, e o disco daqui não sabe qual foi. Há um teste só para ela.
+/// Without a journal, the change has the date of when the disk was read, and the disk here doesn't know which that was. There is a test just for it.
 const WALKED: &str = "E:";
 
 fn rest(path: &str, data: &Data) -> [u32; 4] {
@@ -169,7 +169,7 @@ impl Disk {
         ((self.seed >> 33) % limit as u64) as usize
     }
 
-    /// Criar, renomear ou apagar muda a data da pasta, mas o diário não traz linha nenhuma sobre ela.
+    /// Creating, renaming or deleting changes the folder's date, but the journal brings no line about it.
     fn log(&mut self, record: u32, parent: u32, name: &str, reason: u32) {
         if ![DATA_EXTEND, BASIC_INFO_CHANGE].contains(&reason) {
             self.clock += TICK;
@@ -193,7 +193,7 @@ impl Disk {
         self.journal.push(change);
     }
 
-    /// As próximas linhas do diário.
+    /// The next journal lines.
     fn take(&mut self, count: usize) -> Vec<Change> {
         let out: Vec<Change> = self.journal.drain(..count).collect();
         for c in &out {
@@ -234,13 +234,13 @@ impl Disk {
         let Some((parent, name)) = self.free_place() else {
             return;
         };
-        // O NTFS reaproveita o menor registro livre, e é isso que confunde quem não olha a sequência.
+        // NTFS reuses the lowest free record, and that is what confuses whoever doesn't look at the sequence.
         let record = (24..).find(|r| !self.nodes.contains_key(r)).unwrap();
         let sequence = self.sequences.entry(record).or_insert(0);
         *sequence += 1;
         let sequence = *sequence;
         let is_dir = self.random(3) == 0;
-        // Um tamanho que se repete bastante, para haver arquivos iguais em pastas diferentes.
+        // A size that repeats a lot, so there are equal files in different folders.
         let size = match self.random(5000) as u64 {
             _ if is_dir => 0,
             size if size % 4 == 0 => 1234,
@@ -269,7 +269,7 @@ impl Disk {
         [0x20, 0x20, 0x20, 0, 0x22, 0x21, 0x27, 0x2020][self.random(8)]
     }
 
-    /// Trocar uma data ou um atributo, sem mexer no conteúdo.
+    /// Changing a date or an attribute, without touching the contents.
     fn touch(&mut self) {
         let is_dir = self.random(2) == 0;
         let Some(record) = self.pick(is_dir) else {
@@ -334,7 +334,7 @@ impl Disk {
         self.log(record, parent, name, RENAME_NEW_NAME);
     }
 
-    /// Salvamento seguro de editores: grava ao lado, tira o original do caminho e põe o novo no lugar.
+    /// Editors' safe save: writes beside it, moves the original out of the way and puts the new one in place.
     fn safe_save(&mut self) {
         let Some(old) = self.pick(false) else { return };
         let (parent, name) = self.nodes[&old].links[0].clone();
@@ -418,7 +418,7 @@ impl Disk {
         self.unlink(folder, 0);
     }
 
-    /// Apagar com o arquivo ainda aberto: ele sai da pasta na hora, mas o registro só some depois.
+    /// Deleting with the file still open: it leaves the folder right away, but the record only goes later.
     fn delete_in_use(&mut self) {
         let is_dir = self.random(2) == 0;
         let Some(record) = self.pick(is_dir).filter(|r| *r != ROOT) else {
@@ -520,7 +520,7 @@ impl Disk {
         rows
     }
 
-    /// O que uma leitura pasta por pasta traria.
+    /// What a folder by folder read would bring.
     fn listing(&self) -> Listing {
         let mut out = Listing::default();
         let item = |parent, name, node: &'_ Node| listing::Item {
@@ -544,19 +544,19 @@ impl Disk {
         out
     }
 
-    /// Um índice só com este disco, lido desse jeito.
+    /// An index with only this disk, read that way.
     fn fresh(&self) -> Fresh {
         Fresh::of(&self.listing(), temp_index(), VolumeInfo::default()).unwrap()
     }
 
-    /// Registros como estariam no disco, com hard links extras num registro de continuação.
+    /// Records as they would be on the disk, with extra hard links in an extension record.
     fn scan(&mut self, builder: &mut Builder, volume: u8) {
         let mut scanner = Scanner::new(builder, volume, self.label, 100);
-        // O que ainda está no diário volta por ele depois da varredura.
+        // What is still in the journal comes back through it after the scan.
         scanner.note(&self.journal);
         let lines = self.journal.iter();
         self.seen = lines.map(|c| ((c.record, c.sequence), c.time)).collect();
-        // Os arquivos internos do NTFS estão na MFT como os outros e não podem aparecer.
+        // The internal NTFS files are in the MFT like the others and must not show up.
         for (record, name, is_dir) in [
             (0, "$MFT", false),
             (6, "$Bitmap", false),
@@ -591,7 +591,7 @@ impl Disk {
                 other = other.link(*parent as u64, name, 1);
             }
             let has_more = node.links.len() > 1;
-            // A continuação pode vir antes ou depois do registro principal.
+            // The extension can come before or after the base record.
             if has_more && record % 2 == 0 {
                 scanner.record(extra as u64, &mut other.on_disk());
                 scanner.record(*record as u64, &mut main.on_disk());
@@ -621,7 +621,7 @@ pub(crate) fn temp_index() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Atomic::Relaxed);
     let path = std::env::temp_dir().join(format!("snout-teste-{}-{n}.snout", std::process::id()));
-    // O Windows reaproveita os números de processo, e uma rodada que falhou não apaga o que criou.
+    // Windows reuses process numbers, and a run that failed doesn't delete what it created.
     _ = std::fs::remove_file(&path);
     path
 }
@@ -643,7 +643,7 @@ fn row(catalog: &Catalog, item: u32) -> Row {
     (path, catalog.is_dir(item), data.size, data.modified, rest)
 }
 
-/// Pasta e nome de um caminho, para conferir a ordem.
+/// Folder and name of a path, to check the order.
 fn split(path: &str) -> (Vec<&str>, &str) {
     let mut parts: Vec<&str> = path.split('\\').collect();
     let name = parts.pop().unwrap();
@@ -661,7 +661,7 @@ fn cmp_folders(a: &[&str], b: &[&str]) -> Ordering {
         .unwrap_or(a.len().cmp(&b.len()))
 }
 
-/// Quinta-feira, 01/02/2024, num fuso sem diferença nenhuma.
+/// Thursday, February 1, 2024, in a time zone with no offset at all.
 fn thursday() -> Calendar {
     let today = calendar::day(2024, 2, 1).unwrap();
     Calendar::fixed(today, Habits::default())
@@ -727,7 +727,10 @@ fn check_limits(catalog: &Catalog, expected: &[Row], context: &str) {
             found.sort();
             let is_kind = |r: &Row| kind.is_none_or(|kind| group(r).0 == kind);
             let wanted = expected.iter().filter(|r| is_kind(r) && rule(r));
-            assert!(found.iter().eq(wanted), "{context}, busca {text}, {kind:?}");
+            assert!(
+                found.iter().eq(wanted),
+                "{context}, search {text}, {kind:?}"
+            );
             assert_eq!(
                 catalog.space(&hits),
                 space_by_hand(catalog, &hits),
@@ -737,7 +740,7 @@ fn check_limits(catalog: &Catalog, expected: &[Row], context: &str) {
     }
 }
 
-/// Um nome inteiro com `*` e `?`, letra por letra.
+/// A whole name with `*` and `?`, letter by letter.
 fn is_like(pattern: &str, name: &str) -> bool {
     let mut rest = pattern.chars();
     match (rest.next(), name.chars().next()) {
@@ -753,16 +756,16 @@ fn is_like(pattern: &str, name: &str) -> bool {
     }
 }
 
-/// Pastas e nome no fim de um caminho, cada parte por inteiro.
+/// Folders and name at the end of a path, each part in full.
 fn ends_like(path: &[&str], parts: &[&str]) -> bool {
     let tail = path.len().checked_sub(parts.len()).map(|at| &path[at..]);
     tail.is_some_and(|tail| parts.iter().zip(tail).all(|(p, name)| is_like(p, name)))
 }
 
-/// Uma busca montada ao acaso. Os termos são posições numa lista de fora.
+/// A search put together at random. The terms are positions in an outside list.
 enum Wish {
     Term(usize),
-    /// Exigências, cada uma com as suas opções, e as que valem ao contrário.
+    /// Requirements, each with its options, and the ones that apply reversed.
     Group(Vec<Vec<(bool, Wish)>>),
 }
 
@@ -787,7 +790,7 @@ impl Wish {
         self.show_as(term, &|_| "")
     }
 
-    /// Com o que vem antes de cada grupo e vale para tudo o que há nele.
+    /// With what comes before each group and applies to everything in it.
     fn show_as(
         &self,
         term: &dyn Fn(usize) -> &'static str,
@@ -809,7 +812,7 @@ impl Wish {
         }
     }
 
-    /// As posições dos termos usados.
+    /// The positions of the terms used.
     fn terms(&self) -> BTreeSet<usize> {
         match self {
             Self::Term(at) => BTreeSet::from([*at]),
@@ -831,12 +834,12 @@ impl Wish {
     }
 }
 
-/// O nome como está no disco.
+/// The name as it is on disk.
 fn raw(row: &Row) -> &str {
     split(&row.0).1
 }
 
-/// Buscas montadas ao acaso com `|`, `!`, grupos, curingas e extensões, contra a conferência direta de cada termo.
+/// Searches put together at random with `|`, `!`, groups, wildcards and extensions, against the direct check of each term.
 fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
     type Rule = fn(&Row, &[&str], &str) -> bool;
     let terms: [(&str, Rule); 96] = [
@@ -1003,7 +1006,7 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
         .collect();
     let mut dice = Disk::new("X:", expected.len() as u64 * 31 + catalog.pending() as u64);
     for round in 0..terms.len() + 40 {
-        // Cada termo sozinho uma vez, e depois até três exigências com até três opções, algumas delas um grupo.
+        // Each term alone once, and then up to three requirements with up to three options, some of them a group.
         let (text, wish) = loop {
             let wish = if round < terms.len() {
                 Wish::Term(round)
@@ -1014,7 +1017,7 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
             if Query::read(&text, &thursday()).unclear().is_none() {
                 break (text, wish);
             }
-            // Só pode ser recusada a que passa do limite de expressões.
+            // Only one that goes past the limit of expressions can be refused.
             assert!(wish.terms().len() > 16, "{text}");
         };
         let kind = [None, None, Some(Kind::Folder), Some(Kind::Picture)][round % 4];
@@ -1033,7 +1036,7 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
         let missing: Vec<&&Row> = wanted.iter().filter(|r| !found.contains(r)).collect();
         assert!(
             extra.is_empty() && missing.is_empty() && found.len() == wanted.len(),
-            "{context}, busca {text}, {kind:?}: a mais {extra:?}, faltando {missing:?}"
+            "{context}, search {text}, {kind:?}: extra {extra:?}, missing {missing:?}"
         );
         assert_eq!(
             catalog.space(&hits),
@@ -1043,7 +1046,7 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
     }
 }
 
-/// Uma busca que abre os arquivos é dividida entre o serviço e quem os abre. O que os dois acham juntos precisa ser o que a busca inteira diz, e o que não dá para dividir precisa ser recusado. Aqui o que há dentro de cada item é o próprio nome dele, e aí o serviço sozinho sabe a resposta certa.
+/// A search that opens the files is divided between the service and whoever opens them. What the two find together must be what the whole search says, and what can't be divided must be refused. Here what is inside each item is its own name, and then the service alone knows the right answer.
 fn check_divided(catalog: &Catalog, context: &str) {
     let terms = [
         ("b", "b"),
@@ -1072,7 +1075,7 @@ fn check_divided(catalog: &Catalog, context: &str) {
     };
     let mut dice = Disk::new("X:", catalog.pending() as u64 * 7 + 3);
     let (mut good, mut round) = (0, 0);
-    // A maioria das montadas ao acaso mistura os dois lados e é recusada.
+    // Most of the ones put together at random mix the two sides and are refused.
     while good < 50 {
         let wish = if round < terms.len() {
             Wish::Term(round)
@@ -1080,7 +1083,7 @@ fn check_divided(catalog: &Catalog, context: &str) {
             Wish::any(&mut dice, terms.len(), 2)
         };
         round += 1;
-        assert!(round < 5000, "quase tudo é recusado: {good}");
+        assert!(round < 5000, "almost everything is refused: {good}");
         let words = |group: &Wish| ["", "case:", "arquivo:"][group.terms().len() % 3];
         let text = wish.show_as(&|at| terms[at].0, &words);
         let whole = wish.show_as(&|at| terms[at].1, &words);
@@ -1108,21 +1111,21 @@ fn check_divided(catalog: &Catalog, context: &str) {
             });
         }
         let is_same = found == page(&whole);
-        assert!(is_same, "{context}, {text}, dividida em {}", parts.rest);
+        assert!(is_same, "{context}, {text}, split into {}", parts.rest);
     }
 }
 
-/// Quantas o caminho inteiro tem.
+/// How many the whole path has.
 fn reach(row: &Row) -> usize {
     row.0.encode_utf16().count()
 }
 
-/// Quantas letras de 16 bits o nome tem.
+/// How many 16-bit units the name has.
 fn units(row: &Row) -> usize {
     raw(row).encode_utf16().count()
 }
 
-/// O que se pede das pastas pelo que há nelas, contra uma volta pelos vizinhos de cada uma.
+/// What is asked of folders by what is in them, against a round through each one's neighbors.
 fn check_inside(catalog: &Catalog, expected: &[Row], context: &str) {
     let mut inside: HashMap<&str, Vec<&Row>> = HashMap::new();
     for row in expected {
@@ -1256,11 +1259,11 @@ fn check_inside(catalog: &Catalog, expected: &[Row], context: &str) {
         let mut found: Vec<Row> = items.map(|i| row(catalog, i)).collect();
         found.sort();
         let wanted = expected.iter().filter(|r| rule(r));
-        assert!(found.iter().eq(wanted), "{context}, busca {text}");
+        assert!(found.iter().eq(wanted), "{context}, search {text}");
     }
 }
 
-/// O que se liga no menu vale para a busca inteira, e acha o mesmo que as palavras escritas em volta dela.
+/// What is turned on in the menu applies to the whole search, and finds the same as the words written around it.
 fn check_manners(catalog: &Catalog, expected: &[Row], context: &str) {
     let texts = [
         "Foto",
@@ -1281,7 +1284,7 @@ fn check_manners(catalog: &Catalog, expected: &[Row], context: &str) {
             let on = Query::read_as(text, manners, &thursday());
             let spelled = manners.spelled(text);
             let off = Query::read(&spelled, &thursday());
-            // Um curinga sozinho no começo não é uma expressão.
+            // A lone wildcard at the start is not an expression.
             let is_wrong = manners.has(Manner::Regex) && text == "*.JPG";
             assert_eq!(on.unclear().is_some(), is_wrong, "{text}, {manners:?}");
             assert_eq!(off.unclear().is_some(), is_wrong, "{spelled}");
@@ -1294,11 +1297,11 @@ fn check_manners(catalog: &Catalog, expected: &[Row], context: &str) {
     assert_eq!(found(&on).len(), wanted);
 }
 
-/// Algumas pastas do disco, um disco inteiro e coisas que não são pasta nenhuma.
+/// Some folders of the disk, a whole disk and things that are no folder at all.
 fn some_folders(expected: &[Row], seed: usize) -> Vec<Vec<String>> {
     let folders: Vec<&Row> = expected.iter().filter(|r| r.1).collect();
     let folder = |at: usize| folders[(seed + at * 7) % folders.len()].0.clone();
-    // Um arquivo sem pasta de mesmo nome ao lado, nem com outras maiúsculas: essa seria achada no lugar dele.
+    // A file with no folder of the same name beside it, not even with other letter case: that one would be found instead.
     let is_alone = |r: &&Row| {
         let is_same = |f: &&Row| f.0.to_lowercase() == r.0.to_lowercase();
         !r.1 && !folders.iter().any(is_same)
@@ -1325,7 +1328,7 @@ fn is_under(path: &str, folder: &str) -> bool {
 
 fn check_without(catalog: &Catalog, expected: &[Row], context: &str) {
     for without in some_folders(expected, expected.len() + catalog.pending()) {
-        // Um arquivo ou um caminho que não existe não tiram nada.
+        // A file or a path that doesn't exist removes nothing.
         let is_folder = |path: &&String| {
             let path = path.trim_end_matches('\\');
             expected.iter().any(|r| r.1 && r.0 == path)
@@ -1345,7 +1348,10 @@ fn check_without(catalog: &Catalog, expected: &[Row], context: &str) {
                 .into_iter()
                 .map(|i| row(catalog, i))
                 .collect();
-            assert_eq!(found, wanted, "{context}, busca {text} sem {without:?}");
+            assert_eq!(
+                found, wanted,
+                "{context}, search {text} without {without:?}"
+            );
             assert_eq!(catalog.space(&some), space_by_hand(catalog, &some));
             let mut sorted: Vec<Row> = catalog
                 .sorted(&some, Order::Path)
@@ -1359,7 +1365,7 @@ fn check_without(catalog: &Catalog, expected: &[Row], context: &str) {
     }
 }
 
-/// O espaço dos achados do jeito demorado: sobe pasta por pasta e pula o item se alguma delas também foi achada.
+/// The space of the hits the slow way: goes up folder by folder and skips the item if any of them was also found.
 fn space_by_hand(catalog: &Catalog, hits: &Hits) -> u64 {
     let items = hits.page(0..hits.len());
     let found: HashSet<u32> = items.iter().copied().collect();
@@ -1377,7 +1383,7 @@ fn space_by_hand(catalog: &Catalog, hits: &Hits) -> u64 {
     alone.map(|item| catalog.data(*item).0).sum()
 }
 
-/// Tipo e extensão de uma linha, que é por onde as duas ordens de grupo começam.
+/// Kind and extension of a row, which is where the two group orders start.
 fn group(row: &Row) -> (Kind, Vec<u8>) {
     let name = folded(split(&row.0).1.as_bytes());
     if row.1 {
@@ -1387,10 +1393,10 @@ fn group(row: &Row) -> (Kind, Vec<u8>) {
     (Kind::of(false, &extension), extension)
 }
 
-/// Os repetidos de cada busca, contra uma contagem direta entre o que o resto dela acha. Diz quantos apareceram, para o teste saber se chegou a cobrar alguma coisa.
+/// The duplicates of each search, against a direct count among what the rest of it finds. Says how many showed up, so the test knows whether it got to check anything.
 fn check_repeated(catalog: &Catalog, expected: &[Row], context: &str) -> usize {
     type Rule = fn(&Row, bool, bool) -> bool;
-    // A linha, se há outra com o mesmo nome e se há outra com o mesmo nome e tamanho.
+    // The row, whether there is another with the same name and whether there is another with the same name and size.
     let lates: [(&str, Rule); 9] = [
         ("repetidos:", |_, _, both| both),
         ("repetidos:nome", |_, name, _| name),
@@ -1442,7 +1448,7 @@ fn check_repeated(catalog: &Catalog, expected: &[Row], context: &str) -> usize {
             let found = search(&text);
             assert!(
                 found.iter().eq(wanted.iter().copied()),
-                "{context}, busca {text}, {kind:?} sem {without:?}: {found:#?} em vez de {wanted:#?}"
+                "{context}, search {text}, {kind:?} without {without:?}: {found:#?} instead of {wanted:#?}"
             );
         }
         count += both.values().filter(|n| **n > 1).count();
@@ -1450,7 +1456,7 @@ fn check_repeated(catalog: &Catalog, expected: &[Row], context: &str) -> usize {
     count
 }
 
-/// Os arquivos iguais em cada coisa que se pode comparar, com nomes iguais ou não.
+/// The files equal in each thing that can be compared, with equal names or not.
 fn check_alike(catalog: &Catalog, context: &str) {
     type Key = (Vec<u8>, Vec<u8>, u64, u32);
     let label = |r: &Row| r.4[3].to_string().into_bytes();
@@ -1511,7 +1517,7 @@ fn check_alike(catalog: &Catalog, context: &str) {
     }
 }
 
-/// Quais grupos de iguais aparecem e quantos de cada um, contra os grupos feitos à mão.
+/// Which groups of equals show and how many of each, against the groups made by hand.
 fn check_groups(catalog: &Catalog, expected: &[Row], context: &str) {
     type Key = (Vec<u8>, u64);
     let name = |r: &Row| folded(raw(r).as_bytes());
@@ -1562,7 +1568,7 @@ fn check_groups(catalog: &Catalog, expected: &[Row], context: &str) {
                 let found = search(&format!("{rest} {text}"));
                 assert!(found.iter().eq(wanted), "{context}, {text} {rest}");
             }
-            // Qual dos iguais fica é escolha da busca, mas é sempre um de cada grupo.
+            // Which of the equals stays is the search's choice, but it is always one of each group.
             let repeated = groups.values().filter(|group| group.len() > 1).count();
             for (text, count) in [
                 (format!("distintos:{same}"), groups.len()),
@@ -1582,7 +1588,7 @@ fn check_groups(catalog: &Catalog, expected: &[Row], context: &str) {
     assert_eq!(search("cópias:>2"), search("repetidos: cópias:>2"));
 }
 
-/// Confere tudo e devolve quantos grupos de repetidos havia.
+/// Checks everything and returns how many groups of duplicates there were.
 fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
     let mut expected: Vec<Row> = disks.iter().flat_map(Disk::rows).collect();
     expected.sort();
@@ -1597,9 +1603,9 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
     let missing: Vec<&Row> = expected.iter().filter(|r| !found.contains(r)).collect();
     assert!(
         extra.is_empty() && missing.is_empty(),
-        "{context}: a mais {extra:?}, faltando {missing:?}"
+        "{context}: extra {extra:?}, missing {missing:?}"
     );
-    assert_eq!(found.len(), expected.len(), "{context}: item repetido");
+    assert_eq!(found.len(), expected.len(), "{context}: repeated item");
     check_limits(catalog, &expected, context);
     check_mixed(catalog, &expected, context);
     check_divided(catalog, context);
@@ -1652,11 +1658,11 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
             })
         };
         let wanted: Vec<&Row> = expected.iter().filter(matches).collect();
-        assert_eq!(hits.len(), wanted.len(), "{context}, busca {text}");
+        assert_eq!(hits.len(), wanted.len(), "{context}, search {text}");
         assert_eq!(
             catalog.space(&hits),
             space_by_hand(catalog, &hits),
-            "{context}, espaço de {text}"
+            "{context}, space of {text}"
         );
         for kind in Kind::ALL {
             let hits = catalog.search(&Query::parse(text).only(Some(kind)));
@@ -1669,7 +1675,7 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
             let wanted = wanted.iter().filter(|r| group(r).0 == kind);
             assert!(
                 found.iter().eq(wanted.copied()),
-                "{context}, busca {text}, tipo {kind:?}"
+                "{context}, search {text}, kind {kind:?}"
             );
             assert_eq!(catalog.space(&hits), space_by_hand(catalog, &hits));
         }
@@ -1703,11 +1709,11 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
             });
             assert!(
                 in_order,
-                "{context}, busca {text}, ordem {order:?}: {rows:#?}"
+                "{context}, search {text}, order {order:?}: {rows:#?}"
             );
             let mut rows: Vec<&Row> = rows.iter().collect();
             rows.sort();
-            assert_eq!(rows, wanted, "{context}, busca {text}, ordem {order:?}");
+            assert_eq!(rows, wanted, "{context}, search {text}, order {order:?}");
         }
         let all = hits.page(0..hits.len());
         for start in [0, 1, all.len() / 2, all.len()] {
@@ -1724,12 +1730,12 @@ fn run(seed: u64, steps: usize) {
     let mut builder = Builder::default();
     for (volume, disk) in disks.iter_mut().enumerate() {
         disk.scan(&mut builder, volume as u8);
-        // Parte do que já foi lido na varredura volta pelo diário, como quando o disco muda durante a leitura.
+        // Part of what was already read in the scan comes back through the journal, as when the disk changes during the reading.
         disk.journal.drain(..30.min(disk.journal.len()));
     }
     builder.finish(&path).unwrap();
     let mut catalog = Catalog::open(&path).unwrap();
-    let mut repeated = check(&catalog, &disks, &format!("semente {seed}, recém-montado"));
+    let mut repeated = check(&catalog, &disks, &format!("seed {seed}, just built"));
 
     for step in 0..steps {
         for (volume, disk) in disks.iter_mut().enumerate() {
@@ -1749,29 +1755,26 @@ fn run(seed: u64, steps: usize) {
                     .apply(volume as u8, &batch, |r| Ok(disk.state(r)))
                     .unwrap();
             }
-            repeated += check(&catalog, &disks, &format!("semente {seed}, passo {step}"));
+            repeated += check(&catalog, &disks, &format!("seed {seed}, step {step}"));
             if step % 50 == 49 {
                 catalog = catalog.merge(&path).unwrap();
                 assert_eq!(catalog.pending(), 0);
                 repeated += check(
                     &catalog,
                     &disks,
-                    &format!("semente {seed}, passo {step}, após fusão"),
+                    &format!("seed {seed}, step {step}, after the merge"),
                 );
             }
         }
     }
-    assert!(
-        repeated > 0,
-        "semente {seed}: nenhum repetido para conferir"
-    );
+    assert!(repeated > 0, "seed {seed}: no duplicates to check");
     drop(catalog);
     std::fs::remove_file(path).unwrap();
 }
 
-/// Depois de ler o disco inteiro, o serviço relê o fim do diário. Dezenas de milhares de arquivos ficavam na memória só pela data daquelas linhas, a poucos passos de obrigar a gravar o índice de novo.
+/// After reading the whole disk, the service reads the end of the journal again. Tens of thousands of files stayed in memory only because of the date in those lines, a few steps from forcing the index to be written again.
 #[test]
-fn diario_relido_depois_da_varredura_nao_pesa() {
+fn journal_reread_after_the_scan_does_not_weigh() {
     let mut disk = Disk::new("C:", 90);
     let path = temp_index();
     let mut builder = Builder::default();
@@ -1785,7 +1788,7 @@ fn diario_relido_depois_da_varredura_nao_pesa() {
     assert_eq!(catalog.pending(), 0);
     check(&catalog, std::slice::from_ref(&disk), "relido");
 
-    // Quem muda e volta a ser como está no índice também não fica.
+    // What changes and goes back to how it is in the index doesn't stay either.
     let (record, node) = disk.nodes.iter().find(|(_, n)| !n.is_dir).unwrap();
     let (parent, name) = &node.links[0];
     let line = |time| Change {
@@ -1807,7 +1810,7 @@ fn diario_relido_depois_da_varredura_nao_pesa() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Um disco com diário e outro sem, que entra e sai do índice enquanto os dois mudam.
+/// A disk with a journal and one without, which enters and leaves the index while both change.
 fn run_walked(seed: u64) {
     let mut disks = vec![Disk::new("C:", seed), Disk::new("E:", seed + 1000)];
     let path = temp_index();
@@ -1817,8 +1820,8 @@ fn run_walked(seed: u64) {
     builder.finish(&path).unwrap();
     let mut catalog = Catalog::open(&path).unwrap();
     for step in 0..60 {
-        let context = format!("semente {seed}, passo {step}");
-        // O primeiro disco fica com mudanças em memória, que a troca não pode perder.
+        let context = format!("seed {seed}, step {step}");
+        // The first disk is left with changes in memory, which the swap must not lose.
         for disk in &mut disks {
             for _ in 0..disk.random(12) {
                 disk.step();
@@ -1840,13 +1843,17 @@ fn run_walked(seed: u64) {
         if step % 20 == 13 {
             catalog = catalog.merge(&path).unwrap();
         }
-        // Sem novidade no disco, nada muda para quem está com a lista na tela.
+        // With nothing new on the disk, nothing changes for whoever has the list on screen.
         let version = catalog.version();
         catalog.refresh(1, &disks[1].listing(), 1);
         assert_eq!(catalog.version(), version, "{context}");
         if step % 20 == 19 {
             catalog = catalog.join(&[0], None, &path).unwrap();
-            check(&catalog, &disks[..1], &format!("{context}, sem o segundo"));
+            check(
+                &catalog,
+                &disks[..1],
+                &format!("{context}, without the second"),
+            );
         }
     }
     drop(catalog);
@@ -1854,7 +1861,7 @@ fn run_walked(seed: u64) {
 }
 
 #[test]
-fn disco_sem_diario_entra_muda_e_sai() {
+fn disk_without_a_journal_comes_in_changes_and_leaves() {
     std::thread::scope(|s| {
         for seed in 0..8 {
             s.spawn(move || run_walked(seed * 7919));
@@ -1862,9 +1869,9 @@ fn disco_sem_diario_entra_muda_e_sai() {
     });
 }
 
-/// Sem diário, o que se sabe é a hora da leitura em que a diferença apareceu.
+/// Without a journal, what is known is the time of the read in which the difference showed up.
 #[test]
-fn disco_sem_diario_diz_quando_a_mudanca_foi_vista() {
+fn disk_without_a_journal_says_when_the_change_was_seen() {
     let list = |files: &[(&str, Data)], folder: Data| {
         let mut out = Listing::default();
         let mut push = |parent, is_dir, name: &str, data| {
@@ -1931,16 +1938,16 @@ fn disco_sem_diario_diz_quando_a_mudanca_foi_vista() {
     assert_eq!(seen(&catalog), wanted);
     catalog.refresh(0, &after, 200);
     assert_eq!(seen(&catalog), wanted);
-    // A gravação do índice não perde a data.
+    // Writing the index doesn't lose the date.
     catalog = catalog.merge(&path).unwrap();
     assert_eq!(seen(&catalog), wanted);
     drop(catalog);
     std::fs::remove_file(path).unwrap();
 }
 
-/// O índice do que está chegando é temporário.
+/// The index of what is arriving is temporary.
 #[test]
-fn indice_a_parte_some_junto() {
+fn separate_index_disappears_along() {
     let path = temp_index();
     let list = Disk::new("E:", 1).listing();
     let fresh = Fresh::of(&list, path.clone(), VolumeInfo::default()).unwrap();
@@ -1951,9 +1958,9 @@ fn indice_a_parte_some_junto() {
     assert!(!path.exists());
 }
 
-/// Com nomes bastantes para cada thread levar um pedaço, os grupos cortados na divisa também precisam ser vistos.
+/// With enough names for each thread to take a piece, the groups cut at the boundary must be seen too.
 #[test]
-fn repetidos_na_divisa_entre_threads() {
+fn duplicates_at_the_boundary_between_threads() {
     let path = temp_index();
     let mut builder = Builder::default();
     let file = |record: u32, size: u64| Entry {
@@ -1966,7 +1973,7 @@ fn repetidos_na_divisa_entre_threads() {
     builder.push(b"C:", file(ROOT, 0));
     let names = 4_000;
     for i in 0..names {
-        // Três nomes diferentes que são o mesmo para a busca, e só dois com o mesmo tamanho.
+        // Three different names that are the same to the search, and only two with the same size.
         let name = format!("arquivo {i:05}.txt");
         for (at, name) in [name.clone(), name.to_uppercase(), name.replace('a', "á")]
             .iter()
@@ -1988,7 +1995,7 @@ fn repetidos_na_divisa_entre_threads() {
     assert_eq!(count("repetidos:nome"), names * 3);
     assert_eq!(count("repetidos:"), names * 2);
     assert_eq!(count("arquivo: !repetidos:"), names * 2);
-    // Só o maior de todos não tem par.
+    // Only the largest of all has no pair.
     assert_eq!(count("dupe:size"), names * 4 - 1);
     assert_eq!(count("dupe:name;ext;size"), names * 2);
     assert_eq!(count("namepartdupe:"), names * 3);
@@ -1997,9 +2004,9 @@ fn repetidos_na_divisa_entre_threads() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Uma expressão que passou do trabalho que se aceita responde que não achou nada, mesmo ao contrário, em vez de responder errado.
+/// An expression that went past the work that is accepted answers that it found nothing, even reversed, instead of answering wrong.
 #[test]
-fn expressao_cansada_nao_acha_nada() {
+fn exhausted_expression_finds_nothing() {
     let mut builder = Builder::default();
     Disk::new("C:", 3).scan(&mut builder, 0);
     let path = temp_index();
@@ -2017,9 +2024,9 @@ fn expressao_cansada_nao_acha_nada() {
 }
 
 #[test]
-fn catalogo_acompanha_o_disco() {
-    // Para uma varredura longa: SNOUT_SEMENTES=1000 cargo test --release
-    let count = std::env::var("SNOUT_SEMENTES").map_or(12, |n| n.parse().unwrap());
+fn catalog_follows_the_disk() {
+    // For a long sweep: SNOUT_SEEDS=1000 cargo test --release
+    let count = std::env::var("SNOUT_SEEDS").map_or(12, |n| n.parse().unwrap());
     std::thread::scope(|s| {
         for worker in 0..8 {
             s.spawn(move || (0..count).for_each(|i| run(worker * 100_000 + i, 150)));
@@ -2027,9 +2034,9 @@ fn catalogo_acompanha_o_disco() {
     });
 }
 
-/// Os discos simulados são pequenos e cabem em uma thread só. Aqui o índice é grande o bastante para a busca ser dividida.
+/// The simulated disks are small and fit in a single thread. Here the index is large enough for the search to be divided.
 #[test]
-fn busca_dividida_entre_threads() {
+fn search_divided_between_threads() {
     let entry = |parent, is_dir, record: u32| Entry {
         parent,
         is_dir,
@@ -2048,7 +2055,7 @@ fn busca_dividida_entre_threads() {
     let root = builder.push(b"C:", entry(0, true, ROOT));
     for i in 1..30_000u32 {
         let is_dir = i % 9 == 1;
-        // O pai é sempre uma pasta já criada: a raiz ou uma das posições 1, 10, 19...
+        // The parent is always a folder already created: the root or one of the positions 1, 10, 19...
         let parent = if i < 20 {
             0
         } else {
@@ -2135,7 +2142,7 @@ fn busca_dividida_entre_threads() {
             assert_eq!(some.page(0..some.len()), wanted, "{text} {limits}");
             assert_eq!(catalog.space(&some), space_by_hand(&catalog, &some));
         }
-        // Uma pasta perto da raiz, com bastante coisa dentro, e outra dentro dela.
+        // A folder near the root, with plenty of things inside, and another inside it.
         let without = [
             back(catalog.path(catalog.parent(all_items[all_items.len() / 2]))),
             back(catalog.path(catalog.parent(all_items[all_items.len() / 3]))),
@@ -2145,7 +2152,10 @@ fn busca_dividida_entre_threads() {
             let path = back(catalog.path(*i));
             !without.iter().any(|folder| is_under(&path, folder))
         });
-        assert!(kept.eq(some.page(0..some.len())), "{text} sem {without:?}");
+        assert!(
+            kept.eq(some.page(0..some.len())),
+            "{text} without {without:?}"
+        );
         assert_eq!(catalog.space(&some), space_by_hand(&catalog, &some));
         type Rule = fn(&[u8], bool) -> bool;
         for (more, rule) in [
@@ -2194,9 +2204,9 @@ fn busca_dividida_entre_threads() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Maiúsculas não separam duas pastas no Windows, mas acentos sim. Só numa pasta usada pelo Linux podem existir as duas grafias, e aí vale a escrita igual.
+/// Letter case doesn't separate two folders on Windows, but accents do. Only in a folder used by Linux can both spellings exist, and then the identical spelling wins.
 #[test]
-fn pasta_de_fora_e_achada_como_o_windows_acharia() {
+fn excluded_folder_is_found_as_windows_would_find_it() {
     let entry = |parent, is_dir, record| Entry {
         parent,
         is_dir,
@@ -2217,7 +2227,7 @@ fn pasta_de_fora_e_achada_como_o_windows_acharia() {
         let folder = push(root, name, true);
         push(folder, &format!("dentro de {name}"), false);
     }
-    // Um arquivo com o nome de uma pasta que não existe.
+    // A file with the name of a folder that doesn't exist.
     push(root, "nota", false);
     builder.volume(VolumeInfo {
         root,
@@ -2259,9 +2269,9 @@ fn pasta_de_fora_e_achada_como_o_windows_acharia() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Cada exemplo da ajuda acha o que a explicação ao lado dele promete, e só isso.
+/// Each example of the help finds what the explanation beside it promises, and only that.
 #[test]
-fn exemplos_da_ajuda_acham_o_que_prometem() {
+fn help_examples_find_what_they_promise() {
     const MB: u64 = 1 << 20;
     let today = calendar::day(2024, 12, 28).unwrap();
     let calendar = Calendar::fixed(today, Habits::default());
@@ -2281,7 +2291,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         (r"D:\contrato.docx", 60, today - 7),
         (r"D:\aula.mkv", 2048 * MB, old),
     ];
-    // Na ordem da tela, as linhas do disco que cada exemplo acha. Uma pasta tem o tamanho do que há dentro dela, e as duas últimas são os próprios discos.
+    // In screen order, the rows of the disk each example finds. A folder has the size of what is inside it, and the last two are the disks themselves.
     const DISKS: [&str; 2] = ["C:", "D:"];
     let expected: [&[usize]; 20] = [
         &[1, 3],
@@ -2303,7 +2313,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         &[7, 8, 9],
         &[3],
         &[3],
-        // O índice só responde pelo nome e pela data. O texto quem confere é a peneira.
+        // The index only answers for the name and the date. The sieve is what checks the text.
         &[6, 10],
     ];
     let english = [
@@ -2322,7 +2332,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         let mut builder = Builder::default();
         let mut folders = HashMap::new();
         for (volume, root) in DISKS.into_iter().enumerate() {
-            // A raiz de um disco é pasta de si mesma.
+            // The root of a disk is its own folder.
             let entry = Entry {
                 parent: volume as u32,
                 is_dir: true,
@@ -2335,7 +2345,7 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
         for (at, (path, size, day)) in disk.into_iter().enumerate() {
             let path = said(path);
             let (folder, name) = path.rsplit_once('\\').unwrap();
-            // Uma cópia recente de um arquivo antigo: o Windows mantém a data de modificação e muda a de criação.
+            // A recent copy of an old file: Windows keeps the modification date and changes the creation one.
             let born = if name.ends_with(".pdf") { june } else { day };
             let data = Data {
                 created: born as u32 * 86_400 + 1,
@@ -2383,9 +2393,9 @@ fn exemplos_da_ajuda_acham_o_que_prometem() {
     }
 }
 
-/// Quem deixou `C:\projetos` de fora continua sem ver a pasta depois de renomeá-la para `Projetos`.
+/// Whoever left out `C:\projetos` still doesn't see the folder after renaming it to `Projetos`.
 #[test]
-fn pasta_de_fora_segue_a_troca_de_maiusculas() {
+fn excluded_folder_follows_a_change_of_case() {
     let mut disk = Disk::new("C:", 7);
     disk.nodes.retain(|record, _| *record == ROOT);
     disk.journal.clear();
@@ -2430,7 +2440,7 @@ fn pasta_de_fora_segue_a_troca_de_maiusculas() {
 }
 
 #[test]
-fn indice_truncado_ou_adulterado_e_recusado() {
+fn truncated_or_tampered_index_is_refused() {
     let path = temp_index();
     let mut builder = Builder::default();
     Disk::new("C:", 3).scan(&mut builder, 0);
@@ -2438,34 +2448,34 @@ fn indice_truncado_ou_adulterado_e_recusado() {
     let good = std::fs::read(&path).unwrap();
     for len in [0, 7, 40, 600, good.len() - 8] {
         std::fs::write(&path, &good[..len]).unwrap();
-        assert!(Catalog::open(&path).is_err(), "aceitou {len} bytes");
+        assert!(Catalog::open(&path).is_err(), "accepted {len} bytes");
     }
     let mut other = good.clone();
     other[7] += 1;
     std::fs::write(&path, &other).unwrap();
-    assert!(Catalog::open(&path).is_err(), "aceitou outra versão");
+    assert!(Catalog::open(&path).is_err(), "accepted another version");
     std::fs::write(&path, &good).unwrap();
     assert!(Catalog::open(&path).is_ok());
     std::fs::remove_file(path).unwrap();
 }
 
-/// O único que pode mudar os discos do índice.
+/// The only one who can change the disks of the index.
 const ADMINISTRATOR: u64 = 77;
-/// As pastas com este nome no caminho não são vistas por ninguém.
+/// The folders with this name in the path are seen by nobody.
 const UNSEEN: &str = "node_modules";
 
-/// Discos simulados no lugar dos de verdade, como o serviço os enxerga.
+/// Simulated disks in place of the real ones, as the service sees them.
 #[derive(Clone)]
 struct Disks {
     disks: Arc<Mutex<Vec<Disk>>>,
-    /// Quantas leituras completas já foram pedidas.
+    /// How many full scans have been requested.
     scans: Arc<AtomicU32>,
-    /// O diário perdeu alguma coisa.
+    /// The journal lost something.
     lost: Arc<AtomicBool>,
     broken: Arc<AtomicBool>,
-    /// Discos que chegam e saem.
+    /// Disks that arrive and leave.
     turns: Arc<Mutex<Vec<Turn>>>,
-    /// As mudanças que chegaram até aqui.
+    /// The changes that have arrived here.
     altered: Arc<Mutex<Vec<Alter>>>,
 }
 
@@ -2484,7 +2494,7 @@ impl Disks {
         }
     }
 
-    /// Enche os discos, para as listas passarem de um pedaço.
+    /// Fills the disks, so the lists go past one piece.
     fn fill(&self) {
         for disk in self.disks.lock().unwrap().iter_mut() {
             (0..400).for_each(|_| disk.create());
@@ -2495,13 +2505,13 @@ impl Disks {
         for disk in self.disks.lock().unwrap().iter_mut() {
             (0..steps).for_each(|_| disk.step());
         }
-        // As horas são as mesmas para todos os discos do computador.
+        // The hours are the same for all the disks of the computer.
         let mut disks = self.disks.lock().unwrap();
         let latest = disks.iter().map(|disk| disk.clock).max().unwrap();
         disks.iter_mut().for_each(|disk| disk.clock = latest);
     }
 
-    /// Os arquivos que ganharam ou perderam um hard link e ainda estão no diário por ler.
+    /// The files that gained or lost a hard link and are still in the journal to be read.
     fn linked(&self) -> HashSet<(usize, u32)> {
         let disks = self.disks.lock().unwrap();
         let all = disks.iter().enumerate();
@@ -2513,7 +2523,7 @@ impl Disks {
         .collect()
     }
 
-    /// O arquivo por trás de cada caminho: disco, registro e sequência.
+    /// The file behind each path: disk, record and sequence.
     fn owners(&self) -> HashMap<String, (usize, u32, u16)> {
         let disks = self.disks.lock().unwrap();
         let mut out = HashMap::new();
@@ -2599,7 +2609,7 @@ impl Source for Disks {
         Ok(())
     }
 
-    /// Cada disco simulado tem o próprio relógio, e vale o mais atrasado.
+    /// Each simulated disk has its own clock, and the one furthest behind counts.
     fn now(&self) -> u32 {
         let disks = self.disks.lock().unwrap();
         disks
@@ -2610,7 +2620,7 @@ impl Source for Disks {
     }
 }
 
-/// Uma conversa inteira de uma pessoa com o serviço, sem o canal: os pedidos já escritos e as respostas que vierem.
+/// A user's whole conversation with the service, without the channel: the requests already written and whatever answers come.
 struct Talk {
     asked: io::Cursor<Vec<u8>>,
     heard: Vec<u8>,
@@ -2671,7 +2681,7 @@ fn talk(engine: &Engine<impl Source>, owner: Option<u64>, asks: Vec<Ask>) -> Vec
     replies.map(|raw| Reply::decode(&raw).unwrap()).collect()
 }
 
-/// O que a lista do que mudou por último deve dizer, tirado de quem sabe qual pasta era cada uma. Tudo aqui leva horas, então nada parece um temporário nem um arquivo só salvo.
+/// What the list of what changed last should say, taken from who knows which folder each one was. Everything here takes hours, so nothing looks like a temporary file or a file just saved.
 fn told(disk: &Disk) -> Vec<(u32, String)> {
     let place = |(parent, sequence): (u32, u16), name: &[u8]| {
         let folder = disk.nodes.get(&parent)?;
@@ -2725,8 +2735,8 @@ fn shown(news: &News) -> (u32, String) {
 }
 
 #[test]
-fn lista_do_que_mudou_conta_o_que_houve_em_cada_pasta() {
-    let count = std::env::var("SNOUT_SEMENTES").map_or(40, |n| n.parse().unwrap());
+fn list_of_changes_tells_what_happened_in_each_folder() {
+    let count = std::env::var("SNOUT_SEEDS").map_or(40, |n| n.parse().unwrap());
     for seed in 0..count {
         let disks = Disks::new(9000 + seed);
         let path = temp_index();
@@ -2741,11 +2751,11 @@ fn lista_do_que_mudou_conta_o_que_houve_em_cada_pasta() {
         assert_eq!(ask(Some(1), "", &[]), Reply::Busy);
         engine.tick();
         disks.change(40);
-        // Sem saber quem é não dá para saber o que ele pode ver.
+        // Without knowing who it is there is no knowing what they can see.
         assert_eq!(ask(None, "", &[]), Reply::Gone);
         let news = |words: &str, without: &[&str]| {
             let Reply::Latest(news) = ask(Some(1), words, without) else {
-                panic!("esperava a lista");
+                panic!("expected the list");
             };
             assert!(news.is_sorted_by(|a, b| a.time >= b.time));
             let mut lines: Vec<(u32, String)> = news.iter().map(shown).collect();
@@ -2755,25 +2765,25 @@ fn lista_do_que_mudou_conta_o_que_houve_em_cada_pasta() {
         let all: Vec<Vec<(u32, String)>> = disks.disks.lock().unwrap().iter().map(told).collect();
         let mut wanted = all.concat();
         wanted.sort();
-        assert_eq!(news("", &[]), wanted, "semente {seed}");
-        assert_eq!(news("", &[r"c:\"]).len(), all[1].len(), "semente {seed}");
-        // Uma pasta que não se pode abrir ainda aparece pelo nome, porque ele está à vista na pasta de cima.
+        assert_eq!(news("", &[]), wanted, "seed {seed}");
+        assert_eq!(news("", &[r"c:\"]).len(), all[1].len(), "seed {seed}");
+        // A folder that can't be opened still shows by name, because the name is in sight in the folder above.
         for word in ["RELATÓRIO", "node_modules"] {
             let finder = folded(word.as_bytes());
             let has =
                 |line: &str| memchr::memmem::find(&folded(line.as_bytes()), &finder).is_some();
             let mut few = wanted.clone();
             few.retain(|(_, line)| has(line));
-            assert_eq!(news(word, &[]), few, "semente {seed}");
+            assert_eq!(news(word, &[]), few, "seed {seed}");
         }
         drop(engine);
         std::fs::remove_file(path).unwrap();
     }
 }
 
-/// O índice é de todos, então só um administrador tira um disco dele.
+/// The index belongs to everyone, so only an administrator takes a disk out of it.
 #[test]
-fn so_administrador_muda_os_discos() {
+fn only_an_administrator_changes_the_disks() {
     let disks = Disks::new(31);
     let path = temp_index();
     let engine = Engine::new(path.clone(), disks.clone(), |_| {});
@@ -2800,7 +2810,7 @@ fn so_administrador_muda_os_discos() {
 
     let admin = Some(ADMINISTRATOR);
     assert_eq!(ask(admin, Alter::LeaveOut(9)), Reply::Refused(21));
-    // Já na resposta o disco não está mais lá.
+    // Already in the answer the disk is no longer there.
     assert_eq!(ask(admin, Alter::LeaveOut(1)), Reply::Done);
     assert_eq!([count("c"), count("d")], [before[0], 0]);
     assert_eq!(*disks.altered.lock().unwrap(), [Alter::LeaveOut(1)]);
@@ -2808,7 +2818,7 @@ fn so_administrador_muda_os_discos() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Um disco que alguém tirou da busca e outro que pode sair do computador, com as mesmas regras do serviço: quem não está aqui sai do índice, e quem falta nele é lido.
+/// A disk someone took out of the search and another that can leave the computer, with the same rules as the service: what isn't here leaves the index, and what is missing from it is read.
 #[derive(Clone)]
 struct Shelf {
     disks: Arc<Vec<Disk>>,
@@ -2894,9 +2904,9 @@ impl Source for Shelf {
     }
 }
 
-/// Com o C: fora da busca e o único outro disco desligado, não sobra nada para o índice. Mesmo assim o C: precisa poder voltar, inclusive depois de o serviço reiniciar.
+/// With C: out of the search and the only other disk unplugged, nothing is left for the index. Even so C: must be able to come back, including after the service restarts.
 #[test]
-fn disco_de_fora_volta_mesmo_sem_nenhum_outro_ligado() {
+fn left_out_disk_returns_even_with_no_other_connected() {
     let shelf = Shelf {
         disks: Arc::new(vec![Disk::new("C:", 61), Disk::new("D:", 62)]),
         here: Arc::new(Mutex::new(vec![0, 1])),
@@ -2924,7 +2934,7 @@ fn disco_de_fora_volta_mesmo_sem_nenhum_outro_ligado() {
 
     for has_index in [true, false] {
         for restarts in [false, true] {
-            let context = format!("com índice: {has_index}, reiniciando: {restarts}");
+            let context = format!("with an index: {has_index}, restarting: {restarts}");
             *shelf.here.lock().unwrap() = vec![0, 1];
             let mut engine = start();
             (0..3).for_each(|_| engine.tick());
@@ -2958,13 +2968,10 @@ fn disco_de_fora_volta_mesmo_sem_nenhum_outro_ligado() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// As pastas de rede são de quem as pôs na busca: foi com a permissão dela que elas foram lidas.
+/// Network folders belong to whoever put them in the search: it was with their permission that the folders were read.
 #[test]
-#[cfg_attr(
-    any(unix, snout_unix),
-    ignore = "no Linux ela fica dentro de outra pasta"
-)]
-fn pasta_de_rede_so_aparece_para_quem_a_pos() {
+#[cfg_attr(any(unix, snout_unix), ignore = "on Linux it is inside another folder")]
+fn network_folder_only_shows_to_whoever_added_it() {
     let disks = Disks::new(86);
     let path = temp_index();
     let start = || Engine::new(path.clone(), disks.clone(), |_| {});
@@ -3011,7 +3018,7 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
             ..Default::default()
         });
         let Some(Reply::Results(found)) = talk(engine, owner, vec![ask]).pop() else {
-            panic!("esperava resultados");
+            panic!("expected results");
         };
         let rows = found.rows.iter();
         let rows = rows.map(|r| String::from_utf8(r.path()).unwrap());
@@ -3019,7 +3026,7 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
             .collect::<Vec<_>>()
     };
 
-    // Sem índice ainda não há onde pôr nada.
+    // With no index yet there is nowhere to put anything.
     assert_eq!(talk(&engine, ana, vec![shared(&[folder])]), [Reply::Busy]);
     engine.tick();
     let due = |is_due| vec![Reply::Due(vec![is_due])];
@@ -3027,7 +3034,7 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
     let pictures = list(&["praia.jpg", "serra.jpg", "foto.jpg"]);
     let replies = talk(&engine, ana, give(&pictures));
     assert!(replies.iter().all(|r| *r == Reply::Done), "{replies:?}");
-    // Acabou de ser lida. As maiúsculas de um caminho não fazem dele outra pasta.
+    // It has just been read. The letter case of a path doesn't make it another folder.
     let again = shared(&[r"\\NAS\fotos"]);
     assert_eq!(talk(&engine, ana, vec![again]), due(false));
 
@@ -3054,7 +3061,7 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
     assert_eq!(find(&engine, ana, "", &[r"\\NAS\Fotos\"]), [all[2]]);
     assert_eq!(find(&engine, ana, "", &[r"\\nas"]), [""; 0]);
 
-    // Nem ela mesma, quando pede só o que está neste computador.
+    // Not even the owner, when asking only for what is on this computer.
     for text in ["", r"\\nas\", "praia", "repetidos:nome foto.jpg"] {
         let ask = |is_local| {
             Ask::Search(Search {
@@ -3065,16 +3072,16 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
         };
         let (local, take) = (ask(true), Ask::Take(Chosen::from(0..200)));
         let Some(Reply::Results(found)) = talk(&engine, ana, vec![ask(false), local]).pop() else {
-            panic!("esperava resultados");
+            panic!("expected results");
         };
         assert!(found.rows.iter().all(|row| !row.path().starts_with(br"\\")));
         assert!(found.rows.len() < 200 && found.total as usize == found.rows.len());
-        // Nem pedindo a lista de antes, que não é mais a dela.
+        // Not even by asking for the previous list, which is no longer theirs.
         let replies = talk(&engine, ana, vec![ask(false), ask(true), take]);
         assert_eq!(replies[2], Reply::Gone);
     }
 
-    // Nem quem pede com outra conta nem quem não dá para saber quem é.
+    // Neither who asks with another account nor who can't be identified.
     for other in [bia, None] {
         for text in ["", r"\\nas\", "praia", "repetidos:nome foto.jpg"] {
             assert_eq!(find(&engine, other, text, &[]), [""; 0], "{text}");
@@ -3088,7 +3095,7 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
     );
     assert_eq!(find(&engine, ana, "praia", &[]).len(), 1);
 
-    // Uma lista estragada ou sem começo não tira a que já estava.
+    // A list that is broken or has no beginning doesn't remove the one that was there.
     let broken = vec![Ask::Share {
         folder: folder.into(),
         bytes: vec![1, 2, 3],
@@ -3101,7 +3108,7 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
     assert!(talk(&engine, ana, lost).contains(&Reply::Gone));
     assert_eq!(find(&engine, ana, "praia", &[]).len(), 1);
 
-    // A leitura seguinte só acerta o que mudou, e religar o serviço não perde nada.
+    // The following read only fixes up what changed, and restarting the service loses nothing.
     talk(&engine, ana, give(&list(&["praia.jpg", "nova.jpg"])));
     assert_eq!(find(&engine, ana, r"\\nas\ .jpg", &[]).len(), 2);
     engine.stop();
@@ -3115,20 +3122,17 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
     assert_eq!(find(&engine, ana, "", &[]), [""; 0]);
     let total = talk(&engine, ana, vec![Ask::Search(Search::default())]);
     let Reply::Results(Results { total, .. }) = total[0] else {
-        panic!("esperava resultados");
+        panic!("expected results");
     };
     assert_eq!(total as usize, disks.rows().len());
     drop(engine);
     std::fs::remove_file(path).unwrap();
 }
 
-/// Uma pasta de rede com uma cópia de cada arquivo do computador muda o que `repetidos:` e os parentes dele respondem a quem a pôs. Aos outros, e a quem só pergunta deste computador, a resposta é a de antes dela.
+/// A network folder with a copy of each file of the computer changes what `repetidos:` and its relatives answer to whoever added it. To the others, and to whoever asks only about this computer, the answer is the one from before it.
 #[test]
-#[cfg_attr(
-    any(unix, snout_unix),
-    ignore = "no Linux ela fica dentro de outra pasta"
-)]
-fn rede_dos_outros_nao_aparece_pelo_que_ha_em_volta() {
+#[cfg_attr(any(unix, snout_unix), ignore = "on Linux it is inside another folder")]
+fn others_network_does_not_show_through_what_is_around() {
     let disks = Disks::new(87);
     let path = temp_index();
     let engine = Engine::new(path.clone(), disks.clone(), |_| {});
@@ -3142,7 +3146,7 @@ fn rede_dos_outros_nao_aparece_pelo_que_ha_em_volta() {
                 ..Default::default()
             });
             let Some(Reply::Results(found)) = talk(&engine, owner, vec![ask]).pop() else {
-                panic!("{text}: esperava resultados");
+                panic!("{text}: expected results");
             };
             assert_eq!(found.total as usize, found.rows.len(), "{text}");
             (text, found.space, found.rows)
@@ -3186,25 +3190,25 @@ fn rede_dos_outros_nao_aparece_pelo_que_ha_em_volta() {
     for (owner, is_local) in [(ana, true), (bia, false), (bia, true), (None, false)] {
         assert_eq!(asks(owner, is_local), before, "{owner:?} {is_local}");
     }
-    // Sem isto o teste não provaria nada: à dona da pasta, as cópias mudam até o que se acha nos discos.
+    // Without this the test would prove nothing: for the folder's owner, the copies change even what is found on the disks.
     let mut told = 0;
     for ((text, _, rows), (_, _, old)) in asks(ana, false).iter().zip(&before) {
         let here = rows.iter().filter(|row| !row.path().starts_with(br"\\"));
         told += here.ne(old) as usize;
         assert!(rows.len() < MAX_ROWS as usize, "{text}");
     }
-    assert!(told > 5, "só {told}");
+    assert!(told > 5, "only {told}");
     drop(engine);
     std::fs::remove_file(path).unwrap();
 }
 
-/// O que é de outra pessoa não muda a resposta de ninguém, nem por um termo que olha em volta dos achados: a busca acha o mesmo que acharia se aquilo não existisse. E uma pasta deixada de fora também não conta.
+/// What belongs to another user doesn't change anyone's answer, not even through a term that looks around the hits: the search finds the same as it would if that didn't exist. And a folder left out doesn't count either.
 #[test]
-fn escondido_nao_aparece_nem_pelo_que_ha_em_volta() {
+fn hidden_does_not_show_even_through_what_is_around() {
     let mut disks = [Disk::new("C:", 71), Disk::new("D:", 72)];
     for disk in &mut disks {
         (0..150).for_each(|_| disk.create());
-        // Um arquivo de nome e tamanho únicos no disco dele, numa pasta em que não há mais nada.
+        // A file with a name and size unique on its disk, in a folder where there is nothing else.
         let mut add = |record: u32, is_dir, parent, name: &str| {
             let mut node = disk.nodes[&ROOT].clone();
             node.links = vec![(parent, name.to_owned())];
@@ -3245,7 +3249,7 @@ fn escondido_nao_aparece_nem_pelo_que_ha_em_volta() {
         );
         let mut all = rows(&both, query());
         all.retain(|row| row.0.starts_with("C:"));
-        // O que não muda nem com tudo à vista não provaria nada.
+        // What doesn't change even with everything in sight would prove nothing.
         assert_eq!(all != wanted, tells, "{text}");
     }
     drop((alone, both));
@@ -3253,13 +3257,13 @@ fn escondido_nao_aparece_nem_pelo_que_ha_em_volta() {
     std::fs::remove_file(second).unwrap();
 }
 
-/// Se a busca pede uma pasta pelo caminho inteiro, que no Linux começa sempre na raiz sem nome. Os discos daqui têm um, e quem confere isso lá é [`raiz_do_linux_e_uma_pasta_como_as_outras`].
+/// Whether the search asks for a folder by its whole path, which on Linux always starts at the root with no name. The disks here have one, and what checks that over there is [`linux_root_is_a_folder_like_any_other`].
 fn needs_disk(text: &str) -> bool {
     let words = ["cópia-em:", "dupe-from:"];
     slash::IS_UNIX && words.iter().any(|word| text.contains(word))
 }
 
-/// Cada busca, e se o que há num disco muda o que ela acha no outro.
+/// Each search, and whether what is on one disk changes what it finds on the other.
 const LOOKING_AROUND: [(&str, bool); 22] = [
     ("", false),
     ("repetidos:", true),
@@ -3285,10 +3289,10 @@ const LOOKING_AROUND: [(&str, bool); 22] = [
     ("abaixo:c:\\cofre", false),
 ];
 
-/// Uma janela ligada ao serviço por um canal de verdade.
+/// A window connected to the service through a real channel.
 struct Window {
     stream: crate::pipe::Stream,
-    /// A lista da última resposta.
+    /// The list of the last answer.
     list: u64,
 }
 
@@ -3296,10 +3300,10 @@ fn refresh() -> Ask {
     Ask::Refresh(Selection::default())
 }
 
-/// O caminho e o resto, no formato da listagem direta do disco.
+/// The path and the rest, in the format of the disk's direct listing.
 fn plain(r: &crate::protocol::Row) -> Row {
     let path = back(r.path());
-    // Estes discos têm um nome, e a raiz do Linux não.
+    // These disks have a name, and the Linux root doesn't.
     let path = path
         .trim_start_matches('\\')
         .trim_end_matches('\\')
@@ -3337,25 +3341,25 @@ impl Window {
         Reply::decode(&raw).unwrap()
     }
 
-    /// Pergunta até a lista `old` dar lugar a outra, porque ela descansa um pouco antes de se refazer.
+    /// Asks until the list `old` gives way to another, because it rests a little before being redone.
     fn renewed(&mut self, old: u64, selection: &Selection, context: &str) -> Results {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             match self.ask_in(old, Ask::Refresh(selection.clone()), 0, 7) {
                 Reply::Results(results) if results.list != old => return results,
-                _ => assert!(Instant::now() < deadline, "{context}: nada chegou"),
+                _ => assert!(Instant::now() < deadline, "{context}: nothing arrived"),
             }
             std::thread::sleep(Duration::from_millis(1));
         }
     }
 
-    /// Os itens escolhidos, em pedaços de três.
+    /// The selected items, in pieces of three.
     fn take(&mut self, list: u64, chosen: &Chosen) -> Vec<Row> {
         let mut out = Vec::new();
         for first in (0..chosen.len()).step_by(3) {
             match self.ask_in(list, Ask::Take(chosen.clone()), first, 3) {
                 Reply::Taken(rows) => out.extend(rows.iter().map(plain)),
-                other => panic!("esperava os escolhidos e veio {other:?}"),
+                other => panic!("expected the selected ones and got {other:?}"),
             }
         }
         out
@@ -3371,7 +3375,7 @@ impl Window {
         self.all(Ask::Search(search))
     }
 
-    /// Junta a lista inteira em pedaços pequenos, como quem rola a tela.
+    /// Puts the whole list together in small pieces, like someone scrolling the screen.
     fn all(&mut self, ask: Ask) -> Vec<Row> {
         let mut out = Vec::new();
         let mut reply = self.ask(ask, 0, 7);
@@ -3380,7 +3384,7 @@ impl Window {
                 total, first, rows, ..
             }) = reply
             else {
-                panic!("esperava resultados e veio {reply:?}");
+                panic!("expected results and got {reply:?}");
             };
             assert_eq!(first as usize, out.len());
             out.extend(rows.iter().map(plain));
@@ -3393,7 +3397,7 @@ impl Window {
     }
 }
 
-/// O nome de um canal só deste teste.
+/// The name of a channel only for this test.
 fn channel(index: &Path) -> String {
     let name = index.file_name().unwrap().to_str().unwrap();
     if cfg!(windows) {
@@ -3425,7 +3429,7 @@ fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -
 }
 
 #[test]
-fn janela_ve_o_disco_pelo_servico() {
+fn window_sees_the_disk_through_the_service() {
     with_service(77, |engine, disks, open| {
         let mut window = open();
         assert_eq!(window.ask(refresh(), 0, 7), Reply::Busy);
@@ -3440,23 +3444,23 @@ fn janela_ve_o_disco_pelo_servico() {
             let up = window.search("a", order, false);
             let mut down = window.search("a", order, true);
             down.reverse();
-            assert_eq!(up, down, "ordem {order:?}");
-            assert!(up.len() > 7, "a busca precisa passar de uma página");
-            // Um limite fica com os primeiros da tela, seja qual for a direção.
+            assert_eq!(up, down, "order {order:?}");
+            assert!(up.len() > 7, "the search has to go past one page");
+            // A limit keeps the first ones on screen, whatever the direction.
             for (is_descending, all) in [(false, up), (true, down.into_iter().rev().collect())] {
                 let few = window.search("a maximo:9 count:8", order, is_descending);
-                assert_eq!(few, all[..8], "ordem {order:?}");
+                assert_eq!(few, all[..8], "order {order:?}");
                 assert_eq!(window.search("a count:9999", order, is_descending), all);
             }
         }
 
-        // O tipo e o espaço ocupado atravessam o canal.
+        // The type and the space taken cross the channel.
         let pictures = Ask::Search(Search {
             kind: Some(Kind::Picture),
             ..Default::default()
         });
         let Reply::Results(Results { total, space, .. }) = window.ask(pictures, 0, 7) else {
-            panic!("esperava resultados");
+            panic!("expected results");
         };
         let rows = disks.rows();
         let wanted: Vec<u64> = rows
@@ -3467,7 +3471,7 @@ fn janela_ve_o_disco_pelo_servico() {
         assert!(total > 0);
         assert_eq!((total as usize, space), (wanted.len(), wanted.iter().sum()));
 
-        // O dia e o mês são lidos do jeito de quem escreveu, e não do serviço.
+        // The day and the month are read the way of whoever wrote, and not of the service.
         for month_first in [false, true] {
             let habits = Habits {
                 month_first,
@@ -3488,7 +3492,7 @@ fn janela_ve_o_disco_pelo_servico() {
             assert_eq!(found.is_empty(), !month_first);
         }
 
-        // Quem deixa pastas de fora é a janela, e a de outra pessoa continua vendo tudo.
+        // It is the window that leaves folders out, and another user's window keeps seeing everything.
         let mut found = window.all(Ask::Search(Search {
             without: vec![way("c:\\")],
             ..Default::default()
@@ -3499,7 +3503,7 @@ fn janela_ve_o_disco_pelo_servico() {
         assert_eq!(found, wanted);
         assert_eq!(open().search("", Order::Name, false).len(), rows.len());
 
-        // Uma janela não mexe na busca da outra.
+        // One window doesn't touch the other's search.
         window.search("a", Order::Modified, false);
         let mut other = open();
         let only_c = other.search("c:", Order::Name, false);
@@ -3517,9 +3521,9 @@ fn janela_ve_o_disco_pelo_servico() {
     });
 }
 
-/// Quem exporta passa pela lista inteira, na ordem da tela, sem repetir nem pular ninguém.
+/// Whoever exports goes through the whole list, in screen order, without repeating or skipping anyone.
 #[test]
-fn lista_inteira_sai_em_pedacos() {
+fn whole_list_comes_out_in_pieces() {
     use crate::client::each_piece;
 
     with_service(79, |engine, disks, open| {
@@ -3557,9 +3561,9 @@ fn lista_inteira_sai_em_pedacos() {
     });
 }
 
-/// Com a numeração trocada no meio do caminho, continuar poria no arquivo itens que não são os da lista.
+/// With the numbering changed halfway, going on would put into the file items that are not the ones of the list.
 #[test]
-fn lista_que_deixa_de_existir_no_meio_e_um_erro() {
+fn list_that_stops_existing_halfway_is_an_error() {
     use crate::client::each_piece;
 
     with_service(80, |engine, disks, open| {
@@ -3579,16 +3583,16 @@ fn lista_que_deixa_de_existir_no_meio_e_um_erro() {
 }
 
 #[test]
-fn mudanca_no_disco_chega_a_janela_parada() {
+fn disk_change_reaches_an_idle_window() {
     with_service(78, |engine, disks, open| {
         engine.tick();
         let mut window = open();
         window.search("", Order::Size, true);
         disks.change(40);
-        // A primeira resposta pode ser "nada mudou" se vier logo depois da busca, que descansa um pouco antes de se repetir.
+        // The first answer can be "nothing changed" if it comes right after the search, which rests a little before repeating.
         let deadline = Instant::now() + Duration::from_secs(20);
         while window.ask(refresh(), 0, 7) == Reply::Same {
-            assert!(Instant::now() < deadline, "a mudança nunca chegou");
+            assert!(Instant::now() < deadline, "the change never arrived");
             std::thread::sleep(Duration::from_millis(5));
         }
         let mut found = window.all(Ask::Rows);
@@ -3597,10 +3601,10 @@ fn mudanca_no_disco_chega_a_janela_parada() {
     });
 }
 
-/// O pior defeito possível aqui seria a escolha passar para outro arquivo sem ninguém ver, e o "Excluir" apagar o errado.
+/// The worst possible defect here would be the selection moving to another file without anyone seeing, and "Delete" erasing the wrong one.
 #[test]
-fn escolha_segue_os_itens_com_o_disco_mudando() {
-    let count = std::env::var("SNOUT_SEMENTES").map_or(6, |n| n.parse().unwrap());
+fn selection_follows_the_items_as_the_disk_changes() {
+    let count = std::env::var("SNOUT_SEEDS").map_or(6, |n| n.parse().unwrap());
     let renamed = AtomicU32::new(0);
     std::thread::scope(|s| {
         for worker in 0..4 {
@@ -3609,7 +3613,7 @@ fn escolha_segue_os_itens_com_o_disco_mudando() {
         }
     });
     let renamed = renamed.into_inner();
-    assert!(renamed > 100, "só {renamed} escolhidos trocaram de nome");
+    assert!(renamed > 100, "only {renamed} selected items were renamed");
 }
 
 fn follow_choice(seed: u64, renamed: &AtomicU32) {
@@ -3621,7 +3625,7 @@ fn follow_choice(seed: u64, renamed: &AtomicU32) {
         for round in 0..60 {
             let order = Order::ALL[round % Order::ALL.len()];
             let text = ["", "a", "c:"][round % 3];
-            let context = format!("semente {seed}, rodada {round}, ordem {order:?}, busca {text}");
+            let context = format!("seed {seed}, round {round}, order {order:?}, search {text}");
             let before = window.search(text, order, round % 2 == 1);
             let old = window.list;
             let owners = disks.owners();
@@ -3651,9 +3655,9 @@ fn follow_choice(seed: u64, renamed: &AtomicU32) {
             };
             let places: HashSet<_> = chosen.iter().filter_map(|r| place(&r.0, &owners)).collect();
 
-            // Com o disco parado, os escolhidos são os que estão na tela, e o espaço não conta duas vezes o que está dentro de uma pasta escolhida.
+            // With the disk still, the selected ones are the ones on screen, and the space doesn't count twice what is inside a selected folder.
             let Reply::Results(now) = window.ask(Ask::Refresh(selection.clone()), 0, 7) else {
-                panic!("{context}: esperava resultados");
+                panic!("{context}: expected results");
             };
             assert_eq!((now.list, &now.selection), (old, &selection), "{context}");
             let is_inside = |r: &Row| {
@@ -3685,13 +3689,13 @@ fn follow_choice(seed: u64, renamed: &AtomicU32) {
             let results = window.renewed(old, &selection, &context);
             moved += 1;
             let owners_now = disks.owners();
-            // Ou é o mesmo arquivo, ou outro que tomou o lugar dele com o mesmo nome na mesma pasta, como faz um editor ao salvar. A pasta pode ter mudado de lugar nesse meio tempo.
+            // It is either the same file, or another that took its place with the same name in the same folder, as an editor does when saving. The folder may have moved in the meantime.
             let is_right = |r: &Row| {
                 let is_replaced = || place(&r.0, &owners_now).is_some_and(|p| places.contains(&p));
                 files.contains(&owners_now[&r.0]) || paths.contains(r.0.as_str()) || is_replaced()
             };
 
-            // A janela ainda não trocou de lista, e as posições dela continuam valendo.
+            // The window hasn't switched lists yet, and its positions still hold.
             let taken = window.take(old, &selection.items);
             assert!(taken.iter().all(is_right), "{context}: {taken:?}");
 
@@ -3712,12 +3716,12 @@ fn follow_choice(seed: u64, renamed: &AtomicU32) {
                     paths.contains(row.0.as_str()) && owners[&row.0] == owners_now[&row.0];
                 assert!(
                     !is_same || kept.contains(row),
-                    "{context}: {} se perdeu",
+                    "{context}: {} was lost",
                     row.0
                 );
             }
-            assert!(kept.len() <= chosen.len(), "{context}: a escolha cresceu");
-            // Trocar de nome ou de pasta não tira ninguém da escolha. Quem ganhou ou perdeu um hard link fica de fora, porque aí não dá para dizer qual nome virou qual. E se outro arquivo já ocupou o nome antigo, é ele que fica.
+            assert!(kept.len() <= chosen.len(), "{context}: the selection grew");
+            // Changing name or folder takes nobody out of the selection. What gained or lost a hard link stays out, because then there is no telling which name became which. And if another file has already taken the old name, that one is what stays.
             let links =
                 |owners: &HashMap<_, _>, file| owners.values().filter(|o| **o == file).count();
             for row in &after {
@@ -3736,7 +3740,7 @@ fn follow_choice(seed: u64, renamed: &AtomicU32) {
                     .any(|(path, o)| *o != file && place(path, &owners_now) == old_place);
                 assert!(
                     is_taken || kept.contains(row),
-                    "{context}: {} virou {} e se perdeu",
+                    "{context}: {} became {} and was lost",
                     was.0,
                     row.0
                 );
@@ -3751,23 +3755,23 @@ fn follow_choice(seed: u64, renamed: &AtomicU32) {
                     let is_replaced = place(is, &owners_now) == place(was, &owners);
                     assert!(
                         is == was || owners_now[is] == owners[was] || is_replaced,
-                        "{context}: {was} virou {is}"
+                        "{context}: {was} became {is}"
                     );
                 }
             }
-            // A janela já fala da lista nova, então a antiga sai da memória e não pode ser confundida com ela.
+            // The window already talks about the new list, so the old one leaves memory and can't be confused with it.
             let same = window.ask(Ask::Refresh(results.selection.clone()), 0, 7);
             assert_eq!(same, Reply::Same, "{context}");
             let gone = window.ask_in(old, Ask::Take(selection.items.clone()), 0, 3);
             assert_eq!(gone, Reply::Gone, "{context}");
         }
-        assert!(moved > 20, "a lista só mudou {moved} vezes");
+        assert!(moved > 20, "the list changed only {moved} times");
     });
 }
 
-/// Renomear pelo F2 tirava o item da escolha, porque para o serviço o nome novo era outro item.
+/// Renaming with F2 took the item out of the selection, because to the service the new name was another item.
 #[test]
-fn renomear_mantem_a_escolha() {
+fn renaming_keeps_the_selection() {
     with_service(85, |engine, disks, open| {
         engine.tick();
         let mut window = open();
@@ -3781,7 +3785,7 @@ fn renomear_mantem_a_escolha() {
                 (0, *record, node.sequence)
             })
         };
-        // Na primeira vez os dois ainda estão no arquivo de índice, e nas outras já são itens recentes. Na última eles também trocam de pasta.
+        // The first time both are still in the index file, and the other times they are already recent items. The last time they also change folders.
         for (round, name) in ["zz", "0 começo", "meio", "raiz"].into_iter().enumerate() {
             let before = window.search("", Order::Name, false);
             let (old, owners) = (window.list, disks.owners());
@@ -3817,7 +3821,7 @@ fn renomear_mantem_a_escolha() {
             assert_eq!(results.selection.anchor.map(id_at), Some(ids[1]), "{name}");
         }
 
-        // Quem deixa de combinar com a busca sai da lista, e da escolha também.
+        // What stops matching the search leaves the list, and the selection too.
         window.search("raiz", Order::Name, false);
         let old = window.list;
         let selection = Selection {
@@ -3831,9 +3835,9 @@ fn renomear_mantem_a_escolha() {
     });
 }
 
-/// O NTFS dá à pasta nova o registro da que acabou de ser apagada. Um arquivo de mesmo nome dentro dela tomava o lugar do escolhido, e o "Excluir" apagaria o errado.
+/// NTFS gives the new folder the record of the one just deleted. A file with the same name inside it took the place of the selected one, and "Delete" would erase the wrong one.
 #[test]
-fn escolha_nao_passa_para_a_pasta_que_herdou_o_registro() {
+fn selection_does_not_pass_to_the_folder_that_got_the_record() {
     with_service(89, |engine, disks, open| {
         let put = |disk: &mut Disk, record: u32, sequence: u16, parent: u32, name: &str| {
             disk.clock += TICK;
@@ -3858,7 +3862,7 @@ fn escolha_nao_passa_para_a_pasta_que_herdou_o_registro() {
         };
         build(&mut disks.disks.lock().unwrap()[0], 1, "pasta antiga");
         engine.tick();
-        // Os itens precisam estar no arquivo de índice, que não guarda o registro de um arquivo.
+        // The items need to be in the index file, which doesn't keep a file's record.
         engine.merge_after(0);
         engine.tick();
         let mut window = open();
@@ -3886,9 +3890,9 @@ fn escolha_nao_passa_para_a_pasta_que_herdou_o_registro() {
     });
 }
 
-/// Gravar o índice troca a numeração dos itens, então espera um pouco por quem está escolhendo.
+/// Writing the index changes the numbering of the items, so it waits a while for whoever is selecting.
 #[test]
-fn gravacao_do_indice_espera_a_escolha() {
+fn index_write_waits_for_the_selection() {
     with_service(83, |engine, disks, open| {
         engine.tick();
         let mut window = open();
@@ -3907,7 +3911,7 @@ fn gravacao_do_indice_espera_a_escolha() {
         let taken = window.ask_in(old, Ask::Take(some.clone()), 0, 3);
         assert!(matches!(taken, Reply::Taken(_)), "{taken:?}");
 
-        // Sem nada escolhido, a gravação acontece, e a lista antiga deixa de valer em vez de apontar para outros itens.
+        // With nothing selected, the write happens, and the old list stops being valid instead of pointing to other items.
         window.ask(refresh(), 0, 7);
         engine.tick();
         let gone = window.ask_in(old, Ask::Take(some), 0, 3);
@@ -3915,16 +3919,16 @@ fn gravacao_do_indice_espera_a_escolha() {
     });
 }
 
-/// A janela lê a pasta com a permissão de quem a abriu e manda a lista pelo canal de verdade.
+/// The window reads the folder with the permission of whoever opened it and sends the list through the real channel.
 #[cfg(windows)]
 #[test]
-#[cfg_attr(snout_unix, ignore = "lê pastas pelo Windows")]
-fn pasta_de_rede_vai_da_janela_para_o_servico() {
+#[cfg_attr(snout_unix, ignore = "it reads folders through Windows")]
+fn network_folder_goes_from_the_window_to_the_service() {
     use crate::client::share;
     let name = format!("snout-rede-{}", std::process::id());
     let base = std::env::temp_dir().join(&name);
     std::fs::create_dir_all(base.join("dentro")).unwrap();
-    // Nomes bastantes para a lista não caber num pedaço só.
+    // Enough names for the list not to fit in a single piece.
     let many = 3000;
     let long = "x".repeat(100);
     for i in 0..many {
@@ -3938,7 +3942,7 @@ fn pasta_de_rede_vai_da_janela_para_o_servico() {
         let mut window = open();
         let inside = format!("{name}\\dentro\\ .tmp tamanho:2");
         assert_eq!(window.search(&inside, Order::Name, false).len(), many);
-        // O que mudou aparece na rodada seguinte, sem repetir o resto.
+        // What changed shows up in the next round, without repeating the rest.
         std::fs::remove_file(base.join(format!("dentro\\7 {long}.tmp"))).unwrap();
         let start = Instant::now();
         while window.search(&inside, Order::Name, false).len() == many {
@@ -3948,7 +3952,7 @@ fn pasta_de_rede_vai_da_janela_para_o_servico() {
         }
         assert_eq!(window.search(&inside, Order::Name, false).len(), many - 1);
 
-        // Uma que não abre fica como estava, e as outras seguem.
+        // One that doesn't open stays as it was, and the others go on.
         let lost = [folders[0].clone(), r"C:\snout não existe".to_owned()];
         assert!(share(&mut stream, &lost, false).is_err());
         assert_eq!(window.search(&inside, Order::Name, false).len(), many - 1);
@@ -3960,9 +3964,9 @@ fn pasta_de_rede_vai_da_janela_para_o_servico() {
     std::fs::remove_dir_all(base).unwrap();
 }
 
-/// Quem escolhe os arquivos e só então encaixa o pendrive não pode perder a escolha.
+/// Whoever selects the files and only then plugs in the USB stick can't lose the selection.
 #[test]
-fn disco_que_chega_espera_a_escolha() {
+fn arriving_disk_waits_for_the_selection() {
     with_service(87, |engine, disks, open| {
         engine.tick();
         let mut window = open();
@@ -3992,7 +3996,7 @@ fn disco_que_chega_espera_a_escolha() {
         let mut wanted = [disks.rows(), stick.rows()].concat();
         wanted.sort();
         assert_eq!(found, wanted);
-        // Os outros seguem em dia sem terem sido lidos de novo.
+        // The others stay up to date without having been read again.
         disks.change(20);
         let turn = Turn {
             gone: vec![2],
@@ -4009,20 +4013,20 @@ fn disco_que_chega_espera_a_escolha() {
 }
 
 #[test]
-fn servico_se_recupera_sozinho() {
+fn service_recovers_on_its_own() {
     with_service(79, |engine, disks, open| {
         engine.tick();
         let mut window = open();
         let before = window.search("", Order::Name, false).len();
 
-        // Disco com defeito passageiro: a lista antiga continua servindo.
+        // Disk with a passing fault: the old list keeps serving.
         disks.broken.store(true, Atomic::Relaxed);
         assert_eq!(window.search("", Order::Name, false).len(), before);
         engine.tick();
         assert_eq!(disks.scans.load(Atomic::Relaxed), 1);
         disks.broken.store(false, Atomic::Relaxed);
 
-        // O diário já descartou parte do que faltava: só uma leitura completa resolve, e a janela é avisada enquanto isso.
+        // The journal has already discarded part of what was missing: only a full scan fixes it, and the window is told meanwhile.
         disks.change(50);
         disks.lost.store(true, Atomic::Relaxed);
         assert_eq!(window.ask(Ask::Rows, 0, 7), Reply::Busy);
@@ -4035,7 +4039,7 @@ fn servico_se_recupera_sozinho() {
 }
 
 #[test]
-fn servico_reaproveita_o_indice_ao_religar() {
+fn service_reuses_the_index_on_restart() {
     let disks = Disks::new(80);
     let path = temp_index();
     let start = || Engine::new(path.clone(), disks.clone(), |_| {});
@@ -4049,13 +4053,17 @@ fn servico_reaproveita_o_indice_ao_religar() {
     assert!(Catalog::open(&path).unwrap().view().items == disks.rows().len());
 
     start().tick();
-    assert_eq!(disks.scans.load(Atomic::Relaxed), 1, "releu tudo à toa");
+    assert_eq!(
+        disks.scans.load(Atomic::Relaxed),
+        1,
+        "read everything again for nothing"
+    );
 
     std::fs::write(&path, b"estragado").unwrap();
     start().tick();
     assert_eq!(disks.scans.load(Atomic::Relaxed), 2);
 
-    // O que uma versão anterior gravou, sem as datas e os atributos de hoje, é trocado do mesmo jeito.
+    // What an earlier version wrote, without today's dates and attributes, is replaced the same way.
     let mut old = std::fs::read(&path).unwrap();
     old[7] = 1;
     std::fs::write(&path, &old).unwrap();
@@ -4065,9 +4073,9 @@ fn servico_reaproveita_o_indice_ao_religar() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Uma janela aberta pergunta várias vezes por segundo se o índice já está pronto. Com o disco falhando, isso não pode virar uma leitura completa atrás da outra.
+/// An open window asks several times a second whether the index is ready. With the disk failing, this must not turn into one full scan after another.
 #[test]
-fn leitura_que_falha_nao_se_repete_sem_parar() {
+fn failing_read_does_not_repeat_endlessly() {
     let disks = Disks::new(81);
     disks.broken.store(true, Atomic::Relaxed);
     let path = temp_index();
@@ -4077,9 +4085,9 @@ fn leitura_que_falha_nao_se_repete_sem_parar() {
     assert!(!path.exists());
 }
 
-/// O descanso é para a janela que só espera. Quem manda ler de novo já fez alguma coisa a respeito do disco.
+/// The rest is for the window that only waits. Whoever asks to read again has already done something about the disk.
 #[test]
-fn ler_de_novo_nao_espera_o_descanso_da_falha() {
+fn reading_again_does_not_wait_out_the_failure_rest() {
     let disks = Disks::new(82);
     disks.broken.store(true, Atomic::Relaxed);
     let path = temp_index();
@@ -4097,7 +4105,7 @@ fn ler_de_novo_nao_espera_o_descanso_da_falha() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// Espera a tela chegar ao estado pedido, contando com os avisos da thread do cliente.
+/// Waits for the screen to reach the requested state, counting on the notices from the client thread.
 fn wait(
     client: &crate::client::Client,
     what: &str,
@@ -4109,13 +4117,13 @@ fn wait(
         if is_ready(&view) {
             return view;
         }
-        assert!(Instant::now() < deadline, "não chegou a {what}: {view:?}");
+        assert!(Instant::now() < deadline, "did not get to {what}: {view:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 #[test]
-fn escolha_da_tela_vai_e_volta_do_servico() {
+fn screen_selection_round_trips_through_the_service() {
     use crate::client::{Client, Status};
 
     let disks = Disks::new(84);
@@ -4143,7 +4151,7 @@ fn escolha_da_tela_vai_e_volta_do_servico() {
         assert_eq!(rows, wanted);
         assert_eq!(client.take(view.list + 5, &first.items, patience), None);
 
-        // O disco muda e a lista é outra, mas a tela ainda mostra a antiga quando a pessoa escolhe mais um item.
+        // The disk changes and the list is another, but the screen still shows the old one when the user selects one more item.
         disks.change(30);
         let next = wait(&client, "lista nova", |v| v.list != view.list);
         let second = pick(vec![2..6, 9..10]);
@@ -4159,10 +4167,10 @@ fn escolha_da_tela_vai_e_volta_do_servico() {
         assert!(!before.is_empty());
         assert!(
             before.iter().all(|r| old.contains(&r.path())),
-            "{before:?} de {old:?}"
+            "{before:?} of {old:?}"
         );
 
-        // Outra busca começa sem nada escolhido, e escolher na tela velha não vale para ela.
+        // Another search starts with nothing selected, and selecting on the old screen doesn't count for it.
         let serial = client.search(Search {
             text: "a".into(),
             ..Default::default()
@@ -4176,7 +4184,7 @@ fn escolha_da_tela_vai_e_volta_do_servico() {
 }
 
 #[test]
-fn janela_aguenta_o_servico_cair_e_voltar() {
+fn window_survives_the_service_going_down_and_back() {
     use crate::client::{Client, Status};
     use crate::pipe::Listener;
 
@@ -4193,7 +4201,7 @@ fn janela_aguenta_o_servico_cair_e_voltar() {
 
     let mut listener = Listener::new(&name).unwrap();
     std::thread::scope(|s| {
-        // O serviço cai depois de três pedidos e volta em seguida, com a janela ainda aberta.
+        // The service goes down after three requests and comes right back, with the window still open.
         let engine = &engine;
         s.spawn(move || {
             engine.tick();
@@ -4223,7 +4231,7 @@ fn janela_aguenta_o_servico_cair_e_voltar() {
         });
         assert_eq!(view.total as usize, wanted.count());
 
-        // Digitar depressa: só a última busca interessa.
+        // Typing fast: only the last search matters.
         let mut last = 0;
         for text in ["r", "re", "rel", ""] {
             last = client.search(Search {
@@ -4234,7 +4242,7 @@ fn janela_aguenta_o_servico_cair_e_voltar() {
         let view = wait(&client, "última busca", |v| v.serial == last);
         assert_eq!(view.total as usize, disks.rows().len());
 
-        // A janela parada fica sabendo do que mudou no disco.
+        // The idle window learns of what changed on the disk.
         disks.change(60);
         let total = disks.rows().len();
         assert_ne!(view.total as usize, total);
@@ -4245,7 +4253,7 @@ fn janela_aguenta_o_servico_cair_e_voltar() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// O que a janela diria de um arquivo depois de olhar dentro dele.
+/// What the window would say of a file after looking inside it.
 fn is_wanted(path: &str) -> bool {
     path.bytes().map(u32::from).sum::<u32>() % 3 != 0
 }
@@ -4256,7 +4264,7 @@ fn places_of(rows: &[Row], from: impl IntoIterator<Item = u32>) -> Vec<u32> {
 }
 
 impl Window {
-    /// Dita uma lista em pedaços de cinco posições.
+    /// Dictates a list in pieces of five positions.
     fn keep(&mut self, list: u64, places: &[u32], how: &Keep) -> Reply {
         let mut pieces = places.chunks(5).peekable();
         loop {
@@ -4277,14 +4285,14 @@ impl Window {
         }
     }
 
-    /// A lista inteira, dizendo também se ela é uma ditada.
+    /// The whole list, also saying whether it is a dictated one.
     fn whole(&mut self) -> (Vec<Row>, bool) {
         let mut out = Vec::new();
         loop {
             let (results, is_kept) = match self.ask_in(self.list, Ask::Rows, out.len() as u32, 7) {
                 Reply::Results(results) => (results, false),
                 Reply::Kept(results, _) => (results, true),
-                other => panic!("esperava resultados e veio {other:?}"),
+                other => panic!("expected results and got {other:?}"),
             };
             assert_eq!(results.list, self.list);
             out.extend(results.rows.iter().map(plain));
@@ -4296,14 +4304,14 @@ impl Window {
 }
 
 #[test]
-fn lista_ditada_e_uma_lista_como_as_outras() {
+fn dictated_list_is_a_list_like_any_other() {
     with_service(91, |engine, disks, open| {
         engine.tick();
         disks.fill();
         let mut window = open();
         for (turn, order) in Order::ALL.into_iter().enumerate() {
             let descending = turn % 2 == 1;
-            let context = format!("ordem {order:?}, ao contrário: {descending}");
+            let context = format!("order {order:?}, descending: {descending}");
             let all = window.search("a", order, descending);
             let base = window.list;
             let count = all.len() as u32;
@@ -4313,13 +4321,13 @@ fn lista_ditada_e_uma_lista_como_as_outras() {
             let started = window.keep(base, &[], &Keep::default());
             assert!(matches!(started, Reply::Kept(ref r, false) if r.total == 0));
 
-            // Quem está lendo os arquivos vê a lista de antes, mesmo com a outra na tela.
+            // Whoever is reading the files sees the previous list, even with the other one on screen.
             let Reply::Results(seen) = window.ask_in(base, Ask::Rows, 3, 7) else {
-                panic!("{context}: a lista de onde saem as posições sumiu");
+                panic!("{context}: the list the positions come from is gone");
             };
             assert!(seen.rows.iter().map(plain).eq(all[3..10].iter().cloned()));
 
-            // Fora de ordem e com repetidos, a lista sai na ordem de sempre.
+            // Out of order and with repeats, the list comes out in the usual order.
             let wanted = places_of(&all, 0..count);
             let (one, two) = wanted.split_at(wanted.len() / 2);
             window.keep(base, two, &Keep::default());
@@ -4345,7 +4353,7 @@ fn lista_ditada_e_uma_lista_como_as_outras() {
             let taken = window.take(window.list, &some);
             assert_eq!(taken, [&rows[1..4], &rows[6..7]].concat(), "{context}");
 
-            // Numa ordem que só a janela sabe, com quem não tem esse valor no fim.
+            // In an order only the window knows, with those that don't have that value at the end.
             let ranked = Keep {
                 is_ranked: true,
                 has_rest: true,
@@ -4377,9 +4385,9 @@ fn lista_ditada_e_uma_lista_como_as_outras() {
     });
 }
 
-/// Qualquer programa pode falar com o serviço, e o serviço é de todos.
+/// Any program can talk to the service, and the service belongs to everyone.
 #[test]
-fn posicoes_sem_sentido_nao_mudam_a_lista() {
+fn nonsense_positions_do_not_change_the_list() {
     with_service(92, |engine, _, open| {
         engine.tick();
         let mut window = open();
@@ -4401,7 +4409,7 @@ fn posicoes_sem_sentido_nao_mudam_a_lista() {
             Reply::Gone
         );
         assert_eq!(window.ask_in(base, Ask::News, 0, 7), Reply::Gone);
-        // Repetir posições sem fim encheria a memória.
+        // Repeating positions without end would fill the memory.
         let many: Vec<u32> = (0..count).collect();
         assert_eq!(window.ask_in(base, piece(many, false), 0, 7), Reply::Done);
         assert_eq!(
@@ -4409,20 +4417,20 @@ fn posicoes_sem_sentido_nao_mudam_a_lista() {
             Reply::Gone
         );
         assert_eq!(window.whole(), (all.clone(), false));
-        // O que sobrou de uma conversa quebrada não entra na seguinte.
+        // What was left over from a broken conversation doesn't get into the next one.
         let Reply::Kept(kept, _) = window.ask_in(base, piece(vec![2], true), 0, 7) else {
-            panic!("esperava a lista ditada");
+            panic!("expected the dictated list");
         };
         assert_eq!(kept.total, 1);
-        // Com a lista na mão de quem ainda está lendo, o disco pode mudar à vontade.
+        // With the list in the hands of someone still reading, the disk can change as much as it likes.
         assert_eq!(window.ask_in(kept.list, Ask::News, 0, 7), Reply::Same);
         assert_eq!(window.ask_in(kept.list, refresh(), 0, 7), Reply::Same);
     });
 }
 
-/// Depois de cada mudança no disco, olhar só o que o serviço manda precisa dar no mesmo que olhar tudo de novo.
+/// After each change on the disk, looking only at what the service sends must give the same as looking at everything again.
 #[test]
-fn lista_ditada_acompanha_o_disco() {
+fn dictated_list_follows_the_disk() {
     with_service(93, |engine, disks, open| {
         engine.tick();
         disks.fill();
@@ -4431,7 +4439,7 @@ fn lista_ditada_acompanha_o_disco() {
             is_over: true,
             ..Default::default()
         };
-        // O que há dentro de um arquivo não muda quando ele troca de nome, e muda quando outro toma o lugar dele.
+        // What is inside a file doesn't change when it is renamed, and changes when another takes its place.
         let good = |rows: &[Row], places: &mut dyn Iterator<Item = u32>| -> Vec<u32> {
             let owners = disks.owners();
             let is_good = |at: &u32| {
@@ -4447,7 +4455,7 @@ fn lista_ditada_acompanha_o_disco() {
             let places = good(&all, &mut (0..all.len() as u32));
             window.keep(window.list, &places, &over);
             for round in 0..15 {
-                let context = format!("ordem {order:?}, rodada {round}");
+                let context = format!("order {order:?}, round {round}");
                 let old = window.list;
                 let deadline = Instant::now() + Duration::from_secs(20);
                 disks.change(8);
@@ -4460,12 +4468,12 @@ fn lista_ditada_acompanha_o_disco() {
                         Reply::Same => std::thread::sleep(Duration::from_millis(1)),
                         other => panic!("{context}: {other:?}"),
                     }
-                    assert!(Instant::now() < deadline, "{context}: nada chegou");
+                    assert!(Instant::now() < deadline, "{context}: nothing arrived");
                 };
                 if has_news {
                     let ask = window.ask_in(window.list, Ask::News, 0, 7);
                     let Reply::News(base, total, places) = ask else {
-                        panic!("{context}: não disse o que falta olhar");
+                        panic!("{context}: did not say what is left to look at");
                     };
                     let list = std::mem::replace(&mut window.list, base);
                     let (all, _) = window.whole();
@@ -4487,14 +4495,14 @@ fn lista_ditada_acompanha_o_disco() {
         }
         assert!(
             looked * 2 < skipped,
-            "olhou {looked} de novo e pulou {skipped}"
+            "looked at {looked} again and skipped {skipped}"
         );
     });
 }
 
-/// Numa lista só ordenada pela janela, quem chega depois aparece no fim, sem ninguém precisar olhar.
+/// In a list only sorted by the window, what arrives later shows at the end, without anyone having to look.
 #[test]
-fn lista_ordenada_pela_janela_acompanha_o_disco() {
+fn list_sorted_by_the_window_follows_the_disk() {
     with_service(95, |engine, disks, open| {
         engine.tick();
         disks.fill();
@@ -4506,7 +4514,7 @@ fn lista_ordenada_pela_janela_acompanha_o_disco() {
             is_over: true,
             ..Default::default()
         };
-        // Os quarenta últimos, de trás para a frente, passam a ser os primeiros.
+        // The last forty, back to front, become the first.
         let last = all.len() as u32;
         let places: Vec<u32> = (last - 40..last).rev().collect();
         window.keep(window.list, &places, &how);
@@ -4531,16 +4539,16 @@ fn lista_ordenada_pela_janela_acompanha_o_disco() {
         let paths: Vec<&str> = found.iter().map(|r| r.0.as_str()).collect();
         let place = |path: &str| paths.iter().position(|p| *p == path);
         let still = places.iter().filter_map(|at| place(&all[*at as usize].0));
-        // Um que sumiu e voltou com o mesmo nome é outro arquivo, e chega ao fim da lista como os outros.
+        // One that vanished and came back with the same name is another file, and goes to the end of the list like the others.
         let still: Vec<usize> = still.filter(|at| *at < 40).collect();
         assert!(still.len() > 20 && still.is_sorted(), "{still:?}");
     });
 }
 
-/// O caminho inteiro do lado da janela: ela esconde o que o serviço achou, e outra thread diz o que aparece.
+/// The whole path on the window's side: it hides what the service found, and another thread says what shows.
 #[cfg(windows)]
 #[test]
-fn ajudante_filtra_a_lista_da_janela() {
+fn helper_filters_the_window_list() {
     use crate::client::{Client, Status};
 
     let disks = Disks::new(94);
@@ -4603,7 +4611,7 @@ fn ajudante_filtra_a_lista_da_janela() {
             .map(|at| rows[*at as usize].clone()))
     );
 
-    // Com outra busca no campo, quem ainda estava lendo para.
+    // With another search in the field, whoever was still reading stops.
     client.search(search);
     assert!(!helper.is_current());
     assert_eq!(helper.rows(view.list, 0..1), None);
@@ -4612,10 +4620,10 @@ fn ajudante_filtra_a_lista_da_janela() {
     std::fs::remove_file(path).ok();
 }
 
-/// A raiz do Linux não tem nome, e é dela que todo caminho inteiro começa.
+/// The Linux root has no name, and every whole path starts from it.
 #[cfg(any(unix, snout_unix))]
 #[test]
-fn raiz_do_linux_e_uma_pasta_como_as_outras() {
+fn linux_root_is_a_folder_like_any_other() {
     use crate::search::Query;
     let entry = |parent, is_dir, size| Entry {
         parent,
@@ -4636,7 +4644,7 @@ fn raiz_do_linux_e_uma_pasta_como_as_outras() {
     push(home, false, 7, b"carta.txt");
     push(home, false, 1, b"hora 10:30.txt");
     push(home, false, 2, b"c\\d.txt");
-    // Nem todo nome é um texto.
+    // Not every name is a text.
     push(home, false, 3, b"velho-\xE7\xE3o.txt");
     push(inner, false, 7, b"carta.txt");
     builder.volume(VolumeInfo {
@@ -4660,20 +4668,20 @@ fn raiz_do_linux_e_uma_pasta_como_as_outras() {
     let of = |text: &str| find(Query::parse(text));
     let all = of("");
     assert_eq!(all.len(), 11);
-    assert_eq!(all[0], "", "a raiz");
+    assert_eq!(all[0], "", "the root");
     assert_eq!(of("raiz:"), [""]);
     assert_eq!(
         of("/home/carta"),
         ["/bk/home/carta.txt", "/home/Carta.txt", "/home/carta.txt"]
     );
-    // Com um curinga a barra do começo é a raiz. Sem ela, vale uma pasta em qualquer lugar.
+    // With a wildcard the leading slash is the root. Without it, a folder anywhere counts.
     assert_eq!(of("/home/c*a.txt"), ["/home/Carta.txt", "/home/carta.txt"]);
     assert_eq!(of("home/c*a.txt").len(), 3);
     assert_eq!(of("case:/home/c*a.txt"), ["/home/carta.txt"]);
     assert_eq!(of("/*.txt"), ["/solto.txt"]);
     assert_eq!(of("/**.txt").len(), 7);
     assert_eq!(of("regex:^/home/[^/]*$").len(), 5);
-    // Uma pasta escrita inteira, da primeira à última barra, é só ela. É assim que o painel de pastas e o `-path` limitam a busca.
+    // A folder written whole, from the first to the last slash, is only that folder. This is how the folder pane and `-path` narrow the search.
     let all = [Manner::Case, Manner::Accents, Manner::Words, Manner::Path];
     for bits in 0..16_u8 {
         let on = all.into_iter().filter(|m| bits >> *m as u8 & 1 == 1);
@@ -4693,7 +4701,7 @@ fn raiz_do_linux_e_uma_pasta_como_as_outras() {
     assert_eq!(of("dentro:/home").len(), 5);
     assert_eq!(of("dentro:/home/ carta").len(), 2);
     assert_eq!(of("parent:/bk"), ["/bk/home"]);
-    // Aqui `:` e `\` são letras.
+    // Here `:` and `\` are letters.
     assert_eq!(of("\"10:30\""), ["/home/hora 10:30.txt"]);
     assert_eq!(of(r"c\d"), [r"/home/c\d.txt"]);
     assert_eq!(of("velho-"), ["/home/velho-\u{FFFD}\u{FFFD}o.txt"]);

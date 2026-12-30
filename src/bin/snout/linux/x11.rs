@@ -1,4 +1,4 @@
-//! A janela no X11, para quem ainda não usa o Wayland. A conversa também é direta pelo soquete: cada pedido é montado aqui, com o número que ele tem no protocolo.
+//! The window on X11, for those who don't use Wayland yet. The conversation is also straight over the socket: each request is built here, with the number it has in the protocol.
 
 mod drag;
 
@@ -21,7 +21,7 @@ use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::PathBuf;
 
-/// Os nomes que viram números na conversa. A ordem é a de `Atoms`.
+/// The names that become numbers in the conversation. The order is that of `Atoms`.
 const NAMES: [&str; 39] = [
     "WM_PROTOCOLS",
     "WM_DELETE_WINDOW",
@@ -64,7 +64,7 @@ const NAMES: [&str; 39] = [
     "XdndFinished",
 ];
 
-/// Uma janela maximizada é a que está grande nos dois sentidos.
+/// A maximized window is one that is large in both directions.
 const WIDE: [&str; 2] = [
     "_NET_WM_STATE_MAXIMIZED_VERT",
     "_NET_WM_STATE_MAXIMIZED_HORZ",
@@ -100,7 +100,7 @@ fn word(raw: &[u8], at: usize) -> u32 {
     u32::from_ne_bytes(bytes.try_into().unwrap())
 }
 
-/// Um pedido sendo montado. O tamanho é preenchido na hora de mandar.
+/// A request being built. The size is filled in when it is sent.
 struct Ask(Vec<u8>);
 
 impl Ask {
@@ -132,24 +132,24 @@ impl Ask {
         self
     }
 
-    /// Um nome, com o tamanho antes.
+    /// A name, with its size before it.
     fn name(self, name: &str) -> Self {
         self.u16(name.len() as u16).u16(0).bytes(name.as_bytes())
     }
 }
 
-/// O soquete, os pedidos que ainda não saíram e o que chegou pela metade.
+/// The socket, the requests that haven't gone out yet and what arrived halfway.
 struct Pipe {
     socket: OwnedFd,
     out: Vec<u8>,
     out_file: Option<RawFd>,
     input: Vec<u8>,
-    /// Avisos que chegaram enquanto alguém esperava uma resposta.
+    /// Events that arrived while someone was waiting for a reply.
     queue: VecDeque<Vec<u8>>,
     count: u64,
-    /// Se algum pedido sem resposta foi recusado.
+    /// Whether some request without a reply was refused.
     is_refused: bool,
-    /// O maior pedido, em palavras de quatro bytes.
+    /// The largest request, in four-byte words.
     most: usize,
 }
 
@@ -174,7 +174,7 @@ impl Pipe {
                 iov_len: self.out.len(),
             };
             let mut space = [0u64; 8];
-            // SAFETY: a estrutura só tem números e ponteiros, zero serve para todos, e o que ela aponta vive até a chamada voltar.
+            // SAFETY: the struct only has numbers and pointers, zero works for all of them, and what it points to lives until the call returns.
             let sent = unsafe {
                 let mut head: libc::msghdr = std::mem::zeroed();
                 (head.msg_iov, head.msg_iovlen) = (&mut part, 1);
@@ -204,7 +204,7 @@ impl Pipe {
 
     fn receive(&mut self) -> io::Result<()> {
         let mut bytes = [0u8; 8192];
-        // SAFETY: o espaço tem o tamanho informado.
+        // SAFETY: the space has the size given.
         let got = unsafe {
             libc::recv(
                 self.socket.as_raw_fd(),
@@ -235,7 +235,7 @@ impl Pipe {
         raw.resize(raw.len().next_multiple_of(4), 0);
         let words = raw.len() / 4;
         if words > usize::from(u16::MAX) {
-            // Um pedido grande diz o tamanho numa palavra a mais.
+            // A large request says its size in one extra word.
             self.out.extend(&raw[..4]);
             self.out.extend((words as u32 + 1).to_ne_bytes());
             self.out.extend(&raw[4..]);
@@ -246,10 +246,10 @@ impl Pipe {
         self.count += 1;
     }
 
-    /// Tira do começo a próxima mensagem inteira.
+    /// Takes the next whole message from the start.
     fn next(&mut self) -> Option<Vec<u8>> {
         let head = self.input.get(..32)?;
-        // As respostas e os avisos novos dizem quanto vem depois dos 32 bytes que todos têm.
+        // Replies and the newer events say how much comes after the 32 bytes they all have.
         let more = if matches!(head[0] & 0x7F, 1 | 35) {
             word(head, 4) as usize * 4
         } else {
@@ -258,13 +258,13 @@ impl Pipe {
         (self.input.len() >= 32 + more).then(|| self.input.drain(..32 + more).collect())
     }
 
-    /// Manda e espera a resposta. Um erro volta como nada.
+    /// Sends and waits for the reply. An error comes back as nothing.
     fn ask(&mut self, ask: Ask) -> io::Result<Option<Vec<u8>>> {
         self.send(ask);
         self.wait(self.count as u16)
     }
 
-    /// Espera a resposta do pedido com este número. O que chegar antes fica na fila.
+    /// Waits for the reply to the request with this number. What arrives before stays in the queue.
     fn wait(&mut self, own: u16) -> io::Result<Option<Vec<u8>>> {
         self.flush()?;
         loop {
@@ -285,10 +285,10 @@ impl Pipe {
 #[derive(Default)]
 struct Window {
     id: u32,
-    /// Em pontos da tela.
+    /// In screen pixels.
     size: (i32, i32),
     sheet: Option<Sheet>,
-    /// O número da folha do lado de lá, quando ela é dividida.
+    /// The number of the sheet on the other side, when it is shared.
     shared: u32,
     dots: (i32, i32),
     is_busy: bool,
@@ -306,7 +306,7 @@ pub struct X11 {
     colors: u32,
     pen: u32,
     atoms: [u32; NAMES.len()],
-    /// O número e o primeiro aviso da memória dividida, se este servidor tiver isso.
+    /// The number and the first event of shared memory, if this server has it.
     shared: Option<(u8, u8)>,
     monitors: Option<u8>,
     layers: Vec<Window>,
@@ -318,31 +318,31 @@ pub struct X11 {
     cursors: HashMap<u16, u32>,
     font: u32,
     clip: Clip,
-    /// O que está sendo levado com o mouse, e onde ele está na tela inteira.
+    /// What is being dragged with the mouse, and where it is on the whole screen.
     load: Option<Load>,
     place: (i32, i32),
     is_owner: bool,
-    /// O texto que está chegando em pedaços.
+    /// The text that is arriving in pieces.
     coming: Option<Vec<u8>>,
-    /// O pedido que diz que o desenho de antes já foi visto, para quem não divide a memória.
+    /// The request that tells that the previous drawing has been seen, for those who don't share memory.
     sync: Option<u16>,
     is_active: bool,
     is_wide: bool,
     is_full: bool,
     is_on_top: bool,
     is_least: bool,
-    /// O lugar a que a janela volta, enquanto está fora da tela à espera de `rise`.
+    /// The place the window returns to, while it is off the screen waiting for `rise`.
     away: Option<Away>,
 }
 
-/// Quem sai da tela no X11 perde o lugar e o que tinha pedido, e na volta precisa dizer tudo de novo.
+/// On X11 a window that leaves the screen loses its place and what it had asked for, and on the way back has to say it all again.
 struct Away {
     size: (i32, i32),
-    /// O canto, na tela inteira. Maximizada ela não tem um que valha a pena guardar.
+    /// The corner, on the whole screen. A maximized one doesn't have one worth keeping.
     corner: Option<(i32, i32)>,
 }
 
-/// Onde o servidor atende: um soquete deste computador ou uma porta, que é como o `ssh -X` faz.
+/// Where the server listens: a socket of this computer or a port, which is how `ssh -X` does it.
 fn connect(display: &str) -> io::Result<(OwnedFd, String)> {
     let (host, rest) = display
         .rsplit_once(':')
@@ -350,7 +350,7 @@ fn connect(display: &str) -> io::Result<(OwnedFd, String)> {
     let number = rest.split('.').next().unwrap_or_default();
     let is_near = host.is_empty() || host == "unix";
     if is_near {
-        // O mesmo nome existe fora do disco, e há servidores que só atendem nele.
+        // The same name exists outside the disk, and some servers only answer on that one.
         let path = format!("/tmp/.X11-unix/X{number}");
         let socket = UnixStream::connect(&path).or_else(|_| {
             let hidden = SocketAddr::from_abstract_name(&path)?;
@@ -365,7 +365,7 @@ fn connect(display: &str) -> io::Result<(OwnedFd, String)> {
     Ok((socket.into(), number.to_owned()))
 }
 
-/// A senha que o servidor deu a esta pessoa.
+/// The password the server gave this user.
 fn cookie(number: &str) -> Option<Vec<u8>> {
     let path = std::env::var_os("XAUTHORITY")
         .map(PathBuf::from)
@@ -383,7 +383,7 @@ fn find_cookie(raw: &[u8], number: &str) -> Option<Vec<u8>> {
         Some(usize::from(u16::from_be_bytes([bytes[0], bytes[1]])))
     };
     while at < raw.len() {
-        // A família do endereço, e então ele, o número da tela, o nome do jeito de entrar e a senha.
+        // The address family, then the address, the display number, the name of the authentication method and the password.
         at += 2;
         let mut part = || {
             let len = size(at)?;
@@ -400,7 +400,7 @@ fn find_cookie(raw: &[u8], number: &str) -> Option<Vec<u8>> {
     None
 }
 
-/// Uma tela de 24 bits na ordem em que desenhamos, que pode não ser a de fábrica do servidor.
+/// A 24-bit visual in the order we draw, which may not be the server's default.
 fn visual(screen: &[u8]) -> Option<u32> {
     let own = word(screen, 32);
     let (mut at, mut found) = (40, None);
@@ -418,7 +418,7 @@ fn visual(screen: &[u8]) -> Option<u32> {
     found
 }
 
-/// Entra no servidor. Devolve a conversa e o que ele conta de si.
+/// Logs into the server. Returns the conversation and what the server tells about itself.
 fn enter() -> io::Result<(Pipe, Vec<u8>)> {
     let display = std::env::var("DISPLAY").map_err(|_| io::ErrorKind::NotFound)?;
     let (socket, number) = connect(&display)?;
@@ -455,7 +455,7 @@ fn enter() -> io::Result<(Pipe, Vec<u8>)> {
     Ok((pipe, setup))
 }
 
-/// O que o servidor conta da primeira tela dele.
+/// What the server tells about its first screen.
 fn first_screen(setup: &[u8]) -> io::Result<&[u8]> {
     let vendor = usize::from(half(setup, 24)).next_multiple_of(4);
     let start = 40 + vendor + usize::from(setup[29]) * 8;
@@ -534,7 +534,7 @@ impl X11 {
             is_on_top,
             ..
         } = *settings;
-        // Os nomes vão todos de uma vez, para esperar uma viagem só. As respostas voltam na mesma ordem.
+        // The names all go at once, to wait for a single round trip. The replies come back in the same order.
         let first = self.pipe.count + 1;
         for name in NAMES {
             self.pipe.send(Ask::new(16, 0).name(name));
@@ -548,7 +548,7 @@ impl X11 {
         {
             self.pipe.most = word(&reply, 8) as usize;
         }
-        if std::env::var_os("SNOUT_SEM_MEMORIA").is_none()
+        if std::env::var_os("SNOUT_NO_SHM").is_none()
             && let Some((code, event)) = self.extension("MIT-SHM")?
             && let Some(reply) = self.pipe.ask(Ask::new(code, 0))?
             && (half(&reply, 8), half(&reply, 10)) >= (1, 2)
@@ -565,7 +565,7 @@ impl X11 {
         self.colors = self.new_id();
         let colors = Ask::new(78, 0).all(&[self.colors, self.root, self.visual]);
         self.pipe.send(colors);
-        // Mudanças nas preferências da tela, como a ampliação, aparecem na janela de fundo.
+        // Changes in the screen preferences, such as the scaling, show up on the root window.
         self.pipe
             .send(Ask::new(2, 0).all(&[self.root, 0x800, PROPERTIES]));
         let size = (self.px(size.0), self.px(size.1));
@@ -594,13 +594,13 @@ impl X11 {
         (value * 120 + self.zoom as i32 / 2) / self.zoom as i32
     }
 
-    /// A letra que a pessoa escolheu na tela, em pontos por polegada. É por ela que se amplia tudo no X11.
+    /// The text size the user chose for the screen, in dots per inch. Everything on X11 is scaled by it.
     fn read_zoom(&mut self) -> io::Result<u32> {
         let raw = self.property(self.root, RESOURCE_MANAGER, false)?;
         Ok(zoom_of(&String::from_utf8_lossy(&raw.1)))
     }
 
-    /// O tipo e o conteúdo de uma propriedade.
+    /// The type and the content of a property.
     fn property(&mut self, window: u32, name: u32, delete: bool) -> io::Result<(u32, Vec<u8>)> {
         let ask = Ask::new(20, u8::from(delete)).all(&[window, name, 0, 0, 1 << 20]);
         let Some(reply) = self.pipe.ask(ask)? else {
@@ -618,7 +618,7 @@ impl X11 {
         self.pipe.send(ask);
     }
 
-    /// Antes de aparecer, a janela só diz como quer nascer.
+    /// Before showing up, the window only says how it wants to start.
     fn wish_state(&mut self) {
         let wide = WIDE.into_iter().filter(|_| self.is_wide);
         let full = self.is_full.then_some("_NET_WM_STATE_FULLSCREEN");
@@ -642,7 +642,7 @@ impl X11 {
     fn window(&mut self, area: Area, is_menu: bool) -> Window {
         let id = self.new_id();
         let events = KEYS | BUTTONS | MOVES | SHOWN | FOCUS | PROPERTIES;
-        // A borda, o conteúdo que fica no canto ao mudar de tamanho, os avisos e as cores. Um menu ainda pede para o gerenciador de janelas não mexer nele.
+        // The border, the content that stays in the corner on resize, the events and the colors. A menu also asks the window manager to leave it alone.
         let mask = 0x8 | 0x10 | 0x800 | 0x2000 | if is_menu { 0x200 } else { 0 };
         let mut values = vec![0, 1];
         values.extend(is_menu.then_some(1));
@@ -658,7 +658,7 @@ impl X11 {
         }
     }
 
-    /// O menor tamanho e, com `is_placed`, que o lugar da janela é o que ela mesma disser, medido sem a moldura.
+    /// The smallest size and, with `is_placed`, that the window's place is whatever it says itself, measured without the frame.
     fn hint(&mut self, id: u32, is_placed: bool) {
         let mut hints = [0u32; 18];
         hints[0] = 0x10;
@@ -670,7 +670,7 @@ impl X11 {
         self.write_words(id, WM_NORMAL_HINTS, WM_SIZE_HINTS, &hints);
     }
 
-    /// Onde fica, na tela inteira, um ponto desta janela.
+    /// Where on the whole screen a point of this window is.
     fn seen_at(&mut self, id: u32, x: i32, y: i32) -> Option<(i32, i32)> {
         let ask = Ask::new(40, 0).all(&[id, self.root]);
         let ask = ask.u16(x as u16).u16(y as u16);
@@ -678,7 +678,7 @@ impl X11 {
         Some((signed(&reply, 12), signed(&reply, 14)))
     }
 
-    /// O que o gerenciador de janelas precisa saber da principal.
+    /// What the window manager needs to know about the main one.
     fn describe(&mut self, id: u32) {
         let own = [self.atom("WM_DELETE_WINDOW"), self.atom("_NET_WM_PING")];
         self.write_words(id, self.atom("WM_PROTOCOLS"), ATOM, &own);
@@ -711,7 +711,7 @@ impl X11 {
         self.layers.iter().position(|layer| layer.id == window)
     }
 
-    /// A tela em que está este ponto, para um menu não ficar metade em cada uma.
+    /// The monitor this point is on, so a menu doesn't end up half on each.
     fn monitor(&mut self, x: i32, y: i32) -> io::Result<Area> {
         let Some(code) = self.monitors else {
             return Ok(self.whole);
@@ -801,7 +801,7 @@ impl X11 {
                     }
                     _ => return Ok(()),
                 };
-                // Com um menu aberto todo clique vem para cá, até os de fora da janela.
+                // With a menu open every click comes here, even those outside the window.
                 let is_outside = self.over.is_none() && self.layers.len() > 1;
                 if is_outside && code == 4 {
                     news.push(News::Dismissed);
@@ -824,7 +824,7 @@ impl X11 {
                 }
             }
             9 | 10 => {
-                // Um menu do próprio sistema toma o teclado por um instante, e isso não conta.
+                // A menu of the system itself takes the keyboard for an instant, and that doesn't count.
                 if !matches!(raw[8], 1 | 2) && self.layer_of(word(raw, 4)) == Some(0) {
                     self.is_active = code == 9;
                     news.push(self.state());
@@ -862,7 +862,7 @@ impl X11 {
                 if what == self.atom("WM_DELETE_WINDOW") {
                     news.push(News::Close);
                 } else if what == self.atom("_NET_WM_PING") {
-                    // O gerenciador de janelas pergunta se o programa travou, e a resposta é devolver a pergunta.
+                    // The window manager asks whether the program froze, and the answer is to send the question back.
                     let mut answer = message.clone();
                     answer[4..8].copy_from_slice(&self.root.to_ne_bytes());
                     let ask = Ask::new(25, 0).all(&[self.root, 0x18_0000]);
@@ -888,7 +888,7 @@ impl X11 {
         }
     }
 
-    /// As teclas que mudam as outras e o idioma do teclado vêm em cada aviso.
+    /// The modifier keys and the keyboard language come in each event.
     fn hold(&mut self, state: u16, news: &mut Vec<News>) {
         let held = u32::from(state & 0xFF) | u32::from(state >> 13 & 3) << 8;
         if self.held != held {
@@ -900,7 +900,7 @@ impl X11 {
     fn point(&mut self, window: u32, x: i32, y: i32, news: &mut Vec<News>) {
         self.over = self.layer_of(window).filter(|layer| {
             let (w, h) = self.layers[*layer].size;
-            // Com o mouse preso a nós, o que é de fora da janela vem na conta dela.
+            // With the mouse grabbed by us, what is outside the window comes in the window's coordinates.
             Area::new(0, 0, w, h).has(x as f32, y as f32)
         });
         let layer = self.over.or(self.layer_of(window));
@@ -960,7 +960,7 @@ impl X11 {
             }
             self.is_least = is_least;
         } else if window == main && what == self.atom("SNOUT_CLIP") && is_new {
-            // Mais um pedaço de um texto grande. Um vazio é o fim.
+            // One more piece of a large text. An empty one is the end.
             if let Some(mut coming) = self.coming.take() {
                 const MOST: usize = 1 << 20;
                 let (_, piece) = self.property(main, what, true)?;
@@ -976,14 +976,14 @@ impl X11 {
         Ok(())
     }
 
-    /// Outro programa quer colar o que copiamos, ou receber o que levamos até ele.
+    /// Another program wants to paste what we copied, or receive what we dragged to it.
     fn give(&mut self, raw: &[u8]) {
         let (time, to, what) = (word(raw, 4), word(raw, 12), word(raw, 16));
         let (target, place) = (word(raw, 20), word(raw, 24));
-        // Um programa antigo não diz onde quer a resposta.
+        // An old program doesn't say where it wants the reply.
         let place = if place == 0 { target } else { place };
         let name = |atom: u32| NAMES.iter().zip(self.atoms).find(|(_, a)| *a == atom);
-        // Quem chega depois de o arraste acabar não pode receber no lugar dele o que foi copiado.
+        // Whoever arrives after the drag is over can't receive what was copied in its place.
         let nothing = Clip::default();
         let clip = match &self.load {
             _ if what != self.atom("XdndSelection") => &self.clip,
@@ -1017,7 +1017,7 @@ impl X11 {
         self.pipe.send(Ask::new(25, 0).all(&[to, 0]).bytes(&answer));
     }
 
-    /// Chegou o que pedimos para colar.
+    /// What we asked to paste arrived.
     fn take(&mut self, place: u32, news: &mut Vec<News>) -> io::Result<()> {
         if place == 0 {
             return Ok(());
@@ -1041,7 +1041,7 @@ impl X11 {
     }
 }
 
-/// `Xft.dpi` nas preferências da tela, com 96 valendo o tamanho normal.
+/// `Xft.dpi` in the screen preferences, with 96 standing for the normal size.
 fn zoom_of(text: &str) -> u32 {
     let dpi = text.lines().find_map(|line| {
         let (name, value) = line.split_once(':')?;
@@ -1131,7 +1131,7 @@ impl Screen for X11 {
             self.pipe.send(ask);
             return self.pipe.flush();
         }
-        // Sem dividir a memória, o desenho vai pelo soquete em faixas que cabem num pedido.
+        // Without shared memory, the drawing goes over the socket in strips that fit in one request.
         let Some(sheet) = window.sheet.as_mut() else {
             return Ok(());
         };
@@ -1166,7 +1166,7 @@ impl Screen for X11 {
             return;
         }
         self.cursor = Some(cursor);
-        // Sem dizer nenhum vale o do sistema, que já é a seta do tema da pessoa.
+        // Without saying any, the system's one applies, which is already the arrow of the user's theme.
         let id = match cursor {
             Cursor::Text => self.glyph(152),
             Cursor::Hand => self.glyph(60),
@@ -1177,7 +1177,7 @@ impl Screen for X11 {
             .send(Ask::new(2, 0).all(&[self.layers[layer].id, 0x4000, id]));
     }
 
-    /// A moldura no X11 é sempre do gerenciador de janelas, e é nela que se move e se muda o tamanho.
+    /// On X11 the frame always belongs to the window manager, and it is on the frame that you move and resize.
     fn act(&mut self, deed: Deed) {
         let most = WIDE.map(|name| self.atom(name));
         let full = [self.atom("_NET_WM_STATE_FULLSCREEN"), 0];
@@ -1215,7 +1215,7 @@ impl Screen for X11 {
         self.write_words(menu.id, self.atom("_NET_WM_WINDOW_TYPE"), ATOM, &[kind]);
         self.pipe.send(Ask::new(8, 0).u32(menu.id));
         if self.layers.len() == 1 {
-            // Todo clique passa a vir para nós, senão um clique fora não fecharia o menu.
+            // Every click now comes to us, otherwise a click outside wouldn't close the menu.
             let ask = Ask::new(26, 1).u32(self.layers[0].id);
             let ask = ask.u16((BUTTONS | MOVES) as u16).u8(1).u8(1);
             self.pipe.send(ask.all(&[0, 0, self.time]));
@@ -1223,7 +1223,7 @@ impl Screen for X11 {
         self.layers.push(menu);
         self.cursor = None;
         let (w, h) = (self.unzoomed(area.w), self.unzoomed(area.h));
-        // Um menu nasce com o tamanho certo, e ninguém mais avisa qual é.
+        // A menu is born with the right size, and nobody else tells what it is.
         self.post.send(News::Size(self.layers.len() - 1, w, h));
     }
 
@@ -1249,7 +1249,7 @@ impl Screen for X11 {
     }
 
     fn drag(&mut self, clip: Clip, tag: Tag) {
-        // Se o servidor sumiu, a próxima leitura é que conta.
+        // If the server is gone, the next read is what counts.
         _ = self.load_up(clip, &tag);
     }
 
@@ -1286,7 +1286,7 @@ impl Screen for X11 {
         self.pipe.send(Ask::new(10, 0).u32(id));
     }
 
-    /// O gerenciador de janelas só atende na hora quem diz que foi a pessoa que pediu, que é o que o 2 quer dizer.
+    /// The window manager only acts at once for whoever says it was the user who asked, which is what the 2 means.
     fn rise(&mut self, _token: Option<String>) -> io::Result<()> {
         let id = self.layers[0].id;
         if let Some(Away { size, corner }) = self.away.take() {
@@ -1308,16 +1308,16 @@ impl Screen for X11 {
     }
 }
 
-/// Uma tecla que chega aqui com qualquer programa na frente.
+/// A key that arrives here with any program in front.
 pub struct Grab {
     pipe: Pipe,
     root: u32,
-    /// O primeiro número de tecla e quantos há.
+    /// The first key number and how many there are.
     range: (u8, u8),
     combo: Combo,
 }
 
-/// O número da tecla em que está escrito `sym`. O que ela escreve sozinha vale mais do que o que ela escreve com o Shift.
+/// The number of the key that has `sym` written on it. What it writes on its own counts more than what it writes with Shift.
 fn key_with(raw: &[u8], per_key: usize, first: u8, sym: u32) -> Option<u8> {
     let count = raw.len() / 4 / per_key.max(1);
     let found = (0..per_key)
@@ -1326,7 +1326,7 @@ fn key_with(raw: &[u8], per_key: usize, first: u8, sym: u32) -> Option<u8> {
 }
 
 impl Grab {
-    /// `None` se a combinação já é de outro programa.
+    /// `None` if the combination already belongs to another program.
     pub fn open(combo: Combo) -> io::Result<Option<Self>> {
         let (pipe, setup) = enter()?;
         let mut this = Self {
@@ -1356,19 +1356,19 @@ impl Grab {
         ];
         let marks: u16 = marks.iter().filter(|mark| mark.0).map(|mark| mark.1).sum();
         self.pipe.is_refused = false;
-        // Com o Caps Lock ou o Num Lock ligado a combinação é outra para o servidor.
+        // With Caps Lock or Num Lock on the combination is a different one for the server.
         for lock in [0, 2, 0x10, 0x12] {
             let ask = Ask::new(33, 0).u32(self.root).u16(marks | lock);
             self.pipe.send(ask.bytes(&[key, 1, 1, 0, 0, 0]));
         }
-        // A recusa vem sem ninguém perguntar. Quando esta resposta chega, a recusa já chegou.
+        // The refusal comes without anyone asking. When this reply arrives, the refusal has already arrived.
         self.pipe.ask(Ask::new(43, 0))?;
         Ok(!self.pipe.is_refused)
     }
 
-    /// Solta a tecla, e só volta quando o servidor já soltou.
+    /// Releases the key, and only returns once the server has released it.
     pub fn leave(&mut self) -> io::Result<()> {
-        // Zero é qualquer tecla, e 0x8000, qualquer combinação.
+        // Zero is any key, and 0x8000, any combination.
         let ask = Ask::new(34, 0).u32(self.root).u16(0x8000).u16(0);
         self.pipe.send(ask);
         self.pipe.ask(Ask::new(43, 0)).map(drop)
@@ -1378,7 +1378,7 @@ impl Grab {
         self.pipe.socket.as_raw_fd()
     }
 
-    /// Se a tecla foi apertada. Uma troca de teclado muda o número dela, e é preciso pedir de novo.
+    /// Whether the key was pressed. A change of keyboard changes its number, and it has to be asked for again.
     pub fn read(&mut self) -> io::Result<bool> {
         self.pipe.receive()?;
         let (mut is_pressed, mut is_new) = (false, false);
@@ -1397,7 +1397,7 @@ impl Grab {
     }
 }
 
-/// Onde um menu fica na tela: do lado pedido, do outro se não couber e, sem lugar nenhum, encostado na borda e mais baixo.
+/// Where a menu goes on screen: on the requested side, on the other if it doesn't fit and, with no place at all, against the edge and shorter.
 fn place(from: Area, side: Side, (w, h): (i32, i32), monitor: Area) -> Area {
     let high = h.min(monitor.h);
     let slide = |at: i32, len: i32, start: i32, room: i32| at.min(start + room - len).max(start);
@@ -1430,7 +1430,7 @@ mod tests {
     use std::io::{Read, Write};
 
     #[test]
-    fn senha_e_a_da_tela_certa() {
+    fn password_is_that_of_the_right_display() {
         let mut raw = Vec::new();
         let mut put = |number: &str, name: &str, data: &[u8]| {
             raw.extend(256u16.to_be_bytes());
@@ -1451,7 +1451,7 @@ mod tests {
     }
 
     #[test]
-    fn ampliacao_vem_da_letra_da_tela() {
+    fn scaling_comes_from_the_screen_text_size() {
         assert_eq!(zoom_of("*foo:\t1\nXft.dpi:\t144\nXft.hinting: 1\n"), 180);
         assert_eq!(zoom_of("Xft.dpi: 96"), 120);
         assert_eq!(zoom_of(""), 120);
@@ -1459,7 +1459,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_nunca_sai_da_tela() {
+    fn menu_never_leaves_the_screen() {
         let monitor = Area::new(1280, 0, 1280, 800);
         for x in (1280..2560).step_by(160) {
             for y in (0..800).step_by(100) {
@@ -1475,14 +1475,14 @@ mod tests {
         }
         let from = Area::new(1300, 50, 80, 28);
         assert_eq!(place(from, Side::Below, (200, 300), monitor).y, 78);
-        // Embaixo não cabe, e ele abre para cima sem tapar de onde saiu.
+        // It doesn't fit below, and it opens upward without covering where it came from.
         let low = Area::new(1300, 750, 80, 28);
         assert_eq!(place(low, Side::Below, (200, 300), monitor).below(), 750);
         let edge = Area::new(2440, 50, 80, 28);
         assert_eq!(place(edge, Side::Beside, (200, 300), monitor).right(), 2440);
     }
 
-    /// Um servidor de mentira, que só sabe dizer onde a janela está. Devolve tudo o que lhe pediram.
+    /// A fake server, which only knows how to say where the window is. Returns everything it was asked.
     fn serve(mut server: UnixStream, corner: (i16, i16)) -> Vec<Vec<u8>> {
         let (mut asked, mut head) = (Vec::new(), [0; 4]);
         while server.read_exact(&mut head).is_ok() {
@@ -1503,7 +1503,7 @@ mod tests {
     }
 
     #[test]
-    fn janela_guardada_volta_ao_mesmo_lugar() {
+    fn hidden_window_returns_to_the_same_place() {
         for (is_wide, mask, area) in [
             (false, 15, vec![-20i32 as u32, 90, 640, 480]),
             (true, 12, vec![640, 480]),
@@ -1529,18 +1529,22 @@ mod tests {
             let values = moved[12..].as_chunks::<4>().0.iter();
             let values: Vec<_> = values.map(|raw| u32::from_ne_bytes(*raw)).collect();
             assert_eq!(values, area);
-            assert!(at(10) < at(12) && at(12) < at(8), "antes de aparecer");
+            assert!(at(10) < at(12) && at(12) < at(8), "before it shows");
             let is_hint = |ask: &&Vec<u8>| ask[0] == 18 && word(ask, 8) == WM_NORMAL_HINTS;
             let hint = asked.iter().rfind(is_hint).unwrap();
-            assert_eq!(word(hint, 24) & 1 == 1, !is_wide, "o lugar é o pedido");
+            assert_eq!(
+                word(hint, 24) & 1 == 1,
+                !is_wide,
+                "the place is the one asked for"
+            );
         }
     }
 
     #[test]
-    fn mensagem_pela_metade_espera_o_resto() {
+    fn half_a_message_waits_for_the_rest() {
         let (socket, _other) = UnixStream::pair().unwrap();
         let mut pipe = Pipe::over(socket.into());
-        // Uma resposta com oito bytes a mais e um aviso comum.
+        // A reply with eight extra bytes and an ordinary event.
         let mut reply = vec![0u8; 40];
         (reply[0], reply[4]) = (1, 2);
         let mut event = vec![0u8; 32];
@@ -1557,7 +1561,7 @@ mod tests {
     }
 
     #[test]
-    fn pedido_grande_leva_o_tamanho_a_parte() {
+    fn large_request_carries_its_size_separately() {
         let (socket, _other) = UnixStream::pair().unwrap();
         let mut pipe = Pipe::over(socket.into());
         pipe.most = 1 << 22;

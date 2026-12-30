@@ -1,6 +1,6 @@
-//! A árvore de discos e pastas à esquerda da lista. Escolher uma pasta escreve o caminho dela no campo de busca, e mexer no campo leva a árvore até a pasta que está escrita lá.
+//! The tree of disks and folders to the left of the list. Choosing a folder writes its path in the search field, and editing the field takes the tree to the folder written there.
 //!
-//! É o controle do Windows, criado só enquanto o painel está aberto, com o desenho nosso. Ele guarda o nome de cada pasta, e o caminho se monta subindo por elas. Um nível é lido quando se abre e esquecido quando se fecha, então abrir de novo sempre mostra o que há no disco.
+//! It is the Windows control, created only while the pane is open, with our own drawing. It keeps the name of each folder, and the path is put together by going up through them. A level is read when it is opened and forgotten when it is closed, so opening it again always shows what is on disk.
 
 use super::branches::{self, Root};
 use super::menu::Command;
@@ -30,12 +30,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Uma leitura terminou.
+/// A read finished.
 pub const GROWN: u32 = WM_APP + 31;
-/// Um nível acabou de se fechar, e o que havia nele pode sair.
+/// A level has just closed, and what was in it can go.
 pub const FOLDED: u32 = WM_APP + 32;
 
-/// O número do controle nos avisos do Windows, depois da tira das abas.
+/// The number of the control in the Windows notifications, after the tab strip.
 const TREE: usize = 122;
 const STYLE: u32 = TVS_HASBUTTONS
     | TVS_LINESATROOT
@@ -44,20 +44,20 @@ const STYLE: u32 = TVS_HASBUTTONS
     | TVS_TRACKSELECT
     | TVS_NONEVENHEIGHT
     | TVS_DISABLEDRAGDROP;
-/// A largura que a pessoa deu ao painel, numa tela a 100%.
+/// The width the user gave the pane, on a screen at 100%.
 const WIDTH: &str = "FolderWidth";
-/// O maior nome que um disco aceita tem 255 letras.
+/// The longest name a disk accepts has 255 characters.
 const LONGEST: usize = 300;
 
-/// O que cada linha é, guardado no próprio controle.
+/// What each row is, kept in the control itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Part {
-    /// A primeira linha, que solta a busca.
+    /// The first row, which frees the search.
     Everything,
     Disk,
     Far,
     Folder,
-    /// A que diz quantas pastas não couberam no nível.
+    /// The one that says how many folders didn't fit in the level.
     Rest,
 }
 
@@ -83,31 +83,31 @@ impl Part {
 
 enum Arrival {
     Roots(Vec<Root>),
-    /// O número do pedido, as pastas do nível e quantas ficaram de fora.
+    /// The number of the request, the folders of the level and how many were left out.
     Level(u64, Vec<Branch>, usize),
 }
 
 #[derive(Default)]
 pub struct Tree {
     window: Cell<HWND>,
-    /// A largura numa tela a 100%.
+    /// The width on a screen at 100%.
     width: Cell<i32>,
-    /// A distância entre o mouse e a borda, enquanto a pessoa a puxa.
+    /// The distance between the mouse and the edge, while the user drags it.
     pull: Cell<Option<i32>>,
-    /// A linha e o caminho de cada disco e de cada pasta de rede.
+    /// The row and the path of each disk and each network folder.
     roots: RefCell<Vec<(HTREEITEM, String)>>,
-    /// A pasta escrita no campo, e se a árvore ainda está abrindo os níveis até ela.
+    /// The folder written in the field, and whether the tree is still opening the levels down to it.
     goal: RefCell<Option<String>>,
     is_going: Cell<bool>,
-    /// As linhas cujas pastas estão sendo lidas, com o número de cada pedido.
+    /// The rows whose folders are being read, with the number of each request.
     reading: RefCell<Vec<(HTREEITEM, u64)>>,
     asked: Cell<u64>,
     arrivals: Arc<Mutex<Vec<Arrival>>>,
-    /// A linha que está se fechando.
+    /// The row that is closing.
     folded: Cell<HTREEITEM>,
-    /// A imagem vazia que guarda o lugar do símbolo, para o controle saber onde o nome começa.
+    /// The blank image that holds the place of the symbol, so the control knows where the name starts.
     blank: Cell<HIMAGELIST>,
-    /// Quanto há de uma linha antes do nome: a seta e o símbolo.
+    /// How much of a row comes before the name: the arrow and the symbol.
     lead: Cell<i32>,
 }
 
@@ -116,9 +116,9 @@ impl Tree {
         Some(self.window.get()).filter(|window| !window.is_null())
     }
 
-    /// O controle, se ele estiver à vista.
+    /// The control, if it is showing.
     pub fn stop(&self) -> Option<HWND> {
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         self.window()
             .filter(|window| unsafe { IsWindowVisible(*window) } != 0)
     }
@@ -142,7 +142,7 @@ impl Tree {
         })
     }
 
-    /// O que o controle sabe de uma linha.
+    /// What the control knows about a row.
     fn about(&self, item: HTREEITEM) -> (Part, String, TVITEMW) {
         let mut name = [0u16; LONGEST];
         let mut about = TVITEMW {
@@ -185,7 +185,7 @@ impl Tree {
         self.send(TVM_INSERTITEMW, 0, (&raw const new) as isize) as HTREEITEM
     }
 
-    /// Diz ao controle se a linha tem o que abrir.
+    /// Tells the control whether the row has anything to open.
     fn set_opens(&self, item: HTREEITEM, opens: bool) {
         let about = TVITEMW {
             mask: TVIF_HANDLE | TVIF_CHILDREN,
@@ -196,7 +196,7 @@ impl Tree {
         self.send(TVM_SETITEMW, 0, (&raw const about) as isize);
     }
 
-    /// O caminho da pasta de uma linha. `None` na primeira, que é de todas.
+    /// The folder path of a row. `None` on the first one, which stands for all.
     fn path(&self, item: HTREEITEM) -> Option<String> {
         let (mut names, mut item) = (Vec::new(), item);
         loop {
@@ -216,23 +216,23 @@ impl Tree {
         self.bring(item);
     }
 
-    /// Onde está o nome de uma linha. `None` se ela não estiver na parte que aparece.
+    /// Where the name of a row is. `None` if it is not in the visible part.
     fn name_area(&self, item: HTREEITEM) -> Option<RECT> {
         let mut area = RECT::default();
-        // O controle lê daqui a linha de que se fala, e escreve por cima a área do nome.
-        // SAFETY: o retângulo é maior que o número da linha, e a escrita não depende do alinhamento.
+        // The control reads from here which row is meant, and writes the area of the name over it.
+        // SAFETY: the rectangle is larger than the row number, and the write does not depend on alignment.
         unsafe { (&raw mut area).cast::<HTREEITEM>().write_unaligned(item) };
         let found = self.send(TVM_GETITEMRECT, 1, (&raw mut area) as isize);
         (found != 0).then_some(area)
     }
 
-    /// Rola para o lado até o nome da linha aparecer. O controle só faz isso para cima e para baixo, e uma pasta funda ficaria marcada sem ninguém ver qual é.
+    /// Scrolls sideways until the name of the row shows. The control only does this up and down, and a deep folder would be selected with nobody seeing which it is.
     fn bring(&self, item: HTREEITEM) {
         let window = self.window.get();
         let Some(name) = self.name_area(item) else {
             return;
         };
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let now = unsafe { GetScrollPos(window, SB_HORZ) };
         let start = name.left - self.lead.get();
         let to = now + aside(start, name.right, client_area(window).right);
@@ -242,18 +242,18 @@ impl Tree {
         }
     }
 
-    /// Lê fora desta thread, e avisa a janela quando acabar.
+    /// Reads off this thread, and tells the window when it is done.
     fn read(&self, window: HWND, job: impl FnOnce() -> Arrival + Send + 'static) {
         let (arrivals, window) = (Arc::clone(&self.arrivals), window as isize);
         std::thread::spawn(move || {
             let arrival = job();
             arrivals.lock().unwrap().push(arrival);
-            // SAFETY: a mensagem não leva endereço, e uma janela que já fechou só a recusa.
+            // SAFETY: the message carries no address, and a window that has already closed just refuses it.
             unsafe { PostMessageW(window as HWND, GROWN, 0, 0) };
         });
     }
 
-    /// Pede as pastas de dentro de uma linha, se elas já não estiverem a caminho.
+    /// Asks for the folders inside a row, if they are not on the way already.
     fn open(&self, window: HWND, item: HTREEITEM) {
         let mut reading = self.reading.borrow_mut();
         if reading.iter().any(|(old, _)| *old == item) {
@@ -289,7 +289,7 @@ impl Tree {
         self.send(WM_SETREDRAW, 1, 0);
     }
 
-    /// Acerta os discos e as pastas de rede sem fechar os que continuam ali.
+    /// Updates the disks and network folders without closing those that are still there.
     fn put_roots(&self, new: Vec<Root>) {
         let mut old = self.roots.take();
         let mut after = self.next(TVGN_ROOT, NONE).unwrap_or(TVI_FIRST);
@@ -312,11 +312,11 @@ impl Tree {
         }
     }
 
-    /// A linha da pasta que está no campo ou, enquanto os níveis até ela não chegam, a da última que já existe e precisa ser aberta.
+    /// The row of the folder that is in the field or, while the levels down to it have not arrived, that of the last one that already exists and needs to be opened.
     fn find(&self, goal: &str) -> Step {
         let folded = goal.to_lowercase();
         let roots = self.roots.borrow();
-        // Uma pasta de rede pode estar dentro de outra, e a mais comprida é a mais perto.
+        // A network folder can be inside another, and the longest one is the closest.
         let root = roots
             .iter()
             .filter(|(_, path)| folded.starts_with(&path.to_lowercase()))
@@ -346,7 +346,7 @@ impl Tree {
     }
 }
 
-/// Onde está a pasta que se procura na árvore.
+/// Where in the tree the folder being looked for is.
 enum Step {
     Here(HTREEITEM),
     Open(HTREEITEM),
@@ -356,7 +356,7 @@ enum Step {
 const NONE: HTREEITEM = 0 as HTREEITEM;
 
 impl App {
-    /// As larguras da árvore e do painel, já na escala do monitor. Zero é fechado, ou sem lugar.
+    /// The widths of the tree and of the pane, already at the scale of the monitor. Zero is closed, or no room.
     pub fn flanks(&self) -> [i32; 2] {
         let leasts = [TREE_LEAST, PANE_LEAST, LIST_LEAST].map(|n| self.scale(n));
         let tree = self
@@ -367,7 +367,7 @@ impl App {
         share(client_area(self.window).right, tree, pane, leasts)
     }
 
-    /// A área da árvore, com a folga da borda que se puxa. `None` se ela não estiver à vista.
+    /// The area of the tree, with the margin of the edge that can be dragged. `None` if it is not showing.
     pub fn tree_area(&self) -> Option<RECT> {
         let [right, _] = self.flanks();
         (right > 0).then(|| RECT {
@@ -378,9 +378,9 @@ impl App {
         })
     }
 
-    /// Cria ou desfaz o painel, conforme o que a pessoa escolheu.
+    /// Creates or destroys the pane, according to what the user chose.
     pub fn show_tree(&self) {
-        // As pastas são as dos discos, e as de uma lista guardada podem ser de outro computador.
+        // The folders are those of the disks, and those of a saved list may be from another computer.
         let is_on = self.shelf.is_none() && self.tastes.get().has(Taste::Folders);
         let tree = &self.tree;
         if is_on == tree.window().is_some() {
@@ -398,7 +398,7 @@ impl App {
         tree.reading.take();
         tree.goal.take();
         tree.folded.set(NONE);
-        // SAFETY: a janela é nossa, e a imagem só era usada por ela.
+        // SAFETY: the window is ours, and the image was only used by it.
         unsafe {
             DestroyWindow(window);
             ImageList_Destroy(tree.blank.replace(0));
@@ -408,7 +408,7 @@ impl App {
     }
 
     fn make_tree(&self) -> bool {
-        // SAFETY: os textos terminam em zero e vivem durante as chamadas.
+        // SAFETY: the texts end in zero and live through the calls.
         let window = unsafe {
             let controls = INITCOMMONCONTROLSEX {
                 dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -433,7 +433,7 @@ impl App {
         if window.is_null() {
             return false;
         }
-        // SAFETY: a janela é nossa, e o `App` só sai da memória depois dela.
+        // SAFETY: the window is ours, and the `App` only leaves memory after it.
         unsafe {
             SetWindowSubclass(
                 window,
@@ -474,7 +474,7 @@ impl App {
         self.tree.send(TVM_SETTEXTCOLOR, 0, p.text as isize);
     }
 
-    /// Acerta a letra e as medidas, que dependem do monitor.
+    /// Sets the font and the sizes, which depend on the monitor.
     pub fn fit_tree(&self) {
         let tree = &self.tree;
         if tree.window().is_none() {
@@ -485,7 +485,7 @@ impl App {
         tree.send(TVM_SETINDENT, self.scale(INDENT) as usize, 0);
         tree.lead.set(self.scale((SYMBOL + TIGHT) * 2));
         let side = self.scale(SYMBOL);
-        // SAFETY: a imagem antiga só sai depois de trocada, e a chamada recusa uma que não existe.
+        // SAFETY: the old image only goes after being replaced, and the call refuses one that doesn't exist.
         unsafe {
             let blank = ImageList_Create(side + self.scale(TIGHT), side, ILC_COLOR, 0, 1);
             tree.send(TVM_SETIMAGELIST, TVSIL_NORMAL as usize, blank);
@@ -498,7 +498,7 @@ impl App {
             return;
         };
         let area = self.tree_area();
-        // SAFETY: a janela é nossa. Quem perde o lugar com o teclado nela o devolve ao campo.
+        // SAFETY: the window is ours. Whoever loses its place while holding the keyboard gives it back to the field.
         unsafe {
             if let Some(RECT {
                 top, right, bottom, ..
@@ -513,7 +513,7 @@ impl App {
         }
     }
 
-    /// Procura de novo os discos e as pastas de rede, que podem ter chegado ou saído.
+    /// Looks for the disks and network folders again, which may have arrived or left.
     pub fn reread_roots(&self) {
         if self.tree.window().is_some() {
             self.tree.read(self.window, || {
@@ -524,7 +524,7 @@ impl App {
         }
     }
 
-    /// Põe na árvore o que as leituras trouxeram.
+    /// Puts in the tree what the reads brought.
     pub fn grown(&self) {
         let tree = &self.tree;
         let arrivals = std::mem::take(&mut *tree.arrivals.lock().unwrap());
@@ -536,7 +536,7 @@ impl App {
                 Arrival::Roots(all) => tree.put_roots(all),
                 Arrival::Level(number, all, left) => {
                     let mut reading = tree.reading.borrow_mut();
-                    // Uma linha que saiu da árvore durante a leitura já não está na espera.
+                    // A row that left the tree during the read is no longer in the waiting list.
                     let at = reading.iter().position(|(_, this)| *this == number);
                     let item = at.map(|at| reading.swap_remove(at).0);
                     drop(reading);
@@ -551,13 +551,13 @@ impl App {
         }
     }
 
-    /// Leva a árvore até a pasta que o campo diz agora.
+    /// Takes the tree to the folder the field says now.
     pub fn follow_tree(&self) {
         let tree = &self.tree;
         if tree.window().is_none() {
             return;
         }
-        // Com o campo inteiro sendo uma expressão, um caminho ali é só um pedaço dela.
+        // With the whole field being a regular expression, a path there is only a piece of it.
         let is_regex = self.manners.get().has(Manner::Regex);
         let goal = within::folder(&self.asked.borrow()).filter(|_| !is_regex);
         let is_same = within::is_same(goal.as_deref(), tree.goal.borrow().as_deref());
@@ -572,20 +572,20 @@ impl App {
         let goal = tree.goal.borrow().clone();
         let step = match &goal {
             None => Step::Here(tree.next(TVGN_ROOT, NONE).unwrap_or(NONE)),
-            // Os discos ainda não chegaram.
+            // The disks have not arrived yet.
             Some(_) if tree.roots.borrow().is_empty() => return tree.is_going.set(true),
             Some(goal) => tree.find(goal),
         };
         tree.is_going.set(matches!(step, Step::Open(_)));
         match step {
             Step::Here(item) => tree.select(item),
-            // Marcar outra pasta diria que a busca está presa nela.
+            // Selecting another folder would say that the search is limited to it.
             Step::Nowhere => tree.select(NONE),
             Step::Open(item) => tree.open(self.window, item),
         }
     }
 
-    /// A pessoa escolheu uma pasta: o limite antigo sai do campo e o novo entra.
+    /// The user chose a folder: the old limit leaves the field and the new one goes in.
     fn pick_folder(&self, item: HTREEITEM) {
         let folder = self.tree.path(item);
         let now = within::held(&self.asked.borrow(), self.manners.get(), folder.as_deref());
@@ -597,7 +597,7 @@ impl App {
         self.rewrite(&text);
     }
 
-    /// Tira da memória o nível que se fechou.
+    /// Removes from memory the level that was closed.
     pub fn folded(&self) {
         let tree = &self.tree;
         let item = tree.folded.replace(NONE);
@@ -616,17 +616,17 @@ impl App {
     }
 
     /// # Safety
-    /// `l` precisa ser o endereço que veio em um WM_NOTIFY da árvore.
+    /// `l` must be the address that came in a WM_NOTIFY from the tree.
     pub unsafe fn tree_notice(&self, l: LPARAM) -> Option<LRESULT> {
         let tree = &self.tree;
-        // SAFETY: o código do aviso diz qual é a estrutura inteira.
+        // SAFETY: the code of the notification says which the whole structure is.
         unsafe {
             let change = || &*(l as *const NMTREEVIEWW);
             match (*(l as *const NMHDR)).code {
                 NM_CUSTOMDRAW => {
                     return Some(self.draw_branch(&*(l as *const NMTVCUSTOMDRAW)));
                 }
-                // Com a linha acesa debaixo do mouse o controle também trocaria a seta por uma mãozinha.
+                // With the row under the mouse lit, the control would also turn the arrow into a little hand.
                 NM_SETCURSOR => {
                     SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
                     return Some(1);
@@ -641,7 +641,7 @@ impl App {
                     }
                 }
                 TVN_ITEMEXPANDEDW if change().action & TVE_COLLAPSE != 0 => {
-                    // Tirar linhas daqui de dentro mexeria no controle no meio do trabalho dele.
+                    // Removing rows from in here would change the control in the middle of its work.
                     PostMessageW(self.window, FOLDED, 0, 0);
                 }
                 TVN_DELETEITEMW => {
@@ -654,7 +654,7 @@ impl App {
                 }
                 TVN_SELCHANGEDW => {
                     let is_hers = [TVC_BYMOUSE, TVC_BYKEYBOARD].contains(&change().action);
-                    // Fechar um nível traz a marca de dentro dele para a linha, e isso não é escolher a linha.
+                    // Closing a level brings the selection from inside it to the row, and that is not choosing the row.
                     let item = change().itemNew.hItem;
                     if is_hers && item != NONE && item != tree.folded.get() {
                         self.pick_folder(item);
@@ -666,7 +666,7 @@ impl App {
         Some(0)
     }
 
-    /// Um clique na linha que já estava marcada não muda a marca, mas a busca pode estar presa em outro lugar.
+    /// A click on the row that was already selected doesn't change the selection, but the search may be limited to somewhere else.
     fn click_branch(&self, l: LPARAM) {
         let tree = &self.tree;
         let mut hit = TVHITTESTINFO {
@@ -709,13 +709,13 @@ impl App {
             ..row
         };
         let window = tree.window.get();
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let has_focus = is_chosen && unsafe { GetFocus() } == window && paint::shows_focus(window);
         self.brush().body(dc, &body, back, has_focus, is_hot);
         if is_chosen {
             self.brush().bar(dc, &body);
         }
-        // O nome fica onde o controle acha que ele está, senão a dica dos nomes cortados apareceria na hora errada.
+        // The name stays where the control thinks it is, or the tooltip for cut-off names would show up at the wrong time.
         let Some(place) = tree.name_area(item) else {
             return CDRF_SKIPDEFAULT as LRESULT;
         };
@@ -757,7 +757,7 @@ impl App {
         CDRF_SKIPDEFAULT as LRESULT
     }
 
-    /// As setas andam pelas pastas, e o controle cuida delas. Os atalhos valem como no resto da janela, menos os que mexem nos arquivos: um Delete aqui apagaria o que está escolhido na lista.
+    /// The arrows move through the folders, and the control takes care of them. The shortcuts work as in the rest of the window, except those that act on files: a Delete here would delete what is selected in the list.
     pub fn tree_key(&self, message: &MSG, pressed: HotKey) -> bool {
         if !pressed.ctrl && !pressed.alt {
             match pressed.key {
@@ -771,13 +771,13 @@ impl App {
                     } else {
                         self.edit
                     };
-                    // SAFETY: as janelas são nossas.
+                    // SAFETY: the windows are ours.
                     unsafe { SetFocus(to) };
                     return true;
                 }
-                // O controle abriria e fecharia níveis com elas, e o asterisco leria o disco inteiro. Aqui são letras, que vão para o campo.
+                // The control would open and close levels with them, and the asterisk would read the whole disk. Here they are characters, which go to the field.
                 VK_ADD | VK_SUBTRACT | VK_MULTIPLY => {
-                    // SAFETY: a mensagem é a que acabou de chegar.
+                    // SAFETY: the message is the one that has just arrived.
                     unsafe { TranslateMessage(message) };
                     return true;
                 }
@@ -792,7 +792,7 @@ impl App {
         true
     }
 
-    /// Se o ponto está na borda que muda a largura da árvore.
+    /// Whether the pixel is on the edge that changes the width of the tree.
     pub fn is_on_tree_grip(&self, l: LPARAM) -> bool {
         self.tree_area().is_some_and(|area| {
             let grip = RECT {
@@ -806,7 +806,7 @@ impl App {
     pub fn start_tree_pull(&self, l: LPARAM) {
         if let Some(area) = self.tree_area() {
             self.tree.pull.set(Some(area.right - unpacked(l).x));
-            // SAFETY: a janela é nossa, e o mouse é solto junto com o botão.
+            // SAFETY: the window is ours, and the mouse is released along with the button.
             unsafe { SetCapture(self.window) };
         }
     }
@@ -831,7 +831,7 @@ impl App {
         }
     }
 
-    /// O mouse foi solto, pela pessoa ou pelo Windows.
+    /// The mouse was released, by the user or by Windows.
     pub fn tree_pulled(&self) {
         if self.tree.pull.take().is_some() {
             let width = self.tree.width.get();
@@ -849,7 +849,7 @@ unsafe extern "system" fn procedure(
     _: usize,
     app: usize,
 ) -> LRESULT {
-    // SAFETY: `app` é o endereço de um `App`, que só sai da memória depois de todas as janelas dele.
+    // SAFETY: `app` is the address of an `App`, which only leaves memory after all of its windows.
     unsafe {
         let result = DefSubclassProc(window, message, w, l);
         let app = &*(app as *const App);
@@ -866,9 +866,9 @@ unsafe extern "system" fn procedure(
 mod tests {
     use super::*;
 
-    /// A árvore de verdade, numa janela que nunca aparece.
+    /// The real tree, in a window that never shows up.
     fn paper(check: impl FnOnce(&Tree)) {
-        // SAFETY: a janela é criada e destruída aqui.
+        // SAFETY: the window is created and destroyed here.
         unsafe {
             let controls = INITCOMMONCONTROLSEX {
                 dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -922,14 +922,14 @@ mod tests {
     }
 
     #[test]
-    fn caminho_sobe_pelas_linhas_e_a_busca_desce_por_ele() {
+    fn path_goes_up_the_rows_and_the_search_goes_down_it() {
         paper(|tree| {
             let all = tree.insert(TVI_ROOT, TVI_LAST, Part::Everything, "Tudo", false);
             tree.put_roots(vec![root(r"C:\"), root(r"\\nas\fotos\")]);
             assert_eq!(tree.path(all), None);
             let disk = here(tree, r"c:\").unwrap();
             assert_eq!(tree.path(disk).as_deref(), Some(r"C:\"));
-            // O nível ainda não foi lido.
+            // The level has not been read yet.
             assert!(
                 matches!(tree.find(r"C:\Meus arquivos\Fotos\"), Step::Open(item) if item == disk)
             );
@@ -958,7 +958,7 @@ mod tests {
     }
 
     #[test]
-    fn disco_que_chega_entra_no_lugar_e_os_abertos_continuam_abertos() {
+    fn arriving_disk_takes_its_place_and_open_ones_stay_open() {
         paper(|tree| {
             tree.insert(TVI_ROOT, TVI_LAST, Part::Everything, "Tudo", false);
             tree.put_roots(vec![root(r"C:\"), root(r"F:\")]);
@@ -983,7 +983,7 @@ mod tests {
     }
 
     #[test]
-    fn nivel_grande_demais_diz_quantas_pastas_faltam() {
+    fn level_too_big_says_how_many_folders_are_missing() {
         paper(|tree| {
             tree.put_roots(vec![root(r"C:\")]);
             let disk = here(tree, r"C:\").unwrap();
@@ -993,7 +993,7 @@ mod tests {
             let last = tree.children(disk).last().unwrap();
             let line = tree.about(last).1;
             assert!(line.contains("200") && !line.contains('*'), "{line}");
-            // Um nível que se mostrou vazio perde a seta.
+            // A level that turned out empty loses the arrow.
             let photos = here(tree, r"C:\Fotos\").unwrap();
             tree.put_level(photos, &[], 0);
             assert_eq!(tree.about(photos).2.cChildren, 0);
@@ -1001,7 +1001,7 @@ mod tests {
     }
 
     #[test]
-    fn simbolos_da_arvore_existem_nas_duas_letras_do_windows() {
+    fn tree_symbols_exist_in_both_windows_fonts() {
         let signs: Vec<u16> = Part::ALL.into_iter().filter_map(Part::symbol).collect();
         for name in SYMBOLS {
             let missing = missing(name, &[&signs[..], &[NEXT, DOWN]].concat());

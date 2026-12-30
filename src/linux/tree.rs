@@ -1,6 +1,6 @@
-//! De onde o serviço do Linux tira os itens: uma árvore só, com todos os discos montados dentro dela.
+//! Where the Linux service gets its items from: a single tree, with all the mounted disks inside it.
 //!
-//! Com o serviço parado ninguém guarda os avisos. Por isso, quando ele volta, o índice antigo já responde às buscas enquanto o disco inteiro é comparado com ele. O mesmo vale para uma pasta em que um disco acabou de ser montado e para os sistemas de arquivos que não dão avisos, que são comparados de tempos em tempos.
+//! While the service is stopped, no one keeps the notifications. So when it comes back, the old index already answers searches while the whole disk is compared with it. The same goes for a folder where a disk has just been mounted and for filesystems that send no notifications, which are compared from time to time.
 
 use super::diary::Diary;
 use super::mounts::{escaped, is_within, lines, number};
@@ -18,58 +18,58 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Quanto uma consulta pode durar. Quem está digitando espera por ela, e o que sobrar fica para a próxima.
+/// How long a query may take. Whoever is typing is waiting for it, and what is left over goes to the next one.
 const SHORT: Duration = Duration::from_millis(15);
 const LONG: Duration = Duration::from_millis(50);
-/// Intervalo entre duas consultas quando ainda há o que fazer. É nele que as buscas entram.
+/// Interval between two queries while there is still work to do. That is when searches get in.
 const BREATH: Duration = Duration::from_millis(5);
-/// Com alguma janela aberta e sem nenhuma. Até serem lidos, os avisos ocupam a memória do sistema.
+/// With some window open and with none. Until they are read, the notifications take up the system's memory.
 const WATCHED: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(5);
-/// Descanso dos discos que não dão avisos.
+/// Rest for the disks that send no notifications.
 const REST: Duration = Duration::from_secs(45);
 
-/// Os números que o sistema dá para um disco que não está aqui e para um que não pode sair agora.
+/// The numbers the system gives for a disk that is not here and for one that cannot be taken out now.
 pub const NOT_HERE: i32 = 19;
 pub const IN_USE: i32 = 16;
 
-/// Os avisos que o sistema tinha guardados.
+/// The notifications the system had stored.
 #[derive(Debug, PartialEq)]
 pub enum Mail {
     Empty,
     Some,
-    /// Alguns se perderam, e ninguém sabe o que mudou.
+    /// Some were lost, and no one knows what changed.
     Lost,
 }
 
-/// Quando esta pasta foi criada, se ela estiver no disco.
+/// When this folder was created, if it is on the disk.
 fn created(disk: &mut impl Disk, folder: &[u8]) -> Option<u32> {
     let fact = disk.stat(folder).ok().flatten();
     fact.filter(|fact| fact.is_dir)
         .map(|fact| fact.data.created)
 }
 
-/// O que se pergunta ao sistema além de olhar arquivos.
+/// What is asked of the system besides looking at files.
 pub trait System: Disk + Send {
-    /// As pastas em que algo foi montado ou desmontado desde a última pergunta.
+    /// The folders where something was mounted or unmounted since the last time it was asked.
     fn turned(&mut self) -> io::Result<Vec<Vec<u8>>>;
 
-    /// Os discos que não avisam quando algo muda neles.
+    /// The disks that do not say when something changes on them.
     fn silent(&self) -> Vec<Vec<u8>>;
 
-    /// Onde cada disco está montado, e se ele entra na busca.
+    /// Where each disk is mounted, and whether it goes into the search.
     fn disks(&self) -> Vec<(Vec<u8>, bool)>;
 
-    /// Os discos destas pastas não entram mais. O que isso muda vem na próxima pergunta.
+    /// The disks of these folders no longer go in. What that changes comes with the next question.
     fn leave_out(&mut self, points: &[Vec<u8>]);
 
-    /// Traz uma parte dos avisos, na ordem em que foram dados. Eles valem até a próxima chamada.
+    /// Brings part of the notifications, in the order they were sent. They stay valid until the next call.
     fn mail(&mut self, notes: &mut Vec<Note>) -> io::Result<Mail>;
 
-    /// Começa a ler tudo o que há a partir de uma pasta. Com `is_quiet`, só quando ninguém mais precisar do disco.
+    /// Starts reading everything under a folder. With `is_quiet`, only when no one else needs the disk.
     fn walk(&mut self, path: Vec<u8>, is_quiet: bool) -> io::Result<Walk>;
 
-    /// Solta o que ficou aberto. Um disco com alguma pasta aberta não pode ser ejetado.
+    /// Lets go of what was left open. A disk with any folder open cannot be ejected.
     fn let_go(&mut self) {}
 }
 
@@ -77,23 +77,23 @@ pub struct Tree<S> {
     system: S,
     trail: Trail,
     walk: Option<(Walk, Vec<u8>)>,
-    /// Quando cada disco que não dá avisos foi lido.
+    /// When each disk that sends no notifications was read.
     readings: HashMap<Vec<u8>, Reading>,
-    /// O índice é de antes de este serviço começar, ou se perderam avisos.
+    /// The index is from before this service started, or notifications were lost.
     is_stale: bool,
-    /// O que comparar no catálogo que vem, porque a numeração mudou no meio.
+    /// What to compare in the coming catalog, because the numbering changed midway.
     left: Vec<Vec<u8>>,
-    /// Pastas que a primeira leitura não conseguiu ler.
+    /// Folders the first read could not read.
     unread: Vec<Vec<u8>>,
     is_behind: bool,
-    /// Onde o diário espera o serviço voltar.
+    /// Where the diary waits for the service to come back.
     diary: Option<PathBuf>,
-    /// Os discos que o administrador tirou, também os que não estão montados agora, e onde isso fica guardado.
+    /// The disks the administrator took out, including those not mounted now, and where that is kept.
     out: Vec<Vec<u8>>,
     out_path: Option<PathBuf>,
-    /// Os discos que chegaram e ainda não foram lidos.
+    /// The disks that have arrived and have not been read yet.
     fresh: Vec<Vec<u8>>,
-    /// O índice inteiro está sendo comparado com os discos.
+    /// The whole index is being compared with the disks.
     is_checking: bool,
     log: fn(&str),
 }
@@ -118,7 +118,7 @@ impl<S: System> Tree<S> {
         }
     }
 
-    /// Continua o diário guardado neste arquivo, e o guarda de novo quando o serviço parar.
+    /// Continues the diary kept in this file, and saves it again when the service stops.
     pub fn with_diary(mut self, path: PathBuf) -> Self {
         let raw = std::fs::read(&path).unwrap_or_default();
         let diary = Diary::read(&raw, |folder| created(&mut self.system, folder));
@@ -127,7 +127,7 @@ impl<S: System> Tree<S> {
         self
     }
 
-    /// Deixa de fora os discos escritos neste arquivo, e guarda nele os que o administrador tirar.
+    /// Leaves out the disks written in this file, and saves in it the ones the administrator takes out.
     pub fn with_left_out(mut self, path: PathBuf) -> Self {
         self.out = lines(&std::fs::read(&path).unwrap_or_default());
         self.system.leave_out(&self.out);
@@ -165,7 +165,7 @@ impl<S: System> Tree<S> {
         }
     }
 
-    /// Aplica os avisos que esperavam. Devolve `true` se sobrou algum.
+    /// Applies the notifications that were waiting. Returns `true` if any are left.
     fn read_mail(&mut self, catalog: &mut Catalog, until: Instant, now: u32) -> io::Result<bool> {
         let mut result = Ok(());
         let mut notes = Vec::new();
@@ -188,7 +188,7 @@ impl<S: System> Tree<S> {
         }
     }
 
-    /// Compara com o índice o que já foi lido do disco, e começa outra leitura se for preciso.
+    /// Compares with the index what has already been read from the disk, and starts another read if needed.
     fn audit(&mut self, catalog: &mut Catalog, until: Instant, now: u32) -> io::Result<()> {
         if self.walk.is_none() {
             let Some(path) = self.trail.start_audit(catalog, &mut self.system, now) else {
@@ -229,7 +229,7 @@ impl<S: System> Tree<S> {
         result
     }
 
-    /// O que uma consulta faz. O que der errado num disco não impede o resto.
+    /// What a query does. Whatever goes wrong on one disk does not stop the rest.
     fn catch_up(
         &mut self,
         catalog: &mut Catalog,
@@ -237,13 +237,13 @@ impl<S: System> Tree<S> {
         until: Instant,
     ) -> io::Result<()> {
         let now = calendar::now() as u32;
-        // Perguntar também pede os avisos dos discos que chegaram, e isso vem antes de qualquer leitura deles.
+        // Asking also requests the notifications of the disks that have arrived, and that comes before any read of them.
         let mut turned = self.system.turned().inspect_err(|_| self.is_stale = true)?;
         if self.is_stale {
             self.drop_all();
             self.trail.want(catalog, &[BYTE]);
             self.is_checking = true;
-            // A comparação passa por todos os discos, e os que já estavam no índice não precisam ser lidos do zero.
+            // The comparison goes through every disk, and the ones already in the index do not need to be read from scratch.
             turned.clear();
         }
         self.trail.doubt(catalog, &std::mem::take(&mut self.unread));
@@ -253,7 +253,7 @@ impl<S: System> Tree<S> {
         let mut result = Ok(());
         for path in &turned {
             if path == &[BYTE] {
-                // A raiz não é uma pasta de outra, e o que mudou nela só aparece comparando tudo.
+                // The root is not a folder inside another, and what changed in it only shows up by comparing everything.
                 self.trail.want(catalog, path);
                 self.is_checking = true;
             }
@@ -273,7 +273,7 @@ impl<S: System> Tree<S> {
         self.trail.read_new(catalog, &mut self.system, until, now);
         let mail = self.read_mail(catalog, until, now);
         self.is_behind = *mail.as_ref().unwrap_or(&false);
-        // Os avisos podem ter trazido pastas novas. Deixá-las para a próxima consulta faria a busca que pediu esta responder sem o que há nelas.
+        // The notifications may have brought new folders. Leaving them for the next query would make the search that asked for this one answer without what is in them.
         if !self.is_behind {
             self.trail.read_new(catalog, &mut self.system, until, now);
         }
@@ -292,7 +292,7 @@ impl<S: System> Tree<S> {
 impl<S: System> Source for Tree<S> {
     fn scan(&mut self, index: &Path) -> io::Result<()> {
         self.drop_all();
-        // Os avisos já estão sendo guardados, e contam o que mudar durante a leitura.
+        // The notifications are already being kept, and they tell whatever changes during the read.
         self.system.turned()?;
         let mut walk = self.system.walk(vec![BYTE], false)?;
         self.unread = build(&mut walk, VolumeInfo::default(), index)?;
@@ -364,7 +364,7 @@ impl<S: System> Source for Tree<S> {
                 let Some((point, _)) = this else {
                     return refuse(NOT_HERE);
                 };
-                // Sem disco nenhum não sobraria nada para buscar.
+                // With no disk at all there would be nothing left to search.
                 if disks.len() == 1 {
                     return refuse(IN_USE);
                 }

@@ -1,4 +1,4 @@
-//! Um serviço de faz de conta sobre uma pasta comum, para quem quer a janela ou o terminal funcionando sem ler os discos de ninguém. Ele lê a pasta uma vez só e não acompanha mudanças.
+//! A pretend service over an ordinary folder, for whoever wants the window or the terminal working without reading anyone's disks. It reads the folder only once and doesn't follow changes.
 
 use snout::build::{Builder, Data, Entry};
 use snout::catalog::Catalog;
@@ -18,7 +18,7 @@ struct Folder {
     disks: Vec<DiskInfo>,
 }
 
-/// Discos inventados, um de cada jeito.
+/// Made-up disks, one of each kind.
 fn invented() -> Vec<DiskInfo> {
     let letters = ['C', 'D', 'E', 'F'].into_iter().zip(Standing::ALL);
     let about = |(letter, standing)| DiskInfo {
@@ -53,7 +53,7 @@ struct Walk {
 }
 
 impl Walk {
-    /// `parent` nulo quer dizer a raiz, que é pasta de si mesma.
+    /// A null `parent` means the root, which is its own folder.
     fn push(&mut self, name: &str, parent: Option<u32>, data: &Metadata) -> u32 {
         self.next += 1;
         let at = self.builder.len() as u32;
@@ -67,7 +67,7 @@ impl Walk {
         self.builder.push(name.as_bytes(), entry)
     }
 
-    /// Uma pasta comum não tem diário, então o passado de cada arquivo é inventado: um foi criado, o outro ganhou este nome, outro veio da pasta de cima e o último apagou uma cópia.
+    /// An ordinary folder has no journal, so each file's past is made up: one was created, another got this name, another came from the folder above and the last one deleted a copy.
     fn invent(&mut self, name: &str, parent: u32, above: u32, time: u32) {
         let old = format!("Cópia de {name}");
         let record = self.next;
@@ -92,7 +92,7 @@ impl Walk {
         add(parent, name, RENAME_NEW_NAME);
     }
 
-    /// `at` é a posição da pasta na lista, e `records` são o registro dela e o da pasta de cima.
+    /// `at` is the position of the folder in the list, and `records` are its record and that of the folder above.
     fn enter(&mut self, folder: &Path, at: u32, records: [u32; 2]) -> io::Result<()> {
         for item in std::fs::read_dir(folder)? {
             let item = item?;
@@ -123,7 +123,7 @@ impl Source for Folder {
         for part in self.path.components() {
             path.push(part);
             match part {
-                // No Linux tudo começa numa raiz só, sem nome. No Windows esta parte vem depois da do disco, que já é a raiz.
+                // On Linux everything starts at a single root, with no name. On Windows this part comes after the disk's, which is already the root.
                 Component::RootDir if cfg!(unix) => {
                     at = Some(walk.push("", None, &std::fs::metadata("/")?));
                 }
@@ -139,7 +139,7 @@ impl Source for Folder {
                 _ => {}
             }
         }
-        let at = at.ok_or_else(|| io::Error::other("preciso do caminho completo da pasta"))?;
+        let at = at.ok_or_else(|| io::Error::other("the full path of the folder is needed"))?;
         walk.enter(&self.path, at, [walk.next, walk.next - 1])?;
         self.past = walk.past;
         walk.builder.volume(VolumeInfo {
@@ -175,13 +175,13 @@ impl Source for Folder {
     }
 }
 
-/// Onde fica o índice de quem atende neste canal.
+/// Where the index of whoever serves on this channel is.
 pub fn index(pipe: &str) -> PathBuf {
     let name = pipe.rsplit(['\\', '/']).next().unwrap_or_default();
     std::env::temp_dir().join(format!("{name}-{}.snout", std::process::id()))
 }
 
-/// Atende neste canal até o processo acabar.
+/// Serves on this channel until the process ends.
 pub fn serve(folder: PathBuf, pipe: &str, log: fn(&str)) -> io::Result<()> {
     let index = index(pipe);
     let mut listener = Listener::new(pipe)?;

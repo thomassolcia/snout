@@ -1,4 +1,4 @@
-//! Arquivo somente leitura visto como memória.
+//! Read-only file seen as memory.
 
 use std::fs::File;
 use std::io;
@@ -33,7 +33,7 @@ impl Map {
                 "empty index file",
             ));
         }
-        // SAFETY: o identificador é válido durante as chamadas, e a visão continua válida depois que ele e o mapeamento são fechados.
+        // SAFETY: the handle is valid during the calls, and the view stays valid after it and the mapping are closed.
         unsafe {
             let handle = CreateFileMappingW(
                 file.as_raw_handle(),
@@ -60,7 +60,7 @@ impl Map {
     }
 
     pub fn bytes(&self) -> &[u8] {
-        // SAFETY: a visão cobre `len` bytes e vive até o `Drop`.
+        // SAFETY: the view covers `len` bytes and lives until `Drop`.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 }
@@ -69,7 +69,7 @@ impl Map {
 impl Drop for Map {
     fn drop(&mut self) {
         use windows_sys::Win32::System::Memory::{MEMORY_MAPPED_VIEW_ADDRESS, UnmapViewOfFile};
-        // SAFETY: `ptr` veio de `MapViewOfFile` e não é usado depois daqui.
+        // SAFETY: `ptr` came from `MapViewOfFile` and is not used after this.
         unsafe {
             UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
                 Value: self.ptr as *mut _,
@@ -94,7 +94,7 @@ impl Map {
             let error = "empty index file";
             return Err(io::Error::new(io::ErrorKind::InvalidData, error));
         }
-        // SAFETY: o arquivo está aberto durante a chamada, e o mapa continua valendo depois que ele é fechado.
+        // SAFETY: the file is open during the call, and the map stays valid after it is closed.
         let view = unsafe {
             let how = (libc::PROT_READ, libc::MAP_SHARED);
             libc::mmap(std::ptr::null_mut(), len, how.0, how.1, file.as_raw_fd(), 0)
@@ -109,7 +109,7 @@ impl Map {
     }
 
     pub fn bytes(&self) -> &[u8] {
-        // SAFETY: o mapa cobre `len` bytes e vive até o `Drop`.
+        // SAFETY: the map covers `len` bytes and lives until `Drop`.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 }
@@ -117,11 +117,11 @@ impl Map {
 #[cfg(unix)]
 impl Drop for Map {
     fn drop(&mut self) {
-        // SAFETY: o endereço e o tamanho vieram de `mmap`, e não são usados depois daqui.
+        // SAFETY: the address and the size came from `mmap`, and are not used after this.
         unsafe { libc::munmap(self.ptr.cast_mut().cast(), self.len) };
     }
 }
 
-// SAFETY: a memória é somente leitura.
+// SAFETY: the memory is read-only.
 unsafe impl Send for Map {}
 unsafe impl Sync for Map {}

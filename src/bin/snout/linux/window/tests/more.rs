@@ -1,4 +1,4 @@
-//! As colunas com o que cada arquivo diz de si. Aqui não há quem leia os arquivos, e os valores ficam vazios: o que se confere é a janela em volta deles.
+//! The columns with what each file says about itself. Here there is nobody to read the files, and the values stay empty: what is checked is the window around them.
 
 use super::super::super::form::{Form, Item};
 use super::super::super::panel::Place;
@@ -30,7 +30,7 @@ fn write(stage: &mut Stage, text: &str) {
     stage.draw();
 }
 
-/// A tela aberta, com `text` na procura.
+/// The dialog open, with `text` in the search box.
 fn open(name: &str, text: &str) -> Stage {
     let mut stage = Stage::new(name, 5);
     stage.window.run(Command::MoreColumns);
@@ -54,7 +54,7 @@ fn title(stage: &Stage, column: usize) -> Area {
 }
 
 #[test]
-fn coluna_marcada_aparece_na_hora_e_fica_guardada() {
+fn checked_column_appears_at_once_and_is_saved() {
     let t = text();
     let mut stage = open("mais-colunas", "music.artist");
     assert_eq!(form(&stage).list.items.len(), 1);
@@ -80,7 +80,7 @@ fn coluna_marcada_aparece_na_hora_e_fica_guardada() {
     assert!(head.is_some(), "{label}");
     let kept = extras::load(&stage.window.home).unwrap();
     assert_eq!(kept.0, stage.window.extras.all);
-    // A grade não tem colunas.
+    // The grid has no columns.
     stage.window.set_look(crate::cells::Look::Large);
     assert!(!stage.window.state(Command::MoreColumns).0);
     stage.draw();
@@ -88,12 +88,12 @@ fn coluna_marcada_aparece_na_hora_e_fica_guardada() {
 }
 
 #[test]
-fn caixa_muda_com_o_clique_e_com_o_espaco() {
+fn checkbox_changes_on_click_and_on_space() {
     let mut stage = open("caixa-da-coluna", "");
     let panel = stage.window.panel.as_ref().unwrap();
     let lines = panel.list_lines();
     assert!(lines.len() >= 5, "{}", lines.len());
-    // Um clique basta, e o segundo de um duplo desfaz o primeiro, como em qualquer caixa.
+    // One click is enough, and the second of a double click undoes the first, as in any checkbox.
     stage.click(lines[2].1);
     assert_eq!((form(&stage).list.at, fields(&stage).len()), (Some(2), 1));
     let list = stage.window.tree();
@@ -112,7 +112,7 @@ fn caixa_muda_com_o_clique_e_com_o_espaco() {
     stage.key(key::DOWN);
     stage.key(key::SPACE);
     assert_eq!((form(&stage).list.at, fields(&stage).len()), (Some(3), 1));
-    // No campo o espaço é só um espaço.
+    // In the field space is just a space.
     stage.with(key::SHIFT, key::TAB);
     assert_eq!(place(&stage), Some(Place::Input(0)));
     stage.key(key::SPACE);
@@ -121,7 +121,7 @@ fn caixa_muda_com_o_clique_e_com_o_espaco() {
 }
 
 #[test]
-fn procura_volta_ao_comeco_e_diz_quando_nao_acha() {
+fn column_search_returns_to_the_start_and_says_when_nothing() {
     let mut stage = open("procura-coluna", "");
     for _ in 0..20 {
         stage.key(key::DOWN);
@@ -137,7 +137,7 @@ fn procura_volta_ao_comeco_e_diz_quando_nao_acha() {
 }
 
 #[test]
-fn colunas_demais_sao_recusadas_com_o_motivo() {
+fn too_many_columns_are_refused_with_the_reason() {
     let mut stage = Stage::new("colunas-demais", 5);
     for at in 0..extras::MOST {
         put(&mut stage, &format!("Uma.{at}"));
@@ -153,7 +153,7 @@ fn colunas_demais_sao_recusadas_com_o_motivo() {
 }
 
 #[test]
-fn titulo_da_coluna_ordena_a_lista_por_ela() {
+fn column_title_sorts_the_list_by_it() {
     let mut stage = Stage::new("ordem-da-coluna", 5);
     let artist = put(&mut stage, ARTIST);
     let order = |stage: &Stage| stage.window.extras.order.clone();
@@ -171,14 +171,14 @@ fn titulo_da_coluna_ordena_a_lista_por_ela() {
     assert_eq!(order(&stage), Some((ARTIST.to_owned(), true)));
     stage.window.run(Command::Descending(false));
     assert_eq!(order(&stage), Some((ARTIST.to_owned(), false)));
-    // As aberturas começam pelo mais aberto.
+    // The openings start with the most opened.
     let runs = put(&mut stage, property::RUNS);
     let area = title(&stage, runs);
     stage.window.left = 0;
     stage.window.sort_by_column(runs);
     assert!(area.w > 0);
     assert_eq!(stage.window.order_of(runs), Some(true));
-    // Voltar a uma das de sempre começa pelo lado dela, mesmo que ela já fosse a ordem de antes.
+    // Going back to one of the usual ones starts from its own side, even if it was already the previous order.
     assert_eq!(stage.window.settings.order, Order::Name);
     stage.window.sort_by_column(line::NAME);
     assert_eq!(order(&stage), None);
@@ -186,7 +186,7 @@ fn titulo_da_coluna_ordena_a_lista_por_ela() {
 }
 
 #[test]
-fn tirar_a_coluna_que_ordena_devolve_a_ordem_de_antes() {
+fn removing_the_sorting_column_restores_the_previous_order() {
     let mut stage = Stage::new("tirar-coluna", 5);
     let at = put(&mut stage, ARTIST);
     stage.window.sort_by_column(at);
@@ -200,7 +200,7 @@ fn tirar_a_coluna_que_ordena_devolve_a_ordem_de_antes() {
 }
 
 #[test]
-fn colunas_e_ordem_voltam_na_proxima_janela() {
+fn columns_and_order_come_back_in_the_next_window() {
     let home = TestKey::new("colunas-guardadas");
     let mut all = vec![Extra::new(ARTIST, "Artistas"), Extra::new("Outra", "Outra")];
     all[1].width = 210;
@@ -210,7 +210,7 @@ fn colunas_e_ordem_voltam_na_proxima_janela() {
     let outra = last(&stage);
     assert_eq!(stage.window.order_of(outra), Some(true));
     assert_eq!(title(&stage, outra).w, stage.window.px(210));
-    // A largura escolhida também fica, e sem mexer nas outras.
+    // The chosen width stays too, without touching the others.
     *stage.window.width_of(outra) = 150;
     stage.window.finish();
     let kept = extras::load(&stage.window.home).unwrap();
@@ -219,7 +219,7 @@ fn colunas_e_ordem_voltam_na_proxima_janela() {
 }
 
 #[test]
-fn largura_puxada_e_a_da_coluna_certa() {
+fn dragged_width_belongs_to_the_right_column() {
     let mut stage = Stage::new("largura-da-coluna", 5);
     let first = put(&mut stage, ARTIST);
     let second = put(&mut stage, "Outra");
@@ -235,13 +235,13 @@ fn largura_puxada_e_a_da_coluna_certa() {
     assert_eq!(after[first], before[first] + 25);
     assert_eq!(after[second], before[second]);
     assert_eq!(after[line::SIZE], before[line::SIZE]);
-    // As que não são o nome nem a pasta ficam como a pessoa as deixou.
+    // Those that are neither the name nor the folder stay as the user left them.
     let shown = spread(&after, |at| at == line::NAME || at >= COLUMNS, 2000, None);
     assert_eq!(shown[1..], [(first, after[first]), (second, after[second])]);
 }
 
 #[test]
-fn contar_uma_abertura_rele_so_a_coluna_dela() {
+fn counting_an_opening_rereads_only_its_column() {
     let mut stage = Stage::new("reler-aberturas", 5);
     let counted = |stage: &Stage| stage.window.extras.stamp();
     put(&mut stage, property::RUNS);
@@ -250,7 +250,7 @@ fn contar_uma_abertura_rele_so_a_coluna_dela() {
     stage.window.go(Action::Open, vec![row.clone()]);
     let new = counted(&stage);
     assert_ne!(old, new);
-    // O que outra janela contou aparece quando esta volta para a frente.
+    // What another window counted shows when this one comes back to the front.
     runs::add(&stage.window.home, [&row.path()[..]]).unwrap();
     assert_eq!(counted(&stage), new);
     let (is_wide, is_full) = (false, false);

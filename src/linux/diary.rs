@@ -1,10 +1,10 @@
-//! O diário que o Linux não tem: o que foi criado, renomeado, movido e apagado por último.
+//! The journal Linux doesn't have: what was created, renamed, moved and deleted last.
 //!
-//! O NTFS anota tudo num diário do próprio disco. Aqui o sistema só avisa na hora, e quem quer lembrar precisa anotar. O serviço guarda as últimas mudanças na memória, poucas e num formato pequeno, e as leva para o disco quando o computador desliga.
+//! NTFS notes everything in a journal on the disk itself. Here the system only tells at the moment, and whoever wants to remember has to take notes. The service keeps the last changes in memory, few and in a small format, and takes them to disk when the computer shuts down.
 //!
-//! O que importa é separado do que não importa já na chegada, senão os temporários dos programas ocupariam o lugar do resto. Quem viveu pouco sai sem deixar nada, e um arquivo salvo por cima de si mesmo não conta como mudança.
+//! What matters is separated from what doesn't right on arrival, or the temporary files of programs would take the place of the rest. Whatever lived briefly leaves without leaving anything behind, and a file saved over itself does not count as a change.
 //!
-//! Aqui há nomes que já não existem no disco, e quem responde por eles é a pasta em que estavam. Por isso, quando uma pasta se vai, vai junto o que se sabia de dentro dela: outra com o mesmo caminho pode ser de outra pessoa.
+//! Here there are names that no longer exist on disk, and the folder they were in answers for them. So, when a folder goes, what was known from inside it goes along: another with the same path may belong to another user.
 
 use crate::build::hash;
 use crate::changes::{Latest, SAVE_GAP, SHORT_LIFE, is_busy, is_trash};
@@ -12,14 +12,14 @@ use crate::protocol::MAX_NEWS;
 use crate::slash::BYTE;
 use std::collections::{HashMap, VecDeque};
 
-/// Quantas são lembradas, e quantas delas podem ser dos lugares em que os programas mexem sem ninguém pedir.
+/// How many are remembered, and how many of them can be from the places that programs touch without anyone asking.
 const MOST: usize = MAX_NEWS as usize + MOST_BUSY;
 const MOST_BUSY: usize = 250;
 
-/// Quanto o aviso de que algo nasceu pode demorar, em segundos.
+/// How long the notification that something was born can take, in seconds.
 const FRESH: u32 = 10;
 
-/// Um caminho, com um número para não ser preciso comparar todas as letras de todos.
+/// A path, with a number so there is no need to compare all the characters of all of them.
 #[derive(Debug, PartialEq)]
 struct Place {
     code: u32,
@@ -35,7 +35,7 @@ impl Place {
     }
 }
 
-/// O caminho de um item dentro de `folder`, contado a partir dela. `None` se ele não está ali.
+/// The path of an item inside `folder`, counted from it. `None` if it is not there.
 fn inside<'a>(folder: &[u8], path: &'a [u8]) -> Option<&'a [u8]> {
     let folder = folder.strip_suffix(&[BYTE]).unwrap_or(folder);
     path.strip_prefix(folder)
@@ -54,22 +54,22 @@ struct Entry {
     time: u32,
     is_dir: bool,
     is_busy: bool,
-    /// O original de um arquivo que foi salvo de novo, com o nome que o programa deu a ele antes de o apagar. Só fica aqui para essa saída não ser contada.
+    /// The original of a file that was saved again, under the name the program gave it before deleting it. It only stays here so that this departure is not counted.
     is_silent: bool,
     from: Option<Place>,
     to: Option<Place>,
 }
 
-/// O que se sabe de quem está num lugar.
+/// What is known about what is at a place.
 #[derive(Default)]
 struct Life {
-    /// As mudanças dele, da mais nova para a mais antiga.
+    /// Its changes, from the newest to the oldest.
     entries: Vec<usize>,
     born: Option<u32>,
     silent: Option<usize>,
 }
 
-/// Quem chega ou sai. A data em que foi criado vai com ele para onde for.
+/// What arrives or leaves. The date it was created goes with it wherever it goes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub path: Vec<u8>,
@@ -83,11 +83,11 @@ impl Item {
     }
 }
 
-/// Uma troca de nome que não deu para seguir de uma vez, vista de cada lado.
+/// A rename that could not be followed in one go, seen from each side.
 #[derive(Default)]
 struct Pair {
     gone: Option<Item>,
-    /// Quem já está no lugar que ficou vago. Ele só chegou depois.
+    /// What is already at the place that became vacant. It only arrived later.
     next: Vec<Item>,
     is_second: bool,
     born: Option<Item>,
@@ -95,14 +95,14 @@ struct Pair {
 
 #[derive(Default)]
 pub struct Diary {
-    /// Da mais antiga para a mais nova.
+    /// From the oldest to the newest.
     all: VecDeque<Entry>,
     busy: usize,
     pair: Option<Pair>,
 }
 
 impl Diary {
-    /// Um item apareceu. `false` se ele só mudou de lugar, e isso já foi contado.
+    /// An item appeared. `false` if it only changed place, and that has already been counted.
     pub fn born(&mut self, item: Item, now: u32) -> bool {
         match &mut self.pair {
             Some(pair) if !pair.is_second => pair.next.push(item),
@@ -112,7 +112,7 @@ impl Diary {
         true
     }
 
-    /// Ele nasceu quando o disco diz, se não for muito antes do aviso. Quem veio de um lugar que fica de fora só apareceu agora.
+    /// It was born when the disk says, if that is not long before the notification. What came from a place that is left out has only appeared now.
     fn welcome(&mut self, item: &Item, now: u32) -> bool {
         let is_fresh = (now.saturating_sub(FRESH)..=now).contains(&item.created);
         let born = if is_fresh { item.created } else { now };
@@ -134,7 +134,7 @@ impl Diary {
         true
     }
 
-    /// Quem saiu deste lugar foi só trocado por uma versão nova dele mesmo.
+    /// What left this place was only replaced by a new version of itself.
     fn put_back(&mut self, at: usize) {
         let entry = &mut self.all[at];
         if entry.to.is_some() {
@@ -144,7 +144,7 @@ impl Diary {
         }
     }
 
-    /// Um item se foi.
+    /// An item is gone.
     pub fn gone(&mut self, item: Item, now: u32) {
         match &mut self.pair {
             Some(pair) if !pair.is_second && pair.gone.is_none() => pair.gone = Some(item),
@@ -166,7 +166,7 @@ impl Diary {
         self.push(now, is_dir, Some(Place::new(path)), None);
     }
 
-    /// Um item passou de um lugar para outro.
+    /// An item went from one place to another.
     pub fn moved(&mut self, from: &[u8], to: &[u8], is_dir: bool, now: u32) {
         if is_dir {
             self.carry(from, to);
@@ -175,7 +175,7 @@ impl Diary {
         if let Some(at) = life.silent {
             self.all[at].to = Some(Place::new(to));
         } else if let Some(born) = life.born.filter(|_| life.is_young(now)) {
-            // Um download troca de nome quando termina, e uma pasta nova quando se escreve o nome dela. Para quem olha, eles nasceram assim.
+            // A download changes name when it finishes, and a new folder when its name is typed. To whoever is looking, they were born that way.
             self.remove_all(&life);
             self.arrive(to, is_dir, born, now);
         } else {
@@ -183,19 +183,19 @@ impl Diary {
         }
     }
 
-    /// Daqui até [`Diary::end_pair`], uma saída e uma chegada podem ser os dois lados da mesma troca de nome. Primeiro vem o que se vê no lugar de onde alguém saiu.
+    /// From here to [`Diary::end_pair`], a departure and an arrival may be the two sides of the same rename. First comes what is seen at the place something left from.
     pub fn start_pair(&mut self) {
         self.pair = Some(Pair::default());
     }
 
-    /// Agora o que se vê no lugar aonde ele foi.
+    /// Now what is seen at the place it went to.
     pub fn turn_pair(&mut self) {
         if let Some(pair) = &mut self.pair {
             pair.is_second = true;
         }
     }
 
-    /// Se alguém saiu e ainda não se sabe para onde.
+    /// Whether something left and it is not yet known where to.
     pub fn is_half(&self) -> bool {
         let pair = self.pair.as_ref();
         pair.is_some_and(|pair| match (&pair.gone, &pair.born) {
@@ -204,12 +204,12 @@ impl Diary {
         })
     }
 
-    /// `there` é quem está no lugar aonde ele foi, se já havia alguém ali com esse nome. Devolve o caminho novo de uma pasta: o que há nela foi junto, e não é novidade.
+    /// `there` is what is at the place it went to, if there was already something there with that name. Returns the new path of a folder: what is in it went along, and is not news.
     pub fn end_pair(&mut self, there: Option<Item>, now: u32) -> Option<Vec<u8>> {
         let pair = self.pair.take().unwrap_or_default();
         let (mut born, mut moved) = (pair.born, None);
         if let Some(gone) = pair.gone {
-            // O catálogo vai ler tudo de novo do outro lado, e o que se sabia de dentro dela pode já não estar lá.
+            // The catalog is going to read everything again on the other side, and what was known from inside it may no longer be there.
             self.forget(&gone.path);
             let has_come = born.take_if(|born| born.is_same(&gone));
             let is_cover = has_come.is_none();
@@ -217,7 +217,7 @@ impl Diary {
             let life = self.life(&gone.path);
             match to {
                 None => self.leave(&gone.path, gone.is_dir, now),
-                // Gravar ao lado e pôr por cima é como muitos programas salvam.
+                // Writing alongside and putting on top is how many programs save.
                 Some(_) if is_cover && life.is_young(now) => self.remove_all(&life),
                 Some(to) => {
                     self.moved(&gone.path, &to.path, gone.is_dir, now);
@@ -230,12 +230,12 @@ impl Diary {
         moved
     }
 
-    /// O que havia nesta pasta não é mais o que está nela.
+    /// What was in this folder is no longer what is in it.
     pub fn forget(&mut self, folder: &[u8]) {
         self.replace(folder, |_| None);
     }
 
-    /// Ela passou para outro lugar, com tudo o que há nela.
+    /// It moved to another place, with everything in it.
     fn carry(&mut self, from: &[u8], to: &[u8]) {
         self.replace(from, |rest| Some(Place::new(&[to, rest].concat())));
     }
@@ -252,7 +252,7 @@ impl Diary {
         self.busy = self.all.iter().filter(|entry| entry.is_busy).count();
     }
 
-    /// A última mudança antes de `end` que fala deste lugar, e se nela alguém chegou nele.
+    /// The last change before `end` that talks about this place, and whether in it something arrived there.
     fn last(&self, path: &[u8], end: usize) -> Option<(usize, bool)> {
         let code = hash(path) as u32;
         let is_it = |place: &Option<Place>| {
@@ -287,7 +287,7 @@ impl Diary {
 
     fn push(&mut self, time: u32, is_dir: bool, from: Option<Place>, to: Option<Place>) {
         let places = || [&from, &to].into_iter().flatten();
-        // O que acontece dentro da Lixeira não é mudança para ninguém.
+        // What happens inside the Trash is not a change to anyone.
         if places().all(|place| is_trash(folder_of(&place.path))) {
             return;
         }
@@ -318,7 +318,7 @@ impl Diary {
         life.entries.iter().for_each(|at| self.remove(*at));
     }
 
-    /// O que contar a quem pergunta.
+    /// What to tell whoever asks.
     pub fn latest(&self) -> Latest {
         let told = self.all.iter().filter(|entry| !entry.is_silent);
         let split = |place: &'_ Option<Place>| {
@@ -336,7 +336,7 @@ impl Diary {
 
 #[cfg(test)]
 impl Diary {
-    /// As pastas de que ele fala.
+    /// The folders it talks about.
     pub fn folders(&self) -> impl Iterator<Item = &[u8]> {
         let places = self.all.iter().flat_map(|entry| [&entry.from, &entry.to]);
         places.flatten().map(|place| folder_of(&place.path))
@@ -350,10 +350,10 @@ impl Life {
     }
 }
 
-// O arquivo em que ele espera o computador ligar de novo.
+// The file in which it waits for the computer to start again.
 
 const START: &[u8; 8] = b"SNOUTDI1";
-/// Quem não tem este lado.
+/// What does not have this side.
 const NOWHERE: u32 = u32::MAX;
 const IS_DIR: u8 = 1;
 const IS_SILENT: u8 = 2;
@@ -383,7 +383,7 @@ fn put(out: &mut Vec<u8>, text: &[u8]) {
 }
 
 impl Diary {
-    /// Como ele vai para o disco. `created` diz quando cada pasta foi criada, e é por isso que se sabe, na volta, se ainda é a mesma.
+    /// How it goes to disk. `created` says when each folder was created, and that is how one knows, on the way back, whether it is still the same one.
     pub fn write(&self, mut created: impl FnMut(&[u8]) -> Option<u32>) -> Vec<u8> {
         let mut out = START.to_vec();
         let mut folders: HashMap<&[u8], u32> = HashMap::new();
@@ -418,13 +418,13 @@ impl Diary {
         out
     }
 
-    /// Ele de volta, sem o que era de pastas que já não são as mesmas. `None` se o arquivo não é um diário inteiro.
+    /// It comes back, without what belonged to folders that are no longer the same. `None` if the file is not a whole journal.
     pub fn read(raw: &[u8], mut created: impl FnMut(&[u8]) -> Option<u32>) -> Option<Self> {
         let mut raw = Reader(raw.strip_prefix(START)?);
         let mut folders = Vec::new();
         for _ in 0..raw.number()? {
             let (then, folder) = (raw.number()?, raw.text()?);
-            // Um disco que não guarda quando as pastas nasceram não dá essa certeza.
+            // A disk that does not store when folders were born does not give that certainty.
             let is_same = then != 0 && created(folder) == Some(then);
             folders.push((folder, is_same));
         }

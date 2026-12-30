@@ -1,16 +1,16 @@
-//! As contas do MD5, do SHA-1 e do SHA-256. O Windows tem as dele, e no Linux elas moram em bibliotecas que nem todo computador traz.
+//! The computations of MD5, SHA-1 and SHA-256. Windows has its own, and on Linux they live in libraries not every computer has.
 
 use super::*;
 use std::io;
 
 pub const BLOCK: usize = 64;
 
-/// De onde o SHA-256 parte.
+/// Where SHA-256 starts from.
 pub const START: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
 
-/// As constantes do SHA-256, e as do MD5, que são a parte inteira do seno de cada número.
+/// The constants of SHA-256, and those of MD5, which are the integer part of the sine of each number.
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -51,7 +51,7 @@ enum Kind {
 pub struct Hash {
     kind: Kind,
     state: [u32; 8],
-    /// O começo de um bloco que ainda não está completo.
+    /// The start of a block that is not complete yet.
     held: Vec<u8>,
     len: u64,
 }
@@ -182,7 +182,7 @@ fn sha1(state: &mut [u32; 8], block: &[u8; BLOCK]) {
     }
 }
 
-/// Soma um bloco ao que já entrou na conta.
+/// Adds a block to what has already gone into the computation.
 pub fn sha256(state: &mut [u32; 8], block: &[u8; BLOCK]) {
     let mut words = [0u32; 64];
     for (word, raw) in words.iter_mut().zip(block.as_chunks::<4>().0) {
@@ -234,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn contas_batem_com_as_publicadas() {
+    fn results_match_the_published_ones() {
         let text = b"The quick brown fox jumps over the lazy dog";
         for (field, empty, wanted) in [
             (
@@ -258,20 +258,20 @@ mod tests {
         }
     }
 
-    /// Um arquivo chega em pedaços de qualquer tamanho, e o fim dele pode cair em qualquer lugar de um bloco.
+    /// A file arrives in chunks of any size, and its end may fall anywhere in a block.
     #[test]
-    fn pedacos_nao_mudam_a_conta() {
+    fn chunks_do_not_change_the_result() {
         let raw: Vec<u8> = (0..300u32).map(|n| (n * 7) as u8).collect();
         for field in [MD5, SHA1, SHA256] {
             for len in 50..140 {
                 let whole = sum(field, &[&raw[..len]]);
                 assert_eq!(sum(field, &[&raw[..len / 3], &raw[len / 3..len]]), whole);
-                // No Windows, a conta dele é a que confere a nossa.
+                // On Windows, its computation is the one that checks ours.
                 #[cfg(windows)]
                 {
                     let mut theirs = system::Hash::new(field).unwrap();
                     theirs.add(&raw[..len]).unwrap();
-                    assert_eq!(theirs.end().unwrap(), whole, "{field} com {len}");
+                    assert_eq!(theirs.end().unwrap(), whole, "{field} with {len}");
                 }
             }
         }

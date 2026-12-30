@@ -1,6 +1,6 @@
-//! Renomear na própria lista, como no Explorer.
+//! Renaming in the list itself, as in Explorer.
 //!
-//! O campo de edição é do controle do Windows. Aqui ele só ganha as nossas cores e o lugar certo, e a lista para de se atualizar enquanto ele está aberto, para o nome não ir parar em outro item.
+//! The edit field belongs to the Windows control. Here it only gets our colors and the right place, and the list stops updating while it is open, so the name doesn't end up on another item.
 
 use super::{App, Column, send};
 use crate::actions;
@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Quantas letras do nome vêm marcadas: sem a extensão, que quase nunca é o que se quer trocar.
+/// How many characters of the name start out selected: without the extension, which is almost never what one wants to change.
 fn stem(row: &Row) -> usize {
     let extension = extension(&row.name);
     let end = row.name.len() - extension.len();
@@ -29,7 +29,7 @@ fn stem(row: &Row) -> usize {
     }
 }
 
-/// O nome que vale depois da edição, ou `None` se não há o que mudar. O Windows ignora espaço e ponto no fim, e com eles o nome pareceria outro.
+/// The name that counts after the edit, or `None` if there is nothing to change. Windows ignores spaces and periods at the end, and with them the name would look different.
 fn new_name(old: &[u16], typed: &str) -> Option<String> {
     let name = tidy(typed);
     let is_same = name == String::from_utf16_lossy(old);
@@ -44,11 +44,11 @@ unsafe extern "system" fn procedure(
     _: usize,
     app: usize,
 ) -> LRESULT {
-    // SAFETY: `app` é o endereço de um `App`, que só sai da memória depois de todas as janelas dele, e em WM_WINDOWPOSCHANGING `l` aponta para a estrutura que o Windows vai ler.
+    // SAFETY: `app` is the address of an `App`, which only leaves memory after all of its windows, and in WM_WINDOWPOSCHANGING `l` points to the structure that Windows is going to read.
     unsafe {
         let app = &*(app as *const App);
         match message {
-            // O controle quer o campo do tamanho do texto e no lugar em que ele desenharia o nome.
+            // The control wants the field to be the size of the text and in the place where it would draw the name.
             WM_WINDOWPOSCHANGING => {
                 if let Some(area) = app.rename_area() {
                     let place = &mut *(l as *mut WINDOWPOS);
@@ -67,10 +67,10 @@ unsafe extern "system" fn procedure(
 }
 
 impl App {
-    /// Abre a edição do nome no item escolhido.
+    /// Opens the editing of the name on the selected item.
     pub fn start_rename(&self) {
         if let Some(at) = self.selected() {
-            // SAFETY: a janela é nossa. A lista só edita com o foco nela.
+            // SAFETY: the window is ours. The list only edits with the focus on it.
             unsafe { SetFocus(self.list) };
             send(self.list, LVM_ENSUREVISIBLE, at as usize, 0);
             self.renames.set(true);
@@ -79,9 +79,9 @@ impl App {
         }
     }
 
-    /// A lista avisa que vai abrir a edição. Devolve se é para impedir.
+    /// The list says it is about to open the edit. Returns whether to prevent it.
     pub fn rename_opening(&'static self, at: i32) -> bool {
-        // O segundo clique no mesmo nome também começa a edição, mas para quem abre com um clique ele é só mais um pedido de abrir.
+        // A second click on the same name also starts the edit, but for someone who opens with one click it is just one more request to open.
         if self.tastes.get().has(Taste::OneClick) && !self.renames.get() {
             return true;
         }
@@ -95,26 +95,26 @@ impl App {
         let field = send(self.list, LVM_GETEDITCONTROL, 0, 0) as HWND;
         let end = stem(&row);
         self.renaming.replace(Some((place, row)));
-        // SAFETY: o campo é um controle da nossa lista, e o `App` só sai da memória depois dela.
+        // SAFETY: the field is a control of our list, and the `App` only leaves memory after it.
         unsafe {
             SetWindowSubclass(field, Some(procedure), 1, self as *const _ as usize);
             self.give_menu(field);
-            // Logo depois deste aviso a lista marca o nome inteiro, então a nossa marca precisa vir depois.
+            // Right after this notification the list selects the whole name, so our selection has to come later.
             PostMessageW(field, EM_SETSEL, 0, end as isize);
         }
         false
     }
 
-    /// `typed` é nulo quando a pessoa desistiu.
+    /// `typed` is null when the user gave up.
     ///
     /// # Safety
-    /// Não sendo nulo, `typed` precisa terminar em zero.
+    /// If not null, `typed` must end in zero.
     pub unsafe fn rename_closing(&self, typed: *const u16) {
         let Some((_, row)) = self.renaming.replace(None) else {
             return;
         };
         if !typed.is_null() {
-            // SAFETY: o texto termina em zero, como o aviso garante.
+            // SAFETY: the text ends in zero, as the notification guarantees.
             let typed = unsafe {
                 let len = (0..).take_while(|i| *typed.add(*i) != 0).count();
                 String::from_utf16_lossy(std::slice::from_raw_parts(typed, len))
@@ -124,12 +124,12 @@ impl App {
                 actions::rename(&row, &name, self.window);
             }
         }
-        // O que chegou durante a edição ficou esperando, e a lista ainda está fechando o campo.
-        // SAFETY: a janela é nossa.
+        // What arrived during the edit was left waiting, and the list is still closing the field.
+        // SAFETY: the window is ours.
         unsafe { PostMessageW(self.window, super::ARRIVED, 0, 0) };
     }
 
-    /// A célula do nome, já sem o ícone.
+    /// The name cell, without the icon.
     fn rename_area(&self) -> Option<RECT> {
         let renaming = self.renaming.borrow();
         let (at, _) = renaming.as_ref()?;
@@ -143,7 +143,7 @@ impl App {
             *at as usize,
             (&raw mut area) as isize,
         );
-        // A borda e a margem de dentro do campo, para as letras não saírem do lugar ao começar a edição.
+        // The border and the inner margin of the field, so the letters don't move when the edit starts.
         let (aside, above) = (self.scale(TIGHT) + 1, 2);
         if self.look.get().is_grid() {
             let name = self.name_area(&area);
@@ -184,17 +184,17 @@ mod tests {
     }
 
     #[test]
-    fn marca_o_nome_sem_a_extensao() {
+    fn selects_the_name_without_the_extension() {
         assert_eq!(stem(&row("ação.txt", false)), 4);
         assert_eq!(stem(&row("pacote.tar.gz", false)), 10);
         assert_eq!(stem(&row("LEIAME", false)), 6);
-        // Em pasta o ponto faz parte do nome, e em ".gitignore" não sobraria nada marcado.
+        // In a folder the period is part of the name, and in ".gitignore" nothing would be left selected.
         assert_eq!(stem(&row("v1.2", true)), 4);
         assert_eq!(stem(&row(".gitignore", false)), 10);
     }
 
     #[test]
-    fn so_renomeia_se_o_nome_mudou_de_verdade() {
+    fn only_renames_if_the_name_really_changed() {
         let old = to_utf16("nota.txt".as_bytes());
         assert_eq!(new_name(&old, "nota.txt"), None);
         assert_eq!(new_name(&old, "  nota.txt. "), None);
@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(new_name(&old, "..."), None);
         assert_eq!(new_name(&old, " Nota.txt"), Some("Nota.txt".into()));
         assert_eq!(new_name(&old, ".env"), Some(".env".into()));
-        // Metade de um par de UTF-16 volta do campo como outra letra, sem ninguém ter escrito nada.
+        // Half of a UTF-16 pair comes back from the field as another character, without anyone having typed anything.
         let odd = [u16::from(b'a'), 0xD800];
         assert_eq!(new_name(&odd, &String::from_utf16_lossy(&odd)), None);
         assert_eq!(new_name(&odd, "a"), Some("a".into()));

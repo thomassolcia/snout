@@ -1,4 +1,4 @@
-//! O que cada gosto muda na janela.
+//! What each taste changes in the window.
 
 use super::super::super::line::FOLDER;
 use super::*;
@@ -9,7 +9,7 @@ fn turn(stage: &mut Stage, taste: Taste) {
     stage.draw();
 }
 
-/// A janela ficou para trás ou voltou para a frente.
+/// The window went to the back or came back to the front.
 fn front(stage: &mut Stage, is_active: bool) {
     stage.hear(News::State {
         is_active,
@@ -19,7 +19,7 @@ fn front(stage: &mut Stage, is_active: bool) {
 }
 
 #[test]
-fn barra_escondida_aparece_enquanto_o_alt_a_usa() {
+fn hidden_bar_shows_while_alt_uses_it() {
     let mut stage = Stage::new("gosto-barra", 5);
     let before = stage.window.places.bar.clone();
     turn(&mut stage, Taste::MenuBar);
@@ -31,7 +31,7 @@ fn barra_escondida_aparece_enquanto_o_alt_a_usa() {
     assert_eq!(stage.window.places.bar, before);
     stage.key(key::ESC);
     assert!(stage.window.places.bar.is_empty());
-    // A letra do menu também o abre, embaixo do título dele.
+    // The menu's letter also opens it, below its title.
     stage.wishes();
     stage.with(key::ALT, if text().items == "itens" { key::A } else { 33 });
     let from = stage.window.real(before[0]);
@@ -43,7 +43,7 @@ fn barra_escondida_aparece_enquanto_o_alt_a_usa() {
 }
 
 #[test]
-fn rodape_escondido_volta_so_para_dar_um_aviso() {
+fn hidden_status_bar_returns_only_to_give_a_notice() {
     let mut stage = Stage::new("gosto-rodape", 5);
     let list = stage.window.places.list.h;
     turn(&mut stage, Taste::Foot);
@@ -59,7 +59,7 @@ fn rodape_escondido_volta_so_para_dar_um_aviso() {
 }
 
 #[test]
-fn linhas_alternadas_pintam_uma_sim_outra_nao() {
+fn alternate_rows_paint_every_other_line() {
     let mut stage = Stage::new("gosto-linhas", 6);
     let wide = stage.window.dots().0;
     let ends = |stage: &mut Stage| {
@@ -81,7 +81,7 @@ fn linhas_alternadas_pintam_uma_sim_outra_nao() {
 }
 
 #[test]
-fn um_clique_abre_e_o_segundo_nao_abre_de_novo() {
+fn one_click_opens_and_the_second_does_not_open_again() {
     let mut stage = Stage::new("gosto-clique", 6);
     stage.click(stage.row(1));
     assert!(stage.opened().is_empty());
@@ -94,12 +94,12 @@ fn um_clique_abre_e_o_segundo_nao_abre_de_novo() {
     assert_eq!(stage.window.cursor, Some(Cursor::Hand));
     stage.click(stage.row(2));
     assert!(stage.opened().is_empty());
-    // Quem segura o Ctrl está escolhendo vários.
+    // Whoever holds Ctrl is selecting several.
     stage.hear(News::Hold([4, 0, 0, 0]));
     stage.click(stage.row(3));
     stage.hear(News::Hold([0; 4]));
     assert!(stage.opened().is_empty());
-    // E quem arrasta não clicou.
+    // And whoever drags didn't click.
     let (_, y) = stage.point(stage.row(4));
     stage.hear(News::Press(Button::Left));
     stage.hear(News::Point(0, 500.0, y + 60.0));
@@ -109,7 +109,7 @@ fn um_clique_abre_e_o_segundo_nao_abre_de_novo() {
 }
 
 #[test]
-fn clique_na_coluna_da_pasta_abre_a_pasta() {
+fn click_on_the_folder_column_opens_the_folder() {
     let mut stage = Stage::new("gosto-pasta", 6);
     turn(&mut stage, Taste::OneClick);
     let column = |stage: &Stage, wanted: usize| {
@@ -130,7 +130,7 @@ fn clique_na_coluna_da_pasta_abre_a_pasta() {
 }
 
 #[test]
-fn lista_so_aparece_depois_de_se_escrever() {
+fn list_only_shows_after_typing() {
     let home = TestKey::new("gosto-vazia");
     Tastes::keep(&home.0, Taste::HideAll, true).unwrap();
     let mut stage = Stage::at(home, "gosto-vazia", 0);
@@ -142,14 +142,14 @@ fn lista_so_aparece_depois_de_se_escrever() {
     stage.key(key::BACK);
     stage.fill(0);
     assert_eq!(stage.window.explanation(), text().idle);
-    // Com um filtro ligado já se pediu alguma coisa.
+    // With a filter on, something has already been asked for.
     stage.window.only_kind(Some(Kind::Audio));
     stage.fill(0);
     assert_ne!(stage.window.explanation(), text().idle);
 }
 
 #[test]
-fn gosto_mudado_em_outra_janela_vale_quando_esta_volta() {
+fn taste_changed_in_another_window_applies_when_this_returns() {
     let mut stage = Stage::new("gosto-outra", 5);
     front(&mut stage, false);
     Tastes::keep(&stage.window.home, Taste::Foot, false).unwrap();
@@ -161,7 +161,7 @@ fn gosto_mudado_em_outra_janela_vale_quando_esta_volta() {
 }
 
 #[test]
-fn numeros_na_unidade_nova_cabem_na_coluna() {
+fn numbers_in_the_new_unit_fit_the_column() {
     let mut stage = Stage::new("gosto-unidade", 5);
     stage.window.run(Command::Units(Units::Bytes));
     let wide = stage.window.settings.widths[line::SIZE];
@@ -170,6 +170,6 @@ fn numeros_na_unidade_nova_cabem_na_coluna() {
         stage.window.state(Command::Units(Units::Bytes)),
         (true, true)
     );
-    // Este número é do processo inteiro, e os outros testes contam com o de fábrica.
+    // This number belongs to the whole process, and the other tests count on the factory one.
     stage.window.run(Command::Units(Units::Automatic));
 }

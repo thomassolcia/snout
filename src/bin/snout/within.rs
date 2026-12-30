@@ -1,6 +1,6 @@
-//! A pasta que limita a busca, escrita no próprio campo como um caminho completo terminado em barra.
+//! The folder that limits the search, written in the field itself as a full path ending in a backslash.
 //!
-//! Só conta como limite o caminho que está solto. Dentro de um grupo, depois de um `!`, de uma palavra com `:` ou ao lado de um `|` ele faz parte de alguma coisa que a pessoa montou, e dali não é lido nem trocado. Quem separa o texto é a leitura da própria busca, para as duas nunca discordarem.
+//! Only a path standing on its own counts as a limit. Inside a group, after a `!`, in a word with `:` or next to a `|` it is part of something the user put together, and it is neither read nor replaced there. The text is split by the parsing of the search itself, so the two never disagree.
 
 use snout::how::{How, Manner, Manners};
 use snout::phrase::{self, Piece};
@@ -8,7 +8,7 @@ use snout::slash::{IS_UNIX, SLASH};
 use snout::terms;
 use std::ops::Range;
 
-/// Se é só o caminho de uma pasta: de um disco ou de um servidor, e com a barra no fim. No Linux ele começa na raiz, e um `*` ou um `?` podem ser do nome dela.
+/// Whether it is just the path of a folder: from a disk or a server, and with the backslash at the end. On Linux it starts at the root, and a `*` or a `?` can be part of its name.
 fn is_folder(path: &str) -> bool {
     if IS_UNIX {
         return path.starts_with(SLASH) && path.ends_with(SLASH);
@@ -45,17 +45,17 @@ fn place(text: &str) -> Option<(Range<usize>, String)> {
     })
 }
 
-/// A pasta em que o texto prende a busca.
+/// The folder the text limits the search to.
 pub fn folder(text: &str) -> Option<String> {
     place(text).map(|(_, path)| path)
 }
 
-/// Se os dois limites são a mesma pasta. O Windows não separa maiúsculas de minúsculas, e o Linux separa.
+/// Whether the two limits are the same folder. Windows doesn't tell uppercase from lowercase, and Linux does.
 pub fn is_same(a: Option<&str>, b: Option<&str>) -> bool {
     a == b || !IS_UNIX && a.map(str::to_lowercase) == b.map(str::to_lowercase)
 }
 
-/// O texto com a busca presa em `path`, ou solta. O caminho fica no fim, como os outros limites, e com um espaço depois para dar para continuar escrevendo.
+/// The text with the search limited to `path`, or freed. The path goes at the end, like the other limits, with a space after it so typing can continue.
 pub fn with(text: &str, path: Option<&str>) -> String {
     let mut out = text.to_owned();
     if let Some((old, _)) = place(text) {
@@ -73,7 +73,7 @@ pub fn with(text: &str, path: Option<&str>) -> String {
         }
         return out;
     };
-    // Entre aspas, um espaço ou um parêntese do nome é só mais uma letra dele.
+    // Between quotes, a space or a parenthesis of the name is just one more character of it.
     let signs = if IS_UNIX { "/._-" } else { r"\:._-" };
     let is_simple = path
         .chars()
@@ -82,7 +82,7 @@ pub fn with(text: &str, path: Option<&str>) -> String {
     terms::added(&out, &format!("{quote}{path}{quote}")) + " "
 }
 
-/// O mesmo, com o que está ligado para a busca inteira. Se forem as expressões, o campo todo é uma só, e o caminho seria um pedaço dela. Então ela passa a estar escrita no texto, e o que estava ligado sai.
+/// The same, with what is turned on for the whole search. If it is regular expressions, the whole field is a single one, and the path would be a piece of it. So it becomes written in the text, and what was turned on goes off.
 pub fn held(text: &str, manners: Manners, path: Option<&str>) -> (String, Manners) {
     match path {
         Some(_) if manners.has(Manner::Regex) => {
@@ -97,7 +97,7 @@ pub fn held(text: &str, manners: Manners, path: Option<&str>) -> (String, Manner
 mod tests {
     use super::*;
 
-    /// Os testes escrevem os caminhos como no Windows. No Linux o disco e o servidor viram pastas da raiz.
+    /// The tests write the paths as on Windows. On Linux the disk and the server become folders of the root.
     fn way(text: &str) -> String {
         if !IS_UNIX {
             return text.to_owned();
@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn so_um_caminho_completo_de_pasta_prende_a_busca() {
+    fn only_a_full_folder_path_limits_the_search() {
         let all = [
             (r"C:\", r"C:\"),
             (r"c:\fotos\", r"c:\fotos\"),
@@ -162,14 +162,14 @@ mod tests {
         for text in none {
             assert_eq!(folder(text), None, "{text}");
         }
-        // No Linux não há servidor, tudo começa na barra e um nome pode ter um `*`.
+        // On Linux there is no server, everything starts at the slash and a name can have a `*`.
         for text in [r"\fotos\", r"\\nas\", r"C:\*\"] {
             assert_eq!(folder(text).is_some(), IS_UNIX, "{text}");
         }
     }
 
     #[test]
-    fn pasta_nova_entra_no_lugar_da_antiga_e_o_resto_fica() {
+    fn new_folder_replaces_the_old_one_and_the_rest_stays() {
         let docs = Some(r"C:\Docs\");
         assert_eq!(with("", docs), way(r"C:\Docs\ "));
         assert_eq!(with("praia .jpg", docs), way(r"praia .jpg C:\Docs\ "));
@@ -182,12 +182,12 @@ mod tests {
         assert_eq!(with(old, None), way("a b "));
         assert_eq!(with(r"C:\Docs\ ", None), way(""));
         assert_eq!(with("praia ", None), way("praia "));
-        // Um parêntese fora das aspas poderia ser lido como outra coisa.
+        // A parenthesis outside the quotes could be read as something else.
         assert_eq!(with("", Some(r"C:\a(1)\")), way(r#""C:\a(1)\" "#));
     }
 
     #[test]
-    fn o_que_ficou_pela_metade_nao_se_junta_com_a_pasta() {
+    fn what_was_left_half_typed_does_not_join_the_folder() {
         let docs = Some(r"C:\Docs\");
         assert_eq!(
             with(r#""foto praia"#, docs),
@@ -200,14 +200,14 @@ mod tests {
         assert_eq!(with("férias|", docs), way(r"férias C:\Docs\ "));
         assert_eq!(with("<foto|praia", docs), way(r"<foto|praia> C:\Docs\ "));
         assert_eq!(with("(foto|mar", docs), way(r"(foto|mar) C:\Docs\ "));
-        // Estes tomariam o caminho para si, então ele vai na frente.
+        // These would take the path for themselves, so it goes in front.
         assert_eq!(with("tamanho:", docs), way(r"C:\Docs\ tamanho: "));
         assert_eq!(with("foto contém:", docs), way(r"C:\Docs\ foto contém: "));
     }
 
-    /// O resto do texto continua dizendo o mesmo, seja o que for, e a pasta é lida de volta e sai sem levar nada junto.
+    /// The rest of the text keeps saying the same, whatever it is, and the folder is read back and leaves without taking anything with it.
     #[test]
-    fn pasta_entra_e_sai_do_meio_de_qualquer_busca() {
+    fn folder_goes_in_and_out_of_any_search() {
         let all = [
             "praia",
             "foto|video",
@@ -253,9 +253,9 @@ mod tests {
         }
     }
 
-    /// O que se escreve precisa ser lido de volta aqui e pela busca, com qualquer nome que o Windows aceite.
+    /// What gets written must be read back here and by the search, with any name Windows accepts.
     #[test]
-    fn o_que_se_escreve_e_o_que_a_busca_entende() {
+    fn what_is_written_is_what_the_search_understands() {
         let names = [
             "a", "a b", "ação", "a (x86)", "!a", "a;b", "a&b", "a'b", "a,b", "x=1", "#1 [a]",
         ];
@@ -279,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn expressao_no_campo_inteiro_continua_valendo_dentro_da_pasta() {
+    fn whole_field_regex_still_applies_inside_the_folder() {
         let (regex, case) = (Manner::Regex, Manner::Case);
         let on = |all: &[Manner]| all.iter().fold(Manners::NONE, |now, m| now.toggled(*m));
         let docs = Some(r"C:\Docs\");
@@ -291,7 +291,7 @@ mod tests {
             held("", on(&[regex]), docs),
             (way(r"C:\Docs\ "), Manners::NONE)
         );
-        // Sem pasta nenhuma para pôr, a expressão fica como está.
+        // With no folder to put in, the regular expression stays as it is.
         let bare = held(r"C:\\Docs\\", on(&[regex]), None);
         assert_eq!(bare, (way(r"C:\\Docs\\"), on(&[regex])));
         let other = held("Praia", on(&[case]), docs);
@@ -299,7 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn mesma_pasta_com_outras_maiusculas() {
+    fn same_folder_with_different_case() {
         let is_one = is_same(Some(r"C:\Fotos\"), Some(r"c:\fotos\"));
         assert_eq!(is_one, !IS_UNIX);
         assert!(is_same(None, None));

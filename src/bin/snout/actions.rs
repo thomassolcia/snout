@@ -1,4 +1,4 @@
-//! O que dá para fazer com um item achado: abrir, mostrar na pasta, copiar, renomear, excluir, criar atalho.
+//! What can be done with a found item: open, show in folder, copy, rename, delete, create a shortcut.
 
 use crate::batch::{self, Step};
 use crate::dates::{self, Dates, Missed};
@@ -41,30 +41,30 @@ pub enum Action {
     Reveal,
     Cut,
     Copy,
-    /// Copiar e mover para uma pasta que a pessoa escolhe.
+    /// Copy and move to a folder the user chooses.
     CopyTo,
     MoveTo,
     CopyName,
     CopyPath,
     CopyFolder,
     CopyStem,
-    /// As colunas da lista, com o título de cada uma, para colar numa planilha.
+    /// The columns of the list, with the title of each one, to paste into a spreadsheet.
     CopyTable,
-    /// O terminal, na pasta do item ou dentro dele, se for uma.
+    /// The terminal, in the item's folder or inside it, if it is one.
     Terminal,
-    /// Um atalho na área de trabalho.
+    /// A shortcut on the desktop.
     Link,
     Rename,
-    /// Mudar as datas que o disco guarda.
+    /// Change the dates the disk keeps.
     Dates,
     Delete,
-    /// Excluir sem passar pela Lixeira.
+    /// Delete without going through the Recycle Bin.
     Erase,
     Properties,
 }
 
 impl Action {
-    /// Se vale para o primeiro da lista quando ninguém escolheu nada. O que mexe no arquivo ou cria outro só vale para um item escolhido de propósito.
+    /// Whether it applies to the first item of the list when nobody has chosen anything. What changes the file or creates another one only applies to an item chosen on purpose.
     pub fn may_guess(self) -> bool {
         !matches!(
             self,
@@ -108,7 +108,7 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
             in_background(move || {
                 for group in groups {
                     if shell::reveal(&group).is_err() {
-                        // O arquivo sumiu entre a busca e o clique. Abrir o caminho faz o Windows explicar isso.
+                        // The file vanished between the search and the click. Opening the path makes Windows explain that.
                         open(&group[0], &[]);
                     }
                 }
@@ -120,7 +120,7 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
             in_background(move || launch(&path, &[], w!("openas"), SEE_MASK_INVOKEIDLIST));
             Ok(())
         }
-        // A janela de propriedades vive na thread que a pediu, então precisa ser a principal.
+        // The properties window lives on the thread that asked for it, so it has to be the main one.
         Action::Properties => match &paths(rows)[..] {
             [path] => {
                 launch(path, &[], w!("properties"), SEE_MASK_INVOKEIDLIST);
@@ -142,7 +142,7 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
                         || start_in(&folder, &last, w!(""), SW_SHOWNORMAL, false)
                 });
                 if !is_open {
-                    // SAFETY: a chamada só toca um som.
+                    // SAFETY: the call only plays a sound.
                     unsafe { MessageBeep(MB_ICONWARNING) };
                 }
             });
@@ -158,7 +158,7 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
             change(window, move |window| shell::delete(window, &paths, bin));
             Ok(())
         }
-        // Precisam do nome novo, que vem da edição na lista, do processo de `picker` ou das colunas da janela.
+        // They need the new name, which comes from editing in the list, from the `picker` process or from the window's columns.
         Action::CopyTable
         | Action::Dates
         | Action::Rename
@@ -168,7 +168,7 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
     }
 }
 
-/// Os itens juntos por pasta, na ordem em que aparecem. Cada disco fica sozinho: a pasta dele é o computador.
+/// The items grouped by folder, in the order they appear. Each disk stands alone: its folder is the computer.
 pub fn by_folder(rows: &[Row]) -> Vec<Vec<&Row>> {
     let mut out: Vec<Vec<&Row>> = Vec::new();
     let mut places = HashMap::new();
@@ -187,9 +187,9 @@ pub fn by_folder(rows: &[Row]) -> Vec<Vec<&Row>> {
     out
 }
 
-/// Os itens sem os que estão dentro de uma pasta também escolhida, que vão junto com ela. Pedir os dois daria erro no segundo.
+/// The items without those inside a folder that was also chosen, which go along with it. Asking for both would fail on the second.
 pub fn outermost(rows: &[Row]) -> Vec<&Row> {
-    // O caminho de um disco termina em barra, e a pasta de quem está nele, não.
+    // The path of a disk ends in a slash, and the folder of whatever is in it does not.
     let full = |row: &Row| {
         row.path()
             .strip_suffix(b"\\")
@@ -211,13 +211,13 @@ pub fn outermost(rows: &[Row]) -> Vec<&Row> {
     rows.iter().filter(|row| !is_inside(row)).collect()
 }
 
-/// As pastas em que os itens estão, uma vez cada. Um disco não está em nenhuma, e fica ele mesmo.
+/// The folders the items are in, once each. A disk is not in any, and stands for itself.
 fn places(rows: &[Row]) -> Vec<Vec<u8>> {
     let place = |row: &Row| {
         if row.folder.is_empty() {
             row.path()
         } else {
-            // A pasta de quem está na raiz de um disco vem sem a barra, e `C:` sozinho não é a raiz.
+            // The folder of something at the root of a disk comes without the slash, and `C:` alone is not the root.
             terminal_place(&Row {
                 is_dir: false,
                 ..row.clone()
@@ -229,7 +229,7 @@ fn places(rows: &[Row]) -> Vec<Vec<u8>> {
     places.filter(|place| seen.insert(place.clone())).collect()
 }
 
-/// O nome sem a extensão. Um que é só ela, como `.config`, fica inteiro.
+/// The name without the extension. One that is only an extension, such as `.config`, stays whole.
 fn stem(row: &Row) -> Vec<u8> {
     let extension = if row.is_dir {
         &[]
@@ -254,7 +254,7 @@ fn terminal_place(row: &Row) -> Vec<u8> {
     place
 }
 
-/// O Terminal do Windows, que pode ter sido removido, e o PowerShell, que vem com todo Windows. Sempre o caminho inteiro: só com o nome, o Windows procura primeiro na pasta aberta, e um programa que alguém deixou lá rodaria no lugar deles.
+/// Windows Terminal, which may have been removed, and PowerShell, which comes with every Windows. Always the full path: with just the name, Windows looks in the open folder first, and a program someone left there would run in their place.
 fn terminals() -> io::Result<[Vec<u16>; 2]> {
     let [apps, system] = [
         (&FOLDERID_LocalAppData, r"Microsoft\WindowsApps\wt.exe"),
@@ -264,7 +264,7 @@ fn terminals() -> io::Result<[Vec<u16>; 2]> {
     Ok([apps?, system?])
 }
 
-/// Abre um programa com esta pasta como a de trabalho, e diz se ele abriu. `program` é o caminho inteiro dele. A pasta não vai na linha de comando, onde um `;` ou uma barra no fim mudariam o sentido.
+/// Opens a program with this folder as the working one, and says whether it opened. `program` is its full path. The folder does not go on the command line, where a `;` or a trailing slash would change the meaning.
 fn start_in(folder: &[u16], program: &[u16], words: PCWSTR, show: i32, is_quiet: bool) -> bool {
     let quiet = if is_quiet { SEE_MASK_FLAG_NO_UI } else { 0 };
     let mut info = SHELLEXECUTEINFOW {
@@ -276,11 +276,11 @@ fn start_in(folder: &[u16], program: &[u16], words: PCWSTR, show: i32, is_quiet:
         nShow: show,
         ..Default::default()
     };
-    // SAFETY: os textos terminam em zero e vivem durante a chamada, que espera o programa abrir.
+    // SAFETY: the texts are zero-terminated and live during the call, which waits for the program to open.
     unsafe { ShellExecuteExW(&mut info) != 0 }
 }
 
-/// Um item por linha, no formato da área de transferência.
+/// One item per line, in the clipboard format.
 fn lines(items: impl Iterator<Item = Vec<u8>>) -> Vec<u16> {
     with_zero(&items.collect::<Vec<_>>().join(&b"\r\n"[..]))
 }
@@ -301,7 +301,7 @@ pub fn rename(row: &Row, name: &str, window: HWND) {
     });
 }
 
-/// O que uma thread deixou para a janela que a mandou trabalhar. Há várias no mesmo processo, e uma não pode contar o problema da outra.
+/// What a thread left for the window that sent it to work. There are several in the same process, and one must not report another's problem.
 struct Mail<T>(Mutex<Vec<(isize, T)>>);
 
 impl<T> Mail<T> {
@@ -309,7 +309,7 @@ impl<T> Mail<T> {
         Self(Mutex::new(Vec::new()))
     }
 
-    /// Fica no lugar do que ainda houvesse para esta janela.
+    /// Replaces whatever was still there for this window.
     fn leave(&self, window: isize, what: Option<T>) {
         let mut all = self.0.lock().unwrap();
         all.retain(|(to, _)| *to != window);
@@ -323,17 +323,17 @@ impl<T> Mail<T> {
     }
 }
 
-/// Os nomes novos de vários terminaram de ser postos. `w` é quantos.
+/// The new names of several items have all been applied. `w` is how many.
 pub const RENAMED: u32 = WM_APP + 22;
 
-/// Por que os nomes de vários não mudaram.
+/// Why the names of several items did not change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Failure {
-    /// O item em que o Windows parou.
+    /// The item where Windows stopped.
     pub name: String,
-    /// O nome que ele teria já era de outro.
+    /// The name it would get already belonged to another.
     pub is_taken: bool,
-    /// Os que já tinham mudado voltaram a se chamar como antes.
+    /// The ones that had already changed went back to their old names.
     pub is_undone: bool,
 }
 
@@ -343,7 +343,7 @@ pub fn rename_failure(window: HWND) -> Option<Failure> {
     FAILURES.take(window as isize)
 }
 
-/// O caminho de antes e o de depois de cada item que muda de nome.
+/// The path before and after for each item that is renamed.
 fn moves(rows: &[Row], names: &[String]) -> Vec<(Vec<u8>, Vec<u8>)> {
     let pairs = rows.iter().zip(names);
     let changed = pairs.filter(|(row, name)| batch::is_changed(row, name));
@@ -357,7 +357,7 @@ fn moves(rows: &[Row], names: &[String]) -> Vec<(Vec<u8>, Vec<u8>)> {
     changed.map(new).collect()
 }
 
-/// Põe os nomes novos em todos ou em nenhum: se um não der, os que já mudaram voltam.
+/// Applies the new names to all or none: if one fails, those that already changed go back.
 pub fn rename_many(rows: &[Row], names: &[String], window: HWND) {
     let mut spares = 0;
     let steps = batch::steps(rows, names, || {
@@ -372,10 +372,10 @@ pub fn rename_many(rows: &[Row], names: &[String], window: HWND) {
         let is_done = failure.is_none();
         FAILURES.leave(window as isize, failure);
         if is_done {
-            // Os de um troca-troca não podem se ler depois de já trocados.
+            // Those of a swap cannot be read again after they have been swapped.
             runs::rename_many(SETTINGS, moves.iter());
         }
-        // SAFETY: as chamadas só deixam recados, e uma janela que já fechou não os recebe.
+        // SAFETY: the calls only leave messages, and a window that has already closed does not get them.
         unsafe {
             PostMessageW(window, CHANGED, 0, 0);
             PostMessageW(window, RENAMED, moves.len(), 0);
@@ -383,7 +383,7 @@ pub fn rename_many(rows: &[Row], names: &[String], window: HWND) {
     });
 }
 
-/// As datas terminaram de mudar. `w` é em quantos.
+/// The dates have finished changing. `w` is on how many.
 pub const DATED: u32 = WM_APP + 23;
 
 static MISSED: Mail<Missed> = Mail::new();
@@ -397,7 +397,7 @@ pub fn change_dates(rows: &[Row], dates: Dates, window: HWND) {
     in_background(move || {
         let (done, missed) = dates::write_all(&rows, dates);
         MISSED.leave(window, missed);
-        // SAFETY: as chamadas só deixam recados, e uma janela que já fechou não os recebe.
+        // SAFETY: the calls only leave messages, and a window that has already closed does not get them.
         unsafe {
             PostMessageW(window as HWND, CHANGED, 0, 0);
             PostMessageW(window as HWND, DATED, done, 0);
@@ -411,7 +411,7 @@ fn rename_steps(window: HWND, steps: &[Step]) -> Option<Failure> {
     let reach = shell::rename_all(window, &raws, true).unwrap_or_default();
     let done = reach.done;
     let mut failed = steps.get(done)?;
-    // Se parou num nome provisório, quem interessa é o item que estava nele.
+    // If it stopped on a temporary name, the one that matters is the item that had it.
     while let Some(before) = steps[..done].iter().find(|s| s.target() == failed.path) {
         failed = before;
     }
@@ -424,7 +424,7 @@ fn rename_steps(window: HWND, steps: &[Step]) -> Option<Failure> {
     })
 }
 
-/// Devolve os nomes antigos, da última troca para a primeira, e diz se voltaram todos. Um que não possa voltar não segura os outros.
+/// Gives the old names back, from the last change to the first, and says whether all of them went back. One that cannot go back does not hold up the others.
 fn undo(window: HWND, steps: &[Step]) -> bool {
     let back = steps.iter().rev().map(|step| {
         let back = step.back();
@@ -441,22 +441,22 @@ fn undo(window: HWND, steps: &[Step]) -> bool {
 }
 
 pub fn exists(path: &[u8]) -> bool {
-    // SAFETY: o caminho termina em zero e a chamada só consulta.
+    // SAFETY: the path is zero-terminated and the call only queries.
     unsafe { GetFileAttributesW(with_zero(path).as_ptr()) != INVALID_FILE_ATTRIBUTES }
 }
 
-/// Quem desiste numa pergunta do Explorer também volta sem erro, então quem diz é o disco.
+/// Giving up at an Explorer prompt also returns without an error, so the disk is what tells.
 fn was_renamed(old: &[u8], new: &[u8]) -> bool {
     let lower = |path: &[u8]| String::from_utf8_lossy(path).to_lowercase();
     exists(new) && (!exists(old) || lower(old) == lower(new))
 }
 
-/// Mexe em um arquivo sem travar a janela. O Explorer explica os próprios erros. O som é para quando ele nem chegou a começar, como num arquivo que acabou de sumir.
+/// Changes a file without freezing the window. Explorer explains its own errors. The sound is for when it did not even get to start, as with a file that has just vanished.
 fn change(window: HWND, work: impl FnOnce(HWND) -> io::Result<()> + Send + 'static) {
     let window = window as isize;
     in_background(move || {
         let result = work(window as HWND);
-        // SAFETY: as chamadas só tocam um som ou mandam um aviso, que uma janela que já fechou não recebe.
+        // SAFETY: the calls only play a sound or send a notice, which a window that has already closed does not get.
         unsafe {
             if result.is_err() {
                 MessageBeep(MB_ICONWARNING);
@@ -468,7 +468,7 @@ fn change(window: HWND, work: impl FnOnce(HWND) -> io::Result<()> + Send + 'stat
 
 static WORKING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
-/// Espera o que ainda estiver em andamento. Sem isso, fechar o Snout no meio de uma exclusão grande a deixaria pela metade.
+/// Waits for whatever is still in progress. Without this, closing Snout in the middle of a large delete would leave it half done.
 pub fn finish() {
     let working = std::mem::take(&mut *WORKING.lock().unwrap());
     for work in working {
@@ -476,11 +476,11 @@ pub fn finish() {
     }
 }
 
-/// Abrir um programa pode levar segundos, e a janela não precisa esperar por isso.
+/// Opening a program can take seconds, and the window does not have to wait for that.
 fn in_background(work: impl FnOnce() + Send + 'static) {
     let work = std::thread::spawn(|| {
         let mode = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32;
-        // SAFETY: o COM é ligado e desligado na mesma thread.
+        // SAFETY: COM is initialized and uninitialized on the same thread.
         unsafe {
             let ready = CoInitializeEx(std::ptr::null(), mode) >= 0;
             work();
@@ -498,13 +498,13 @@ fn open(path: &[u16], folder: &[u16]) {
     launch(path, folder, std::ptr::null(), 0);
 }
 
-/// Abre um endereço no navegador de sempre.
+/// Opens an address in the default browser.
 pub fn browse(address: &str) {
     let address = wide(address);
     in_background(move || open(&address, &[]));
 }
 
-/// Se algo der errado, quem avisa é o próprio Windows, com a mesma mensagem do Explorer. `verb` nulo quer dizer abrir com o programa de sempre.
+/// If something goes wrong, Windows itself reports it, with the same message as Explorer. A null `verb` means open with the default program.
 fn launch(path: &[u16], folder: &[u16], verb: PCWSTR, mask: u32) {
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -517,7 +517,7 @@ fn launch(path: &[u16], folder: &[u16], verb: PCWSTR, mask: u32) {
     if folder.len() > 1 {
         info.lpDirectory = folder.as_ptr();
     }
-    // SAFETY: os textos terminam em zero e vivem durante a chamada, que espera o fim da abertura.
+    // SAFETY: the texts are zero-terminated and live during the call, which waits for the opening to finish.
     unsafe { ShellExecuteExW(&mut info) };
 }
 
@@ -525,17 +525,17 @@ pub fn bytes_of(units: &[u16]) -> Vec<u8> {
     units.iter().flat_map(|u| u.to_le_bytes()).collect()
 }
 
-/// Um texto pronto na área de transferência.
+/// A ready text on the clipboard.
 pub fn copy_text(window: HWND, text: &[u8]) -> io::Result<()> {
     copy(window, &with_zero(text), None)
 }
 
-/// A lista de arquivos no formato que o Explorer cola. Cada caminho já vem com o zero do fim.
+/// The list of files in the format Explorer pastes. Each path already comes with its ending zero.
 fn drop_list(paths: &[Vec<u16>]) -> Vec<u8> {
     let start = size_of::<DROPFILES>();
     let mut out = vec![0; start];
     out[..4].copy_from_slice(&(start as u32).to_le_bytes());
-    // O último campo diz que os nomes estão em UTF-16.
+    // The last field says the names are in UTF-16.
     out[start - 4..].copy_from_slice(&1u32.to_le_bytes());
     for path in paths {
         out.extend(bytes_of(path));
@@ -544,16 +544,16 @@ fn drop_list(paths: &[Vec<u16>]) -> Vec<u8> {
     out
 }
 
-/// Copia ou recorta os arquivos. O caminho deles vai junto, em texto: o Explorer cola o arquivo e um editor cola o caminho.
+/// Copies or cuts the files. Their path goes along, as text: Explorer pastes the file and an editor pastes the path.
 fn copy_files(window: HWND, rows: &[&Row], effect: u32) -> io::Result<()> {
     let list = drop_list(&paths(rows.iter().copied()));
     let text = lines(rows.iter().map(|r| r.path()));
     copy(window, &text, Some((list, effect)))
 }
 
-/// Põe um texto na área de transferência e, com `files`, também a lista de arquivos e se colar é copiar ou mover.
+/// Puts a text on the clipboard and, with `files`, also the list of files and whether pasting means copy or move.
 fn copy(window: HWND, text: &[u16], files: Option<(Vec<u8>, u32)>) -> io::Result<()> {
-    // SAFETY: a área de transferência fica aberta só dentro deste bloco.
+    // SAFETY: the clipboard is open only inside this block.
     unsafe {
         if OpenClipboard(window) == 0 {
             return Err(io::Error::last_os_error());
@@ -572,9 +572,9 @@ fn copy(window: HWND, text: &[u16], files: Option<(Vec<u8>, u32)>) -> io::Result
 }
 
 /// # Safety
-/// A área de transferência precisa estar aberta por esta thread.
+/// The clipboard has to be open by this thread.
 unsafe fn put(format: u32, bytes: &[u8]) -> io::Result<()> {
-    // SAFETY: o bloco tem o tamanho do que é copiado nele. Depois de entregue, o dono é o Windows.
+    // SAFETY: the block has the size of what is copied into it. Once handed over, Windows owns it.
     unsafe {
         let block = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
         if block.is_null() {
@@ -599,20 +599,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cada_janela_so_ouve_o_que_e_dela() {
+    fn each_window_only_hears_what_is_its_own() {
         let mail = Mail::new();
         mail.leave(1, Some("um"));
         mail.leave(2, Some("dois"));
         assert_eq!(mail.take(3), None);
         assert_eq!(mail.take(1), Some("um"));
         assert_eq!(mail.take(1), None);
-        // Quando a segunda tentativa dá certo, o problema da primeira não pode aparecer.
+        // When the second attempt works, the problem from the first must not show up.
         mail.leave(2, None);
         assert_eq!(mail.take(2), None);
     }
 
     #[test]
-    fn so_o_que_nao_mexe_no_arquivo_vale_sem_escolher() {
+    fn only_what_leaves_the_file_alone_applies_unchosen() {
         for action in [Action::Open, Action::Reveal, Action::Copy, Action::CopyPath] {
             assert!(action.may_guess(), "{action:?}");
         }
@@ -630,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn lista_de_arquivos_no_formato_do_explorer() {
+    fn file_list_in_explorer_format() {
         let two = [r"C:\ação.txt", r"D:\b"].map(|p| with_zero(p.as_bytes()));
         for (paths, wanted) in [
             (&two[..1], "C:\\ação.txt\0\0"),
@@ -659,7 +659,7 @@ mod tests {
     }
 
     #[test]
-    fn outros_dados_do_item() {
+    fn other_data_of_the_item() {
         let text = |all: Vec<Vec<u8>>| {
             all.into_iter()
                 .map(|t| String::from_utf8(t).unwrap())
@@ -681,9 +681,9 @@ mod tests {
         assert_eq!(stems, ["nota.final", "pasta.v2", "solto", "E:", ".config"]);
     }
 
-    /// O terminal de verdade abriria uma janela, então quem responde é um programa que só escreve onde está.
+    /// The real terminal would open a window, so the one that answers is a program that only writes where it is.
     #[test]
-    fn programa_abre_na_pasta_mesmo_com_nome_estranho() {
+    fn program_opens_in_the_folder_even_with_an_odd_name() {
         let folder =
             std::env::temp_dir().join(format!("snout-aqui; -x & ação-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -700,7 +700,7 @@ mod tests {
         while !std::fs::read_to_string(&mark).is_ok_and(|t| t.starts_with("aqui")) {
             assert!(
                 start.elapsed().as_secs() < 20,
-                "o programa não abriu na pasta"
+                "the program did not open in the folder"
             );
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -711,20 +711,20 @@ mod tests {
             0,
             true
         ));
-        // O programa ainda pode estar saindo da pasta.
+        // The program may still be leaving the folder.
         while std::fs::remove_dir_all(&folder).is_err() && start.elapsed().as_secs() < 20 {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
 
-    /// Quem põe um `powershell.exe` numa pasta que a pessoa baixou não pode ganhar a vez do verdadeiro.
+    /// Someone who puts a `powershell.exe` in a folder the user downloaded must not take the place of the real one.
     #[test]
-    fn terminal_nao_e_um_programa_que_esteja_na_pasta() {
+    fn terminal_is_not_a_program_that_sits_in_the_folder() {
         let folder = std::env::temp_dir().join(format!("snout-plantado-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let raw = wide(folder.to_str().unwrap());
         let mark = folder.join("marca.txt");
-        // O programa plantado é o `cmd`. O PowerShell de verdade não entende este `if`, e sai sem fazer nada.
+        // The planted program is `cmd`. The real PowerShell does not understand this `if`, and exits without doing anything.
         let shell = std::env::var_os("ComSpec").unwrap();
         let words = w!("/nop /c if exist . echo x> marca.txt");
         let run = |program: &[u16]| {
@@ -733,7 +733,7 @@ mod tests {
             while is_open && !mark.exists() && start.elapsed().as_secs() < 2 {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            // Ele aparece antes de estar escrito, e até lá não sai.
+            // It shows up before it is written, and until then it cannot be removed.
             while mark.exists() && std::fs::remove_file(&mark).is_err() {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
@@ -742,11 +742,11 @@ mod tests {
         for name in ["hostname.exe", "wt.exe", "powershell.exe"] {
             std::fs::copy(&shell, folder.join(name)).unwrap();
         }
-        // É isto que acontece com quem chama só pelo nome.
+        // This is what happens to whoever calls it by name only.
         assert!(run(&wide("hostname.exe")));
         let [first, last] = terminals().unwrap();
-        assert!(!run(&last), "rodou o programa da pasta");
-        // Sem o Terminal do Windows instalado, o da pasta também não serve no lugar dele. O verdadeiro abriria uma janela.
+        assert!(!run(&last), "ran the program of the folder");
+        // Without Windows Terminal installed, the one in the folder does not stand in for it either. The real one would open a window.
         let gone = String::from_utf16(&first)
             .unwrap()
             .replace("Local", "Sumiu");
@@ -767,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn um_que_nao_da_devolve_o_nome_dos_outros() {
+    fn one_failure_gives_the_others_their_names_back() {
         use std::os::windows::fs::OpenOptionsExt;
         shell::start();
         let folder = std::env::temp_dir().join(format!("snout-todos-{}", std::process::id()));
@@ -784,7 +784,7 @@ mod tests {
             .share_mode(0)
             .open(folder.join("d"))
             .unwrap();
-        // A e B trocam de lugar, C muda e D está preso.
+        // A and B swap places, C changes and D is locked.
         let steps = |to: [&str; 4]| {
             let mut spares = 0;
             batch::steps(&rows, &to.map(str::to_owned), || {
@@ -799,7 +799,7 @@ mod tests {
         assert_eq!(read(), names);
         assert_eq!(rename_steps(none, &steps(["b", "a", "d", "c"])), None);
         assert_eq!(read(), ["b", "a", "d", "c"]);
-        // O nome provisório não aparece no aviso: `z` não existe mais quando chega a vez dele.
+        // The temporary name does not appear in the notice: `z` no longer exists when its turn comes.
         let step = |from: &str, to: &str| Step {
             path: rows[0]
                 .path()
@@ -819,7 +819,7 @@ mod tests {
     }
 
     #[test]
-    fn so_entra_na_conta_quem_muda_de_nome() {
+    fn only_renamed_items_are_counted() {
         let mut rows = ["a", "b", ""].map(|name| row(r"C:\x", name, false));
         rows[2].name = b"c\xED\xA0\x80".to_vec();
         let names = ["a", "B", "c\u{FFFD}\u{FFFD}\u{FFFD}"].map(str::to_owned);
@@ -828,7 +828,7 @@ mod tests {
     }
 
     #[test]
-    fn nome_que_alguem_tomou_nao_se_perde_na_ida_nem_na_volta() {
+    fn a_name_someone_took_is_not_lost_going_or_coming_back() {
         shell::start();
         let folder = std::env::temp_dir().join(format!("snout-tomado-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -850,7 +850,7 @@ mod tests {
         };
         assert_eq!(failure, wanted);
         assert_eq!(read(["a", "b", "c", "dono"]), ["a", "b", "c", "dono"]);
-        // Antes de os nomes voltarem, alguém cria outro `b`.
+        // Before the names go back, someone creates another `b`.
         let steps = steps(["x", "y", "z"]);
         assert_eq!(rename_steps(none, &steps), None);
         std::fs::write(folder.join("b"), "outro").unwrap();
@@ -861,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    fn so_conta_como_renomeado_o_que_o_disco_confirma() {
+    fn only_counts_as_renamed_what_the_disk_confirms() {
         let folder = std::env::temp_dir().join(format!("snout-nome-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = |name: &str| folder.join(name).to_str().unwrap().as_bytes().to_vec();
@@ -869,14 +869,14 @@ mod tests {
         assert!(was_renamed(&path("a.txt"), &path("b.txt")));
         assert!(was_renamed(&path("b.txt"), &path("B.txt")));
         assert!(!was_renamed(&path("b.txt"), &path("c.txt")));
-        // O nome novo já era de outro, e a pessoa desistiu.
+        // The new name already belonged to another, and the user gave up.
         std::fs::write(folder.join("a.txt"), "").unwrap();
         assert!(!was_renamed(&path("a.txt"), &path("b.txt")));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
-    fn varios_itens_viram_uma_linha_cada_um() {
+    fn several_items_become_one_line_each() {
         let rows = [row(r"C:\a", "ação.txt", false), row("", "D:", true)];
         let text = |units: Vec<u16>| String::from_utf16(&units).unwrap();
         let of_paths = text(lines(rows.iter().map(Row::path)));
@@ -888,7 +888,7 @@ mod tests {
     }
 
     #[test]
-    fn o_que_esta_dentro_de_uma_pasta_escolhida_vai_com_ela() {
+    fn what_is_inside_a_chosen_folder_goes_with_it() {
         let rows = [
             row(r"C:\fotos\praia", "1.jpg", false),
             row(r"C:\fotos", "praia", true),
@@ -896,7 +896,7 @@ mod tests {
             row(r"C:\fotos\praia 2", "2.jpg", false),
             row(r"C:\fotos\praia\dia\tarde", "3.jpg", false),
             row(r"D:\fotos\praia", "4.jpg", false),
-            // Um arquivo não leva nada com ele, mesmo que o nome pareça o de uma pasta.
+            // A file takes nothing with it, even if its name looks like a folder's.
             row(r"D:\fotos", "praia", false),
         ];
         let left = names(&outermost(&rows));
@@ -906,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn itens_da_mesma_pasta_se_juntam() {
+    fn items_of_the_same_folder_are_grouped() {
         let rows = [
             row(r"C:\a", "1", false),
             row("", "C:", true),

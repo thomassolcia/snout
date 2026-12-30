@@ -1,6 +1,6 @@
-//! O lado da janela na busca que precisa abrir os arquivos: leva as linhas do serviço até a peneira, e a resposta dela de volta para o serviço.
+//! The window's side of a search that needs to open the files: it takes the rows from the service to the sieve, and the sieve's answer back to the service.
 //!
-//! A janela não abre nada nem junta a lista. As linhas passam aos punhados por duas threads que só existem durante a leitura, e a lista que aparece continua sendo do serviço.
+//! The window opens nothing and does not gather the list. The rows pass by the handful through two threads that only exist during the reading, and the list that shows is still the service's.
 
 use snout::calendar::Calendar;
 use snout::chosen::Chosen;
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// De quanto em quanto tempo os achados novos entram na lista. Numa lista grande a troca custa mais, e aí o intervalo cresce junto.
+/// How often the new hits go into the list. In a large list the update costs more, and then the interval grows with it.
 const STEP: Duration = Duration::from_millis(250);
 const COST: u32 = 10;
 
@@ -24,11 +24,11 @@ const COST: u32 = 10;
 pub enum Stage {
     Going,
     Over,
-    /// A peneira não abriu ou caiu.
+    /// The sieve did not open or crashed.
     Broken,
 }
 
-/// De onde as linhas saem e para onde a resposta volta: o serviço.
+/// Where the rows come from and where the answer goes back to: the service.
 pub trait Lines: Send + Sync + 'static {
     fn is_current(&self) -> bool;
     fn rows(&self, list: u64, range: Range<u32>) -> Option<Vec<Row>>;
@@ -54,14 +54,14 @@ impl Lines for Helper {
     }
 }
 
-/// Quanto da leitura já foi.
+/// How much of the reading is done.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Progress {
     pub seen: u32,
     pub total: u32,
-    /// Quantos não deu para ler.
+    /// How many could not be read.
     pub unread: u32,
-    /// Quem lê os documentos nem começou, ou não existe neste computador.
+    /// Whoever reads the documents did not even start, or does not exist on this computer.
     pub is_lame: bool,
 }
 
@@ -76,24 +76,24 @@ struct State {
     process: Mutex<Option<Process>>,
 }
 
-/// Uma leitura em andamento, ou que já terminou. Ao sair de cena ela é cancelada.
+/// A reading in progress, or already finished. When it goes out of scope it is canceled.
 pub struct Sift {
     state: Arc<State>,
-    /// A lista de onde as linhas saem.
+    /// The list the rows come from.
     pub list: u64,
     pub is_again: bool,
 }
 
-/// O que a leitura vai olhar.
+/// What the reading will look at.
 pub enum Over {
-    /// A lista inteira, com este tamanho.
+    /// The whole list, with this size.
     All(u32),
-    /// Só o que mudou desde que a lista foi ditada.
+    /// Only what changed since the list was dictated.
     News,
 }
 
 impl Sift {
-    /// `list` é a lista que o serviço achou ou, para olhar as novidades, a que já foi ditada. `notify` é chamado de outra thread quando há andamento para mostrar.
+    /// `list` is the list the service found or, to look at the news, the one already dictated. `notify` is called from another thread when there is progress to show.
     pub fn start(
         helper: impl Lines,
         list: u64,
@@ -116,7 +116,7 @@ impl Sift {
             let stage = if is_good { Stage::Over } else { Stage::Broken };
             state.stage.store(stage as u8, Relaxed);
             state.process.lock().unwrap().take();
-            // As linhas passaram por aqui aos milhares, e o Windows guardaria o lugar delas para a próxima vez.
+            // The rows passed through here by the thousands, and Windows would keep their space for next time.
             give_back();
             if helper.is_current() {
                 notify();
@@ -142,7 +142,7 @@ impl Sift {
         }
     }
 
-    /// Quanto a leitura inteira levou.
+    /// How long the whole reading took.
     pub fn cost(&self) -> Duration {
         Duration::from_millis(self.state.cost.load(Relaxed).into())
     }
@@ -150,14 +150,14 @@ impl Sift {
 
 impl Drop for Sift {
     fn drop(&mut self) {
-        // As duas threads terminam sozinhas quando a conversa com ele se rompe.
+        // The two threads end on their own when the conversation with it breaks.
         if let Some(process) = &*self.state.process.lock().unwrap() {
             process.end();
         }
     }
 }
 
-/// Em que lugar da lista está a linha de número `at` entre as que foram mandadas.
+/// Where in the list is the row of number `at` among the ones that were sent.
 fn place(starts: &[u32], chosen: &Chosen, at: u32) -> Option<u32> {
     let which = starts
         .partition_point(|start| *start <= at)
@@ -167,7 +167,7 @@ fn place(starts: &[u32], chosen: &Chosen, at: u32) -> Option<u32> {
     range.contains(&place).then_some(place)
 }
 
-/// Quantas linhas vêm antes de cada trecho.
+/// How many rows come before each stretch.
 fn starts(chosen: &Chosen) -> Vec<u32> {
     let add = |sum: &mut u32, range: &std::ops::Range<u32>| {
         let start = *sum;
@@ -177,13 +177,13 @@ fn starts(chosen: &Chosen) -> Vec<u32> {
     chosen.ranges().iter().scan(0, add).collect()
 }
 
-/// Manda as linhas para a peneira. Ela lê no ritmo dela, e quem espera é esta thread.
+/// Sends the rows to the sieve. It reads at its own pace, and this thread is the one that waits.
 fn pump(helper: &impl Lines, list: u64, chosen: &Chosen, mut to: File) -> Option<()> {
     for range in chosen.ranges() {
         for start in range.clone().step_by(MAX_ROWS as usize) {
             let end = range.end.min(start + MAX_ROWS);
             let mut rows = helper.rows(list, start..end)?;
-            // As que sumiram do disco contam, senão as seguintes trocariam de lugar.
+            // The ones that vanished from the disk count, otherwise the following ones would change places.
             rows.resize_with((end - start) as usize, Default::default);
             write_message(&mut to, &Reply::Taken(rows).encode()).ok()?;
         }
@@ -192,7 +192,7 @@ fn pump(helper: &impl Lines, list: u64, chosen: &Chosen, mut to: File) -> Option
 }
 
 impl State {
-    /// `None` se não deu para chegar ao fim, quase sempre porque a pessoa já buscou outra coisa.
+    /// `None` if it could not get to the end, almost always because the user has already searched for something else.
     fn work(
         &self,
         helper: &Arc<impl Lines>,
@@ -209,17 +209,17 @@ impl State {
             Over::All(total) => (list, Chosen::from(0..total)),
             Over::News => {
                 let (base, total, news) = helper.news(list)?;
-                // Os valores dos outros foram embora com a peneira anterior, e sem eles não dá para saber onde um item novo entra na ordem.
+                // The values of the others went away with the previous sieve, and without them there is no knowing where a new item goes in the order.
                 let is_all = job.order.is_some();
                 (base, if is_all { Chosen::from(0..total) } else { news })
             }
         };
         self.total.store(chosen.len(), Relaxed);
-        // A partir daqui a lista de onde saem as posições fica parada.
+        // From here on the list the positions come from stays frozen.
         let nothing = Keep {
             is_last: true,
             is_ranked: job.order.is_some(),
-            // Quem só ordena não tira ninguém: os que ainda não foram lidos ficam no fim.
+            // Sorting alone removes no one: the ones not read yet go at the end.
             has_rest: job.order.is_some() && !has_wants,
             ..Default::default()
         };
@@ -234,7 +234,7 @@ impl State {
             mut from,
         } = talk;
         self.process.lock().unwrap().replace(process);
-        // Se a janela desistiu enquanto ele nascia, ninguém o encerrou.
+        // If the window gave up while it was starting, nobody ended it.
         if !helper.is_current() {
             return None;
         }
@@ -259,7 +259,7 @@ impl State {
             } else {
                 found.extend(places);
             }
-            // As novidades entram de uma vez, porque as que não vierem saem da lista.
+            // The news goes in all at once, because whatever does not come leaves the list.
             if !is_again && !found.is_empty() && last.elapsed() >= step {
                 let start = Instant::now();
                 let keep = Keep {
@@ -294,7 +294,7 @@ impl State {
 mod tests {
     use super::*;
 
-    /// O serviço, com uma lista de linhas sem nome.
+    /// The service, with a list of rows without names.
     #[derive(Default)]
     struct Fake;
 
@@ -316,9 +316,9 @@ mod tests {
         }
     }
 
-    /// Quem faz o papel da peneira é o programa destes testes, que não conhece o argumento e termina com erro.
+    /// The program of these tests plays the part of the sieve, and it does not know the argument and ends with an error.
     #[test]
-    fn peneira_que_cai_ao_abrir_encerra_a_leitura() {
+    fn sieve_that_crashes_on_start_ends_the_reading() {
         let order = Some(("System.Title".to_owned(), false));
         for (over, order, total) in [
             (Over::All(2000), None, 2000),
@@ -334,7 +334,7 @@ mod tests {
             let sift = Sift::start(Fake, 1, over, job, move || _ = tell.send(()));
             while sift.stage() == Stage::Going {
                 let wait = told.recv_timeout(Duration::from_secs(10));
-                assert!(wait.is_ok(), "a leitura ficou esperando");
+                assert!(wait.is_ok(), "the read was left waiting");
             }
             assert_eq!(sift.stage(), Stage::Broken);
             let progress = sift.progress();
@@ -343,14 +343,14 @@ mod tests {
     }
 
     #[test]
-    fn linha_mandada_volta_para_o_lugar_dela() {
+    fn sent_row_goes_back_to_its_place() {
         let chosen = Chosen::new(vec![3..5, 9..10, 20..23]).unwrap();
         let starts = starts(&chosen);
         assert_eq!(starts, [0, 2, 3]);
         let places: Vec<_> = (0..7).map(|at| place(&starts, &chosen, at)).collect();
         let wanted = [3, 4, 9, 20, 21, 22].map(Some);
         assert_eq!(places[..6], wanted);
-        assert_eq!(places[6], None, "a peneira não pode inventar uma linha");
+        assert_eq!(places[6], None, "the sieve cannot make up a row");
         let all = Chosen::from(0..100);
         assert_eq!(place(&super::starts(&all), &all, 42), Some(42));
     }

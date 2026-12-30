@@ -1,15 +1,15 @@
-//! A busca que precisa abrir os arquivos. Quem os abre é outro processo, e aqui só se decide quando começar, quando olhar de novo o que mudou e o que o rodapé diz enquanto isso.
+//! The search that has to open the files. Another process is the one that opens them, and here we only decide when to start, when to look again at what changed and what the status bar says meanwhile.
 
 use super::*;
 use crate::sift::{Over, Progress, Sift, Stage};
 use snout::local::Want;
 use snout::sieve::Job;
 
-/// Quanto esperar para olhar o que mudou no disco: no mínimo isto, e tantas vezes o que a leitura inteira levou. São os números do Windows.
+/// How long to wait before looking at what changed on disk: at least this, and so many times what the whole read took. These are the numbers from Windows.
 const FRESH_AFTER: Duration = Duration::from_secs(5);
 const FRESH_COST: u32 = 20;
 
-/// A leitura desta busca, e a hora de ler as novidades.
+/// The read of this search, and the time to read what is new.
 #[derive(Default)]
 pub struct Inside {
     sift: Option<Sift>,
@@ -17,7 +17,7 @@ pub struct Inside {
 }
 
 impl Window {
-    /// Começa a ler os arquivos, se o serviço achou uma lista que ainda ninguém peneirou, ou marca a hora de ler o que mudou nela.
+    /// Starts reading the files, if the service found a list that nobody has sifted yet, or sets the time to read what changed in it.
     pub(super) fn look_into(&mut self, view: &View) {
         let is_wanted = (self.parts.wants.is_some() || self.extras.order.is_some())
             && self.parts.unclear.is_none()
@@ -33,7 +33,7 @@ impl Window {
             return;
         }
         let is_going = now.is_some_and(|sift| sift.stage() == Stage::Going);
-        // Com a hora já marcada ela não pode mudar, senão um disco que não para de mudar nunca seria lido.
+        // Once the time is set it can't change, otherwise a disk that never stops changing would never be read.
         if view.has_news && !is_going && self.inside.due.is_none() {
             let cost = now.map_or(Duration::ZERO, Sift::cost);
             self.inside.due = Some(Instant::now() + FRESH_AFTER.max(cost * FRESH_COST));
@@ -48,13 +48,13 @@ impl Window {
             order: self.extras.order.clone(),
         };
         let bell = self.post.clone();
-        // A anterior é cancelada antes de a nova nascer.
+        // The previous one is cancelled before the new one is born.
         self.inside = Inside::default();
         let sift = Sift::start(self.client.helper(), list, over, job, move || bell.ring());
         self.inside.sift = Some(sift);
     }
 
-    /// Passou da hora de olhar o que mudou.
+    /// It is past time to look at what changed.
     pub(super) fn read_news(&mut self) {
         self.inside.due = None;
         let view = self.client.view();
@@ -63,29 +63,29 @@ impl Window {
         }
     }
 
-    /// Se a leitura que faz esta lista ainda não terminou. A que só confere o que mudou não conta, porque a lista de antes continua na tela.
+    /// Whether the read that builds this list hasn't finished yet. One that only checks what changed doesn't count, because the previous list stays on screen.
     pub(super) fn is_growing(&self) -> bool {
         let sift = self.inside.sift.as_ref();
         sift.is_some_and(|sift| sift.stage() == Stage::Going && !sift.is_again)
     }
 
-    /// Se alguém já leu, ou está lendo, os arquivos desta busca.
+    /// Whether someone has already read, or is reading, the files of this search.
     pub(super) fn has_inside(&self) -> bool {
         self.inside.sift.is_some()
     }
 
-    /// O que o rodapé diz enquanto os arquivos são lidos.
+    /// What the status bar says while the files are read.
     pub(super) fn reading(&self) -> Option<String> {
         let sift = self.inside.sift.as_ref()?;
         reading(sift.stage(), sift.is_again, sift.progress())
     }
 
-    /// O que ele diz sobre os que não deu para ler.
+    /// What it says about the ones that couldn't be read.
     pub(super) fn left_unread(&self) -> Option<String> {
         unread(self.inside.sift.as_ref()?.progress())
     }
 
-    /// Acrescenta ao campo o termo que procura dentro dos arquivos, com o cursor entre as aspas dele. Se já houver um, a pessoa só volta para o campo.
+    /// Adds to the field the term that searches inside files, with the caret between its quotes. If there is one already, the user just goes back to the field.
     pub(super) fn look_inside(&mut self) {
         let mut has_one = false;
         if let Some(wants) = &self.parts.wants {
@@ -103,7 +103,7 @@ impl Window {
     }
 }
 
-/// Quantos arquivos já foram lidos, ou que a leitura parou. Reler só o que mudou não precisa de aviso.
+/// How many files have been read, or that the reading stopped. Rereading only what changed needs no notice.
 fn reading(stage: Stage, is_again: bool, now: Progress) -> Option<String> {
     let t = text();
     match stage {
@@ -117,7 +117,7 @@ fn reading(stage: Stage, is_again: bool, now: Progress) -> Option<String> {
     }
 }
 
-/// O que não deu para ler. Sem isto, um arquivo sem permissão pareceria não ter o texto.
+/// What couldn't be read. Without this, a file with no permission would seem not to have the text.
 fn unread(now: Progress) -> Option<String> {
     let t = text();
     let line = match now.unread {
@@ -137,7 +137,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rodape_diz_quanto_falta_e_o_que_ficou_sem_ler() {
+    fn status_bar_says_what_is_left_and_what_went_unread() {
         let t = text();
         let now = |unread, is_lame| Progress {
             seen: 1200,

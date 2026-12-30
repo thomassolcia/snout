@@ -1,6 +1,6 @@
-//! A conversa com o leitor de tela, pelo AT-SPI, que é o D-Bus num barramento só dele. O leitor pergunta o que há na janela, e a janela avisa o que mudou.
+//! The conversation with the screen reader, through AT-SPI, which is D-Bus on a bus of its own. The reader asks what is in the window, and the window announces what changed.
 //!
-//! Só existe enquanto alguém lê a tela. Sem isso não há nem a conexão.
+//! It only exists while someone is reading the screen. Without that there isn't even the connection.
 
 use super::bus::{Bus, Kind, Message, Value, any, options, pair};
 use super::window::Window;
@@ -20,23 +20,23 @@ const REGISTRY: (&str, &str, &str) = (
     "org.a11y.atspi.Socket",
 );
 const OBJECT: &str = "org.a11y.atspi.Event.Object";
-/// O que um filho pode ser, para dizer o tipo de uma lista vazia deles.
+/// What a child can be, to say the type of an empty list of them.
 const LINK: &str = "(so)";
-/// Quanto a busca precisa ficar quieta para o total ser dito. Falar a cada letra atropelaria o eco das teclas.
+/// How long the search has to stay quiet for the total to be said. Speaking at every letter would run over the echo of the keys.
 const PAUSE: Duration = Duration::from_millis(700);
 
 pub struct Voice {
     bus: Bus,
-    /// O nome que o barramento nos deu. Vazio até ele responder.
+    /// The name the bus gave us. Empty until it answers.
     me: String,
     desktop: Value,
-    /// A janela como ela foi contada da última vez.
+    /// The window as it was told the last time.
     told: Tree,
-    /// Quando dizer o que o rodapé diz.
+    /// When to say what the status bar says.
     later: Option<Instant>,
 }
 
-/// Uma coisa de alguém no barramento.
+/// Something of someone's on the bus.
 fn link(who: &str, path: &str) -> Value {
     Value::Group(vec![who.into(), Value::Path(path.to_owned())])
 }
@@ -48,12 +48,12 @@ fn texts(all: &[&str]) -> Value {
     )
 }
 
-/// O protocolo conta em letras, e o Rust, em bytes.
+/// The protocol counts in letters, and Rust in bytes.
 fn letters(text: &str, at: usize) -> i32 {
     text[..at].chars().count() as i32
 }
 
-/// Um número negativo quer dizer o fim.
+/// A negative number means the end.
 fn bytes(text: &str, at: i32) -> usize {
     let at = usize::try_from(at).unwrap_or(usize::MAX);
     text.char_indices().nth(at).map_or(text.len(), |(at, _)| at)
@@ -64,7 +64,7 @@ fn between(text: &str, from: i32, to: i32) -> Range<usize> {
     from.min(to)..from.max(to)
 }
 
-/// O trecho em volta de uma letra: ela, a palavra com o espaço depois ou tudo, que é uma linha só.
+/// The piece around a letter: the letter, the word with the space after it or everything, which is a single line.
 fn around(text: &str, at: i32, is_letter: bool, is_word: bool) -> Range<usize> {
     let at = bytes(text, at);
     if is_letter {
@@ -112,11 +112,11 @@ impl Voice {
         Some(later.saturating_duration_since(Instant::now()))
     }
 
-    /// Responde o que perguntaram. Um erro quer dizer que o leitor de tela foi embora.
+    /// Answers what was asked. An error means the screen reader is gone.
     pub fn read(&mut self, window: &mut Window) -> io::Result<()> {
         for message in self.bus.read()? {
             match message.kind {
-                // A primeira resposta de todas é o nosso nome, e a segunda, de quem somos filhos.
+                // The very first answer is our name, and the second, whose children we are.
                 Kind::Reply if self.me.is_empty() => {
                     message.text(0).clone_into(&mut self.me);
                     let us = link(&self.me, &format!("{PLACE}root"));
@@ -146,7 +146,7 @@ impl Voice {
         match message.interface.as_str() {
             "org.freedesktop.DBus.Peer" if member == "Ping" => return Some(vec![]),
             "org.freedesktop.DBus.Introspectable" => return Some(vec!["<node/>".into()]),
-            // Quem quiser guardar a árvore inteira de uma vez recebe uma vazia, e pergunta o que precisar.
+            // Whoever wants to keep the whole tree at once gets an empty one, and asks for what they need.
             "org.a11y.atspi.Cache" if member == "GetItems" => {
                 let kind = "((so)(so)(so)iiassusau)".to_owned();
                 return Some(vec![Value::List(kind, vec![])]);
@@ -175,7 +175,7 @@ impl Voice {
                     });
                     one(Value::List("{sv}".to_owned(), all.collect()))
                 }
-                // O registro numera os programas, e esse número não nos serve para nada.
+                // The registry numbers the programs, and that number is of no use to us.
                 "Set" => Some(vec![]),
                 _ => None,
             },
@@ -340,7 +340,7 @@ impl Voice {
         self.event(id, (OBJECT, "StateChanged"), state, numbers, Value::Int(0))
     }
 
-    /// Conta o que mudou desde a última vez.
+    /// Tells what changed since the last time.
     pub fn tell(&mut self, window: &Window) -> io::Result<()> {
         if self.me.is_empty() {
             return Ok(());
@@ -348,7 +348,7 @@ impl Voice {
         let now = window.tree();
         let old = std::mem::take(&mut self.told);
         if old.nodes.is_empty() {
-            // Acabou de chegar: basta dizer que a janela existe e onde o teclado está.
+            // It just arrived: it is enough to say that the window exists and where the keyboard is.
             let frame = self.link(&now.nodes[WINDOW]);
             self.event("root", (OBJECT, "ChildrenChanged"), "add", [0, 0], frame)?;
             if window.is_active {
@@ -434,7 +434,7 @@ impl Voice {
     fn tell_text(&mut self, old: &Tree, now: &Tree) -> io::Result<()> {
         let id = |tree: &Tree| tree.nodes.get(tree.typed).map(|node| node.id.clone());
         let field = id(now).unwrap_or_default();
-        // Quem chega a outro campo já ouve o que há nele.
+        // Whoever reaches another field already hears what is in it.
         if id(old).is_some_and(|old| old != field) {
             return Ok(());
         }
@@ -468,13 +468,13 @@ impl Voice {
         Ok(())
     }
 
-    /// Diz o resultado da busca, a escolha de vários e os avisos, sem a pessoa precisar ir até o rodapé.
+    /// Says the result of the search, the selection of several items and the notices, without the user having to go to the status bar.
     fn tell_note(&mut self, old: Option<&Said>, now: &Said) -> io::Result<()> {
-        // A janela que acabou de abrir já é dita pelo nome.
+        // The window that just opened is already said by its name.
         let Some(old) = old else { return Ok(()) };
         let (was, why) = (&old.why, &now.why);
         if why.0 == 0 {
-            // A busca ainda não respondeu, e a resposta dela volta a contar a pausa.
+            // The search hasn't answered yet, and its answer starts the pause again.
             self.later = None;
         } else if was != why {
             let is_notice = why.2.is_some() && was.2 != why.2;
@@ -538,7 +538,7 @@ fn chosen(tree: &Tree, at: usize) -> impl Iterator<Item = usize> + '_ {
     tree.inside(at).filter(is_on)
 }
 
-/// O que está naquele ponto da janela. As últimas ficam por cima das primeiras.
+/// What is at that point of the window. The last ones are on top of the first.
 fn under(tree: &Tree, x: i32, y: i32) -> Option<usize> {
     let has = |node: &Node| node.area.has(x as f32, y as f32);
     tree.nodes.iter().rposition(has)
@@ -607,7 +607,7 @@ fn action(window: &mut Window, node: &Node, member: &str, at: i32) -> Option<Vec
     }])
 }
 
-/// O texto do campo, para quem o lê letra por letra.
+/// The text of the field, for whoever reads it letter by letter.
 fn spoken(
     window: &mut Window,
     tree: &Tree,
@@ -670,7 +670,7 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixStream;
 
-    /// Uma janela, a voz dela e quem a ouve do outro lado, sem barramento no meio.
+    /// A window, its voice and whoever hears it on the other side, with no bus in between.
     struct Room {
         stage: Stage,
         voice: Voice,
@@ -704,7 +704,7 @@ mod tests {
             self.voice.read(&mut self.stage.window).unwrap();
         }
 
-        /// Tudo o que chegou até agora.
+        /// Everything that has arrived so far.
         fn heard(&mut self) -> Vec<Message> {
             let mut all = Vec::new();
             while let Ok(some) = self.reader.read() {
@@ -736,7 +736,7 @@ mod tests {
             }
         }
 
-        /// O que a janela contou por conta própria: o aviso, o detalhe, o número e de quem ele é.
+        /// What the window told on its own: the event, the detail, the number and whose it is.
         fn told(&mut self) -> Vec<String> {
             self.voice.tell(&self.stage.window).unwrap();
             let line = |one: Message| {
@@ -747,7 +747,7 @@ mod tests {
             self.heard().into_iter().map(line).collect()
         }
 
-        /// O que a pessoa ouviria agora, sem esperar a pausa passar.
+        /// What the user would hear now, without waiting for the pause to pass.
         fn said(&mut self) -> Vec<String> {
             if self.voice.later.is_some() {
                 self.voice.later = Some(Instant::now());
@@ -761,13 +761,13 @@ mod tests {
     }
 
     #[test]
-    fn leitor_encontra_a_janela_e_o_que_ha_nela() {
+    fn reader_finds_the_window_and_what_is_in_it() {
         let mut room = Room::new("voz-janela", 40);
         let told = room.told();
         assert!(told.contains(&"ChildrenChanged add 0 root".to_owned()));
         assert!(told.contains(&"Activate  0 window".to_owned()), "{told:?}");
         assert_eq!(told.last().unwrap(), "StateChanged focused 1 field");
-        // Sem nada de novo, não há nada para contar.
+        // With nothing new, there is nothing to tell.
         assert!(room.told().is_empty());
 
         let name = |room: &mut Room, id: &str| {
@@ -791,7 +791,7 @@ mod tests {
             let index = room.ask(id, "Accessible", "GetIndexInParent", vec![]);
             assert_eq!(index.body, at);
         }
-        // Os estados vão em duas metades, e o campo está com o teclado.
+        // The states go in two halves, and the field has the keyboard.
         let states = room.ask("field", "Accessible", "GetState", vec![]);
         let states = states.body[0].list();
         assert_eq!(states.len(), 2);
@@ -799,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn o_que_nao_existe_e_recusado() {
+    fn what_does_not_exist_is_refused() {
         let mut room = Room::new("voz-recusa", 3);
         for (id, interface, member) in [
             ("nada", "Accessible", "GetRole"),
@@ -810,7 +810,7 @@ mod tests {
             let answer = room.ask(id, interface, member, vec![]);
             assert_eq!(answer.kind, Kind::Error, "{id} {member}");
         }
-        // Um pedido sem o que devia vir junto não derruba nada.
+        // A request without what should come with it doesn't bring anything down.
         for member in [
             "GetText",
             "GetStringAtOffset",
@@ -823,7 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn letras_sao_contadas_e_nao_os_bytes() {
+    fn letters_are_counted_and_not_bytes() {
         let mut room = Room::new("voz-letras", 3);
         room.told();
         let body = vec!["ação já".into()];
@@ -849,7 +849,7 @@ mod tests {
         let part = vec![Value::Int(1), Value::Int(3)];
         let answer = room.ask("field", "Text", "GetText", part);
         assert_eq!(answer.text(0), "çã");
-        // Trocar uma letra no meio conta só ela.
+        // Changing a letter in the middle counts only that one.
         let at = vec![Value::Int(1), "s".into(), Value::Int(1)];
         room.ask("field", "EditableText", "InsertText", at);
         assert_eq!(room.stage.window.field.text, "asção já");
@@ -866,11 +866,11 @@ mod tests {
         );
     }
 
-    /// Entre uma letra e a resposta da busca o rodapé fica um instante sem nada para dizer, e isso já fez o aviso se perder.
+    /// Between a letter and the answer of the search the status bar has nothing to say for an instant, and that has already made the notice get lost.
     #[test]
-    fn total_e_dito_quando_a_busca_para_e_so_entao() {
+    fn total_is_said_when_the_search_stops_and_only_then() {
         let mut room = Room::new("voz-total", 0);
-        assert!(room.said().is_empty(), "a janela acabou de abrir");
+        assert!(room.said().is_empty(), "the window has just opened");
         for (letter, total) in [(key::A, 30), (key::C, 0), (key::X, 0)] {
             room.stage.key(letter);
             room.voice.tell(&room.stage.window).unwrap();
@@ -882,7 +882,7 @@ mod tests {
         let said = room.said();
         assert_eq!(said, [room.stage.window.explanation()]);
         assert!(room.voice.rest().is_none() && room.said().is_empty());
-        // O disco muda o total o tempo todo, e disso não se fala.
+        // The disk changes the total all the time, and that isn't spoken about.
         let mut view = (*room.stage.window.view).clone();
         view.total += 1;
         room.stage.window.view = std::sync::Arc::new(view);
@@ -890,7 +890,7 @@ mod tests {
     }
 
     #[test]
-    fn setas_dizem_o_item_mesmo_com_o_cursor_no_campo() {
+    fn arrows_say_the_item_even_with_the_caret_in_the_field() {
         let mut room = Room::new("voz-setas", 20);
         room.told();
         room.stage.key(key::DOWN);
@@ -899,7 +899,7 @@ mod tests {
         assert!(said[0].starts_with("foto 0.jpg, /fotos/praia"), "{said:?}");
         room.stage.key(key::DOWN);
         assert!(room.said()[0].starts_with("foto 1.jpg"));
-        // Na lista, o próprio item recebe o teclado, e dizer de novo seria falar duas vezes.
+        // In the list, the item itself gets the keyboard, and saying it again would be speaking twice.
         room.stage.key(key::TAB);
         room.stage.key(key::TAB);
         room.told();
@@ -911,7 +911,7 @@ mod tests {
     }
 
     #[test]
-    fn nome_sendo_trocado_e_o_campo_que_o_leitor_escreve() {
+    fn name_being_changed_is_the_field_the_reader_writes_to() {
         let mut room = Room::new("voz-nome", 5);
         room.told();
         room.stage.key(key::TAB);
@@ -932,7 +932,7 @@ mod tests {
         assert_eq!(count, Value::Int("foto 1.jpg".len() as i32));
         let marks = room.ask("list/name", "Text", "GetSelection", vec![Value::Int(0)]);
         assert_eq!(marks.body, [Value::Int(0), Value::Int(6)]);
-        // O campo de busca não é onde se escreve agora.
+        // The search field isn't where typing goes now.
         let answer = room.ask("field", "Text", "GetText", vec![]);
         assert_eq!(answer.kind, Kind::Error);
         room.stage.key(key::Z);
@@ -948,7 +948,7 @@ mod tests {
     }
 
     #[test]
-    fn estrela_diz_o_que_fez() {
+    fn star_says_what_it_did() {
         let mut room = Room::new("voz-estrela", 5);
         room.stage.key(key::A);
         room.stage.fill(5);
@@ -961,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_e_aviso_aparecem_e_somem_para_quem_ouve() {
+    fn menu_and_notice_appear_and_vanish_for_the_listener() {
         let mut room = Room::new("voz-menus", 5);
         room.told();
         room.ask("bar/1", "Action", "DoAction", vec![Value::Int(0)]);

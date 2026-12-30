@@ -1,6 +1,6 @@
-//! As colunas com o que cada arquivo diz de si mesmo, e a tela que as põe e tira.
+//! The columns with what each file says about itself, and the dialog that adds and removes them.
 //!
-//! Nas contas da janela elas vêm depois das do índice: a coluna `COLUMNS` é a primeira destas.
+//! In the window's counting they come after those of the index: column `COLUMNS` is the first of these.
 
 use super::super::form::{Form, Input, Item, List, Part, Purpose};
 use super::*;
@@ -9,25 +9,25 @@ use crate::gather::Gather;
 use snout::property::{self, labels};
 use std::time::SystemTime;
 
-/// O que a tela sabe: tudo o que pode virar coluna, o que a procura deixou à mostra e o que estava escrito nela.
+/// What the dialog knows: everything that can become a column, what the search box left showing and what was typed in it.
 pub struct Chooser {
     all: Vec<Choice>,
     shown: Vec<usize>,
     typed: Option<String>,
 }
 
-/// As colunas a mais desta janela, a que ordena a lista e quem busca os valores.
+/// The extra columns of this window, the one that sorts the list and who fetches the values.
 #[derive(Default)]
 pub struct Extras {
     pub all: Vec<Extra>,
     pub order: extras::Order,
     gather: Gather,
-    /// De quando são as contas de aberturas que estão na tela.
+    /// From when the opening counts on screen are.
     counted: Option<SystemTime>,
 }
 
 impl Extras {
-    /// Se não der para ler, a lista abre só com as colunas de sempre, e nada é gravado por cima até a pessoa mexer nelas.
+    /// If it can't be read, the list opens with only the usual columns, and nothing is written over it until the user touches them.
     pub fn load(home: &str) -> Self {
         let (all, order) = extras::load(home).unwrap_or_default();
         let this = Self {
@@ -40,13 +40,13 @@ impl Extras {
         this
     }
 
-    /// De quando são as contas mostradas.
+    /// From when the counts shown are.
     #[cfg(test)]
     pub fn stamp(&self) -> Option<SystemTime> {
         self.counted
     }
 
-    /// Chegaram valores, e o próximo pode avisar de novo.
+    /// Values arrived, and the next one can notify again.
     pub fn heard(&self) {
         self.gather.heard();
     }
@@ -68,7 +68,7 @@ impl Window {
         }
     }
 
-    /// Se é esta coluna que ordena a lista e, sendo, se vai da maior para a menor.
+    /// Whether this column is the one that sorts the list and, if so, whether it goes from largest to smallest.
     pub fn order_of(&self, column: usize) -> Option<bool> {
         match (&self.extras.order, column.checked_sub(COLUMNS)) {
             (None, None) => {
@@ -89,13 +89,13 @@ impl Window {
         }
     }
 
-    /// A largura de todas, em pixels de uma tela a 100%.
+    /// The width of all of them, in pixels of a screen at 100%.
     pub fn widths(&self) -> Vec<i32> {
         let extras = self.extras.all.iter().map(|extra| extra.width);
         self.settings.widths.iter().copied().chain(extras).collect()
     }
 
-    /// O que este arquivo diz de si, na ordem das colunas. Vazio enquanto não se sabe, e a janela é avisada quando chegar.
+    /// What this file says about itself, in the order of the columns. Empty while unknown, and the window is told when it arrives.
     pub fn facts(&self, row: &Row) -> Vec<String> {
         if self.extras.all.is_empty() {
             return Vec::new();
@@ -105,14 +105,14 @@ impl Window {
         facts.unwrap_or_default()
     }
 
-    /// O texto de cada coluna à mostra a partir de `from`.
+    /// The text of each column showing from `from` on.
     pub fn cells(&self, row: &Row, from: usize) -> Vec<String> {
         let own = (from..COLUMNS).filter(|column| self.is_shown(*column));
         let own = own.map(|column| line::cell(row, column));
         own.chain(self.facts(row)).collect()
     }
 
-    /// Clicar no título ordena por ele, e clicar de novo inverte. As aberturas começam pelo mais aberto e pelo mais recente, que é o que se procura.
+    /// Clicking the title sorts by it, and clicking again reverses. The openings start with the most opened and the most recent, which is what people look for.
     pub(super) fn sort_by_column(&mut self, column: usize) {
         let now = self.order_of(column);
         let Some(at) = column.checked_sub(COLUMNS) else {
@@ -128,7 +128,7 @@ impl Window {
         }
     }
 
-    /// Inverte a ordem que estiver valendo.
+    /// Reverses the order in effect.
     pub(super) fn sort_down(&mut self, is_down: bool) {
         match &mut self.extras.order {
             Some((_, now)) => {
@@ -139,7 +139,7 @@ impl Window {
         }
     }
 
-    /// Relê as contas de aberturas, se há uma coluna delas e elas mudaram, aqui ou em outra janela.
+    /// Rereads the opening counts, if there is a column for them and they changed, here or in another window.
     pub(super) fn follow_runs(&mut self) {
         let extras = &mut self.extras;
         let now = runs::stamp(&self.home);
@@ -150,7 +150,7 @@ impl Window {
         }
     }
 
-    /// Guarda as colunas, as larguras e a ordem, se alguma coisa mudou.
+    /// Saves the columns, the widths and the order, if anything changed.
     pub(super) fn save_extras(&mut self) {
         let now = (self.extras.all.clone(), self.extras.order.clone());
         if extras::load(&self.home).is_ok_and(|old| old != now) {
@@ -159,7 +159,7 @@ impl Window {
         }
     }
 
-    /// O título e os valores de cada coluna a mais, para irem junto com as linhas copiadas. Uma que só foi lida em parte sairia com buracos, como se o arquivo não tivesse aquele dado.
+    /// The title and the values of each extra column, to go along with the copied lines. One that was only partly read would come out with holes, as if the file didn't have that data.
     pub(super) fn known(&self, rows: &[Row]) -> Vec<(String, Vec<String>)> {
         if self.is_grid() {
             return Vec::new();
@@ -177,7 +177,7 @@ impl Window {
             .collect()
     }
 
-    // A tela.
+    // The dialog.
 
     pub(super) fn show_columns(&mut self) {
         let t = text();
@@ -218,7 +218,7 @@ impl Window {
         form.is_some_and(|form| matches!(form.purpose, Purpose::Columns(_)))
     }
 
-    /// Mostra as que a procura achou, com a marca das que já são colunas.
+    /// Shows those the search found, with the mark on the ones that are already columns.
     pub(super) fn find_columns(&mut self) {
         let Some((form, extras)) = self.chooser() else {
             return;
@@ -249,7 +249,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Põe ou tira a que está escolhida na lista.
+    /// Adds or removes the one that is selected in the list.
     pub(super) fn toggle_column(&mut self) {
         let Some((form, _)) = self.chooser() else {
             return;
@@ -275,7 +275,7 @@ impl Window {
         self.find_columns();
     }
 
-    /// Põe a coluna, ou a tira se já houver uma igual. Diz que não quando já há colunas demais.
+    /// Adds the column, or removes it if there is one just like it. Says no when there are already too many columns.
     pub(super) fn toggle_extra(&mut self, new: Extra) -> bool {
         let extras = &mut self.extras;
         let at = extras.all.iter().position(|old| old.field == new.field);
@@ -285,7 +285,7 @@ impl Window {
             None => extras.all.push(new.clone()),
         }
         extras.gather.reset(fields(&extras.all));
-        // A lista não pode continuar ordenada por uma coluna que sumiu.
+        // The list can't stay sorted by a column that is gone.
         let order = extras.order.as_ref();
         if at.is_some() && order.is_some_and(|order| order.0 == new.field) {
             extras.order = None;

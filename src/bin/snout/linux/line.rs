@@ -1,4 +1,4 @@
-//! Os textos da lista e do rodapé, no jeito do idioma da pessoa.
+//! The texts of the list and the status bar, the way of the user's language.
 
 use snout::attributes;
 use snout::fold::folded;
@@ -11,11 +11,11 @@ use snout::units::listed;
 use std::ops::Range;
 
 pub const COLUMNS: usize = 9;
-/// As cinco primeiras, que são as que aparecem para quem abre pela primeira vez.
+/// The first five, which are the ones shown to someone opening for the first time.
 pub const FIRST_SHOWN: u32 = 0b1_1111;
-/// Larguras de quem abre pela primeira vez, iguais às do Windows.
+/// Widths for someone opening for the first time, the same as on Windows.
 pub const WIDTHS: [i32; COLUMNS] = [340, 300, 130, 96, 150, 150, 150, 150, 90];
-/// O que cada coluna ordena, na ordem dos títulos em `text().columns`.
+/// What each column sorts by, in the order of the titles in `text().columns`.
 pub const ORDERS: [Order; COLUMNS] = [
     Order::Name,
     Order::Path,
@@ -35,7 +35,7 @@ pub fn title(column: usize) -> String {
     plain(text().columns[column])
 }
 
-/// Os trechos que a busca achou, no nome e na pasta, na ordem das colunas.
+/// The stretches the search found, in the name and in the folder, in column order.
 pub fn marks(row: &Row, query: &Query) -> [Vec<Range<usize>>; 2] {
     let [in_folder, in_name] = query.marks(&row.folder, &row.name);
     [kept(in_name, &row.name), kept(in_folder, &row.folder)]
@@ -55,7 +55,7 @@ pub fn cell(row: &Row, column: usize) -> String {
     }
 }
 
-/// Quem não tem nome, ou pasta, é a raiz.
+/// What has no name, or folder, is the root.
 pub fn shown(raw: &[u8]) -> String {
     if raw.is_empty() {
         return "/".to_owned();
@@ -63,7 +63,7 @@ pub fn shown(raw: &[u8]) -> String {
     String::from_utf8_lossy(raw).into_owned()
 }
 
-/// Num nome que não é texto as letras trocadas mudam as posições, e o grifo cairia no lugar errado ou no meio de uma letra.
+/// In a name that is not text the replaced characters change the positions, and the highlight would land in the wrong place or in the middle of a character.
 fn kept(marks: Vec<Range<usize>>, raw: &[u8]) -> Vec<Range<usize>> {
     let Ok(text) = str::from_utf8(raw) else {
         return Vec::new();
@@ -92,7 +92,7 @@ pub fn kind(row: &Row) -> String {
     first.chain(letters).collect()
 }
 
-/// O que a busca achou.
+/// What the search found.
 pub fn summary(total: u32, space: u64) -> String {
     let t = text();
     let items = if total == 1 { t.item } else { t.items };
@@ -129,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn grifo_fica_onde_a_letra_esta() {
+    fn highlight_stays_where_the_letter_is() {
         let row = row("/home/ana", "aula de violão.mkv".as_bytes(), false);
         let [name, folder] = marks(&row, &asked("violao"));
         assert_eq!(name.len(), 1);
@@ -139,19 +139,19 @@ mod tests {
     }
 
     #[test]
-    fn nome_que_nao_e_texto_aparece_sem_grifo() {
+    fn name_that_is_not_text_shows_without_highlight() {
         let row = row("/tmp", b"a\xFFfoto.jpg", false);
         assert_eq!(cell(&row, NAME), "a\u{FFFD}foto.jpg");
         assert!(marks(&row, &asked("foto"))[0].is_empty());
     }
 
     #[test]
-    fn raiz_aparece_como_barra() {
+    fn root_shows_as_a_slash() {
         assert_eq!(cell(&row("", b"etc", true), FOLDER), "/");
     }
 
     #[test]
-    fn cada_coluna_ordena_pelo_que_mostra() {
+    fn each_column_sorts_by_what_it_shows() {
         for (column, order) in ORDERS.iter().enumerate() {
             let same = |a: &str, b: &str| plain(a) == plain(b);
             let (title, sort) = (text().columns[column], text().orders[*order as usize]);

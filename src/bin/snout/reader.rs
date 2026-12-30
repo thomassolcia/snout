@@ -1,6 +1,6 @@
-//! Quem lê o arquivo que o painel de visualização mostra, igual no Windows e no Linux. O que muda é como cada sistema abre uma imagem ou um texto.
+//! Who reads the file the preview pane shows, the same on Windows and Linux. What changes is how each system opens an image or a text.
 //!
-//! Tudo é lido numa thread só, que esquece o pedido anterior quando chega outro. Quem desce a lista com a seta passa por dezenas de arquivos, e só interessa o último.
+//! Everything is read on a single thread, which forgets the previous request when another one arrives. Someone going down the list with the arrow key passes through dozens of files, and only the last one matters.
 
 use snout::fold::folded;
 use snout::kind::{Kind, extension};
@@ -8,34 +8,34 @@ use snout::protocol::Row;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-/// Quanto de um arquivo de texto aparece. Dá umas mil linhas, e com muito mais que isso o painel fica lento.
+/// How much of a text file shows up. It is about a thousand lines, and with much more than that the pane gets slow.
 pub const START: usize = 64 * 1024;
-/// Quanto esperar antes de um tipo demorado, para quem está só passando por ele.
+/// How long to wait before a slow kind, for someone who is only passing through it.
 const PASSING: Duration = Duration::from_millis(150);
 
-/// O arquivo, o tamanho em que ele vai aparecer e a página, se tiver páginas.
+/// The file, the size it will show at and the page, if it has pages.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wish {
     pub row: Row,
     pub room: (i32, i32),
-    /// O lado do ícone de quem não tem imagem.
+    /// The side of the icon for a file with no image.
     pub icon: i32,
     pub page: u32,
 }
 
-/// Por que o arquivo não aparece por dentro.
+/// Why the inside of the file is not shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Why {
-    /// Não há nada para mostrar de uma pasta.
+    /// There is nothing to show for a folder.
     Folder,
-    /// Está só na nuvem, e mostrar seria baixar.
+    /// It is only in the cloud, and showing it would mean downloading it.
     #[cfg(windows)]
     Away,
     Empty,
     Unknown,
 }
 
-/// O tipo do item, para decidir como olhar dentro dele.
+/// The kind of the item, to decide how to look inside it.
 pub fn kind(row: &Row) -> Kind {
     Kind::of(row.is_dir, &folded(extension(&row.name)))
 }
@@ -44,22 +44,22 @@ fn is_pdf(row: &Row) -> bool {
     extension(&row.name).eq_ignore_ascii_case(b"pdf")
 }
 
-/// Se vale esperar um pouco antes de abrir este.
+/// Whether it is worth waiting a bit before opening this one.
 fn is_slow(row: &Row) -> bool {
     is_pdf(row) || kind(row) == Kind::Video
 }
 
-/// Se um byte destes não aparece em nenhum arquivo de texto. O ESC fica de fora da conta por causa das cores nos registros de alguns programas.
+/// Whether one of these bytes shows up in no text file. ESC is left out of the count because of the colors in the logs of some programs.
 pub fn is_odd(byte: u8) -> bool {
     matches!(byte, 0..=8 | 14..=26 | 28..=31)
 }
 
-/// A largura que o painel pode ter numa janela com `room` de largura, sem espremer a lista.
+/// The width the pane can have in a window `room` wide, without squeezing the list.
 pub fn fit(wanted: i32, room: i32, least: i32, list: i32) -> i32 {
     wanted.min(room - list).max(least)
 }
 
-/// O que a janela e a thread dividem.
+/// What the window and the thread share.
 struct Desk<F> {
     wanted: Option<Wish>,
     done: Option<(Wish, F)>,
@@ -71,7 +71,7 @@ type Shared<F> = (Mutex<Desk<F>>, Condvar);
 pub struct Reader<F>(Arc<Shared<F>>);
 
 impl<F: Send + 'static> Reader<F> {
-    /// `load` lê um arquivo, e pode demorar. `around` recebe o trabalho inteiro da thread, para quem precisa preparar alguma coisa antes e desfazer depois. `notify` é chamado de lá quando há o que buscar com [`Reader::take`].
+    /// `load` reads a file, and can take a while. `around` receives the whole work of the thread, for whoever needs to set something up before and undo it afterwards. `notify` is called from there when there is something to fetch with [`Reader::take`].
     pub fn start(
         load: impl Fn(&Wish) -> F + Send + 'static,
         around: impl FnOnce(&mut dyn FnMut()) + Send + 'static,
@@ -88,7 +88,7 @@ impl<F: Send + 'static> Reader<F> {
         Self(shared)
     }
 
-    /// Troca o pedido. O que ainda não começou é esquecido.
+    /// Replaces the request. What has not started yet is forgotten.
     pub fn ask(&self, wish: Option<Wish>) {
         let (desk, changed) = &*self.0;
         let mut desk = desk.lock().unwrap();
@@ -127,7 +127,7 @@ fn work<F>(shared: &Shared<F>, load: &impl Fn(&Wish) -> F, notify: &impl Fn()) {
         drop(now);
         let found = load(&wish);
         now = desk.lock().unwrap();
-        // Quem pediu outro no meio do caminho não quer mais este.
+        // Whoever asked for another one in the meantime no longer wants this one.
         if now.wanted.is_none() && !now.is_closed {
             now.done = Some((wish, found));
             notify();
@@ -154,7 +154,7 @@ mod tests {
         }
     }
 
-    /// Uma thread com um leitor de mentira, que só anda quando o teste deixa.
+    /// A thread with a fake reader, which only moves on when the test lets it.
     fn slow() -> (Reader<()>, Receiver<Vec<u8>>, impl Fn(), Receiver<()>) {
         let ((began, hear), (go, may)) = (channel(), channel());
         let (told, notice) = channel();
@@ -167,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn so_o_ultimo_pedido_e_entregue() {
+    fn only_the_last_request_is_delivered() {
         const LONG: Duration = Duration::from_secs(10);
         let (reader, began, go, notice) = slow();
         let ask = |name: &str| reader.ask(Some(wish(name)));
@@ -176,14 +176,14 @@ mod tests {
         ask("dois");
         ask("três");
         go();
-        // O segundo nem é aberto.
+        // The second one is not even opened.
         assert_eq!(began.recv_timeout(LONG).unwrap(), "três".as_bytes());
-        assert!(reader.take().is_none(), "o primeiro já não interessava");
+        assert!(reader.take().is_none(), "the first one no longer mattered");
         go();
         notice.recv_timeout(LONG).unwrap();
         assert_eq!(reader.take().unwrap().0.row.name, "três".as_bytes());
         assert!(reader.take().is_none());
-        // Desistir também vale para o que está pronto.
+        // Giving up also applies to what is ready.
         ask("quatro");
         began.recv_timeout(LONG).unwrap();
         go();
@@ -193,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn quem_so_passa_por_um_pdf_nao_o_abre() {
+    fn passing_through_a_pdf_does_not_open_it() {
         let (reader, began, go, _notice) = slow();
         for at in 0..5 {
             reader.ask(Some(wish(&format!("{at}.pdf"))));
@@ -206,11 +206,11 @@ mod tests {
     }
 
     #[test]
-    fn painel_nao_espreme_a_lista_nem_some() {
+    fn pane_does_not_squeeze_the_list_or_vanish() {
         assert_eq!(fit(320, 1100, 200, 320), 320);
         assert_eq!(fit(900, 1100, 200, 320), 780);
         assert_eq!(fit(50, 1100, 200, 320), 200);
-        // Na menor janela os dois ainda cabem.
+        // In the smallest window the two still fit.
         let room = LEAST_SIZE.0;
         let pane = fit(900, room, PANE_LEAST, LIST_LEAST);
         assert!(pane >= PANE_LEAST && room - pane >= LIST_LEAST);

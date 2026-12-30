@@ -1,12 +1,12 @@
-//! O pouco de HTTP que a busca pelo navegador usa: um pedido por conexão, sem arquivos para enviar nem receber.
+//! The little bit of HTTP the browser search uses: one request per connection, with no files to send or receive.
 //!
-//! Quem manda pode ser qualquer programa da rede, então tudo tem tamanho máximo e o que foge do comum é recusado em vez de adivinhado.
+//! The sender can be any program on the network, so everything has a maximum size and what is out of the ordinary is refused instead of guessed at.
 
 use std::io::{self, Read, Write};
 
-/// A busca pode ter 4 KB, e cada letra dela vira até três no endereço.
+/// The search can be 4 KB, and each character of it turns into up to three in the address.
 const LONGEST_HEAD: usize = 16 * 1024;
-/// O único formulário é o da senha.
+/// The only form is the password one.
 const LONGEST_BODY: usize = 2048;
 
 pub type Fields = Vec<(String, String)>;
@@ -14,24 +14,24 @@ pub type Fields = Vec<(String, String)>;
 #[derive(Debug, Default, PartialEq)]
 pub struct Asked {
     pub is_post: bool,
-    /// Só quer saber como seria a resposta.
+    /// Only wants to know what the answer would be like.
     pub is_head: bool,
     pub path: String,
     pub query: Fields,
     pub form: Fields,
     pub host: String,
     pub cookie: String,
-    /// Uma página de outro endereço está pedindo isto por conta própria, e não por um clique da pessoa.
+    /// A page from another address is asking for this on its own, and not through a click by the user.
     pub is_foreign: bool,
 }
 
-/// O valor de um campo, por qualquer um dos nomes dele.
+/// The value of a field, by any of its names.
 pub fn field<'a>(fields: &'a Fields, names: &[&str]) -> Option<&'a str> {
     let found = fields.iter().find(|(name, _)| names.contains(&&**name));
     found.map(|(_, value)| &**value)
 }
 
-/// Lê um pedido. O erro já é o número da resposta.
+/// Reads a request. The error is already the number of the answer.
 pub fn read(stream: &mut impl Read) -> Result<Asked, u16> {
     let mut raw = Vec::new();
     let end = loop {
@@ -67,7 +67,7 @@ fn more(stream: &mut impl Read, raw: &mut Vec<u8>) -> Result<(), u16> {
     }
 }
 
-/// O começo do pedido, e o tamanho do que vem depois dele.
+/// The start of the request, and the size of what comes after it.
 fn parse(head: &str) -> Result<(Asked, usize), u16> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next().unwrap_or_default().split(' ');
@@ -96,7 +96,7 @@ fn parse(head: &str) -> Result<(Asked, usize), u16> {
         let (name, value) = line.split_once(':').ok_or(400u16)?;
         let value = value.trim();
         match &*name.to_ascii_lowercase() {
-            // Dois endereços ou dois tamanhos são um jeito conhecido de um programa entender uma coisa e o outro, outra.
+            // Two addresses or two sizes are a known way for one program to understand one thing and the other, another.
             "host" if host.replace(value).is_some() => return Err(400),
             "content-length" => {
                 let len = value.parse::<usize>().map_err(|_| 400u16)?;
@@ -131,7 +131,7 @@ fn fields(text: &str) -> Option<Fields> {
     pairs.collect()
 }
 
-/// Desfaz os `%C3%A7` e, num campo, os `+` que ficam no lugar dos espaços.
+/// Undoes the `%C3%A7` and, in a field, the `+` that stand in for spaces.
 fn decoded(text: &str, is_field: bool) -> Option<String> {
     let mut out = Vec::with_capacity(text.len());
     let mut bytes = text.bytes();
@@ -148,7 +148,7 @@ fn decoded(text: &str, is_field: bool) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Um texto como valor de um endereço.
+/// A text as a value in an address.
 pub fn encoded(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -165,7 +165,7 @@ pub struct Answer {
     pub code: u16,
     pub kind: &'static str,
     pub body: String,
-    /// Só valores feitos aqui, e nunca o que veio no pedido.
+    /// Only values made here, and never what came in the request.
     pub more: Vec<(&'static str, String)>,
 }
 
@@ -186,7 +186,7 @@ impl Answer {
         }
     }
 
-    /// Manda para outra página daqui.
+    /// Sends to another page from here.
     pub fn go(place: &str) -> Self {
         let mut answer = Self::html(303, String::new());
         answer.more.push(("Location", place.to_owned()));
@@ -201,7 +201,7 @@ impl Answer {
             self.kind,
             self.body.len()
         );
-        // Nada roda na página, nada de fora entra nela, nenhuma outra a põe dentro de si e nada fica guardado no navegador.
+        // Nothing runs on the page, nothing from outside gets into it, no other puts it inside itself and nothing is kept in the browser.
         head += "Connection: close\r\n\
             Cache-Control: no-store\r\n\
             Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\
@@ -248,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn pedido_comum_e_entendido() {
+    fn ordinary_request_is_understood() {
         let get = asked(
             "GET /?q=a%C3%A7%C3%A3o+%22x%22&j=1&vazio HTTP/1.1\r\nHost: LocalHost:8321\r\nCookie: snout=abc\r\n\r\n",
         )
@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn pedido_estranho_e_recusado() {
+    fn strange_request_is_refused() {
         let long = "a".repeat(LONGEST_HEAD);
         for (raw, code) in [
             ("", 408),
@@ -303,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn outra_pagina_so_chega_aqui_por_um_clique() {
+    fn another_page_only_gets_here_through_a_click() {
         let from = |mode| {
             let head =
                 "GET / HTTP/1.1\r\nHost: a\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: ";
@@ -313,14 +313,14 @@ mod tests {
     }
 
     #[test]
-    fn endereco_vai_e_volta() {
+    fn address_round_trips() {
         let text = "\"C:\\a b\\\" & <ção> + 100%";
         assert_eq!(decoded(&encoded(text), true).as_deref(), Some(text));
         assert!(!encoded(text).contains(['&', '"', '<', ' ', '+']));
     }
 
     #[test]
-    fn resposta_sai_com_as_protecoes() {
+    fn answer_goes_out_with_the_protections() {
         let mut out = Vec::new();
         Answer::html(200, "olá".into())
             .write(&mut out, false)

@@ -1,6 +1,6 @@
-//! Discos de verdade entrando, mudando e saindo. Precisa de administrador e de discos que possam ser mexidos à vontade, então não roda sozinho.
+//! Real disks coming in, changing and leaving. It needs administrator and disks that can be handled freely, so it doesn't run on its own.
 //!
-//! O `disco-virtual.ps1`, ao lado, cria um disco virtual com um pedaço em exFAT, um em FAT32 e um em NTFS, chama este teste com as letras deles e apaga tudo no fim.
+//! `virtual-disk.ps1`, beside it, creates a virtual disk with one piece in exFAT, one in FAT32 and one in NTFS, calls this test with their letters and deletes everything at the end.
 
 #![cfg(windows)]
 
@@ -51,11 +51,11 @@ impl Caller for Talk {
 }
 
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// Trancar um disco para ver se ele está livre o derruba por um instante, e o serviço reclamaria se o olhasse bem nessa hora, a pedido de quem está mexendo em outro.
+/// Locking a disk to see whether it is free takes it down for an instant, and the service would complain if it looked at it right then, at the request of someone working on another.
 static BUSY: RwLock<()> = RwLock::new(());
 
 fn log(line: &str) {
-    println!("  serviço: {line}");
+    println!("  service: {line}");
     LOG.lock().unwrap().push(line.to_owned());
 }
 
@@ -80,7 +80,7 @@ fn search(engine: &Engine<Disks>, text: &str) -> Option<(u32, Vec<Row>)> {
     }
 }
 
-/// Pergunta como uma janela aberta faria, até a busca achar esta quantidade.
+/// Asks as an open window would, until the search finds this amount.
 fn wait(engine: &Engine<Disks>, text: &str, count: u32) -> Vec<Row> {
     let start = Instant::now();
     loop {
@@ -91,19 +91,19 @@ fn wait(engine: &Engine<Disks>, text: &str, count: u32) -> Vec<Row> {
         if let Some((total, rows)) = &found
             && *total == count
         {
-            println!("{text}: {count} em {:.1?}", start.elapsed());
+            println!("{text}: {count} in {:.1?}", start.elapsed());
             return rows.clone();
         }
         assert!(
             start.elapsed() < Duration::from_secs(40),
-            "{text}: esperava {count} e veio {:?}",
+            "{text}: expected {count} and got {:?}",
             found.map(|f| f.0)
         );
         std::thread::sleep(Duration::from_millis(200));
     }
 }
 
-/// Só dá certo se mais ninguém estiver com o disco aberto, que é o que o Windows pergunta antes de deixar removê-lo.
+/// Only works if nobody else has the disk open, which is what Windows asks before letting it be removed.
 fn is_free(disk: &str) -> bool {
     let _alone = BUSY.write().unwrap();
     let file = File::options()
@@ -113,7 +113,7 @@ fn is_free(disk: &str) -> bool {
         .open(format!(r"\\.\{disk}"))
         .unwrap();
     let (none, mut returned) = (std::ptr::null_mut(), 0);
-    // SAFETY: o identificador é válido, e a chamada não recebe nem devolve dados.
+    // SAFETY: the handle is valid, and the call neither receives nor returns data.
     let ok = unsafe {
         DeviceIoControl(
             file.as_raw_handle(),
@@ -155,17 +155,17 @@ fn change(engine: &Engine<Disks>, disk: &str) {
     for i in 0..1500 {
         File::create(many.join(format!("arquivo {i}.dat"))).unwrap();
     }
-    // O Windows também guarda um `.dat` dele em cada disco.
+    // Windows also keeps a `.dat` of its own on each disk.
     wait(engine, &mine("arquivo .dat"), 1500);
-    // Parado, o serviço não segura o disco.
+    // Stopped, the service doesn't hold the disk.
     let mut tries = (0..20).inspect(|_| std::thread::sleep(Duration::from_millis(200)));
-    assert!(tries.any(|_| is_free(disk)), "{disk} ficou aberto");
+    assert!(tries.any(|_| is_free(disk)), "{disk} was left open");
 }
 
 #[test]
-#[ignore = "precisa de administrador e dos discos do disco-virtual.ps1"]
-fn discos_entram_mudam_e_saem() {
-    let disks = std::env::var("SNOUT_DISCOS").expect("SNOUT_DISCOS com as letras, como V:,W:");
+#[ignore = "needs an administrator and the disks of virtual-disk.ps1"]
+fn disks_come_in_change_and_leave() {
+    let disks = std::env::var("SNOUT_DISKS").expect("SNOUT_DISKS with the letters, such as V:,W:");
     let disks: Vec<&str> = disks.split(',').collect();
     let folder = std::env::temp_dir().join(format!("snout-discos-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
@@ -199,10 +199,10 @@ fn discos_entram_mudam_e_saem() {
     );
     let log = LOG.lock().unwrap();
     let scans = log.iter().filter(|line| line.contains("index built"));
-    assert_eq!(scans.count(), 1, "releu tudo: {log:?}");
-    assert_eq!(log.len(), 1, "o serviço reclamou: {log:?}");
+    assert_eq!(scans.count(), 1, "read everything again: {log:?}");
+    assert_eq!(log.len(), 1, "the service complained: {log:?}");
     drop(engine);
     let left: Vec<_> = std::fs::read_dir(&folder).unwrap().collect();
-    assert_eq!(left.len(), 1, "sobrou arquivo: {left:?}");
+    assert_eq!(left.len(), 1, "a file was left: {left:?}");
     std::fs::remove_dir_all(folder).unwrap();
 }

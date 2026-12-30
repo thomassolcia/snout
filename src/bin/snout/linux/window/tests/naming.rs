@@ -1,4 +1,4 @@
-//! Trocar o nome e excluir pela lista, com arquivos de verdade numa pasta só do teste.
+//! Renaming and deleting from the list, with real files in a folder of the test's own.
 
 use super::super::super::trash::{Fault, Outcome};
 use super::super::tree::Role;
@@ -27,7 +27,7 @@ impl Shelf {
         shelf
     }
 
-    /// A lista com o que há na pasta agora.
+    /// The list with what is in the folder now.
     fn fill(&mut self) {
         let all = self.names();
         let folder = self.place.to_string_lossy().into_owned().into_bytes();
@@ -54,7 +54,7 @@ impl Shelf {
         all
     }
 
-    /// Clica num item e começa a trocar o nome dele.
+    /// Clicks an item and starts renaming it.
     fn edit(&mut self, at: i32) {
         self.stage.click(self.stage.row(at));
         self.stage.key(key::F2);
@@ -70,7 +70,7 @@ impl Drop for Shelf {
 }
 
 #[test]
-fn f2_troca_o_nome_sem_a_extensao() {
+fn f2_renames_without_the_extension() {
     let mut shelf = Shelf::new("f2");
     let home = shelf.stage.window.home.clone();
     let count = |shelf: &Shelf, name: &str| {
@@ -93,14 +93,14 @@ fn f2_troca_o_nome_sem_a_extensao() {
         ["foto 2.jpg", "ac.jpg"].map(|name| count(&shelf, name)),
         [0, 1]
     );
-    // A busca não tem nada com isso.
+    // The search has nothing to do with it.
     let window = &shelf.stage.window;
     assert!(window.naming.is_none() && window.panel.is_none());
     assert_eq!((window.field.text.as_str(), window.serial), ("", serial));
 }
 
 #[test]
-fn esc_e_nome_vazio_deixam_como_estava() {
+fn esc_and_empty_name_leave_it_as_it_was() {
     let mut shelf = Shelf::new("desiste");
     shelf.edit(0);
     shelf.stage.key(key::A);
@@ -117,7 +117,7 @@ fn esc_e_nome_vazio_deixam_como_estava() {
 }
 
 #[test]
-fn nome_que_ja_existe_e_explicado() {
+fn name_that_already_exists_is_explained() {
     let mut shelf = Shelf::new("existe");
     shelf.edit(0);
     shelf.stage.with(key::CTRL, key::A);
@@ -131,16 +131,16 @@ fn nome_que_ja_existe_e_explicado() {
 }
 
 #[test]
-fn clicar_em_outro_lugar_vale_como_enter() {
+fn clicking_elsewhere_counts_as_enter() {
     let mut shelf = Shelf::new("clique");
     shelf.edit(0);
-    // Dentro da caixa o clique é do texto dela.
+    // Inside the box the click belongs to its text.
     let name = shelf.stage.window.places.name;
     shelf.stage.click(name);
     assert_eq!(shelf.stage.window.hover, Spot::Name);
     assert!(shelf.stage.window.naming.is_some());
     assert!(shelf.stage.window.pen().0.marked().is_empty());
-    // O botão direito abre o menu do texto, e escolher nele continua na mesma edição.
+    // The right button opens the text menu, and picking in it stays in the same edit.
     shelf.stage.hear(News::Press(Button::Right));
     assert_eq!(shelf.stage.window.menus.len(), 1);
     shelf.stage.key(key::END);
@@ -153,9 +153,9 @@ fn clicar_em_outro_lugar_vale_como_enter() {
     assert_eq!(shelf.names(), ["foto 2.jpg", "foto 3.jpg", "z"]);
 }
 
-/// Com a edição aberta a lista não se atualiza. Quem foi para outro programa voltaria a uma lista velha.
+/// With the editing open the list doesn't update. Whoever went to another program would come back to an old list.
 #[test]
-fn sair_da_janela_vale_como_enter() {
+fn leaving_the_window_counts_as_enter() {
     let mut shelf = Shelf::new("sair");
     let state = |is_active| News::State {
         is_active,
@@ -164,7 +164,7 @@ fn sair_da_janela_vale_como_enter() {
     };
     shelf.edit(0);
     shelf.stage.key(key::A);
-    // Com um menu aberto é ele que fica com o teclado, e a edição continua atrás.
+    // With a menu open it is the menu that gets the keyboard, and the editing goes on behind.
     shelf.stage.click(shelf.stage.window.places.name);
     shelf.stage.hear(News::Press(Button::Right));
     shelf.stage.hear(state(false));
@@ -183,7 +183,7 @@ fn sair_da_janela_vale_como_enter() {
 }
 
 #[test]
-fn caixa_fica_em_cima_do_nome_e_as_letras_nao_saem_do_lugar() {
+fn box_sits_over_the_name_and_letters_stay_in_place() {
     let mut shelf = Shelf::new("caixa");
     for zoom in [120, 180] {
         shelf.stage.hear(News::Zoom(zoom));
@@ -202,9 +202,9 @@ fn caixa_fica_em_cima_do_nome_e_as_letras_nao_saem_do_lugar() {
     }
 }
 
-/// O que muda no disco enquanto alguém escreve não pode trocar o item que está embaixo do nome.
+/// What changes on disk while someone types can't swap the item under the name.
 #[test]
-fn lista_espera_a_edicao_acabar() {
+fn list_waits_for_the_editing_to_end() {
     let mut shelf = Shelf::new("espera");
     shelf.edit(1);
     let list = shelf.stage.window.view.clone();
@@ -218,9 +218,9 @@ fn lista_espera_a_edicao_acabar() {
 }
 
 #[test]
-fn del_so_exclui_com_o_teclado_na_lista() {
+fn del_only_deletes_with_the_keyboard_on_the_list() {
     let mut stage = Stage::new("del", 5);
-    // As setas escolhem um item, e o Del continua sendo do texto.
+    // The arrows select an item, and Del still belongs to the text.
     stage.key(key::A);
     stage.fill(5);
     stage.key(key::DOWN);
@@ -239,7 +239,7 @@ fn del_so_exclui_com_o_teclado_na_lista() {
     stage.key(key::DEL);
     let away = stage.wishes().into_iter().find(is_away).unwrap();
     assert!(matches!(away, Wish::Away(rows, false) if rows.len() == 1));
-    // De vez, só depois de responder que sim.
+    // For good, only after answering yes.
     stage.with(key::SHIFT, key::DEL);
     assert!(!stage.wishes().iter().any(is_away));
     assert!(stage.window.panel.is_some());
@@ -252,7 +252,7 @@ fn del_so_exclui_com_o_teclado_na_lista() {
 }
 
 #[test]
-fn quem_nao_tem_lixeira_e_perguntado_e_o_resto_explicado() {
+fn items_without_trash_are_asked_about_and_rest_explained() {
     let mut stage = Stage::new("sem-lixeira", 5);
     let row = |name: &str| Row {
         folder: b"/media/pen".to_vec(),
@@ -274,7 +274,7 @@ fn quem_nao_tem_lixeira_e_perguntado_e_o_resto_explicado() {
     stage.key(key::ENTER);
     let away = Wish::Away(vec![row("a")], true);
     assert!(stage.wishes().contains(&away));
-    // Com outro motivo no meio, nada é oferecido.
+    // With another reason in the mix, nothing is offered.
     let left = vec![(row("a"), Fault::NoTrash), (row("b"), Fault::HasDisk)];
     stage.hear(News::Away(out(0, left)));
     stage.key(key::ENTER);
@@ -287,7 +287,7 @@ fn quem_nao_tem_lixeira_e_perguntado_e_o_resto_explicado() {
 }
 
 #[test]
-fn raiz_e_varios_nao_trocam_de_nome() {
+fn root_and_several_items_are_not_renamed() {
     let mut stage = Stage::new("raiz", 5);
     stage.key(key::TAB);
     stage.key(key::TAB);

@@ -1,4 +1,4 @@
-//! Abrir outro programa. A biblioteca padrão também faz isto, mas sozinha ela aumentaria o Snout em mais de um décimo.
+//! Opening another program. The standard library does this too, but on its own it would make Snout more than a tenth bigger.
 
 use crate::pipe::wide;
 use std::fs::File;
@@ -34,58 +34,58 @@ use windows_sys::Win32::System::Threading::{
     UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
-/// O que um processo que lê os arquivos dos outros pode ocupar. Um documento feito para encher a memória derruba só a ele.
+/// How much a process that reads other files may take up. A document made to fill up memory brings down only that process.
 const MEMORY: usize = 1 << 30;
 
-/// Um programa que não consegue abrir, ou um leitor de cartão vazio, faz o Windows pôr um aviso na tela e esperar alguém fechar. Depois disto o erro volta calado para quem pediu, neste processo e nos que ele abrir.
+/// A program that cannot open, or an empty card reader, makes Windows put a warning on the screen and wait for someone to close it. After this the error goes back quietly to the caller, in this process and in the ones it opens.
 pub fn keep_quiet() {
-    // SAFETY: a chamada só muda o que o Windows faz com os erros deste processo.
+    // SAFETY: the call only changes what Windows does with this process's errors.
     unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | GetErrorMode()) };
 }
 
-/// O bastante para encerrar um processo de outra thread, enquanto o dono dele não o solta.
+/// Enough to kill a process from another thread, as long as its owner has not let go of it.
 pub type Grip = isize;
 
-/// Encerra o processo sem esperar por ele.
+/// Kills the process without waiting for it.
 ///
 /// # Safety
 ///
-/// O dono ainda não pode ter soltado o processo, senão o identificador já pode ser de outro.
+/// The owner must not have let go of the process yet, otherwise the handle may already belong to another.
 pub unsafe fn cut(grip: Grip) {
-    // SAFETY: quem chamou garante que o identificador ainda é dele, e um processo que já terminou só faz a chamada falhar.
+    // SAFETY: the caller guarantees that the handle is still theirs, and a process that has already ended only makes the call fail.
     unsafe { TerminateProcess(grip as HANDLE, 1) };
 }
 
-/// Este mesmo programa, para abrir outro dele.
+/// This same program, to open another instance of it.
 pub fn own() -> io::Result<PathBuf> {
     std::env::current_exe()
 }
 
-/// A entrada ou a saída deste processo como um arquivo, que pode ir de uma thread para outra.
+/// The input or output of this process as a file, which can move from one thread to another.
 pub fn standard(stream: impl AsHandle) -> io::Result<File> {
     Ok(stream.as_handle().try_clone_to_owned()?.into())
 }
 
-/// Este processo é o que lê os arquivos, e cede a vez aos outros. Os ajudantes dele nascem com a mesma prioridade.
+/// This process is the one that reads the files, and yields to the others. Its helpers are born with the same priority.
 pub fn become_sieve() {
-    // SAFETY: a chamada só muda a prioridade deste processo.
+    // SAFETY: the call only changes this process's priority.
     unsafe { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) };
 }
 
-/// Este processo é um ajudante, e os leitores do Windows precisam do COM.
+/// This process is a helper, and the Windows readers need COM.
 pub fn become_hand() {
-    // SAFETY: a chamada só prepara esta thread, que vive até o processo terminar.
+    // SAFETY: the call only prepares this thread, which lives until the process ends.
     unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
 }
 
 pub struct Process {
     handle: OwnedHandle,
-    /// Enquanto existir, o processo pode continuar aberto.
+    /// While it exists, the process may stay open.
     _cage: Option<OwnedHandle>,
     pub id: u32,
 }
 
-/// Um processo com quem se conversa: o que se escreve em `to` ele lê na entrada, e o que ele escreve na saída chega em `from`.
+/// A process we talk to: it reads on its input what is written to `to`, and what it writes on its output arrives in `from`.
 pub struct Talk {
     pub process: Process,
     pub to: File,
@@ -97,16 +97,16 @@ impl Process {
         Self::launch(program, arguments, [None, None], false)
     }
 
-    /// Abre o programa e manda `data` pela entrada padrão dele. Só volta quando ele leu tudo.
+    /// Opens the program and sends `data` through its standard input. Only returns once it has read everything.
     pub fn feed(program: &Path, arguments: &str, data: &[u8]) -> io::Result<Self> {
         let (read, write) = pipe()?;
         let child = Self::launch(program, arguments, [Some(read), None], false)?;
-        // Só falha se ele já tiver terminado, e aí o número com que terminou diz mais do que este erro.
+        // Only fails if it has already ended, and then the number it exited with says more than this error.
         _ = File::from(write).write_all(data);
         Ok(child)
     }
 
-    /// O mesmo com o que `pour` escrever, de outra thread, para quando os dados são muitos ou demoram a chegar.
+    /// The same with whatever `pour` writes, from another thread, for when there is a lot of data or it takes a while to arrive.
     pub fn pour(
         program: &Path,
         arguments: &str,
@@ -118,7 +118,7 @@ impl Process {
         Ok(child)
     }
 
-    /// Abre o programa para conversar com ele. Com `is_caged`, ele vai lidar com arquivos de qualquer um pelas mãos de bibliotecas que não são nossas: não escreve em lugar nenhum da pessoa, não abre outro programa, tem um limite de memória e termina junto com quem o abriu.
+    /// Opens the program to talk to it. With `is_caged`, it is going to handle anyone's files through libraries that are not ours: it writes nowhere of the user's, opens no other program, has a memory limit and ends along with whoever opened it.
     pub fn talk(program: &Path, arguments: &str, is_caged: bool) -> io::Result<Talk> {
         let ((input, to), (from, output)) = (pipe()?, pipe()?);
         let pipes = [Some(input), Some(output)];
@@ -151,7 +151,7 @@ impl Process {
         if !handles.is_empty() {
             setup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
             (setup.StartupInfo.hStdInput, setup.StartupInfo.hStdOutput) = (input, output);
-            // Quem conversa conosco não tem o que mostrar num terminal, e um programa de terminal abriria um.
+            // Whoever talks to us has nothing to show in a terminal, and a console program would open one.
             flags |= CREATE_NO_WINDOW;
         }
         let cage = is_caged.then(cage).transpose()?;
@@ -162,12 +162,12 @@ impl Process {
         extra.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &cages)?;
         setup.lpAttributeList = extra.0.as_mut_ptr().cast();
         let mut out = PROCESS_INFORMATION::default();
-        // Ele não abre janela nenhuma, mas as bibliotecas do Windows só começam a funcionar numa área de trabalho que o aceite. A comum aceita processos de integridade baixa, e outra pode não aceitar.
+        // It opens no window at all, but the Windows libraries only start working on a desktop that accepts it. The ordinary one accepts low-integrity processes, and another may not.
         let mut desktop = wide("winsta0\\default");
         if is_caged {
             setup.StartupInfo.lpDesktop = desktop.as_mut_ptr();
         }
-        // SAFETY: a linha termina em zero e pode ser mexida pela chamada. As listas de `extra` e o nome da área de trabalho vivem até o fim dela. Os dois identificadores devolvidos são nossos, e cada um ganha um dono só. Sem um token, a chamada usa o deste processo.
+        // SAFETY: the command line ends in zero and may be modified by the call. The lists in `extra` and the desktop's name live until it ends. The two returned handles are ours, and each gets a single owner. Without a token, the call uses this process's.
         unsafe {
             for handle in &handles {
                 SetHandleInformation(*handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
@@ -197,7 +197,7 @@ impl Process {
         }
     }
 
-    /// Para esperar por ele junto com outras coisas.
+    /// To wait for it along with other things.
     pub fn raw(&self) -> HANDLE {
         self.handle.as_raw_handle()
     }
@@ -206,16 +206,16 @@ impl Process {
         self.raw() as Grip
     }
 
-    /// Encerra sem esperar por ele.
+    /// Kills without waiting for it.
     pub fn end(&self) {
-        // SAFETY: ele é nosso, e só é solto quando esta estrutura acaba.
+        // SAFETY: it is ours, and is only let go when this structure is dropped.
         unsafe { cut(self.grip()) };
     }
 
-    /// O número com que ele terminou, ou `None` se ainda está aberto.
+    /// The number it exited with, or `None` if it is still open.
     pub fn result(&self) -> Option<u32> {
         let mut code = 0;
-        // SAFETY: o identificador é nosso, e com espera zero a primeira chamada só consulta.
+        // SAFETY: the handle is ours, and with a zero wait the first call only queries.
         unsafe {
             if WaitForSingleObject(self.raw(), 0) != WAIT_OBJECT_0 {
                 return None;
@@ -226,10 +226,10 @@ impl Process {
     }
 }
 
-/// Um cano: a ponta de onde se lê e a em que se escreve. Quem nasce daqui só recebe a que for posta na lista dele, senão a leitura nunca chegaria ao fim.
+/// A pipe: the end one reads from and the one written to. Whatever is born here only receives the one put in its list, otherwise the read would never reach the end.
 fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     let (mut read, mut write) = (std::ptr::null_mut(), std::ptr::null_mut());
-    // SAFETY: as duas pontas são nossas, e cada uma ganha um dono só.
+    // SAFETY: both ends are ours, and each gets a single owner.
     unsafe {
         if CreatePipe(&mut read, &mut write, std::ptr::null(), 0) == 0 {
             return Err(io::Error::last_os_error());
@@ -241,13 +241,13 @@ fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     }
 }
 
-/// O que mais dizer ao Windows sobre o processo que vai nascer.
+/// What else to tell Windows about the process about to be born.
 struct Extra(Vec<usize>);
 
 impl Extra {
     fn new() -> io::Result<Self> {
         let mut size = 0;
-        // SAFETY: a primeira chamada só diz o tamanho, e a segunda preenche um bloco desse tamanho.
+        // SAFETY: the first call only says the size, and the second fills a block of that size.
         unsafe {
             InitializeProcThreadAttributeList(std::ptr::null_mut(), 2, 0, &mut size);
             let mut list = vec![0usize; size.div_ceil(size_of::<usize>())];
@@ -258,14 +258,14 @@ impl Extra {
         }
     }
 
-    /// `handles` precisa durar até o processo nascer.
+    /// `handles` has to last until the process is born.
     fn add(&mut self, what: u32, handles: &[HANDLE]) -> io::Result<()> {
         if handles.is_empty() {
             return Ok(());
         }
         let (list, none) = (self.0.as_mut_ptr().cast(), std::ptr::null_mut());
         let (from, size) = (handles.as_ptr().cast(), size_of_val(handles));
-        // SAFETY: a lista foi preparada em `new`, e os identificadores têm o tamanho informado.
+        // SAFETY: the list was prepared in `new`, and the handles have the size passed.
         let ok = unsafe {
             UpdateProcThreadAttribute(list, 0, what as usize, from, size, none, std::ptr::null())
         };
@@ -278,7 +278,7 @@ impl Extra {
 
 impl Drop for Extra {
     fn drop(&mut self) {
-        // SAFETY: a lista foi preparada em `new`.
+        // SAFETY: the list was prepared in `new`.
         unsafe { DeleteProcThreadAttributeList(self.0.as_mut_ptr().cast()) };
     }
 }
@@ -291,7 +291,7 @@ fn cage() -> io::Result<OwnedHandle> {
         | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
     limits.ProcessMemoryLimit = MEMORY;
-    // SAFETY: o objeto é nosso, e a estrutura tem o tamanho informado.
+    // SAFETY: the object is ours, and the structure has the size passed.
     unsafe {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         if job.is_null() {
@@ -310,7 +310,7 @@ fn cage() -> io::Result<OwnedHandle> {
     }
 }
 
-/// A mesma conta deste processo, com integridade baixa: lê o que a pessoa lê e não escreve em nada dela.
+/// The same account as this process, with low integrity: reads what the user reads and writes nothing of theirs.
 fn low_token() -> io::Result<OwnedHandle> {
     let mut low = SID {
         Revision: 1,
@@ -327,7 +327,7 @@ fn low_token() -> io::Result<OwnedHandle> {
         },
     };
     let need = TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY;
-    // SAFETY: os dois tokens são nossos e cada um ganha um dono só. A etiqueta aponta para `low`, que vive até o fim.
+    // SAFETY: both tokens are ours and each gets a single owner. The label points to `low`, which lives until the end.
     unsafe {
         let mut own = std::ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), need, &mut own) == 0 {
@@ -362,9 +362,9 @@ mod tests {
         }
     }
 
-    /// O findstr só termina quando a entrada chega ao fim, e aí conta se achou.
+    /// findstr only ends when the input reaches its end, and then tells whether it found it.
     #[test]
-    fn dados_chegam_inteiros_e_com_fim() {
+    fn data_arrives_whole_and_with_an_end() {
         let shell = std::env::var_os("ComSpec").unwrap();
         let mut data = b"linha qualquer\r\n".repeat(20_000);
         data.extend(b"a ultima\r\n");
@@ -373,17 +373,17 @@ mod tests {
             let child = Process::feed(Path::new(&shell), &line, &data).unwrap();
             assert_eq!(end_of(&child), code, "{what}");
         }
-        // Quem não lê nada não pode travar quem mandou.
+        // Something that reads nothing cannot hang whoever sent it.
         let child = Process::feed(Path::new(&shell), "/d /c exit 3", &data).unwrap();
         assert_eq!(end_of(&child), 3);
     }
 
     #[test]
-    fn conversa_vai_e_volta() {
+    fn talk_goes_back_and_forth() {
         let shell = std::env::var_os("ComSpec").unwrap();
         for is_caged in [false, true] {
             let line = "/d /c sort";
-            // Preso ele não abre outro programa, então quem responde é o próprio cmd.
+            // Caged it opens no other program, so the one answering is cmd itself.
             let line = if is_caged { "/d /q /k prompt $_" } else { line };
             let mut talk = Process::talk(Path::new(&shell), line, is_caged).unwrap();
             talk.to.write_all(b"echo dois\r\necho ano\r\n").unwrap();
@@ -404,9 +404,9 @@ mod tests {
         }
     }
 
-    /// Quem abre os arquivos dos outros não escreve nos da pessoa, não abre outros programas e não sobra depois de quem o abriu.
+    /// Whoever opens other files does not write to the user's, does not open other programs and is not left over after whoever opened it.
     #[test]
-    fn processo_preso_nao_escreve_nem_fica_para_tras() {
+    fn caged_process_does_not_write_or_stay_behind() {
         let shell = std::env::var_os("ComSpec").unwrap();
         let folder = std::env::temp_dir().join(format!("snout-preso-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -446,11 +446,11 @@ mod tests {
     }
 
     #[test]
-    fn numero_do_fim_chega_a_quem_abriu() {
+    fn exit_code_reaches_whoever_opened_it() {
         let shell = std::env::var_os("ComSpec").unwrap();
         let child = Process::start(Path::new(&shell), "/c exit 7").unwrap();
         assert_eq!(end_of(&child), 7);
-        // Este ficaria aberto esperando alguém digitar.
+        // This one would stay open waiting for someone to type.
         let child = Process::start(Path::new(&shell), "/d /c pause").unwrap();
         child.end();
         assert_eq!(end_of(&child), 1);

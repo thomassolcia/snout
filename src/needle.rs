@@ -1,6 +1,6 @@
-//! Um texto procurado dentro de outro, do jeito que a busca pediu: no conteúdo de um arquivo ou numa propriedade dele.
+//! A text searched for inside another, the way the search asked: in the content of a file or in one of its properties.
 //!
-//! Sem pedir nada de especial, maiúsculas e acentos não contam e quem procura é o `memchr`. Só o que pede mais rigor passa por uma expressão.
+//! Without asking for anything special, case and accents do not count and `memchr` does the searching. Only what asks for more rigor goes through an expression.
 
 use crate::fold::{Form, fold_into, folded};
 use crate::how::{Edge, How};
@@ -28,7 +28,7 @@ const FORMS: [Form; 5] = [
 const EDGES: [Option<Edge>; 3] = [None, Some(Edge::Name), Some(Edge::Word)];
 
 impl Needle {
-    /// O primeiro `None` quer dizer que a expressão não faz sentido, e o de dentro que não há o que procurar.
+    /// The first `None` means the expression makes no sense, and the inner one that there is nothing to search for.
     pub fn new(text: &str, how: &How) -> Option<Option<Self>> {
         let needle = Self {
             text: text.to_owned(),
@@ -41,7 +41,7 @@ impl Needle {
             Regex::new(text, needle.form)?;
             return Some((!text.is_empty()).then_some(needle));
         }
-        // Um acento solto some na comparação, e procurar nada acharia tudo.
+        // A lone accent disappears in the comparison, and searching for nothing would find everything.
         let has_letters = text.chars().any(|c| needle.form.code(c.into()).is_some());
         if !has_letters {
             return Some(None);
@@ -52,7 +52,7 @@ impl Needle {
         Some(Some(needle))
     }
 
-    /// O mesmo texto, que precisa ser tudo o que há.
+    /// The same text, which has to be all there is.
     pub fn whole(self) -> Self {
         Self {
             start: Some(Edge::Name),
@@ -76,7 +76,7 @@ impl Needle {
         }
         let look = |edge, name, word, is_word: bool| match edge {
             Some(Edge::Name) => Some(name),
-            // Onde o próprio texto já não é uma letra, a palavra acaba nele.
+            // Where the text itself is no longer a letter, the word ends there.
             Some(Edge::Word) if is_word => Some(word),
             _ => None,
         };
@@ -91,7 +91,7 @@ impl Needle {
         Regex::literal(&self.text, edges, self.form)
     }
 
-    /// Se ele está neste texto. `None` se a expressão deu trabalho demais para se saber.
+    /// Whether it is in this text. `None` if the expression took too much work to find out.
     pub fn is_in(&self, text: &str) -> Option<bool> {
         if self.is_simple() {
             let (text, wanted) = (folded(text.as_bytes()), folded(self.text.as_bytes()));
@@ -128,7 +128,7 @@ impl Needle {
     }
 }
 
-/// Quantos bytes do fim são o começo de uma letra que continua no pedaço seguinte.
+/// How many bytes at the end are the start of a character that continues in the next chunk.
 pub fn cut_letter(raw: &[u8]) -> usize {
     let tail = &raw[raw.len().saturating_sub(3)..];
     let Some(at) = tail.iter().rposition(|b| *b >= 0xC0) else {
@@ -143,10 +143,10 @@ pub fn cut_letter(raw: &[u8]) -> usize {
     if here < wanted { here } else { 0 }
 }
 
-/// Um que passa por uma expressão, com o ponto em que ela está na linha de agora. Num texto grande, `^` e `$` são o começo e o fim de cada linha, e nada passa de uma para a outra.
+/// One that goes through an expression, with the point it has reached in the current line. In a long text, `^` and `$` are the start and end of each line, and nothing crosses from one to the next.
 struct Careful {
     at: usize,
-    /// Se nada nele fala do começo ou do fim de uma linha. Só o leitor de PDFs do Linux pergunta.
+    /// Whether nothing in it talks about the start or the end of a line. Only the Linux PDF reader asks.
     #[cfg_attr(not(any(unix, test)), expect(dead_code))]
     is_flat: bool,
     regex: Rc<Regex>,
@@ -154,15 +154,15 @@ struct Careful {
     place: Place,
 }
 
-/// Vários textos procurados numa passada só, com o arquivo chegando aos pedaços.
+/// Several texts searched for in a single pass, with the file arriving in chunks.
 pub struct Hunt {
     simple: Vec<(usize, Finder<'static>)>,
     careful: Vec<Careful>,
     found: Vec<bool>,
-    /// O fim do pedaço anterior, já na forma comparável, para um texto partido entre dois também ser achado.
+    /// The end of the previous chunk, already in comparable form, so a text split between two is found too.
     text: Vec<u8>,
     longest: usize,
-    /// O começo de uma letra que ficou partida entre dois pedaços.
+    /// The start of a character that was split between two chunks.
     cut: Vec<u8>,
 }
 
@@ -199,7 +199,7 @@ impl Hunt {
         self.found.iter().all(|found| *found)
     }
 
-    /// Outra procura pelos mesmos textos, para um arquivo em que o fim da linha não quer dizer nada. O que depende das linhas fica de fora dela.
+    /// Another search for the same texts, for a file in which the end of a line means nothing. What depends on lines is left out of it.
     #[cfg(any(unix, test))]
     pub fn flat(&self) -> Self {
         let careful = self.careful.iter().filter(|one| one.is_flat);
@@ -219,7 +219,7 @@ impl Hunt {
         }
     }
 
-    /// Fica também com o que a outra achou.
+    /// Also keeps what the other one found.
     #[cfg(any(unix, test))]
     pub fn join(&mut self, other: &Self) {
         for (found, other) in self.found.iter_mut().zip(&other.found) {
@@ -227,7 +227,7 @@ impl Hunt {
         }
     }
 
-    /// Mais um pedaço do texto. Devolve se ainda falta achar algum.
+    /// One more chunk of the text. Returns whether there is still something to find.
     pub fn see(&mut self, text: &[u8]) -> bool {
         let whole = text.len() - cut_letter(text);
         if self.cut.is_empty() {
@@ -246,7 +246,7 @@ impl Hunt {
             let old = self.text.len();
             self.text
                 .drain(..old.saturating_sub(self.longest.saturating_sub(1)));
-            // Quase todo texto grande é só de letras simples, e aí dá para baixar todas de uma vez.
+            // Almost every long text is only simple letters, and then they can all be lowercased at once.
             if text.is_ascii() {
                 let start = self.text.len();
                 self.text.extend(text);
@@ -276,7 +276,7 @@ impl Hunt {
         }
     }
 
-    /// Quais foram achados. `None` se algum não foi e a expressão dele cansou antes do fim: aí não se sabe.
+    /// Which ones were found. `None` if some was not and its expression gave up before the end: then it is not known.
     pub fn end(mut self) -> Option<Vec<bool>> {
         let cut = std::mem::take(&mut self.cut);
         self.look(&cut);
@@ -316,7 +316,7 @@ mod tests {
 
     fn needle(text: &str, how: How) -> Needle {
         let needle = Needle::new(text, &how).unwrap_or_else(|| panic!("{text}"));
-        needle.unwrap_or_else(|| panic!("{text} não pede nada"))
+        needle.unwrap_or_else(|| panic!("{text} asks for nothing"))
     }
 
     fn all() -> [(
@@ -373,7 +373,7 @@ mod tests {
                 &["Rio"],
                 &["o rio", "rio "],
             ),
-            // Um curinga aqui é só uma letra.
+            // A wildcard here is just a character.
             ("a*b", How { case: true, ..how }, &["a*b"], &["axb"]),
             (
                 r"^nota \d+$",
@@ -385,12 +385,12 @@ mod tests {
     }
 
     #[test]
-    fn cada_jeito_acha_o_que_promete_num_texto_curto() {
+    fn each_way_finds_what_it_promises_in_a_short_text() {
         for (text, how, yes, no) in all() {
             let needle = needle(text, how);
             for (texts, wanted) in [(yes, true), (no, false)] {
                 for given in texts {
-                    assert_eq!(needle.is_in(given), Some(wanted), "{text} em {given}");
+                    assert_eq!(needle.is_in(given), Some(wanted), "{text} in {given}");
                 }
             }
             let mut raw = Vec::new();
@@ -411,9 +411,9 @@ mod tests {
         assert_eq!(Needle::new("\u{301}", &How::default()), Some(None));
     }
 
-    /// Onde um pedaço acaba e o outro começa é acaso, e não pode mudar o que se acha.
+    /// Where one chunk ends and the next begins is chance, and cannot change what is found.
     #[test]
-    fn pedacos_de_qualquer_tamanho_dao_a_mesma_resposta() {
+    fn chunks_of_any_size_give_the_same_answer() {
         for (text, how, yes, no) in all() {
             let needle = needle(text, how);
             for (texts, wanted) in [(yes, true), (no, false)] {
@@ -424,16 +424,16 @@ mod tests {
                         for piece in page.as_bytes().chunks(size) {
                             hunt.see(piece);
                         }
-                        assert_eq!(hunt.end(), Some(vec![wanted]), "{text} em {given}, {size}");
+                        assert_eq!(hunt.end(), Some(vec![wanted]), "{text} in {given}, {size}");
                     }
                 }
             }
         }
     }
 
-    /// Uma expressão que cansou não sabe se o texto está lá, e dizer que não está seria mentira.
+    /// An expression that gave up does not know whether the text is there, and saying it is not would be a lie.
     #[test]
-    fn expressao_cansada_nao_responde_que_nao_tem() {
+    fn exhausted_expression_does_not_answer_no() {
         let how = How {
             regex: true,
             ..How::default()

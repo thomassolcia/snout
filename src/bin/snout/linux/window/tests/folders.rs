@@ -1,4 +1,4 @@
-//! A árvore de pastas: o campo e ela dizem sempre a mesma pasta.
+//! The folder tree: the field and the tree always say the same folder.
 
 use super::super::super::branches::Root;
 use super::super::folders::{Arrival, Part};
@@ -28,12 +28,12 @@ fn branches(names: &[&str]) -> Vec<Branch> {
     names.iter().map(branch).collect()
 }
 
-/// Uma janela com a árvore aberta e os começos dela já no lugar.
+/// A window with the tree open and its starting points already in place.
 fn planted(name: &str) -> Stage {
     let home = TestKey::new(name);
     Tastes::keep(&home.0, Taste::Folders, true).unwrap();
     let mut stage = Stage::at(home, name, 5);
-    // A leitura de verdade deste computador chega por outro caminho, e aqui não é ouvida.
+    // The real read of this computer arrives by another path, and isn't heard here.
     let all = vec![
         root("/casa/ana/", true),
         root("/", false),
@@ -53,7 +53,7 @@ fn lines(stage: &Stage) -> Vec<String> {
     tree.lines.iter().map(line).collect()
 }
 
-/// A resposta do pedido que uma linha fez ao se abrir.
+/// The answer to the request a line made when it opened.
 fn grow(stage: &mut Stage, at: usize, names: &[&str]) {
     let id = stage.window.folders.as_ref().unwrap().lines[at].id;
     stage.hear(News::Folders(Arrival::Level(id, branches(names), 0)));
@@ -70,14 +70,14 @@ fn row(stage: &Stage, at: usize) -> Area {
     Area::new(tree.x + 100, tree.y + high * at as i32, 20, high)
 }
 
-/// A seta de uma linha sem nenhuma acima dela.
+/// The arrow of a line with none above it.
 fn arrow(stage: &Stage, at: usize) -> Area {
     let (area, side) = (row(stage, at), stage.window.px(SYMBOL));
     Area::new(stage.window.px(TIGHT), area.y, side, area.h)
 }
 
 #[test]
-fn clicar_numa_pasta_escreve_o_caminho_e_a_primeira_solta() {
+fn clicking_a_folder_writes_the_path_and_the_first_unpins() {
     let mut stage = planted("arvore-clique");
     let all = [text().all_folders, "ana", "", "pen"];
     assert_eq!(lines(&stage), all);
@@ -89,7 +89,7 @@ fn clicar_numa_pasta_escreve_o_caminho_e_a_primeira_solta() {
         (chosen(&stage).as_deref(), stage.window.focus),
         (Some("ana"), Focus::Folders)
     );
-    // A seta abre sem mudar a busca.
+    // The arrow opens without changing the search.
     stage.click(arrow(&stage, 1));
     grow(&mut stage, 1, &["Fotos/", "Meus vídeos", ".config"]);
     assert_eq!(stage.window.field.text, "praia /casa/ana/ ");
@@ -101,7 +101,7 @@ fn clicar_numa_pasta_escreve_o_caminho_e_a_primeira_solta() {
     assert_eq!(stage.window.field.text, "praia \"/casa/ana/Meus vídeos/\" ");
     stage.click(row(&stage, 0));
     assert_eq!(stage.window.field.text, "praia ");
-    // Dois cliques abrem e fecham.
+    // Two clicks open and close.
     let area = row(&stage, 1);
     stage.click(area);
     stage.click(area);
@@ -109,20 +109,20 @@ fn clicar_numa_pasta_escreve_o_caminho_e_a_primeira_solta() {
 }
 
 #[test]
-fn escrever_uma_pasta_leva_a_arvore_ate_ela() {
+fn typing_a_folder_takes_the_tree_to_it() {
     let mut stage = planted("arvore-segue");
     stage.window.write("praia /casa/ana/Fotos/2024/ ");
     assert_eq!(chosen(&stage).as_deref(), Some(text().all_folders));
     grow(&mut stage, 1, &["Docs", "Fotos/"]);
-    // O nível seguinte já foi pedido.
+    // The next level has already been asked for.
     grow(&mut stage, 3, &["2023", "2024"]);
     assert_eq!(chosen(&stage).as_deref(), Some("2024"));
-    // Um nome só com outras maiúsculas é outra pasta, e nenhuma fica marcada.
+    // A name with only the case changed is another folder, and none gets marked.
     stage.window.write("/casa/ana/fotos/ ");
     assert_eq!(chosen(&stage), None);
     stage.window.write("praia");
     assert_eq!(chosen(&stage).as_deref(), Some(text().all_folders));
-    // Fechar um nível deixa a marca na linha dele, e a busca como está.
+    // Closing a level leaves the mark on its line, and the search as it is.
     stage.window.write("/casa/ana/Fotos/2023/");
     stage.window.toggle_folder(1);
     assert_eq!(chosen(&stage).as_deref(), Some("ana"));
@@ -132,7 +132,7 @@ fn escrever_uma_pasta_leva_a_arvore_ate_ela() {
 }
 
 #[test]
-fn setas_andam_pela_arvore_e_nao_mexem_nos_arquivos() {
+fn arrows_move_through_the_tree_and_leave_files_alone() {
     let mut stage = planted("arvore-teclas");
     stage.window.choice.only_at(2);
     stage.window.settle();
@@ -151,7 +151,7 @@ fn setas_andam_pela_arvore_e_nao_mexem_nos_arquivos() {
     let here = tree.focused().unwrap();
     assert_eq!((&*here.name, here.level), ("ana", Some(1)));
     assert_ne!(here.states & super::super::tree::is::EXPANDED, 0);
-    // Um Delete aqui apagaria o que está escolhido na lista.
+    // A Delete here would erase what is selected in the list.
     stage.window.wishes.clear();
     stage.key(key::DEL);
     assert!(stage.window.panel.is_none());
@@ -167,7 +167,7 @@ fn setas_andam_pela_arvore_e_nao_mexem_nos_arquivos() {
 }
 
 #[test]
-fn pendrive_que_chega_entra_e_os_abertos_continuam() {
+fn arriving_usb_stick_comes_in_and_open_folders_stay() {
     let mut stage = planted("arvore-discos");
     stage.window.toggle_folder(1);
     grow(&mut stage, 1, &["Fotos"]);
@@ -178,13 +178,13 @@ fn pendrive_que_chega_entra_e_os_abertos_continuam() {
     ];
     stage.hear(News::Folders(Arrival::Roots(all)));
     assert_eq!(lines(&stage)[1..], ["ana", "·Fotos", "", "novo"]);
-    // Uma resposta para uma linha que já saiu não entra em lugar nenhum.
+    // An answer for a line that is already gone doesn't go anywhere.
     stage.hear(News::Folders(Arrival::Level(4, branches(&["Nada"]), 0)));
     assert_eq!(lines(&stage).len(), 5);
 }
 
 #[test]
-fn nivel_grande_diz_quantas_faltam_e_a_arvore_rola() {
+fn large_level_says_how_many_are_missing_and_tree_scrolls() {
     let mut stage = planted("arvore-grande");
     stage.window.toggle_folder(1);
     let names: Vec<String> = (0..200).map(|at| format!("pasta {at}")).collect();
@@ -195,7 +195,7 @@ fn nivel_grande_diz_quantas_faltam_e_a_arvore_rola() {
     let rest = &tree.lines[202];
     assert_eq!(rest.part, Part::Rest);
     assert!(rest.name.contains("200") && !rest.name.contains('*'));
-    // A roda em cima dela não mexe na lista.
+    // The wheel over it doesn't touch the list.
     stage.point(row(&stage, 3));
     let top = stage.window.top;
     stage.hear(News::Wheel(3.0));
@@ -203,7 +203,7 @@ fn nivel_grande_diz_quantas_faltam_e_a_arvore_rola() {
         (stage.window.seen_folders().start, stage.window.top),
         (3, top)
     );
-    // A linha que só conta quantas faltam é pulada.
+    // The line that only counts how many are missing is skipped.
     stage.window.focus = Focus::Folders;
     stage.window.pick_folder(201);
     assert!(stage.window.seen_folders().contains(&201));
@@ -214,7 +214,7 @@ fn nivel_grande_diz_quantas_faltam_e_a_arvore_rola() {
 }
 
 #[test]
-fn arvore_divide_a_janela_e_some_na_estreita() {
+fn tree_shares_the_window_and_hides_when_narrow() {
     let mut stage = planted("arvore-lugar");
     let places = &stage.window.places;
     assert_eq!(
@@ -223,7 +223,7 @@ fn arvore_divide_a_janela_e_some_na_estreita() {
     );
     assert_eq!(places.columns[0].1.x, 240);
     assert_eq!(places.list.right(), places.foot.w);
-    // A borda muda a largura, e a lista nunca fica espremida.
+    // The edge changes the width, and the list is never squeezed.
     let edge = Area::new(places.tree.right() - 4, places.tree.y + 200, 1, 1);
     stage.point(edge);
     stage.hear(News::Press(Button::Left));
@@ -237,15 +237,15 @@ fn arvore_divide_a_janela_e_some_na_estreita() {
     stage.hear(News::Size(0, LEAST_SIZE.0, 500));
     assert_eq!(stage.window.places.tree.w, 0);
     assert_eq!(stage.window.focus, Focus::Field);
-    // Desligar tira a árvore da memória.
+    // Turning it off removes the tree from memory.
     stage.hear(News::Size(0, 1200, 600));
     stage.window.run(Command::Taste(Taste::Folders));
     assert!(stage.window.folders.is_none() && stage.window.places.tree.w == 0);
 }
 
-/// A leitura de verdade, deste computador, do pedido à linha na tela.
+/// The real read, of this computer, from the request to the line on screen.
 #[test]
-fn pasta_de_verdade_aparece_dentro_da_raiz() {
+fn real_folder_appears_inside_the_root() {
     let mut stage = planted("arvore-real");
     while stage.letters.try_recv().is_ok() {}
     stage.window.write("/usr/share/ ");
@@ -257,5 +257,5 @@ fn pasta_de_verdade_aparece_dentro_da_raiz() {
             return;
         }
     }
-    panic!("a árvore parou em {:?}", chosen(&stage));
+    panic!("the tree stopped at {:?}", chosen(&stage));
 }

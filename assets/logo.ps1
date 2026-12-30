@@ -1,8 +1,8 @@
-﻿# Desenha o ícone do Snout no VectorCraft e grava snout.svg (o original, para abrir e mexer), snout.png e snout.ico.
-# É um focinho de gato em quatro formas e três cores: o pelo âmbar, as bochechas claras, o sinal que junta nariz e boca, e os bigodes.
-# O âmbar vai até a borda de propósito, para o contorno aparecer inteiro tanto em fundo claro quanto em fundo escuro.
+﻿# Draws the Snout icon in VectorCraft and saves snout.svg (the original, to open and edit), snout.png and snout.ico.
+# It is a cat snout in four shapes and three colors: the amber fur, the light cheeks, the mark that joins nose and mouth, and the whiskers.
+# The amber goes all the way to the edge on purpose, so that the outline shows whole on both light and dark backgrounds.
 param(
-    [string]$Saida = $PSScriptRoot,
+    [string]$Out = $PSScriptRoot,
     [string]$VectorCraft = 'C:\Program Files\ArtCraft\VectorCraft\vectorcraft-cli.exe'
 )
 $ErrorActionPreference = 'Stop'
@@ -11,10 +11,10 @@ $dark = '#1B1A18'
 $amber = '#F2B33D'
 $cream = '#FFF3DC'
 
-# --- Medidas
-# Só a metade direita é desenhada; a esquerda é o espelho dela. O desenho grande usa a folha de 512, e os pequenos usam o próprio pixel como unidade.
-# A bochecha é um círculo que só se inclina para o nariz em cima, e a boca corre por esse mesmo círculo. O contorno claro passa 4 para dentro do traço, para não sobrar um fio âmbar entre os dois.
-# Os bigodes saem todos do mesmo ponto, no eixo do rosto. Cada um é: início, raio do início, fim, raio do fim.
+# --- Measures
+# Only the right half is drawn; the left is its mirror. The large drawing uses a sheet of 512, and the small ones use the pixel itself as the unit.
+# The cheek is a circle that leans toward the nose only at the top, and the mouth runs along that same circle. The light outline goes 4 into the stroke, so that no amber thread is left between the two.
+# The whiskers all come from the same point, on the axis of the face. Each one is: start, radius at the start, end, radius at the end.
 $large = @{
     side = 512
     cheeks = 'M256,154 L306,154 C370,154 423.3,180.1 447.7,209.2 A104,104 0 0 1 368,380 A104,104 0 0 1 277.9,328 L256,328'
@@ -23,7 +23,7 @@ $large = @{
     whiskers = @(@(392, 246, 12, 489, 226.6, 7), @(392, 294, 12, 491, 308.6, 7))
 }
 
-# De 16 a 32 pixels o desenho é outro: filtro de dois pixels e bordas retas caindo em pixel inteiro. Em 16 e 20 não há bigodes, que ali se embolariam com o nariz, e as bochechas ocupam o lugar deles. Em 24 eles ficam na horizontal, com um pixel de espessura.
+# From 16 to 32 pixels the drawing is another one: a two-pixel philtrum and straight edges that land on whole pixels. At 16 and 20 there are no whiskers, which would get tangled with the nose, and the cheeks take their place. At 24 they are horizontal, one pixel thick.
 $small = @(
     @{
         side = 16
@@ -53,18 +53,18 @@ $small = @(
     }
 )
 
-# --- Geometria
+# --- Geometry
 
 function Format-Point([double]$x, [double]$y) { [string]::Format($invariant, '{0:0.###},{1:0.###}', $x, $y) }
 
-# Fecha a metade direita com o espelho dela, num caminho só, para não sobrar emenda no eixo. Entende M, L, C e A absolutos.
+# Closes the right half with its mirror, in a single path, so that no seam is left on the axis. Understands absolute M, L, C and A.
 function Join-Mirror([string]$half, [double]$side) {
     $points = New-Object Collections.Generic.List[object]
     $back = ''
     foreach ($m in [regex]::Matches($half, '([MLCA])([^MLCA]*)')) {
         $n = @([regex]::Matches($m.Groups[2].Value, '-?\d+(?:\.\d+)?') | ForEach-Object { [double]::Parse($_.Value, $invariant) })
         $kind = $m.Groups[1].Value
-        # Um arco lido ao contrário e espelhado troca de sentido duas vezes, então o sentido fica igual.
+        # An arc read backwards and mirrored changes direction twice, so the direction stays the same.
         if ($kind -eq 'A') { $points.Add(@{ kind = "A$($n[0].ToString($invariant)),$($n[1].ToString($invariant)) 0 0 $($n[4]) "; xy = $n[5..6] }) }
         else { $points.Add(@{ kind = $kind; xy = $n }) }
     }
@@ -77,7 +77,7 @@ function Join-Mirror([string]$half, [double]$side) {
     "$half$back Z"
 }
 
-# Meia boca, continuando do ponto onde o nariz para. A borda de dentro é o círculo da bochecha; a de fora é outro círculo, deslocado o bastante para o traço afinar até a ponta.
+# Half a mouth, going on from where the nose stops. The inner edge is the circle of the cheek; the outer one is another circle, shifted enough for the stroke to thin out to the tip.
 function New-Mouth($m, [double]$axis) {
     $end = $m.angle * [math]::PI / 180
     $tilt = ([math]::PI + $end) / 2 + [math]::PI / 2
@@ -91,7 +91,7 @@ function New-Mouth($m, [double]$axis) {
     " A$r,$r 0 0 0 $inside A$c,$c 0 0 1 $outside A$o,$o 0 0 1 $meet"
 }
 
-# Traço reto de pontas redondas que afina de um raio ao outro.
+# A straight stroke with round ends that thins out from one radius to the other.
 function New-Whisker([double]$x1, [double]$y1, [double]$r1, [double]$x2, [double]$y2, [double]$r2) {
     $length = [math]::Sqrt(($x2 - $x1) * ($x2 - $x1) + ($y2 - $y1) * ($y2 - $y1))
     $nx = ($y1 - $y2) / $length; $ny = ($x2 - $x1) / $length
@@ -99,7 +99,7 @@ function New-Whisker([double]$x1, [double]$y1, [double]$r1, [double]$x2, [double
     "M$(Format-Point ($x1 + $nx * $r1) ($y1 + $ny * $r1)) A$a,$a 0 0 1 $(Format-Point ($x1 - $nx * $r1) ($y1 - $ny * $r1)) L$(Format-Point ($x2 - $nx * $r2) ($y2 - $ny * $r2)) A$b,$b 0 0 1 $(Format-Point ($x2 + $nx * $r2) ($y2 + $ny * $r2)) Z"
 }
 
-# Superelipse de expoente 5 com oito nós: a curva entra no canto aos poucos, sem o degrau de um retângulo arredondado. As constantes são o melhor ajuste, com erro abaixo de um décimo de pixel em 512.
+# A superellipse of exponent 5 with eight nodes: the curve enters the corner little by little, without the step of a rounded rectangle. The constants are the best fit, with an error below a tenth of a pixel at 512.
 function New-Squircle([double]$side) {
     $h = $side / 2; $s = 0.87055 * $h; $a = 0.486 * $h; $b = 0.1986 * $h / [math]::Sqrt(2)
     $half = "M$(Format-Point $h 0) C$(Format-Point ($h + $a) 0) $(Format-Point ($h + $s - $b) ($h - $s - $b)) $(Format-Point ($h + $s) ($h - $s))"
@@ -111,7 +111,7 @@ function New-Squircle([double]$side) {
 
 # --- VectorCraft
 
-# Cada passo é uma linha de JSON; "$3.id" é o resultado do passo 3.
+# Each step is a line of JSON; "$3.id" is the result of step 3.
 function Invoke-Drawing($drawing, [object[]]$exports) {
     $steps = New-Object Collections.Generic.List[string]
     $add = { param($command, $params) $steps.Add((ConvertTo-Json @{ command = $command; params = $params } -Depth 8 -Compress)); $steps.Count - 1 }
@@ -129,30 +129,30 @@ function Invoke-Drawing($drawing, [object[]]$exports) {
     }
     $side = $drawing.side
     [void](& $add 'file.new' @{ name = 'Snout'; width = $side; height = $side; units = 'Pixels'; colorMode = 'rgb'; backgroundContents = 'transparent'; created = $null })
-    [void](& $shape 'pelo' (New-Squircle $side) $amber)
-    if ($drawing.cheeks) { [void](& $shape 'bochechas' (Join-Mirror $drawing.cheeks $side) $cream) }
-    [void](& $shape 'nariz-e-boca' (Join-Mirror ($drawing.nose + (New-Mouth $drawing.mouth ($side / 2))) $side) $dark)
+    [void](& $shape 'fur' (New-Squircle $side) $amber)
+    if ($drawing.cheeks) { [void](& $shape 'cheeks' (Join-Mirror $drawing.cheeks $side) $cream) }
+    [void](& $shape 'nose-and-mouth' (Join-Mirror ($drawing.nose + (New-Mouth $drawing.mouth ($side / 2))) $side) $dark)
     if ($drawing.whiskers) {
-        # Um lado é espelhado pelo programa, e os quatro viram uma forma só.
-        $right = @(foreach ($whisker in $drawing.whiskers) { & $shape 'bigode' (New-Whisker @whisker) $dark })
+        # The program mirrors one side, and the four become a single shape.
+        $right = @(foreach ($whisker in $drawing.whiskers) { & $shape 'whisker' (New-Whisker @whisker) $dark })
         $left = & $add 'object.reflect' @{ ids = $right; axis = 'vertical'; origin = @(($side / 2), ($side / 2)); copy = $true }
         $all = $right + @(for ($i = 0; $i -lt $right.Count; $i++) { "`$$left.ids.$i" })
         $joined = & $add 'object.pathfinder.unite' @{ ids = $all; precision = 0.001 }
-        & $paint "`$$joined.ids.0" 'bigodes' $dark
+        & $paint "`$$joined.ids.0" 'whiskers' $dark
     }
     foreach ($export in $exports) {
         $params = @{ path = $export.path }
         if ($export.size) { $params.scale = $export.size / $side; $params.background = 'transparent' } else { $params.decimals = 2; $params.metadata = $false }
         [void](& $add 'document.export' $params)
     }
-    $file = Join-Path $work "passos-$side.jsonl"
+    $file = Join-Path $work "steps-$side.jsonl"
     [IO.File]::WriteAllLines($file, $steps, (New-Object Text.UTF8Encoding $false))
     $answer = & $VectorCraft run --commands $file
-    if ($LASTEXITCODE) { throw "O VectorCraft não terminou o desenho de $side. $answer" }
+    if ($LASTEXITCODE) { throw "VectorCraft did not finish the drawing of $side. $answer" }
 }
 
-New-Item -ItemType Directory -Force $Saida | Out-Null
-$Saida = (Resolve-Path $Saida).Path
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
 $work = Join-Path $env:TEMP "snout-logo-$PID"
 New-Item -ItemType Directory $work | Out-Null
 try {
@@ -162,7 +162,7 @@ try {
     Invoke-Drawing $large $exports
     foreach ($drawing in $small) { Invoke-Drawing $drawing @(@{ path = "$work\$($drawing.side).png"; size = $drawing.side }) }
 
-    # O .ico é um índice seguido das imagens em PNG. O lado de 256 é gravado como zero, porque o campo tem um byte só.
+    # An .ico is an index followed by the pictures in PNG. A side of 256 is written as zero, because the field has only one byte.
     $images = foreach ($size in $sizes) { , [IO.File]::ReadAllBytes("$work\$size.png") }
     $out = New-Object IO.MemoryStream
     $writer = New-Object IO.BinaryWriter $out
@@ -176,9 +176,9 @@ try {
         $at += $images[$i].Length
     }
     foreach ($image in $images) { $writer.Write([byte[]]$image) }
-    [IO.File]::WriteAllBytes("$Saida\snout.ico", $out.ToArray())
-    Copy-Item "$work\snout.svg", "$work\snout.png" $Saida
-    foreach ($name in 'snout.svg', 'snout.png', 'snout.ico') { "$name, $([math]::Round((Get-Item "$Saida\$name").Length / 1KB, 1)) KB" }
+    [IO.File]::WriteAllBytes("$Out\snout.ico", $out.ToArray())
+    Copy-Item "$work\snout.svg", "$work\snout.png" $Out
+    foreach ($name in 'snout.svg', 'snout.png', 'snout.ico') { "$name, $([math]::Round((Get-Item "$Out\$name").Length / 1KB, 1)) KB" }
 } finally {
     Remove-Item $work -Recurse -Confirm:$false
 }

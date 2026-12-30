@@ -1,6 +1,6 @@
-//! A tela de opções.
+//! The options dialog.
 //!
-//! Não há um botão de confirmar: cada mudança já vale, e a lista atrás mostra o efeito na hora. As partes são as mesmas do Windows. O que tem uma tela só para si, como a combinação global e as pastas de fora, fica atrás de um botão, e fechar aquela tela traz de volta para cá.
+//! There is no confirm button: each change takes effect at once, and the list behind shows the effect right away. The parts are the same as on Windows. What has a dialog of its own, such as the global shortcut and the excluded folders, is behind a button, and closing that dialog brings you back here.
 
 use super::super::form::{Block, Check, Form, List, Purpose, Sheet, Sheets};
 use super::super::panel::Place;
@@ -10,17 +10,17 @@ use snout::how::Manner;
 use snout::text::Text;
 use snout::units::Units;
 
-/// Um bloco de uma parte. Os títulos são os textos dos menus, quando já há um que serve.
+/// A block of a part. The titles are the menu texts, when there is already one that serves.
 enum Kit {
-    /// Coisas que se ligam e desligam, uma por linha. Cada uma faz o mesmo que a linha do menu.
+    /// Things that are turned on and off, one per line. Each does the same as the menu line.
     Boxes(fn(&Text) -> &'static str, &'static [Command]),
-    /// Uma escolha entre várias, lado a lado.
+    /// A choice among several, side by side.
     Choice(fn(&Text) -> &'static str, &'static [Command]),
-    /// O que tem uma tela só para si, com o comando que a abre.
+    /// What has a dialog of its own, with the command that opens it.
     Another(Command),
 }
 
-/// O que há em cada parte, na ordem de `Text::parts`. Uma opção nova entra aqui, e a tela cresce sozinha se precisar.
+/// What is in each part, in the order of `Text::parts`. A new option goes in here, and the dialog grows on its own if needed.
 const PARTS: [&[Kit]; 6] = [
     &[
         Kit::Another(Command::HotKey),
@@ -122,7 +122,7 @@ impl Window {
         });
     }
 
-    /// Acerta tudo o que a tela mostra, porque uma opção pode mudar outra, e outra janela também.
+    /// Updates everything the dialog shows, because one option may change another, and another window may too.
     pub(super) fn fill_options(&mut self) {
         let Some((at, _)) = self.panel.as_ref().and_then(Panel::section) else {
             return;
@@ -177,7 +177,7 @@ impl Window {
         (out, checks)
     }
 
-    /// O título, o que há na tela e o que o botão diz.
+    /// The title, what is in the dialog and what the button says.
     fn another(&self, command: Command) -> Block {
         let t = text();
         let (title, line) = match command {
@@ -202,7 +202,7 @@ impl Window {
         }
     }
 
-    /// Uma caixa ou uma bolinha apertada.
+    /// A checkbox or a radio button pressed.
     pub(super) fn toggle_option(&mut self, at: usize) {
         let form = self.panel.as_ref().and_then(Panel::as_form);
         let Some((form, sheets)) = form.and_then(|form| Some((form, form.sheets()?))) else {
@@ -211,7 +211,7 @@ impl Window {
         let Some(command) = sheets.commands.get(at).copied() else {
             return;
         };
-        // Escolher de novo o que já vale não muda nada.
+        // Choosing again what is already in effect changes nothing.
         let is_choice = matches!(command, Command::Colors(_) | Command::Units(_));
         if !(is_choice && form.checks[at].is_on) {
             self.run(command);
@@ -227,7 +227,7 @@ impl Window {
         self.place();
     }
 
-    /// Abre a tela de um dos botões por cima desta.
+    /// Opens the dialog of one of the buttons on top of this one.
     pub(super) fn open_over(&mut self, command: Command) {
         self.under.extend(self.panel.take());
         self.run(command);
@@ -236,7 +236,7 @@ impl Window {
         }
     }
 
-    /// Fecha a tela da frente e mostra a que esperava embaixo dela, se há uma.
+    /// Closes the front dialog and shows the one waiting under it, if there is one.
     pub(super) fn back(&mut self) {
         self.panel = self.under.pop();
         self.is_dirty = true;
@@ -244,7 +244,7 @@ impl Window {
         self.place();
     }
 
-    /// As setas nas partes e nas bolinhas, que já escolhem. Devolve se a tecla era para elas.
+    /// The arrows on the parts and on the radio buttons, which already choose. Returns whether the key was meant for them.
     pub(super) fn key_in_options(&mut self, key: &Pressed) -> bool {
         let Some(panel) = &mut self.panel else {
             return false;

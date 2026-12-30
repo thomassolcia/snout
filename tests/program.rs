@@ -1,4 +1,4 @@
-//! Confere os programas já compilados. O ícone e a ficha são montados byte a byte no build.rs, e um erro ali não quebra a compilação: o Windows só deixa de mostrar.
+//! Checks the already compiled programs. The icon and the version info are put together byte by byte in build.rs, and a mistake there doesn't break the build: Windows just stops showing them.
 
 #![cfg(windows)]
 
@@ -36,9 +36,9 @@ const PROGRAMS: [(&str, &str); 3] = [
 ];
 
 #[test]
-fn programas_tem_icone() {
+fn programs_have_an_icon() {
     for (path, _) in PROGRAMS {
-        // SAFETY: o caminho termina em zero, e com índice -1 a chamada só conta os ícones.
+        // SAFETY: the path ends in zero, and with index -1 the call only counts the icons.
         let count = unsafe {
             ExtractIconExW(
                 wide(path).as_ptr(),
@@ -52,14 +52,14 @@ fn programas_tem_icone() {
     }
 }
 
-/// As bibliotecas que o Windows carrega antes de o programa começar, tiradas do próprio arquivo.
+/// The libraries Windows loads before the program starts, taken from the file itself.
 fn libraries(path: &str) -> Vec<String> {
     let raw = std::fs::read(path).unwrap();
     let long = |at: usize| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
     let word = |at: usize| u16::from_le_bytes([raw[at], raw[at + 1]]) as usize;
     let head = long(0x3C) + 24;
     let sections = head + word(head - 4);
-    // Um endereço na memória e o lugar dele no arquivo.
+    // An address in memory and its place in the file.
     let place = |address: usize| {
         let all = (0..word(head - 18)).map(|at| sections + at * 40);
         let mut all =
@@ -67,7 +67,7 @@ fn libraries(path: &str) -> Vec<String> {
         let at = all.next().unwrap();
         address - long(at + 12) + long(at + 20)
     };
-    // A segunda tabela do programa de 64 bits é a das importações, e o nome é o quarto número de cada uma.
+    // The second table of the 64-bit program is the imports one, and the name is the fourth number of each.
     let table = place(long(head + 120));
     let names = (0..)
         .map(|at| long(table + at * 20 + 12))
@@ -79,9 +79,9 @@ fn libraries(path: &str) -> Vec<String> {
     names.map(name).collect()
 }
 
-/// Cada uma ocupa a janela de todo mundo, e estas só servem a quem usa certos recursos.
+/// Each one takes up everyone's window, and these only serve whoever uses certain features.
 #[test]
-fn janela_abre_sem_as_bibliotecas_dos_recursos_raros() {
+fn window_opens_without_the_libraries_of_rare_features() {
     let all = libraries(PROGRAMS[0].0);
     assert!(all.iter().any(|name| name == "user32.dll"), "{all:?}");
     for late in ["bcrypt.dll", "query.dll", "ws2_32.dll"] {
@@ -89,11 +89,11 @@ fn janela_abre_sem_as_bibliotecas_dos_recursos_raros() {
     }
 }
 
-/// A janela invisível deste processo, por onde ele é fechado. Quem roda os testes pode ter o seu próprio Snout esperando a tecla.
+/// The invisible window of this process, through which it is closed. Whoever runs the tests may have their own Snout waiting for the key.
 fn waiter_of(process: u32) -> Option<HWND> {
     let mut window = std::ptr::null_mut();
     loop {
-        // SAFETY: a classe termina em zero, e a janela anterior nula quer dizer começar do início.
+        // SAFETY: the class ends in zero, and a null previous window means start from the beginning.
         unsafe {
             window = FindWindowExW(
                 HWND_MESSAGE,
@@ -111,8 +111,8 @@ fn waiter_of(process: u32) -> Option<HWND> {
 }
 
 #[test]
-fn quem_espera_a_tecla_fica_com_ela_ate_ser_fechado() {
-    // Ctrl+Alt+Shift+F23, que quase nenhum teclado tem.
+fn key_waiter_keeps_the_key_until_closed() {
+    // Ctrl+Alt+Shift+F23, which almost no keyboard has.
     let key = HotKey {
         ctrl: true,
         alt: true,
@@ -132,27 +132,24 @@ fn quem_espera_a_tecla_fica_com_ela_ate_ser_fechado() {
         if let Some(window) = waiter_of(first.id()) {
             break window;
         }
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "não ficou esperando"
-        );
+        assert!(start.elapsed() < Duration::from_secs(10), "it did not wait");
         std::thread::sleep(Duration::from_millis(5));
     };
     assert_eq!(key.check(), Err(Flaw::Taken));
-    // Um segundo processo com a mesma tecla, ou com uma que não serve, não fica por aí.
+    // A second process with the same key, or with one that won't do, doesn't stick around.
     assert!(!open(key.code()).wait().unwrap().success());
     assert!(!open(0).wait().unwrap().success());
-    // SAFETY: a janela é do processo que este teste abriu.
+    // SAFETY: the window belongs to the process this test opened.
     unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
     assert!(first.wait().unwrap().success());
     assert_eq!(key.check(), Ok(()));
 }
 
-/// Abre o programa numa área de trabalho que ninguém vê, para o ícone não aparecer perto do relógio de quem roda os testes, e procura lá a janela de quem espera.
+/// Opens the program on a desktop nobody sees, so the icon doesn't show up in the tray of whoever runs the tests, and looks there for the waiter's window.
 fn on_hidden_desktop(job: impl FnOnce(&dyn Fn(&str) -> OwnedHandle) + Send + 'static) {
     let run = move || {
         let name = wide(&format!("snout-teste-{}", std::process::id()));
-        // SAFETY: os textos terminam em zero e as estruturas têm o tamanho informado. A área de trabalho é desta thread até o fim dela, e some com o último que a usa.
+        // SAFETY: the texts end in zero and the structures have the stated size. The desktop belongs to this thread until it ends, and disappears with the last one using it.
         unsafe {
             let none = std::ptr::null();
             let desktop = CreateDesktopW(
@@ -196,10 +193,10 @@ fn on_hidden_desktop(job: impl FnOnce(&dyn Fn(&str) -> OwnedHandle) + Send + 'st
     std::thread::spawn(run).join().unwrap();
 }
 
-/// Com que número o processo terminou, ou `None` se em dez segundos ele não terminou.
+/// With which number the process ended, or `None` if it didn't end within ten seconds.
 fn end_of(process: &OwnedHandle) -> Option<u32> {
     let mut code = 0;
-    // SAFETY: o processo é nosso, e o número só é preenchido.
+    // SAFETY: the process is ours, and the number is only filled.
     unsafe {
         let ended = WaitForSingleObject(process.as_raw_handle(), 10_000) == WAIT_OBJECT_0;
         GetExitCodeProcess(process.as_raw_handle(), &mut code);
@@ -208,15 +205,18 @@ fn end_of(process: &OwnedHandle) -> Option<u32> {
 }
 
 #[test]
-fn icone_perto_do_relogio_tem_um_dono_so_e_nao_depende_da_combinacao() {
+fn tray_icon_has_one_owner_and_ignores_the_shortcut() {
     on_hidden_desktop(|open| {
         let first = open("--key 0 --icon");
         let start = Instant::now();
         while !hotkey::has_icon() {
-            assert!(start.elapsed() < Duration::from_secs(10), "não ficou lá");
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "it did not stay there"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Ele está lá só pelo ícone, e a tela de opções não pode dizer que há uma combinação valendo.
+        // It is there only for the icon, and the options screen can't say there is a shortcut in effect.
         assert!(hotkey::is_there() && !hotkey::is_waiting());
         assert_eq!(end_of(&open("--key 0 --icon")), Some(1));
         hotkey::stop();
@@ -225,10 +225,10 @@ fn icone_perto_do_relogio_tem_um_dono_so_e_nao_depende_da_combinacao() {
     });
 }
 
-/// O pedido da janela, o processo à parte e o aviso de volta. Só na versão de desenvolvimento dá para trocar a área de trabalho por outra pasta, e a de quem roda os testes não pode encher de atalhos.
+/// The window's request, the separate process and the notice back. Only in the development version can the desktop be swapped for another folder, and that of whoever runs the tests can't fill up with shortcuts.
 #[cfg(debug_assertions)]
 #[test]
-fn atalhos_saem_do_processo_a_parte_e_a_janela_fica_sabendo() {
+fn shortcuts_come_from_separate_process_window_told() {
     const LINK: &str = "3";
     const LINKED: u32 = WM_APP + 5;
     let folder = std::env::temp_dir().join(format!("snout-mesa-{}", std::process::id()));
@@ -245,7 +245,7 @@ fn atalhos_saem_do_processo_a_parte_e_a_janela_fica_sabendo() {
         data.extend(units.iter().flat_map(|u| u.to_le_bytes()));
     }
     let none = std::ptr::null_mut();
-    // SAFETY: uma janela que só recebe mensagens, criada e destruída nesta thread.
+    // SAFETY: a window that only receives messages, created and destroyed on this thread.
     let window = unsafe {
         let (class, name) = (wide("STATIC"), std::ptr::null());
         CreateWindowExW(
@@ -267,14 +267,14 @@ fn atalhos_saem_do_processo_a_parte_e_a_janela_fica_sabendo() {
     let ask = |data: &[u8]| {
         let mut child = Command::new(PROGRAMS[0].0)
             .args(["--folder", LINK, "3", &reply, &reply])
-            .env("SNOUT_MESA", &desktop)
+            .env("SNOUT_DESKTOP", &desktop)
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
         child.stdin.take().unwrap().write_all(data).unwrap();
         let is_good = child.wait().unwrap().success();
         let mut message = MSG::default();
-        // SAFETY: a estrutura só é preenchida.
+        // SAFETY: the structure is only filled.
         let came = unsafe { PeekMessageW(&mut message, window, LINKED, LINKED, PM_REMOVE) };
         (is_good, (came != 0).then_some(message.wParam))
     };
@@ -283,22 +283,22 @@ fn atalhos_saem_do_processo_a_parte_e_a_janela_fica_sabendo() {
     let made: Vec<_> = made.map(|entry| entry.unwrap().path()).collect();
     assert_eq!(made.len(), 2, "{made:?}");
     assert!(made.iter().all(|p| p.extension().unwrap() == "lnk"));
-    // Sem ninguém para receber um atalho, a janela não pode dizer que ele foi criado.
+    // With nobody to receive a shortcut, the window can't say it was created.
     let gone = wide(folder.join("sumiu.txt").to_str().unwrap());
     let gone: Vec<u8> = gone.iter().flat_map(|u| u.to_le_bytes()).collect();
     assert_eq!(ask(&gone), (false, None));
-    // SAFETY: a janela é deste teste.
+    // SAFETY: the window belongs to this test.
     unsafe { DestroyWindow(window) };
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]
-fn programas_tem_ficha_com_nome_e_versao() {
+fn programs_have_version_info_with_name_and_version() {
     let read = |path: &str, name: &str| {
         let path = wide(path);
         let name = wide(&format!(r"\StringFileInfo\040904B0\{name}"));
         let (mut value, mut len) = (std::ptr::null_mut(), 0);
-        // SAFETY: os textos terminam em zero, o buffer tem o tamanho pedido e `value` aponta para dentro dele.
+        // SAFETY: the texts end in zero, the buffer has the requested size and `value` points inside it.
         unsafe {
             let size = GetFileVersionInfoSizeW(path.as_ptr(), std::ptr::null_mut());
             let mut data = vec![0_u8; size as usize];
@@ -320,9 +320,9 @@ fn programas_tem_ficha_com_nome_e_versao() {
     }
 }
 
-/// A página de um PDF é desenhada por um processo à parte, que recebe o caminho pela entrada e devolve a imagem pela saída.
+/// The page of a PDF is drawn by a separate process, which receives the path on its input and returns the image on its output.
 #[test]
-fn programa_desenha_a_pagina_de_um_pdf_e_termina() {
+fn program_draws_a_pdf_page_and_ends() {
     use std::io::Write;
     use std::process::Stdio;
     let run = |path: &str, words: [&str; 4]| {
@@ -336,10 +336,10 @@ fn programa_desenha_a_pagina_de_um_pdf_e_termina() {
         child.stdin.take().unwrap().write_all(&units).unwrap();
         child.wait_with_output().unwrap()
     };
-    let sample = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/duas-paginas.pdf").replace('/', "\\");
+    let sample = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/two-pages.pdf").replace('/', "\\");
     let done = run(&sample, ["--page", "1", "80", "80"]);
     assert!(done.status.success());
-    // A posição, o total e então um BMP de 40 por 80.
+    // The position, the total and then a 40 by 80 BMP.
     let number = |at: usize| u32::from_le_bytes(done.stdout[at..at + 4].try_into().unwrap());
     assert_eq!((number(0), number(4)), (1, 2));
     assert_eq!(&done.stdout[8..10], b"BM");
@@ -348,9 +348,9 @@ fn programa_desenha_a_pagina_de_um_pdf_e_termina() {
     assert!(!gone.status.success() && gone.stdout.is_empty());
 }
 
-/// O que o programa abrir herda dele o silêncio: um leitor que não consegue começar termina com erro em vez de pôr um aviso do Windows na frente da pessoa.
+/// What the program opens inherits the silence from it: a reader that can't start ends with an error instead of putting a Windows warning in front of the user.
 #[test]
-fn erros_do_windows_nao_viram_aviso_na_tela() {
+fn windows_errors_do_not_become_on_screen_warnings() {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::CREATE_DEFAULT_ERROR_MODE;
@@ -364,9 +364,9 @@ fn erros_do_windows_nao_viram_aviso_na_tela() {
             used: *mut u32,
         ) -> i32;
     }
-    // O ProcessDefaultHardErrorMode, em que o primeiro bit ligado quer dizer mostrar os avisos.
+    // ProcessDefaultHardErrorMode, where the first bit set means show the warnings.
     const MODE: i32 = 12;
-    // Quem roda os testes pode já ter desligado os avisos, e o programa não pode depender disso. Como peneira, ele fica esperando a entrada.
+    // Whoever runs the tests may already have turned the warnings off, and the program can't depend on that. As a sieve, it sits waiting for input.
     let mut child = Command::new(PROGRAMS[0].0)
         .arg(snout::sieve::SIEVE)
         .stdin(std::process::Stdio::piped())
@@ -376,7 +376,7 @@ fn erros_do_windows_nao_viram_aviso_na_tela() {
     let start = Instant::now();
     loop {
         let mut mode = u32::MAX;
-        // SAFETY: o processo é deste teste, e o número tem o tamanho informado.
+        // SAFETY: the process belongs to this test, and the number has the stated size.
         let status = unsafe {
             let process = child.as_raw_handle();
             NtQueryInformationProcess(process, MODE, &mut mode, 4, std::ptr::null_mut())
@@ -385,7 +385,7 @@ fn erros_do_windows_nao_viram_aviso_na_tela() {
         if mode & 1 == 0 {
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "modo {mode}");
+        assert!(start.elapsed() < Duration::from_secs(10), "mode {mode}");
         std::thread::sleep(Duration::from_millis(5));
     }
     drop(child.stdin.take());

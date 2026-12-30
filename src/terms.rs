@@ -1,6 +1,6 @@
-//! As palavras que valem no campo de busca, e a leitura das que falam de tamanho, de data, de extensão, de ser arquivo ou pasta e de ter um igual. Quem divide o texto em termos é [`crate::phrase`].
+//! The words that work in the search field, and the reading of the ones about size, date, extension, being a file or a folder and having an equal. What splits the text into terms is [`crate::phrase`].
 //!
-//! `:` não existe em nome de arquivo, então `tamanho:` nunca atrapalha a busca de um nome. As palavras valem em português e em inglês, com o Windows em qualquer idioma: quem vem do Everything já escreve `size:` e `dm:`.
+//! `:` doesn't exist in a file name, so `tamanho:` never gets in the way of searching for a name. The words work in Portuguese and in English, with Windows in any language: whoever comes from Everything already types `size:` and `dm:`.
 
 pub use crate::dates::dates;
 use crate::fold::Form;
@@ -9,23 +9,23 @@ use crate::pattern::Pattern;
 use crate::phrase::{self, Piece, simple};
 use std::ops::Range;
 
-/// O parentesco entre um item e o outro de que o termo fala.
+/// The kinship between an item and the other one the term talks about.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kin {
-    /// O que está direto numa pasta.
+    /// What is directly in a folder.
     Child,
-    /// O que está nela, em qualquer nível.
+    /// What is in it, at any level.
     Descendant,
-    /// A pasta em que o item está.
+    /// The folder the item is in.
     Parent,
-    /// Ela e todas as de cima.
+    /// It and all the ones above.
     Ancestor,
-    /// O que está na mesma pasta, menos o próprio item.
+    /// What is in the same folder, except the item itself.
     Sibling,
 }
 
 impl Kin {
-    /// A palavra mais comum de cada um.
+    /// The most common word for each one.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Child => "contém",
@@ -37,7 +37,7 @@ impl Kin {
     }
 }
 
-/// O que contar entre os parentes.
+/// What to count among the relatives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Within {
     All,
@@ -45,13 +45,13 @@ pub enum Within {
     Folders,
 }
 
-/// Uma palavra da lista de [`crate::local`].
+/// A word from the list of [`crate::local`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Local {
     pub at: u8,
-    /// O valor pode ser um texto, e aí uma expressão regular vale nele.
+    /// The value can be a text, and then a regular expression works in it.
     pub is_text: bool,
-    /// Ou um número ou uma data, com um sinal antes.
+    /// Or a number or a date, with a sign before it.
     pub compares: bool,
 }
 
@@ -61,53 +61,53 @@ pub enum What {
     Modified,
     Created,
     Accessed,
-    /// Quando o Snout viu a última mudança.
+    /// When Snout saw the last change.
     Seen,
     Attributes,
     Files,
     Folders,
     Extension,
     Repeated,
-    /// Arquivos que não têm outro igual.
+    /// Files that have no other equal.
     Unique,
-    /// Só o primeiro de cada grupo de iguais.
+    /// Only the first of each group of equals.
     Distinct,
-    /// Quantos iguais há ao todo: a conta, o mínimo e o máximo.
+    /// How many equals there are in all: the count, the minimum and the maximum.
     Copies,
     CopiesFrom,
     CopiesUpTo,
-    /// A pasta em que um dos iguais precisa estar.
+    /// The folder where one of the equals must be.
     CopyIn,
-    /// Quantos aparecem de cada grupo de iguais.
+    /// How many of each group of equals show.
     PerGroup,
-    /// Quantas letras o nome tem.
+    /// How many characters the name has.
     Length,
-    /// Quantas letras o caminho inteiro tem.
+    /// How many characters the whole path has.
     Reach,
-    /// Quantas pastas há acima do item.
+    /// How many folders there are above the item.
     Depth,
-    /// Só o que está direto numa pasta.
+    /// Only what is directly in a folder.
     Inside,
-    /// Tudo o que há abaixo dela.
+    /// Everything below it.
     Under,
-    /// Itens que têm como parente o que o termo seguinte acha.
+    /// Items that have as a relative what the following term finds.
     Kin(Kin),
-    /// Quantos parentes o item tem.
+    /// How many relatives the item has.
     Among(Kin, Within),
-    /// Quantos dos achados aparecem.
+    /// How many of the hits show.
     Count,
-    /// O que a coluna Tipo diz.
+    /// What the Type column says.
     Type,
-    /// Um nome entre vários.
+    /// One name among several.
     List,
-    /// O que só se sabe abrindo o arquivo, e que por isso o serviço nunca responde.
+    /// What is only known by opening the file, and which for that reason the service never answers.
     Local(Local),
-    /// Uma palavra seguida de `:` que não é nenhuma das conhecidas. Nome nenhum tem isso, então só pode ser um engano.
+    /// A word followed by `:` that is none of the known ones. No name has that, so it can only be a mistake.
     Unknown,
 }
 
 impl What {
-    /// O valor é um número ou uma data, e o `<` e o `>` antes dele são comparações.
+    /// The value is a number or a date, and the `<` and `>` before it are comparisons.
     pub(crate) fn compares(self) -> bool {
         matches!(
             self,
@@ -125,7 +125,7 @@ impl What {
         )
     }
 
-    /// O valor pode ser uma expressão regular.
+    /// The value can be a regular expression.
     pub(crate) fn takes_regex(self) -> bool {
         matches!(
             self,
@@ -134,28 +134,28 @@ impl What {
     }
 }
 
-/// No que dois arquivos precisam ser iguais para um ser a repetição do outro, um bit para cada coisa.
+/// What two files must be equal in for one to be a duplicate of the other, one bit for each thing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Same(u16);
 
 impl Same {
     pub const NAME: Self = Self(1);
     pub const SIZE: Self = Self(2);
-    /// O nome sem a extensão.
+    /// The name without the extension.
     pub const PART: Self = Self(4);
     pub const EXTENSION: Self = Self(8);
     pub const MODIFIED: Self = Self(16);
     pub const CREATED: Self = Self(32);
     pub const ACCESSED: Self = Self(64);
     pub const ATTRIBUTES: Self = Self(128);
-    /// A pasta em que os dois estão.
+    /// The folder both are in.
     pub const FOLDER: Self = Self(256);
-    /// Tudo o que não sai do nome.
+    /// Everything that doesn't come from the name.
     pub const DATA: Self = Self(2 | 16 | 32 | 64 | 128 | 256);
-    /// O nome e o tamanho, que é o que `repetidos:` compara sem mais nada escrito.
+    /// The name and the size, which is what `repetidos:` compares with nothing else written.
     pub const USUAL: Self = Self(1 | 2);
 
-    /// Os primeiros são os que [`Same::plain`] escreve.
+    /// The first ones are the ones [`Same::plain`] writes.
     const NAMES: [(&str, Self); 35] = [
         ("nome", Self::NAME),
         ("tamanho", Self::SIZE),
@@ -194,7 +194,7 @@ impl Same {
         ("atributo", Self::ATTRIBUTES),
     ];
 
-    /// As palavras do Everything, que sem mais nada comparam só o nome.
+    /// Everything's words, which with nothing else compare only the name.
     const BY_NAME: [&str; 6] = [
         "dupe",
         "finddupes",
@@ -216,13 +216,13 @@ impl Same {
         Self::NAMES.iter().find(|n| n.0 == name).map(|n| n.1)
     }
 
-    /// O que já diz uma palavra como `sizedupe` ou `dupesize`.
+    /// What a word like `sizedupe` or `dupesize` already says.
     fn implied(word: &str) -> Option<Self> {
         let rest = word.strip_suffix("dupe").or(word.strip_prefix("dupe"));
         Self::named(rest?)
     }
 
-    /// O que a palavra `word` pede com este valor. `None` se ele não fizer sentido.
+    /// What the word `word` asks for with this value. `None` if it makes no sense.
     pub(crate) fn read(word: &str, value: &str) -> Option<Self> {
         let known = |name: &str| Self::named(&name.replace('-', ""));
         let parts = value.split([';', ',']).filter(|part| !part.is_empty());
@@ -239,7 +239,7 @@ impl Same {
         })
     }
 
-    /// Sempre igual para o mesmo pedido, seja como for que ele tenha sido escrito.
+    /// Always the same for the same request, however it was written.
     pub(crate) fn plain(self) -> String {
         let names = Self::NAMES[..9].iter().filter(|n| self.has(n.1));
         names.map(|n| n.0).collect::<Vec<_>>().join(";")
@@ -390,9 +390,9 @@ fn local(name: &str) -> Option<What> {
     crate::local::known(name).map(What::Local)
 }
 
-/// Se o texto começa com uma palavra que só quem abre o arquivo responde.
+/// Whether the text starts with a word that only whoever opens the file answers.
 pub(crate) fn is_local(text: &str) -> bool {
-    // As palavras cabem com folga nisto, e um texto enorme sem nenhum espaço seria lido de novo a cada letra.
+    // The words fit in this with room to spare, and a huge text without any space would be read again at each letter.
     let near = text.floor_char_boundary(100);
     matches!(
         head(&text[..near], How::default()).what,
@@ -400,7 +400,7 @@ pub(crate) fn is_local(text: &str) -> bool {
     )
 }
 
-/// As palavras de parentesco. Sozinhas, elas valem para o termo ou o grupo seguinte. Com outra palavra grudada, como em `childsize:` ou `pai-data:`, é ela que diz o que olhar no parente.
+/// The kinship words. Alone, they apply to the following term or group. With another word glued to them, as in `childsize:` or `pai-data:`, that word says what to look at in the relative.
 const KINS: [(&str, Kin); 11] = [
     ("contem", Kin::Child),
     ("filho", Kin::Child),
@@ -415,9 +415,9 @@ const KINS: [(&str, Kin); 11] = [
     ("sibling", Kin::Sibling),
 ];
 
-/// O parentesco de que uma palavra fala, e as palavras com `:` que ela põe antes do termo.
+/// The kinship a word talks about, and the words with `:` it puts before the term.
 fn related(name: &str) -> Option<(Kin, String)> {
-    // Uma palavra de verdade não chega à metade disto, e sem um limite uma feita só de `child` repetido esgotaria a pilha.
+    // A real word doesn't reach half of this, and without a limit one made only of repeated `child` would exhaust the stack.
     if name.len() > 100 {
         return None;
     }
@@ -435,7 +435,7 @@ fn related(name: &str) -> Option<(Kin, String)> {
     if speaks(rest) || related(rest).is_some() {
         return Some((kin, format!("{rest}:")));
     }
-    // Só arquivos ou só pastas, e o que olhar neles, como em `childfilesize`.
+    // Only files or only folders, and what to look at in them, as in `childfilesize`.
     let sides = ["file", "folder", "arquivo", "pasta"];
     let (side, rest) = sides
         .iter()
@@ -459,18 +459,18 @@ const UNITS: [(&str, u64); 10] = [
     ("tb", 1 << 40),
 ];
 
-/// O que as palavras do começo deste texto pedem.
+/// What the words at the start of this text ask for.
 #[derive(Default)]
 pub(crate) struct Head {
     pub what: Option<What>,
     pub how: How,
-    /// Onde elas acabam e o valor começa.
+    /// Where they end and the value starts.
     pub len: usize,
-    /// Num parentesco, as que ainda vêm antes do termo seguinte.
+    /// In a kinship, the ones that still come before the following term.
     pub then: String,
 }
 
-/// Lê as palavras com `:` do começo de um texto. `how` é o que já vale para o grupo em que ele está.
+/// Reads the words with `:` at the start of a text. `how` is what already applies to the group it is in.
 pub(crate) fn head(text: &str, how: How) -> Head {
     let mut head = Head {
         how,
@@ -489,7 +489,7 @@ pub(crate) fn head(text: &str, how: How) -> Head {
                     Some(What::Kin(kin))
                 })
                 .or_else(|| {
-                    // Uma letra só é um disco.
+                    // A single letter is a disk.
                     let is_word = name.len() > 1 && name.chars().all(char::is_alphanumeric);
                     (is_word && head.len == 0).then_some(What::Unknown)
                 }),
@@ -506,17 +506,17 @@ pub(crate) fn head(text: &str, how: How) -> Head {
     head
 }
 
-/// A palavra antes do primeiro `:`, em minúsculas, sem acentos e sem hífens, e onde ela acaba.
+/// The word before the first `:`, in lowercase, without accents and without hyphens, and where it ends.
 fn name_at(text: &str) -> Option<(String, usize)> {
     let end = text.find(|c: char| c == ':' || c == '"' || c.is_whitespace())?;
     let name = text[end..].starts_with(':').then(|| &text[..end])?;
     Some((simple(name).replace('-', ""), end + 1))
 }
-/// Uma unidade de tamanho que pode vir depois de um espaço. As de uma letra só ficam de fora, porque também são nomes.
+/// A size unit that may come after a space. The one-letter ones are left out, because they are also names.
 pub(crate) fn is_unit(text: &str) -> bool {
     text.len() == 2 && UNITS.iter().any(|u| u.0 == text)
 }
-/// Se maiúsculas e acentos não mudam o que este texto acha.
+/// Whether case and accents don't change what this text finds.
 pub fn ignores_case(text: &str) -> bool {
     let pieces = phrase::read(text);
     let mut ways = pieces.iter().filter_map(|piece| match piece {
@@ -526,7 +526,7 @@ pub fn ignores_case(text: &str) -> bool {
     ways.all(|how| !how.regex && how.form() == Form::Loose)
 }
 
-/// Se é exatamente `term` o que o texto diz sobre `what`. Com `term` vazio, se ele não diz nada.
+/// Whether `term` is exactly what the text says about `what`. With `term` empty, whether it says nothing.
 pub fn says(text: &str, what: What, term: &str) -> bool {
     let values = |text: &str| -> Vec<Option<String>> {
         let pieces = phrase::read(text);
@@ -541,7 +541,7 @@ pub fn says(text: &str, what: What, term: &str) -> bool {
                 Piece::Open(_) => depth += 1,
                 Piece::Close(_) => depth -= 1,
                 Piece::Term(term) if term.what == Some(what) => {
-                    // Ao contrário, dentro de um grupo ou com outra opção ao lado, ele já não limita o que a linha do menu limita.
+                    // Reversed, inside a group or with another option beside it, it no longer limits what the menu line limits.
                     let is_plain = !term.is_not && depth == 0 && !is_or(at) && !is_or(at + 1);
                     out.push(is_plain.then(|| term.value()));
                 }
@@ -553,7 +553,7 @@ pub fn says(text: &str, what: What, term: &str) -> bool {
     values(text) == values(term)
 }
 
-/// Os pedaços que estão num `contém:<…>`. Eles falam do que há nas pastas, e não do que está na lista.
+/// The pieces that are inside a `contém:<…>`. They talk about what is in the folders, and not about what is in the list.
 fn within_child(pieces: &[Piece]) -> Vec<bool> {
     let mut depth = 0;
     let each = pieces.iter().map(|piece| {
@@ -570,7 +570,7 @@ fn within_child(pieces: &[Piece]) -> Vec<bool> {
     each.collect()
 }
 
-/// O mesmo texto com `term` no lugar do que ele dizia sobre `what`. Vazio só tira.
+/// The same text with `term` in place of what it said about `what`. Empty only removes.
 pub fn replaced(text: &str, what: What, term: &str) -> String {
     let mut out = angled(text, what);
     while let Some(place) = place_of(&out, what) {
@@ -592,13 +592,13 @@ pub fn replaced(text: &str, what: What, term: &str) -> String {
     out
 }
 
-/// O mesmo texto com mais um termo, que vale para ele inteiro. O que ficou pela metade é fechado ou sai, para não passar a valer para o termo novo.
+/// The same text with one more term, which applies to all of it. What was left half done is closed or removed, so it doesn't start applying to the new term.
 pub fn added(text: &str, term: &str) -> String {
     let mut out = text.to_owned();
     if text.matches('"').count().is_multiple_of(2) {
         drop_loose_end(&mut out);
     } else {
-        // Com uma aspa ainda aberta, ele cairia dentro dela.
+        // With a quote still open, it would fall inside it.
         out.push('"');
     }
     out.push_str(&phrase::missing_ends(&out));
@@ -607,7 +607,7 @@ pub fn added(text: &str, term: &str) -> String {
     }
     let at_end = format!("{out} {term}");
     let own = out.len() + 1..at_end.len();
-    // Um `tamanho:` sem o número ou um `contém:` sem o termo tomaria para si o que viesse depois.
+    // A `tamanho:` without the number or a `contém:` without the term would take for itself whatever came after.
     let pieces = phrase::read(&at_end);
     let last = pieces.last();
     if last.is_some_and(|last| matches!(last, Piece::Term(_)) && *last.place() == own) {
@@ -617,10 +617,10 @@ pub fn added(text: &str, term: &str) -> String {
     }
 }
 
-/// O mesmo texto com `<` e `>` nos grupos que falam de `what`. Sem um dos termos, os parênteses deles poderiam virar parte de um nome.
+/// The same text with `<` and `>` in the groups that talk about `what`. Without one of the terms, their parentheses could turn into part of a name.
 fn angled(text: &str, what: What) -> String {
     let mut out = text.to_owned();
-    // Os grupos abertos: onde começam e se já apareceu o termo.
+    // The open groups: where they start and whether the term has already appeared.
     let mut open: Vec<(usize, bool)> = Vec::new();
     let pieces = phrase::read(text);
     let is_within = within_child(&pieces);
@@ -643,7 +643,7 @@ fn angled(text: &str, what: What) -> String {
     out
 }
 
-/// O que tirar do texto para ele deixar de falar de `what`: o próximo termo ou o grupo que ficou sem nada, com o `|` que o ligava a um vizinho.
+/// What to remove from the text so it stops talking about `what`: the next term or the group left with nothing, with the `|` that linked it to a neighbor.
 fn place_of(text: &str, what: What) -> Option<Range<usize>> {
     let is_link = |c: char| c == '|' || c.is_whitespace();
     let pieces = phrase::read(text);
@@ -666,7 +666,7 @@ fn place_of(text: &str, what: What) -> Option<Range<usize>> {
     }
     Some(start..end)
 }
-/// Tira o `|` e o `!` do fim que não têm nada depois, porque eles passariam a valer para o que fosse escrito ali.
+/// Removes the `|` and the `!` at the end that have nothing after them, because they would start applying to whatever was typed there.
 fn drop_loose_end(text: &mut String) {
     let is_edge = |c: char| c == '|' || c == '"' || c.is_whitespace();
     loop {
@@ -682,12 +682,12 @@ fn drop_loose_end(text: &mut String) {
     }
 }
 
-/// Os valores que um termo aceita, em faixas que não contam o próprio fim. A primeira fica à mão, porque quase sempre é a única e ela é conferida em cada item do computador.
+/// The values a term accepts, in ranges that don't include their own end. The first one is kept at hand, because it is almost always the only one and it is checked on every item of the computer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Limits(Range<u64>, Vec<Range<u64>>);
 
 impl Limits {
-    /// `None` sem nenhuma faixa.
+    /// `None` with no range at all.
     fn new(mut ranges: Vec<Range<u64>>) -> Option<Self> {
         (!ranges.is_empty()).then(|| Self(ranges.remove(0), ranges))
     }
@@ -698,7 +698,7 @@ impl Limits {
     }
 }
 
-/// Lê uma lista de valores separados por `;`, em que basta um servir, e um `!` ou `!=` antes de cada um para valer o contrário. Abaixo de `least` nada serve. As respostas são as de [`between`].
+/// Reads a list of values separated by `;`, where one matching is enough, and a `!` or `!=` before each one to mean the opposite. Below `least` nothing qualifies. The answers are those of [`between`].
 pub(crate) fn limits(
     value: &str,
     least: u64,
@@ -713,7 +713,7 @@ pub(crate) fn limits(
         if rest.is_some() {
             out.extend([least..range.start, range.end..u64::MAX]);
         } else if range == (0..1) {
-            // É o próprio zero que se quer.
+            // It is zero itself that is wanted.
             out.push(range);
         } else {
             out.push(range.start.max(least)..range.end);
@@ -722,7 +722,7 @@ pub(crate) fn limits(
     Some(Limits::new(out))
 }
 
-/// Um número inteiro, como em `comprimento:>200`. As respostas são as de [`sizes`].
+/// A whole number, as in `comprimento:>200`. The answers are those of [`sizes`].
 pub fn counts(value: &str) -> Option<Option<Limits>> {
     limits(value, 0, |text| {
         let (value, _) = number(text).filter(|n| n.1 == 0)?;
@@ -734,15 +734,15 @@ pub fn counts(value: &str) -> Option<Option<Limits>> {
     })
 }
 
-/// Um valor escrito, como `10mb` ou `06/2024`.
+/// A written value, such as `10mb` or `06/2024`.
 pub struct Point {
-    /// Para comparar com `>` e `<` e para as pontas de uma faixa.
+    /// For comparing with `>` and `<` and for the ends of a range.
     pub exact: Range<u64>,
-    /// Para o valor sozinho.
+    /// For the value alone.
     pub shown: Range<u64>,
 }
 
-/// O que `value` aceita, do primeiro número até antes do segundo. O primeiro `None` quer dizer que não deu para entender, e o de dentro que a pessoa ainda não escreveu o valor.
+/// What `value` accepts, from the first number up to before the second. The first `None` means it couldn't be understood, and the inner one that the user hasn't typed the value yet.
 pub fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Option<Range<u64>>> {
     if let Some((from, to)) = value.split_once("..") {
         let read = |text: &str| match text {
@@ -775,7 +775,7 @@ pub fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Opt
     }))
 }
 
-/// Os algarismos, e quantos deles vêm depois da vírgula. Um separador seguido de três algarismos é de milhar, como a lista mostra.
+/// The digits, and how many of them come after the decimal point. A separator followed by three digits is a thousands separator, as the list shows.
 pub fn number(text: &str) -> Option<(u64, u32)> {
     let groups: Vec<&str> = text
         .trim_end_matches(['.', ','])
@@ -796,7 +796,7 @@ pub fn number(text: &str) -> Option<(u64, u32)> {
     Some((groups.concat().parse().ok()?, decimals))
 }
 
-/// As faixas de tamanho do Explorer e do Everything, cada uma até o seu limite e a partir do anterior.
+/// The size ranges of Explorer and Everything, each up to its limit and from the previous one.
 const SIZES: [(&str, &str, u64); 7] = [
     ("vazio", "empty", 0),
     ("minusculo", "tiny", 10 << 10),
@@ -823,7 +823,7 @@ fn size(text: &str) -> Option<Point> {
     let scale = 10u128.checked_pow(decimals)?;
     let short = |n: u128| u64::try_from(n).unwrap_or(u64::MAX);
     let value = digits as u128 * unit / scale;
-    // Meia casa para cada lado: `10mb` acha tudo o que, arredondado, é 10 MB.
+    // Half a unit to each side: `10mb` finds everything that, rounded, is 10 MB.
     let half = unit / scale / 2;
     let exact = short(value)..short(value + 1);
     Some(Point {
@@ -836,7 +836,7 @@ fn size(text: &str) -> Option<Point> {
     })
 }
 
-/// As extensões pedidas, separadas por `;` ou por vírgula. A resposta segue a de [`sizes`].
+/// The requested extensions, separated by `;` or by commas. The answer follows that of [`sizes`].
 pub fn extensions(value: &str) -> Option<Option<Vec<Pattern>>> {
     let bare = |text| {
         let after = ["*.", "."]
@@ -846,7 +846,7 @@ pub fn extensions(value: &str) -> Option<Option<Vec<Pattern>>> {
     };
     let parts = value.split([';', ',']).map(bare).filter(|e| !e.is_empty());
     let parts: Vec<&str> = parts.collect();
-    // Extensão é só o que vem depois do último ponto: `tar.gz` nunca acharia nada.
+    // The extension is only what comes after the last dot: `tar.gz` would never find anything.
     if parts
         .iter()
         .any(|e| e.contains(['.', '\\', '/', ':', '<', '>', '=']))
@@ -857,7 +857,7 @@ pub fn extensions(value: &str) -> Option<Option<Vec<Pattern>>> {
     Some(Some(found).filter(|found: &Vec<Pattern>| !found.is_empty()))
 }
 
-/// Os limites de tamanho, em bytes. `None` se não deu para entender, e `Some(None)` se ainda falta o valor.
+/// The size limits, in bytes. `None` if it couldn't be understood, and `Some(None)` if the value is still missing.
 pub fn sizes(value: &str) -> Option<Option<Limits>> {
     limits(value, 0, size)
 }
@@ -875,7 +875,7 @@ mod tests {
     const MAX: u64 = u64::MAX;
 
     #[test]
-    fn tamanhos_escritos_de_varios_jeitos() {
+    fn sizes_written_in_various_ways() {
         let cases = [
             (">1gb", GB + 1..MAX),
             (">=1gb", GB..MAX),
@@ -896,10 +896,10 @@ mod tests {
             ("1mb..", MB..MAX),
             ("..5kb", 0..5 * KB + 1),
             (">9999999999tb", MAX..MAX),
-            // Sozinho, vale o que a coluna mostraria.
+            // Alone, what the column would show counts.
             ("10mb", 10 * MB - MB / 2..10 * MB + MB / 2),
             ("0kb", 0..KB / 2),
-            // Enquanto a pessoa ainda digita o número.
+            // While the user is still typing the number.
             (">1.", 2..MAX),
         ];
         for (text, wanted) in cases {
@@ -932,7 +932,7 @@ mod tests {
         }
     }
 
-    /// Segunda-feira, 28/12/2026, em Greenwich.
+    /// Monday, December 28, 2026, in Greenwich.
     fn calendar(month_first: bool) -> Calendar {
         let habits = Habits {
             month_first,
@@ -947,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn datas_escritas_de_varios_jeitos() {
+    fn dates_written_in_various_ways() {
         let tomorrow = at(2026, 12, 29);
         let june = at(2024, 6, 1)..at(2024, 7, 1);
         let one = at(2024, 6, 15)..at(2024, 6, 16);
@@ -986,10 +986,10 @@ mod tests {
             let found = dates(text, &calendar(false));
             assert_eq!(found, Some(Limits::new(vec![wanted])), "{text}");
         }
-        // Antes de 1970 o índice não tem data nenhuma.
+        // Before 1970 the index has no date at all.
         let old = dates("1960", &calendar(false)).flatten().unwrap();
         assert!(old.0.is_empty());
-        // Um arquivo sem data também não é "de outro dia".
+        // A file without a date is not "from another day" either.
         let other = dates("!hoje", &calendar(false)).flatten().unwrap();
         assert!(!other.has(0) && other.has(1) && !other.has(at(2026, 12, 28)));
         for text in ["", ">=", ".."] {
@@ -1016,7 +1016,7 @@ mod tests {
     }
 
     #[test]
-    fn dia_e_mes_seguem_a_regiao() {
+    fn day_and_month_follow_the_region() {
         let first = |text, month_first| {
             let found = dates(text, &calendar(month_first));
             found.unwrap().unwrap().0.start
@@ -1024,7 +1024,7 @@ mod tests {
         assert_eq!(first("06/07/2024", false), at(2024, 7, 6));
         assert_eq!(first("06/07/2024", true), at(2024, 6, 7));
         assert_eq!(first("06/07", true), at(2026, 6, 7));
-        // Com o ano na frente não há dúvida.
+        // With the year first there is no doubt.
         assert_eq!(first("2024-07-06", true), at(2024, 7, 6));
     }
 
@@ -1033,7 +1033,7 @@ mod tests {
     }
 
     #[test]
-    fn termos_se_juntam_ate_o_valor_acabar() {
+    fn terms_join_until_the_value_ends() {
         let one = |text: &str, what| vec![(text.to_owned(), what)];
         let size = Some(What::Size);
         for text in [
@@ -1054,7 +1054,7 @@ mod tests {
             texts("arquivo: contrato"),
             two("arquivo:", Some(What::Files), "contrato")
         );
-        // Entre aspas é nome, e um disco continua sendo um disco.
+        // In quotes it is a name, and a disk is still a disk.
         assert_eq!(texts("\"data:hoje  x\""), one("data:hoje  x", None));
         assert_eq!(texts("d: a"), two("d:", None, "a"));
         assert_eq!(split("Data:Mês")[0].value(), "mes");
@@ -1066,7 +1066,7 @@ mod tests {
         assert_eq!(texts("tamanho:|1"), two("tamanho:", size, "1"));
     }
 
-    /// Os termos como ficariam escritos do jeito mais simples, com tudo separado por espaços.
+    /// The terms as they would be written in the simplest way, with everything separated by spaces.
     fn read(text: &str) -> String {
         let show = |t: phrase::Term| {
             let (or, not) = (
@@ -1083,7 +1083,7 @@ mod tests {
     }
 
     #[test]
-    fn opcoes_e_negacao_em_qualquer_espacamento() {
+    fn options_and_negation_in_any_spacing() {
         for (text, wanted) in [
             ("a|b", "a | b"),
             ("a |b| c", "a | b | c"),
@@ -1094,10 +1094,10 @@ mod tests {
             ("! a", "!a"),
             ("!!a", "a"),
             ("!!!a", "!a"),
-            // No meio do nome ele é só uma letra.
+            // In the middle of a name it is just a character.
             ("oi! a!b", "oi! a!b"),
             ("\"!a\"", "!a"),
-            // A pessoa ainda não terminou de escrever.
+            // The user hasn't finished typing yet.
             ("a|", "a"),
             ("a !", "a"),
             ("a | !", "a"),
@@ -1113,7 +1113,7 @@ mod tests {
     }
 
     #[test]
-    fn extensoes_escritas_de_varios_jeitos() {
+    fn extensions_written_in_various_ways() {
         let found = |text: &str| -> Option<Vec<Pattern>> { extensions(text).unwrap() };
         let made = |list: &[&str]| Some(list.iter().map(|e| Pattern::new(e)).collect());
         assert_eq!(found("jpg"), made(&["jpg"]));
@@ -1127,10 +1127,19 @@ mod tests {
         }
     }
 
-    /// A referência cita cada palavra que a busca aceita, e tudo o que ela mostra é entendido.
+    /// The reference cites each word the search accepts, and everything it shows is understood.
     #[test]
-    fn referencia_esta_em_dia() {
-        let page = include_str!("../docs/busca.md").replace("\\|", "|");
+    fn reference_is_up_to_date() {
+        let pages = [
+            include_str!("../docs/search.md"),
+            include_str!("../docs/pt-BR/busca.md"),
+        ];
+        for page in pages {
+            check_reference(&page.replace("\\|", "|"));
+        }
+    }
+
+    fn check_reference(page: &str) {
         let codes: Vec<&str> = page.split('`').skip(1).step_by(2).collect();
         let known = NAMES.iter().map(|n| n.0).chain(crate::how::names());
         let known = known.chain(KINS.iter().map(|n| n.0));
@@ -1149,14 +1158,14 @@ mod tests {
                 .step_by(2);
             assert!(examples.clone().count() > 0, "{line}");
             let wrong = examples.find(|text| {
-                // O que depende de abrir os arquivos não chega ao serviço.
+                // What depends on opening the files doesn't reach the service.
                 let now = Calendar::now(Habits::default());
                 let parts = crate::local::divide(text, crate::how::Manners::NONE, &now);
                 if parts.unclear.is_some() {
                     return true;
                 }
                 let text = &*parts.rest;
-                // Os exemplos com o caminho inteiro são do Windows. No Linux ele começa na raiz.
+                // The examples with the whole path are from Windows. On Linux it starts at the root.
                 let text = crate::slash::test::ask(text).replace("d:/", "/");
                 Query::parse(&text).unclear().is_some()
             });
@@ -1165,7 +1174,7 @@ mod tests {
     }
 
     #[test]
-    fn palavra_de_parentesco_se_junta_com_as_outras() {
+    fn kinship_word_joins_with_the_others() {
         let read = |name: &str| related(&simple(name).replace('-', ""));
         for (name, kin, then) in [
             ("child", Kin::Child, ""),
@@ -1202,7 +1211,7 @@ mod tests {
         ] {
             assert_eq!(read(name), None, "{name}");
         }
-        // As que já queriam dizer outra coisa continuam com ela.
+        // The ones that already meant something else keep that meaning.
         for (name, what) in [
             ("parents:", What::Depth),
             ("parentcount:", What::Depth),
@@ -1214,7 +1223,7 @@ mod tests {
     }
 
     #[test]
-    fn contagens_escritas_de_varios_jeitos() {
+    fn counts_written_in_various_ways() {
         for (text, has, has_not) in [
             ("5", &[5][..], &[4, 6][..]),
             (">5", &[6, 1 << 40], &[5]),
@@ -1238,7 +1247,7 @@ mod tests {
     }
 
     #[test]
-    fn repetidos_escritos_de_varios_jeitos() {
+    fn duplicates_written_in_various_ways() {
         let read = |text: &str| {
             let terms = split(text);
             assert_eq!(terms.len(), 1, "{text}");
@@ -1274,7 +1283,7 @@ mod tests {
         for text in ["repetidos:foto", "dupe:size;foto", "sizedupe:name"] {
             assert_eq!(read(text), None, "{text}");
         }
-        // O nome procurado vem depois do espaço, sem se juntar a ele.
+        // The searched name comes after the space, without joining it.
         let what = Some(What::Repeated);
         assert_eq!(
             texts("repetidos: foto"),
@@ -1290,7 +1299,7 @@ mod tests {
     }
 
     #[test]
-    fn o_que_o_texto_ja_diz() {
+    fn what_the_text_already_says() {
         let size = |text, term| says(text, What::Size, term);
         assert!(size("a SIZE: > 1 GB", "tamanho:>1gb"));
         assert!(size("a data:hoje", ""));
@@ -1307,14 +1316,14 @@ mod tests {
             assert!(!size(text, "tamanho:0") && !size(text, ""), "{text}");
         }
         assert!(size("<a|b> tamanho:0", "tamanho:0"));
-        // O que se pede de dentro das pastas não limita a lista.
+        // What is asked about the inside of folders doesn't limit the list.
         for text in ["contém:tamanho:0", "child:<a size:0>"] {
             assert!(size(text, "") && !size(text, "tamanho:0"), "{text}");
         }
     }
 
     #[test]
-    fn trocar_um_termo_preserva_o_resto() {
+    fn replacing_a_term_preserves_the_rest() {
         let size = |text, term| replaced(text, What::Size, term);
         assert_eq!(size("", "tamanho:0"), "tamanho:0");
         assert_eq!(size("foto", "tamanho:0"), "foto tamanho:0");
@@ -1324,7 +1333,7 @@ mod tests {
         assert_eq!(size("\"x  y\" size:1", ""), "\"x  y\"");
         assert_eq!(size("\"nota fis", "size:0"), "\"nota fis\" size:0");
         assert_eq!(size("ação size:1 é", "size:2"), "ação é size:2");
-        // O termo do menu sempre limita a busca, sem herdar um `!` ou um `|` que era do antigo.
+        // The menu term always limits the search, without inheriting a `!` or a `|` that belonged to the old one.
         assert_eq!(size("a !size:1 b", "size:2"), "a b size:2");
         assert_eq!(size("a | size:1", "size:2"), "a size:2");
         assert_eq!(size("size:1|a", "size:2"), "a size:2");
@@ -1333,7 +1342,7 @@ mod tests {
         assert_eq!(size("a size:1 | size:3 | b", ""), "a b");
         assert_eq!(size("a | size:1 | size:3 b", ""), "a b");
         assert_eq!(size("a | ! size:1", ""), "a");
-        // Nem um que ficou solto no fim.
+        // Nor one that was left loose at the end.
         assert_eq!(size("a |", "size:2"), "a size:2");
         assert_eq!(size("\"a\" !", "size:2"), "\"a\" size:2");
         assert_eq!(size("oi!", "size:2"), "oi! size:2");
@@ -1341,7 +1350,7 @@ mod tests {
     }
 
     #[test]
-    fn trocar_um_termo_dentro_de_um_grupo() {
+    fn replacing_a_term_inside_a_group() {
         let size = |text, term| replaced(text, What::Size, term);
         assert_eq!(size("<a size:1>|b", "size:2"), "<a>|b size:2");
         assert_eq!(size("<size:1|a> b", ""), "<a> b");
@@ -1350,7 +1359,7 @@ mod tests {
         assert_eq!(size("a !<<size:>1gb> size:1>", ""), "a");
         assert_eq!(size("(size:1|foto (1)) b", ""), "<foto (1)> b");
         assert_eq!(size("(a|b) size:1", ""), "(a|b)");
-        // O termo novo vale para tudo, e não só para o grupo que ainda estava aberto.
+        // The new term applies to everything, and not only to the group that was still open.
         assert_eq!(size("x|<a b", "size:2"), "x|<a b> size:2");
         assert_eq!(size("x|(a|<b c |", "size:2"), "x|(a|<b c>) size:2");
         assert_eq!(size("a <", "size:2"), "a size:2");

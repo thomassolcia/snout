@@ -1,6 +1,6 @@
-//! O `snout-cli` ao alcance de qualquer terminal, sem escrever o caminho inteiro.
+//! `snout-cli` within reach of any terminal, without typing the whole path.
 //!
-//! É a pasta do Snout na lista em que o terminal procura os programas. Só na da conta de quem ligou, porque a outra é do computador inteiro.
+//! It is Snout's folder in the list where the terminal looks for programs. Only in the list of the account of whoever turned it on, because the other one belongs to the whole computer.
 
 use crate::pipe::wide;
 use crate::prefs;
@@ -17,18 +17,18 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::w;
 
-/// Uma versão de teste não mexe na lista de ninguém.
-const IS_TEST: bool = cfg!(debug_assertions) && option_env!("SNOUT_CHAVE").is_some();
-/// Onde o Windows guarda as variáveis de ambiente da pessoa.
+/// A test version doesn't touch anyone's list.
+const IS_TEST: bool = cfg!(debug_assertions) && option_env!("SNOUT_KEY").is_some();
+/// Where Windows keeps the user's environment variables.
 const ENVIRONMENT: &str = if IS_TEST {
     r"Software\Snout-teste-explorer"
 } else {
     "Environment"
 };
 const LIST: &str = "Path";
-/// A pasta que pusemos, para tirar só ela. Fica vazio quando a pessoa já tinha posto a mesma por conta própria.
+/// The folder we added, so only that one is removed. It stays empty when the user had already added the same one on their own.
 const OURS: &str = "InPath";
-/// O `cmd` não entende uma lista de pastas maior que esta, e uma em que ela já não cabe fica como está.
+/// `cmd` doesn't understand a list of folders longer than this, and one where ours no longer fits stays as it is.
 const LONGEST: usize = 8191;
 
 fn is_same(part: &str, folder: &str) -> bool {
@@ -40,14 +40,14 @@ fn has(all: &str, folder: &str) -> bool {
     all.split(';').any(|part| is_same(part, folder))
 }
 
-/// A lista de pastas com esta no fim, ou sem ela. As outras ficam exatamente como estavam. `None` se não há o que mudar.
+/// The list of folders with this one at the end, or without it. The others stay exactly as they were. `None` if there is nothing to change.
 fn path_with(all: &str, folder: &str, is_in: bool) -> Option<String> {
     if has(all, folder) == is_in {
         return None;
     }
     if !is_in {
         let mut parts: Vec<&str> = all.split(';').collect();
-        // Só uma: se há outra igual, foi a pessoa que pôs.
+        // Only one: if there is another equal one, it was the user who added it.
         let at = parts.iter().rposition(|part| is_same(part, folder))?;
         parts.remove(at);
         return Some(parts.join(";"));
@@ -60,13 +60,13 @@ fn path_with(all: &str, folder: &str, is_in: bool) -> Option<String> {
     Some(format!("{all}{between}{folder}")).filter(|all| all.len() <= LONGEST)
 }
 
-/// Um texto do registro e o tipo dele, com os `%USERPROFILE%` por trocar. `None` se não existe.
+/// A registry text and its type, with the `%USERPROFILE%` not yet replaced. `None` if it doesn't exist.
 fn read(key: &str, name: &str) -> io::Result<Option<(String, u32)>> {
     let (key, name) = (wide(key), wide(name));
     let (mut kind, mut size) = (0, 0);
     let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
     let mut get = |to: *mut std::ffi::c_void, size: &mut u32| {
-        // SAFETY: os textos terminam em zero e `to` é nulo ou tem o tamanho informado.
+        // SAFETY: the texts end in zero and `to` is null or has the stated size.
         unsafe {
             let (key, name) = (key.as_ptr(), name.as_ptr());
             RegGetValueW(HKEY_CURRENT_USER, key, name, flags, &mut kind, to, size)
@@ -96,11 +96,11 @@ fn write(key: &str, name: &str, kind: u32, text: &str) -> io::Result<()> {
     prefs::write(key, name, kind, Some(&data.collect::<Vec<_>>()))
 }
 
-/// Põe a pasta na lista ou a tira de lá. Devolve se mudou.
+/// Puts the folder in the list or takes it out. Returns whether it changed.
 ///
-/// O valor volta com o mesmo tipo e com as variáveis por trocar. Um que não possa ser lido inteiro fica como está, porque dele depende tudo o que se digita num terminal.
+/// The value goes back with the same type and with the variables not replaced. One that can't be read whole stays as it is, because everything typed in a terminal depends on it.
 fn change(environment: &str, folder: &str, is_in: bool) -> io::Result<bool> {
-    // Muitas contas nem têm a lista, e o tipo que o Windows cria é este.
+    // Many accounts don't even have the list, and the type Windows creates is this one.
     let (all, kind) = read(environment, LIST)?.unwrap_or((String::new(), REG_EXPAND_SZ));
     match path_with(&all, folder, is_in) {
         None if is_in && !has(&all, folder) => Err(io::ErrorKind::StorageFull.into()),
@@ -119,15 +119,15 @@ fn is_put(settings: &str, environment: &str, here: &str) -> bool {
     all.is_some_and(|(all, _)| has(&all, folder))
 }
 
-/// Devolve se a lista mudou.
+/// Returns whether the list changed.
 fn put(settings: &str, environment: &str, folder: &str) -> io::Result<bool> {
-    // Uma marca de antes pode ser de uma pasta em que o Snout já não está.
+    // An earlier mark may be of a folder where Snout no longer is.
     let old = take(settings, environment)?;
     let has_changed = change(environment, folder, true)?;
     let ours = if has_changed { folder } else { "" };
     let done = write(settings, OURS, REG_SZ, ours);
     if done.is_err() && has_changed {
-        // Sem a marca não haveria como tirar depois.
+        // Without the mark there would be no way to remove it later.
         _ = change(environment, folder, false);
     }
     done.map(|()| old || has_changed)
@@ -143,10 +143,10 @@ fn take(settings: &str, environment: &str) -> io::Result<bool> {
     Ok(has_changed)
 }
 
-/// Conta ao Explorer que as variáveis mudaram, para o próximo terminal já nascer com elas.
+/// Tells Explorer that the variables changed, so the next terminal already starts with them.
 fn announce() {
     let mut answer = 0;
-    // SAFETY: o texto é constante, e uma janela que não responda não segura a chamada além do prazo.
+    // SAFETY: the text is constant, and a window that doesn't respond doesn't hold the call past the time limit.
     unsafe {
         SendMessageTimeoutW(
             HWND_BROADCAST,
@@ -168,7 +168,7 @@ fn here() -> io::Result<String> {
         .ok_or(io::ErrorKind::InvalidFilename.into())
 }
 
-/// Se o Snout está na lista desta pessoa porque ela ligou isto.
+/// Whether Snout is in this user's list because they turned this on.
 pub fn is_on() -> bool {
     here().is_ok_and(|here| is_put(SETTINGS, ENVIRONMENT, &here))
 }
@@ -180,13 +180,13 @@ pub fn turn(is_on: bool) -> io::Result<()> {
         take(SETTINGS, ENVIRONMENT)?
     };
     if has_changed && !IS_TEST {
-        // Cada janela do computador responde na vez dela, e a nossa não pode ficar parada enquanto isso.
+        // Each window of the computer answers in its own turn, and ours can't stay frozen meanwhile.
         std::thread::spawn(announce);
     }
     Ok(())
 }
 
-/// Tira a pasta na desinstalação, porque ela deixa de existir.
+/// Removes the folder on uninstall, because it stops existing.
 pub(crate) fn forget() {
     if take(SETTINGS, ENVIRONMENT).is_ok_and(|has_changed| has_changed) && !IS_TEST {
         announce();
@@ -200,7 +200,7 @@ mod tests {
 
     const HERE: &str = r"C:\Program Files\Snout";
 
-    /// As preferências e as variáveis de uma pessoa que não existe.
+    /// The preferences and variables of a user who doesn't exist.
     struct Person(String);
 
     impl Person {
@@ -234,13 +234,13 @@ mod tests {
 
     impl Drop for Person {
         fn drop(&mut self) {
-            // SAFETY: o nome termina em zero e a chave é só deste teste.
+            // SAFETY: the name ends in zero and the key belongs only to this test.
             unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&self.0).as_ptr()) };
         }
     }
 
     #[test]
-    fn pasta_do_snout_entra_na_lista_do_terminal_sem_mexer_nas_outras() {
+    fn snout_folder_joins_terminal_list_without_touching_others() {
         let with = |all: &str| path_with(all, HERE, true);
         let without = |all: &str| path_with(all, HERE, false);
         let windows = r"%SystemRoot%;;C:\a b\;";
@@ -255,19 +255,19 @@ mod tests {
             r"%SystemRoot%;;C:\a b\"
         );
         assert_eq!(without(&format!(r"{HERE}\;C:\b")).unwrap(), r"C:\b");
-        // Uma pasta que só começa igual é de outro programa.
+        // A folder that only starts the same belongs to another program.
         assert_eq!(without(r"C:\Program Files\Snout2;C:\a"), None);
         assert_eq!(with(&"x".repeat(LONGEST)), None);
     }
 
     #[test]
-    fn lista_do_terminal_guarda_o_tipo_e_as_variaveis() {
+    fn terminal_list_keeps_the_type_and_the_variables() {
         for kind in [REG_EXPAND_SZ, REG_SZ] {
             let person = Person::new("caminho");
             let old = r"%USERPROFILE%\bin;C:\São João";
             person.write(kind, old);
             assert!(!person.is_on());
-            // Ligar de novo não põe outra igual nem perde a marca.
+            // Turning it on again neither adds another one nor loses the mark.
             for _ in 0..2 {
                 person.put();
                 assert_eq!(person.list(), Some((format!("{old};{HERE}"), kind)));
@@ -281,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn conta_sem_lista_ganha_uma_e_volta_a_ficar_sem() {
+    fn account_without_a_list_gets_one_and_goes_back() {
         let person = Person::new("sem-caminho");
         assert!(person.put());
         assert_eq!(person.list(), Some((HERE.to_owned(), REG_EXPAND_SZ)));
@@ -290,22 +290,25 @@ mod tests {
     }
 
     #[test]
-    fn so_sai_o_que_o_snout_pos() {
+    fn only_what_snout_added_is_removed() {
         let person = Person::new("caminho-dela");
         let hers = format!(r"C:\a;{HERE}\");
         person.write(REG_SZ, &hers);
-        assert!(!person.is_on(), "a pasta está lá, mas ninguém ligou isto");
+        assert!(
+            !person.is_on(),
+            "the folder is there, but nobody turned this on"
+        );
         assert!(!person.put());
         assert!(person.is_on());
         assert!(!person.take());
         assert_eq!(person.list().unwrap().0, hers);
-        // A que ela põe depois da nossa também fica.
+        // The one they add after ours stays too.
         person.write(REG_SZ, r"C:\a");
         person.put();
         person.write(REG_SZ, &format!(r"C:\a;{HERE};{HERE}"));
         assert!(person.take());
         assert_eq!(person.list().unwrap().0, format!(r"C:\a;{HERE}"));
-        // Se ela mesma tira a nossa, a opção aparece desligada.
+        // If they remove ours themselves, the option shows as off.
         person.write(REG_SZ, r"C:\a");
         person.put();
         person.write(REG_SZ, r"C:\a");
@@ -314,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn snout_que_mudou_de_pasta_nao_deixa_a_antiga_para_tras() {
+    fn moved_snout_does_not_leave_the_old_folder_behind() {
         let person = Person::new("caminho-antigo");
         put(&person.0, &person.0, r"C:\velho").unwrap();
         assert!(person.put());
@@ -322,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn lista_que_nao_da_para_ler_ou_encher_fica_como_esta() {
+    fn list_that_cannot_be_read_or_filled_stays_as_is() {
         let person = Person::new("caminho-estragado");
         prefs::write(&person.0, LIST, REG_BINARY, Some(b"abc")).unwrap();
         assert!(put(&person.0, &person.0, HERE).is_err());

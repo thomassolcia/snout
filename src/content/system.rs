@@ -1,4 +1,4 @@
-//! O que muda no Windows ao ler o texto de um arquivo: os que estão só na nuvem, o alfabeto antigo e os leitores de texto que ele tem para PDF, RTF, e-mails e os documentos antigos do Office.
+//! What is different on Windows when reading the text of a file: those that are only in the cloud, the legacy encoding and the text readers it has for PDF, RTF, emails and the old Office documents.
 
 use super::*;
 use crate::com::{Object, This, check};
@@ -16,16 +16,16 @@ use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, Reg
 use windows_sys::Win32::UI::Shell::SHCreateStreamOnFileEx;
 use windows_sys::core::{GUID, HRESULT, PCWSTR};
 
-/// O texto que um leitor do Windows pode devolver de um arquivo só, em letras.
+/// The text a Windows reader can return from a single file, in characters.
 const MOST: usize = 256 << 20;
 
-/// Os que têm um leitor no próprio Windows e que, lidos como texto, não diriam nada.
+/// Those that have a reader in Windows itself and that, read as text, would say nothing.
 pub const FOREIGN: [&[u8]; 14] = [
     b"pdf", b"rtf", b"doc", b"dot", b"xls", b"xlt", b"xla", b"ppt", b"pps", b"pot", b"msg", b"eml",
     b"mht", b"mhtml",
 ];
 
-/// Se o conteúdo está só na nuvem, e ler seria baixar.
+/// Whether the content is only in the cloud, and reading would be downloading.
 pub fn is_away(attributes: u32) -> bool {
     let away = FILE_ATTRIBUTE_OFFLINE
         | FILE_ATTRIBUTE_RECALL_ON_OPEN
@@ -33,17 +33,17 @@ pub fn is_away(attributes: u32) -> bool {
     attributes & away != 0
 }
 
-/// Se dá para ler este sem baixar nada.
+/// Whether this one can be read without downloading anything.
 pub fn is_here(about: &Metadata) -> bool {
     !is_away(about.file_attributes())
 }
 
-/// Se há o que ler nele.
+/// Whether there is something to read in it.
 pub fn has_inside(about: &Metadata) -> bool {
     about.len() > 0
 }
 
-/// Quem não tem leitor neste Windows é olhado por fora, e isso é com o ajudante.
+/// Whatever has no reader on this Windows is looked at from outside, and that is for the helper.
 pub fn can_read(_: &Path) -> bool {
     true
 }
@@ -54,11 +54,11 @@ pub fn open(path: &Path) -> io::Result<File> {
     how.open(path)
 }
 
-/// Texto no alfabeto antigo deste Windows, em que cada letra é um byte.
+/// Text in the legacy encoding of this Windows, in which each character is a byte.
 pub fn widen(raw: &[u8], units: &mut Vec<u16>) {
     units.resize(raw.len(), 0);
     let (from, room) = (raw.len() as i32, units.len() as i32);
-    // SAFETY: as duas pontas têm o tamanho informado, e nenhum alfabeto antigo gasta mais de uma unidade por byte.
+    // SAFETY: both ends have the size given, and no legacy encoding spends more than one unit per byte.
     let len =
         unsafe { MultiByteToWideChar(CP_ACP, 0, raw.as_ptr(), from, units.as_mut_ptr(), room) };
     units.truncate(len as usize);
@@ -69,7 +69,7 @@ unsafe extern "system" {
     fn LoadIFilter(path: PCWSTR, outer: This, out: *mut This) -> HRESULT;
 }
 
-/// Um trecho do documento, como o Windows o descreve no filter.h.
+/// A chunk of the document, as Windows describes it in filter.h.
 #[repr(C)]
 #[derive(Default)]
 struct Chunk {
@@ -85,13 +85,13 @@ struct Chunk {
     len: u32,
 }
 
-/// O valor principal de uma chave da parte do registro em que os programas se apresentam.
+/// The default value of a key in the part of the registry where programs register themselves.
 fn registered(key: &str) -> io::Result<String> {
     let key = wide(key);
     let mut out = [0u16; 128];
     let mut size = size_of_val(&out) as u32;
     let none = std::ptr::null_mut();
-    // SAFETY: a chave termina em zero, e o buffer tem o tamanho informado.
+    // SAFETY: the key ends in zero, and the buffer has the size given.
     let result = unsafe {
         let to = out.as_mut_ptr().cast();
         let name = std::ptr::null();
@@ -113,18 +113,18 @@ fn registered(key: &str) -> io::Result<String> {
     ))
 }
 
-/// O leitor de texto deste tipo de arquivo, já com o arquivo dentro.
+/// The text reader of this type of file, already with the file inside.
 fn reader(path: &Path, ending: &[u8]) -> io::Result<Object> {
     type Initialize = unsafe extern "system" fn(This, This, u32) -> HRESULT;
     const WITH_STREAM: GUID = GUID::from_u128(0xb824b49d_22ac_4161_ac8a_9916e8fa3f7f);
     let units = wide(&path.to_string_lossy());
-    // SAFETY: os textos terminam em zero, `Initialize` é o método 3 de IInitializeWithStream no propsys.h, e os objetos vivem durante as chamadas.
+    // SAFETY: the texts end in zero, `Initialize` is method 3 of IInitializeWithStream in propsys.h, and the objects live through the calls.
     unsafe {
         let ready = Object::from(|out| LoadIFilter(units.as_ptr(), std::ptr::null_mut(), out));
         if let Ok(filter) = ready {
             return filter.query(&FILTER);
         }
-        // O de PDF só aceita o arquivo já aberto, e a função de cima não sabe fazer isso.
+        // The PDF one only accepts the file already open, and the function above cannot do that.
         let ending = String::from_utf8_lossy(ending);
         let handler = registered(&format!(".{ending}\\PersistentHandler"))?;
         let place = "PersistentAddinsRegistered\\{89BCB740-6119-101A-BCB7-00DD010655AF}";
@@ -145,16 +145,16 @@ fn reader(path: &Path, ending: &[u8]) -> io::Result<Object> {
 
 const FILTER: GUID = GUID::from_u128(0x89bcb740_6119_101a_bcb7_00dd010655af);
 
-/// O texto do documento pelo leitor que o Windows tem para este tipo. A thread precisa ter ligado o COM.
+/// The text of the document through the reader Windows has for this type. The thread must have initialized COM.
 pub fn filtered(path: &Path, ending: &[u8], hunt: &mut Hunt) -> io::Result<()> {
     type Init = unsafe extern "system" fn(This, u32, u32, *const PROPERTYKEY, *mut u32) -> HRESULT;
     type GetChunk = unsafe extern "system" fn(This, *mut Chunk) -> HRESULT;
     type GetText = unsafe extern "system" fn(This, *mut u32, *mut u16) -> HRESULT;
-    /// Parágrafos, linhas, traços e espaços do jeito de sempre, e o que o arquivo diz de si mesmo.
+    /// Paragraphs, lines, hyphens and spaces in the usual way, and what the file says about itself.
     const HOW: u32 = 1 | 2 | 4 | 8 | 16 | 32;
     const IS_TEXT: u32 = 1;
     const NO_MORE_CHUNKS: HRESULT = 0x8004_1700_u32 as HRESULT;
-    /// Um trecho que não dá para ler não impede os seguintes.
+    /// A chunk that cannot be read does not prevent the following ones.
     const SKIPS: [HRESULT; 3] = [
         0x8004_1705_u32 as HRESULT,
         0x8004_1707_u32 as HRESULT,
@@ -163,13 +163,13 @@ pub fn filtered(path: &Path, ending: &[u8], hunt: &mut Hunt) -> io::Result<()> {
     let filter = reader(path, ending)?;
     let mut text = Vec::new();
     let mut total = 0;
-    // SAFETY: as posições são as de IFilter no filter.h: Init 3, GetChunk 4 e GetText 5. O texto tem o tamanho informado, e o objeto só é usado nesta thread.
+    // SAFETY: the positions are those of IFilter in filter.h: Init 3, GetChunk 4 and GetText 5. The text has the size given, and the object is only used on this thread.
     unsafe {
         let (init, chunk): (Init, GetChunk) = (filter.method(3), filter.method(4));
         let get: GetText = filter.method(5);
         let mut flags = 0;
         check(init(filter.raw(), HOW, 0, std::ptr::null(), &mut flags))?;
-        // Um leitor com defeito poderia dar o mesmo trecho para sempre.
+        // A faulty reader could give the same chunk forever.
         for _ in 0..1_000_000 {
             let mut now = Chunk::default();
             match chunk(filter.raw(), &mut now) {

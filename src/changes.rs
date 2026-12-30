@@ -1,10 +1,10 @@
-//! O que mudou por último no computador: o que foi criado, renomeado, movido, mandado para a Lixeira ou apagado.
+//! What changed last on the computer: what was created, renamed, moved, sent to the Trash or deleted.
 //!
-//! Nada disto fica guardado. O NTFS já anota tudo no diário dele, e o fim do diário só é lido quando alguém abre a lista. Assim ela não custa memória nem disco, e também mostra o que aconteceu com o serviço parado.
+//! None of this is stored. NTFS already notes everything in its journal, and the end of the journal is only read when someone opens the list. So it costs neither memory nor disk, and it also shows what happened while the service was stopped.
 //!
-//! O Linux não tem um diário desses. Lá quem anota é o serviço, enquanto está ligado, e o `linux::diary` guarda só o fim da história.
+//! Linux doesn't have such a journal. There the service does the noting, while it is running, and `linux::diary` keeps only the end of the story.
 //!
-//! Um arquivo apagado não tem mais permissões que digam quem podia vê-lo. Quem responde por ele é a pasta em que estava: só aparece o que aconteceu dentro de uma pasta que ainda existe e que a pessoa pode abrir.
+//! A deleted file no longer has permissions that say who could see it. The folder it was in answers for it: only what happened inside a folder that still exists and that the user can open shows up.
 
 use crate::catalog::Catalog;
 use crate::fold::folded;
@@ -16,17 +16,17 @@ use std::collections::HashMap;
 use std::io;
 use std::rc::Rc;
 
-/// Os motivos que interessam aqui.
+/// The reasons that matter here.
 pub const REASONS: u32 = FILE_CREATE | FILE_DELETE | RENAME_OLD_NAME | RENAME_NEW_NAME;
-/// Quem viveu menos que isto, em segundos, era um temporário de algum programa. Eles são tantos que esconderiam o resto.
+/// Whatever lived less than this, in seconds, was a temporary file of some program. There are so many that they would hide the rest.
 pub const SHORT_LIFE: u32 = 60;
-/// Muitos programas salvam gravando ao lado e trocando de lugar com o original. Quando o nome volta a existir dentro deste tempo, o arquivo foi só salvo.
+/// Many programs save by writing alongside and swapping places with the original. When the name exists again within this time, the file was only saved.
 pub const SAVE_GAP: u32 = 5;
-/// De quantas pastas se pergunta, em cada lista, se a pessoa pode ver. Cada uma é aberta para isso.
+/// How many folders are asked about, in each list, whether the user can see them. Each one is opened for that.
 const MAX_LOOKS: usize = 2000;
-/// Quanto a lista pode pesar, em bytes.
+/// How much the list can weigh, in bytes.
 const MAX_BYTES: usize = 8 << 20;
-/// Uma pasta que não existe mais.
+/// A folder that no longer exists.
 const LOST: u32 = u32::MAX;
 const TRASH: &str = "$recycle.bin";
 
@@ -41,7 +41,7 @@ pub enum Event {
 }
 
 impl Event {
-    /// Cada um na posição do número que vai pelo canal.
+    /// Each one at the position of the number that goes through the channel.
     pub const ALL: [Self; 6] = [
         Self::Created,
         Self::Renamed,
@@ -52,22 +52,22 @@ impl Event {
     ];
 }
 
-/// Uma linha da lista.
+/// A line of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct News {
     pub event: Event,
     pub is_dir: bool,
-    /// Segundos desde 1970.
+    /// Seconds since 1970.
     pub time: u32,
     pub name: Vec<u8>,
-    /// Onde o item está ou, se ele se foi, onde estava.
+    /// Where the item is or, if it is gone, where it was.
     pub folder: Vec<u8>,
-    /// O nome e a pasta de antes, para quem trocou de um dos dois.
+    /// The name and the folder from before, for those that changed either of the two.
     pub before: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 impl News {
-    /// Quanto ela ocupa, em bytes.
+    /// How much it takes up, in bytes.
     pub fn weight(&self) -> usize {
         let old = self
             .before
@@ -76,16 +76,16 @@ impl News {
         size_of::<Self>() + self.name.len() + self.folder.len() + old
     }
 
-    /// Onde foi e, para quem mudou de nome ou de lugar, como era antes.
+    /// Where it was and, for those that changed name or place, how it was before.
     pub fn place(&self, t: &Text) -> String {
         let shown = |folder: &[u8]| match folder {
-            // No Linux a raiz não tem nome.
+            // On Linux the root has no name.
             [] => slash::SLASH.to_string(),
             folder => String::from_utf8_lossy(folder).into_owned(),
         };
         let now = shown(&self.folder);
         let fill = |line: &str, old: &str| {
-            // Um pedaço de cada vez, porque um nome pode ter o `#`.
+            // One piece at a time, because a name can have the `#`.
             let (before, after) = line.split_once('#').unwrap_or((line, ""));
             before.replace('*', old) + &now + &after.replace('*', old)
         };
@@ -103,7 +103,7 @@ impl News {
     }
 }
 
-/// O que se diz embaixo da lista: quantas são, já escrito em `count`, e o que se faz com elas. `is_full` quer dizer que há mais do que coube.
+/// What is said below the list: how many there are, already written in `count`, and what can be done with them. `is_full` means there are more than fit.
 pub fn foot(t: &Text, many: usize, is_full: bool, count: &str) -> String {
     let line = match many {
         0 => return String::new(),
@@ -116,7 +116,7 @@ pub fn foot(t: &Text, many: usize, is_full: bool, count: &str) -> String {
 
 type Place = (u32, Vec<u8>);
 
-/// Uma mudança com as pastas ainda pelo registro delas.
+/// A change with the folders still by their record.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub time: u32,
@@ -125,26 +125,26 @@ pub struct Step {
     to: Option<Place>,
 }
 
-/// O que se sabe de um arquivo até agora.
+/// What is known about a file so far.
 #[derive(Default)]
 struct Life {
     born: Option<u32>,
-    /// Os motivos já anotados desde que ele foi aberto. O diário repete todos em cada linha até ele fechar.
+    /// The reasons already noted since it was opened. The journal repeats all of them on each line until it is closed.
     reasons: u32,
     place: Option<Place>,
     steps: Vec<usize>,
-    /// Outro arquivo ficou no lugar dele, que era o original de algo salvo.
+    /// Another file took its place, which was the original of something saved.
     is_replaced: bool,
 }
 
-/// Junta as linhas do diário, da mais antiga para a mais nova.
+/// Puts together the journal lines, from the oldest to the newest.
 #[derive(Default)]
 pub struct Tracker {
     steps: Vec<Option<Step>>,
     lives: HashMap<(u32, u16), Life>,
-    /// Os lugares que ficaram vagos: quando, em que passo e quem estava lá.
+    /// The places that became vacant: when, at which step and who was there.
     vacant: HashMap<Place, (u32, usize, (u32, u16))>,
-    /// Até que passo o registro de uma pasta era dela. Depois de apagada, ele pode passar a ser de outra.
+    /// Up to which step the record of a folder was its own. After it is deleted, the record can come to belong to another.
     ended: HashMap<u32, usize>,
 }
 
@@ -173,7 +173,7 @@ impl Tracker {
         }
     }
 
-    /// Um arquivo aparece neste lugar, vindo de outro ou do nada.
+    /// A file shows up at this place, coming from another or from nowhere.
     fn arrive(&mut self, c: &Change, id: (u32, u16), from: Option<Place>, to: Place) {
         let vacant = self.vacant.remove(&to);
         let vacant =
@@ -183,7 +183,7 @@ impl Tracker {
             .born
             .is_some_and(|born| c.time.saturating_sub(born) <= SHORT_LIFE);
         if let Some((_, at, who)) = vacant.filter(|_| is_young) {
-            // Daqui em diante ele é o original.
+            // From here on it is the original.
             life.born = None;
             for step in life.steps.drain(..).chain([at]) {
                 self.steps[step] = None;
@@ -229,7 +229,7 @@ impl Tracker {
         }));
     }
 
-    /// Os passos que valem, do mais antigo ao mais novo.
+    /// The steps that count, from the oldest to the newest.
     pub fn done(self) -> Vec<Step> {
         let ended = self.ended;
         let all = self.steps.into_iter().enumerate();
@@ -250,32 +250,32 @@ impl Tracker {
     }
 }
 
-/// O caminho de uma pasta, para quem pode abri-la.
+/// The path of a folder, for those who can open it.
 #[derive(Clone)]
 pub enum Folder {
     Seen(Rc<[u8]>),
-    /// A Lixeira, que muda o nome de tudo o que entra nela.
+    /// The Trash, which changes the name of everything that goes into it.
     Trash,
     Unseen,
 }
 
-/// As pastas do Linux em que o sistema e os programas mexem o tempo todo sem ninguém pedir.
+/// The Linux folders that the system and the programs touch all the time without anyone asking.
 pub const SYSTEM: [&str; 7] = ["boot", "etc", "opt", "snap", "tmp", "usr", "var"];
-/// O que se põe entre as pastas que ficam de fora da lista para deixar de fora também as escondidas do Linux, que são as que têm o nome começado por um ponto.
+/// What goes among the folders left out of the list to also leave out the hidden ones of Linux, which are those whose name starts with a dot.
 pub const HIDDEN: &str = ".";
 
-/// Se este item, ou alguma pasta em que ele está, é dos escondidos.
+/// Whether this item, or some folder it is in, is one of the hidden ones.
 fn is_hidden(path: &[u8]) -> bool {
     path.windows(2).any(|pair| pair == [slash::BYTE, b'.'])
 }
 
-/// Se quem mexe neste lugar costuma ser um programa.
+/// Whether it is usually a program that changes things in this place.
 pub fn is_busy(path: &[u8]) -> bool {
     let first = path.split(|b| *b == slash::BYTE).nth(1);
     is_hidden(path) || first.is_some_and(|first| SYSTEM.iter().any(|s| s.as_bytes() == first))
 }
 
-/// Se esta pasta é a Lixeira de algum disco, ou está nela.
+/// Whether this folder is the Trash of some disk, or is in it.
 pub fn is_trash(folder: &[u8]) -> bool {
     if slash::IS_UNIX {
         return is_in_unix_trash(folder);
@@ -286,7 +286,7 @@ pub fn is_trash(folder: &[u8]) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case(TRASH.as_bytes()))
 }
 
-/// A de cada conta se chama `Trash`, e as dos outros discos ficam em `.Trash-1000` ou em `.Trash/1000`. Dentro delas os arquivos e os bilhetes têm cada um a sua pasta.
+/// That of each account is called `Trash`, and those of the other disks are in `.Trash-1000` or in `.Trash/1000`. Inside them the files and the info notes each have their own folder.
 fn is_in_unix_trash(folder: &[u8]) -> bool {
     let parts: Vec<&[u8]> = folder.split(|b| *b == slash::BYTE).collect();
     parts.windows(2).any(|pair| {
@@ -297,13 +297,13 @@ fn is_in_unix_trash(folder: &[u8]) -> bool {
 }
 
 impl Step {
-    /// Os registros das pastas de que este passo fala.
+    /// The records of the folders this step talks about.
     pub fn folders(&self) -> impl Iterator<Item = u32> {
         let places = [&self.from, &self.to].into_iter().flatten();
         places.map(|place| place.0).filter(|folder| *folder != LOST)
     }
 
-    /// O que isto foi para quem só enxerga estas pastas. Uma metade escondida é como se não existisse: o que saiu para ela se foi, e o que veio dela acabou de aparecer.
+    /// What this was for someone who only sees these folders. A hidden half is as if it didn't exist: what went out to it is gone, and what came from it has just appeared.
     pub fn tell(&self, mut folder: impl FnMut(u32) -> Folder) -> Option<News> {
         let mut see = |place: &Option<Place>| match place {
             Some((record, name)) if *record != LOST => (folder(*record), name.clone()),
@@ -346,18 +346,18 @@ impl Step {
     }
 }
 
-/// Uma pasta e o nome que havia nela.
+/// A folder and the name that was in it.
 type Spot = (Vec<u8>, Vec<u8>);
 
-/// Tudo o que mudou por último, ainda sem saber quem quer ver.
+/// Everything that changed last, without knowing yet who wants to see it.
 pub struct Latest {
-    /// Do mais antigo ao mais novo, cada um com o disco em que foi.
+    /// From the oldest to the newest, each with the disk it was on.
     steps: Vec<(u8, Step)>,
     folders: HashMap<(u8, u32), Folder>,
 }
 
 impl Latest {
-    /// O mesmo a partir de caminhos, na ordem em que as mudanças chegaram: quando foi, se era uma pasta, de onde saiu e aonde chegou.
+    /// The same from paths, in the order the changes arrived: when it was, whether it was a folder, where it left from and where it arrived.
     pub fn gather(told: impl IntoIterator<Item = (u32, bool, Option<Spot>, Option<Spot>)>) -> Self {
         let mut numbers: HashMap<Vec<u8>, u32> = HashMap::new();
         let mut number = |(folder, name): Spot| {
@@ -383,7 +383,7 @@ impl Latest {
         Self { steps, folders }
     }
 
-    /// Junta o fim do diário de cada disco, que `recent` entrega em pedaços.
+    /// Puts together the end of the journal of each disk, which `recent` hands over in pieces.
     pub fn read(
         catalog: &Catalog,
         mut recent: impl FnMut(&VolumeInfo, &mut dyn FnMut(&[Change])) -> io::Result<()>,
@@ -391,7 +391,7 @@ impl Latest {
         let mut steps = Vec::new();
         for (volume, info) in catalog.volumes().iter().enumerate() {
             let mut tracker = Tracker::default();
-            // Um disco que saiu nesta hora não impede de contar o que houve nos outros.
+            // A disk that was removed just then doesn't stop us from telling what happened on the others.
             if recent(info, &mut |part| tracker.read(part)).is_ok() {
                 let done = tracker.done().into_iter();
                 steps.extend(done.map(|step| (volume as u8, step)));
@@ -413,7 +413,7 @@ impl Latest {
         Self { steps, folders }
     }
 
-    /// As `most` mudanças mais novas que têm estas palavras, só com o que `sees` deixa ver e sem o que aconteceu dentro das pastas `without`.
+    /// The `most` newest changes that have these words, only with what `sees` lets be seen and without what happened inside the `without` folders.
     pub fn tell(
         &self,
         words: &str,
@@ -444,7 +444,7 @@ impl Latest {
                     other => other.clone(),
                 }
             });
-            // As palavras só olham o que a pessoa vai ver. Achar pelo que ficou escondido já contaria o que era.
+            // The words only look at what the user is going to see. A match on what was hidden would already tell what it was.
             let Some(news) = news.filter(|news| words.fit(news)) else {
                 continue;
             };
@@ -464,14 +464,14 @@ impl Latest {
     }
 }
 
-/// Como começa o caminho do que está nesta pasta. As maiúsculas não importam.
+/// How the path of what is in this folder starts. Case does not matter.
 fn start(folder: &[u8]) -> Vec<u8> {
     let mut start = folded(folder.strip_suffix(&[slash::BYTE]).unwrap_or(folder));
     start.push(slash::BYTE);
     start
 }
 
-/// As palavras com que se procura na lista. Cada uma pode estar no nome ou na pasta, de agora ou de antes, e com `!` na frente não pode estar em nenhum deles.
+/// The words used to search the list. Each one can be in the name or in the folder, current or previous, and with `!` in front it cannot be in any of them.
 pub struct Words(Vec<(bool, Vec<u8>)>);
 
 impl Words {
@@ -481,7 +481,7 @@ impl Words {
             (bare.is_none(), folded(bare.unwrap_or(word).as_bytes()))
         };
         let words = text.split_whitespace().map(split);
-        // Um `!` sozinho é de quem ainda está escrevendo.
+        // A lone `!` is from someone who is still typing.
         Self(words.filter(|(_, word)| !word.is_empty()).collect())
     }
 
@@ -533,7 +533,7 @@ mod tests {
             });
         }
 
-        /// Como o NTFS anota: os motivos se acumulam até o arquivo fechar.
+        /// The way NTFS notes it: the reasons pile up until the file is closed.
         fn create(&mut self, record: u32, at: (u32, &str)) {
             self.line(record, at, FILE_CREATE);
             self.line(record, at, FILE_CREATE | 2);
@@ -554,10 +554,10 @@ mod tests {
             self.time += seconds;
         }
 
-        /// O que cada passo diz, com as pastas pelo nome: 10 e 11 à vista, 12 a Lixeira e 13 escondida.
+        /// What each step says, with the folders by name: 10 and 11 in sight, 12 the Trash and 13 hidden.
         fn told(&self) -> Vec<String> {
             let mut tracker = Tracker::default();
-            // Os pedaços em que o diário é lido não podem mudar nada.
+            // The pieces the journal is read in must not change anything.
             self.lines.chunks(2).for_each(|part| tracker.read(part));
             let folder = |record| match record {
                 10 => Folder::Seen(Rc::from(&b"C:\\a"[..])),
@@ -582,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn cada_mudanca_vira_uma_linha() {
+    fn each_change_becomes_a_line() {
         let mut log = Log::new();
         log.create(50, (10, "novo.txt"));
         log.wait(100);
@@ -592,7 +592,7 @@ mod tests {
         log.rename(50, (12, "$R1.txt"), (11, "nota.txt"));
         log.wait(100);
         log.delete(50, (11, "nota.txt"));
-        // Este já existia antes do trecho lido.
+        // This one already existed before the stretch that was read.
         log.delete(51, (10, "velho.txt"));
         assert_eq!(
             log.told(),
@@ -609,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn metade_escondida_nao_conta_o_que_havia_nela() {
+    fn hidden_half_does_not_tell_what_was_in_it() {
         let mut log = Log::new();
         log.rename(50, (10, "a.txt"), (13, "segredo.txt"));
         log.rename(51, (13, "segredo.txt"), (11, "b.txt"));
@@ -621,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn temporario_que_mal_existiu_nao_aparece() {
+    fn temporary_that_barely_existed_does_not_show_up() {
         let mut log = Log::new();
         log.create(50, (10, "x.tmp"));
         log.rename(50, (10, "x.tmp"), (10, "y.tmp"));
@@ -635,26 +635,26 @@ mod tests {
     }
 
     #[test]
-    fn salvar_um_arquivo_nao_e_criar_nem_apagar() {
-        // Gravar ao lado e trocar.
+    fn saving_a_file_is_neither_creating_nor_deleting() {
+        // Writing alongside and swapping.
         let mut log = Log::new();
         log.create(50, (10, "a.tmp"));
         log.delete(60, (10, "a.doc"));
         log.rename(50, (10, "a.tmp"), (10, "a.doc"));
         assert_eq!(log.told(), [""; 0]);
-        // E depois disso ele é um arquivo como os outros.
+        // And after that it is a file like any other.
         log.wait(1);
         log.delete(50, (10, "a.doc"));
         assert_eq!(log.told(), [r"Deleted C:\a\a.doc"]);
 
-        // Guardar o original, gravar o novo e apagar o guardado.
+        // Keeping the original, writing the new one and deleting the kept one.
         let mut log = Log::new();
         log.rename(60, (10, "a.doc"), (10, "a.bak"));
         log.create(50, (10, "a.doc"));
         log.delete(60, (10, "a.bak"));
         assert_eq!(log.told(), [""; 0]);
 
-        // Um arquivo antigo no lugar de outro não é isso, nem um novo que demorou.
+        // An old file in place of another is not that, and neither is a new one that took long.
         let mut log = Log::new();
         log.delete(60, (10, "a.doc"));
         log.rename(50, (11, "b.doc"), (10, "a.doc"));
@@ -672,9 +672,9 @@ mod tests {
         );
     }
 
-    /// O registro de uma pasta apagada é reaproveitado, e o que havia nela não pode aparecer na pasta nova.
+    /// The record of a deleted folder is reused, and what was in it must not show up in the new folder.
     #[test]
-    fn pasta_apagada_leva_o_que_havia_nela() {
+    fn deleted_folder_takes_what_was_in_it() {
         let mut log = Log::new();
         log.delete(50, (11, "segredo.txt"));
         log.rename(51, (10, "a"), (11, "b"));
@@ -694,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn palavras_procuram_no_nome_e_na_pasta() {
+    fn words_search_the_name_and_the_folder() {
         let news = News {
             event: Event::Moved,
             is_dir: false,
@@ -725,7 +725,7 @@ mod tests {
         }
     }
 
-    /// A pasta e o nome deste caminho.
+    /// The folder and the name of this path.
     fn spot(path: &str) -> Option<Spot> {
         let path = way(path);
         let at = path.rfind(slash::SLASH).unwrap();
@@ -743,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn caminhos_viram_a_mesma_lista() {
+    fn paths_become_the_same_list() {
         let latest = Latest::gather([
             (10, true, None, spot(r"C:\a\pasta")),
             (20, false, spot(r"C:\a\x"), spot(r"C:\a\pasta\x")),
@@ -759,7 +759,7 @@ mod tests {
         assert_eq!(lines(&latest.tell("", &[], 10, |_| true)), all);
         assert_eq!(lines(&latest.tell("", &[], 2, |_| true)), all[..2]);
         assert_eq!(lines(&latest.tell("velho", &[], 10, |_| true)), all[1..2]);
-        // O que veio de uma pasta fechada aparece como novo, sem dizer de onde veio.
+        // What came from a closed folder shows up as new, without saying where it came from.
         let closed = way(r"C:\fechada");
         let news = latest.tell("", &[], 10, |folder| folder != closed);
         assert_eq!(lines(&news)[0], r"Created C:\a\z");
@@ -772,7 +772,7 @@ mod tests {
 
     #[test]
     #[cfg(any(unix, snout_unix))]
-    fn escondidos_do_linux_ficam_de_fora_se_pedido() {
+    fn linux_hidden_ones_are_left_out_if_asked() {
         let latest = Latest::gather([
             (1, false, None, spot("/casa/ana/.config/app/x")),
             (2, false, None, spot("/casa/ana/.perfil")),
@@ -795,7 +795,7 @@ mod tests {
             times
         };
         assert_eq!(tell(&[]), [1, 2, 3, 4, 5, 6, 7]);
-        // Quem saiu de escondido para a vista interessa.
+        // Those that went from hidden to in sight are of interest.
         assert_eq!(tell(&[HIDDEN]), [3, 4, 5, 6, 7]);
         assert_eq!(tell(&[HIDDEN, "/var"]), [3, 4, 6, 7]);
         assert_eq!(tell(&["/casa/ana/.config"]), [2, 3, 4, 5, 6, 7]);
@@ -809,7 +809,7 @@ mod tests {
 
     #[test]
     #[cfg(any(unix, snout_unix))]
-    fn lixeira_do_linux_e_a_da_conta_ou_a_do_disco() {
+    fn linux_trash_is_the_account_one_or_the_disk_one() {
         for path in [
             "/casa/ana/.local/share/Trash/files",
             "/casa/ana/.local/share/Trash/files/pasta",
@@ -825,8 +825,11 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(any(unix, snout_unix), ignore = "a do Linux não troca os nomes")]
-    fn lixeira_e_a_da_raiz_de_um_disco() {
+    #[cfg_attr(
+        any(unix, snout_unix),
+        ignore = "the Linux one does not swap the names"
+    )]
+    fn recycle_bin_is_the_one_at_a_disk_root() {
         assert!(is_trash(br"C:\$Recycle.Bin\S-1-5-21"));
         assert!(is_trash(br"D:\$RECYCLE.BIN"));
         assert!(!is_trash(br"C:\copia\$Recycle.Bin"));

@@ -1,4 +1,4 @@
-//! A tela em que se escolhe a tecla que abre o Snout, e o que se conta à pessoa dela e do ícone.
+//! The dialog where the key that opens Snout is picked, and what the user is told about it and about the icon.
 
 use super::super::combo::{Combo, Flaw};
 use super::super::gnome;
@@ -6,9 +6,9 @@ use super::super::outside::{Outcome, Report};
 use super::typing::sym;
 use super::*;
 
-/// As que só mudam o que as outras escrevem.
+/// The ones that only change what the others write.
 pub(super) const HOLDERS: [std::ops::RangeInclusive<u32>; 2] = [0xFFE1..=0xFFEE, 0xFE01..=0xFE13];
-/// As que andam pelos botões da tela, quando vêm sozinhas.
+/// The ones that move between the buttons of the dialog, when they come alone.
 pub(super) const WALKERS: [u32; 11] = [
     sym::ESC,
     sym::TAB,
@@ -36,7 +36,7 @@ impl Window {
         self.show_combo(self.combo(), None);
     }
 
-    /// `said` é o que há para contar agora. Sem nada, vale o convite, ou que a combinação está pronta.
+    /// `said` is what there is to tell now. With nothing, the invitation shows, or that the combination is ready.
     fn show_combo(&mut self, combo: Option<Combo>, said: Option<String>) {
         let t = text();
         let ready = || combo.map_or_else(|| t.key_hint.to_owned(), |it| named(t.key_ready, it));
@@ -60,7 +60,7 @@ impl Window {
         self.wishes.push_back(Wish::Outside(Swap::Key(combo)));
     }
 
-    /// Com a tela aberta, uma combinação apertada é a escolhida. Devolve se a tecla era para ela.
+    /// With the dialog open, a pressed combination is the chosen one. Returns whether the key was meant for it.
     pub(super) fn key_in_combo(&mut self, key: &Pressed) -> bool {
         if HOLDERS.iter().any(|range| range.contains(&key.sym)) {
             return true;
@@ -89,7 +89,7 @@ impl Window {
         true
     }
 
-    /// Conta o que deu uma troca do ícone ou da tecla.
+    /// Tells how a change of the icon or of the key went.
     pub(super) fn swapped(&mut self, swap: Swap, report: Report) {
         let t = text();
         self.is_dirty = true;
@@ -108,13 +108,13 @@ impl Window {
                 });
                 if self.panel.as_ref().is_some_and(Panel::is_key) {
                     let now = self.combo();
-                    // Onde não dá para ter tecla, não há processo de que falar.
+                    // Where there can be no key, there is no process to talk about.
                     if report.key == Outcome::Lost && now.is_none() {
                         return self.put_combo(now, t.key_lost.to_owned());
                     }
                     self.show_combo(now, said);
                 } else if let Some(said) = said {
-                    // Quem já tinha fechado a tela também precisa saber que não deu.
+                    // Whoever had already closed the dialog also needs to know it didn't work.
                     self.tell(t.key_title, &said);
                 }
             }

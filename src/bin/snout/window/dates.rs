@@ -1,4 +1,4 @@
-//! A tela que muda as datas de um item ou de vários.
+//! The screen that changes the dates of one item or of several.
 
 use super::field::flatten;
 use super::form::{Form, Screen, TOP};
@@ -22,11 +22,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Medidas em pixels de uma tela a 100%. Cada parte começa onde a de cima acaba.
+/// Measures in pixels of a screen at 100%. Each part starts where the one above ends.
 const WIDTH: i32 = DATES_WIDE;
 const ROOM: i32 = WIDTH - EDGE * 2;
 const FIELDS_TOP: i32 = TOP + LINE + SMALL;
-/// Um campo com o título dele e o espaço até o próximo.
+/// A field with its title and the space up to the next one.
 const STEP: i32 = TITLE + TIGHT + BUTTON + SMALL;
 const NOTE_TOP: i32 = FIELDS_TOP + STEP * 3;
 const UNDO_TOP: i32 = NOTE_TOP + LINE;
@@ -35,13 +35,13 @@ const BUTTONS_TOP: i32 = NEWS_TOP + LINE + SMALL;
 const HEIGHT: i32 = BUTTONS_TOP + BUTTON + EDGE;
 const _: () = assert!(HEIGHT * 3 / 2 <= 1080 - 120);
 
-/// Número de cada controle nos avisos do Windows. Os campos são 0, 1 e 2 a partir do primeiro.
+/// Number of each control in the Windows notices. The fields are 0, 1 and 2 counting from the first.
 const FIRST: usize = 1;
 const LAST: usize = FIRST + 2;
 const GO: usize = 4;
 const CANCEL: usize = 5;
 const LONGEST: usize = 40;
-/// 15/06/2024 14:30 em Greenwich, para mostrar como a data se escreve.
+/// 15/06/2024 14:30 in Greenwich, to show how the date is written.
 const EXAMPLE: u32 = 1_718_461_800;
 
 struct Dater {
@@ -49,14 +49,14 @@ struct Dater {
     who: HWND,
     titles: [HWND; 3],
     fields: [HWND; 3],
-    /// O que cada campo dizia ao abrir. Quem continua igual não muda, nem perde a fração de segundo que o texto não mostra.
+    /// What each field said on opening. One that stays the same does not change, nor lose the fraction of a second the text does not show.
     before: [String; 3],
     note: HWND,
     undo: HWND,
     news: HWND,
     go: HWND,
     cancel: HWND,
-    /// As datas novas, quando a pessoa confirma.
+    /// The new dates, when the user confirms.
     answer: Cell<Option<Dates>>,
 }
 
@@ -70,7 +70,7 @@ impl App {
         snout::memory::give_back();
     }
 
-    /// Como terminou: em quantos mudaram, ou por que algum ficou como estava.
+    /// How it ended: on how many they changed, or why one stayed as it was.
     pub fn dated(&self, count: usize) {
         let t = text();
         match actions::missed_dates(self.window) {
@@ -95,12 +95,12 @@ fn failure(t: &Text, missed: &dates::Missed) -> String {
         let more = Local::current().count(missed.count as u64 - 1);
         t.dates_failed_many.replace('%', &more)
     };
-    // O nome vai por último: ele pode ter as mesmas marcas.
+    // The name goes last: it may have the same marks.
     line.replace('#', &explain(&missed.error))
         .replacen('*', &missed.name, 1)
 }
 
-/// As datas que mudam, ou o primeiro campo que não deu para entender.
+/// The dates that change, or the first field that could not be understood.
 fn wanted(local: &Local, now: &[String; 3], before: &[String; 3]) -> Result<Dates, usize> {
     let mut out = [None; 3];
     for (at, (now, before)) in now.iter().zip(before).enumerate() {
@@ -121,7 +121,7 @@ fn shown(local: &Local, ticks: u64) -> String {
 }
 
 impl Dater {
-    /// As datas novas, se a pessoa confirmou.
+    /// The new dates, if the user confirmed.
     fn show(app: &App, rows: &[Row]) -> io::Result<Option<Dates>> {
         let (t, local) = (text(), Local::current());
         let (who, before) = match rows {
@@ -139,7 +139,7 @@ impl Dater {
         let form = Form::new::<Dater>(w!("snout_dates"), t.dates_title, app.window, size)?;
         let who = form.line(&who);
         let edit = ES_AUTOHSCROLL as u32 | WS_TABSTOP;
-        // A ordem de criação é a do Tab, e o leitor de tela dá a cada campo o nome do rótulo que vem antes dele.
+        // The order of creation is that of Tab, and the screen reader gives each field the name of the label that comes before it.
         let pairs = [0, 1, 2].map(|at| {
             let title = form.title(t.dates_names[at]);
             (title, form.child(w!("EDIT"), &before[at], edit, FIRST + at))
@@ -174,7 +174,7 @@ impl Dater {
         wanted(Local::current(), &now, &self.before)
     }
 
-    /// Acerta o aviso e o botão. Devolve as datas, se houver o que mudar.
+    /// Sets the message and the button right. Returns the dates, if there is anything to change.
     fn check(&self) -> Option<Dates> {
         let dates = self.read();
         let line = match dates {
@@ -196,7 +196,7 @@ impl Dater {
         }
     }
 
-    /// Um lugar na tela, contando da borda de dentro.
+    /// A place on screen, counting from the inner edge.
     fn place(&self, left: i32, top: i32, wide: i32, tall: i32) -> RECT {
         let s = |n| self.form.scale(n);
         RECT {
@@ -215,7 +215,7 @@ impl Dater {
     fn paint(&self) {
         let p = self.form.palette.get();
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the device context is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, p.back);
@@ -237,7 +237,7 @@ impl Screen for Dater {
     fn arrange(&self) {
         let put = |window, area: RECT| {
             let (wide, tall) = (area.right - area.left, area.bottom - area.top);
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { MoveWindow(window, area.left, area.top, wide, tall, 0) };
         };
         let last = ROOM - BUTTON_WIDTH;
@@ -295,7 +295,7 @@ impl Screen for Dater {
                 (FIRST..=LAST, EN_CHANGE) => _ = self.check(),
                 (at @ FIRST..=LAST, EN_SETFOCUS | EN_KILLFOCUS) => {
                     let area = self.field_area(at - FIRST);
-                    // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+                    // SAFETY: the window is ours and the rectangle lives during the call.
                     unsafe { InvalidateRect(self.form.window, &area, 0) };
                 }
                 (GO, BN_CLICKED) => self.go(),
@@ -316,7 +316,7 @@ mod tests {
     use snout::text::BOTH;
 
     #[test]
-    fn textos_cabem_na_tela() {
+    fn texts_fit_on_the_screen() {
         let ruler = Ruler::new();
         for t in BOTH {
             for title in t.dates_names {
@@ -333,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn so_o_campo_que_mudou_vira_data() {
+    fn only_the_changed_field_becomes_a_date() {
         let local = Local::current();
         let texts = |all: [&str; 3]| all.map(str::to_owned);
         let ticks = (EXAMPLE as u64 + EPOCH) * 10_000_000;
@@ -347,12 +347,12 @@ mod tests {
             Ok([None, None, Some(ticks)])
         );
         assert_eq!(read(["2024-06-15 10:00", "ontem", "x"]), Err(1));
-        // Sem data nenhuma o disco responde zero, que não cabe na conta de 1970.
+        // Without any date the disk answers zero, which does not fit in the 1970 count.
         assert_eq!(shown(local, 0), "");
     }
 
     #[test]
-    fn aviso_diz_quantos_ficaram_como_estavam() {
+    fn message_says_how_many_stayed_as_they_were() {
         let missed = |count| dates::Missed {
             name: "a % # *.txt".into(),
             count,

@@ -1,4 +1,4 @@
-//! O desenho, ponto a ponto, na memória que o gerenciador de janelas mostra.
+//! The drawing, pixel by pixel, in the memory the window manager shows.
 
 use super::png::Picture;
 
@@ -20,12 +20,12 @@ impl Area {
         x >= left && y >= top && x < left + self.w as f32 && y < top + self.h as f32
     }
 
-    /// A mesma área com `by` a menos de cada lado.
+    /// The same area with `by` less on each side.
     pub fn inset(&self, by: i32) -> Self {
         Self::new(self.x + by, self.y + by, self.w - by * 2, self.h - by * 2)
     }
 
-    /// Só o pedaço que também está em `other`.
+    /// Only the part that is also in `other`.
     pub fn within(&self, other: Self) -> Self {
         let (x, y) = (self.x.max(other.x), self.y.max(other.y));
         let right = self.right().min(other.right());
@@ -55,7 +55,7 @@ pub struct Canvas<'a> {
     pub clip: Area,
 }
 
-/// Mistura `over` em `under`, com o peso de 0 a 255.
+/// Blends `over` into `under`, with a weight from 0 to 255.
 pub fn blend(under: u32, over: u32, weight: u32) -> u32 {
     let mix = |shift: u32| {
         let (a, b) = (under >> shift & 0xFF, over >> shift & 0xFF);
@@ -89,7 +89,7 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Põe uma imagem com o canto em `x`, `y`.
+    /// Puts an image with its corner at `x`, `y`.
     pub fn image(&mut self, picture: &Picture, (left, top): (i32, i32)) {
         let area = Area::new(left, top, picture.wide, picture.high).meet(&self.clip);
         for y in area.y..area.y + area.h {
@@ -97,7 +97,7 @@ impl<'a> Canvas<'a> {
             let own = &picture.dots[own..][..area.w as usize];
             let start = (y * self.wide + area.x) as usize;
             for (dot, over) in self.dots[start..].iter_mut().zip(own) {
-                // As cores da imagem já vêm com o peso delas.
+                // The colors of the image already come with their weight.
                 let rest = 255 - (over >> 24);
                 let mix = |shift: u32| {
                     let sum = (over >> shift & 0xFF) * 255 + (*dot >> shift & 0xFF) * rest;
@@ -108,7 +108,7 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Pinta os pontos de `area` pela distância até a borda da figura, negativa do lado de dentro. É o que deixa os cantos e as linhas inclinadas sem serrilhado.
+    /// Paints the pixels of `area` by the distance to the edge of the shape, negative on the inside. This is what keeps corners and slanted lines free of jagged edges.
     pub fn shape(&mut self, area: Area, color: u32, distance: impl Fn(f32, f32) -> f32) {
         let area = area.meet(&self.clip);
         for y in area.y..area.y + area.h {
@@ -120,7 +120,7 @@ impl<'a> Canvas<'a> {
     }
 
     pub fn round(&mut self, area: Area, radius: f32, color: u32) {
-        // Só os cantos precisam da conta.
+        // Only the corners need the math.
         let edge = (radius.ceil() as i32).min(area.h / 2);
         self.fill(
             Area::new(area.x, area.y + edge, area.w, area.h - edge * 2),
@@ -138,7 +138,7 @@ impl<'a> Canvas<'a> {
             let d = edge(x, y);
             d.max(-d - thick)
         };
-        // O miolo não tem nada para pintar, e numa janela inteira são centenas de milhares de contas.
+        // The middle has nothing to paint, and in a whole window it is hundreds of thousands of calculations.
         let near = radius.max(thick).ceil() as i32 + 1;
         let (w, h) = (near.min(area.w), near.min(area.h));
         let other = near.min(area.w - w);
@@ -153,7 +153,7 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Preenche uma figura feita de linhas fechadas. Cada ponto é dividido em quatro na altura, e na largura a conta é exata.
+    /// Fills a shape made of closed lines. Each pixel is split in four in height, and in width the math is exact.
     pub fn figure(&mut self, lines: &[[(f32, f32); 2]], color: u32) {
         const PARTS: i32 = 4;
         let (mut top, mut end) = (f32::MAX, f32::MIN);
@@ -195,7 +195,7 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Cobre tudo com uma cor meio transparente, com o peso de 0 a 255.
+    /// Covers everything with a half transparent color, with a weight from 0 to 255.
     pub fn veil(&mut self, color: u32, weight: u32) {
         for y in self.clip.y..self.clip.below() {
             for x in self.clip.x..self.clip.right() {
@@ -204,7 +204,7 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Deixa transparente o que está fora dos cantos redondos. Vem por último, numa folha que o gerenciador de janelas mistura com o que há atrás.
+    /// Makes transparent what is outside the rounded corners. It comes last, on a buffer the window manager blends with what is behind.
     pub fn cut(&mut self, area: Area, radius: f32, is_whole: bool) {
         let edge = radius.ceil() as i32;
         let distance = round(area, radius);
@@ -223,7 +223,7 @@ impl<'a> Canvas<'a> {
     }
 }
 
-/// Soma `weight` aos pontos entre `from` e `to`, e só a parte que cabe aos das pontas.
+/// Adds `weight` to the pixels between `from` and `to`, and to the ones at the ends only their share.
 fn cover(weights: &mut [f32], from: f32, to: f32, weight: f32) {
     let (from, to) = (from.max(0.0), to.min(weights.len() as f32));
     let mut x = from;
@@ -249,7 +249,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn imagem_cobre_so_o_que_ela_tem_e_so_dentro_do_recorte() {
+    fn image_covers_only_its_own_area_inside_the_clip() {
         let picture = Picture {
             dots: vec![0xFFFF_FFFF, 0x8040_4040, 0, 0xFF01_0203],
             wide: 2,
@@ -273,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn nada_sai_do_recorte() {
+    fn nothing_leaves_the_clip() {
         let mut dots = vec![0u32; 40 * 30];
         let mut canvas = Canvas::new(&mut dots, 40, 30);
         canvas.clip = Area::new(10, 5, 12, 9);
@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn contorno_e_o_mesmo_sem_a_conta_do_miolo() {
+    fn outline_is_the_same_without_computing_the_middle() {
         for (w, h) in [(38, 28), (5, 28), (38, 3), (12, 12)] {
             for (radius, thick) in [(0.0, 1.0), (6.0, 1.0), (6.0, 2.0), (4.5, 1.5)] {
                 let area = Area::new(1, 1, w, h);
@@ -313,14 +313,14 @@ mod tests {
     }
 
     #[test]
-    fn mistura_vai_de_uma_cor_a_outra() {
+    fn blend_goes_from_one_color_to_the_other() {
         assert_eq!(blend(0xFF10_2030, 0xA0B0C0, 0), 0xFF10_2030);
         assert_eq!(blend(0xFF10_2030, 0xA0B0C0, 255), 0xFFA0_B0C0);
         assert_eq!(blend(0xFF00_0000, 0xFFFFFF, 128), 0xFF80_8080);
     }
 
     #[test]
-    fn figura_cobre_a_area_que_tem() {
+    fn shape_covers_the_area_it_has() {
         let mut dots = vec![0xFF00_0000u32; 20 * 20];
         let corners = [(2.0, 2.0), (10.5, 2.0), (10.5, 9.0), (2.0, 9.0)];
         let lines: Vec<_> = (0..4)
@@ -334,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn canto_cortado_fica_transparente() {
+    fn cut_corner_is_transparent() {
         let mut dots = vec![0u32; 30 * 20];
         let mut canvas = Canvas::new(&mut dots, 30, 20);
         let all = canvas.clip;

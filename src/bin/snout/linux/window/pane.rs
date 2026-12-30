@@ -1,6 +1,6 @@
-//! O painel ao lado da lista, com o arquivo escolhido e o que se sabe dele.
+//! The pane beside the list, with the selected file and what is known about it.
 //!
-//! Quem lê o arquivo é uma thread, que só existe depois que alguém escolhe um item com o painel aberto. O texto dá para rolar, marcar e copiar, mas não para mudar.
+//! A thread reads the file, and it only exists after someone selects an item with the pane open. The text can be scrolled, selected and copied, but not changed.
 
 use super::super::brush::{Brush, Ink, Lean};
 use super::super::glance::{self, Body, Found};
@@ -12,21 +12,21 @@ use crate::reader::{Reader, Why, Wish as Glance, fit};
 use snout::memory::give_back;
 use std::ops::Range;
 
-/// Quanto o arquivo anterior ainda fica na tela quando o novo demora. Trocar na hora faria o painel piscar a cada passo na lista.
+/// How long the previous file stays on screen when the new one takes long. Swapping at once would make the pane flicker at every step through the list.
 const LATE: Duration = Duration::from_millis(250);
-/// As linhas debaixo do nome, que pode ocupar duas.
+/// The lines under the name, which may take two.
 const DETAILS: i32 = 3;
 const NAME_LINES: i32 = 2;
 
-/// O começo de um arquivo de texto.
+/// The start of a text file.
 pub struct Page {
-    /// Aqui ele só anda e marca.
+    /// Here it only moves and selects.
     pub field: Field,
     is_cut: bool,
-    /// Onde começa e acaba cada linha, com a largura e o tamanho da letra em que isso vale.
+    /// Where each line starts and ends, with the width and the letter size for which that holds.
     lines: Vec<Range<usize>>,
     laid: (i32, i32),
-    /// Quantas linhas já rolaram.
+    /// How many lines have scrolled by.
     pub top: f64,
 }
 
@@ -41,7 +41,7 @@ impl Page {
         }
     }
 
-    /// Quebra o texto em linhas, se a largura ou a letra mudou.
+    /// Wraps the text into lines, if the width or the letter changed.
     fn lay(&mut self, letters: &mut Letters, size: i32, wide: i32) {
         if self.laid != (wide, size) {
             self.lines = letters.lines(&self.field.text, size, wide as f32);
@@ -49,7 +49,7 @@ impl Page {
         }
     }
 
-    /// A linha em que está esta posição do texto.
+    /// The line this position of the text is on.
     fn line_of(&self, at: usize) -> usize {
         let after = self.lines.partition_point(|line| line.start <= at);
         after.saturating_sub(1)
@@ -61,7 +61,7 @@ impl Page {
             .map_or("", |line| &self.field.text[line.clone()])
     }
 
-    /// Até onde o cursor vai nesta linha. Numa que só quebrou por falta de lugar, depois da última letra ele já estaria na de baixo.
+    /// How far the caret goes on this line. On one that only wrapped for lack of room, after the last letter it would already be on the next one.
     fn end_of(&self, at: usize) -> usize {
         let Some(line) = self.lines.get(at) else {
             return 0;
@@ -79,7 +79,7 @@ impl Page {
         self.top = (self.top + by).clamp(0.0, most);
     }
 
-    /// Rola o necessário para o cursor aparecer.
+    /// Scrolls as much as needed for the caret to show.
     fn follow(&mut self, room: i32) {
         let at = self.line_of(self.field.caret) as f64;
         self.top = self.top.clamp((at + 1.0 - f64::from(room)).max(0.0), at);
@@ -90,14 +90,14 @@ impl Page {
 #[derive(Default)]
 pub struct Pane {
     reader: Option<Reader<Found>>,
-    /// O que foi pedido por último.
+    /// What was asked for last.
     wanted: Option<Glance>,
-    /// Desde quando se espera por ele com outro arquivo na tela.
+    /// Since when it has been awaited with another file on screen.
     late: Option<Instant>,
-    /// O que está na tela. Enquanto um arquivo demora, só o nome dele e os dados que já temos.
+    /// What is on screen. While a file takes long, only its name and the data we already have.
     pub shown: Option<(Row, Option<Found>)>,
     pub page: Option<Page>,
-    /// A altura de uma linha do texto. Fica guardada porque, durante o desenho, as letras já estão em uso.
+    /// The height of a line of text. It is kept because, during drawing, the letters are already in use.
     line: i32,
 }
 
@@ -107,7 +107,7 @@ impl Pane {
     }
 }
 
-/// As linhas debaixo do nome. A última é o que só se descobre abrindo o arquivo, ou por que ele não aparece.
+/// The lines under the name. The last one is what can only be learned by opening the file, or why it doesn't show.
 fn details(row: &Row, found: Option<&Found>, is_cut: bool) -> [String; DETAILS as usize] {
     let t = text();
     let mut parts = Vec::new();
@@ -131,7 +131,7 @@ fn details(row: &Row, found: Option<&Found>, is_cut: bool) -> [String; DETAILS a
 }
 
 impl Window {
-    /// Reparte o lugar do painel entre o arquivo e o que se sabe dele.
+    /// Divides the room in the pane between the file and what is known about it.
     pub fn lay_pane(&mut self, letters_line: i32) {
         let all = self.places.pane;
         if all.w == 0 {
@@ -159,7 +159,7 @@ impl Window {
         }
     }
 
-    /// Quantas linhas do texto cabem inteiras. A última pela metade pareceria defeito.
+    /// How many lines of text fit whole. A half line at the end would look like a bug.
     fn page_room(&self) -> i32 {
         (self.places.body.h / self.pane.line.max(1)).max(1)
     }
@@ -174,14 +174,14 @@ impl Window {
         }
     }
 
-    /// Sem texto no painel, o teclado volta para a lista em vez de se perder.
+    /// With no text in the pane, the keyboard goes back to the list instead of getting lost.
     fn leave_page(&mut self) {
         if self.focus == Focus::Pane && self.pane.page.is_none() {
             self.focus = Focus::List;
         }
     }
 
-    /// Pede o item escolhido, se ainda não for ele que está no painel.
+    /// Asks for the selected item, if it isn't the one in the pane yet.
     pub fn follow_pane(&mut self) {
         let body = self.places.body;
         if !self.settings.has_pane || self.pressed == Spot::Grip || body.w <= 0 || body.h <= 0 {
@@ -208,7 +208,7 @@ impl Window {
         }
         let old = self.pane.wanted.replace(wish.clone());
         let is_same = old.is_some_and(|old| old.row == wish.row);
-        // Só uma imagem depende do tamanho do painel, e ler o texto de novo o faria voltar ao começo.
+        // Only an image depends on the size of the pane, and reading the text again would take it back to the start.
         let is_fixed = matches!(
             &self.pane.shown,
             Some((_, Some(found))) if !matches!(found.body, Body::Image(_))
@@ -230,7 +230,7 @@ impl Window {
         reader.ask(Some(wish));
     }
 
-    /// Mostra o arquivo que chegou, se ainda for ele que se quer ver.
+    /// Shows the file that arrived, if it is still the one wanted.
     pub(super) fn previewed(&mut self) {
         let done = self.pane.reader.as_ref().and_then(Reader::take);
         let Some((wish, found)) = done else { return };
@@ -241,7 +241,7 @@ impl Window {
         }
     }
 
-    /// O arquivo está demorando: sai o anterior e fica só o que já se sabe deste.
+    /// The file is taking long: the previous one goes and only what is already known about this one stays.
     pub(super) fn pane_is_late(&mut self) {
         self.pane.late = None;
         let row = self.pane.wanted.as_ref().map(|wanted| wanted.row.clone());
@@ -253,7 +253,7 @@ impl Window {
         if let Some((_, Some(found))) = &mut new
             && let Body::Text(text, is_cut) = &mut found.body
         {
-            // O texto fica num lugar só.
+            // The text stays in a single place.
             self.pane.page = Some(Page::new(std::mem::take(text), *is_cut));
         }
         self.pane.shown = new;
@@ -262,7 +262,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// O que se sabe do arquivo que está no painel, linha por linha.
+    /// What is known about the file in the pane, line by line.
     pub fn pane_details(&self) -> Option<(String, [String; DETAILS as usize])> {
         let (row, found) = self.pane.shown.as_ref()?;
         let is_cut = self.pane.page.as_ref().is_some_and(|page| page.is_cut);
@@ -329,7 +329,7 @@ impl Window {
             let base = body.y + (at - first) as i32 * line + up;
             let run = b.letters.measure(&page.field.text[part.clone()], size);
             let (from, to) = (marked.start.max(part.start), marked.end.min(part.end));
-            // Uma linha vazia no meio do trecho também aparece marcada.
+            // An empty line in the middle of the selection also shows as selected.
             let goes_on = marked.start <= part.end && marked.end > part.end;
             if from < to || goes_on {
                 let x = |at: usize| body.x as f32 + run.at(at.saturating_sub(part.start));
@@ -361,7 +361,7 @@ impl Window {
         }
     }
 
-    /// O cursor no texto do painel, em pontos da janela.
+    /// The caret in the pane's text, in window pixels.
     fn page_caret(&self) -> Area {
         let Some(page) = &self.pane.page else {
             return Area::default();
@@ -369,7 +369,7 @@ impl Window {
         self.page_area(page.field.caret..page.field.caret)
     }
 
-    /// Onde está um trecho do texto do painel, contando só a linha em que ele começa.
+    /// Where a piece of the pane's text is, counting only the line it starts on.
     pub fn page_area(&self, range: Range<usize>) -> Area {
         self.page_place(&mut self.letters.borrow_mut(), range)
     }
@@ -393,7 +393,7 @@ impl Window {
         )
     }
 
-    /// Por onde o texto do painel rola.
+    /// Where the pane's text scrolls.
     pub fn page_track(&self) -> Area {
         let body = self.places.body;
         match self.pane.page {
@@ -430,7 +430,7 @@ impl Window {
         }
     }
 
-    /// Muda a largura do painel com o mouse na borda dele.
+    /// Changes the width of the pane with the mouse on its edge.
     pub(super) fn drag_grip(&mut self) {
         let room = self.dots().0;
         let wanted = room - (self.mouse.0 - self.grab) as i32;
@@ -440,7 +440,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// A letra do texto do painel mais perto do mouse.
+    /// The letter of the pane's text closest to the mouse.
     pub(super) fn letter_in_page(&self) -> usize {
         let Some(page) = &self.pane.page else {
             return 0;
@@ -460,7 +460,7 @@ impl Window {
         (start + run.near(x, line.len())).min(page.end_of(at))
     }
 
-    /// O texto do painel, se é nele que as teclas valem.
+    /// The pane's text, if the keys apply to it.
     pub fn read_page(&self) -> Option<&Page> {
         self.pane
             .page
@@ -487,7 +487,7 @@ impl Window {
         }
     }
 
-    /// As teclas de quem está no texto do painel.
+    /// The keys for whoever is in the pane's text.
     pub(super) fn key_in_page(&mut self, key: &Pressed) -> bool {
         let room = self.page_room();
         let Some(page) = &self.pane.page else {
@@ -535,7 +535,7 @@ impl Window {
         true
     }
 
-    /// Leva a marca do texto até onde o mouse está, e rola quando ele passa das pontas.
+    /// Extends the text selection to where the mouse is, and scrolls when it goes past the ends.
     pub(super) fn pull_page(&mut self, at: usize, y: i32) {
         let body = self.places.body;
         if y < body.y || y >= body.below() {
@@ -547,7 +547,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Marca um trecho do texto, ou só leva o cursor, e o traz para a vista.
+    /// Selects a piece of the text, or only moves the caret, and brings it into view.
     pub(super) fn mark_page(&mut self, range: Range<usize>) {
         let room = self.page_room();
         if let Some(page) = &mut self.pane.page {
@@ -559,7 +559,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// De onde sai o menu do texto, pedido pelo teclado.
+    /// Where the text menu comes out from, when asked for from the keyboard.
     pub(super) fn page_menu_area(&self) -> Area {
         self.page_caret()
     }

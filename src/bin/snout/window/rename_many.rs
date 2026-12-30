@@ -1,6 +1,6 @@
-//! A tela que dá nome novo a vários itens de uma vez, com o antes e o depois de cada um.
+//! The screen that gives new names to several items at once, with the before and after of each one.
 //!
-//! Nada muda no disco até o botão ser apertado, e ele só acende quando todos os nomes valem.
+//! Nothing changes on disk until the button is pressed, and it only lights up when all the names are valid.
 
 use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Medidas em pixels de uma tela a 100%. Cada parte começa onde a de cima acaba.
+/// Sizes in pixels of a screen at 100%. Each part starts where the one above ends.
 const WIDTH: i32 = RENAME_WIDE;
 const ROOM: i32 = WIDTH - EDGE * 2;
 const HALF: i32 = (ROOM - LARGE) / 2;
@@ -39,10 +39,10 @@ const LIST_TALL: i32 = list_tall(9);
 const NEWS_TOP: i32 = LIST_TOP + LIST_TALL + TIGHT;
 const BUTTONS_TOP: i32 = NEWS_TOP + LINE + LARGE;
 const HEIGHT: i32 = BUTTONS_TOP + BUTTON + EDGE;
-/// A tela inteira cabe num monitor de 1080 linhas a 150%, com a barra de tarefas e o título.
+/// The whole screen fits on a 1080-line monitor at 150%, with the taskbar and the title bar.
 const _: () = assert!(HEIGHT * 3 / 2 <= 1080 - 120);
 
-/// Número de cada controle nos avisos do Windows.
+/// Number of each control in the Windows notifications.
 const TEMPLATE: usize = 1;
 const INSERT: usize = 2;
 const FIND: usize = 3;
@@ -53,9 +53,9 @@ const LIST: usize = 7;
 const GO: usize = 8;
 const CANCEL: usize = 9;
 const LONGEST: usize = 300;
-/// Mais itens que isto não daria para conferir a cada letra.
+/// With more items than this there would be no checking them at every keystroke.
 const MOST: usize = 5000;
-/// Quanto esperar depois da última letra para refazer a lista.
+/// How long to wait after the last keystroke before rebuilding the list.
 const PAUSE: usize = 1;
 const PAUSE_FOR: u32 = 120;
 
@@ -96,7 +96,7 @@ impl App {
         snout::memory::give_back();
     }
 
-    /// Como terminou: quantos mudaram, ou por que nenhum mudou.
+    /// How it ended: how many changed, or why none did.
     pub fn renamed_many(&self, count: usize) {
         let t = text();
         let Some(failure) = actions::rename_failure(self.window) else {
@@ -107,7 +107,7 @@ impl App {
     }
 }
 
-/// O título e o texto do aviso, com `*` no lugar do nome.
+/// The title and the text of the message, with `*` in place of the name.
 fn trouble(t: &Text, failure: &Failure) -> (&'static str, &'static str) {
     match failure {
         Failure {
@@ -118,7 +118,7 @@ fn trouble(t: &Text, failure: &Failure) -> (&'static str, &'static str) {
     }
 }
 
-/// O que o rodapé diz quando os nomes já são outros.
+/// What the status bar says once the names have changed.
 fn renamed(t: &Text, count: usize) -> String {
     if count == 1 {
         return t.renamed_one.to_owned();
@@ -139,7 +139,7 @@ fn reason(t: &Text, flaw: Flaw) -> String {
     }
 }
 
-/// A linha de baixo: o que falta entender, o que está errado com a linha escolhida ou com a primeira errada, ou quantos vão mudar.
+/// The bottom line: what is left to understand, what is wrong with the selected row or with the first wrong one, or how many are going to change.
 fn news(
     t: &Text,
     rows: &[Row],
@@ -176,13 +176,13 @@ fn news(
     (line, false)
 }
 
-/// Se já há alguma coisa com este nome. Numa pasta de rede cada pergunta pode demorar, e aí quem descobre é a própria troca, que para no nome ocupado e devolve os outros.
+/// Whether there is already something with this name. On a network folder each question can take long, so there it is the renaming itself that finds out, stopping at the taken name and giving the others back.
 fn exists(path: &[u8]) -> bool {
     !path.starts_with(b"\\\\") && actions::exists(path)
 }
 
 impl<'a> Renamer<'a> {
-    /// Os nomes novos, se a pessoa confirmou.
+    /// The new names, if the user confirmed.
     fn show(app: &'a App, rows: &'a [Row]) -> io::Result<Option<Vec<String>>> {
         let t = text();
         let form = Form::new::<Renamer>(
@@ -195,7 +195,7 @@ impl<'a> Renamer<'a> {
         let check = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
         let mut names = Vec::new();
         let start = t.rename_pieces[0].1;
-        // A ordem de criação é a do Tab, e o leitor de tela dá a cada campo o nome do rótulo que vem antes dele.
+        // The creation order is the Tab order, and the screen reader names each field after the label that comes before it.
         let renamer = Renamer {
             app,
             rows,
@@ -250,9 +250,9 @@ impl<'a> Renamer<'a> {
         usize::try_from(send(self.list, LB_GETCURSEL, 0, 0)).ok()
     }
 
-    /// Refaz os nomes e a lista. Devolve se dá para renomear.
+    /// Rebuilds the names and the list. Returns whether renaming is possible.
     fn fill(&self) -> bool {
-        // SAFETY: a janela é nossa, e parar um relógio que não corre não faz nada.
+        // SAFETY: the window is ours, and stopping a timer that isn't running does nothing.
         unsafe { KillTimer(self.form.window, PAUSE) };
         let names = self.recipe().names(self.rows);
         let flaws = match &names {
@@ -268,7 +268,7 @@ impl<'a> Renamer<'a> {
         });
         let is_ready = is_ready && flaws.iter().all(Option::is_none);
         self.form.enable(self.go, is_ready, self.template);
-        // Com um modelo que não deu para entender, fica a última lista que fazia sentido.
+        // With a template that could not be understood, the last list that made sense stays.
         if let Ok(names) = names {
             let top = send(self.list, LB_GETTOPINDEX, 0, 0) as usize;
             send(self.list, WM_SETREDRAW, 0, 0);
@@ -294,23 +294,23 @@ impl<'a> Renamer<'a> {
         self.form.tell(self.news, &line, is_trouble);
     }
 
-    /// O menu com as partes que o modelo aceita. A escolhida entra onde está o cursor.
+    /// The menu with the parts the template accepts. The chosen one goes where the caret is.
     fn insert(&self) {
         let pieces = text().rename_pieces;
         let mut area = RECT::default();
-        // SAFETY: o botão é nosso e o retângulo vive durante a chamada.
+        // SAFETY: the button is ours and the rectangle lives through the call.
         unsafe { GetWindowRect(self.insert, &mut area) };
         let lines: Vec<&str> = pieces.iter().map(|piece| piece.0).collect();
         if let Some(at) = self.app.pick_line(&lines, &area) {
             let piece = wide(pieces[at].1);
             send(self.template, EM_REPLACESEL, 1, piece.as_ptr() as isize);
         }
-        // SAFETY: o campo é nosso.
+        // SAFETY: the field is ours.
         unsafe { SetFocus(self.template) };
     }
 
     fn go(&self) {
-        // O que está na tela pode ser de antes da última letra.
+        // What is on screen may be from before the last keystroke.
         if self.fill() {
             self.can_go.set(true);
             self.form.close();
@@ -321,7 +321,7 @@ impl<'a> Renamer<'a> {
         self.place(0, LIST_TOP, ROOM, LIST_TALL)
     }
 
-    /// Um lugar na tela, contando da borda de dentro.
+    /// A place on the screen, counting from the inner edge.
     fn place(&self, left: i32, top: i32, wide: i32, tall: i32) -> RECT {
         let s = |n| self.form.scale(n);
         RECT {
@@ -332,7 +332,7 @@ impl<'a> Renamer<'a> {
         }
     }
 
-    /// Os campos, com o contorno de cada um.
+    /// The fields, with the outline of each one.
     fn fields(&self) -> [(HWND, RECT); 3] {
         let first = ROOM - BUTTON_WIDTH - SMALL;
         [
@@ -348,7 +348,7 @@ impl<'a> Renamer<'a> {
     fn paint(&self) {
         let p = self.form.palette.get();
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the sheet is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, p.back);
@@ -361,7 +361,7 @@ impl<'a> Renamer<'a> {
         }
     }
 
-    /// O nome de agora e, ao lado, o que ele vai ser. O que não muda fica apagado, e o que não vale ganha um aviso na frente.
+    /// The current name and, next to it, what it is going to be. What doesn't change is dimmed, and what is not valid gets a warning in front.
     fn draw_line(&self, item: &DRAWITEMSTRUCT) {
         let at = item.itemID as usize;
         let names = self.names.borrow();
@@ -414,7 +414,7 @@ impl<'a> Renamer<'a> {
     }
 }
 
-/// A linha como um leitor de tela a diz.
+/// The row as a screen reader says it.
 fn spoken(t: &Text, row: &Row, name: &str, flaw: Option<Flaw>) -> String {
     let old = String::from_utf8_lossy(&row.name);
     let line = t.rename_spoken.replace('#', name).replace('*', &old);
@@ -432,7 +432,7 @@ impl Screen for Renamer<'_> {
     fn arrange(&self) {
         let put = |window, area: RECT| {
             let (wide, tall) = (area.right - area.left, area.bottom - area.top);
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { MoveWindow(window, area.left, area.top, wide, tall, 0) };
         };
         let second = HALF + LARGE;
@@ -489,12 +489,12 @@ impl Screen for Renamer<'_> {
         match message {
             WM_COMMAND => match (w & 0xFFFF, (w >> 16) as u32) {
                 (TEMPLATE | FIND | WITH, EN_CHANGE) => {
-                    // SAFETY: a janela é nossa. Pedir de novo recomeça a contagem.
+                    // SAFETY: the window is ours. Asking again restarts the countdown.
                     unsafe { SetTimer(self.form.window, PAUSE, PAUSE_FOR, None) };
                 }
                 (TEMPLATE | FIND | WITH, EN_SETFOCUS | EN_KILLFOCUS) => {
                     for (_, area) in self.fields() {
-                        // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+                        // SAFETY: the window is ours and the rectangle lives through the call.
                         unsafe { InvalidateRect(self.form.window, &area, 0) };
                     }
                 }
@@ -508,12 +508,12 @@ impl Screen for Renamer<'_> {
             WM_TIMER if w == PAUSE => _ = self.fill(),
             WM_PAINT => self.paint(),
             WM_DRAWITEM => {
-                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar, que aqui é sempre uma linha da lista.
+                // SAFETY: in this message `l` points to the description of what to draw, which here is always a row of the list.
                 self.draw_line(unsafe { &*(l as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
             WM_NOTIFY => {
-                // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira.
+                // SAFETY: every notification starts with an NMHDR, and its code says which the whole structure is.
                 let draw = unsafe {
                     let header = &*(l as *const NMHDR);
                     let is_box = [self.regex, self.whole].contains(&header.hwndFrom);
@@ -556,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn textos_cabem_na_tela() {
+    fn texts_fit_on_the_screen() {
         let ruler = Ruler::new();
         for t in BOTH {
             ruler.fits(t.rename_name, Letter::Strong, ROOM);
@@ -582,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn partes_do_menu_sao_entendidas_e_mudam_o_nome() {
+    fn menu_parts_are_understood_and_change_the_name() {
         for t in BOTH {
             let rows = [row("Praia do Forte.jpg")];
             for (at, (label, piece)) in t.rename_pieces.iter().enumerate() {
@@ -598,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn aviso_diz_por_que_ninguem_mudou_de_nome() {
+    fn message_says_why_nothing_was_renamed() {
         for t in BOTH {
             let body = |is_taken, is_undone| {
                 let name = "a".to_owned();
@@ -611,14 +611,14 @@ mod tests {
             };
             assert_eq!(body(true, true), t.rename_taken_body);
             assert_eq!(body(false, true), t.rename_failed_body);
-            // Se algum ficou pela metade, é isso que a pessoa precisa saber primeiro.
+            // If any was left halfway, that is what the user needs to know first.
             assert_eq!(body(true, false), t.rename_broken_body);
             assert!(t.rename_taken_body.contains('*'));
         }
     }
 
     #[test]
-    fn rodape_conta_os_renomeados() {
+    fn status_bar_counts_the_renamed() {
         for t in BOTH {
             assert_eq!(renamed(t, 1), t.renamed_one);
             assert!(renamed(t, 12).starts_with("12 "));
@@ -626,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn linha_de_baixo_conta_o_que_vai_mudar_e_o_que_impede() {
+    fn bottom_line_counts_what_will_change_and_what_blocks_it() {
         for t in BOTH {
             let rows = [row("a"), row("b"), row("c")];
             let names = |names: [&str; 3]| Ok(names.map(str::to_owned).to_vec());
@@ -635,7 +635,7 @@ mod tests {
             let none = [None; 3];
             assert_eq!(say(names(["a", "b", "c"]), none, None), t.rename_none);
             assert_eq!(say(names(["a", "x", "c"]), none, None), t.rename_one);
-            // O que não é texto não muda, e não pode ser contado.
+            // What is not text doesn't change, and can't be counted.
             let odd = [Row {
                 name: b"b\xED\xA0\x80.txt".to_vec(),
                 ..row("")
@@ -647,7 +647,7 @@ mod tests {
             let line = news(t, &odd, &same.names(&odd), &[None], None).0;
             assert_eq!(line, t.rename_none);
             assert!(say(names(["y", "x", "c"]), none, None).contains('2'));
-            // A linha escolhida conta o problema dela, e as outras, o primeiro que houver.
+            // The selected row reports its own problem, and the others the first one there is.
             let flaws = [None, Some(Flaw::Taken), Some(Flaw::Empty)];
             let first = say(names(["a", "x", ""]), flaws, Some(0));
             let second = say(names(["a", "x", ""]), flaws, Some(2));

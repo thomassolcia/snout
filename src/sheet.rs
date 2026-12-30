@@ -1,6 +1,6 @@
-//! Uma tabela em texto: as linhas de um CSV e as cadeias de um JSON.
+//! A table in text: the lines of a CSV and the strings of a JSON.
 
-/// Uma célula entre aspas, se sem elas a planilha a leria como duas.
+/// A cell in quotes, if without them the spreadsheet would read it as two.
 pub fn quoted(cell: &str, between: &str) -> String {
     let is_risky = cell.contains(['"', '\r', '\n'])
         || cell.contains(between)
@@ -13,7 +13,7 @@ pub fn quoted(cell: &str, between: &str) -> String {
     }
 }
 
-/// Um texto de JSON, com as aspas. Sem `is_utf8` tudo o que não é ASCII vai pelo número, e aí ele chega inteiro em qualquer página de código.
+/// A JSON string, with the quotes. Without `is_utf8` everything that isn't ASCII goes by number, and then it arrives whole in any code page.
 pub fn json(text: &str, is_utf8: bool) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
@@ -36,9 +36,9 @@ pub fn json(text: &str, is_utf8: bool) -> String {
 mod tests {
     use super::*;
 
-    /// O nome de um arquivo pode ter o próprio separador, e ele não pode virar outra coluna.
+    /// A file name can contain the separator itself, and it must not become another column.
     #[test]
-    fn nome_com_separador_continua_numa_celula_so() {
+    fn name_with_separator_stays_in_one_cell() {
         assert_eq!(quoted("a;b.txt", ";"), "\"a;b.txt\"");
         assert_eq!(quoted("a;b.txt", ","), "a;b.txt");
         assert_eq!(quoted("a,b.txt", ","), "\"a,b.txt\"");
@@ -49,7 +49,7 @@ mod tests {
     }
 
     #[test]
-    fn json_escapa_o_que_precisa() {
+    fn json_escapes_what_it_must() {
         assert_eq!(json(r#"C:\a "b""#, true), r#""C:\\a \"b\"""#);
         assert_eq!(json("ação 🎉", true), "\"ação 🎉\"");
         assert_eq!(json("ã🎉\n", false), r#""\u00e3\ud83c\udf89\u000a""#);

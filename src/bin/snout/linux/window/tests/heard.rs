@@ -1,4 +1,4 @@
-//! A janela contada para quem a ouve: cada parte com o nome dela, e acionar por ali faz o mesmo que o clique.
+//! The window as told to whoever hears it: each part with its name, and activating it that way does the same as a click.
 
 use super::super::tree::{FIELD, Role, Touch, Tree, WINDOW, is};
 use super::*;
@@ -11,7 +11,7 @@ fn focused(stage: &Stage) -> (Role, String) {
     (node.role, node.name.clone())
 }
 
-/// A primeira coisa com este papel e este nome, ou começo de nome.
+/// The first thing with this role and this name, or start of a name.
 fn touch(tree: &Tree, role: Role, name: &str) -> Touch {
     let mut all = tree.nodes.iter();
     let node = all.find(|node| node.role == role && node.name.starts_with(name));
@@ -23,21 +23,17 @@ fn is_whole(stage: &Stage) {
     let mut ids = HashSet::new();
     let window = tree.nodes[WINDOW].area;
     for (at, node) in tree.nodes.iter().enumerate() {
-        assert!(
-            ids.insert(node.id.as_str()),
-            "{} aparece duas vezes",
-            node.id
-        );
+        assert!(ids.insert(node.id.as_str()), "{} shows up twice", node.id);
         assert!(node.parent < at || at == 0, "{}", node.id);
         assert!(node.touch.is_none() || !node.name.is_empty(), "{}", node.id);
         assert!(!node.name.contains(['&', '\n']), "{}", node.name);
         let path = |letter: char| letter.is_ascii_alphanumeric() || "/_".contains(letter);
         assert!(
             node.id.chars().all(path),
-            "{} não serve de caminho",
+            "{} does not work as a path",
             node.id
         );
-        // Um menu passa da borda da janela, e as colunas, a lista e a ajuda rolam. O resto cabe sempre.
+        // A menu goes past the edge of the window, and the columns, the list and the help scroll. The rest always fits.
         let is_free = ["menu/", "panel/"]
             .iter()
             .any(|start| node.id.starts_with(start))
@@ -51,7 +47,7 @@ fn is_whole(stage: &Stage) {
 }
 
 #[test]
-fn tudo_que_se_aciona_tem_nome_e_um_lugar_so_seu() {
+fn everything_activatable_has_a_name_and_a_place_of_its_own() {
     let mut stage = Stage::new("nomes", 500);
     for zoom in [120, 180] {
         stage.hear(News::Zoom(zoom));
@@ -75,11 +71,11 @@ fn tudo_que_se_aciona_tem_nome_e_um_lugar_so_seu() {
 }
 
 #[test]
-fn teclado_sempre_esta_em_algo_que_tem_nome() {
+fn keyboard_is_always_on_something_with_a_name() {
     let mut stage = Stage::new("teclado", 50);
     let t = text();
     assert_eq!(focused(&stage), (Role::Field, t.hint.to_owned()));
-    // As setas escolhem na lista sem tirar o teclado do campo.
+    // The arrows select in the list without taking the keyboard out of the field.
     stage.key(key::DOWN);
     assert_eq!(focused(&stage).0, Role::Field);
     let said = stage.window.tree().said;
@@ -99,7 +95,7 @@ fn teclado_sempre_esta_em_algo_que_tem_nome() {
     assert_eq!(focused(&stage).0, Role::Button);
     stage.key(key::ESC);
     assert_eq!(focused(&stage).0, Role::Row);
-    // Com a janela atrás de outra, o teclado não é dela.
+    // With the window behind another, the keyboard isn't its own.
     stage.hear(News::State {
         is_active: false,
         is_wide: false,
@@ -109,7 +105,7 @@ fn teclado_sempre_esta_em_algo_que_tem_nome() {
 }
 
 #[test]
-fn acionar_pelo_leitor_faz_o_que_o_clique_faz() {
+fn activating_through_the_reader_does_what_a_click_does() {
     let mut stage = Stage::new("acionar", 50);
     let tab = plain(&menu::filter_name(text(), Some(Kind::Document)));
     let tab = touch(&stage.window.tree(), Role::Tab, &tab);
@@ -124,14 +120,14 @@ fn acionar_pelo_leitor_faz_o_que_o_clique_faz() {
     stage.window.point_at(row);
     assert_eq!(stage.window.choice.now.items.only(), Some(2));
     assert!(stage.window.has_focus(Focus::List));
-    // De um menu aberto sai o mesmo pedido que o clique faria.
+    // An open menu sends out the same request a click would.
     stage.window.touch(Touch::Press(Spot::Bar(5)));
     let tree = stage.window.tree();
     let node = tree.nodes.iter().find(|node| node.keys.contains("F1"));
     let help = node.and_then(|node| node.touch).unwrap();
     stage.window.touch(help);
     assert!(stage.window.panel.is_some() && stage.window.menus.is_empty());
-    // Com o painel na frente, o que está atrás dele espera.
+    // With the pane in front, what is behind it waits.
     stage.window.touch(tab);
     stage.window.touch(Touch::Press(Spot::Column(line::NAME)));
     assert_eq!(stage.window.settings.order, ORDER_OF[line::SIZE]);
@@ -140,7 +136,7 @@ fn acionar_pelo_leitor_faz_o_que_o_clique_faz() {
 }
 
 #[test]
-fn item_que_a_rolagem_escondeu_continua_na_lista_de_quem_ouve() {
+fn item_scrolled_out_of_view_stays_in_the_listeners_list() {
     let mut stage = Stage::new("longe", 150);
     stage.key(key::TAB);
     stage.key(key::TAB);
@@ -157,7 +153,7 @@ fn item_que_a_rolagem_escondeu_continua_na_lista_de_quem_ouve() {
 }
 
 #[test]
-fn campo_escrito_pelo_leitor_busca() {
+fn field_written_by_the_reader_searches() {
     let mut stage = Stage::new("ditado", 5);
     let serial = stage.window.serial;
     stage.window.put_text(0..0, "serra dois");

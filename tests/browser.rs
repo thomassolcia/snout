@@ -1,7 +1,7 @@
-//! A busca pelo navegador de ponta a ponta: uma conexão de verdade, só neste computador, e um serviço de faz de conta atrás dela.
+//! The browser search from end to end: a real connection, only on this computer, and a pretend service behind it.
 
-#[path = "comum/pasta.rs"]
-mod pasta;
+#[path = "common/folder.rs"]
+mod folder;
 
 use snout::web::{Config, Secret, Site};
 use std::io::{Read, Write};
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 const PASSWORD: &str = "praia-2024";
 
-/// Ela como fica guardada, feita com o OpenSSL e só mil voltas. As seiscentas mil de verdade levam segundos num Snout sem otimização no Linux.
+/// It as it is stored, made with OpenSSL and only a thousand rounds. The real six hundred thousand take seconds in a Snout without optimization on Linux.
 fn secret() -> Secret {
     let hash = [
         0x85, 0xe5, 0x2a, 0x54, 0x4c, 0xc0, 0xc1, 0x49, 0x68, 0xb7, 0xb1, 0xbb, 0x7c, 0xb3, 0x56,
@@ -32,8 +32,8 @@ impl Drop for Place {
     fn drop(&mut self) {
         _ = std::fs::remove_dir_all(&self.folder);
         _ = std::fs::remove_dir_all(self.far());
-        _ = std::fs::remove_file(pasta::index(&self.pipe));
-        // O canal só é um arquivo no Linux.
+        _ = std::fs::remove_file(folder::index(&self.pipe));
+        // The channel is only a file on Linux.
         _ = std::fs::remove_file(&self.pipe);
     }
 }
@@ -43,7 +43,7 @@ impl Place {
         Self::with(name, is_locked, |_| {})
     }
 
-    /// Com mais o que `add` puser na pasta antes de o serviço a ler.
+    /// With whatever else `add` puts in the folder before the service reads it.
     fn with(name: &str, is_locked: bool, add: fn(&Path)) -> Self {
         let name = format!("snout-navegador-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(&name);
@@ -57,7 +57,7 @@ impl Place {
             folder.with_extension("canal").to_str().unwrap().to_owned()
         };
         let (from, to) = (folder.clone(), pipe.clone());
-        std::thread::spawn(move || pasta::serve(from, &to, |_| {}));
+        std::thread::spawn(move || folder::serve(from, &to, |_| {}));
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let config = Config {
@@ -66,13 +66,13 @@ impl Place {
             port,
             secret: is_locked.then(secret),
         };
-        // As pastas fora da busca de quem roda os testes não contam.
+        // The folders left out of the search of whoever runs the tests don't count.
         let site = Site::new(&config, &pipe, "Snout-que-nao-existe");
         std::thread::spawn(move || site.serve(&listener));
         Self { folder, pipe, port }
     }
 
-    /// A pasta que faz o papel de uma de rede.
+    /// The folder that plays the part of a network one.
     fn far(&self) -> PathBuf {
         self.folder.with_extension("longe")
     }
@@ -102,7 +102,7 @@ impl Place {
         ))
     }
 
-    /// Entra com a senha certa e devolve o que mostrar nos pedidos seguintes.
+    /// Logs in with the right password and returns what to show in the following requests.
     fn enter(&self) -> String {
         let right = self.try_password(PASSWORD);
         assert!(right.starts_with("HTTP/1.1 303 "), "{right}");
@@ -110,7 +110,7 @@ impl Place {
         format!("Cookie: {}\r\n", cookie.split(';').next().unwrap())
     }
 
-    /// O serviço de faz de conta ainda pode estar lendo a pasta.
+    /// The pretend service may still be reading the folder.
     fn found(&self, target: &str, more: &str) -> String {
         for _ in 0..200 {
             let answer = self.get(target, more);
@@ -119,22 +119,22 @@ impl Place {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        panic!("a busca não respondeu: {}", self.get(target, more));
+        panic!("the search did not answer: {}", self.get(target, more));
     }
 }
 
 #[test]
-fn busca_responde_no_navegador_e_para_programas() {
+fn search_answers_in_the_browser_and_to_programs() {
     let place = Place::new("aberta", false);
     let page = place.found("/", "");
     assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
     assert!(page.contains("praia &amp; sol.jpg"));
     let data = place.get("/?s=ext:jpg&j=1", "");
     assert!(data.contains("\"totalResults\":1,") && data.contains("\"size\":\"2000\""));
-    // Só o nome e o lugar: o que há dentro não sai nem se descobre por perguntas.
+    // Only the name and the place: what is inside doesn't go out nor can it be found out by asking questions.
     let inside = place.get("/?q=content:segredo&json=1", "");
     assert!(inside.starts_with("HTTP/1.1 400 ") && !inside.contains("contrato"));
-    // Nem o que aconteceu nos discos, nem quais são eles.
+    // Nor what happened on the disks, nor which ones they are.
     for path in [
         "/contrato.txt",
         "/fotos/praia%20&%20sol.jpg",
@@ -147,7 +147,7 @@ fn busca_responde_no_navegador_e_para_programas() {
     ] {
         assert!(place.get(path, "").starts_with("HTTP/1.1 404 "), "{path}");
     }
-    // Outra página com um endereço que aponta para cá.
+    // Another page with an address that points here.
     let port = place.port;
     let foreign = place.send(&format!(
         "GET / HTTP/1.1\r\nHost: mal.exemplo:{port}\r\n\r\n"
@@ -164,10 +164,10 @@ fn busca_responde_no_navegador_e_para_programas() {
     assert!(head.starts_with("HTTP/1.1 200 ") && head.ends_with("\r\n\r\n"));
 }
 
-/// As pastas de rede são de quem as pôs na busca. Sem senha, quem pergunta pode ser qualquer conta deste computador, e o serviço pensaria que é ela.
+/// Network folders belong to whoever put them in the search. Without a password, whoever asks may be any account of this computer, and the service would think it is the owner.
 #[cfg(windows)]
 #[test]
-fn pasta_de_rede_so_aparece_com_senha() {
+fn network_folder_only_shows_with_a_password() {
     for is_locked in [false, true] {
         let name = if is_locked { "rede-com" } else { "rede-sem" };
         let place = Place::new(name, is_locked);
@@ -177,7 +177,7 @@ fn pasta_de_rede_so_aparece_com_senha() {
             String::new()
         };
         place.found("/", &cookie);
-        // Para o serviço tanto faz onde ela fica: o que conta é que foi a janela que mandou.
+        // To the service it makes no difference where it is: what counts is that it was the window that sent it.
         let far = place.far();
         std::fs::create_dir_all(&far).unwrap();
         std::fs::write(far.join("ferias na rede.jpg"), "mar").unwrap();
@@ -194,7 +194,7 @@ fn pasta_de_rede_so_aparece_com_senha() {
             assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
             assert_eq!(answer.contains("ferias na rede"), is_locked, "{answer}");
         }
-        // Quem só vê o contrato daqui não pode descobrir que há outro igual na rede, nem pela conta de quantos são.
+        // Whoever only sees the contract here can't find out that there is another equal one on the network, not even through the count of how many there are.
         for question in [
             "/?q=repetidos:&j=1",
             "/?q=arquivo:c%C3%B3pias:2&j=1",
@@ -211,7 +211,7 @@ fn pasta_de_rede_so_aparece_com_senha() {
 }
 
 #[test]
-fn com_senha_nada_aparece_antes_dela() {
+fn with_a_password_nothing_shows_before_it() {
     let place = Place::new("trancada", true);
     let login = place.get("/?q=contrato", "");
     assert!(login.starts_with("HTTP/1.1 401 ") && login.contains("type=\"password\""));
@@ -232,7 +232,7 @@ fn com_senha_nada_aparece_antes_dela() {
     assert!(place.get("/", &cookie).starts_with("HTTP/1.1 401 "));
 }
 
-/// O que o Linux aceita num nome e que numa busca poderia querer dizer outra coisa.
+/// What Linux accepts in a name and that in a search could mean something else.
 #[cfg(unix)]
 const ODD: [&str; 8] = [
     "a b",
@@ -245,10 +245,10 @@ const ODD: [&str; 8] = [
     "'q'",
 ];
 
-/// Cada pasta leva ao que há dentro dela e a mais nada.
+/// Each folder leads to what is inside it and to nothing else.
 #[cfg(unix)]
 #[test]
-fn pasta_de_nome_estranho_abre_pelo_endereco() {
+fn oddly_named_folder_opens_by_its_address() {
     let place = Place::with("estranha", false, |folder| {
         for name in ODD {
             std::fs::create_dir(folder.join(name)).unwrap();

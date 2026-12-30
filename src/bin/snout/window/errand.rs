@@ -1,13 +1,13 @@
-//! O que uma tela pede ao serviço sem ficar parada esperando.
+//! What a screen asks of the service without standing still waiting.
 //!
-//! Cada pedido corre numa thread que existe só para ele, e a resposta volta por um aviso à janela da tela. Só vale a do último: quem escreve depressa não quer ver as respostas das letras do meio.
+//! Each request runs on a thread that exists only for it, and the answer comes back through a notice to the screen's window. Only the last one's counts: someone who types fast does not want to see the answers for the letters in between.
 
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
-/// Chegou uma resposta, que se pega com [`Errands::collect`].
+/// An answer arrived, which is taken with [`Errands::collect`].
 pub const ARRIVED: u32 = WM_APP + 1;
 
 pub struct Errands<T> {
@@ -37,12 +37,12 @@ impl<T: Send + 'static> Errands<T> {
             }
             *mail = Some((serial, answer));
             drop(mail);
-            // SAFETY: a chamada só manda um aviso, que uma janela que já fechou não recebe.
+            // SAFETY: the call only sends a notice, which a window that has already closed does not receive.
             unsafe { PostMessageW(window as HWND, ARRIVED, 0, 0) };
         });
     }
 
-    /// A resposta do último pedido, se já chegou.
+    /// The answer of the last request, if it has arrived.
     pub fn collect(&self) -> Option<T> {
         let mail = self.mail.lock().unwrap().take();
         mail.filter(|mail| mail.0 == self.last.get())
@@ -61,18 +61,18 @@ mod tests {
         while !is_done(&errands.mail.lock().unwrap()) {
             assert!(
                 start.elapsed() < Duration::from_secs(10),
-                "a resposta não veio"
+                "the answer did not come"
             );
             std::thread::yield_now();
         }
     }
 
     #[test]
-    fn so_vale_a_resposta_do_ultimo_pedido() {
+    fn only_the_answer_of_the_last_request_counts() {
         let errands = Errands::new(std::ptr::null_mut());
         assert_eq!(errands.collect(), None);
         let (let_go, held) = channel::<()>();
-        // O primeiro demora mais do que o segundo, e a resposta dele não pode passar por cima.
+        // The first takes longer than the second, and its answer cannot go over it.
         errands.start(move || {
             _ = held.recv();
             "primeira"
@@ -84,7 +84,7 @@ mod tests {
         assert_eq!(errands.collect(), Some("segunda"));
         assert_eq!(errands.collect(), None);
 
-        // A de um pedido que já foi trocado por outro também não.
+        // Neither can that of a request already replaced by another.
         let (let_go, held) = channel::<()>();
         errands.start(|| "terceira");
         wait(&errands, Option::is_some);

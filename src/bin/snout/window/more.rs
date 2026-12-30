@@ -1,6 +1,6 @@
-//! A tela que põe e tira as colunas com as propriedades dos arquivos.
+//! The screen that adds and removes the columns with the file properties.
 //!
-//! A lista de nomes vem de um processo que termina logo em seguida, e só existe aqui enquanto a tela está aberta.
+//! The list of names comes from a process that ends right after, and only exists here while the screen is open.
 
 use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
@@ -22,7 +22,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Medidas em pixels de uma tela a 100%. Cada parte começa onde a de cima acaba.
+/// Measures in pixels of a screen at 100%. Each part starts where the one above ends.
 const WIDTH: i32 = MORE_WIDE;
 const ROOM: i32 = WIDTH - EDGE * 2;
 const FIELD_TOP: i32 = TOP + TITLE + TIGHT;
@@ -33,12 +33,12 @@ const NEWS_TOP: i32 = LIST_TOP + LIST_TALL + TIGHT;
 const CLOSE_TOP: i32 = NEWS_TOP + LINE + LARGE;
 const HEIGHT: i32 = CLOSE_TOP + BUTTON + EDGE;
 
-/// Número de cada controle nos avisos do Windows.
+/// Number of each control in the Windows notices.
 const FIND: usize = 1;
 const LIST: usize = 2;
 const CLOSE: usize = 3;
 const LONGEST_FIND: usize = 60;
-/// A lista de nomes chegou.
+/// The list of names arrived.
 const NAMED: u32 = WM_APP + 1;
 
 type Names = Option<Vec<(String, String)>>;
@@ -50,11 +50,11 @@ struct Chooser<'a> {
     find: HWND,
     note: HWND,
     list: HWND,
-    /// As teclas que servem aqui ou, se algo falhou, o motivo.
+    /// The keys that work here or, if something failed, the reason.
     news: HWND,
     close: HWND,
     all: RefCell<Vec<Choice>>,
-    /// As que combinam com o que está escrito, pela posição em `all`.
+    /// The ones that match what is written, by position in `all`.
     shown: RefCell<Vec<usize>>,
     arrived: Arc<Mutex<Option<Names>>>,
     is_waiting: Cell<bool>,
@@ -75,7 +75,7 @@ impl<'a> Chooser<'a> {
             app.window,
             [WIDTH, HEIGHT],
         )?;
-        // A ordem de criação é a do Tab, e o leitor de tela dá ao campo e à lista o nome do rótulo que vem antes deles.
+        // The order of creation is that of Tab, and the screen reader gives the field and the list the name of the label that comes before them.
         let chooser = Chooser {
             app,
             find_title: form.title(t.more_find),
@@ -101,13 +101,13 @@ impl<'a> Chooser<'a> {
         Ok(())
     }
 
-    /// Juntar os nomes leva uma fração de segundo, e a tela não espera por eles para aparecer.
+    /// Gathering the names takes a fraction of a second, and the screen does not wait for them to appear.
     fn ask_names(&self) -> io::Result<()> {
         let program = std::env::current_exe()?;
         let (arrived, window) = (self.arrived.clone(), self.form.window as isize);
         std::thread::spawn(move || {
             *arrived.lock().unwrap() = Some(sieve::all_fields(&program));
-            // SAFETY: a chamada só deixa um recado, e uma janela que já fechou não o recebe.
+            // SAFETY: the call only leaves a message, and a window that has already closed does not receive it.
             unsafe { PostMessageW(window as HWND, NAMED, 0, 0) };
         });
         Ok(())
@@ -132,7 +132,7 @@ impl<'a> Chooser<'a> {
         extras.iter().any(|extra| extra.field == field)
     }
 
-    /// Mostra as que combinam com o que está escrito, a partir da primeira.
+    /// Shows the ones that match what is written, starting from the first.
     fn fill(&self) {
         let find = String::from_utf16_lossy(&paint::label(self.find));
         let shown = matching(&self.all.borrow(), &find);
@@ -147,7 +147,7 @@ impl<'a> Chooser<'a> {
         self.shown.replace(shown);
         send(self.list, LB_SETCURSEL, 0, 0);
         send(self.list, WM_SETREDRAW, 1, 0);
-        // SAFETY: a lista é nossa.
+        // SAFETY: the list is ours.
         unsafe { ShowWindow(self.list, if is_empty { SW_HIDE } else { SW_SHOWNA }) };
         repaint(self.form.window);
         repaint(self.list);
@@ -167,7 +167,7 @@ impl<'a> Chooser<'a> {
             return self.form.tell(self.news, &full, true);
         };
         self.form.tell(self.news, text().more_keys, false);
-        // Trocar o que o leitor de tela diz da linha é tirar e pôr.
+        // Changing what the screen reader says about the row means removing and adding it.
         let line = wide(&spoken(text(), &label, is_on));
         let top = send(self.list, LB_GETTOPINDEX, 0, 0) as usize;
         send(self.list, WM_SETREDRAW, 0, 0);
@@ -179,7 +179,7 @@ impl<'a> Chooser<'a> {
         repaint(self.list);
     }
 
-    /// Se o clique foi na linha escolhida, e não no vazio abaixo dela.
+    /// Whether the click was on the selected row, and not on the empty space below it.
     fn is_on_chosen(&self, l: LPARAM) -> bool {
         let row = send(self.list, LB_GETCURSEL, 0, 0);
         let mut area = RECT::default();
@@ -215,10 +215,10 @@ impl<'a> Chooser<'a> {
     fn paint(&self) {
         let p = self.form.palette.get();
         let none = to_utf16(text().more_none.as_bytes());
-        // Enquanto os nomes não chegam, ainda não se sabe se não há nenhum.
+        // While the names have not arrived, it is not yet known whether there are none.
         let is_empty = self.shown.borrow().is_empty() && !self.is_waiting.get();
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the device context is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, p.back);
@@ -230,7 +230,7 @@ impl<'a> Chooser<'a> {
         }
     }
 
-    /// A caixa, o nome e, apagada à direita, a propriedade como a busca a conhece.
+    /// The box, the name and, dimmed on the right, the property as the search knows it.
     fn draw_choice(&self, item: &DRAWITEMSTRUCT) {
         let all = self.all.borrow();
         let shown = self.shown.borrow();
@@ -282,7 +282,7 @@ impl Screen for Chooser<'_> {
     fn arrange(&self) {
         let s = |n| self.form.scale(n);
         let place = |window, left, top, wide, tall| {
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { MoveWindow(window, left, top, wide, tall, 0) };
         };
         let line = |window, top, tall| place(window, s(EDGE), s(top), s(ROOM), s(tall));
@@ -304,13 +304,13 @@ impl Screen for Chooser<'_> {
         match (message.message, message.wParam as VIRTUAL_KEY) {
             (WM_KEYDOWN, VK_SPACE) if is_list => self.toggle(),
             (WM_KEYDOWN, VK_RETURN) if is_list => self.toggle(),
-            // SAFETY: a lista é nossa.
+            // SAFETY: the list is ours.
             (WM_KEYDOWN, VK_DOWN | VK_RETURN) if message.hwnd == self.find => unsafe {
                 SetFocus(self.list);
             },
             (WM_LBUTTONUP, _) if is_list && self.is_on_chosen(message.lParam) => {
                 self.toggle();
-                // A lista ainda precisa saber que o botão subiu.
+                // The list still needs to know the button came up.
                 return false;
             }
             _ => return false,
@@ -324,7 +324,7 @@ impl Screen for Chooser<'_> {
             WM_COMMAND => match (w & 0xFFFF, (w >> 16) as u32) {
                 (FIND, EN_CHANGE) => self.fill(),
                 (FIND, EN_SETFOCUS | EN_KILLFOCUS) => {
-                    // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+                    // SAFETY: the window is ours and the rectangle lives during the call.
                     unsafe { InvalidateRect(self.form.window, &self.field(), 0) };
                 }
                 (CLOSE, BN_CLICKED) => self.form.close(),
@@ -332,7 +332,7 @@ impl Screen for Chooser<'_> {
             },
             WM_PAINT => self.paint(),
             WM_DRAWITEM => {
-                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar, que aqui é sempre uma linha da lista.
+                // SAFETY: in this message `l` points to the description of what to draw, which here is always a row of the list.
                 self.draw_choice(unsafe { &*(l as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
@@ -349,7 +349,7 @@ mod tests {
     use snout::text::BOTH;
 
     #[test]
-    fn textos_cabem_na_tela() {
+    fn texts_fit_on_the_screen() {
         let ruler = Ruler::new();
         for t in BOTH {
             ruler.fits(t.more_find, Letter::Strong, ROOM);

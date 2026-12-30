@@ -1,115 +1,115 @@
-//! As regras do visual: espaços, alturas, cantos, traços e símbolos. As cores ficam em `theme`, e o porquê de cada regra em `docs/design.md`.
+//! The rules of the look: spaces, heights, corners, strokes and symbols. The colors are in `theme`, and the reason for each rule in `docs/design.md`.
 //!
-//! Tudo está em pixels de uma tela a 100%, e quem desenha multiplica pela escala do monitor.
+//! Everything is in pixels of a screen at 100%, and whoever draws multiplies by the monitor scale.
 
 #[cfg(windows)]
 pub use crate::fonts::{SYMBOLS, dpi_of, letter, missing, symbols};
 
-/// Entre vizinhos do mesmo grupo.
+/// Between neighbors of the same group.
 pub const TIGHT: i32 = 4;
-/// Dentro de um componente, e entre um componente e outro.
+/// Inside a component, and between one component and another.
 pub const SMALL: i32 = 8;
-/// Da borda da janela até o conteúdo.
+/// From the edge of the window to the content.
 pub const MARGIN: i32 = 12;
-/// Entre blocos.
+/// Between blocks.
 pub const LARGE: i32 = 16;
-/// Da borda de uma tela que abre por cima da janela, ou do instalador, até o conteúdo.
+/// From the edge of a screen that opens over the window, or of the installer, to the content.
 pub const EDGE: i32 = 24;
 
-/// A altura de uma linha da lista, de um filtro e do rodapé.
+/// The height of a list row, of a filter and of the status bar.
 pub const ROW: i32 = 28;
-/// A altura do campo de busca, e o lado de um botão dentro dele.
+/// The height of the search field, and the side of a button inside it.
 pub const FIELD: i32 = 38;
 pub const FIELD_BUTTON: i32 = FIELD - TIGHT * 2;
-/// Um botão com texto. O campo de uma tela tem a mesma altura, porque costuma ficar ao lado de um.
+/// A button with text. The field of a screen has the same height, because it usually sits next to one.
 pub const BUTTON: i32 = 34;
 pub const BUTTON_WIDTH: i32 = 112;
-/// O lado de uma caixa de marcar.
+/// The side of a checkbox.
 pub const BOX: i32 = 20;
 
-/// O que cada linha de texto de uma tela ocupa: o título de um aviso, o de uma parte da tela e uma linha comum.
+/// What each line of text of a screen takes: the title of a message, that of a part of the screen and an ordinary line.
 pub const HEAD: i32 = 36;
 pub const TITLE: i32 = 28;
 pub const LINE: i32 = 24;
 
-/// O canto do que se clica ou se escolhe, e o do que é pequeno demais para ele.
+/// The corner of what is clicked or selected, and that of what is too small for it.
 pub const ROUND: i32 = 6;
 pub const ROUND_SMALL: i32 = 4;
 
-/// O contorno comum, o traço do campo em que se escreve e a marca do que está escolhido.
+/// The ordinary outline, the stroke of the field being typed in and the mark of what is selected.
 pub const HAIR: i32 = 1;
 pub const THICK: i32 = 2;
 pub const BAR: i32 = 3;
 
-/// O lado de um símbolo, e o de uma seta.
+/// The side of a symbol, and that of an arrow.
 pub const SYMBOL: i32 = 16;
 pub const SYMBOL_SMALL: i32 = 10;
-/// O focinho de uma lista vazia, e o ícone de um aviso.
+/// The muzzle of an empty list, and the icon of a message.
 pub const EMPTY: i32 = 64;
 pub const BADGE: i32 = 80;
-/// O que cobre a janela atrás de um aviso desenhado nela, de 0 a 255.
+/// What covers the window behind a message drawn on it, from 0 to 255.
 pub const VEIL: u32 = 150;
-/// O recheio do retângulo que se arrasta na lista, de 0 a 255, e quanto o mouse anda antes de um clique virar arraste.
+/// The fill of the rectangle dragged over the list, from 0 to 255, and how far the mouse moves before a click becomes a drag.
 pub const GLASS: u32 = 48;
 pub const SLACK: i32 = 5;
-/// Quando a moldura da janela é nossa: a altura dela, a largura de cada botão e a borda que se puxa.
+/// When the window frame is ours: its height, the width of each button and the edge that is dragged.
 pub const TITLE_BAR: i32 = 36;
 pub const TITLE_BUTTON: i32 = 46;
 pub const GRIP: i32 = 5;
-/// A barra de rolagem que nós desenhamos, e quanto se pode errar ao pegar a divisa de duas colunas.
+/// The scroll bar we draw, and how far off one can be when grabbing the divider between two columns.
 pub const SCROLL: i32 = 6;
 pub const SPLIT: i32 = 4;
 
-/// A janela na primeira vez, e o menor tamanho em que ela ainda serve.
+/// The window the first time, and the smallest size at which it is still usable.
 pub const FIRST_SIZE: (i32, i32) = (1100, 660);
 pub const LEAST_SIZE: (i32, i32) = (560, 380);
-/// O painel ao lado da lista na primeira vez, o mais estreito que ele e a lista podem ficar, e o ícone de quem não aparece por dentro.
+/// The pane next to the list the first time, the narrowest it and the list can get, and the icon of whatever cannot be shown inside.
 pub const PANE: i32 = 320;
 pub const PANE_LEAST: i32 = 200;
 pub const LIST_LEAST: i32 = 320;
 pub const PANE_ICON: i32 = 96;
-/// A árvore de pastas do outro lado da lista: a largura na primeira vez, a menor, a maior que se guarda e o passo de um nível para o seguinte.
+/// The folder tree on the other side of the list: the width the first time, the smallest, the largest that is saved and the step from one level to the next.
 pub const TREE_WIDE: i32 = 240;
 pub const TREE_LEAST: i32 = 160;
 pub const MOST_WIDE: u32 = 4000;
 pub const INDENT: i32 = 18;
-/// Um aviso, que só cresce se o texto precisar, e a largura das outras telas, que têm a altura do que há nelas.
+/// A message, which only grows if the text needs it, and the width of the other screens, which are as tall as what is in them.
 pub const PANEL_SIZE: (i32, i32) = (500, 264);
 pub const OPTIONS_WIDE: i32 = 560;
-/// A lista das partes, à esquerda do que há em cada uma.
+/// The list of parts, to the left of what there is in each one.
 pub const PARTS_WIDE: i32 = 168;
 pub const ORGANIZE_WIDE: i32 = 620;
 pub const MORE_WIDE: i32 = 620;
 pub const RENAME_WIDE: i32 = 720;
 pub const DATES_WIDE: i32 = 460;
-/// No Linux as duas datas ficam lado a lado, e o nome da segunda precisa de mais lugar.
+/// On Linux the two dates sit side by side, and the name of the second needs more room.
 pub const DATES_PAIR: i32 = 560;
 pub const WEB_WIDE: i32 = 560;
 pub const HELP_WIDE: i32 = 880;
 pub const LATEST_WIDE: i32 = 880;
-/// O lugar de um exemplo na ajuda, com o contorno dele. O que ele acha vem depois.
+/// The room of an example in the help, with its outline. What it finds comes after.
 pub const EXAMPLE_WIDE: i32 = 148;
-/// O lugar do que houve e o de quando foi, na lista do que mudou por último.
+/// The room of what happened and that of when it was, in the list of what changed last.
 pub const EVENT_WIDE: i32 = 108;
 pub const WHEN_WIDE: i32 = 132;
-/// O sistema de arquivos de um disco e como ele está, na lista dos discos.
+/// The file system of a disk and how it is doing, in the list of disks.
 pub const SYSTEM_WIDE: i32 = 72;
 pub const STANDING_WIDE: i32 = 128;
 
-/// Uma aba, enquanto houver lugar para todas.
+/// A tab, while there is room for all of them.
 pub const TAB_WIDE: i32 = 200;
-/// A lista das buscas sugeridas. Mais estreita que o campo, para não tapar a lista toda.
+/// The list of suggested searches. Narrower than the field, so as not to cover the whole list.
 pub const HINTS_WIDE: i32 = 440;
-/// A tela dos atalhos, e nela a coluna do nome de cada comando. O caminho pelos menus vem depois.
+/// The shortcuts screen, and in it the column of the name of each command. The path through the menus comes after.
 pub const SHORTCUTS_WIDE: i32 = 720;
 pub const COMMAND_WIDE: i32 = 260;
 
-/// A coluna mais estreita que ainda se lê, a dica mais larga que ainda se lê sem perder a linha, e o menor campo para renomear.
+/// The narrowest column that can still be read, the widest tooltip that can still be read without losing the line, and the smallest field for renaming.
 pub const COLUMN_LEAST: i32 = 160;
 pub const TIP: i32 = 420;
 pub const NAME_LEAST: i32 = 60;
 
-/// Os símbolos que usamos, com o mesmo número nas duas fontes do Windows que os têm.
+/// The symbols we use, with the same number in both Windows fonts that have them.
 pub const SEARCH: u16 = 0xE721;
 pub const STAR: u16 = 0xE734;
 pub const STAR_FULL: u16 = 0xE735;
@@ -117,20 +117,20 @@ pub const DOWN: u16 = 0xE70D;
 pub const UP: u16 = 0xE70E;
 pub const CHECK: u16 = 0xE73E;
 pub const DOT: u16 = 0xE915;
-/// A seta de uma linha que abre outro menu.
+/// The arrow of a line that opens another menu.
 pub const NEXT: u16 = 0xE76C;
 
-/// Os símbolos dos comandos. Num menu, ou todas as linhas têm um, ou nenhuma tem.
+/// The symbols of the commands. In a menu, either every line has one or none does.
 pub mod sign {
     pub const OPEN: u16 = 0xE8E5;
     pub const OPEN_WITH: u16 = 0xE7AC;
     pub const REVEAL: u16 = 0xE838;
     pub const LINK: u16 = 0xE71B;
     pub const RENAME: u16 = 0xE8AC;
-    /// Um calendário com um relógio.
+    /// A calendar with a clock.
     pub const DATES: u16 = 0xEC92;
     pub const DELETE: u16 = 0xE74D;
-    /// Do que apaga sem volta.
+    /// From what deletes for good.
     pub const ERASE: u16 = 0xE75C;
     pub const PROPERTIES: u16 = 0xE90F;
     pub const CUT: u16 = 0xE8C6;
@@ -139,16 +139,16 @@ pub mod sign {
     pub const UNDO: u16 = 0xE7A7;
     pub const COPY_TO: u16 = 0xF413;
     pub const MOVE_TO: u16 = 0xE8DE;
-    /// Uma etiqueta para o nome, e um `C:\` para o caminho.
+    /// A tag for the name, and a `C:\` for the path.
     pub const COPY_NAME: u16 = 0xE8EC;
     pub const COPY_PATH: u16 = 0xE756;
-    /// Uma prancheta com linhas.
+    /// A clipboard with lines.
     pub const COPY_MORE: u16 = 0xF0E3;
-    /// Uma janela com ferramentas.
+    /// A window with tools.
     pub const TERMINAL: u16 = 0xEC7A;
     pub const EXPORT: u16 = 0xEDE1;
     pub const STOP: u16 = 0xE71A;
-    /// Livros numa estante, para uma lista guardada.
+    /// Books on a shelf, for a saved list.
     pub const SAVED: u16 = 0xE8F1;
     pub const SELECT_ALL: u16 = 0xE8B3;
     pub const INVERT: u16 = 0xE746;
@@ -201,10 +201,10 @@ pub mod sign {
     pub const SIZE: u16 = 0xED5E;
     pub const DATE: u16 = 0xE787;
     pub const REPEATED: u16 = 0xE81E;
-    /// Uma folha com uma lupa.
+    /// A sheet with a magnifying glass.
     pub const INSIDE: u16 = 0xE8BC;
     pub const WARNING: u16 = 0xE7BA;
-    /// Uma janela saindo para fora.
+    /// A window going outward.
     pub const OUTSIDE: u16 = 0xE8A7;
     pub const HISTORY: u16 = 0xE81C;
     pub const COMPARING: u16 = 0xE8D2;
@@ -214,7 +214,7 @@ pub mod sign {
     pub const DRIVES: u16 = 0xEDA2;
 }
 
-/// Quanto cada texto é maior que a letra do Windows, como fração: o da lista, o das telas, o do campo de busca e o título de um aviso.
+/// How much larger each text is than the Windows font, as a fraction: that of the list, that of the screens, that of the search field and the title of a message.
 pub const LIST_TEXT: (i32, i32) = (1, 1);
 pub const SCREEN_TEXT: (i32, i32) = (7, 6);
 pub const FIELD_TEXT: (i32, i32) = (5, 4);
@@ -223,7 +223,7 @@ pub const HEAD_TEXT: (i32, i32) = (7, 4);
 mod tests {
     use super::*;
 
-    /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
+    /// Everything that draws something. A new file that draws goes in here.
     const FOLLOWERS: [&str; 37] = [
         "paint.rs",
         "panel.rs",
@@ -263,7 +263,7 @@ mod tests {
         "bin/snout/linux/window/grid.rs",
         "bin/snout/linux/window/pane.rs",
     ];
-    /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.
+    /// The lines of code with a size or a color written right there, instead of coming from here or from the theme.
     fn loose(code: &str) -> Vec<&str> {
         let has_number = |line: &str| {
             ["scale(", " s(", ".px("].iter().any(|call| {
@@ -275,7 +275,7 @@ mod tests {
                 })
             })
         };
-        // Uma folga somada na hora de definir o lugar de alguma coisa, como em `TOP + 6`.
+        // A gap added when setting the place of something, as in `TOP + 6`.
         let has_extra = |line: &str| {
             line.contains("const ")
                 && line.contains(": i32 =")
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn nenhuma_tela_inventa_medida_nem_cor() {
+    fn no_screen_invents_sizes_or_colors() {
         let mut wrong = Vec::new();
         for name in FOLLOWERS {
             let path = format!("{}/src/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -307,13 +307,13 @@ mod tests {
         }
         assert!(
             wrong.is_empty(),
-            "use design ou theme:\n{}",
+            "use design or theme:\n{}",
             wrong.join("\n")
         );
     }
 
     #[test]
-    fn cada_tela_tem_um_botao_principal() {
+    fn each_screen_has_one_primary_button() {
         for name in ["help", "options", "organize", "shortcuts"] {
             let path = format!(
                 "{}/src/bin/snout/window/{name}.rs",
@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn medida_solta_e_reconhecida() {
+    fn loose_size_is_recognized() {
         let bad = [
             "let side = self.scale(64);",
             "let top = s(FIELD + 8);",
@@ -347,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn espacos_andam_de_quatro_em_quatro() {
+    fn spaces_go_in_steps_of_four() {
         for space in [TIGHT, SMALL, MARGIN, LARGE, EDGE, ROW, HEAD, TITLE, LINE] {
             assert_eq!(space % 4, 0);
         }

@@ -1,6 +1,6 @@
-//! As miniaturas de cada arquivo. O Linux tem uma pasta delas que todos os programas dividem: a foto que o gerenciador de arquivos já mostrou está pronta lá, e a que é feita aqui serve para ele depois.
+//! The thumbnails of each file. Linux has a folder of them that all programs share: the photo the file manager has already shown is ready there, and the one made here serves it later.
 //!
-//! O nome de cada uma é o MD5 do endereço do arquivo, e dentro dela vai a data que ele tinha. Um arquivo que mudou tem outra data, e a miniatura velha não vale mais.
+//! The name of each one is the MD5 of the file's address, and inside it goes the date it had. A file that changed has another date, and the old thumbnail no longer counts.
 
 use super::makers::Makers;
 use super::png::{self, Picture};
@@ -12,14 +12,14 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// As pastas por tamanho, da menor para a maior.
+/// The folders by size, from the smallest to the largest.
 const SIZES: [(&str, i32); 4] = [
     ("normal", 128),
     ("large", 256),
     ("x-large", 512),
     ("xx-large", 1024),
 ];
-/// Uma miniatura não chega perto disto.
+/// A thumbnail does not come close to this.
 const MOST: u64 = 16 << 20;
 
 const ADDRESS: &str = "Thumb::URI";
@@ -27,7 +27,7 @@ const MOMENT: &str = "Thumb::MTime";
 
 pub struct Pictures {
     folder: PathBuf,
-    /// Só se procura quem as faz quando a primeira não está pronta.
+    /// Who makes them is only looked for when the first one is not ready.
     makers: OnceLock<Makers>,
 }
 
@@ -46,11 +46,11 @@ impl Pictures {
         }
     }
 
-    /// A miniatura de um arquivo, no tamanho que cabe em `room`, ou `None` se ele não tem nenhuma. Pode demorar segundos.
+    /// The thumbnail of a file, at the size that fits in `room`, or `None` if it has none. It may take seconds.
     pub fn take(&self, path: &[u8], room: (i32, i32)) -> Option<Picture> {
         let file = Path::new(std::ffi::OsStr::from_bytes(path));
         let about = fs::metadata(file).ok().filter(fs::Metadata::is_file)?;
-        // Uma miniatura já é a miniatura dela mesma.
+        // A thumbnail is already its own thumbnail.
         if file.starts_with(&self.folder) {
             return Picture::read(&read(file).ok()?, room);
         }
@@ -60,7 +60,7 @@ impl Pictures {
         for (folder, most) in SIZES {
             let raw = read(&self.folder.join(folder).join(&name)).ok();
             let raw = raw.filter(|raw| png::says(raw, MOMENT) == Some(moment.as_bytes()));
-            // Uma menor que a pasta dela é do tamanho do próprio arquivo, e maior não existe.
+            // One smaller than its folder is the size of the file itself, and a larger one does not exist.
             let is_enough = |(wide, high): (u32, u32)| most >= side || wide.max(high) < most as u32;
             if let Some(raw) = raw.filter(|raw| png::size(raw).is_some_and(is_enough))
                 && let Some(picture) = Picture::read(&raw, room)
@@ -77,17 +77,17 @@ impl Pictures {
             .unwrap_or(last);
         let raw = makers.make(path, &ending, most)?;
         let picture = Picture::read(&raw, room)?;
-        // Se o arquivo mudou no meio do caminho, a data de antes não é a desta imagem.
+        // If the file changed along the way, the earlier date is not that of this image.
         let is_same = fs::metadata(file).is_ok_and(|now| now.mtime() == about.mtime());
         if is_same {
             let raw = png::tagged(&raw, &[(ADDRESS, &address), (MOMENT, &moment)]);
-            // Sem lugar para guardar, ela só é feita de novo da próxima vez.
+            // With nowhere to keep it, it is just made again next time.
             _ = self.keep(folder, &name, &raw);
         }
         Some(picture)
     }
 
-    /// Guarda uma, que aparece inteira ou não aparece. As pastas e os arquivos são só da pessoa, porque mostram o que ela tem.
+    /// Saves one, which appears whole or does not appear. The folders and files are only the user's, because they show what the user has.
     fn keep(&self, folder: &str, name: &str, raw: &[u8]) -> io::Result<()> {
         let folder = self.folder.join(folder);
         fs::DirBuilder::new()
@@ -117,7 +117,7 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
     Ok(raw)
 }
 
-/// O endereço de um arquivo, escrito como a GLib o escreve. Um sinal a mais ou a menos em hexadecimal daria outro nome à miniatura, e ninguém acharia a do outro.
+/// The address of a file, written as GLib writes it. One symbol more or less in hexadecimal would give the thumbnail another name, and nobody would find the other's.
 fn address(path: &[u8]) -> String {
     let mut out = "file://".to_owned();
     for byte in path {
@@ -130,7 +130,7 @@ fn address(path: &[u8]) -> String {
     out
 }
 
-/// Aqui ele só dá nome a um arquivo, e não protege nada.
+/// Here it only gives a file a name, and protects nothing.
 fn md5(raw: &[u8]) -> String {
     const TURNS: [[u32; 4]; 4] = [
         [7, 12, 17, 22],
@@ -178,10 +178,10 @@ pub mod tests {
     use super::*;
 
     #[test]
-    fn nome_da_miniatura_e_o_que_os_outros_programas_dao() {
+    fn thumbnail_name_is_the_one_other_programs_give() {
         assert_eq!(md5(b""), "d41d8cd98f00b204e9800998ecf8427e");
         assert_eq!(md5(b"abc"), "900150983cd24fb0d6963f7d28e17f72");
-        // Nas voltas de 55, 56 e 64 letras muda quantos blocos são.
+        // Around 55, 56 and 64 characters the number of blocks changes.
         for (many, wanted) in [
             (55, "ef1772b6dff9a122358552954ad0df65"),
             (56, "3b0c8ac703f828b04c6c197006d17218"),
@@ -189,7 +189,7 @@ pub mod tests {
         ] {
             assert_eq!(md5(&b"a".repeat(many)), wanted, "{many}");
         }
-        // O exemplo da especificação das miniaturas.
+        // The example from the thumbnail specification.
         let photo = address(b"/home/jens/photos/me.png");
         assert_eq!(md5(photo.as_bytes()), "c6ee772d9e49320e97ec29a7eb5b1697");
         assert_eq!(
@@ -198,7 +198,7 @@ pub mod tests {
         );
     }
 
-    /// Uma pasta com uma foto e um cache só deste teste.
+    /// A folder with a photo and a cache just for this test.
     struct Den {
         folder: PathBuf,
         photo: PathBuf,
@@ -220,7 +220,7 @@ pub mod tests {
             }
         }
 
-        /// Troca quem faz as miniaturas por uma linha de comando.
+        /// Replaces the thumbnailers with a command line.
         fn makes(&self, line: &str) {
             assert!(self.pictures.makers.set(only("jpg", line)).is_ok());
         }
@@ -236,7 +236,7 @@ pub mod tests {
             self.pictures.folder.join(folder).join(name + ".png")
         }
 
-        /// Põe no cache uma que outro programa fez.
+        /// Puts in the cache one that another program made.
         fn put(&self, folder: &str, (wide, high): (u32, u32), moment: i64) {
             let path = self.kept(folder);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -257,7 +257,7 @@ pub mod tests {
     }
 
     #[test]
-    fn miniatura_pronta_nao_e_feita_de_novo() {
+    fn ready_thumbnail_is_not_made_again() {
         let den = Den::new("pronta");
         den.makes("/usr/bin/false");
         let now = den.moment();
@@ -265,24 +265,24 @@ pub mod tests {
         den.put("large", (256, 128), now);
         assert_eq!(den.take(96), Some((96, 48)));
         assert_eq!(den.take(256), Some((256, 128)));
-        // Aumentar daria uma imagem borrada.
+        // Enlarging would give a blurry image.
         assert_eq!(den.take(400), None);
         den.put("large", (200, 100), now);
         assert_eq!(den.take(400), Some((200, 100)));
-        // O arquivo mudou depois dela.
+        // The file changed after it.
         den.put("large", (256, 128), now - 5);
         assert_eq!(den.take(96), None);
     }
 
     #[test]
-    fn miniatura_feita_aqui_fica_para_todos() {
+    fn thumbnail_made_here_stays_for_everyone() {
         use std::os::unix::fs::PermissionsExt;
         let den = Den::new("feita");
-        // O programa só existe dentro da caixa, e a imagem vai para ele dentro do próprio arquivo.
+        // The program only exists inside the box, and the image goes to it inside the file itself.
         fs::write(&den.photo, plain(240, 120, [1, 2, 3, 255])).unwrap();
         den.makes("/usr/bin/cp %i %o");
         let Some(made) = den.take(160) else {
-            eprintln!("sem bubblewrap neste computador, e o teste não disse nada");
+            eprintln!("no bubblewrap on this computer, so the test said nothing");
             return;
         };
         assert_eq!(made, (160, 80));
@@ -295,23 +295,23 @@ pub mod tests {
         assert_eq!(mode(&den.kept("large")), 0o600);
         assert_eq!(mode(den.kept("large").parent().unwrap()), 0o700);
         let beside = fs::read_dir(den.kept("large").parent().unwrap()).unwrap();
-        assert_eq!(beside.count(), 1, "sobrou uma pela metade");
+        assert_eq!(beside.count(), 1, "a half-written one was left");
     }
 
     #[test]
-    fn so_arquivo_comum_tem_miniatura() {
+    fn only_regular_files_have_thumbnails() {
         let den = Den::new("comum");
         den.makes("/usr/bin/cp %i %o");
         let take = |path: &Path| den.pictures.take(path.as_os_str().as_bytes(), (96, 96));
         assert_eq!(take(&den.folder), None);
         assert_eq!(take(&den.folder.join("sumiu.jpg")), None);
-        // Um cano espera para sempre por quem escreva nele.
+        // A FIFO waits forever for someone to write to it.
         let pipe = den.folder.join("cano.jpg");
         let name = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
-        // SAFETY: o caminho termina em zero.
+        // SAFETY: the path is zero-terminated.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         assert_eq!(take(&pipe), None);
-        // As do próprio cache não geram outras.
+        // Those of the cache itself do not generate others.
         den.put("large", (256, 128), 1);
         let own = take(&den.kept("large")).unwrap();
         assert_eq!((own.wide, own.high), (96, 48));

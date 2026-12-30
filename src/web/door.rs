@@ -1,6 +1,6 @@
-//! A senha da busca pelo navegador, e quem já entrou com ela.
+//! The password of the browser search, and who has already logged in with it.
 //!
-//! Só fica guardada uma conta demorada feita com a senha e um número sorteado, de onde ela não volta. Quem acerta recebe um código sorteado que vale até o Snout parar de atender ou o prazo acabar.
+//! All that is stored is a slow computation made from the password and a random number, from which it doesn't come back. Whoever gets it right receives a random code that holds until Snout stops serving or the time runs out.
 
 use super::system::{random, stretch};
 use std::collections::HashMap;
@@ -10,15 +10,15 @@ use std::time::{Duration, Instant};
 
 pub const SHORTEST: usize = 8;
 pub const LONGEST: usize = 128;
-/// Uns décimos de segundo por tentativa, que não incomodam quem sabe a senha.
+/// A few tenths of a second per attempt, which don't bother whoever knows the password.
 const ROUNDS: u32 = 600_000;
-/// Um registro estragado não pode deixar o processo horas fazendo contas.
+/// A damaged record can't leave the process doing math for hours.
 const SANE: std::ops::RangeInclusive<u32> = 1000..=5_000_000;
-/// O nome do código no navegador.
+/// The name of the code in the browser.
 const COOKIE: &str = "snout";
 const LASTS: Duration = Duration::from_secs(12 * 3600);
 const MOST_INSIDE: usize = 50;
-/// Quanto uma senha errada espera. Só uma é conferida por vez, então isto também é o ritmo de quem tenta adivinhar.
+/// How long a wrong password waits. Only one is checked at a time, so this is also the pace of whoever tries to guess.
 const PENALTY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,7 +35,7 @@ impl Secret {
         Self::with(password, ROUNDS)
     }
 
-    /// Com poucas voltas, para os testes que não são sobre a conta. Sem otimização, a inteira leva segundos no Linux.
+    /// With few rounds, for the tests that aren't about the computation. Without optimization, the full one takes seconds on Linux.
     #[cfg(test)]
     pub fn quick(password: &str) -> Self {
         Self::with(password, *SANE.start()).unwrap()
@@ -54,7 +54,7 @@ impl Secret {
         let Ok(hash) = stretch(password, &self.salt, self.rounds) else {
             return false;
         };
-        // Compara tudo mesmo depois da primeira diferença, para o tempo não dizer onde ela está.
+        // Compares everything even after the first difference, so the time doesn't say where it is.
         let pairs = hash.iter().zip(&self.hash);
         pairs.fold(0, |all, (a, b)| all | (a ^ b)) == 0
     }
@@ -77,14 +77,14 @@ impl Secret {
 
 #[derive(Debug, PartialEq)]
 pub enum Entry {
-    /// O que o navegador passa a mandar.
+    /// What the browser starts sending.
     Open(String),
     Wrong,
-    /// Outra senha está sendo conferida.
+    /// Another password is being checked.
     Busy,
 }
 
-/// Quem pode ver a busca. Sem senha, todo mundo que chega até aqui.
+/// Who can see the search. Without a password, everyone who gets this far.
 #[derive(Default)]
 pub struct Door {
     secret: Option<Secret>,
@@ -108,7 +108,7 @@ impl Door {
         let Some(secret) = &self.secret else {
             return Entry::Wrong;
         };
-        // Quem espera a vez seguraria uma conexão, e com poucas delas ninguém mais entraria.
+        // Whoever waits their turn would hold a connection, and with few of them nobody else would get in.
         let Ok(_turn) = self.trying.try_lock() else {
             return Entry::Busy;
         };
@@ -135,7 +135,7 @@ impl Door {
         ))
     }
 
-    /// Se quem mandou estes cookies pode ver a busca.
+    /// Whether whoever sent these cookies can see the search.
     pub fn knows(&self, cookies: &str) -> bool {
         let is_known = |code: &str| {
             let inside = self.inside.lock().unwrap();
@@ -146,7 +146,7 @@ impl Door {
         self.secret.is_none() || code(cookies).is_some_and(is_known)
     }
 
-    /// Esquece quem está saindo, e devolve o que apaga o código no navegador.
+    /// Forgets whoever is leaving, and returns what erases the code in the browser.
     pub fn leave(&self, cookies: &str) -> String {
         if let Some(code) = code(cookies) {
             self.inside.lock().unwrap().remove(code);
@@ -167,7 +167,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn senha_abre_e_nao_fica_guardada() {
+    fn password_opens_and_is_not_stored() {
         let secret = Secret::new("praia-2024").unwrap();
         assert!(secret.opens("praia-2024"));
         let raw = secret.encode();
@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(Secret::decode(&raw), Some(secret.clone()));
         let quick = Secret::quick("praia-2024");
         assert!(!quick.opens("praia-2025") && !quick.opens(""));
-        // A mesma senha dá outra conta, senão quem visse duas iguais saberia que são.
+        // The same password gives another computation, or whoever saw two equal ones would know they are the same.
         assert_ne!(Secret::quick("praia-2024"), quick);
         assert_eq!(Secret::decode(&raw[1..]), None);
         let mut endless = raw;
@@ -184,9 +184,9 @@ mod tests {
         assert_eq!(Secret::decode(&endless), None);
     }
 
-    /// O exemplo publicado na RFC 7914. A conta tem de ser a mesma em qualquer versão, senão a senha de hoje deixaria de abrir.
+    /// The example published in RFC 7914. The computation has to be the same in any version, or today's password would stop opening.
     #[test]
-    fn conta_da_senha_e_a_do_padrao() {
+    fn password_computation_is_the_standard_one() {
         let hash = stretch("passwd", b"salt", 1).unwrap();
         let text: String = hash.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(
@@ -196,12 +196,12 @@ mod tests {
     }
 
     #[test]
-    fn so_entra_quem_tem_o_codigo() {
+    fn only_whoever_has_the_code_gets_in() {
         let door = Door::new(Some(Secret::quick("praia-2024")));
         assert!(door.has_lock() && !door.knows("") && !door.knows("snout="));
         assert_eq!(door.enter("errada"), Entry::Wrong);
         let Entry::Open(cookie) = door.enter("praia-2024") else {
-            panic!("a senha certa não abriu");
+            panic!("the right password did not open it");
         };
         assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
         let sent = format!("outro=1; {}", cookie.split(';').next().unwrap());
@@ -213,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn uma_senha_por_vez() {
+    fn one_password_at_a_time() {
         let door = Door::new(Some(Secret::quick("praia-2024")));
         let _turn = door.trying.lock().unwrap();
         assert_eq!(door.enter("praia-2024"), Entry::Busy);

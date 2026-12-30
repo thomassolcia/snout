@@ -1,8 +1,8 @@
-//! Uma página de um PDF, desenhada pelo leitor que já vem no Windows.
+//! A page of a PDF, drawn by the reader that already comes with Windows.
 //!
-//! O visualizador que o Explorer usa é o do Edge: abre um navegador escondido, segura o arquivo e recusa o que foi baixado da internet. Aqui a página vira uma imagem, e o arquivo é fechado em seguida.
+//! The viewer Explorer uses is Edge's: it opens a hidden browser, holds the file and refuses what was downloaded from the internet. Here the page becomes an image, and the file is closed right after.
 //!
-//! O desenho acontece num processo que existe só para isso. O leitor do Windows liga a placa de vídeo e deixa uns 75 MB ocupados até o programa fechar, quase vinte vezes o que a janela de busca usa.
+//! The drawing happens in a process that exists only for it. The Windows reader starts up the graphics card and keeps some 75 MB taken until the program closes, almost twenty times what the search window uses.
 
 use crate::actions::bytes_of;
 use crate::image::Picture;
@@ -24,26 +24,26 @@ const DOCUMENTS: GUID = GUID::from_u128(0x433a0b5f_c007_4788_90f2_08143d922599);
 const OPTIONS: GUID = GUID::from_u128(0x3c98056f_b7cf_4c29_9a04_52d90267f425);
 const RANDOM_STREAM: GUID = GUID::from_u128(0x905a0fe1_bc53_11df_8c49_001e4fc686da);
 const ASYNC_INFO: GUID = GUID::from_u128(0x00000036_0000_0000_c000_000000000046);
-/// A imagem sai sem compactar, que é como vamos usá-la.
+/// The image comes out uncompressed, which is how we are going to use it.
 const BMP: GUID = GUID::from_u128(0x69be8bb4_d66d_47c8_865a_ed1589433782);
 
-/// O que faz o programa desenhar uma página em vez de abrir a janela.
+/// What makes the program draw a page instead of opening the window.
 pub const ARGUMENT: &str = "--page";
-/// Um PDF quebrado pode prender o leitor do Windows para sempre.
+/// A broken PDF can hang the Windows reader forever.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// Uma página desenhada, a posição dela, contando do zero, e quantas há.
+/// A drawn page, its position, counting from zero, and how many there are.
 pub struct Page {
     pub picture: Picture,
     pub at: u32,
     pub count: u32,
 }
 
-/// Pede a página `at`, ou a última se não houver tantas, do tamanho que couber em `wide` por `tall`. O caminho vem sem o zero do fim.
+/// Asks for page `at`, or the last one if there aren't that many, at the size that fits in `wide` by `tall`. The path comes without the trailing zero.
 pub fn page(path: &[u16], at: u32, wide: i32, tall: i32) -> io::Result<Page> {
     let arguments = format!("{ARGUMENT} {at} {wide} {tall}");
     let mut talk = Process::talk(&std::env::current_exe()?, &arguments, false)?;
-    // O caminho vai pela entrada, porque pode ter letras que a linha de comando não aceita. O outro lado só começa quando ela fecha.
+    // The path goes through the input, because it may have letters the command line doesn't accept. The other side only starts when it closes.
     talk.to.write_all(&bytes_of(path))?;
     drop(talk.to);
     let mut answer = Vec::new();
@@ -51,7 +51,7 @@ pub fn page(path: &[u16], at: u32, wide: i32, tall: i32) -> io::Result<Page> {
     read(&answer).ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
-/// O outro lado de [`page`]: desenha e escreve na saída a posição, o total e a imagem.
+/// The other side of [`page`]: draws and writes to the output the position, the total and the image.
 pub fn answer(words: impl Iterator<Item = String>) -> io::Result<()> {
     let numbers: Vec<i32> = words.map_while(|word| word.parse().ok()).collect();
     let (at, wide, tall) = match numbers[..] {
@@ -63,8 +63,8 @@ pub fn answer(words: impl Iterator<Item = String>) -> io::Result<()> {
     let pairs = path.as_chunks().0.iter();
     let mut path: Vec<u16> = pairs.map(|pair| u16::from_le_bytes(*pair)).collect();
     path.push(0);
-    // Sem uma thread que atenda mensagens, o leitor do Windows só funciona neste modo.
-    // SAFETY: a chamada só prepara esta thread, que termina com o processo.
+    // Without a thread that handles messages, the Windows reader only works in this mode.
+    // SAFETY: the call only prepares this thread, which ends with the process.
     unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
     let done = draw(&path, at as u32, wide, tall)?;
     io::stdout().write_all(&done)
@@ -80,7 +80,7 @@ fn read(answer: &[u8]) -> Option<Page> {
     })
 }
 
-// O `windows-sys` não traz esta parte do Windows.
+// `windows-sys` doesn't bring this part of Windows.
 #[link(name = "combase", kind = "raw-dylib")]
 unsafe extern "system" {
     fn RoGetActivationFactory(class: This, interface: *const GUID, out: *mut This) -> HRESULT;
@@ -100,11 +100,11 @@ unsafe extern "system" {
 
 type Give = unsafe extern "system" fn(This, *mut This) -> HRESULT;
 
-/// Chama `job` com o nome da classe no formato que o Windows pede aqui.
+/// Calls `job` with the class name in the format Windows asks for here.
 fn with_class(name: &str, job: impl FnOnce(This) -> io::Result<Object>) -> io::Result<Object> {
     let units: Vec<u16> = name.encode_utf16().collect();
     let mut text = std::ptr::null_mut();
-    // SAFETY: o texto tem o tamanho informado, e só é solto depois de usado.
+    // SAFETY: the text has the size given, and is only released after being used.
     unsafe {
         check(WindowsCreateString(
             units.as_ptr(),
@@ -117,21 +117,21 @@ fn with_class(name: &str, job: impl FnOnce(This) -> io::Result<Object>) -> io::R
     }
 }
 
-/// O mesmo conteúdo, na interface de leitura que o leitor de PDF entende.
+/// The same content, in the reading interface the PDF reader understands.
 fn random(stream: &Object) -> io::Result<Object> {
-    // SAFETY: `stream` é um IStream vivo durante a chamada, e o objeto devolvido é nosso.
+    // SAFETY: `stream` is an IStream that is alive during the call, and the object returned is ours.
     unsafe {
         Object::from(|out| CreateRandomAccessStreamOverStream(stream.raw(), 0, &RANDOM_STREAM, out))
     }
 }
 
-/// Espera uma tarefa do Windows acabar.
+/// Waits for a Windows task to finish.
 fn wait(task: &Object) -> io::Result<()> {
     type Get = unsafe extern "system" fn(This, *mut i32) -> HRESULT;
     type Cancel = unsafe extern "system" fn(This) -> HRESULT;
     let info = task.query(&ASYNC_INFO)?;
     let limit = Instant::now() + PATIENCE;
-    // SAFETY: as posições são as de IAsyncInfo no asyncinfo.h: Status 7, ErrorCode 8 e Cancel 9.
+    // SAFETY: the positions are those of IAsyncInfo in asyncinfo.h: Status 7, ErrorCode 8 and Cancel 9.
     unsafe {
         let (status, error): (Get, Get) = (info.method(7), info.method(8));
         loop {
@@ -156,7 +156,7 @@ fn wait(task: &Object) -> io::Result<()> {
     }
 }
 
-/// Desenha a página e devolve a resposta que [`read`] entende. O caminho termina em zero.
+/// Draws the page and returns the answer [`read`] understands. The path ends in zero.
 fn draw(path: &[u16], at: u32, wide: i32, tall: i32) -> io::Result<Vec<u8>> {
     #[repr(C)]
     #[derive(Default)]
@@ -171,7 +171,7 @@ fn draw(path: &[u16], at: u32, wide: i32, tall: i32) -> io::Result<Vec<u8>> {
     type SetSide = unsafe extern "system" fn(This, u32) -> HRESULT;
     type SetFormat = unsafe extern "system" fn(This, GUID) -> HRESULT;
     type Render = unsafe extern "system" fn(This, This, This, *mut This) -> HRESULT;
-    // SAFETY: as posições são as do windows.data.pdf.h, contando os seis métodos que todo objeto destes tem antes: LoadFromStreamAsync 8; GetPage 6 e PageCount 7; RenderWithOptionsToStreamAsync 7 e Size 10; DestinationWidth 9, DestinationHeight 11 e BitmapEncoderId 17. O resultado de uma tarefa fica na posição 8. O caminho termina em zero, e todos os objetos vivem até o fim.
+    // SAFETY: the positions are those of windows.data.pdf.h, counting the six methods every object of these has first: LoadFromStreamAsync 8; GetPage 6 and PageCount 7; RenderWithOptionsToStreamAsync 7 and Size 10; DestinationWidth 9, DestinationHeight 11 and BitmapEncoderId 17. The result of a task is at position 8. The path ends in zero, and all the objects live until the end.
     unsafe {
         let file = Object::from(|out| {
             let how = STGM_READ | STGM_SHARE_DENY_NONE;
@@ -222,12 +222,12 @@ fn draw(path: &[u16], at: u32, wide: i32, tall: i32) -> io::Result<Vec<u8>> {
     }
 }
 
-/// Copia para o fim de `out` tudo o que foi escrito num IStream.
+/// Copies to the end of `out` everything written to an IStream.
 fn read_all(stream: &Object, out: &mut Vec<u8>) -> io::Result<()> {
     type Read = unsafe extern "system" fn(This, *mut c_void, u32, *mut u32) -> HRESULT;
     type Seek = unsafe extern "system" fn(This, i64, u32, *mut u64) -> HRESULT;
     let mut end = 0;
-    // SAFETY: Read é 3 e Seek é 5 em IStream, e o buffer tem o tamanho informado.
+    // SAFETY: Read is 3 and Seek is 5 in IStream, and the buffer has the size given.
     unsafe {
         let (read, seek): (Read, Seek) = (stream.method(3), stream.method(5));
         check(seek(stream.raw(), 0, 2, &mut end))?;
@@ -241,7 +241,7 @@ fn read_all(stream: &Object, out: &mut Vec<u8>) -> io::Result<()> {
     }
 }
 
-/// A imagem de um arquivo BMP sem compactação.
+/// The image of an uncompressed BMP file.
 fn picture(file: &[u8]) -> Option<Picture> {
     let number = |at: usize| Some(i32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?));
     let (start, wide, tall) = (number(10)?, number(18)?, number(22)?);
@@ -266,7 +266,7 @@ fn picture(file: &[u8]) -> Option<Picture> {
         ..Default::default()
     };
     let (mut room, none) = (std::ptr::null_mut(), std::ptr::null_mut());
-    // SAFETY: a imagem criada tem o mesmo tamanho e o mesmo formato dos pontos copiados.
+    // SAFETY: the image created has the same size and the same format as the pixels copied.
     let bitmap = unsafe {
         let bitmap = CreateDIBSection(none, &info, DIB_RGB_COLORS, &mut room, none, 0);
         if bitmap.is_null() || room.is_null() {
@@ -283,17 +283,17 @@ mod tests {
     use super::*;
     use snout::pipe::wide;
 
-    /// Uma página deitada, toda azul, e outra em pé, toda vermelha.
-    const SAMPLE: &[u8] = include_bytes!("../../../tests/duas-paginas.pdf");
+    /// A landscape page, all blue, and another in portrait, all red.
+    const SAMPLE: &[u8] = include_bytes!("../../../tests/two-pages.pdf");
 
     #[test]
-    fn pagina_sai_na_proporcao_e_passar_do_fim_da_a_ultima() {
+    fn page_keeps_proportion_and_past_the_end_gives_the_last() {
         let path = std::env::temp_dir().join(format!("snout-página-{}.pdf", std::process::id()));
         std::fs::write(&path, SAMPLE).unwrap();
         let name = wide(path.to_str().unwrap());
-        // As outras threads dos testes usam o COM de outro jeito, e ele vale por thread.
+        // The other test threads use COM in another way, and it applies per thread.
         let pages = std::thread::spawn(move || {
-            // SAFETY: a chamada só prepara esta thread.
+            // SAFETY: the call only prepares this thread.
             unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
             [0, 1, 9].map(|at| {
                 let page = read(&draw(&name, at, 120, 120).unwrap()).unwrap();
@@ -302,7 +302,7 @@ mod tests {
             })
         });
         let pages = pages.join().unwrap();
-        // O arquivo já foi solto: dá para apagar.
+        // The file has already been released: it can be deleted.
         std::fs::remove_file(&path).unwrap();
         let (blue, red) = (0x00FF_0000, 0x0000_00FF);
         assert_eq!(pages[0], (0, 2, (120, 60), blue));
@@ -311,11 +311,11 @@ mod tests {
     }
 
     #[test]
-    fn resposta_estranha_nao_vira_imagem() {
+    fn odd_answer_does_not_become_an_image() {
         for answer in [&[][..], &[1; 7], &[0; 60], &[0xFF; 200]] {
             assert!(read(answer).is_none(), "{} bytes", answer.len());
         }
-        // Um BMP que diz ser maior do que é.
+        // A BMP that says it is larger than it is.
         let mut short = vec![0; 8 + 54 + 16];
         for (at, n) in [(10, 54), (14, 40), (18, 2), (22, 2), (26, 32 << 16 | 1)] {
             short[8 + at..][..4].copy_from_slice(&i32::to_le_bytes(n));

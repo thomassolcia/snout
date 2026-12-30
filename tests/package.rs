@@ -1,4 +1,4 @@
-//! O pacote do Linux, gerado de verdade com os programas do teste e olhado por dentro. Instalar e remover com o apt mexe no computador inteiro, e por isso é conferido à mão.
+//! The Linux package, actually generated with the test's programs and looked at inside. Installing and removing with apt touches the whole computer, and so it is checked by hand.
 
 #![cfg(target_os = "linux")]
 
@@ -14,7 +14,7 @@ const PROGRAMS: [&str; 3] = [
 ];
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Cada arquivo do pacote e a permissão dele.
+/// Each file of the package and its permission.
 const FILES: [(&str, &str); 9] = [
     ("usr/bin/snout", "-rwxr-xr-x"),
     ("usr/bin/snout-cli", "-rwxr-xr-x"),
@@ -39,7 +39,7 @@ const FILES: [(&str, &str); 9] = [
     ),
 ];
 
-/// Uma pasta que some no fim do teste.
+/// A folder that disappears at the end of the test.
 struct Folder(PathBuf);
 
 impl Folder {
@@ -65,7 +65,7 @@ fn run(command: &mut Command) -> String {
     text(&out.stdout)
 }
 
-/// Sem os símbolos os programas do teste ficam dez vezes menores, e comprimir deixa de ser a parte demorada.
+/// Without the symbols the test programs get ten times smaller, and compressing stops being the slow part.
 fn pack(out: &Path) {
     let programs = out.join("programas");
     fs::create_dir(&programs).unwrap();
@@ -76,11 +76,11 @@ fn pack(out: &Path) {
             .arg(programs.join(name))
             .arg(program));
     }
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/empacotar.sh");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/package.sh");
     run(Command::new("sh").arg(script).arg(programs).arg(out));
 }
 
-/// Os arquivos de uma lista do `tar`, com a permissão e o dono.
+/// The files of a `tar` listing, with the permission and the owner.
 fn listed(text: &str, from: &str) -> BTreeMap<String, (String, String)> {
     let lines = text.lines().filter(|line| line.starts_with('-'));
     let read = |line: &str| {
@@ -110,7 +110,7 @@ fn without_owner(
 }
 
 #[test]
-fn pacotes_levam_tudo_no_lugar_certo() {
+fn packages_put_everything_in_the_right_place() {
     let folder = Folder::new("pacote");
     pack(&folder.0);
     let find = |end: &str| {
@@ -136,7 +136,7 @@ fn pacotes_levam_tudo_no_lugar_certo() {
     );
     let needs = field("Depends");
     for name in ["libc6 (>=", "libfreetype6 (>=", "libxkbcommon0 (>="] {
-        assert!(needs.contains(name), "falta {name} em {needs}");
+        assert!(needs.contains(name), "{name} is missing from {needs}");
     }
 
     let tar = find(".tar.gz");
@@ -145,10 +145,12 @@ fn pacotes_levam_tudo_no_lugar_certo() {
     let inside = run(Command::new("tar").arg("-tvzf").arg(&tar));
     let mut wanted = expected();
     let script = ("-rwxr-xr-x".to_owned(), String::new());
-    wanted.insert("instalar.sh".to_owned(), script);
+    wanted.insert("install.sh".to_owned(), script);
+    let license = ("-rw-r--r--".to_owned(), String::new());
+    wanted.insert("LICENSE".to_owned(), license);
     assert_eq!(without_owner(listed(&inside, &top), owners), wanted);
 
-    // O .tar.gz instalado numa pasta à parte, atualizado e removido.
+    // The .tar.gz installed in a separate folder, updated and removed.
     run(Command::new("tar")
         .arg("-xzf")
         .arg(&tar)
@@ -163,7 +165,7 @@ fn pacotes_levam_tudo_no_lugar_certo() {
         all
     };
     let install = |what: &[&str]| {
-        let script = folder.0.join(&top).join("instalar.sh");
+        let script = folder.0.join(&top).join("install.sh");
         let mut command = Command::new("sh");
         run(command.arg(script).args(what).env("DESTDIR", &root))
     };
@@ -174,13 +176,13 @@ fn pacotes_levam_tudo_no_lugar_certo() {
     assert_eq!(files(&root), all);
     let other = root.join("usr/share/applications/outro.desktop");
     fs::write(&other, "").unwrap();
-    install(&["remover"]);
+    install(&["remove"]);
     assert_eq!(files(&root), ["usr/share/applications/outro.desktop"]);
     assert!(!root.join("usr/lib/snout").exists());
 }
 
 #[test]
-fn servico_e_atalho_apontam_para_o_que_o_pacote_instala() {
+fn service_and_shortcut_point_to_what_is_installed() {
     let read = |name: &str| {
         let path = format!("{}/assets/linux/{name}", env!("CARGO_MANIFEST_DIR"));
         fs::read_to_string(path).unwrap()
@@ -195,16 +197,16 @@ fn servico_e_atalho_apontam_para_o_que_o_pacote_instala() {
     for name in ["Exec=", "TryExec="] {
         assert!(is_packed(format!("/usr/bin/{}", value(&menu, name))));
     }
-    // Os passos do .deb são lidos sem rodar.
+    // The .deb steps are read without being run.
     for name in ["postinst", "prerm", "postrm"] {
         let path = format!("{}/assets/linux/deb/{name}", env!("CARGO_MANIFEST_DIR"));
         run(Command::new("sh").arg("-n").arg(path));
     }
 }
 
-/// Sem um destes o serviço liga do mesmo jeito, e o que falta só aparece depois: uma pasta que ele não lê, ou alguém que deixa de achar os próprios arquivos.
+/// Without one of these the service starts all the same, and what is missing only shows up later: a folder it doesn't read, or someone who stops finding their own files.
 #[test]
-fn servico_pode_o_que_precisa_e_nada_mais() {
+fn service_can_do_what_it_needs_and_nothing_more() {
     let unit = include_str!("../assets/linux/snout.service");
     let line = unit
         .lines()

@@ -1,29 +1,29 @@
-//! Dias, semanas, meses e anos no fuso deste computador.
+//! Days, weeks, months and years in the time zone of this computer.
 //!
-//! O índice guarda segundos em UTC, e quem busca por "hoje" pensa no próprio relógio. A conta de um para o outro usa a mesma função que mostra a data na lista, para um arquivo que aparece como de ontem nunca ser achado como de hoje.
+//! The index keeps seconds in UTC, and someone searching for "today" has their own clock in mind. The conversion from one to the other uses the same function that shows the date in the list, so a file that shows up as yesterday's is never found as today's.
 
 use crate::build::EPOCH;
 use std::cell::Cell;
 use std::ops::Range;
 use std::time::SystemTime;
 
-/// Dias desde 01/01/1970.
+/// Days since 01/01/1970.
 pub type Day = i64;
 
-/// Segundos num dia comum.
+/// Seconds in an ordinary day.
 const DAY: i64 = 86_400;
 
-/// O que muda de uma região para outra na hora de ler uma data.
+/// What changes from one region to another when reading a date.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Habits {
-    /// `06/07` é 7 de junho.
+    /// `06/07` is June 7.
     pub month_first: bool,
-    /// O dia em que a semana começa, de 0, segunda, a 6, domingo.
+    /// The day the week starts on, from 0, Monday, to 6, Sunday.
     pub week_start: u8,
 }
 
 impl Habits {
-    /// Os de um valor como `pt_BR.UTF-8`, que é como o Linux guarda a região. Sem país, ficam os do resto do mundo: o dia antes do mês e a semana a partir da segunda.
+    /// Those of a value like `pt_BR.UTF-8`, which is how Linux stores the region. Without a country, those of the rest of the world apply: day before month and the week starting on Monday.
     #[cfg(any(unix, test))]
     fn named(region: &str) -> Self {
         const MONTH_FIRST: &str = "US PR PA PH GU AS UM VI";
@@ -42,7 +42,7 @@ impl Habits {
         }
     }
 
-    /// Os desta pessoa. A primeira destas variáveis que tiver um valor é a que vale para as datas.
+    /// Those of this user. The first of these variables that has a value is the one that counts for dates.
     #[cfg(unix)]
     pub fn current() -> Self {
         let mut all = ["LC_ALL", "LC_TIME", "LANG"].iter();
@@ -66,11 +66,11 @@ impl Habits {
 pub struct Calendar {
     pub today: Day,
     pub habits: Habits,
-    /// Agora, em segundos desde 1970.
+    /// Now, in seconds since 1970.
     now: u64,
-    /// O que o relógio daqui mostra num instante, em segundos desde a meia-noite dele de 01/01/1970.
+    /// What the local clock shows at an instant, in seconds since its midnight of 01/01/1970.
     clock: fn(u64) -> i64,
-    /// Alguém pediu uma data contada a partir de agora.
+    /// Someone asked for a date counted from now.
     is_rolling: Cell<bool>,
 }
 
@@ -89,18 +89,18 @@ impl Calendar {
         }
     }
 
-    /// Meio-dia de `today`, em Greenwich.
+    /// Noon of `today`, in Greenwich.
     #[cfg(test)]
     pub fn fixed(today: Day, habits: Habits) -> Self {
         Self::at((today * DAY + DAY / 2) as u64, habits, |t| t as i64)
     }
 
-    /// Se uma data que ele deu depende da hora, e não só do dia.
+    /// Whether a date it gave depends on the time of day, and not just on the day.
     pub fn is_rolling(&self) -> bool {
         self.is_rolling.get()
     }
 
-    /// O primeiro segundo do dia. No horário de verão a meia-noite pode nem existir, então ele é procurado em vez de calculado.
+    /// The first second of the day. With daylight saving time midnight may not even exist, so it is searched for instead of calculated.
     fn start(&self, day: Day) -> u64 {
         const HOURS: i64 = 15 * 3600;
         let guess = day.saturating_mul(DAY);
@@ -121,42 +121,42 @@ impl Calendar {
         self.start(days.start)..self.start(days.end)
     }
 
-    /// O instante em que o relógio daqui marca esta hora, em segundos desde o começo do dia.
+    /// The instant at which the local clock shows this time, in seconds since the start of the day.
     pub fn instant(&self, day: Day, time: u64) -> u64 {
         let guess = self.start(day) + time;
-        // Num dia em que o relógio é adiantado ou atrasado, a conta feita a partir da meia-noite erra por essa diferença.
+        // On a day when the clock is moved forward or back, the calculation from midnight is off by that difference.
         let wrong = day * DAY + time as i64 - (self.clock)(guess);
         guess.saturating_add_signed(wrong)
     }
 
-    /// De `seconds` atrás até o fim do dia de hoje. O que mudar daqui a pouco também conta, porque a busca só é refeita de tempos em tempos.
+    /// From `seconds` ago to the end of today. What changes a moment from now also counts, because the search is only redone from time to time.
     pub fn last(&self, seconds: u64) -> Range<u64> {
         self.is_rolling.set(true);
         self.now.saturating_sub(seconds)..self.start(self.today + 1)
     }
 
-    /// De agora até daqui a `seconds`.
+    /// From now to `seconds` from now.
     pub fn next(&self, seconds: u64) -> Range<u64> {
         self.is_rolling.set(true);
         self.now..self.now.saturating_add(seconds)
     }
 
-    /// Quantos segundos separam agora desta mesma hora em outro dia.
+    /// How many seconds separate now from this same time on another day.
     pub fn since(&self, day: Day) -> u64 {
         let time = self.now - self.start(self.today);
         self.now.abs_diff(self.start(day) + time)
     }
 
-    /// Os sete dias da semana em que `day` está.
+    /// The seven days of the week `day` is in.
     pub fn week(&self, day: Day) -> Range<Day> {
-        // 01/01/1970 foi uma quinta-feira.
+        // 01/01/1970 was a Thursday.
         let weekday = (day + 3).rem_euclid(7);
         let first = day - (weekday - self.habits.week_start as Day).rem_euclid(7);
         first..first + 7
     }
 }
 
-/// Segundos desde 1970.
+/// Seconds since 1970.
 pub fn now() -> u64 {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     now.map_or(0, |t| t.as_secs())
@@ -166,7 +166,7 @@ pub fn today() -> Day {
     local_clock(now()).div_euclid(DAY)
 }
 
-/// O mesmo dia, tantos meses depois ou antes. Se o mês for mais curto, o último dele.
+/// The same day, that many months later or earlier. If the month is shorter, its last day.
 pub fn moved(from: Day, months: i64) -> Option<Day> {
     let (year, month, this) = date(from);
     let count = year * 12 + month - 1 + months;
@@ -187,7 +187,7 @@ pub fn month(year: i64, month: i64) -> Option<Range<Day>> {
     Some(day(year, month, 1)?..next?)
 }
 
-/// `None` se a data não existe.
+/// `None` if the date does not exist.
 pub fn day(year: i64, month: i64, day: i64) -> Option<Day> {
     if !(1..=12).contains(&month) || !(0..=9999).contains(&year) {
         return None;
@@ -196,7 +196,7 @@ pub fn day(year: i64, month: i64, day: i64) -> Option<Day> {
     (date(out) == (year, month, day)).then_some(out)
 }
 
-/// O ano contado a partir de março põe o dia 29 de fevereiro no fim, e aí os meses têm uma fórmula só.
+/// Counting the year from March puts February 29 at the end, and then the months have a single formula.
 fn count(year: i64, month: i64, day: i64) -> Day {
     let year = year - (month <= 2) as i64;
     let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
@@ -204,7 +204,7 @@ fn count(year: i64, month: i64, day: i64) -> Day {
     era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
 
-/// Ano, mês e dia.
+/// Year, month and day.
 pub fn date(day: Day) -> (i64, i64, i64) {
     let days = day + 719_468;
     let (era, of_era) = (days.div_euclid(146_097), days.rem_euclid(146_097));
@@ -219,15 +219,15 @@ pub fn date(day: Day) -> (i64, i64, i64) {
     )
 }
 
-/// Um relógio de parede: ano, mês, dia, hora, minuto e segundo.
+/// A wall clock: year, month, day, hour, minute and second.
 pub type Clock = [u16; 6];
 
-/// Lê uma data com a hora do jeito que ela aparece na região da pessoa, ou com o ano na frente em qualquer uma. Sem hora, é o começo do dia. Fora dos anos que a lista sabe mostrar, não vale.
+/// Reads a date with time the way it shows up in the user's region, or with the year first in any of them. Without a time, it is the start of the day. Outside the years the list can show, it is not valid.
 pub fn read_clock(text: &str, habits: Habits) -> Option<Clock> {
     let text = text.trim().to_lowercase();
     let (mut numbers, mut half) = (Vec::new(), None);
     for word in text.split(|c: char| c.is_whitespace() || "/-.:,".contains(c)) {
-        // O `T` que o formato internacional põe entre a data e a hora.
+        // The `T` that the international format puts between the date and the time.
         for word in word.split('t').filter(|word| !word.is_empty()) {
             match word {
                 "am" | "a" if half.is_none() => half = Some(0),
@@ -268,7 +268,7 @@ pub fn read_clock(text: &str, habits: Habits) -> Option<Clock> {
     is_real.then_some([year.0, month.0, day_at.0, hour[0], hour[1], hour[2]])
 }
 
-/// A hora deste computador num instante do disco, que conta de 100 em 100 nanossegundos desde 1601.
+/// The time on this computer at an instant of the disk, which counts in steps of 100 nanoseconds since 1601.
 pub fn clock_of(ticks: u64) -> Option<Clock> {
     clock((ticks / 10_000_000).checked_sub(EPOCH)?)
 }
@@ -293,34 +293,34 @@ mod here {
     use super::Clock;
     use crate::build::EPOCH;
 
-    /// O relógio deste computador num instante, contado desde 1970, com o horário de verão da época.
+    /// The clock of this computer at an instant, counted since 1970, with the daylight saving time of that date.
     pub fn clock(seconds: u64) -> Option<Clock> {
         let seconds = libc::time_t::try_from(seconds).ok()?;
-        // SAFETY: a estrutura só tem números e um ponteiro, e zero serve para todos.
+        // SAFETY: the structure only has numbers and a pointer, and zero works for all of them.
         let mut at: libc::tm = unsafe { std::mem::zeroed() };
-        // SAFETY: a função lê o instante e preenche a estrutura.
+        // SAFETY: the function reads the instant and fills in the structure.
         if unsafe { libc::localtime_r(&seconds, &mut at) }.is_null() {
             return None;
         }
         let year = u16::try_from(at.tm_year as i64 + 1900).ok()?;
-        // O segundo a mais que alguns relógios contam não existe nas nossas contas.
+        // The extra second that some clocks count does not exist in our calculations.
         let rest = [at.tm_mon + 1, at.tm_mday, at.tm_hour, at.tm_min];
         let [month, day, hour, minute] = rest.map(|n| n as u16);
         Some([year, month, day, hour, minute, at.tm_sec.min(59) as u16])
     }
 
-    /// O instante do disco em que o relógio deste computador marcava isto, na mesma conta do Windows, que é a das listas de arquivos.
+    /// The disk instant at which the clock of this computer showed this, by the same calculation as Windows, which is that of file listings.
     pub fn ticks_of(wanted: Clock) -> Option<u64> {
         let [year, month, day, hour, minute, second] = wanted.map(libc::c_int::from);
-        // SAFETY: a estrutura só tem números e um ponteiro, e zero serve para todos.
+        // SAFETY: the structure only has numbers and a pointer, and zero works for all of them.
         let mut at: libc::tm = unsafe { std::mem::zeroed() };
         (at.tm_year, at.tm_mon, at.tm_mday) = (year - 1900, month - 1, day);
         (at.tm_hour, at.tm_min, at.tm_sec) = (hour, minute, second);
-        // Negativo quer dizer que o sistema descobre sozinho se era horário de verão.
+        // Negative means the system works out on its own whether it was daylight saving time.
         at.tm_isdst = -1;
-        // SAFETY: a função lê e acerta a estrutura.
+        // SAFETY: the function reads and adjusts the structure.
         let seconds = u64::try_from(unsafe { libc::mktime(&mut at) }).ok()?;
-        // Um dia que não existe, como 30 de fevereiro, a função transforma em outro.
+        // A day that does not exist, such as February 30, is turned into another one by the function.
         let is_same = at.tm_mday == day && at.tm_mon + 1 == month;
         is_same.then_some(seconds.checked_add(EPOCH)?.checked_mul(10_000_000)?)
     }
@@ -336,7 +336,7 @@ mod here {
         TzSpecificLocalTimeToSystemTime,
     };
 
-    /// O instante do disco em que o relógio deste computador marcava isto, com o horário de verão da época.
+    /// The disk instant at which the clock of this computer showed this, with the daylight saving time of that date.
     pub fn ticks_of([year, month, day, hour, minute, second]: Clock) -> Option<u64> {
         let at = SYSTEMTIME {
             wYear: year,
@@ -348,7 +348,7 @@ mod here {
             ..Default::default()
         };
         let (mut utc, mut file) = (SYSTEMTIME::default(), FILETIME::default());
-        // SAFETY: as funções só leem uma estrutura e preenchem a outra, e fuso nulo quer dizer o deste computador.
+        // SAFETY: the functions only read one structure and fill in the other, and a null time zone means that of this computer.
         let ok = unsafe {
             TzSpecificLocalTimeToSystemTime(std::ptr::null(), &at, &mut utc) != 0
                 && SystemTimeToFileTime(&utc, &mut file) != 0
@@ -356,7 +356,7 @@ mod here {
         ok.then_some((file.dwHighDateTime as u64) << 32 | file.dwLowDateTime as u64)
     }
 
-    /// O relógio deste computador num instante, em segundos desde 1970.
+    /// The clock of this computer at an instant, in seconds since 1970.
     pub fn local_time(seconds: u64) -> Option<SYSTEMTIME> {
         let ticks = seconds.checked_add(EPOCH)?.checked_mul(10_000_000)?;
         let file = FILETIME {
@@ -364,7 +364,7 @@ mod here {
             dwHighDateTime: (ticks >> 32) as u32,
         };
         let (mut utc, mut at) = (SYSTEMTIME::default(), SYSTEMTIME::default());
-        // SAFETY: as funções só leem uma estrutura e preenchem a outra. Fuso nulo quer dizer o deste computador, com o horário de verão da época.
+        // SAFETY: the functions only read one structure and fill in the other. A null time zone means that of this computer, with the daylight saving time of that date.
         let ok = unsafe {
             FileTimeToSystemTime(&file, &mut utc) != 0
                 && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut at) != 0
@@ -373,7 +373,7 @@ mod here {
     }
 }
 
-/// Um instante na hora deste computador, no formato que qualquer programa entende, seja qual for a região. Zero quer dizer que o disco não tem essa data.
+/// An instant in the time of this computer, in the format any program understands, whatever the region. Zero means the disk does not have that date.
 pub fn moment(seconds: u64) -> String {
     let at = clock(seconds).filter(|_| seconds > 0);
     at.map_or_else(String::new, |[year, month, day, hour, minute, second]| {
@@ -394,7 +394,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn regiao_do_linux_vem_pelo_nome() {
+    fn linux_region_comes_from_the_name() {
         for (name, month_first, week_start) in [
             ("pt_BR.UTF-8", false, 6),
             ("en_US.UTF-8", true, 6),
@@ -414,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn data_com_hora_e_lida_como_a_regiao_escreve() {
+    fn date_with_time_is_read_as_the_region_writes_it() {
         let month_first = Habits {
             month_first: true,
             ..Default::default()
@@ -459,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn hora_daqui_vira_instante_e_volta() {
+    fn local_time_turns_into_an_instant_and_back() {
         for clock in [
             [1970, 1, 3, 0, 0, 0],
             [2024, 6, 15, 14, 30, 5],
@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn dias_vao_e_voltam() {
+    fn days_round_trip() {
         assert_eq!(day(1970, 1, 1), Some(0));
         assert_eq!(day(2024, 2, 29), Some(19_782));
         assert_eq!(date(19_782), (2024, 2, 29));
@@ -486,14 +486,14 @@ mod tests {
         let mut last = date(-150_000);
         for at in -149_999..150_000 {
             let now = date(at);
-            assert!(now > last, "{last:?} antes de {now:?}");
+            assert!(now > last, "{last:?} before {now:?}");
             assert_eq!(day(now.0, now.1, now.2), Some(at));
             last = now;
         }
     }
 
     #[test]
-    fn meses_e_anos_tem_o_tamanho_certo() {
+    fn months_and_years_have_the_right_length() {
         let len = |r: Option<Range<Day>>| r.map(|r| r.end - r.start);
         assert_eq!(len(month(2024, 2)), Some(29));
         assert_eq!(len(month(2100, 2)), Some(28));
@@ -503,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn mesmo_dia_em_outro_mes() {
+    fn same_day_in_another_month() {
         let on = |year, month, at| day(year, month, at).unwrap();
         for (from, months, to) in [
             (on(2026, 12, 28), -1, on(2026, 11, 28)),
@@ -519,8 +519,8 @@ mod tests {
     }
 
     #[test]
-    fn semana_comeca_no_dia_da_regiao() {
-        // 28/12/2026 é uma segunda-feira.
+    fn week_starts_on_the_day_of_the_region() {
+        // 12/28/2026 is a Monday.
         let monday = day(2026, 12, 28).unwrap();
         let week = |week_start, day| {
             let habits = Habits {
@@ -536,13 +536,13 @@ mod tests {
     }
 
     #[test]
-    fn dia_comeca_quando_o_relogio_vira() {
+    fn day_starts_when_the_clock_rolls_over() {
         let brazil = |t: u64| t as i64 - 3 * 3600;
         let there = Calendar::at(0, Habits::default(), brazil);
         assert_eq!(there.seconds(1..2), 86_400 + 10_800..2 * 86_400 + 10_800);
         assert_eq!(there.start(-5), 0);
 
-        // À meia-noite do dia 10 o relógio pula para uma da manhã, e a partir dali está uma hora adiantado.
+        // At midnight on the 10th the clock jumps to one in the morning, and from then on it is one hour ahead.
         let summer = |t: u64| {
             let ahead = if t >= 10 * 86_400 { 3600 } else { 0 };
             t as i64 + ahead
@@ -553,9 +553,9 @@ mod tests {
         assert_eq!(there.instant(10, 7200), 10 * 86_400 + 3600);
     }
 
-    /// Com o fuso de verdade, o que quer que ele seja: cada dia começa num segundo que o Windows mostra como desse dia, e o anterior ainda é da véspera.
+    /// With the real time zone, whatever it is: each day starts at a second that Windows shows as belonging to that day, and the one before is still the previous day.
     #[test]
-    fn dia_do_computador_bate_com_o_que_a_lista_mostra() {
+    fn computer_day_matches_what_the_list_shows() {
         let here = Calendar::now(Habits::default());
         let local_day = |t| local_clock(t).div_euclid(DAY);
         for at in (day(1995, 1, 1).unwrap()..day(2038, 1, 1).unwrap()).step_by(3) {
@@ -568,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn habitos_cabem_em_um_byte() {
+    fn habits_fit_in_one_byte() {
         for week_start in 0..7 {
             for month_first in [false, true] {
                 let habits = Habits {

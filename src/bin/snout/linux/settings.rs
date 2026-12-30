@@ -1,6 +1,6 @@
-//! O que a janela lembra de uma vez para a outra: tamanho, colunas, ordem e o que se liga nos menus.
+//! What the window remembers from one time to the next: size, columns, order and what is turned on in the menus.
 //!
-//! São linhas `Nome=valor` num arquivo da pessoa. O filtro por tipo não entra: abrir o Snout com metade dos arquivos escondida pareceria defeito.
+//! They are `Name=value` lines in a file of the user's. The filter by type is left out: opening Snout with half of the files hidden would look like a bug.
 
 use super::line::{COLUMNS, FIRST_SHOWN, ORDERS, WIDTHS};
 use crate::cells::Look;
@@ -18,26 +18,26 @@ const NAME: &str = "Window";
 pub struct Settings {
     pub size: (i32, i32),
     pub is_wide: bool,
-    /// Se ela fica na frente das outras.
+    /// Whether it stays in front of the others.
     pub is_on_top: bool,
-    /// Um bit para cada coluna que aparece.
+    /// One bit for each column that shows.
     pub shown: u32,
-    /// Larguras em pixels de uma tela a 100%.
+    /// Widths in pixels of a screen at 100%.
     pub widths: [i32; COLUMNS],
     pub order: Order,
     pub is_descending: bool,
     pub has_filters: bool,
-    /// Se as buscas feitas são guardadas.
+    /// Whether the searches made are saved.
     pub keeps_history: bool,
-    /// O que está ligado no menu Comparar os nomes.
+    /// What is turned on in the menu for comparing names.
     pub manners: Manners,
     pub look: Look,
-    /// Se o painel de visualização está aberto, e a largura dele numa tela a 100%.
+    /// Whether the preview pane is open, and its width on a screen at 100%.
     pub has_pane: bool,
     pub pane: i32,
-    /// A largura da árvore de pastas. Se ela aparece é um gosto, que vale para todas as janelas.
+    /// The width of the folder tree. Whether it shows is a matter of taste, which holds for all windows.
     pub tree: i32,
-    /// Se da última vez o sistema estava no tema escuro. A janela já abre com ele, em vez de piscar enquanto pergunta de novo.
+    /// Whether the system was in the dark theme last time. The window already opens in it, instead of flickering while it asks again.
     pub is_dark: bool,
 }
 
@@ -87,7 +87,7 @@ impl Settings {
         out
     }
 
-    /// O arquivo é da pessoa, e pode ter sido mexido ou vir de outra versão. O que não servir fica como de fábrica.
+    /// The file belongs to the user, and may have been edited or come from another version. What doesn't fit stays at the factory setting.
     fn read(lines: &[String]) -> Self {
         let mut out = Self::default();
         for line in lines {
@@ -103,7 +103,7 @@ impl Settings {
                 "High" => out.size.1 = number.max(LEAST_SIZE.1),
                 "Maximized" => out.is_wide = value != 0,
                 "Top" => out.is_on_top = value != 0,
-                // Sem o nome a lista não diz nada.
+                // Without the name the list says nothing.
                 "Shown" => out.shown = value & ((1 << COLUMNS) - 1) | 1,
                 "Order" => {
                     let order = ORDERS.into_iter().chain([Order::Extension]);
@@ -142,7 +142,7 @@ impl Settings {
         Self::read(&shelf::load(key, NAME).unwrap_or_default())
     }
 
-    /// Não conseguir guardar não vale um aviso: a pessoa está fechando a janela, e não perdeu nada dela.
+    /// Failing to save isn't worth a warning: the user is closing the window, and lost nothing of theirs.
     pub fn save(&self, key: &str) {
         _ = shelf::save(key, NAME, &self.lines());
     }
@@ -153,7 +153,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn o_que_se_guarda_volta_igual() {
+    fn what_is_saved_comes_back_the_same() {
         let mut settings = Settings {
             size: (900, 700),
             is_wide: true,
@@ -178,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn arquivo_mexido_nao_estraga_a_janela() {
+    fn edited_file_does_not_break_the_window() {
         let lines = [
             "Wide=1",
             "High=99999999",

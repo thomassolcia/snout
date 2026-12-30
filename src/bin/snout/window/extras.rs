@@ -1,4 +1,4 @@
-//! As colunas com o que cada arquivo diz de si mesmo, do lado da janela. Quem busca os valores é `gather.rs`.
+//! The columns with what each file says about itself, on the window's side. `gather.rs` is what fetches the values.
 
 use super::columns::{self, Column};
 use super::{App, repaint, send};
@@ -20,13 +20,13 @@ use windows_sys::Win32::Graphics::Gdi::HDC;
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
-/// Chegaram valores de alguma linha.
+/// Values for some row arrived.
 pub const FACTS: u32 = WM_APP + 21;
 
-/// As contas de aberturas mudaram, nesta janela ou em outra.
+/// The open counts changed, in this window or in another.
 pub const COUNTED: u32 = WM_APP + 24;
 
-/// Tira das colunas a mais as que hoje são do índice, e devolve as que entram no lugar delas e a ordem, se era por uma.
+/// Removes from the extra columns the ones that today come from the index, and returns the ones that take their place and the order, if it was by one of them.
 fn settle(
     extras: &mut Vec<Extra>,
     order: &mut extras::Order,
@@ -50,7 +50,7 @@ fn settle(
 
 impl App {
     pub fn load_extras(&self) {
-        // Se não der para ler, a lista abre só com as colunas de sempre, e nada é gravado por cima até a pessoa mexer nelas.
+        // If they cannot be read, the list opens with only the usual columns, and nothing is written over them until the user touches them.
         let (mut extras, mut order) = extras::load(SETTINGS).unwrap_or_default();
         let (columns, by) = settle(&mut extras, &mut order);
         let shown = columns::bits(&self.columns.borrow());
@@ -64,7 +64,7 @@ impl App {
         self.extras.replace(extras);
     }
 
-    /// Guarda as colunas, as larguras e a ordem, se alguma coisa mudou.
+    /// Saves the columns, the widths and the order, if anything changed.
     pub fn save_extras(&self) {
         let now = (
             self.extras.borrow().clone(),
@@ -75,7 +75,7 @@ impl App {
         }
     }
 
-    /// Põe ou tira uma coluna. Devolve se ela passou a aparecer, ou `None` se já há colunas demais.
+    /// Adds or removes a column. Returns whether it now shows, or `None` if there are already too many columns.
     pub fn toggle_extra(&self, field: &str, label: &str) -> Option<bool> {
         self.keep_widths();
         let at = self.extras.borrow().iter().position(|e| e.field == field);
@@ -87,7 +87,7 @@ impl App {
         }
         self.gather.reset(fields(&extras));
         drop(extras);
-        // A lista não pode continuar ordenada por uma coluna que sumiu.
+        // The list cannot stay sorted by a column that is gone.
         let is_sorted = matches!(&*self.extra_order.borrow(), Some((by, _)) if by == field);
         if at.is_some() && is_sorted {
             self.extra_order.replace(None);
@@ -96,7 +96,7 @@ impl App {
         if !self.look.get().is_grid() {
             self.insert_columns();
             self.fit_columns();
-            // A lista só refaz a barra de rolagem de baixo quando conta os itens.
+            // The list only redoes the bottom scroll bar when it counts the items.
             let (total, how) = (self.view.borrow().total as usize, LVSICF_NOSCROLL as isize);
             send(self.list, LVM_SETITEMCOUNT, total, how);
         }
@@ -105,7 +105,7 @@ impl App {
         Some(at.is_none())
     }
 
-    /// Conta as aberturas destes itens, e a lista de cada janela mostra o número novo.
+    /// Counts the opens of these items, and the list of each window shows the new number.
     pub fn count_runs(&self, rows: &[Row]) {
         let paths: Vec<_> = rows.iter().map(Row::path).collect();
         _ = runs::add(SETTINGS, paths.iter().map(Vec::as_slice));
@@ -120,7 +120,7 @@ impl App {
         }
     }
 
-    /// Clicar de novo no mesmo título inverte a ordem. As aberturas começam pelo mais aberto e pelo mais recente, que é o que se procura.
+    /// Clicking the same title again reverses the order. The opens start with the most opened and the most recent, which is what people look for.
     pub fn sort_by_extra(&self, at: usize) {
         let Some(field) = self.extras.borrow().get(at).map(|e| e.field.clone()) else {
             return;
@@ -138,10 +138,10 @@ impl App {
         self.search();
     }
 
-    /// Quem avisa esta janela de que chegaram valores.
+    /// Who tells this window that values arrived.
     fn bell(&self) -> impl Fn() + Send + 'static {
         let window = self.window as isize;
-        // SAFETY: a chamada só deixa um recado, e uma janela que já fechou não o recebe.
+        // SAFETY: the call only leaves a message, and a window that has already closed does not receive it.
         move || _ = unsafe { PostMessageW(window as HWND, FACTS, 0, 0) }
     }
 
@@ -166,7 +166,7 @@ impl App {
         }
     }
 
-    /// Devolve às colunas a largura delas, na escala do monitor em que a janela está.
+    /// Gives the columns their width back, at the scale of the monitor the window is on.
     pub fn scale_extras(&self) {
         let start = self.columns.borrow().len();
         for (at, extra) in self.extras.borrow().iter().enumerate() {
@@ -185,7 +185,7 @@ impl App {
         }
     }
 
-    /// O título de uma destas colunas e, se for ela que ordena a lista, se é da maior para a menor.
+    /// The title of one of these columns and, if it is the one that sorts the list, whether it goes from largest to smallest.
     pub fn extra_title(&self, at: usize) -> Option<(String, Option<bool>)> {
         let extras = self.extras.borrow();
         let extra = extras.get(at)?;
@@ -213,7 +213,7 @@ impl App {
         }
     }
 
-    /// As que estão na tela, para irem com a lista exportada. A grade não tem colunas.
+    /// The ones on screen, to go with the exported list. The grid has no columns.
     pub fn shown_extras(&self) -> Vec<export::Extra> {
         if self.look.get().is_grid() {
             return Vec::new();
@@ -226,7 +226,7 @@ impl App {
         extras.iter().map(one).collect()
     }
 
-    /// O que a célula diz, para um leitor de tela.
+    /// What the cell says, for a screen reader.
     pub fn extra_text(&self, row: &Row, at: usize) -> Option<String> {
         if at >= self.extras.borrow().len() {
             return None;
@@ -240,7 +240,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn coluna_que_virou_do_indice_troca_de_lugar_sem_sumir() {
+    fn column_that_moved_to_the_index_changes_place_and_stays() {
         let mut extras = vec![
             Extra::new("System.DateCreated", "Data da criação"),
             Extra::new("System.Author", "Autores"),

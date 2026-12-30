@@ -1,4 +1,4 @@
-//! A lista guardada: a janela que só mostra o que há nela, e como se abre uma a partir de outra.
+//! The saved list: the window that only shows what is in it, and how one is opened from another.
 
 use super::*;
 use snout::command::{Sort, Wish as Asked};
@@ -8,13 +8,13 @@ use snout::{efu, format};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-/// A lista que esta janela mostra no lugar do computador.
+/// The list this window shows instead of the computer.
 pub struct Listed {
     name: String,
-    /// De quando ela é, para o rodapé.
+    /// From when it is, for the status bar.
     about: String,
     pub pipe: String,
-    /// Quem a atende vai embora com a janela.
+    /// Whoever serves it goes away with the window.
     _lent: Option<Lent>,
 }
 
@@ -43,7 +43,7 @@ impl Listed {
     }
 }
 
-/// O que fala da busca no computador inteiro. A janela de uma lista guardada só tem a lista, e lá isto fica apagado.
+/// What concerns the search on the whole computer. The window of a saved list only has the list, and there this is grayed out.
 fn is_of_computer(command: Command) -> bool {
     matches!(
         command,
@@ -56,7 +56,7 @@ fn is_of_computer(command: Command) -> bool {
     )
 }
 
-/// Por que a lista não abriu.
+/// Why the list didn't open.
 fn reason(path: &Path, error: &io::Error) -> String {
     match error.raw_os_error() {
         Some(number) => actions::reason(number, ""),
@@ -65,7 +65,7 @@ fn reason(path: &Path, error: &io::Error) -> String {
 }
 
 impl Window {
-    /// A mesma janela, com o que há numa lista no lugar do que há no computador.
+    /// The same window, with what is in a list instead of what is on the computer.
     pub fn of_list(mut self, list: Listed) -> Self {
         self.pipe.clone_from(&list.pipe);
         self.saved = Some(list);
@@ -74,7 +74,7 @@ impl Window {
         self
     }
 
-    /// Faz a busca que veio na linha de comando.
+    /// Runs the search that came on the command line.
     pub fn begin(&mut self, asked: Asked) {
         match asked.sort {
             Some((Sort::By(order), is_down)) => {
@@ -90,17 +90,17 @@ impl Window {
         self.search();
     }
 
-    /// Diz por que a lista pedida não está aqui.
+    /// Says why the requested list isn't here.
     pub fn tell_unlisted(&mut self, path: &Path, error: &io::Error) {
         self.tell(text().list_failed, &reason(path, error));
     }
 
-    /// Se este comando quer dizer alguma coisa nesta janela.
+    /// Whether this command means anything in this window.
     pub(super) fn suits(&self, command: Command) -> bool {
         self.saved.is_none() || !is_of_computer(command)
     }
 
-    /// O que o campo diz quando não há nada escrito nele.
+    /// What the field says when nothing is typed in it.
     pub fn hint(&self) -> String {
         match &self.saved {
             Some(list) => text().list_hint.replace('*', &list.name),
@@ -108,7 +108,7 @@ impl Window {
         }
     }
 
-    /// O nome da janela na barra de tarefas. A de uma lista diz também de que lista ela é.
+    /// The name of the window in the taskbar. That of a list also says which list it is.
     pub fn caption(&self) -> String {
         let search = self.asked.trim();
         match &self.saved {
@@ -118,7 +118,7 @@ impl Window {
         }
     }
 
-    /// O que o rodapé diz da lista, antes do resto.
+    /// What the status bar says about the list, before the rest.
     pub(super) fn about_list(&self, line: String) -> String {
         match &self.saved {
             Some(list) => format!("{} · {line}", list.about),
@@ -126,7 +126,7 @@ impl Window {
         }
     }
 
-    /// Mostra a lista noutra janela, que é de um processo só dela.
+    /// Shows the list in another window, which belongs to a process of its own.
     pub(super) fn open_list(&mut self, path: PathBuf) {
         self.list_folder = path.parent().map(Path::to_owned);
         match efu::check(&path) {

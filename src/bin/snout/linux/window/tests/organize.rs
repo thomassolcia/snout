@@ -1,4 +1,4 @@
-//! A tela que dá nome, ordem e pasta aos favoritos.
+//! The dialog that gives favorites a name, an order and a folder.
 
 use super::super::super::form::{Form, Part};
 use super::super::super::panel::Place;
@@ -10,7 +10,7 @@ fn form(stage: &Stage) -> &Form {
     stage.window.panel.as_ref().unwrap().as_form().unwrap()
 }
 
-/// As linhas da tela, com as de dentro de uma pasta depois de um ponto.
+/// The lines of the dialog, with those inside a folder after a dot.
 fn lines(stage: &Stage) -> Vec<String> {
     let line = |item: &super::super::super::form::Item| {
         let dot = if item.is_inside { "·" } else { "" };
@@ -46,7 +46,7 @@ fn button(stage: &mut Stage, label: &str) {
     stage.draw();
 }
 
-/// Clica na linha do menu aberto por cima da tela.
+/// Clicks the line of the menu open on top of the dialog.
 fn pick(stage: &mut Stage, at: usize) {
     stage.window.menus.last_mut().unwrap().at = Some(at);
     stage.window.take_piece();
@@ -58,7 +58,7 @@ fn write(stage: &mut Stage, text: &str) {
     stage.hear(News::Pasted(text.to_owned()));
 }
 
-/// A tela aberta com estes favoritos guardados.
+/// The dialog open with these favorites saved.
 fn open(name: &str, searches: &[&str]) -> Stage {
     let mut stage = Stage::new(name, 5);
     for search in searches {
@@ -71,7 +71,7 @@ fn open(name: &str, searches: &[&str]) -> Stage {
 }
 
 #[test]
-fn nome_vale_enquanto_se_escreve() {
+fn name_applies_while_typing() {
     let t = text();
     let mut stage = open("organizar-nome", &["praia", "contrato"]);
     assert_eq!(lines(&stage), ["praia", "contrato"]);
@@ -83,7 +83,7 @@ fn nome_vale_enquanto_se_escreve() {
     assert_eq!(lines(&stage), ["praia", "Papéis"]);
     assert_eq!(form(&stage).list.items[1].more, "contrato");
     assert_eq!(stored(&stage)[1].1, "Papéis|contrato");
-    // Um espaço no fim ainda vai virar outra palavra, e o campo não o tira.
+    // A space at the end is still going to become another word, and the field doesn't remove it.
     write(&mut stage, "Papéis ");
     assert_eq!(form(&stage).text(0), "Papéis ");
     write(&mut stage, &"é".repeat(favorites::LONGEST_NAME + 9));
@@ -93,7 +93,7 @@ fn nome_vale_enquanto_se_escreve() {
     );
     write(&mut stage, "");
     assert_eq!(lines(&stage), ["praia", "contrato"]);
-    // O Ctrl+Z é do nome deste, e não do anterior.
+    // Ctrl+Z is for this one's name, not the previous one's.
     write(&mut stage, "Papéis");
     stage.key(key::ENTER);
     stage.key(key::UP);
@@ -112,10 +112,10 @@ fn nome_vale_enquanto_se_escreve() {
 }
 
 #[test]
-fn ordem_muda_pelos_botoes_e_pelo_teclado() {
+fn order_changes_with_the_buttons_and_the_keyboard() {
     let t = text();
     let mut stage = open("organizar-ordem", &["a", "b", "c"]);
-    // O primeiro não sobe, e o botão apagado não faz nada.
+    // The first one doesn't move up, and the disabled button does nothing.
     button(&mut stage, t.move_up);
     let panel = stage.window.panel.as_ref().unwrap();
     let area = |label| panel.buttons().find(|one| one.label == label).unwrap().area;
@@ -124,7 +124,7 @@ fn ordem_muda_pelos_botoes_e_pelo_teclado() {
         .find(|one| one.kind == Place::List)
         .unwrap()
         .area;
-    // Os quatro ficam ao lado da lista, sem passar dela.
+    // The four stay beside the list, without going past it.
     assert!(area(t.move_up).x > list.right() && area(t.move_up).y == list.y);
     assert!(area(t.take).below() <= list.below());
     assert_eq!(lines(&stage), ["a", "b", "c"]);
@@ -138,7 +138,7 @@ fn ordem_muda_pelos_botoes_e_pelo_teclado() {
     assert_eq!(lines(&stage), ["b", "c", "a"]);
     let names: Vec<String> = stored(&stage).into_iter().map(|this| this.1).collect();
     assert_eq!(names, ["|b", "|c", "|a"]);
-    // Pelo teclado, o botão que se apaga devolve a lista.
+    // From the keyboard, the button that gets disabled gives back the list.
     let panel = stage.window.panel.as_mut().unwrap();
     let up = panel
         .buttons()
@@ -155,11 +155,11 @@ fn ordem_muda_pelos_botoes_e_pelo_teclado() {
 }
 
 #[test]
-fn pasta_nasce_pelo_menu_e_some_com_o_ultimo() {
+fn folder_is_born_from_the_menu_and_goes_with_the_last_one() {
     let t = text();
     let mut stage = open("organizar-pasta", &["a", "b", "c"]);
     button(&mut stage, t.folder_button);
-    // Fora de todas e uma nova.
+    // Outside all of them and a new one.
     let marks: Vec<bool> = stage.window.menus[0]
         .pieces
         .iter()
@@ -179,10 +179,10 @@ fn pasta_nasce_pelo_menu_e_some_com_o_ultimo() {
     assert_eq!(note(&stage), t.folder_note);
     write(&mut stage, "Trabalho");
     assert_eq!(stored(&stage)[0], ("Trabalho".into(), "|a".into()));
-    // Em branco ela fica com o nome de antes.
+    // Left blank it keeps the previous name.
     write(&mut stage, " ");
     assert_eq!(stored(&stage)[0].0, "Trabalho");
-    // Outro entra na mesma, e a linha dele diz de que pasta é.
+    // Another one goes into the same folder, and its line says which folder it belongs to.
     stage.key(key::ENTER);
     stage.key(key::DOWN);
     stage.key(key::DOWN);
@@ -206,14 +206,14 @@ fn pasta_nasce_pelo_menu_e_some_com_o_ultimo() {
             .iter()
             .any(|node| node.name == spoken)
     );
-    // Uma segunda pasta não pode ter o nome da primeira.
+    // A second folder can't have the name of the first.
     stage.key(key::DOWN);
     button(&mut stage, t.folder_button);
     pick(&mut stage, 3);
     write(&mut stage, "trabalho");
     assert_eq!(form(&stage).news, (t.folder_taken.to_owned(), true));
     assert_eq!(stored(&stage)[2].0, t.new_folder_name);
-    // Tirar a pasta deixa os favoritos dela.
+    // Removing the folder keeps its favorites.
     stage.key(key::ENTER);
     button(&mut stage, t.take);
     assert_eq!(form(&stage).news.0, t.folder_undone);
@@ -221,10 +221,10 @@ fn pasta_nasce_pelo_menu_e_some_com_o_ultimo() {
 }
 
 #[test]
-fn tirar_o_ultimo_deixa_o_teclado_no_fechar() {
+fn removing_the_last_one_leaves_the_keyboard_on_close() {
     let t = text();
     let mut stage = open("organizar-tirar", &["a", "b"]);
-    // Abre no que está na janela.
+    // Opens on what is in the window.
     stage.key(key::ESC);
     stage.window.write("b");
     assert!(stage.window.is_starred);
@@ -236,12 +236,12 @@ fn tirar_o_ultimo_deixa_o_teclado_no_fechar() {
         (lines(&stage), stage.window.is_starred),
         (vec!["a".to_owned()], false)
     );
-    // Quem se arrepende o recebe de volta pela estrela.
+    // Whoever regrets it gets it back through the star.
     assert!(stage.window.lost.is_some());
     stage.key(key::DEL);
     assert!(lines(&stage).is_empty());
     assert_eq!(place(&stage), Some(Place::Button));
-    // Sem nenhum, nada aqui responde além de fechar.
+    // With none, nothing here responds besides closing.
     for label in [t.move_up, t.move_down, t.folder_button, t.take] {
         button(&mut stage, label);
     }
@@ -254,7 +254,7 @@ fn tirar_o_ultimo_deixa_o_teclado_no_fechar() {
 }
 
 #[test]
-fn filtro_sozinho_e_filtro_com_nome_aparecem_inteiros() {
+fn filter_alone_and_filter_with_a_name_show_in_full() {
     let mut stage = Stage::new("organizar-filtro", 5);
     let this = Favorite::new("", Some(Kind::Video)).unwrap();
     favorites::toggle(&stage.window.home, &this, &mut None).unwrap();

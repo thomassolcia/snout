@@ -1,4 +1,4 @@
-//! As colunas da lista: quais aparecem, o que mostram e que largura têm.
+//! The columns of the list: which ones show, what they show and how wide they are.
 
 use super::{App, client_area, send};
 use crate::format::Local;
@@ -59,12 +59,12 @@ impl Column {
         }
     }
 
-    /// Se é esta coluna que mostra a ordem em uso. A extensão aparece dentro do tipo.
+    /// Whether this is the column that shows the order in use. The extension shows up inside the type.
     pub fn shows(self, order: Order) -> bool {
         self.order() == order || (self == Self::Kind && order == Order::Extension)
     }
 
-    /// A coluna que mostra o mesmo que esta propriedade do Windows.
+    /// The column that shows the same as this Windows property.
     pub fn of_field(field: &str) -> Option<Self> {
         let order = property::in_index(field)?;
         Self::ALL.into_iter().find(|column| column.order() == order)
@@ -74,7 +74,7 @@ impl Column {
         plain(text().columns[self as usize])
     }
 
-    /// O que a célula diz. Nome e pasta não passam por aqui, porque podem ter letras que o Rust não aceita em `String`.
+    /// What the cell says. Name and folder do not go through here, because they may have characters Rust does not accept in a `String`.
     pub fn text(self, row: &Row) -> String {
         let local = Local::current();
         match self {
@@ -90,7 +90,7 @@ impl Column {
     }
 }
 
-/// Como `Imagem JPG`, com a extensão no lugar em que cada idioma a põe.
+/// Like `JPG Image`, with the extension in the place each language puts it.
 pub fn kind_name(row: &Row) -> String {
     let extension = if row.is_dir {
         &[]
@@ -104,13 +104,13 @@ pub fn kind_name(row: &Row) -> String {
     if shown.is_empty()
         && let Some(first) = name.get(..1)
     {
-        // "* file" sem extensão vira "file", e precisa da maiúscula de volta.
+        // "* file" without an extension becomes "file", and needs the capital back.
         name = first.to_uppercase() + &name[1..];
     }
     name
 }
 
-/// As colunas marcadas em `shown`, na ordem de sempre. O nome fica mesmo que o registro diga que não.
+/// The columns marked in `shown`, in the usual order. The name stays even if the registry says it should not.
 pub fn chosen_columns(shown: u32) -> Vec<Column> {
     let is_on = |c: &Column| *c == Column::Name || shown >> *c as u32 & 1 == 1;
     Column::ALL.into_iter().filter(is_on).collect()
@@ -121,7 +121,7 @@ pub fn bits(columns: &[Column]) -> u32 {
 }
 
 impl App {
-    /// Põe na lista as colunas escolhidas, tirando antes as que estavam lá.
+    /// Puts the chosen columns in the list, removing first the ones that were there.
     pub fn insert_columns(&self) {
         while send(self.list, LVM_DELETECOLUMN, 0, 0) != 0 {}
         for (at, column) in self.columns.borrow().iter().enumerate() {
@@ -156,9 +156,9 @@ impl App {
         send(self.list, LVM_GETCOLUMNWIDTH, at, 0) as i32
     }
 
-    /// Guarda as larguras que a pessoa ajustou, na medida de uma tela a 100%.
+    /// Saves the widths the user adjusted, as measured on a screen at 100%.
     pub fn keep_widths(&self) {
-        // Na grade ninguém mexe nelas.
+        // In the grid no one touches them.
         if self.look.get().is_grid() {
             return;
         }
@@ -170,12 +170,12 @@ impl App {
         self.keep_extra_widths();
     }
 
-    /// Uma coluna cresce e encolhe com a janela: a pasta ou, sem ela, o nome.
+    /// One column grows and shrinks with the window: the folder or, without it, the name.
     pub fn fit_columns(&self) {
         if self.look.get().is_grid() {
             return;
         }
-        // SAFETY: as chamadas só consultam a janela e o sistema.
+        // SAFETY: the calls only query the window and the system.
         let bar = unsafe {
             if GetWindowLongW(self.list, GWL_STYLE) as u32 & WS_VSCROLL != 0 {
                 0
@@ -197,7 +197,7 @@ impl App {
         }
     }
 
-    /// Marca no título a coluna que ordena a lista. O desenho da seta é nosso, mas é por aqui que um leitor de tela sabe.
+    /// Marks in the title the column that sorts the list. The drawing of the arrow is ours, but this is how a screen reader knows.
     pub fn mark_order(&self) {
         let header = send(self.list, LVM_GETHEADER, 0, 0) as HWND;
         let (current, is_descending) = self.order.get();
@@ -248,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn tipo_traz_a_extensao_e_dispensa_quando_nao_ha() {
+    fn type_includes_the_extension_and_skips_it_when_none() {
         let name = |name, is_dir| kind_name(&row(name, is_dir));
         assert!(name("praia.jpg", false).contains("JPG"));
         assert!(name("coisa.dll", false).contains("DLL"));
@@ -261,14 +261,14 @@ mod tests {
     }
 
     #[test]
-    fn pasta_mostra_o_tamanho_do_que_tem_dentro() {
+    fn folder_shows_the_size_of_what_is_inside() {
         let same = Column::Size.text(&row("a", false));
         assert!(!same.is_empty());
         assert_eq!(Column::Size.text(&row("a", true)), same);
     }
 
     #[test]
-    fn cada_data_vem_do_seu_lugar() {
+    fn each_date_comes_from_its_own_place() {
         let row = Row {
             modified: 86_400 * 400,
             created: 86_400 * 800,
@@ -291,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn nome_nunca_some_da_lista() {
+    fn name_never_leaves_the_list() {
         assert_eq!(chosen_columns(0), [Column::Name]);
         assert_eq!(chosen_columns(u32::MAX), Column::ALL);
         let some = [Column::Name, Column::Size];
@@ -299,7 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn seta_aparece_na_coluna_do_tipo_ao_ordenar_por_extensao() {
+    fn arrow_shows_on_the_type_column_when_sorting_by_extension() {
         for column in Column::ALL {
             assert!(column.shows(column.order()));
             let shows = column.shows(Order::Extension);

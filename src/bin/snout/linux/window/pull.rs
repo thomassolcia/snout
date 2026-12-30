@@ -1,6 +1,6 @@
-//! O que se arrasta na lista: o retângulo que escolhe o que toca, e os arquivos levados para outro programa.
+//! What is dragged in the list: the rectangle that selects what it touches, and the files dragged to another program.
 //!
-//! No Explorer as duas coisas começam do mesmo jeito, com um clique e o mouse andando, e quem decide é o lugar do clique. Um nome, ou qualquer parte de uma linha que já estava escolhida, leva os arquivos. O resto é o retângulo.
+//! In Explorer both start the same way, with a click and the mouse moving, and what decides is where the click was. A name, or any part of a line that was already selected, drags the files. The rest is the rectangle.
 
 use super::super::brush::{Brush, Ink};
 use super::super::letters::letter;
@@ -10,22 +10,22 @@ use super::super::screen::Tag;
 use super::*;
 use snout::chosen::Chosen;
 
-/// De quanto em quanto tempo a lista rola com o mouse fora dela.
+/// How often the list scrolls with the mouse outside it.
 const ROLL: Duration = Duration::from_millis(30);
 
 pub struct Pull {
-    /// Onde começou, a partir do começo da lista e não da janela, para rolar não mudar o lugar.
+    /// Where it started, from the start of the list and not of the window, so scrolling doesn't change the place.
     from: (f64, f64),
     load: Load,
-    /// Se o mouse já andou o bastante para não ser só um clique.
+    /// Whether the mouse has moved enough not to be only a click.
     is_on: bool,
     roll: Option<Instant>,
 }
 
 enum Load {
-    /// O retângulo, com o que já estava escolhido e se o que ele toca troca de lado, como faz o Ctrl.
+    /// The rectangle, with what was already selected and whether what it touches switches sides, as Ctrl does.
     Frame { kept: Chosen, flips: bool },
-    /// Os arquivos. O clique num de vários escolhidos só vale quando o botão sobe, senão não haveria como levar todos.
+    /// The files. A click on one of several selected ones only counts when the button goes up, otherwise there would be no way to drag them all.
     Files { late: Option<u32> },
 }
 
@@ -47,7 +47,7 @@ impl Pull {
         self.is_on
     }
 
-    /// Se guarda posições, que mudam de dono quando a lista é outra.
+    /// Whether it holds positions, which change owners when the list is another one.
     pub fn has_places(&self) -> bool {
         match &self.load {
             Load::Frame { kept, .. } => !kept.is_empty(),
@@ -57,7 +57,7 @@ impl Pull {
 }
 
 impl Window {
-    /// Onde está o mouse, a partir do começo da lista. Fora dela vale a borda mais perto.
+    /// Where the mouse is, from the start of the list. Outside it the closest edge counts.
     fn on_list(&self) -> (f64, f64) {
         let (list, (x, y)) = (self.places.list, self.mouse);
         let x = (x - list.x as f32).clamp(0.0, list.w as f32);
@@ -65,7 +65,7 @@ impl Window {
         (f64::from(x), f64::from(y) + self.top)
     }
 
-    /// Se o mouse está no símbolo ou no nome de um item. Na grade o item é todo dele.
+    /// Whether the mouse is on the symbol or the name of an item. In the grid the whole item is that.
     fn is_on_name(&self, at: u32) -> bool {
         if self.is_grid() {
             return true;
@@ -83,7 +83,7 @@ impl Window {
         x >= area.x as f32 && x < (area.x + wide).min(area.right()) as f32
     }
 
-    /// Um clique num item, que pode virar um arraste.
+    /// A click on an item, which may turn into a drag.
     pub(super) fn take_row(&mut self, at: u32) {
         let (held, before) = (self.held, self.choice.now.items.clone());
         let is_plain = held == Held::default();
@@ -103,7 +103,7 @@ impl Window {
         self.pull = Some(Pull::new(self.on_list(), load));
     }
 
-    /// Um clique onde não há nenhum item. Com uma tecla segurada, o que estava escolhido continua.
+    /// A click where there is no item. With a key held down, what was selected stays.
     pub(super) fn take_blank(&mut self) {
         let before = self.choice.now.items.clone();
         if self.held == Held::default() {
@@ -113,7 +113,7 @@ impl Window {
         self.pull = Some(Pull::new(self.on_list(), self.around(before)));
     }
 
-    /// O retângulo com as teclas de agora. O Shift soma ao que o clique dele acabou de escolher, e o Ctrl parte do que havia antes.
+    /// The rectangle with the current keys. Shift adds to what its click has just selected, and Ctrl starts from what there was before.
     fn around(&self, before: Chosen) -> Load {
         let kept = match self.held {
             Held { shift: true, .. } => self.choice.now.items.clone(),
@@ -126,7 +126,7 @@ impl Window {
         }
     }
 
-    /// O mouse andou com o botão apertado, ou a lista rolou embaixo dele.
+    /// The mouse moved with the button down, or the list scrolled under it.
     pub(super) fn pull(&mut self) {
         let Some(pull) = &self.pull else { return };
         let (now, list, y) = (self.on_list(), self.places.list, self.mouse.1);
@@ -147,7 +147,7 @@ impl Window {
         self.choose_inside();
     }
 
-    /// A lista rolou, e o retângulo que já existe toca em mais itens.
+    /// The list scrolled, and the existing rectangle touches more items.
     pub(super) fn stretch(&mut self) {
         if self.is_framing() {
             self.pull();
@@ -166,7 +166,7 @@ impl Window {
             return;
         };
         let now = self.on_list();
-        // A folga em volta de um item da grade não é dele.
+        // The gap around a grid item doesn't belong to it.
         let first = self.item_area(0);
         let corner = self.corner(0);
         let gap = (first.x - corner.0, first.y - corner.1);
@@ -195,7 +195,7 @@ impl Window {
         self.settle();
     }
 
-    /// Com o mouse parado fora da lista ela continua rolando, mais depressa quanto mais longe ele estiver.
+    /// With the mouse still outside the list it keeps scrolling, faster the farther away it is.
     pub(super) fn roll_on(&mut self) {
         let (list, y) = (self.places.list, self.mouse.1);
         let far = if y < list.y as f32 {
@@ -208,7 +208,7 @@ impl Window {
         self.top += f64::from((far / 2.0).clamp(-most, most));
         self.hold();
         if let Some(pull) = &mut self.pull {
-            // Na ponta da lista não há mais o que rolar.
+            // At the end of the list there is nothing more to scroll.
             pull.roll = (self.top != before).then(|| Instant::now() + ROLL);
         }
         if self.top != before {
@@ -217,7 +217,7 @@ impl Window {
         }
     }
 
-    /// O botão subiu.
+    /// The button went up.
     pub(super) fn drop_pull(&mut self) {
         let Some(pull) = self.pull.take() else { return };
         self.is_dirty |= pull.is_on;
@@ -227,7 +227,7 @@ impl Window {
         }
     }
 
-    /// Daqui em diante quem segue o mouse é o sistema, e quem recebe os arquivos é o programa em que eles caírem.
+    /// From here on the system is the one following the mouse, and whoever gets the files is the program they are dropped on.
     fn give_files(&mut self) {
         (self.pull, self.pressed, self.hover) = (None, Spot::Nothing, Spot::Nothing);
         (self.cursor, self.is_dirty) = (None, true);
@@ -243,7 +243,7 @@ impl Window {
         self.wishes.push_back(Wish::Drag(clip, tag));
     }
 
-    /// O que acompanha a seta do mouse: o nome do que vai, ou quantos são.
+    /// What follows the mouse arrow: the name of what is going, or how many there are.
     fn tag(&self, rows: &[Row]) -> Tag {
         let (label, symbol) = match rows {
             [row] => (
@@ -279,7 +279,7 @@ impl Window {
         Tag { dots, size: (w, h) }
     }
 
-    /// O contorno e o recheio meio transparente, na mesma cor que a versão do Windows dá aos dela.
+    /// The outline and the half-transparent fill, in the same color the Windows version gives its own.
     pub fn draw_pull(&self, b: &mut Brush) {
         let Some(pull) = self.pull.as_ref().filter(|pull| pull.is_on) else {
             return;

@@ -1,4 +1,4 @@
-//! O que demora e corre à parte da janela: excluir, copiar e mover. Fechar a janela no meio não pode deixar nada pela metade, e por isso o programa espera por eles antes de sair.
+//! What takes long and runs apart from the window: delete, copy and move. Closing the window in the middle can't leave anything half done, and so the program waits for them before quitting.
 
 use std::sync::Mutex;
 use std::thread::JoinHandle;

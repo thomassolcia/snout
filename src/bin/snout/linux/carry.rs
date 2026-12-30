@@ -1,6 +1,6 @@
-//! Copiar e mover para outra pasta.
+//! Copy and move to another folder.
 //!
-//! Nada aqui passa por cima de um arquivo: o que já existe no destino vai para a Lixeira, se a pessoa mandar trocar, ou o que chega ganha um número no nome. Entre dois discos, mover é copiar e só depois apagar, e o original só sai quando a cópia dele ficou inteira e o disco já a gravou.
+//! Nothing here writes over a file: what already exists at the destination goes to the Trash, if the user says to replace it, or what arrives gets a number in its name. Between two disks, moving is copying and only then deleting, and the original only goes when its copy is complete and the disk has written it.
 
 use super::actions::path_of;
 use super::screen::{News, Post};
@@ -20,33 +20,33 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// Quanto copiar entre uma olhada e outra no pedido de parar.
+/// How much to copy between one look at the stop request and the next.
 const PART: u64 = 4 << 20;
-/// De quanto em quanto tempo a janela fica sabendo quanto falta.
+/// How often the window learns how much is left.
 const EACH: Duration = Duration::from_millis(200);
-/// Quantos dos que não foram guardam o nome.
+/// How many of those that did not go keep their name.
 const NAMED: usize = 5;
 
-/// O que fazer com o que já existe no destino com o mesmo nome.
+/// What to do with what already exists at the destination with the same name.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Clash {
     Ask,
-    /// O que chega ganha um número.
+    /// What arrives gets a number.
     Both,
-    /// O que está lá vai para a Lixeira.
+    /// What is there goes to the Trash.
     Replace,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
-    /// Sem os que estão dentro de uma pasta também escolhida.
+    /// Without those inside a folder that was also chosen.
     pub rows: Vec<Row>,
     pub to: PathBuf,
     pub is_move: bool,
     pub clash: Clash,
 }
 
-/// Quanto já foi, e se é para parar. A janela e quem copia olham para o mesmo.
+/// How much is done, and whether to stop. The window and the copier look at the same one.
 #[derive(Debug, Default)]
 pub struct Meter {
     done: AtomicU64,
@@ -68,7 +68,7 @@ impl Meter {
         }
     }
 
-    /// De zero a cem. O tamanho vem do índice, e um arquivo pode ter crescido depois.
+    /// From zero to a hundred. The size comes from the index, and a file may have grown since.
     pub fn percent(&self) -> u64 {
         let done = self.done.load(Ordering::Relaxed);
         (done.saturating_mul(100) / self.whole.max(1)).min(100)
@@ -83,20 +83,20 @@ impl Meter {
     }
 }
 
-/// Por que um item não foi.
+/// Why an item did not go.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Why {
-    /// A pasta iria para dentro dela mesma.
+    /// The folder would go inside itself.
     Inside,
-    /// Esta conta não pode abrir o original.
+    /// This account cannot open the original.
     Unread,
-    /// Não é arquivo, pasta nem atalho.
+    /// It is not a file, folder or symbolic link.
     Special,
-    /// O que está no lugar não tem uma Lixeira para onde ir.
+    /// What is in the way has no Trash to go to.
     NoTrash,
     HasDisk,
     Full,
-    /// O número que o sistema dá ao motivo.
+    /// The number the system gives the reason.
     Other(i32),
 }
 
@@ -109,27 +109,27 @@ impl From<io::Error> for Why {
     }
 }
 
-/// Como terminou.
+/// How it ended.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outcome {
     pub is_move: bool,
-    /// Quantos dos escolhidos foram inteiros.
+    /// How many of the chosen ones went whole.
     pub done: usize,
-    /// O caminho e o motivo dos primeiros que não foram, e quantos são ao todo.
+    /// The path and reason of the first ones that did not go, and how many there are in all.
     pub left: Vec<(Vec<u8>, Why)>,
     pub missed: usize,
     pub is_stopped: bool,
-    /// Tudo o que se mandou mover já estava lá.
+    /// Everything asked to be moved was already there.
     pub is_nothing: bool,
     pub to: PathBuf,
 }
 
-/// O que impede um item de seguir.
+/// What keeps an item from going on.
 #[derive(Debug, PartialEq)]
 enum Halt {
-    /// Já há alguém com este nome no destino.
+    /// There is already something with this name at the destination.
     Taken,
-    /// Parte do que há na pasta não foi, e já está anotado.
+    /// Part of what is in the folder did not go, and it is already noted.
     Partly,
     Stopped,
     Failed(Why),
@@ -144,7 +144,7 @@ impl From<io::Error> for Halt {
     }
 }
 
-/// Um erro ao ler o original, que não diz nada sobre o destino.
+/// An error reading the original, which says nothing about the destination.
 fn unread(error: io::Error) -> Halt {
     match error.kind() {
         ErrorKind::PermissionDenied => Halt::Failed(Why::Unread),
@@ -152,7 +152,7 @@ fn unread(error: io::Error) -> Halt {
     }
 }
 
-/// `foto.jpg`, `foto (2).jpg`, `foto (3).jpg`. Numa pasta o que vem depois do ponto também é nome.
+/// `foto.jpg`, `foto (2).jpg`, `foto (3).jpg`. In a folder what comes after the dot is also name.
 pub fn numbered(name: &[u8], count: usize, is_dir: bool) -> Vec<u8> {
     if count < 2 {
         return name.to_vec();
@@ -163,7 +163,7 @@ pub fn numbered(name: &[u8], count: usize, is_dir: bool) -> Vec<u8> {
     fitted(stem, &format!(" ({count})"), end, LONGEST)
 }
 
-/// Cria um item na pasta com o primeiro nome livre a partir do dele. `make` diz se o nome já é de outro.
+/// Creates an item in the folder with the first free name starting from its own. `make` says whether the name already belongs to another.
 pub fn beside<E>(
     folder: &Path,
     (name, is_dir): (&[u8], bool),
@@ -211,7 +211,7 @@ impl Carrier<'_> {
         }
     }
 
-    /// Copia um item para um nome que ainda não existe, com tudo o que há nele.
+    /// Copies an item to a name that does not exist yet, with everything in it.
     fn copy(&mut self, from: &Path, to: &Path) -> Result<(), Halt> {
         self.check()?;
         let now = fs::symlink_metadata(from).map_err(unread)?;
@@ -243,12 +243,12 @@ impl Carrier<'_> {
             match self.copy(&path, &to.join(entry.file_name())) {
                 Ok(()) | Err(Halt::Partly) => {}
                 Err(Halt::Taken) => self.miss(&path, Why::Other(libc::EEXIST)),
-                // Com o disco cheio, os próximos também não caberiam.
+                // With the disk full, the next ones would not fit either.
                 Err(Halt::Failed(why)) if why != Why::Full => self.miss(&path, why),
                 Err(halt) => return Err(halt),
             }
         }
-        // A data da pasta muda com tudo o que entra nela.
+        // The folder's date changes with everything that goes into it.
         if let (Ok(old), Ok(new)) = (File::open(from), File::open(to)) {
             dress(&old, &new, now);
         }
@@ -266,7 +266,7 @@ impl Carrier<'_> {
         let new = options.write(true).create_new(true).mode(0o600).open(to)?;
         let poured = self.pour(&old, &new);
         if poured.is_err() {
-            // Foi este `create_new` que o criou, e pela metade ele engana.
+            // This `create_new` is what created it, and half done it is misleading.
             _ = fs::remove_file(to);
             return poured;
         }
@@ -277,7 +277,7 @@ impl Carrier<'_> {
     fn pour(&mut self, old: &File, mut new: &File) -> Result<(), Halt> {
         loop {
             self.check()?;
-            // O sistema copia sem trazer nada para cá, e num disco que sabe fazer isso nem copia.
+            // The system copies without bringing anything here, and on a disk that can do it, does not even copy.
             let len = io::copy(&mut old.take(PART), &mut new)
                 .map_err(|error| Halt::Failed(error.into()))?;
             if len == 0 {
@@ -287,7 +287,7 @@ impl Carrier<'_> {
         }
     }
 
-    /// Leva um item até este caminho, que não pode existir.
+    /// Takes an item to this path, which must not exist.
     fn bring(&mut self, row: &Row, from: &Path, to: &Path) -> Result<(), Halt> {
         if self.out.is_move {
             match shift(from, to) {
@@ -317,7 +317,7 @@ impl Carrier<'_> {
             return Err(Halt::Failed(Why::HasDisk));
         }
         let old = folder.join(OsStr::from_bytes(&row.name));
-        // Quem sai de dentro do que seria trocado iria junto para a Lixeira.
+        // One that comes out of inside what would be replaced would go to the Trash along with it.
         if taken.contains(&old) && !from.starts_with(&old) {
             trash::toss(&old, &self.mounts).map_err(|fault| {
                 Halt::Failed(match fault {
@@ -334,17 +334,17 @@ impl Carrier<'_> {
     }
 }
 
-/// Espera o disco gravar, para o original nunca sair antes da cópia estar segura.
+/// Waits for the disk to write, so the original never goes before the copy is safe.
 fn settle(to: &Path) -> Result<(), Halt> {
     let folder = File::open(to.parent().unwrap_or(to)).map_err(|e| Halt::Failed(e.into()))?;
-    // SAFETY: a pasta fica aberta durante a chamada.
+    // SAFETY: the folder stays open during the call.
     if unsafe { libc::syncfs(folder.as_raw_fd()) } != 0 {
         return Err(Halt::Failed(io::Error::last_os_error().into()));
     }
     Ok(())
 }
 
-/// Passa a permissão, as datas e as etiquetas. Um pendrive em FAT não guarda nem metade disso, e a cópia vale assim mesmo.
+/// Carries over the permissions, the dates and the labels. A FAT USB stick does not keep even half of this, and the copy counts anyway.
 fn dress(old: &File, new: &File, now: &Metadata) {
     copy_marks(old, new);
     _ = new.set_permissions(Permissions::from_mode(now.permissions().mode() & 0o777));
@@ -353,12 +353,12 @@ fn dress(old: &File, new: &File, now: &Metadata) {
     }
 }
 
-/// As etiquetas e os comentários que os gerenciadores de arquivos penduram num arquivo.
+/// The labels and comments that file managers attach to a file.
 fn copy_marks(old: &File, new: &File) {
     const LARGEST: usize = 64 << 10;
     let (old, new) = (old.as_raw_fd(), new.as_raw_fd());
     let mut names = vec![0u8; LARGEST];
-    // SAFETY: as chamadas recebem o tamanho de cada espaço, e os nomes terminam em zero.
+    // SAFETY: the calls get the size of each buffer, and the names are zero-terminated.
     unsafe {
         let len = libc::flistxattr(old, names.as_mut_ptr().cast(), names.len());
         let Ok(len) = usize::try_from(len) else {
@@ -369,7 +369,7 @@ fn copy_marks(old: &File, new: &File) {
             let Ok(name) = CStr::from_bytes_with_nul(name) else {
                 continue;
             };
-            // As outras são do sistema, e quem copia não manda nelas.
+            // The others belong to the system, and whoever copies has no say over them.
             if !name.to_bytes().starts_with(b"user.") {
                 continue;
             }
@@ -382,7 +382,7 @@ fn copy_marks(old: &File, new: &File) {
     }
 }
 
-/// O que veio de um pedido: feito, ou uma pergunta antes, com os nomes que já existem lá.
+/// What came of a request: done, or a question first, with the names that already exist there.
 #[derive(Debug, PartialEq)]
 pub enum Reply {
     Done(Outcome),
@@ -400,7 +400,7 @@ fn work_on(job: Job, meter: &Meter, tell: &dyn Fn(), mounts: Mounts) -> Reply {
             ..Outcome::default()
         },
     };
-    // O índice guarda o caminho de verdade, e a pessoa pode ter chegado à pasta por um atalho.
+    // The index keeps the real path, and the user may have reached the folder through a symbolic link.
     match fs::canonicalize(&job.to) {
         Ok(to) => carrier.out.to = to,
         Err(error) => {
@@ -421,7 +421,7 @@ fn work_on(job: Job, meter: &Meter, tell: &dyn Fn(), mounts: Mounts) -> Reply {
     }
     let mut taken = HashSet::new();
     if job.clash != Clash::Both {
-        // Uma cópia na mesma pasta só pode ser outra ao lado.
+        // A copy in the same folder can only be another one alongside.
         for row in rows.iter().filter(|row| !is_here(row)) {
             let place = to.join(OsStr::from_bytes(&row.name));
             if fs::symlink_metadata(&place).is_ok() {
@@ -455,7 +455,7 @@ fn work_on(job: Job, meter: &Meter, tell: &dyn Fn(), mounts: Mounts) -> Reply {
     Reply::Done(carrier.out)
 }
 
-/// Começa numa thread à parte, e conta pelo `post` quanto falta e como foi.
+/// Starts on a separate thread, and reports through `post` how much is left and how it went.
 pub fn start(job: Job, meter: Arc<Meter>, post: &Post) {
     let post = post.clone();
     work::begin(move || {
@@ -497,7 +497,7 @@ mod tests {
     fn mark(path: &Path, value: &str) -> bool {
         let file = File::open(path).unwrap();
         let (name, len) = (c"user.xdg.tags".as_ptr(), value.len());
-        // SAFETY: o nome termina em zero, e o valor vai com o tamanho dele.
+        // SAFETY: the name is zero-terminated, and the value goes with its size.
         unsafe { libc::fsetxattr(file.as_raw_fd(), name, value.as_ptr().cast(), len, 0) == 0 }
     }
 
@@ -505,7 +505,7 @@ mod tests {
         let file = File::open(path).unwrap();
         let mut value = [0u8; 100];
         let name = c"user.xdg.tags".as_ptr();
-        // SAFETY: a chamada recebe o tamanho do espaço.
+        // SAFETY: the call gets the size of the buffer.
         let len = unsafe {
             let place = value.as_mut_ptr().cast();
             libc::fgetxattr(file.as_raw_fd(), name, place, value.len())
@@ -513,7 +513,7 @@ mod tests {
         String::from_utf8_lossy(&value[..len.max(0) as usize]).into_owned()
     }
 
-    /// Um conjunto com tudo o que uma pasta pode ter.
+    /// A set with everything a folder can have.
     fn fill(room: &Room) -> bool {
         room.put("de/viagem/praia/foto.jpg", "foto");
         let run = room.put("de/viagem/roda.sh", "#!/bin/sh");
@@ -552,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn copia_leva_tudo_e_o_original_fica() {
+    fn copy_takes_everything_and_the_original_stays() {
         let room = Room::new("copiar");
         let has_marks = fill(&room);
         let to = room.0.join("para");
@@ -563,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn mover_troca_de_pasta_no_mesmo_disco() {
+    fn moving_changes_folder_on_the_same_disk() {
         let room = Room::new("mudar");
         let has_marks = fill(&room);
         let to = room.0.join("para");
@@ -571,21 +571,21 @@ mod tests {
         let before = number(room.0.join("de/viagem/roda.sh"));
         let out = done(go(&room, &["de/viagem"], &to, true, Clash::Ask));
         assert_eq!((out.done, out.missed), (1, 0), "{:?}", out.left);
-        assert_eq!(number(to.join("viagem/roda.sh")), before, "foi copiado");
+        assert_eq!(number(to.join("viagem/roda.sh")), before, "it was copied");
         check(&to.join("viagem"), has_marks);
         assert!(!room.0.join("de/viagem").exists());
-        // Mover para onde já está não é nada, nem vira pergunta sobre nome repetido.
+        // Moving to where it already is does nothing, and does not turn into a question about a repeated name either.
         let out = done(go(&room, &["para/viagem"], &to, true, Clash::Ask));
         assert!(out.is_nothing && out.done == 0);
         assert!(to.join("viagem/roda.sh").exists());
     }
 
-    /// O `/dev/shm` é um disco à parte, na memória.
+    /// `/dev/shm` is a separate disk, in memory.
     #[test]
-    fn mover_para_outro_disco_copia_e_so_entao_apaga() {
+    fn moving_to_another_disk_copies_and_only_then_deletes() {
         let (room, other) = (Room::new("sair"), Room::on("/dev/shm", "chegar"));
         let disk = |path: &Path| fs::metadata(path).unwrap().dev();
-        assert_ne!(disk(&room.0), disk(&other.0), "é o mesmo disco");
+        assert_ne!(disk(&room.0), disk(&other.0), "it is the same disk");
         fill(&room);
         room.put("de/solto.txt", "solto");
         let names = ["de/viagem", "de/solto.txt"];
@@ -596,12 +596,12 @@ mod tests {
         assert_eq!(fs::read_dir(room.0.join("de")).unwrap().count(), 0);
     }
 
-    /// Se uma parte não pode ser lida, apagar o original perderia essa parte para sempre.
+    /// If a part cannot be read, deleting the original would lose that part forever.
     #[test]
-    fn mudanca_que_falha_no_meio_nao_apaga_nada() {
-        // SAFETY: a chamada não recebe nada e nunca falha.
+    fn move_that_fails_midway_deletes_nothing() {
+        // SAFETY: the call takes nothing and never fails.
         if unsafe { libc::geteuid() } == 0 {
-            // O administrador lê qualquer arquivo, e com ele nada falharia.
+            // The administrator reads any file, and with that account nothing would fail.
             return;
         }
         let (room, other) = (Room::new("falha"), Room::on("/dev/shm", "falha"));
@@ -613,12 +613,12 @@ mod tests {
         assert!(out.left[0].0.ends_with(b"/de/viagem/fechado.txt"));
         assert_eq!(out.left[0].1, Why::Unread);
         assert!(shut.exists() && room.0.join("de/viagem/roda.sh").exists());
-        // O que dava para copiar foi.
+        // What could be copied was.
         assert_eq!(read(other.0.join("viagem/praia/foto.jpg")), "foto");
     }
 
     #[test]
-    fn nome_que_ja_existe_vira_pergunta_e_nada_se_mexe() {
+    fn existing_name_becomes_a_question_and_nothing_moves() {
         let room = Room::new("pergunta");
         room.put("de/a.txt", "novo");
         room.put("de/b.txt", "novo");
@@ -636,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn manter_os_dois_da_um_numero_ao_que_chega() {
+    fn keeping_both_numbers_the_one_that_arrives() {
         let room = Room::new("dois");
         room.put("de/a.txt", "novo");
         room.put("de/v1.0/x", "novo");
@@ -660,11 +660,11 @@ mod tests {
     }
 
     #[test]
-    fn copiar_para_a_propria_pasta_faz_outra_ao_lado() {
+    fn copying_to_its_own_folder_makes_another_alongside() {
         let room = Room::new("ao-lado");
         room.put("de/a.txt", "a");
         let to = room.0.join("de");
-        // Trocar o arquivo por ele mesmo o mandaria para a Lixeira.
+        // Replacing the file with itself would send it to the Trash.
         for (clash, name) in [(Clash::Ask, "a (2).txt"), (Clash::Replace, "a (3).txt")] {
             let out = done(go(&room, &["de/a.txt"], &to, false, clash));
             assert_eq!((out.done, out.missed), (1, 0));
@@ -674,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn pasta_nao_vai_para_dentro_dela_mesma() {
+    fn folder_does_not_go_inside_itself() {
         let room = Room::new("si-mesma");
         room.put("a/b/c.txt", "c");
         for to in ["a", "a/b"] {
@@ -686,15 +686,15 @@ mod tests {
         }
         assert_eq!(read(room.0.join("a/b/c.txt")), "c");
         assert_eq!(fs::read_dir(room.0.join("a/b")).unwrap().count(), 1);
-        // Uma que só começa com o mesmo nome é outra pasta.
+        // One that only starts with the same name is another folder.
         fs::create_dir(room.0.join("ab")).unwrap();
         let out = done(go(&room, &["a"], &room.0.join("ab"), true, Clash::Ask));
         assert_eq!(out.done, 1);
     }
 
-    /// Tirar `x/x` de dentro de `x` para o lugar de `x`: mandar o que está lá para a Lixeira levaria junto o que se move.
+    /// Taking `x/x` out of `x` into the place of `x`: sending what is there to the Trash would take along what is being moved.
     #[test]
-    fn quem_sai_de_dentro_do_que_seria_trocado_nao_se_perde() {
+    fn item_moved_out_of_what_would_be_replaced_is_not_lost() {
         let room = Room::new("dentro-de-si");
         room.put("x/x/a.txt", "a");
         let out = done(go(&room, &["x/x"], &room.0, true, Clash::Replace));
@@ -704,7 +704,7 @@ mod tests {
     }
 
     #[test]
-    fn parar_nao_deixa_arquivo_pela_metade() {
+    fn stopping_leaves_no_half_file() {
         let room = Room::new("parar");
         let big = room.put("de/grande", "");
         File::create(&big).unwrap().set_len(PART * 3).unwrap();
@@ -720,7 +720,7 @@ mod tests {
             clash,
         };
         meter.stop();
-        // Mesmo com um arquivo de outra pessoa no lugar, parar não o apaga.
+        // Even with someone else's file in the place, stopping does not delete it.
         let other = room.put("para/grande", "de outro");
         let out = done(work_on(job(Clash::Both), &meter, &|| (), Mounts::read(b"")));
         assert!(out.is_stopped && out.done == 0 && out.missed == 0);
@@ -748,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn destino_que_sumiu_e_contado() {
+    fn vanished_destination_is_reported() {
         let room = Room::new("sem-destino");
         room.put("a", "a");
         let out = done(go(&room, &["a"], &room.0.join("nada"), true, Clash::Ask));
@@ -758,7 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn numero_entra_antes_da_extensao_e_o_nome_cabe() {
+    fn number_goes_before_the_extension_and_the_name_fits() {
         let name = |name: &str, count, is_dir| {
             String::from_utf8(numbered(name.as_bytes(), count, is_dir)).unwrap()
         };
@@ -772,7 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn disco_cheio_e_diferente_dos_outros_erros() {
+    fn full_disk_differs_from_other_errors() {
         let why = |number| Why::from(io::Error::from_raw_os_error(number));
         assert_eq!(why(libc::ENOSPC), Why::Full);
         assert_eq!(why(libc::EDQUOT), Why::Full);

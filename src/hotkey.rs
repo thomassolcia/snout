@@ -1,8 +1,8 @@
-//! A combinação de teclas que abre o Snout de qualquer lugar.
+//! The shortcut that opens Snout from anywhere.
 //!
-//! O mesmo processo mostra o ícone perto do relógio, para quem o ligou nas opções. Os dois precisam de alguém parado esperando, e um só basta.
+//! The same process shows the tray icon, for whoever turned it on in the options. Both need someone standing by waiting, and one is enough.
 //!
-//! O Windows aceita uma tecla de atalho em qualquer item do menu Iniciar, e isso não custaria memória nenhuma. Só que quem atende essa tecla é o Explorer, e ele levou três segundos para abrir o programa em todas as tentativas. Então quem escolhe uma combinação fica com um processo do Snout parado esperando por ela, e quem não escolhe não fica com nada.
+//! Windows accepts a shortcut key on any Start menu item, and that would cost no memory at all. But the one who answers that key is Explorer, and it took three seconds to open the program on every try. So whoever chooses a shortcut has a Snout process standing by waiting for it, and whoever chooses none has nothing.
 
 use crate::pipe::wide;
 use crate::prefs;
@@ -20,22 +20,22 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::{PCWSTR, w};
 
-/// O que faz o programa esperar a tecla em vez de abrir a janela. A combinação vem logo depois.
+/// What makes the program wait for the key instead of opening the window. The shortcut comes right after.
 pub const ARGUMENT: &str = "--key";
-/// Vem depois da combinação, para mostrar também o ícone. Uma versão de antes dele não conhece esta palavra e fica só com a combinação.
+/// Comes after the shortcut, to show the icon too. A version from before it doesn't know this word and keeps only the shortcut.
 pub const WITH_ICON: &str = "--icon";
-/// No lugar da combinação de quem só quer o ícone. Nenhuma tem este número, então uma versão antiga termina na hora.
+/// In place of the shortcut for those who only want the icon. No shortcut has this number, so an old version ends right away.
 const NO_KEY: &str = "0";
-/// Classe da janela invisível de quem está esperando. Ela só existe depois que o Windows aceitou a combinação.
+/// Class of the invisible window of the one waiting. It only exists after Windows has accepted the shortcut.
 const WAITER: PCWSTR = w!("snout_key");
 const NAME: &str = "HotKey";
-/// Se a pessoa quer o ícone perto do relógio.
+/// Whether the user wants the tray icon.
 pub const ICON: &str = "TrayIcon";
-/// O que a janela de quem está esperando diz de si: a combinação não ficou com ele, e ele mostra o ícone. Um de antes disto não diz nada, e só existia com a combinação.
+/// What the window of the one waiting says about itself: it did not get the shortcut, and it is showing the icon. One from before this says nothing, and only existed with the shortcut.
 const LOST_KEY: isize = 1;
 const HAS_ICON: isize = 2;
-/// Os programas que o Windows abre quando esta pessoa entra. Uma versão de teste escreve onde ele não procura.
-const RUN: &str = match option_env!("SNOUT_CHAVE") {
+/// The programs Windows opens when this user signs in. A test version writes where Windows does not look.
+const RUN: &str = match option_env!("SNOUT_KEY") {
     Some(other) if cfg!(debug_assertions) => other,
     _ => r"Software\Microsoft\Windows\CurrentVersion\Run",
 };
@@ -49,16 +49,16 @@ pub struct HotKey {
     pub key: VIRTUAL_KEY,
 }
 
-/// Por que uma combinação não serve.
+/// Why a shortcut doesn't serve.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Flaw {
-    /// Não é letra, número, F1 a F24 nem espaço.
+    /// It is not a letter, a number, F1 to F24 or space.
     Key,
-    /// Teclas de menos: tomaria o lugar de um atalho que todo programa usa, como Ctrl+C.
+    /// Too few keys: it would take the place of a shortcut every program uses, like Ctrl+C.
     Few,
-    /// Neste teclado a combinação escreve este caractere, porque o AltGr é o mesmo que Ctrl+Alt.
+    /// On this keyboard the shortcut types this character, because AltGr is the same as Ctrl+Alt.
     Types(String),
-    /// Outro programa, ou o próprio Windows, já ficou com ela.
+    /// Another program, or Windows itself, already has it.
     Taken,
 }
 
@@ -69,12 +69,12 @@ impl HotKey {
         marks.sum::<u32>() << 8 | self.key as u32
     }
 
-    /// `None` se o número não for de uma combinação que a tela de opções aceitaria.
+    /// `None` if the number is not that of a shortcut the options screen would accept.
     pub fn from_code(code: u32) -> Option<Self> {
         Self::unpack(code).filter(|this| this.shape().is_ok())
     }
 
-    /// O contrário de `code`, para qualquer tecla. `None` se o número não for de nenhuma.
+    /// The opposite of `code`, for any key. `None` if the number is that of none.
     pub fn unpack(code: u32) -> Option<Self> {
         let has = |bit: u32| code & 1 << bit != 0;
         let this = Self {
@@ -101,13 +101,13 @@ impl HotKey {
         }
     }
 
-    /// Se dá para usar esta combinação agora, neste computador e com este teclado.
+    /// Whether this shortcut can be used now, on this computer and with this keyboard.
     pub fn check(self) -> Result<(), Flaw> {
         self.shape()?;
         if let Some(typed) = self.types() {
             return Err(Flaw::Types(typed));
         }
-        // SAFETY: sem janela, o registro é desta thread, e é desfeito em seguida.
+        // SAFETY: without a window, the registration belongs to this thread, and it is undone right after.
         unsafe {
             if !self.register() {
                 return Err(Flaw::Taken);
@@ -117,7 +117,7 @@ impl HotKey {
         Ok(())
     }
 
-    /// O que a combinação escreve neste teclado, quando o AltGr faz dela uma letra.
+    /// What the shortcut types on this keyboard, when AltGr makes a character out of it.
     pub fn types(self) -> Option<String> {
         if !(self.ctrl && self.alt) {
             return None;
@@ -131,10 +131,10 @@ impl HotKey {
         ] {
             state[key as usize] = if is_down { 0x80 } else { 0 };
         }
-        // Não mexe no acento que alguém possa ter começado a digitar.
+        // Leaves alone any accent someone may have started typing.
         const LEAVE_STATE: u32 = 1 << 2;
         let mut out = [0u16; 8];
-        // SAFETY: a tabela tem as 256 teclas e o texto cabe no tamanho informado.
+        // SAFETY: the table has the 256 keys and the text fits in the size given.
         let len = unsafe {
             let layout = GetKeyboardLayout(0);
             let scan = MapVirtualKeyExW(self.key as u32, MAPVK_VK_TO_VSC, layout);
@@ -148,13 +148,13 @@ impl HotKey {
                 layout,
             )
         };
-        // Um número negativo é um acento esperando a letra.
+        // A negative number is an accent waiting for the letter.
         let len = (len.unsigned_abs() as usize).min(out.len());
         let typed = String::from_utf16_lossy(&out[..len]);
         (!typed.is_empty() && !typed.contains(char::is_control)).then_some(typed)
     }
 
-    /// Pede ao Windows para avisar esta thread quando a combinação for apertada.
+    /// Asks Windows to notify this thread when the shortcut is pressed.
     fn register(self) -> bool {
         let marks = [
             (self.alt, MOD_ALT),
@@ -162,7 +162,7 @@ impl HotKey {
             (self.shift, MOD_SHIFT),
         ];
         let marks = marks.iter().filter(|m| m.0).fold(0, |all, m| all | m.1);
-        // SAFETY: sem janela, o aviso vai para a fila desta thread.
+        // SAFETY: without a window, the notification goes to the queue of this thread.
         unsafe {
             RegisterHotKey(
                 std::ptr::null_mut(),
@@ -173,12 +173,12 @@ impl HotKey {
         }
     }
 
-    /// Como a combinação aparece na tela. `space` é o nome da barra de espaço.
+    /// How the shortcut shows up on screen. `space` is the name of the space bar.
     pub fn name(self, space: &str) -> String {
         self.parts(space).join(" + ")
     }
 
-    /// Como ela aparece num menu, onde o espaço é pouco.
+    /// How it shows up in a menu, where there is little room.
     pub fn short(self, space: &str) -> String {
         self.parts(space).join("+")
     }
@@ -194,7 +194,7 @@ impl HotKey {
     }
 }
 
-/// O que está escrito na tecla.
+/// What is printed on the key.
 fn key_name(key: VIRTUAL_KEY, space: &str) -> String {
     let name = match key {
         VK_SPACE => space,
@@ -218,9 +218,9 @@ fn key_name(key: VIRTUAL_KEY, space: &str) -> String {
         VK_F1..=VK_F24 => return format!("F{}", key - VK_F1 + 1),
         VK_NUMPAD0..=VK_NUMPAD9 => return format!("Num {}", key - VK_NUMPAD0),
         VK_0..=VK_9 | VK_A..=VK_Z => return char::from(key as u8).to_string(),
-        // As outras mudam de lugar conforme o teclado, e só ele sabe o que está escrito nelas.
+        // The others move around depending on the keyboard, and only it knows what is printed on them.
         _ => {
-            // SAFETY: a chamada só consulta. Os bits de cima dizem se é um acento, que espera a letra.
+            // SAFETY: the call only queries. The high bits say whether it is an accent, which waits for the letter.
             let typed = unsafe { MapVirtualKeyW(key as u32, MAPVK_VK_TO_CHAR) } & 0xFFFF;
             let typed = char::from_u32(typed).filter(|c| !c.is_control() && !c.is_whitespace());
             return typed.map_or_else(|| format!("#{key}"), String::from);
@@ -228,7 +228,7 @@ fn key_name(key: VIRTUAL_KEY, space: &str) -> String {
     };
     name.to_owned()
 }
-/// A combinação escolhida por esta pessoa.
+/// The shortcut chosen by this user.
 pub fn load(key: &str) -> Option<HotKey> {
     prefs::number(key, NAME).and_then(HotKey::from_code)
 }
@@ -237,7 +237,7 @@ fn save(key: &str, chosen: Option<HotKey>) -> io::Result<()> {
     prefs::keep(key, NAME, chosen.map(HotKey::code))
 }
 
-/// Com o que abrir quem espera. `None` se não há nada por que esperar.
+/// What to open the one waiting with. `None` if there is nothing to wait for.
 fn arguments(chosen: Option<HotKey>, has_icon: bool) -> Option<String> {
     let code = match chosen {
         Some(chosen) => chosen.code().to_string(),
@@ -256,7 +256,7 @@ pub fn wants_icon(key: &str) -> bool {
     prefs::number(key, ICON).is_some_and(|value| value != 0)
 }
 
-/// Faz o Windows começar a esperar quando a pessoa entrar, ou deixar de fazer isso.
+/// Makes Windows start waiting when the user signs in, or stop doing that.
 fn save_start(key: &str, program: &Path, arguments: Option<&str>) -> io::Result<()> {
     let line = arguments.map(|arguments| {
         let line = format!("\"{}\" {arguments}", program.display());
@@ -266,13 +266,13 @@ fn save_start(key: &str, program: &Path, arguments: Option<&str>) -> io::Result<
     prefs::write(key, RUN_NAME, REG_SZ, line.as_deref())
 }
 
-/// Passa a valer esta combinação, ou nenhuma. Quem chama já conferiu se ela serve.
+/// This shortcut, or none, takes effect. The caller has already checked that it serves.
 pub fn change(chosen: Option<HotKey>) -> io::Result<()> {
     save(setup::SETTINGS, chosen)?;
     renew()
 }
 
-/// Troca quem está esperando por um que faça o que a pessoa quer agora, ou por ninguém.
+/// Replaces whoever is waiting with one that does what the user wants now, or with nobody.
 pub fn renew() -> io::Result<()> {
     let program = std::env::current_exe()?;
     save_start(RUN, &program, wanted(setup::SETTINGS).as_deref())?;
@@ -281,34 +281,34 @@ pub fn renew() -> io::Result<()> {
     Ok(())
 }
 
-/// Esquece a combinação na desinstalação.
+/// Forgets the shortcut on uninstall.
 pub(crate) fn forget() {
     _ = save_start(RUN, Path::new(""), None);
 }
 
 fn waiter() -> HWND {
-    // SAFETY: o nome da classe é constante. HWND_MESSAGE é onde ficam as janelas que ninguém vê.
+    // SAFETY: the class name is constant. HWND_MESSAGE is where the windows nobody sees are.
     unsafe { FindWindowExW(HWND_MESSAGE, std::ptr::null_mut(), WAITER, std::ptr::null()) }
 }
 
-/// O que quem está esperando diz de si, se houver alguém.
+/// What the one waiting says about itself, if there is one.
 fn said() -> Option<isize> {
     let window = waiter();
-    // SAFETY: a chamada só consulta, e este número pode ser lido de outro processo.
+    // SAFETY: the call only queries, and this number can be read from another process.
     (!window.is_null()).then(|| unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) })
 }
 
-/// Se há alguém esperando a combinação agora.
+/// Whether someone is waiting for the shortcut now.
 pub fn is_waiting() -> bool {
     said().is_some_and(|said| said & LOST_KEY == 0)
 }
 
-/// Se o ícone está perto do relógio agora.
+/// Whether the tray icon is there now.
 pub fn has_icon() -> bool {
     said().is_some_and(|said| said & HAS_ICON != 0)
 }
 
-/// Se há alguém parado, pela combinação ou pelo ícone.
+/// Whether someone is standing by, for the shortcut or for the icon.
 pub fn is_there() -> bool {
     said().is_some()
 }
@@ -317,7 +317,7 @@ pub fn stop() {
     setup::close(waiter);
 }
 
-/// Deixa alguém esperando a combinação ou mostrando o ícone, se a pessoa quer um dos dois e ainda não há ninguém. Devolve se há alguém no fim.
+/// Leaves someone waiting for the shortcut or showing the icon, if the user wants either and there is nobody yet. Returns whether there is someone in the end.
 pub fn start(program: &Path) -> bool {
     let Some(arguments) = wanted(setup::SETTINGS) else {
         return false;
@@ -329,7 +329,7 @@ pub fn start(program: &Path) -> bool {
         return false;
     };
     let start = Instant::now();
-    // Quem não consegue a combinação, e não tem o ícone para mostrar, sai na hora.
+    // Whoever can't get the shortcut, and has no icon to show, leaves right away.
     while !is_there() && start.elapsed() < Duration::from_secs(2) {
         if child.result().is_some() {
             return false;
@@ -339,7 +339,7 @@ pub fn start(program: &Path) -> bool {
     is_there()
 }
 
-/// O processo que espera. Fica parado aqui até a pessoa sair do Windows ou mudar a opção. Quem mostra o ícone continua mesmo sem a combinação.
+/// The process that waits. It stays here until the user signs out of Windows or changes the option. The one showing the icon carries on even without the shortcut.
 pub fn wait(code: &str, has_icon: bool) -> io::Result<()> {
     let chosen = code.parse().ok().and_then(HotKey::from_code);
     if chosen.is_none() && !has_icon {
@@ -353,7 +353,7 @@ pub fn wait(code: &str, has_icon: bool) -> io::Result<()> {
     if !has_key {
         said |= LOST_KEY;
     }
-    // SAFETY: chamadas comuns da interface do Windows, todas nesta thread. A classe usa o procedimento padrão do sistema.
+    // SAFETY: ordinary calls of the Windows interface, all on this thread. The class uses the default system procedure.
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
         let class = WNDCLASSEXW {
@@ -383,7 +383,7 @@ pub fn wait(code: &str, has_icon: bool) -> io::Result<()> {
         }
         rest();
         let mut message = MSG::default();
-        // O WM_CLOSE desfaz a janela, e sem ela não há mais por que esperar.
+        // WM_CLOSE destroys the window, and without it there is nothing left to wait for.
         while IsWindow(window) != 0 && GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
             if message.message == WM_HOTKEY {
                 call();
@@ -394,9 +394,9 @@ pub fn wait(code: &str, has_icon: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// A janela já nasce dizendo o que faz, porque quem procura por ela pode achá-la no mesmo instante.
+/// The window is born already saying what it does, because whoever looks for it may find it in that same instant.
 unsafe extern "system" fn starting(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // SAFETY: neste aviso `l` aponta para o que foi passado ao criar a janela, e o número vai e volta sem ser usado como endereço.
+    // SAFETY: in this message `l` points to what was passed when creating the window, and the number goes back and forth without being used as an address.
     unsafe {
         if message == WM_NCCREATE {
             let said = (*(l as *const CREATESTRUCTW)).lpCreateParams as isize;
@@ -406,24 +406,24 @@ unsafe extern "system" fn starting(window: HWND, message: u32, w: WPARAM, l: LPA
     }
 }
 
-/// Daqui em diante quase nada do que foi carregado é usado, então o Windows pode ficar com as páginas até alguém chamar.
+/// From here on almost nothing that was loaded is used, so Windows can keep the pages until someone calls.
 pub fn rest() {
-    // SAFETY: a chamada só muda quanto deste processo fica na memória.
+    // SAFETY: the call only changes how much of this process stays in memory.
     unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
 }
 
-/// Traz a janela de busca, ou abre uma.
+/// Brings up the search window, or opens one.
 pub fn call() {
     if !setup::show_window() {
         open("");
     }
 }
 
-/// Abre o Snout com estas palavras. O Windows deixa quem recebeu a tecla ou o clique passar a vez de aparecer na frente.
+/// Opens Snout with these words. Windows lets whoever received the key or the click pass on the right to come to the front.
 pub fn open(arguments: &str) {
     let child = std::env::current_exe().and_then(|program| Process::start(&program, arguments));
     if let Ok(child) = child {
-        // SAFETY: a chamada só recebe o número do processo.
+        // SAFETY: the call only takes the process number.
         unsafe { AllowSetForegroundWindow(child.id) };
     }
 }
@@ -444,14 +444,14 @@ mod tests {
     }
 
     #[test]
-    fn combinacao_que_atrapalharia_outros_programas_e_recusada() {
+    fn shortcut_that_would_disrupt_other_programs_is_refused() {
         for (marks, key, expected) in [
             ("ca", VK_S, Ok(())),
             ("cs", VK_F2, Ok(())),
             ("as", VK_7, Ok(())),
             ("a", VK_SPACE, Ok(())),
             ("c", VK_SPACE, Ok(())),
-            // Copiar, fechar a janela, uma letra maiúscula e um espaço.
+            // Copy, close the window, an uppercase letter and a space.
             ("c", VK_C, Err(Flaw::Few)),
             ("a", VK_F4, Err(Flaw::Few)),
             ("s", VK_A, Err(Flaw::Few)),
@@ -466,21 +466,21 @@ mod tests {
     }
 
     #[test]
-    fn combinacao_vai_e_volta_do_numero() {
+    fn shortcut_round_trips_through_its_number() {
         for marks in ["ca", "cs", "as", "cas"] {
             for key in [VK_A, VK_Z, VK_0, VK_9, VK_F1, VK_F24, VK_SPACE] {
                 let this = of(marks, key);
                 assert_eq!(HotKey::from_code(this.code()), Some(this));
             }
         }
-        // O que outro programa possa ter escrito no registro.
+        // Whatever another program may have written in the registry.
         for code in [0, u32::MAX, 0x0253, 0x0753 | 1 << 11, 0x032E] {
             assert_eq!(HotKey::from_code(code), None, "{code:#x}");
         }
     }
 
     #[test]
-    fn nome_aparece_como_no_teclado() {
+    fn name_shows_up_as_on_the_keyboard() {
         assert_eq!(of("ca", VK_S).name("Espaço"), "Ctrl + Alt + S");
         assert_eq!(of("as", VK_F12).name("Espaço"), "Alt + Shift + F12");
         assert_eq!(of("c", VK_SPACE).name("Espaço"), "Ctrl + Espaço");
@@ -489,14 +489,14 @@ mod tests {
         assert_eq!(of("s", VK_DELETE).short("Space"), "Shift+Del");
         assert_eq!(of("c", VK_OEM_PLUS).short("Space"), "Ctrl++");
         assert_eq!(of("", VK_F1).short("Space"), "F1");
-        // Todas têm um nome, mesmo as que este teclado não tem.
+        // All of them have a name, even those this keyboard doesn't have.
         for key in 1..=254 {
             assert!(!of("", key).short("Space").is_empty(), "{key:#x}");
         }
     }
 
     #[test]
-    fn escolha_e_inicio_com_o_windows_ficam_no_registro() {
+    fn choice_and_start_with_windows_are_kept_in_the_registry() {
         let key = format!(r"Software\snout-teste-tecla-{}", std::process::id());
         assert_eq!(load(&key), None);
         for chosen in [Some(of("ca", VK_S)), Some(of("a", VK_SPACE)), None, None] {
@@ -505,7 +505,7 @@ mod tests {
         }
         let read = || {
             let (mut units, mut size) = ([0u16; 200], 400);
-            // SAFETY: os textos terminam em zero e o destino tem o tamanho informado.
+            // SAFETY: the texts end in zero and the destination has the size given.
             let result = unsafe {
                 RegGetValueW(
                     HKEY_CURRENT_USER,
@@ -522,18 +522,18 @@ mod tests {
         let program = Path::new(r"C:\Program Files\Snout\snout.exe");
         let call = arguments(Some(of("ca", VK_S)), false);
         save_start(&key, program, call.as_deref()).unwrap();
-        // As aspas importam: sem elas o Windows tentaria abrir C:\Program.
+        // The quotes matter: without them Windows would try to open C:\Program.
         let line = r#""C:\Program Files\Snout\snout.exe" --key 851"#;
         assert_eq!(read().as_deref(), Some(line));
         save_start(&key, program, None).unwrap();
         assert_eq!(read(), None);
-        // SAFETY: o nome termina em zero e a chave é só deste teste.
+        // SAFETY: the name ends in zero and the key belongs to this test only.
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&key).as_ptr()) };
     }
 
-    /// Uma versão antiga lê a combinação e para ali, e o zero ela recusa em vez de abrir uma janela cada vez que a pessoa entra no Windows.
+    /// An old version reads the shortcut and stops there, and it refuses zero instead of opening a window every time the user signs in to Windows.
     #[test]
-    fn quem_espera_e_aberto_com_o_que_a_pessoa_quer() {
+    fn waiter_is_opened_with_what_the_user_wants() {
         let key = of("ca", VK_S);
         assert_eq!(arguments(None, false), None);
         assert_eq!(arguments(Some(key), false).unwrap(), "--key 851");
@@ -546,40 +546,40 @@ mod tests {
         assert_eq!(wanted(&place).unwrap(), "--key 0 --icon");
         save(&place, Some(key)).unwrap();
         assert_eq!(wanted(&place).unwrap(), "--key 851 --icon");
-        // SAFETY: o nome termina em zero e a chave é só deste teste.
+        // SAFETY: the name ends in zero and the key belongs to this test only.
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&place).as_ptr()) };
     }
 
     #[test]
-    fn combinacao_de_outro_programa_e_recusada() {
+    fn shortcut_of_another_program_is_refused() {
         let this = of("cas", VK_F24);
         assert_eq!(this.check(), Ok(()));
         assert!(this.register());
-        // Para o Windows, outra thread já é outro dono.
+        // To Windows, another thread is already another owner.
         let other = std::thread::spawn(move || this.check()).join().unwrap();
         assert_eq!(other, Err(Flaw::Taken));
-        // SAFETY: desfaz o registro desta thread.
+        // SAFETY: undoes the registration of this thread.
         unsafe { UnregisterHotKey(std::ptr::null_mut(), 1) };
         assert_eq!(this.check(), Ok(()));
     }
 
     #[test]
-    fn combinacao_que_escreve_um_caractere_e_reconhecida() {
-        // Sem Ctrl e Alt juntos não há AltGr, em teclado nenhum.
+    fn shortcut_that_types_a_character_is_recognized() {
+        // Without Ctrl and Alt together there is no AltGr, on any keyboard.
         for key in (VK_0..=VK_9).chain(VK_A..=VK_Z) {
             assert_eq!(of("cs", key).types(), None);
         }
-        // SAFETY: a chamada só consulta o teclado desta thread.
+        // SAFETY: the call only queries the keyboard of this thread.
         let layout = unsafe { GetKeyboardLayout(0) } as usize;
         if layout & 0xFFFF == 0x0416 {
-            // Os dois teclados brasileiros escrevem ² e ₢ com o AltGr, e nada com o S.
+            // Both Brazilian keyboards type ² and ₢ with AltGr, and nothing with S.
             assert_eq!(of("ca", VK_2).types().as_deref(), Some("²"));
             assert_eq!(of("ca", VK_C).types().as_deref(), Some("₢"));
             assert_eq!(of("ca", VK_S).types(), None);
             assert_eq!(of("ca", VK_SPACE).types(), None);
         } else {
             eprintln!(
-                "teclado {layout:#x}: os caracteres do AltGr só são conferidos no brasileiro"
+                "keyboard {layout:#x}: the AltGr characters are only checked on the Brazilian one"
             );
         }
     }

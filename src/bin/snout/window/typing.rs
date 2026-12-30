@@ -1,6 +1,6 @@
-//! O menu do botão direito dentro de um campo de texto.
+//! The right-click menu inside a text field.
 //!
-//! O campo do Windows traz o dele, com o desenho cinza de fábrica no meio das nossas cores e linhas que quase ninguém usa. As ações continuam sendo as do próprio campo, e só o menu é nosso.
+//! The Windows field brings its own, with the stock gray look in the middle of our colors and lines that almost nobody uses. The actions are still those of the field itself, and only the menu is ours.
 
 use super::App;
 use super::menu::{Command, Entry};
@@ -39,22 +39,22 @@ pub const WRITING: &[Entry] = &[
     Line,
     Item(Type(Typing::All)),
 ];
-/// Num campo que só mostra, como o do painel, o resto ficaria sempre apagado.
+/// In a field that only shows, like the one in the pane, the rest would always be disabled.
 const READING: &[Entry] = &[Item(Type(Typing::Copy)), Item(Type(Typing::All))];
 
 const OURS: usize = 3;
 
 impl Typing {
-    /// Se faz sentido neste campo agora.
+    /// Whether it makes sense in this field now.
     pub fn suits(self, edit: HWND) -> bool {
         let (mut start, mut end) = (0_u32, 0_u32);
-        // SAFETY: os dois números vivem durante a chamada, e o resto só consulta.
+        // SAFETY: both numbers live through the call, and the rest only queries.
         unsafe {
             let (from, to) = (&raw mut start, &raw mut end);
             SendMessageW(edit, EM_GETSEL, from as usize, to as isize);
             let len = GetWindowTextLengthW(edit) as u32;
             match self {
-                // De uma senha o Windows não deixa sair cópia, e a linha acesa não faria nada.
+                // Windows lets no copy out of a password, and the enabled line would do nothing.
                 Self::Cut | Self::Copy if GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD != 0 => {
                     false
                 }
@@ -66,7 +66,7 @@ impl Typing {
         }
     }
 
-    /// A tecla que faz o mesmo. Ela é do próprio campo, e por isso não está entre as que a pessoa troca.
+    /// The key that does the same. It belongs to the field itself, so it is not among those the user can change.
     pub fn key(self) -> HotKey {
         let key = match self {
             Self::Undo => VK_Z,
@@ -93,13 +93,13 @@ impl Typing {
             Self::Clear => (WM_CLEAR, 0),
             Self::All => (EM_SETSEL, -1),
         };
-        // SAFETY: nenhuma destas mensagens leva endereço, e o Windows recusa um campo que não exista mais.
+        // SAFETY: none of these messages carries an address, and Windows refuses a field that no longer exists.
         unsafe { SendMessageW(edit, message, 0, l) };
     }
 }
 
 fn entries(edit: HWND) -> &'static [Entry] {
-    // SAFETY: a chamada só consulta.
+    // SAFETY: the call only queries.
     let style = unsafe { GetWindowLongW(edit, GWL_STYLE) };
     if style & ES_READONLY != 0 {
         READING
@@ -108,13 +108,13 @@ fn entries(edit: HWND) -> &'static [Entry] {
     }
 }
 
-/// Onde o menu abre: no clique ou, quando quem o chamou foi o teclado, embaixo do cursor de texto.
+/// Where the menu opens: at the click or, when the keyboard called it, below the text caret.
 fn place(edit: HWND, l: LPARAM) -> POINT {
     if l != -1 {
         return super::unpacked(l);
     }
     let mut at = POINT::default();
-    // SAFETY: o ponto só é preenchido e convertido. Com o foco no campo, o cursor desta thread é o dele.
+    // SAFETY: the point is only filled in and converted. With the focus on the field, the caret of this thread is its own.
     unsafe {
         GetCaretPos(&mut at);
         let area = super::client_area(edit);
@@ -126,14 +126,14 @@ fn place(edit: HWND, l: LPARAM) -> POINT {
 }
 
 impl App {
-    /// Troca o menu deste campo pelo nosso, até ele deixar de existir.
+    /// Replaces the menu of this field with ours, until the field ceases to exist.
     pub fn give_menu(&self, edit: HWND) {
-        // SAFETY: o campo é nosso, e o `App` nunca é liberado.
+        // SAFETY: the field is ours, and the `App` is never freed.
         unsafe { SetWindowSubclass(edit, Some(procedure), OURS, self as *const _ as usize) };
     }
 
     fn typing_menu(&self, edit: HWND, l: LPARAM) {
-        // SAFETY: o campo é nosso.
+        // SAFETY: the field is ours.
         unsafe {
             if GetFocus() != edit {
                 SetFocus(edit);
@@ -153,7 +153,7 @@ unsafe extern "system" fn procedure(
     _: usize,
     app: usize,
 ) -> LRESULT {
-    // SAFETY: `app` é o endereço de um `App` que nunca é liberado.
+    // SAFETY: `app` is the address of an `App` that is never freed.
     unsafe {
         if message == WM_CONTEXTMENU {
             (*(app as *const App)).typing_menu(edit, l);
@@ -172,28 +172,32 @@ mod tests {
 
     fn text(edit: HWND) -> String {
         let mut units = [0; 64];
-        // SAFETY: o buffer tem o tamanho informado.
+        // SAFETY: the buffer has the size given.
         let len = unsafe { GetWindowTextW(edit, units.as_mut_ptr(), 64) };
         String::from_utf16_lossy(&units[..len as usize])
     }
 
-    /// Copiar, recortar e colar ficam só na consulta, porque a área de transferência é a de quem está usando o computador.
+    /// Copy, cut and paste are only queried, because the clipboard belongs to whoever is using the computer.
     #[test]
-    fn menu_do_campo_faz_o_que_diz_e_apaga_o_que_nao_serve() {
+    fn field_menu_does_what_it_says_and_disables_what_is_useless() {
         let edit = stage(w!("EDIT"), ES_AUTOHSCROLL as u32, 30);
         let on = || {
             use Typing::*;
             [Undo, Cut, Copy, Clear, All].map(|this| this.suits(edit))
         };
-        assert_eq!(on(), [false; 5], "campo vazio");
-        // SAFETY: o texto termina em zero, e o campo é deste teste.
+        assert_eq!(on(), [false; 5], "empty field");
+        // SAFETY: the text ends in zero, and the field belongs to this test.
         unsafe { SetWindowTextW(edit, wide("praia 2026").as_ptr()) };
-        assert_eq!(on(), [false, false, false, false, true], "nada marcado");
+        assert_eq!(on(), [false, false, false, false, true], "nothing selected");
         Typing::All.act(edit);
-        assert_eq!(on(), [false, true, true, true, false], "tudo marcado");
-        // SAFETY: a mensagem não leva endereço.
+        assert_eq!(
+            on(),
+            [false, true, true, true, false],
+            "everything selected"
+        );
+        // SAFETY: the message carries no address.
         unsafe { SendMessageW(edit, EM_SETSEL, 0, 6) };
-        assert_eq!(on(), [false, true, true, true, true], "um pedaço");
+        assert_eq!(on(), [false, true, true, true, true], "a piece");
         Typing::Clear.act(edit);
         assert_eq!(text(edit), "2026");
         assert!(Typing::Undo.suits(edit));
@@ -202,9 +206,9 @@ mod tests {
     }
 
     #[test]
-    fn senha_marcada_nao_se_copia() {
+    fn selected_password_is_not_copied() {
         let word = stage(w!("EDIT"), ES_AUTOHSCROLL as u32 | ES_PASSWORD as u32, 30);
-        // SAFETY: o texto termina em zero, e o campo é deste teste.
+        // SAFETY: the text ends in zero, and the field belongs to this test.
         unsafe { SetWindowTextW(word, wide("praia").as_ptr()) };
         Typing::All.act(word);
         assert!(!Typing::Cut.suits(word) && !Typing::Copy.suits(word));
@@ -212,18 +216,18 @@ mod tests {
     }
 
     #[test]
-    fn campo_que_so_mostra_nao_oferece_escrever() {
+    fn read_only_field_offers_no_editing() {
         let page = stage(w!("EDIT"), (ES_MULTILINE | ES_READONLY) as u32, 90);
         assert_eq!(entries(page), READING);
         let edit = stage(w!("EDIT"), ES_AUTOHSCROLL as u32, 30);
         assert_eq!(entries(edit), WRITING);
-        // O que o menu menor tem está no maior, que é de onde saem os números dos comandos.
+        // What the smaller menu has is in the larger one, which is where the command numbers come from.
         assert!(READING.iter().all(|entry| WRITING.contains(entry)));
     }
 
-    /// Um campo novo que esqueça de pedir o menu volta a mostrar o cinza do Windows, e só se percebe clicando nele.
+    /// A new field that forgets to ask for the menu shows the Windows gray again, and it is only noticed by clicking on it.
     #[test]
-    fn todo_campo_de_texto_tem_o_nosso_menu() {
+    fn every_text_field_has_our_menu() {
         let base = concat!(env!("CARGO_MANIFEST_DIR"), "/src/bin/snout");
         let inside = std::fs::read_dir(format!("{base}/window")).unwrap();
         let files = inside.map(|file| file.unwrap().path());
@@ -233,20 +237,20 @@ mod tests {
             let code = code.split("#[cfg(test)]\nmod ").next().unwrap();
             let here = code.matches("child(w!(\"EDIT\")").count();
             let given = code.matches(".give_menu(").count();
-            assert!(given >= here, "{}: campo sem o nosso menu", file.display());
+            assert!(given >= here, "{}: field without our menu", file.display());
             fields += here;
         }
         assert!(fields >= 4, "{fields}");
     }
 
-    /// Pelo teclado o menu abre embaixo da linha em que se escreve, e nunca fora do campo.
+    /// Through the keyboard the menu opens below the line being typed, and never outside the field.
     #[test]
-    fn menu_pelo_teclado_abre_junto_do_cursor() {
+    fn keyboard_menu_opens_next_to_the_caret() {
         let edit = stage(w!("EDIT"), ES_AUTOHSCROLL as u32, 30);
         let clicked = place(edit, 40 << 16 | 25);
         assert_eq!((clicked.x, clicked.y), (25, 40));
         let mut corner = POINT::default();
-        // SAFETY: o texto termina em zero, o ponto só é convertido e o campo é deste teste.
+        // SAFETY: the text ends in zero, the point is only converted and the field belongs to this test.
         unsafe {
             SetWindowTextW(edit, wide("praia").as_ptr());
             SendMessageW(edit, WM_SETFOCUS, 0, 0);

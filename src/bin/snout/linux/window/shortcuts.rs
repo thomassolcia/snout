@@ -1,6 +1,6 @@
-//! A tela que dá a cada comando a tecla que a pessoa quiser.
+//! The dialog that gives each command whatever key the user wants.
 //!
-//! Como nas outras, cada mudança já vale. Os comandos são os dos menus, com o caminho de cada um ao lado, porque é por ele que se reconhece um "Nome" ou um "Tudo".
+//! As in the others, each change takes effect at once. The commands are those of the menus, with the path of each one beside it, because that is how you recognize a "Name" or an "All".
 
 use super::super::form::{Form, Input, Item, List, Part, Purpose};
 use super::super::panel::Place as PlaceOf;
@@ -11,20 +11,20 @@ use super::without::trouble;
 use super::*;
 use crate::keymap::{Place, matching};
 
-/// O que a tela sabe.
+/// What the dialog knows.
 pub struct Board {
     pub all: Vec<Place<Command>>,
-    /// Os que a procura deixou à mostra.
+    /// The ones the search box left showing.
     pub shown: Vec<usize>,
-    /// O que está escrito na procura desde a última vez que ela foi feita.
+    /// What is typed in the search box since the last time the search was run.
     typed: Option<String>,
-    /// O campo da tecla: de quem ela é e o que está escrito nele.
+    /// The key field: whose it is and what is written in it.
     pub title: String,
     pub key: String,
     pub has_key: bool,
     pub is_changed: bool,
     pub has_changed: bool,
-    /// Uma tecla que já é de outro comando só passa para este se a pessoa a apertar de novo.
+    /// A key that already belongs to another command only passes to this one if the user presses it again.
     asked: Option<Stroke>,
 }
 
@@ -35,7 +35,7 @@ impl Board {
         place.map(|place| place.name.clone()).unwrap_or_default()
     }
 
-    /// Se este botão não tem o que fazer agora.
+    /// Whether this button has nothing to do now.
     pub fn is_off(&self, answer: &Answer) -> bool {
         match answer {
             Answer::Unset => !self.has_key,
@@ -93,7 +93,7 @@ impl Window {
         form.is_some_and(|form| matches!(form.purpose, Purpose::Shortcuts(_)))
     }
 
-    /// Mostra os comandos que a procura achou, no mesmo de antes se ele ainda estiver entre eles.
+    /// Shows the commands the search found, on the same one as before if it is still among them.
     pub(super) fn find_shortcuts(&mut self) {
         let Some((form, keys)) = self.board() else {
             return;
@@ -137,7 +137,7 @@ impl Window {
         Some(board.all[*board.shown.get(form.list.at?)?].command)
     }
 
-    /// Outro comando foi escolhido: acerta o que está embaixo da lista.
+    /// Another command was selected: updates what is below the list.
     pub(super) fn pick_shortcut(&mut self) {
         let command = self.chosen_command();
         let t = text();
@@ -164,7 +164,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Quem escolheu um comando na lista vai para o campo da tecla dele.
+    /// Whoever picked a command in the list goes to its key field.
     pub(super) fn go_to_catch(&mut self) {
         if self.chosen_command().is_some()
             && let Some(panel) = &mut self.panel
@@ -181,7 +181,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Uma tecla com o campo da tecla em foco. Devolve se ela já foi atendida.
+    /// A key with the key field in focus. Returns whether it has been handled.
     pub(super) fn key_in_catch(&mut self, key: &Pressed) -> bool {
         if HOLDERS.iter().any(|range| range.contains(&key.sym)) {
             return true;
@@ -195,7 +195,7 @@ impl Window {
         } else if !key.logo
             && let Some(stroke) = Stroke::of(key)
         {
-            // Uma com a tecla Super é sempre do ambiente.
+            // One with the Super key always belongs to the desktop.
             self.try_shortcut(stroke);
         }
         true
@@ -244,7 +244,7 @@ impl Window {
         }
     }
 
-    /// Pergunta antes, porque o que a pessoa escolheu não volta.
+    /// Asks first, because what the user chose doesn't come back.
     pub(super) fn restore_shortcuts(&mut self, is_sure: bool) {
         let t = text();
         if is_sure {
@@ -260,7 +260,7 @@ impl Window {
         ));
     }
 
-    /// Muda e guarda. `job` devolve de quem as teclas saíram. O que está guardado é relido antes, porque outra janela pode ter esta mesma tela aberta.
+    /// Changes and saves. `job` returns whom the keys were taken from. What is saved is reread first, because another window may have this same dialog open.
     fn change_shortcuts(&mut self, job: impl FnOnce(&mut Strokes) -> Vec<Command>) {
         let done = Strokes::load(&self.home).and_then(|mut keys| {
             let losers = job(&mut keys);

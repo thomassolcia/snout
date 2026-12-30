@@ -1,9 +1,9 @@
-//! O nome de cada propriedade que o Snout sabe ler aqui. No Windows quem os diz é o sistema.
+//! The name of each property Snout can read here. On Windows the system is the one that names them.
 
 use crate::fold::cmp_names;
 use crate::text::{BOTH, Text};
 
-/// Em português e em inglês, com os nomes que o Windows usa onde eles se entendem sozinhos.
+/// In Portuguese and English, with the names Windows uses where they are clear on their own.
 const LABELS: [(&str, [&str; 2]); 40] = [
     ("System.Title", ["Título", "Title"]),
     ("System.Subject", ["Assunto", "Subject"]),
@@ -86,7 +86,7 @@ const LABELS: [(&str, [&str; 2]); 40] = [
     ),
 ];
 
-/// A propriedade e o nome dela, em ordem de nome.
+/// The property and its name, ordered by name.
 pub fn all(t: &Text) -> Vec<(String, String)> {
     let at = usize::from(!std::ptr::eq(t, BOTH[0]));
     let named = LABELS.iter();
@@ -102,9 +102,9 @@ mod tests {
     use super::*;
     use crate::media::ALL;
 
-    /// Uma que o leitor aprenda e que não esteja aqui não teria como virar coluna.
+    /// One that the reader learns and that is missing here would have no way to become a column.
     #[test]
-    fn tudo_o_que_se_sabe_ler_tem_nome() {
+    fn everything_it_can_read_has_a_name() {
         for t in BOTH {
             let all = all(t);
             for field in ALL {

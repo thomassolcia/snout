@@ -1,4 +1,4 @@
-//! Motor de busca de arquivos: lê a MFT, monta um índice compacto e procura nele.
+//! File search engine: reads the MFT, builds a compact index and searches in it.
 
 pub mod attributes;
 pub mod bits;
@@ -59,7 +59,7 @@ pub mod pipe;
 pub mod pipe;
 #[cfg(windows)]
 pub mod prefs;
-/// As preferências que são um número só.
+/// The preferences that are a single number.
 #[cfg(unix)]
 pub mod prefs {
     pub use crate::shelf::{cache, home, keep, number, runtime};

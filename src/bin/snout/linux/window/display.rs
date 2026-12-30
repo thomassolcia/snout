@@ -1,14 +1,14 @@
-//! O que aparece da janela, conforme o que a pessoa escolheu em Exibir, e o que o clique faz na lista.
+//! What shows of the window, according to what the user chose under View, and what a click does in the list.
 
 use super::super::letters::letter;
 use super::super::line::{FOLDER, SIZE};
 use super::*;
 
-/// O maior arquivo que a coluna do tamanho precisa mostrar inteiro, seja qual for a unidade.
+/// The largest file the size column has to show whole, whatever the unit.
 const HUGE: u64 = 999_999_999_999;
 
 impl Window {
-    /// Relê o que outra janela pode ter mudado.
+    /// Rereads what another window may have changed.
     pub(super) fn follow(&mut self) {
         self.follow_tastes();
         self.strokes = Strokes::load(&self.home).unwrap_or_default();
@@ -18,7 +18,7 @@ impl Window {
         self.reread_roots();
     }
 
-    /// Relê os gostos e acerta a janela com os que mudaram.
+    /// Rereads the tastes and adjusts the window to those that changed.
     pub(super) fn follow_tastes(&mut self) {
         let old = std::mem::replace(&mut self.tastes, Tastes::load(&self.home));
         if self.tastes == old {
@@ -26,7 +26,7 @@ impl Window {
         }
         self.is_dirty = true;
         if self.tastes.text != old.text {
-            // Um tamanho ou uma data que coube na coluna continua cabendo. O nome e a pasta dividem o que sobra.
+            // A size or a date that fit the column keeps fitting. Name and folder share what is left.
             let (old, new) = (old.text as i32, self.tastes.text as i32);
             let extras = self.extras.all.iter_mut().map(|extra| &mut extra.width);
             for wide in self.settings.widths.iter_mut().skip(2).chain(extras) {
@@ -43,7 +43,7 @@ impl Window {
         }
     }
 
-    /// Depois de guardar um gosto, faz valer.
+    /// After saving a taste, puts it into effect.
     pub(super) fn kept(&mut self, result: io::Result<()>) {
         self.follow_tastes();
         if result.is_err() {
@@ -51,7 +51,7 @@ impl Window {
         }
     }
 
-    /// Alarga a coluna do tamanho se os números na unidade nova não couberem. Um tamanho cortado pareceria outro.
+    /// Widens the size column if the numbers in the new unit don't fit. A cut size would look like another one.
     fn fit_units(&mut self) {
         let sample = line::size_in(HUGE, self.tastes.units);
         let size = letter(self.zoom, self.listed());
@@ -61,12 +61,12 @@ impl Window {
         *own = (*own).max(least);
     }
 
-    /// Se a barra de menus está à mostra. Quem a esconde ainda a vê enquanto o Alt a estiver usando, e na tela cheia também.
+    /// Whether the menu bar is showing. Whoever hides it still sees it while Alt is using it, and in full screen too.
     pub fn shows_bar(&self) -> bool {
         self.open_title().is_some() || self.tastes.has(Taste::MenuBar) && !self.is_full
     }
 
-    /// Quem esconde o rodapé ainda o vê enquanto há um aviso nele, porque é só ali que o Snout conta que uma cópia terminou ou quanto falta.
+    /// Whoever hides the status bar still sees it while there is a notice in it, because it is only there that Snout tells that a copy finished or how much is left.
     pub fn shows_foot(&self) -> bool {
         self.tastes.has(Taste::Foot)
             || self.said.is_some()
@@ -74,12 +74,12 @@ impl Window {
             || self.leaving.is_some()
     }
 
-    /// Se este clique abre alguma coisa. Com Ctrl ou Shift, um clique está escolhendo vários.
+    /// Whether this click opens something. With Ctrl or Shift, a click is selecting several.
     pub(super) fn opens(&self, is_double: bool) -> bool {
         self.held == Held::default() && is_double != self.tastes.has(Taste::OneClick)
     }
 
-    /// Abre o item clicado, ou a pasta dele se foi nela que se clicou e a pessoa prefere assim.
+    /// Opens the clicked item, or its folder if that was what was clicked and the user prefers it that way.
     pub(super) fn open_clicked(&mut self) {
         let x = self.mouse.0;
         let mut columns = self.places.columns.iter();

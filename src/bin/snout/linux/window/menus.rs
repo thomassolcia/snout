@@ -1,9 +1,9 @@
-//! Os menus abertos e o que faz cada linha deles.
+//! The open menus and what each of their lines does.
 
 use super::*;
 
 impl Window {
-    /// O título aceso na barra, seja pelo menu aberto ou pelo teclado.
+    /// The title lit on the bar, be it by the open menu or by the keyboard.
     pub fn open_title(&self) -> Option<usize> {
         match self.source {
             Source::Bar(at) if !self.menus.is_empty() => Some(at),
@@ -15,7 +15,7 @@ impl Window {
         self.source == Source::Past && !self.menus.is_empty()
     }
 
-    /// Se as letras sublinhadas aparecem na barra.
+    /// Whether the underlined letters show on the bar.
     pub fn shows_letters(&self) -> bool {
         self.title_at.is_some() || (self.has_menu_keys && matches!(self.source, Source::Bar(_)))
     }
@@ -49,7 +49,7 @@ impl Window {
         self.source = Source::Other;
     }
 
-    /// Fecha os menus até sobrarem `left`.
+    /// Closes menus until `left` remain.
     pub(super) fn leave_menus(&mut self, left: usize) {
         if self.menus.len() > left {
             self.menus.truncate(left);
@@ -69,7 +69,7 @@ impl Window {
             menu::pieces(self, menu::BAR[at])
         };
         if self.places.bar.is_empty() {
-            // A barra escondida aparece enquanto um menu dela estiver aberto.
+            // The hidden bar shows while one of its menus is open.
             self.title_at = Some(at);
             self.place();
         }
@@ -84,18 +84,18 @@ impl Window {
 
     pub(super) fn open_past(&mut self) {
         let pieces = menu::past(self);
-        // Sai da seta, no lado direito, que foi onde se clicou.
+        // Comes out of the arrow, on the right side, which is where the click was.
         self.open_menu(pieces, self.places.past, Side::BelowRight, Source::Past);
     }
 
-    /// O menu do botão direito. Pelo teclado ele sai do item, e não do mouse.
+    /// The right-button menu. From the keyboard it comes out of the item, not of the mouse.
     pub(super) fn open_beside(&mut self, entries: &[menu::Entry], from: Option<Area>) {
         let here = Area::new(self.mouse.0 as i32, self.mouse.1 as i32, 1, 1);
         let pieces = menu::pieces(self, entries);
         self.open_menu(pieces, from.unwrap_or(here), Side::Below, Source::Other);
     }
 
-    /// Onde está na tela o item em que o teclado está.
+    /// Where on screen the item the keyboard is on is.
     pub(super) fn row_area(&self) -> Area {
         let list = self.places.list;
         let at = self.choice.now.focus.unwrap_or(0);
@@ -104,7 +104,7 @@ impl Window {
         Area::new(x + self.px(MARGIN), y, self.px(SYMBOL), self.row())
     }
 
-    /// Abre o submenu da linha apontada no menu de cima, se ela tiver um.
+    /// Opens the submenu of the pointed line in the top menu, if it has one.
     pub(super) fn open_inside(&mut self) -> bool {
         let Some(popup) = self.menus.last() else {
             return false;
@@ -121,7 +121,7 @@ impl Window {
         true
     }
 
-    /// Faz o que diz a linha apontada no menu de cima.
+    /// Does what the pointed line of the top menu says.
     pub(super) fn take_piece(&mut self) {
         let Some(popup) = self.menus.last() else {
             return;
@@ -141,7 +141,7 @@ impl Window {
         }
     }
 
-    /// Desenha um dos menus abertos.
+    /// Draws one of the open menus.
     pub fn draw_menu(&self, at: usize, dots: &mut [u32], is_clear: bool) {
         let popup = &self.menus[at];
         let (w, h) = popup.room;

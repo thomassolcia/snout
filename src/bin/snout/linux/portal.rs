@@ -1,6 +1,6 @@
-//! A tecla que abre o Snout nos ambientes Wayland que têm uma porta para isso, como o KDE e o Hyprland.
+//! The shortcut that opens Snout on the Wayland desktops that have a portal for it, such as KDE and Hyprland.
 //!
-//! No Wayland um programa não pode ouvir uma tecla que não é dele. Ele pede ao ambiente, que mostra o pedido à pessoa e avisa quando a tecla é apertada. Quem escolhe a combinação no fim é ela, numa tela do ambiente.
+//! On Wayland a program cannot listen for a key that is not its own. It asks the desktop environment, which shows the request to the user and reports when the key is pressed. In the end the user is who chooses the shortcut, on a screen of the environment.
 
 use super::APP;
 use super::bus::{Bus, Kind, Message, Value, options};
@@ -12,27 +12,27 @@ use std::io;
 const PLACE: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const KEYS: &str = "org.freedesktop.portal.GlobalShortcuts";
-/// Os nomes que damos aos pedidos. A resposta de cada um chega num lugar que acaba com ele.
+/// The names we give the requests. The answer to each one arrives at a place that ends with it.
 const MEETING: &str = "snout_meeting";
 const BINDING: &str = "snout_binding";
 const OPEN: &str = "open";
 
 pub struct Portal {
     combo: Combo,
-    /// O pedido que ainda não foi aceito.
+    /// The request that has not been accepted yet.
     asked: u32,
     session: String,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Heard {
-    /// O que deu, e a combinação que ficou, se o ambiente a contar. A pessoa pode ter trocado a que pedimos.
+    /// The outcome, and the shortcut that ended up in effect, if the environment tells it. The user may have changed the one we asked for.
     Settled(Outcome, Option<Combo>),
-    /// A tecla foi apertada, com a senha que deixa a janela passar para a frente das outras.
+    /// The shortcut was pressed, with the token that lets the window come in front of the others.
     Pressed(Option<String>),
 }
 
-/// O KDE guarda a tecla de um programa para sempre, e a próxima que ele pedisse seria ignorada. Quem quer trocar precisa antes tirar a que está lá.
+/// KDE keeps a program's shortcut forever, and the next one it asked for would be ignored. Whoever wants to change it has to remove the one there first.
 pub fn forget(bus: &mut Bus) -> io::Result<()> {
     let place = (
         "org.kde.kglobalaccel",
@@ -43,14 +43,14 @@ pub fn forget(bus: &mut Bus) -> io::Result<()> {
         .map(drop)
 }
 
-/// A combinação como o ambiente a conta, que pode ser no idioma da pessoa. Nesse caso não dá para ler.
+/// The shortcut as the environment tells it, which may be in the user's language. In that case it cannot be read.
 fn read_trigger(text: &str) -> Option<Combo> {
     Combo::read(&text.replace("Meta+", "Super+"))
 }
 
 impl Portal {
     pub fn open(bus: &mut Bus, combo: Combo) -> io::Result<Self> {
-        // O ambiente precisa saber de quem é a tecla. Um que não conhece este pedido o recusa, e ele não faz falta.
+        // The environment has to know whose the shortcut is. One that does not know this request refuses it, and it is not missed.
         let place = (PLACE, PATH, "org.freedesktop.host.portal.Registry");
         bus.call(place, "Register", vec![APP.into(), options([])])?;
         let names = [
@@ -99,7 +99,7 @@ impl Portal {
                     let all = found.and_then(|found| found.get("shortcuts"));
                     let ours = all.and_then(|all| all.list().first());
                     let Some(ours) = ours.filter(|_| is_ok) else {
-                        // Quem fechou a tela sem confirmar ficou sem tecla.
+                        // Someone who closed the screen without confirming is left without a shortcut.
                         return Ok(Some(Heard::Settled(Outcome::Off, None)));
                     };
                     let about = ours.list().get(1);
@@ -146,14 +146,14 @@ mod tests {
     }
 
     #[test]
-    fn tecla_e_pedida_confirmada_e_ouvida() {
+    fn shortcut_is_requested_confirmed_and_heard() {
         let (mut bus, other) = Bus::pipe();
         let mut system = Bus::over(other);
         let mut portal = Portal::open(&mut bus, of("Ctrl+Alt+S")).unwrap();
         let asked = system.read().unwrap();
         assert_eq!(asked[0].member, "Register");
         assert_eq!(asked[1].member, "CreateSession");
-        // O ambiente que não conhece o registro o recusa, e a conversa segue.
+        // An environment that does not know the registry refuses it, and the conversation goes on.
         let refused = |to: u32| Message {
             kind: Kind::Error,
             to,
@@ -174,7 +174,7 @@ mod tests {
         let ours = &bind.body[1].list()[0].list()[1];
         let key = ours.get("preferred_trigger").and_then(Value::text);
         assert_eq!(key, Some("CTRL+ALT+s"));
-        // A pessoa pode ter trocado a tecla na tela do ambiente, e há ambiente que aceita sem dar nenhuma.
+        // The user may have changed the shortcut on the environment's screen, and some environments accept without giving any.
         for (trigger, outcome, combo) in [
             ("Meta+S", Outcome::Done, Some(of("Super+S"))),
             ("Strg+Alt+S", Outcome::Done, None),
@@ -205,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn ambiente_sem_a_porta_e_pessoa_que_desiste_ficam_sem_tecla() {
+    fn no_portal_or_a_user_who_gives_up_means_no_shortcut() {
         let (mut bus, other) = Bus::pipe();
         let mut system = Bus::over(other);
         let mut portal = Portal::open(&mut bus, of("Ctrl+Alt+S")).unwrap();

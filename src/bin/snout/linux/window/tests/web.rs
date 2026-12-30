@@ -1,4 +1,4 @@
-//! A tela da busca pelo navegador. Quem atenderia é o próprio teste, e nada aqui abre uma porta.
+//! The dialog of search through the browser. The test itself would be the one serving, and nothing here opens a port.
 
 use super::super::super::form::{Form, Part};
 use super::super::super::panel::Place;
@@ -29,7 +29,7 @@ fn go(stage: &mut Stage, place: Place) {
     panel.point_to(place);
 }
 
-/// Escreve num campo como quem digita.
+/// Types in a field as a user would.
 fn write(stage: &mut Stage, at: usize, text: &str) {
     go(stage, Place::Input(at));
     stage.window.pen_mut().mark_all();
@@ -54,18 +54,21 @@ fn on(secret: Option<Secret>) -> Config {
 }
 
 #[test]
-fn ligar_manda_atender_e_a_tela_continua_aberta() {
+fn turning_on_starts_serving_and_the_dialog_stays_open() {
     let t = text();
     let mut stage = open("web-liga");
     assert_eq!(pointed(&stage), Place::Check(0));
     assert_eq!(form(&stage).text(0), PORT.to_string());
     assert_eq!(form(&stage).news, (t.web_is_off.to_owned(), false));
-    assert!(form(&stage).is_off(&Answer::Browse), "não há o que abrir");
+    assert!(
+        form(&stage).is_off(&Answer::Browse),
+        "there is nothing to open"
+    );
     stage.key(key::SPACE);
     assert!(form(&stage).checks[0].is_on);
     stage.window.answer(Answer::Give);
     assert_eq!(served(&mut stage), [(on(None), String::new())]);
-    // Até vir a resposta, apertar de novo não pede de novo.
+    // Until the answer comes, pressing again doesn't ask again.
     assert!(form(&stage).is_off(&Answer::Give));
     stage.window.answer(Answer::Give);
     assert!(served(&mut stage).is_empty());
@@ -84,7 +87,7 @@ fn ligar_manda_atender_e_a_tela_continua_aberta() {
 }
 
 #[test]
-fn escolha_que_falta_leva_ao_campo_dela() {
+fn missing_choice_leads_to_its_field() {
     let t = text();
     let mut stage = open("web-falta");
     write(&mut stage, 0, "80");
@@ -108,9 +111,9 @@ fn escolha_que_falta_leva_ao_campo_dela() {
     assert!(asked[0].0.is_open && asked[0].0.port == 8080);
 }
 
-/// O que não deu diz por quê, mesmo a quem já fechou a tela, e a escolha de antes continua na tela.
+/// What didn't work says why, even to whoever already closed the dialog, and the previous choice stays on screen.
 #[test]
-fn porta_de_outro_programa_e_dita() {
+fn port_of_another_program_is_reported() {
     let t = text();
     let taken = || io::Error::from_raw_os_error(libc::EADDRINUSE);
     let line = t.web_taken.replace('*', "8080");
@@ -128,7 +131,7 @@ fn porta_de_outro_programa_e_dita() {
 }
 
 #[test]
-fn senha_nao_aparece_nao_e_copiada_nem_dita() {
+fn password_is_never_shown_copied_or_said() {
     let t = text();
     let mut stage = open("web-senha");
     write(&mut stage, 1, PASSWORD);
@@ -139,7 +142,7 @@ fn senha_nao_aparece_nao_e_copiada_nem_dita() {
     assert_eq!((field.role, &*field.name), (Role::Secret, t.web_password));
     assert!(tree.nodes.iter().all(|node| !node.name.contains("maçã")));
 
-    // O leitor de tela conta pelo que aparece, e o que ele troca é a letra certa.
+    // The screen reader counts by what shows, and what it replaces is the right letter.
     let dot = "•".len();
     stage.window.put_text(dot * 2..dot * 4, "x");
     assert_eq!(form(&stage).text(1), "max verde");
@@ -154,7 +157,7 @@ fn senha_nao_aparece_nao_e_copiada_nem_dita() {
     assert!(stage.wishes().is_empty());
     assert_eq!(form(&stage).text(1), "max verde");
 
-    // O clique acha a letra entre as bolinhas.
+    // The click finds the letter among the dots.
     let typed = stage.window.pen().1;
     let zoom = stage.window.zoom as f32 / 120.0;
     let y = (typed.y + typed.h / 2) as f32 / zoom;
@@ -168,7 +171,7 @@ fn senha_nao_aparece_nao_e_copiada_nem_dita() {
     stage.hear(News::Served(PORT, Ok(on(Some(secret)))));
     assert_eq!(form(&stage).text(1), "");
     stage.with(key::CTRL, key::Z);
-    assert_eq!(form(&stage).text(1), "", "nem desfazendo ela volta");
+    assert_eq!(form(&stage).text(1), "", "not even undo brings it back");
     stage.draw();
     let is_kept = |part: &Part| matches!(part, Part::Note(line) if line == t.web_keep);
     assert!(form(&stage).parts.iter().any(is_kept));

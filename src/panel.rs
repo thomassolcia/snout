@@ -1,6 +1,6 @@
-//! A janelinha do instalador, do desinstalador e do Sobre: um ícone, um título, um texto e até dois botões.
+//! The little window of the installer, the uninstaller and About: an icon, a title, a text and up to two buttons.
 //!
-//! Quem usa pergunta e espera a resposta, como numa caixa de mensagem. A janela é a mesma do começo ao fim e só troca de conteúdo.
+//! The caller asks and waits for the answer, as with a message box. The window is the same from start to finish and only swaps its content.
 
 use crate::design::*;
 use crate::paint::{self, Brush, ICON, load_icon};
@@ -35,17 +35,17 @@ const CLASS: PCWSTR = w!("snout_panel");
 const STYLE: WINDOW_STYLE = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 const TICK: usize = 1;
 
-/// Medidas em pixels de uma tela a 100%.
+/// Measurements in pixels of a screen at 100%.
 const WIDTH: i32 = PANEL_SIZE.0;
 const HEIGHT: i32 = PANEL_SIZE.1;
 const TEXT_LEFT: i32 = EDGE + BADGE + EDGE;
-/// A linha do título é mais alta que a letra, e assim é a letra que se alinha com o alto do ícone.
+/// The title line is taller than the font, so it is the font that lines up with the top of the icon.
 const TITLE_TOP: i32 = EDGE - TIGHT;
 const BODY_TOP: i32 = TITLE_TOP + HEAD + TIGHT;
 const BAR_TOP: i32 = BODY_TOP + LARGE;
-/// O que fica abaixo do texto.
+/// What is below the text.
 const FOOT: i32 = LARGE + BUTTON + EDGE;
-/// O que a janela mostra. Botão com texto vazio não aparece.
+/// What the window shows. A button with empty text does not appear.
 #[derive(Clone, Copy, Default)]
 pub struct Page<'a> {
     pub title: &'a str,
@@ -57,22 +57,22 @@ pub struct Page<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Choice {
     Primary,
-    /// O segundo botão, Esc ou fechar a janela.
+    /// The second button, Esc or closing the window.
     Secondary,
 }
 
 struct State {
     window: HWND,
-    /// A janela que espera esta fechar, ou nulo.
+    /// The window that waits for this one to close, or null.
     owner: HWND,
-    /// Altura em pixels de uma tela a 100%. Cresce se o texto precisar.
+    /// Height in pixels of a screen at 100%. It grows if the text needs it.
     tall: Cell<i32>,
     title: HWND,
     body: HWND,
     buttons: [HWND; 2],
     choice: Cell<Option<Choice>>,
     is_busy: Cell<bool>,
-    /// Posição da barra de andamento, que só vai e volta: não há como saber quanto falta.
+    /// Position of the progress bar, which only goes back and forth: there is no way to know how much is left.
     step: Cell<i32>,
     palette: Cell<Palette>,
     fonts: Cell<[HFONT; 2]>,
@@ -84,11 +84,11 @@ struct State {
 pub struct Panel(&'static State);
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
-    // SAFETY: quem chama passa uma mensagem cujos parâmetros valem durante a chamada.
+    // SAFETY: the caller passes a message whose parameters are valid during the call.
     unsafe { SendMessageW(window, message, w, l) }
 }
 
-/// A mensagem do Windows sem o número no fim, que só interessa a quem programa.
+/// The Windows message without the number at the end, which only matters to programmers.
 pub fn explain(error: &io::Error) -> String {
     let full = error.to_string();
     let end = full.find(" (os error ").unwrap_or(full.len());
@@ -100,13 +100,13 @@ impl Panel {
         Self::open_over(std::ptr::null_mut())
     }
 
-    /// Abre no meio de outra janela, que não responde enquanto esta existir.
+    /// Opens in the middle of another window, which does not respond while this one exists.
     #[expect(
         clippy::not_unsafe_ptr_arg_deref,
-        reason = "HWND é só o número de uma janela, e o Windows recusa um que não exista"
+        reason = "an HWND is only the number of a window, and Windows refuses one that does not exist"
     )]
     pub fn open_over(owner: HWND) -> io::Result<Self> {
-        // SAFETY: chamadas comuns da interface do Windows, todas nesta thread. Os textos de `w!` são constantes.
+        // SAFETY: ordinary Windows interface calls, all on this thread. The `w!` texts are constants.
         unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
             let class = WNDCLASSEXW {
@@ -182,7 +182,7 @@ impl Panel {
         }
     }
 
-    /// Mostra a página e espera a resposta.
+    /// Shows the page and waits for the answer.
     pub fn ask(&self, page: &Page) -> Choice {
         self.0.choice.set(None);
         self.0.show(page);
@@ -190,7 +190,7 @@ impl Panel {
         self.0.choice.get().unwrap_or(Choice::Secondary)
     }
 
-    /// Mostra o andamento enquanto `job` trabalha em outra thread. A janela não fecha até ele terminar.
+    /// Shows the progress while `job` works on another thread. The window does not close until it finishes.
     pub fn work<T: Send + 'static>(
         &self,
         title: &str,
@@ -204,20 +204,20 @@ impl Panel {
         });
         let (done, wait) = channel();
         std::thread::spawn(move || _ = done.send(job()));
-        // SAFETY: a janela é nossa. É o relógio que acorda o laço abaixo, além de mover a barra.
+        // SAFETY: the window is ours. The timer is what wakes the loop below, besides moving the bar.
         unsafe { SetTimer(self.0.window, TICK, 16, None) };
         let mut result = Err(TryRecvError::Empty);
         self.0.pump(|| {
             result = wait.try_recv();
             !matches!(result, Err(TryRecvError::Empty))
         });
-        // SAFETY: a janela e o relógio são nossos.
+        // SAFETY: the window and the timer are ours.
         unsafe { KillTimer(self.0.window, TICK) };
         self.0.is_busy.set(false);
-        result.expect("a tarefa terminou sem resultado")
+        result.expect("the task ended without a result")
     }
 
-    /// Pergunta, faz e conta como foi. Responder "Não" ao Windows volta para a pergunta. Devolve o que foi escolhido na última página, ou `None` se nada foi feito.
+    /// Asks, does it and tells how it went. Answering "No" to Windows goes back to the question. Returns what was chosen on the last page, or `None` if nothing was done.
     pub fn guide(
         &self,
         start: &Page,
@@ -249,9 +249,9 @@ impl Panel {
 impl Drop for Panel {
     fn drop(&mut self) {
         let state = self.0;
-        // SAFETY: a janela, as letras e os ícones são nossos. O `State` fica, porque o Windows ainda manda mensagens durante a destruição.
+        // SAFETY: the window, the fonts and the icons are ours. The `State` stays, because Windows still sends messages during destruction.
         unsafe {
-            // Antes de fechar esta, senão o Windows passa a vez para a janela de outro programa.
+            // Before closing this one, otherwise Windows hands the turn to another program's window.
             if !state.owner.is_null() {
                 EnableWindow(state.owner, 1);
             }
@@ -278,7 +278,7 @@ impl State {
         }
     }
 
-    /// O botão em âmbar. Quando há um só, é ele.
+    /// The amber button. When there is only one, it is that one.
     fn main(&self) -> HWND {
         let [primary, secondary] = self.buttons;
         if Self::is_shown(primary) {
@@ -290,11 +290,11 @@ impl State {
 
     fn pump(&self, mut is_over: impl FnMut() -> bool) {
         let mut message = MSG::default();
-        // SAFETY: a estrutura só é preenchida e repassada.
+        // SAFETY: the structure is only filled in and passed on.
         unsafe {
             while !is_over() {
                 if GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) <= 0 {
-                    // O aviso de encerrar chega uma vez só, e quem está em volta também precisa dele.
+                    // The quit message arrives only once, and whoever is around needs it too.
                     PostQuitMessage(0);
                     break;
                 }
@@ -307,7 +307,7 @@ impl State {
     }
 
     fn is_shown(window: HWND) -> bool {
-        // SAFETY: a chamada só consulta um botão nosso. `IsWindowVisible` não serve: ela também olha a janela em volta, que na primeira página ainda não apareceu.
+        // SAFETY: the call only queries a button of ours. `IsWindowVisible` will not do: it also looks at the surrounding window, which has not appeared yet on the first page.
         unsafe { GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_VISIBLE != 0 }
     }
 
@@ -316,7 +316,7 @@ impl State {
             return false;
         }
         let [primary, secondary] = self.buttons;
-        // SAFETY: as chamadas só consultam e mudam o foco entre botões nossos.
+        // SAFETY: the calls only query and move the focus between buttons of ours.
         unsafe {
             let focus = GetFocus();
             match key {
@@ -326,7 +326,7 @@ impl State {
                 }
                 VK_RETURN => self.choice.set(Some(Choice::Primary)),
                 VK_TAB | VK_LEFT | VK_RIGHT => {
-                    // O contorno do foco só aparece para quem está usando o teclado.
+                    // The focus outline only shows for whoever is using the keyboard.
                     let show = UIS_CLEAR | UISF_HIDEFOCUS << 16;
                     send(self.window, WM_CHANGEUISTATE, show as usize, 0);
                     let next = if focus == primary { secondary } else { primary };
@@ -341,7 +341,7 @@ impl State {
     }
 
     fn show(&self, page: &Page) {
-        // SAFETY: as janelas são nossas e os textos vivem durante as chamadas.
+        // SAFETY: the windows are ours and the texts live during the calls.
         unsafe {
             SetWindowTextW(self.title, wide(page.title).as_ptr());
             SetWindowTextW(self.body, wide(page.body).as_ptr());
@@ -364,7 +364,7 @@ impl State {
     }
 
     fn redraw(&self) {
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe {
             RedrawWindow(
                 self.window,
@@ -375,10 +375,10 @@ impl State {
         }
     }
 
-    /// Tudo o que depende da escala do monitor.
+    /// Everything that depends on the monitor's scale.
     fn fit_dpi(&self) {
         let dpi = self.dpi.get();
-        // SAFETY: as fontes e os ícones antigos só são apagados depois de trocados.
+        // SAFETY: the old fonts and icons are only destroyed after being replaced.
         unsafe {
             let normal = letter(dpi, SCREEN_TEXT, false);
             let big = letter(dpi, HEAD_TEXT, true);
@@ -402,13 +402,13 @@ impl State {
         }
     }
 
-    /// Dá à janela a altura de que o texto precisa.
+    /// Gives the window the height the text needs.
     fn fit_body(&self) {
         let mut area = RECT {
             right: self.scale(WIDTH - TEXT_LEFT - EDGE),
             ..Default::default()
         };
-        // SAFETY: o buffer tem o tamanho informado, contando o zero do fim, e com DT_CALCRECT o texto só é medido.
+        // SAFETY: the buffer has the size passed, counting the final zero, and with DT_CALCRECT the text is only measured.
         unsafe {
             let mut units = vec![0; GetWindowTextLengthW(self.body) as usize + 1];
             GetWindowTextW(self.body, units.as_mut_ptr(), units.len() as i32);
@@ -429,14 +429,14 @@ impl State {
     }
     fn arrange(&self) {
         let place = |window, left, top, wide, tall| {
-            // SAFETY: a janela é nossa.
+            // SAFETY: the window is ours.
             unsafe { MoveWindow(window, left, top, wide, tall, 0) };
         };
         let s = |n| self.scale(n);
         let (left, room) = (s(TEXT_LEFT), s(WIDTH - TEXT_LEFT - EDGE));
         place(self.title, left, s(TITLE_TOP), room, s(HEAD));
         let foot = s(self.tall.get() - EDGE - BUTTON);
-        // SAFETY: a chamada só mede o texto de um controle nosso.
+        // SAFETY: the call only measures the text of a control of ours.
         let is_empty = unsafe { GetWindowTextLengthW(self.body) } == 0;
         let body = body_height(is_empty, self.tall.get());
         place(self.body, left, s(BODY_TOP), room, s(body));
@@ -453,9 +453,9 @@ impl State {
         }
     }
 
-    /// Empresta a folha de desenho de uma janela, já com a letra do texto.
+    /// Lends a window's device context, already with the text's font.
     fn with_dc(&self, window: HWND, draw: impl FnOnce(HDC)) {
-        // SAFETY: a folha é devolvida logo depois do uso, com a letra que tinha.
+        // SAFETY: the device context is returned right after use, with the font it had.
         unsafe {
             let dc = GetDC(window);
             let old = SelectObject(dc, self.fonts.get()[0]);
@@ -477,7 +477,7 @@ impl State {
     }
     fn paint(&self) {
         let mut info = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre o começo e o fim do desenho.
+        // SAFETY: the device context is valid between the start and the end of painting.
         unsafe {
             let dc = BeginPaint(self.window, &mut info);
             paint::fill(dc, &info.rcPaint, self.palette.get().back);
@@ -519,7 +519,7 @@ impl State {
             }
             WM_ERASEBKGND => return Some(1),
             WM_PAINT => self.paint(),
-            // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira. Aqui só os botões mandam este.
+            // SAFETY: every notification starts with an NMHDR, and its code says what the whole structure is. Here only the buttons send this one.
             WM_NOTIFY => unsafe {
                 let header = &*(l as *const NMHDR);
                 if header.code != NM_CUSTOMDRAW {
@@ -533,7 +533,7 @@ impl State {
             WM_CTLCOLORSTATIC => {
                 let p = self.palette.get();
                 let is_body = l as HWND == self.body;
-                // SAFETY: a folha é a do controle que perguntou, e o pincel é do sistema.
+                // SAFETY: the device context belongs to the control that asked, and the brush is the system's.
                 unsafe {
                     let dc = w as HDC;
                     SetTextColor(dc, if is_body { p.muted } else { p.text });
@@ -551,7 +551,7 @@ impl State {
             WM_DPICHANGED => {
                 self.dpi.set((w & 0xFFFF) as u32);
                 self.fit_dpi();
-                // SAFETY: nesta mensagem `l` aponta para o retângulo sugerido pelo Windows.
+                // SAFETY: in this message `l` points to the rectangle suggested by Windows.
                 unsafe {
                     let to = &*(l as *const RECT);
                     let (wide, tall) = (to.right - to.left, to.bottom - to.top);
@@ -567,10 +567,10 @@ impl State {
     }
 }
 
-/// Põe a janela no meio da tela, ou da janela de quem a abriu, com este tamanho por dentro e sem sair do monitor.
+/// Puts the window in the middle of the screen, or of the window of whoever opened it, with this size inside and without leaving the monitor.
 #[expect(
     clippy::not_unsafe_ptr_arg_deref,
-    reason = "HWND é só o número de uma janela, e o Windows recusa um que não exista"
+    reason = "an HWND is only the number of a window, and Windows refuses one that does not exist"
 )]
 pub fn center(window: HWND, owner: HWND, style: WINDOW_STYLE, size: [i32; 2], dpi: u32) {
     let mut outer = RECT::default();
@@ -579,10 +579,10 @@ pub fn center(window: HWND, owner: HWND, style: WINDOW_STYLE, size: [i32; 2], dp
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    // SAFETY: as estruturas só são preenchidas e a janela é nossa.
+    // SAFETY: the structures are only filled in and the window is ours.
     unsafe {
         AdjustWindowRectExForDpi(&mut outer, style, 0, 0, dpi);
-        // Sem dono, é o monitor principal.
+        // With no owner, it is the primary monitor.
         GetMonitorInfoW(
             MonitorFromWindow(owner, MONITOR_DEFAULTTOPRIMARY),
             &mut monitor,
@@ -605,7 +605,7 @@ pub fn center(window: HWND, owner: HWND, style: WINDOW_STYLE, size: [i32; 2], dp
     }
 }
 
-/// O canto de uma janela deste tamanho no meio de `area`, puxada de volta se passar de `screen`. Se ela for maior que o monitor, o que se vê é o começo, onde está o título.
+/// The corner of a window of this size in the middle of `area`, pulled back if it goes past `screen`. If it is bigger than the monitor, what is seen is the start, where the title is.
 fn middle(area: &RECT, screen: &RECT, [wide, tall]: [i32; 2]) -> [i32; 2] {
     let put = |from: i32, to: i32, first: i32, last: i32, size: i32| {
         (from + (to - from - size) / 2).min(last - size).max(first)
@@ -616,17 +616,17 @@ fn middle(area: &RECT, screen: &RECT, [wide, tall]: [i32; 2]) -> [i32; 2] {
     ]
 }
 
-/// Altura do texto. Vazio ele não ocupa nada, senão cobriria a barra de andamento, que fica no mesmo lugar.
+/// Height of the text. Empty it takes up nothing, otherwise it would cover the progress bar, which sits in the same place.
 fn body_height(is_empty: bool, tall: i32) -> i32 {
     if is_empty { 0 } else { tall - FOOT - BODY_TOP }
 }
 
-/// A altura da janela para um texto desta altura.
+/// The window's height for a text of this height.
 fn tall_for(body: i32) -> i32 {
     (BODY_TOP + body + FOOT).max(HEIGHT)
 }
 
-/// Desenha a barra em três pedaços que não se sobrepõem, para ela não piscar.
+/// Draws the bar in three pieces that do not overlap, so it does not flicker.
 fn draw_bar(dc: HDC, area: &RECT, p: &Palette, step: i32) {
     let room = area.right - area.left;
     let long = room / 4;
@@ -640,7 +640,7 @@ fn draw_bar(dc: HDC, area: &RECT, p: &Palette, step: i32) {
         if color != p.line || !p.is_system {
             return paint::fill(dc, &part, color);
         }
-        // No alto contraste o trilho é da cor do texto, e nela o destaque não aparece. Ele vira um fio, e o que anda é mais grosso.
+        // In high contrast the track is the color of the text, and the accent does not show on it. It becomes a thread, and what moves is thicker.
         let middle = (part.top + part.bottom) / 2;
         for (top, bottom, color) in [
             (part.top, middle, p.back),
@@ -662,7 +662,7 @@ fn draw_bar(dc: HDC, area: &RECT, p: &Palette, step: i32) {
     part(start, start + long, p.accent);
     part(start + long, area.right, p.line);
 }
-/// Vai de 0 a `end` e volta, sem parar.
+/// Goes from 0 to `end` and back, without stopping.
 fn swing(step: i32, end: i32) -> i32 {
     let end = end.max(1);
     let at = step.rem_euclid(2 * end);
@@ -670,7 +670,7 @@ fn swing(step: i32, end: i32) -> i32 {
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // SAFETY: o endereço guardado é o de um `State` que nunca é liberado. Antes de ele existir, o valor é nulo.
+    // SAFETY: the stored address is that of a `State` that is never freed. Before it exists, the value is null.
     unsafe {
         let state = (GetWindowLongPtrW(window, GWLP_USERDATA) as *const State).as_ref();
         if let Some(result) = state.and_then(|s| s.handle(message, w, l)) {
@@ -689,7 +689,7 @@ mod tests {
     use windows_sys::Win32::Graphics::Gdi::GetPixel;
 
     #[test]
-    fn erro_aparece_sem_o_numero() {
+    fn error_appears_without_the_number() {
         let error = io::Error::from_raw_os_error(5);
         let shown = explain(&error);
         assert!(!shown.is_empty() && !shown.contains("os error"), "{shown}");
@@ -697,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn janela_no_meio_da_outra_nao_sai_do_monitor() {
+    fn window_centered_on_another_stays_on_the_monitor() {
         let rect = |left, top, right, bottom| RECT {
             left,
             top,
@@ -710,7 +710,7 @@ mod tests {
         assert_eq!(at(rect(0, 0, 500, 300), [800, 500]), [0, 0]);
         assert_eq!(at(rect(1500, 700, 1920, 1040), [800, 500]), [1120, 540]);
         assert_eq!(at(screen, [2000, 1200]), [0, 0]);
-        // Um segundo monitor à esquerda do principal.
+        // A second monitor to the left of the primary one.
         let left = rect(-1280, 100, 0, 1084);
         assert_eq!(
             middle(&rect(-1280, 100, -900, 500), &left, [800, 500]),
@@ -719,22 +719,22 @@ mod tests {
     }
 
     #[test]
-    fn texto_vazio_nao_cobre_a_barra() {
+    fn empty_text_does_not_cover_the_bar() {
         assert!(BODY_TOP + body_height(true, HEIGHT) <= BAR_TOP);
         assert!(BODY_TOP + body_height(false, HEIGHT) > BAR_TOP);
     }
 
     #[test]
-    fn janela_cresce_so_se_o_texto_precisar() {
+    fn window_grows_only_if_the_text_needs_it() {
         assert_eq!(tall_for(20), HEIGHT);
         for body in [20, 152, 153, 400] {
             assert!(body_height(false, tall_for(body)) >= body, "{body}");
         }
     }
 
-    /// O instalador e o desinstalador trocam de página, e uma janela que mudasse de altura no meio pularia na tela.
+    /// The installer and the uninstaller switch pages, and a window that changed height midway would jump on the screen.
     #[test]
-    fn paginas_do_instalador_tem_todas_a_mesma_altura() {
+    fn installer_pages_all_have_the_same_height() {
         for t in crate::text::BOTH {
             let plans = [t.plan, t.update_plan].map(|plan| format!("{}\n\n{plan}", t.tagline));
             let pages = [
@@ -754,14 +754,14 @@ mod tests {
         }
     }
 
-    /// O Sobre precisa dizer o que o programa faz, e não só repetir a frase de entrada do instalador, sem virar uma página.
+    /// About has to say what the program does, and not just repeat the installer's opening sentence, without turning into a page.
     #[test]
-    fn sobre_apresenta_o_programa_e_cabe_na_janela() {
+    fn about_introduces_the_program_and_fits_the_window() {
         for t in crate::text::BOTH {
             let body = t.about_body.replace('*', "10.20.30");
             let parts: Vec<&str> = body.split("\n\n").collect();
             let [what, how, who] = parts[..] else {
-                panic!("três partes: {body}");
+                panic!("three parts: {body}");
             };
             assert!(what.len() > t.tagline.len(), "{what}");
             assert!(how.contains("Rust") && how.contains("internet"), "{how}");
@@ -774,14 +774,14 @@ mod tests {
         }
     }
 
-    /// A altura de um texto na largura da janela, em pixels de uma tela a 100%.
+    /// The height of a text at the window's width, in pixels of a screen at 100%.
     fn tall_of(body: &str, dpi: i32) -> i32 {
         let mut area = RECT {
             right: (WIDTH - TEXT_LEFT - EDGE) * dpi / 96,
             ..Default::default()
         };
         let units = wide(body);
-        // SAFETY: a folha é devolvida aqui, com a letra que tinha, e com DT_CALCRECT o texto só é medido.
+        // SAFETY: the device context is returned here, with the font it had, and with DT_CALCRECT the text is only measured.
         unsafe {
             let font = letter(dpi as u32, SCREEN_TEXT, false);
             let dc = GetDC(std::ptr::null_mut());
@@ -796,8 +796,8 @@ mod tests {
     }
 
     #[test]
-    fn pedaco_que_anda_se_ve_em_todos_os_temas() {
-        let both = [("escuro", DARK), ("claro", LIGHT)];
+    fn moving_piece_is_visible_in_every_theme() {
+        let both = [("dark", DARK), ("light", LIGHT)];
         on_paper(|dc| {
             for (name, p) in both.into_iter().chain(contrasts()) {
                 let area = RECT {
@@ -807,13 +807,13 @@ mod tests {
                     bottom: 14,
                 };
                 draw_bar(dc, &area, &p, 60);
-                // SAFETY: a chamada só lê um pixel da folha.
+                // SAFETY: the call only reads a pixel of the surface.
                 let at = |x, y| unsafe { GetPixel(dc, x, y) };
                 assert_eq!(at(80, 10), p.accent, "{name}");
                 for x in [30, 170] {
                     let got = contrast(at(80, 10), at(x, 10));
                     assert!(got >= 2.5, "{name}, {x}: {got:.2}");
-                    // O trilho também se vê, para se saber até onde ela vai.
+                    // The track can be seen too, so one knows how far it goes.
                     assert!((10..14).any(|y| at(x, y) != p.back), "{name}, {x}");
                 }
             }
@@ -821,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn barra_vai_e_volta_sem_sair_do_trilho() {
+    fn bar_goes_back_and_forth_without_leaving_the_track() {
         assert_eq!(
             [0, 10, 90, 100, 110, 200, 210].map(|n| swing(n, 100)),
             [0, 10, 90, 100, 90, 0, 10]

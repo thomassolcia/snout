@@ -1,6 +1,6 @@
-//! O que o painel de visualização mostra de um arquivo: a imagem, a página de um PDF ou o começo do texto.
+//! What the preview pane shows of a file: the image, the page of a PDF or the start of the text.
 //!
-//! Quem espera a vez e esquece os pedidos velhos é o `crate::reader`.
+//! `crate::reader` is what waits for the turn and forgets old requests.
 
 use crate::actions::with_zero;
 use crate::explorer::{is_away, with_com};
@@ -26,22 +26,22 @@ const MEDIA: GUID = GUID::from_u128(0x64440490_4c8b_11d1_8b70_080036b11a03);
 
 pub enum Body {
     Image(Image),
-    /// A página e quantas há.
+    /// The page and how many there are.
     Page(Image, u32, u32),
-    /// O começo do texto, e se ficou alguma coisa de fora.
+    /// The start of the text, and whether anything was left out.
     Text(Vec<u16>, bool),
     Icon(Option<Image>, Why),
 }
 
 pub struct Found {
     pub body: Body,
-    /// Largura e altura de uma imagem ou de um vídeo.
+    /// Width and height of an image or a video.
     pub sides: Option<(u32, u32)>,
-    /// A duração em segundos.
+    /// The duration in seconds.
     pub lasts: Option<u64>,
 }
 
-/// Lê o que der para mostrar. Pode demorar, e a thread precisa ter ligado o COM.
+/// Reads whatever can be shown. It may take long, and the thread must have started COM.
 fn load(wish: &Wish) -> Found {
     let row = &wish.row;
     let ending = extension(&row.name).to_ascii_lowercase();
@@ -54,7 +54,7 @@ fn load(wish: &Wish) -> Found {
         return bare(Why::Folder);
     }
     let path = with_zero(&row.path());
-    // SAFETY: o caminho termina em zero.
+    // SAFETY: the path ends in zero.
     let attributes = unsafe { GetFileAttributesW(path.as_ptr()) };
     if attributes == INVALID_FILE_ATTRIBUTES {
         return bare(Why::Unknown);
@@ -104,7 +104,7 @@ fn load(wish: &Wish) -> Found {
         );
     }
     let text = || {
-        // Por dentro é um texto, mas cheio de comandos de formatação.
+        // Inside it is a text, but full of formatting commands.
         let is_plain = ending != b"rtf";
         is_plain.then(|| start(&path)).flatten()
     };
@@ -112,7 +112,7 @@ fn load(wish: &Wish) -> Found {
         kind(row),
         Kind::Picture | Kind::Video | Kind::Audio | Kind::Archive
     );
-    // Um desenho em SVG não tem miniatura no Windows, e um código em TypeScript tem a extensão de um tipo de vídeo.
+    // An SVG drawing has no thumbnail on Windows, and TypeScript code has the extension of a video type.
     let body = if is_media {
         thumbnail(0).or_else(text)
     } else {
@@ -121,7 +121,7 @@ fn load(wish: &Wish) -> Found {
     body.map_or_else(|| bare(Why::Unknown), whole)
 }
 
-/// O começo de um arquivo de texto, ou `None` se ele não puder ser aberto ou não for texto.
+/// The start of a text file, or `None` if it can't be opened or isn't text.
 fn start(path: &[u16]) -> Option<Body> {
     let path = OsString::from_wide(&path[..path.len() - 1]);
     let file = std::fs::File::open(path).ok()?;
@@ -132,7 +132,7 @@ fn start(path: &[u16]) -> Option<Body> {
     Some(Body::Text(words(&raw)?, is_cut))
 }
 
-/// Os bytes de um arquivo de texto como o campo do Windows os quer, ou `None` se eles não forem de um texto. O fim pode estar cortado no meio de uma letra.
+/// The bytes of a text file as the Windows edit control wants them, or `None` if they don't belong to a text. The end may be cut in the middle of a letter.
 fn words(raw: &[u8]) -> Option<Vec<u16>> {
     let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let pairs = rest.as_chunks().0.iter();
@@ -149,7 +149,7 @@ fn words(raw: &[u8]) -> Option<Vec<u16>> {
     for unit in units {
         const RETURN: u16 = b'\r' as u16;
         const LINE: u16 = b'\n' as u16;
-        // O campo só muda de linha com os dois sinais juntos, e um zero encerraria o texto ali.
+        // The control only breaks a line with both characters together, and a zero would end the text there.
         match unit {
             LINE if before == RETURN => {}
             LINE | RETURN => out.extend([RETURN, LINE]),
@@ -161,7 +161,7 @@ fn words(raw: &[u8]) -> Option<Vec<u16>> {
     Some(out)
 }
 
-/// Texto com um byte ou mais por letra: UTF-8 ou, se não for, o alfabeto antigo deste Windows.
+/// Text with one byte or more per letter: UTF-8 or, if it isn't, this Windows's old code page.
 fn narrow(raw: &[u8]) -> Option<Vec<u16>> {
     if raw.iter().any(|b| is_odd(*b)) {
         return None;
@@ -176,18 +176,18 @@ fn narrow(raw: &[u8]) -> Option<Vec<u16>> {
     }
     let mut out = vec![0; raw.len()];
     let (from, room) = (raw.len() as i32, out.len() as i32);
-    // SAFETY: as duas pontas têm o tamanho informado, e nenhum alfabeto antigo gasta mais de uma unidade por byte.
+    // SAFETY: both ends have the size given, and no old code page uses more than one unit per byte.
     let len = unsafe { MultiByteToWideChar(CP_ACP, 0, raw.as_ptr(), from, out.as_mut_ptr(), room) };
     out.truncate(len as usize);
     (len > 0).then_some(out)
 }
 
-/// As medidas e a duração, como o Explorer as mostraria.
+/// The dimensions and the duration, as Explorer would show them.
 fn about(path: &[u16]) -> (Option<(u32, u32)>, Option<u64>) {
     type GetSmall = unsafe extern "system" fn(This, *const PROPERTYKEY, *mut u32) -> HRESULT;
     type GetLarge = unsafe extern "system" fn(This, *const PROPERTYKEY, *mut u64) -> HRESULT;
     let none = std::ptr::null_mut();
-    // SAFETY: o caminho termina em zero. As posições são as de IShellItem2 no shobjidl_core.h: GetUInt32 18 e GetUInt64 19.
+    // SAFETY: the path ends in zero. The positions are those of IShellItem2 in shobjidl_core.h: GetUInt32 18 and GetUInt64 19.
     unsafe {
         let item = Object::from(|o| SHCreateItemFromParsingName(path.as_ptr(), none, &ITEM, o));
         let Ok(item) = item else { return (None, None) };
@@ -204,7 +204,7 @@ fn about(path: &[u16]) -> (Option<(u32, u32)>, Option<u64>) {
             pid: 3,
         };
         let has_time = check(large(item.raw(), &key, &mut lasts)).is_ok();
-        // Em centésimos de milésimo de milésimo de segundo.
+        // In units of 100 nanoseconds.
         let lasts = lasts.div_ceil(10_000_000);
         let sides = sides(IMAGE).or_else(|| sides(VIDEO));
         (sides, (has_time && lasts > 0).then_some(lasts))
@@ -213,7 +213,7 @@ fn about(path: &[u16]) -> (Option<(u32, u32)>, Option<u64>) {
 
 pub type Reader = reader::Reader<Found>;
 
-/// `notify` é chamado de outra thread quando há o que buscar.
+/// `notify` is called from another thread when there is something to fetch.
 pub fn start_reader(notify: impl Fn() + Send + 'static) -> Reader {
     Reader::start(load, with_com, notify)
 }
@@ -230,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn texto_e_reconhecido_em_qualquer_alfabeto() {
+    fn text_is_recognized_in_any_encoding() {
         let same = "ação\r\nfim";
         assert_eq!(text("ação\nfim".as_bytes()).as_deref(), Some(same));
         assert_eq!(
@@ -242,24 +242,24 @@ mod tests {
         let big: Vec<u8> = wide.iter().flat_map(|u| u.to_be_bytes()).collect();
         assert_eq!(text(&little).as_deref(), Some(same));
         assert_eq!(text(&big).as_deref(), Some(same));
-        // O alfabeto de antes do UTF-8, em que cada letra é um byte.
+        // The code page from before UTF-8, in which each letter is one byte.
         let old = text(b"a\xE7\xE3o").unwrap();
         assert_eq!(old.chars().count(), 4);
         assert!(!old.contains('\u{FFFD}'));
     }
 
     #[test]
-    fn letra_cortada_no_fim_nao_estraga_o_texto() {
+    fn letter_cut_at_the_end_does_not_spoil_the_text() {
         let raw = "não há".as_bytes();
         assert_eq!(text(&raw[..raw.len() - 1]).as_deref(), Some("não h"));
     }
 
     #[test]
-    fn o_que_nao_e_texto_e_recusado() {
+    fn what_is_not_text_is_refused() {
         for raw in [&b"MZ\x90\x00\x03"[..], b"\x89PNG\r\n\x1a\n", b"ID3\x04\x00"] {
             assert_eq!(text(raw), None, "{raw:?}");
         }
-        // As cores do terminal passam.
+        // Terminal colors get through.
         assert!(text(b"\x1b[32mok\x1b[0m").is_some());
     }
 
@@ -298,7 +298,7 @@ mod tests {
         }
     }
 
-    /// Uma imagem azul em BMP, que o Windows sabe abrir.
+    /// A blue BMP image, which Windows can open.
     fn bitmap(wide: u32, tall: u32) -> Vec<u8> {
         let mut raw = b"BM".to_vec();
         let points = wide * tall * 4;
@@ -311,12 +311,12 @@ mod tests {
     }
 
     #[test]
-    fn cada_tipo_aparece_do_seu_jeito() {
+    fn each_type_shows_its_own_way() {
         let _com = Com::start();
         let folder = Folder::new("painel");
         let photo = load(&folder.wish("praia.bmp", &bitmap(400, 100)));
         let Body::Image(Image::Picture(picture)) = &photo.body else {
-            panic!("a imagem não apareceu");
+            panic!("the picture did not show");
         };
         assert_eq!((picture.wide, picture.tall), (120, 30));
         assert_eq!((photo.sides, photo.lasts), (Some((400, 100)), None));
@@ -324,7 +324,7 @@ mod tests {
         let note = load(&folder.wish("nota.txt", "olá\nmundo".as_bytes()));
         let hello: Vec<u16> = "olá\r\nmundo".encode_utf16().collect();
         assert!(matches!(&note.body, Body::Text(text, false) if *text == hello));
-        // A extensão é de vídeo, mas o que há dentro é código.
+        // The extension is that of a video, but what is inside is code.
         let code = load(&folder.wish("tela.ts", b"export const x = 1;"));
         assert!(matches!(code.body, Body::Text(_, false)));
         let long = load(&folder.wish("longo.log", &[b'a'; START + 1]));
@@ -332,7 +332,7 @@ mod tests {
 
         let why = |found: Found| match found.body {
             Body::Icon(icon, why) => (icon.is_some(), why),
-            _ => panic!("era para ser só o ícone"),
+            _ => panic!("it should be only the icon"),
         };
         let odd = folder.wish("dados.qualquercoisa", &[0, 1, 2, 3]);
         assert_eq!(why(load(&odd)), (true, Why::Unknown));
@@ -345,15 +345,15 @@ mod tests {
         assert_eq!(why(load(&inside)), (true, Why::Folder));
     }
 
-    /// Um arquivo que está só na nuvem não pode ser baixado por alguém ter passado por ele.
+    /// A file that is only in the cloud can't be downloaded just because someone passed over it.
     #[test]
-    fn arquivo_so_na_nuvem_nao_e_aberto() {
+    fn cloud_only_file_is_not_opened() {
         use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, SetFileAttributesW};
         let _com = Com::start();
         let folder = Folder::new("nuvem");
         let away = folder.wish("nota.txt", b"segredo");
         let path = with_zero(&away.row.path());
-        // SAFETY: o caminho termina em zero.
+        // SAFETY: the path ends in zero.
         assert_ne!(
             unsafe { SetFileAttributesW(path.as_ptr(), FILE_ATTRIBUTE_OFFLINE) },
             0

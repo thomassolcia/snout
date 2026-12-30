@@ -1,6 +1,6 @@
-//! Os menus: o que há em cada um, os atalhos e como cada linha aparece.
+//! The menus: what is in each one, the shortcuts and how each line appears.
 //!
-//! A ordem, os textos e os símbolos são os do Windows, em `window/menu.rs`. Só entra aqui o que já funciona no Linux: uma linha que nunca acende é pior que uma que falta.
+//! The order, the texts and the symbols are those of Windows, in `window/menu.rs`. Only what already works on Linux goes in here: a line that never lights up is worse than a missing one.
 
 use super::field::Typing;
 pub use super::line::ORDERS as ORDER_OF;
@@ -22,13 +22,13 @@ use snout::terms::What;
 use snout::text::{Text, plain, text};
 use snout::units::Units;
 
-/// O que se faz com os itens escolhidos.
+/// What is done with the chosen items.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Open,
     OpenWith,
     Reveal,
-    /// O terminal, na pasta do item ou dentro dele, se for uma.
+    /// The terminal, in the item's folder or inside it, if it is one.
     Terminal,
     Cut,
     Copy,
@@ -38,19 +38,19 @@ pub enum Action {
     CopyPath,
     CopyFolder,
     CopyStem,
-    /// As colunas da lista, com o título de cada uma, para colar numa planilha.
+    /// The columns of the list, with the title of each one, to paste into a spreadsheet.
     CopyTable,
-    /// Na área de trabalho.
+    /// On the desktop.
     Link,
     Rename,
     Dates,
-    /// Para a lixeira, e sem passar por ela.
+    /// To the Trash, and without going through it.
     Delete,
     Erase,
     Properties,
 }
 
-/// O que se pede ao tamanho do texto da lista.
+/// What is asked of the list's text size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Zoom {
     Larger,
@@ -61,78 +61,78 @@ pub enum Zoom {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     Act(Action),
-    /// Para o que está sendo copiado ou movido.
+    /// For what is being copied or moved.
     Halt,
     SelectAll,
     Invert,
     Only(Option<Kind>),
-    /// Um dos tamanhos ou das datas prontos, pela posição na lista de textos.
+    /// One of the ready-made sizes or dates, by its position in the list of texts.
     Limit(What, usize),
-    /// Só os arquivos com outro igual, ligado e desligado pelo próprio texto da busca.
+    /// Only the files with another like them, turned on and off by the search text itself.
     Repeated,
-    /// O texto dentro dos arquivos.
+    /// The text inside files.
     Inside,
-    /// Um jeito de comparar, para a busca inteira.
+    /// A way of comparing, for the whole search.
     Compare(Manner),
-    /// Repete uma busca guardada, contando da mais nova.
+    /// Repeats a saved search, counting from the newest.
     Again(usize),
     KeepHistory,
     ClearHistory,
-    /// Contar o que se abre, e esquecer o que já foi contado.
+    /// Counting what is opened, and forgetting what has already been counted.
     KeepRuns,
     ClearRuns,
     AddFavorite,
     RemoveFavorite,
-    /// A tela que dá nome e ordem aos favoritos, e a pasta de um deles, pela linha do menu que ela abre.
+    /// The screen that gives favorites their name and order, and the folder of one of them, by the menu line it opens.
     Organize,
     File(usize),
-    /// Abre um favorito, contando do primeiro guardado.
+    /// Opens a favorite, counting from the first one saved.
     Favorite(usize),
     Sort(Order),
     Descending(bool),
-    /// Uma coluna, pela posição.
+    /// A column, by position.
     Show(usize),
-    /// A tela das outras colunas.
+    /// The screen of the other columns.
     MoreColumns,
-    /// Como a lista mostra os itens.
+    /// How the list shows the items.
     As(Look),
-    /// O painel de visualização.
+    /// The preview pane.
     Preview,
     FilterBar,
-    /// Na frente das outras janelas, onde um programa pode pedir isso.
+    /// In front of the other windows, where a program can ask for that.
     OnTop,
     FullScreen,
     Search,
     Help,
     Options,
-    /// A tela dos discos do índice.
+    /// The screen of the disks of the index.
     Drives,
     Web,
-    /// A tela que troca as teclas.
+    /// The screen that changes the shortcuts.
     Shortcuts,
     About,
     NewWindow,
     Tab(Tabbing),
-    /// Guarda a lista num arquivo, e larga no meio a que está lendo colunas.
+    /// Saves the list to a file, and drops midway the one that is reading columns.
     Export,
     StopExport,
-    /// Mostra uma lista guardada.
+    /// Shows a saved list.
     OpenList,
     Exit,
-    /// O que se faz com o texto do campo.
+    /// What is done with the text of the field.
     Type(Typing),
     Colors(Theme),
     Text(Zoom),
-    /// Um jeito da janela que se liga e desliga.
+    /// A window behavior that can be turned on and off.
     Taste(Taste),
     Units(Units),
-    /// A tecla que abre o Snout de qualquer lugar.
+    /// The shortcut that opens Snout from anywhere.
     HotKey,
-    /// As pastas que ficam fora da busca.
+    /// The folders left out of the search.
     Without,
-    /// O que mudou por último.
+    /// What changed last.
     Latest,
-    /// Uma parte do modelo dos nomes, pela posição na lista de textos.
+    /// A part of the name template, by its position in the list of texts.
     Insert(usize),
 }
 
@@ -150,7 +150,7 @@ pub enum Sub {
     Filter,
     Size,
     Date,
-    /// As datas menos usadas e os atributos.
+    /// The less used dates and the attributes.
     Others,
     Created,
     Accessed,
@@ -159,14 +159,14 @@ pub enum Sub {
     History,
     Comparing,
     Columns,
-    /// O que mais dá para copiar de um item, além dele, do nome e do caminho.
+    /// What else can be copied from an item, besides itself, the name and the path.
     CopyMore,
     Theme,
     Text,
     List,
     Frame,
     Units,
-    /// As janelas e as abas.
+    /// Windows and tabs.
     Windows,
 }
 
@@ -286,11 +286,11 @@ const SEARCH: &[Entry] = &[
     Item(Without),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(About)];
-/// Os favoritos mudam, e o menu deles é montado na hora de abrir.
+/// Favorites change, so their menu is built when it opens.
 pub const BAR: [&[Entry]; 6] = [FILE, EDIT, VIEW, SEARCH, &[], HELP];
 pub const FAVORITES_IN_BAR: usize = 4;
 
-/// O botão direito em cima de um item.
+/// The right button on an item.
 pub const ITEM: &[Entry] = &[
     Item(Act(Action::Open)),
     Item(Act(Action::Reveal)),
@@ -313,7 +313,7 @@ pub const ITEM: &[Entry] = &[
     Line,
     Sub(Sub::Sort),
 ];
-/// O botão direito na área vazia.
+/// The right button on the empty area.
 pub const BACKGROUND: &[Entry] = &[
     Sub(Sub::Looks),
     Sub(Sub::Sort),
@@ -332,7 +332,7 @@ pub const WRITING: &[Entry] = &[
     Line,
     Item(Type(Typing::All)),
 ];
-/// O botão direito no texto do painel, que só se lê.
+/// The right button on the text of the pane, which is read-only.
 pub const READING: &[Entry] = &[Item(Type(Typing::Copy)), Line, Item(Type(Typing::All))];
 const SORT: &[Entry] = &[
     Item(Sort(Order::Name)),
@@ -349,7 +349,7 @@ const SORT: &[Entry] = &[
     Item(Descending(false)),
     Item(Descending(true)),
 ];
-/// O nome fica sempre: sem ele a lista não diz nada.
+/// The name always stays: without it the list says nothing.
 pub const SHOWN: &[Entry] = &[
     Item(Show(1)),
     Item(Show(2)),
@@ -363,7 +363,7 @@ pub const SHOWN: &[Entry] = &[
     Sub(Sub::Units),
     Item(MoreColumns),
 ];
-/// O que vem depois das buscas guardadas.
+/// What comes after the saved searches.
 const HISTORY: &[Entry] = &[
     Item(KeepHistory),
     Item(Command::Taste(Taste::Suggest)),
@@ -407,7 +407,7 @@ const ACCESSED: &[Entry] = &limits(What::Accessed);
 const SEEN: &[Entry] = &limits(What::Seen);
 const ATTRIBUTES: &[Entry] = &limits(What::Attributes);
 
-/// Um risco separa a linha que tira o limite das que põem um.
+/// A separator sets the line that removes the limit apart from those that set one.
 const fn limits(what: What) -> [Entry; 8] {
     let mut out = [Line; 8];
     out[0] = Item(Limit(what, 0));
@@ -419,7 +419,7 @@ const fn limits(what: What) -> [Entry; 8] {
     out
 }
 
-/// A linha do menu e o que ela escreve no campo de busca.
+/// The menu line and what it writes into the search field.
 pub fn limit(t: &Text, what: What, at: usize) -> (&'static str, &'static str) {
     match what {
         What::Size => t.sizes[at],
@@ -462,7 +462,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Repeated => t.repeated.0,
         Inside => t.inside.0,
         Compare(manner) => t.manners[manner as usize],
-        // O texto destas é a própria busca.
+        // The text of these is the search itself.
         Again(_) | Command::Favorite(_) | Command::File(_) => "",
         Insert(at) => t.rename_pieces[at].0,
         KeepHistory => t.keep_history,
@@ -513,7 +513,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
     }
 }
 
-/// Todos os que podem ter uma tecla, na ordem dos menus.
+/// All those that can have a shortcut, in menu order.
 pub fn places(t: &Text) -> Vec<Place<Command>> {
     fn walk(t: &Text, entries: &[Entry], path: &str, all: &mut Vec<Place<Command>>) {
         for entry in entries {
@@ -533,7 +533,7 @@ pub fn places(t: &Text) -> Vec<Place<Command>> {
     }
     let mut all = Vec::new();
     for (at, (title, entries)) in t.bar.into_iter().zip(BAR).enumerate() {
-        // O resto deste menu são os favoritos da pessoa.
+        // The rest of this menu is the user's favorites.
         let entries = if at == FAVORITES_IN_BAR {
             &[Item(AddFavorite), Item(Organize)]
         } else {
@@ -544,7 +544,7 @@ pub fn places(t: &Text) -> Vec<Place<Command>> {
     all
 }
 
-/// Os comandos que valem um por vez ganham uma bolinha, e os que se liga e desliga, um visto.
+/// Commands where only one applies at a time get a radio mark, and those that are turned on and off get a check mark.
 fn mark(command: Command) -> Mark {
     match command {
         Only(_)
@@ -569,7 +569,7 @@ fn mark(command: Command) -> Mark {
     }
 }
 
-/// As partes que o modelo dos nomes aceita.
+/// The parts the name template accepts.
 pub fn name_pieces() -> Vec<Piece> {
     let count = text().rename_pieces.len();
     let piece = |at: usize| Piece {
@@ -580,7 +580,7 @@ pub fn name_pieces() -> Vec<Piece> {
     (0..count).map(piece).collect()
 }
 
-/// As pastas em que um favorito pode ficar: fora de todas, em cada uma das que existem e numa nova.
+/// The folders a favorite can be in: outside all of them, in each of those that exist and in a new one.
 pub fn homes(folders: &[String], now: &str) -> Vec<Piece> {
     let t = text();
     let count = folders.len();
@@ -618,7 +618,7 @@ pub fn kind_symbol(kind: Option<Kind>) -> u16 {
     }
 }
 
-/// O símbolo de um comando, ou zero para os dos menus que não têm nenhum.
+/// The symbol of a command, or zero for those in menus that have none.
 fn symbol(command: Command) -> u16 {
     match command {
         Without => WITHOUT,
@@ -689,7 +689,7 @@ fn symbol(command: Command) -> u16 {
         Command::Text(Zoom::Larger) => sign::TEXT_UP,
         Command::Text(Zoom::Smaller) => sign::TEXT_DOWN,
         Command::Text(Zoom::Normal) => sign::TEXT_BACK,
-        // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
+        // The favorite's one depends on the filter it keeps. The others are in menus made only of choices, which already have the mark of what is in effect.
         Limit(..)
         | Again(_)
         | Compare(_)
@@ -711,7 +711,7 @@ fn symbol(command: Command) -> u16 {
     }
 }
 
-/// O título de um submenu, o símbolo dele e o que há dentro.
+/// The title of a submenu, its symbol and what is inside.
 fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
     match sub {
         Sub::Looks => (t.show_as, sign::VIEW, &VIEW[..4]),
@@ -733,25 +733,25 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::List => (t.list, sign::LIST, LIST),
         Sub::Frame => (t.frame, sign::FRAME, FRAME),
         Sub::Windows => (t.windows, sign::TABS, WINDOWS),
-        // Fica no menu das colunas, que não tem símbolos.
+        // It is in the columns menu, which has no symbols.
         Sub::Units => (t.unit, 0, UNITS),
     }
 }
 
-/// Os filtros por tipo, sem o resto do menu Pesquisar.
+/// The filters by type, without the rest of the Search menu.
 pub fn filters() -> &'static [Entry] {
     &SEARCH[2..][..9]
 }
 
-/// O que a janela sabe e o menu precisa mostrar.
+/// What the window knows and the menu has to show.
 pub trait State {
-    /// Se o comando pode ser usado agora e se já está valendo.
+    /// Whether the command can be used now and whether it is already in effect.
     fn state(&self, command: Command) -> (bool, bool);
-    /// Se ele existe nesta janela. Um que nunca funcionaria aqui não aparece.
+    /// Whether it exists in this window. One that would never work here does not show.
     fn has(&self, _: Command) -> bool {
         true
     }
-    /// A tecla dele, como nos menus.
+    /// Its shortcut, as in the menus.
     fn keys(&self, command: Command) -> String;
     fn history(&self) -> Vec<String>;
 }
@@ -805,7 +805,7 @@ fn note(line: &str, symbol: u16) -> Piece {
     }
 }
 
-/// Uma busca como linha de menu, onde o `&` marcaria uma letra e uma linha comprida demais sairia da tela.
+/// A search as a menu line, where `&` would mark a letter and a line that is too long would go off screen.
 fn as_line(search: &str) -> String {
     let mut line: String = search.chars().take(favorites::LONGEST_NAME).collect();
     if line.len() < search.len() {
@@ -814,7 +814,7 @@ fn as_line(search: &str) -> String {
     line.replace('&', "&&")
 }
 
-/// As buscas guardadas, da mais nova para a mais velha.
+/// The saved searches, from newest to oldest.
 pub fn past(state: &dyn State) -> Vec<Piece> {
     let searches = state.history();
     let mut out: Vec<Piece> = searches
@@ -834,7 +834,7 @@ pub fn past(state: &dyn State) -> Vec<Piece> {
     out
 }
 
-/// Os favoritos, com os de uma pasta num submenu.
+/// The favorites, with those of a folder in a submenu.
 pub fn starred(state: &dyn State, is_starred: bool, all: Option<Vec<Favorite>>) -> Vec<Piece> {
     let t = text();
     let change = if is_starred {
@@ -927,9 +927,9 @@ mod tests {
         all
     }
 
-    /// O pedido foi de quem usa: num menu com símbolos, uma linha sem nada na frente parece defeito.
+    /// The request came from users: in a menu with symbols, a line with nothing in front looks like a defect.
     #[test]
-    fn ou_todas_as_linhas_tem_simbolo_ou_nenhuma() {
+    fn either_every_line_has_a_symbol_or_none_does() {
         for menu in menus() {
             every(&menu, &mut |pieces| {
                 let lines = || pieces.iter().filter(|piece| !piece.is_rule());
@@ -941,7 +941,7 @@ mod tests {
     }
 
     #[test]
-    fn todo_simbolo_tem_desenho() {
+    fn every_symbol_has_a_drawing() {
         for menu in menus() {
             every(&menu, &mut |pieces| {
                 for piece in pieces.iter().filter(|piece| piece.symbol != 0) {
@@ -952,22 +952,22 @@ mod tests {
     }
 
     #[test]
-    fn letras_dos_menus_nao_se_repetem() {
+    fn menu_letters_do_not_repeat() {
         for menu in menus() {
             every(&menu, &mut |pieces| {
                 let mut seen = HashSet::new();
                 for piece in pieces {
                     if let Some(letter) = piece.letter() {
-                        assert!(seen.insert(letter), "{letter} em {}", piece.label);
+                        assert!(seen.insert(letter), "{letter} in {}", piece.label);
                     }
                 }
             });
         }
     }
 
-    /// O teste de cima só vê a língua de quem o roda.
+    /// The test above only sees the language of whoever runs it.
     #[test]
-    fn letras_nao_se_repetem_em_nenhuma_lingua() {
+    fn letters_do_not_repeat_in_any_language() {
         fn check(t: &Text, entries: &[Entry]) {
             let mut seen = HashSet::new();
             for entry in entries {
@@ -985,7 +985,7 @@ mod tests {
                     ..Piece::default()
                 };
                 if let Some(letter) = piece.letter() {
-                    assert!(seen.insert(letter), "{letter} em {line}");
+                    assert!(seen.insert(letter), "{letter} in {line}");
                 }
             }
         }
@@ -1000,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn riscos_so_ficam_entre_linhas() {
+    fn separators_only_sit_between_lines() {
         for menu in menus() {
             every(&menu, &mut |pieces| {
                 let is_rule = |piece: Option<&Piece>| piece.is_none_or(Piece::is_rule);
@@ -1011,7 +1011,7 @@ mod tests {
     }
 
     #[test]
-    fn busca_comprida_nao_sai_da_tela() {
+    fn long_search_does_not_go_off_screen() {
         let past = past(&Anything);
         assert!(past[1].label.chars().count() <= favorites::LONGEST_NAME + 1);
         assert_eq!(

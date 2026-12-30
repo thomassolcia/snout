@@ -1,10 +1,10 @@
-//! O que a tela dos favoritos mostra, linha por linha, e até onde cada uma anda.
+//! What the favorites screen shows, line by line, and how far each one can move.
 
 use crate::favorites::Favorite;
 use snout::kind::Kind;
 use snout::text::{Text, plain};
 
-/// A posição de cada filtro nos textos e na barra: primeiro "Tudo", depois os tipos.
+/// The position of each filter in the texts and in the bar: first "All", then the kinds.
 pub fn filter_place(kind: Option<Kind>) -> usize {
     kind.map_or(0, |kind| kind as usize + 1)
 }
@@ -13,7 +13,7 @@ pub fn filter_name(t: &Text, kind: Option<Kind>) -> String {
     plain(t.filters[filter_place(kind)])
 }
 
-/// Como o favorito se chama: o nome que a pessoa deu ou a própria busca. Um que é só o filtro tem o nome dele.
+/// What the favorite is called: the name the user gave or the search itself. One that is only the filter takes its name.
 pub fn title(t: &Text, this: &Favorite) -> String {
     let title = [&this.name, &this.search]
         .into_iter()
@@ -21,21 +21,21 @@ pub fn title(t: &Text, this: &Favorite) -> String {
     title.map_or_else(|| filter_name(t, this.kind), String::clone)
 }
 
-/// O filtro, se o título já não for ele.
+/// The filter, unless the title already is it.
 pub fn filter(t: &Text, this: &Favorite) -> Option<String> {
     let is_said = this.name.is_empty() && this.search.is_empty();
     let kind = this.kind.filter(|_| !is_said);
     kind.map(|kind| filter_name(t, Some(kind)))
 }
 
-/// O que o título não diz: a busca, se ele for um nome, e o filtro.
+/// What the title does not say: the search, if the title is a name, and the filter.
 pub fn detail(t: &Text, this: &Favorite) -> String {
     let search = (!this.name.is_empty() && !this.search.is_empty()).then(|| this.search.clone());
     let parts: Vec<String> = search.into_iter().chain(filter(t, this)).collect();
     parts.join(" · ")
 }
 
-/// Uma linha da lista, com o lugar do favorito dela. A de uma pasta fica em cima dos favoritos que estão nela, e o lugar é o do primeiro.
+/// A line of the list, with the place of its favorite. A folder's line sits above the favorites in it, and its place is that of the first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Row {
     Folder(usize),
@@ -49,7 +49,7 @@ impl Row {
     }
 }
 
-/// `all` já vem com os de cada pasta juntos.
+/// `all` already comes with those of each folder together.
 pub fn rows(all: &[Favorite]) -> Vec<Row> {
     let mut rows = Vec::with_capacity(all.len());
     let mut at = 0;
@@ -63,7 +63,7 @@ pub fn rows(all: &[Favorite]) -> Vec<Row> {
     rows
 }
 
-/// Se a linha pode subir e se pode descer. Um favorito de uma pasta só anda dentro dela.
+/// Whether the line can move up and whether it can move down. A favorite in a folder only moves inside it.
 pub fn ways(all: &[Favorite], row: Row) -> [bool; 2] {
     let at = row.place();
     let mut start = 0;
@@ -82,7 +82,7 @@ pub fn ways(all: &[Favorite], row: Row) -> [bool; 2] {
     [false; 2]
 }
 
-/// Onde este favorito está agora, ou a pasta dele.
+/// Where this favorite, or its folder, is now.
 pub fn find(all: &[Favorite], this: &Favorite, is_folder: bool) -> Option<Row> {
     let at = all.iter().position(|old| old.is_same(this))?;
     let first = all.iter().position(|old| old.is_beside(&all[at]));
@@ -92,14 +92,14 @@ pub fn find(all: &[Favorite], this: &Favorite, is_folder: bool) -> Option<Row> {
     })
 }
 
-/// As pastas que existem, na ordem em que aparecem.
+/// The folders that exist, in the order they appear.
 pub fn folders(all: &[Favorite]) -> Vec<String> {
     let groups = all.chunk_by(Favorite::is_beside);
     let names = groups.map(|group| &group[0].folder);
     names.filter(|name| !name.is_empty()).cloned().collect()
 }
 
-/// Se já há outra pasta com o nome que esta passaria a ter.
+/// Whether there is already another folder with the name this one would take.
 pub fn is_taken(all: &[Favorite], this: &Favorite, name: &str) -> bool {
     let new = Favorite {
         folder: name.trim().to_owned(),
@@ -109,7 +109,7 @@ pub fn is_taken(all: &[Favorite], this: &Favorite, name: &str) -> bool {
     all.iter().any(is_other)
 }
 
-/// Um nome que nenhuma pasta tem ainda.
+/// A name no folder has yet.
 pub fn new_folder(t: &Text, all: &[Favorite]) -> String {
     let is_free = |name: &String| all.iter().all(|this| this.folder != *name);
     let first = std::iter::once(t.new_folder_name.to_owned());
@@ -117,7 +117,7 @@ pub fn new_folder(t: &Text, all: &[Favorite]) -> String {
     names.find(is_free).unwrap_or_default()
 }
 
-/// A linha como um leitor de tela a diz.
+/// The line as a screen reader says it.
 pub fn spoken(t: &Text, all: &[Favorite], row: Row) -> String {
     let folder = |this: &Favorite| t.folder_row.replace('*', &this.folder);
     let this = &all[row.place()];
@@ -138,7 +138,7 @@ mod tests {
     use snout::text::BOTH;
 
     #[test]
-    fn leitor_de_tela_ouve_o_nome_e_o_que_ele_procura() {
+    fn screen_reader_hears_the_name_and_what_it_searches() {
         for t in BOTH {
             let of = |this: &Favorite| spoken(t, std::slice::from_ref(this), Row::One(0));
             let mut this = Favorite::new("fotos & praia", Some(Kind::Picture)).unwrap();
@@ -149,7 +149,7 @@ mod tests {
             assert_eq!(of(&this), line);
             let plain = Favorite::new("contrato", None).unwrap();
             assert_eq!(of(&plain), "contrato");
-            // Quem não vê a linha mais para dentro precisa ouvir de que pasta ela é.
+            // Someone who cannot see that the line is indented needs to hear which folder it is in.
             this.folder = "2025".into();
             let folder = spoken(t, std::slice::from_ref(&this), Row::Folder(0));
             assert!(folder.ends_with("2025") && folder != "2025");
@@ -166,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn pasta_ganha_uma_linha_em_cima_dos_favoritos_dela() {
+    fn folder_gets_a_line_above_its_favorites() {
         let all = all(&["", "a", "a", "", "b"]);
         let expected = [
             Row::One(0),
@@ -182,7 +182,7 @@ mod tests {
         for (row, can) in expected.into_iter().zip([
             [false, true],
             [true, true],
-            // Dentro da pasta, só até as pontas dela.
+            // Inside the folder, only up to its ends.
             [false, true],
             [true, false],
             [true, true],
@@ -194,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn pasta_nova_nao_repete_nome() {
+    fn new_folder_does_not_repeat_a_name() {
         for t in BOTH {
             let first = new_folder(t, &[]);
             assert_eq!(first, t.new_folder_name);
@@ -205,16 +205,16 @@ mod tests {
     }
 
     #[test]
-    fn linha_e_achada_depois_de_mudar_de_lugar() {
+    fn line_is_found_after_moving() {
         let all = all(&["", "a", "a", "b"]);
         assert_eq!(find(&all, &all[2], false), Some(Row::One(2)));
         assert_eq!(find(&all, &all[2], true), Some(Row::Folder(1)));
-        // Quem não está em pasta nenhuma não tem a linha de uma.
+        // One that is in no folder has no folder line.
         assert_eq!(find(&all, &all[0], true), Some(Row::One(0)));
         let gone = Favorite::new("outro", None).unwrap();
         assert_eq!(find(&all, &gone, false), None);
         assert_eq!(folders(&all), ["a", "b"]);
-        // Maiúsculas não fazem outra pasta, e o próprio nome dela não está tomado.
+        // Capitals do not make another folder, and its own name is not taken.
         assert!(is_taken(&all, &all[1], " B "));
         assert!(!is_taken(&all, &all[1], "A") && !is_taken(&all, &all[1], "c"));
     }

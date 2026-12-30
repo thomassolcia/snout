@@ -1,4 +1,4 @@
-//! A conta demorada da senha, que é o PBKDF2 com o SHA-256. O Windows tem a dele, e no Linux ela mora em bibliotecas que nem todo computador traz.
+//! The slow computation of the password, which is PBKDF2 with SHA-256. Windows has its own, and on Linux it lives in libraries not every computer has.
 
 use crate::property::hash::{BLOCK, START, sha256};
 
@@ -10,7 +10,7 @@ fn bytes(words: [u32; 8]) -> [u8; 32] {
     out
 }
 
-/// Termina a conta de um texto que já teve os primeiros `before` bytes somados em `state`.
+/// Finishes the computation of a text whose first `before` bytes have already been added into `state`.
 fn finish(mut state: [u32; 8], before: usize, rest: &[u8]) -> [u32; 8] {
     let bits = (before + rest.len()) as u64 * 8;
     let mut text = [rest, &[0x80]].concat();
@@ -29,7 +29,7 @@ pub fn stretch(password: &[u8], salt: &[u8], rounds: u32) -> [u8; 32] {
     } else {
         key[..password.len()].copy_from_slice(password);
     }
-    // Cada volta soma dois textos que começam por um bloco feito da senha, sempre os mesmos. Calculados uma vez só, a volta fica com a metade do trabalho.
+    // Each round adds two texts that start with a block made from the password, always the same ones. Computed just once, the round is left with half the work.
     let halves = [0x36, 0x5C].map(|mark| {
         let mut state = START;
         sha256(&mut state, &key.map(|byte| byte ^ mark));
@@ -38,7 +38,7 @@ pub fn stretch(password: &[u8], salt: &[u8], rounds: u32) -> [u8; 32] {
     let first = finish(halves[0], BLOCK, &[salt, &1u32.to_be_bytes()].concat());
     let mut turn = finish(halves[1], BLOCK, &bytes(first));
     let mut out = turn;
-    // Daqui em diante cada texto é o bloco da senha e 32 bytes, e o fim dele é sempre igual.
+    // From here on each text is the password block and 32 bytes, and its end is always the same.
     let mut block = [0; BLOCK];
     block[32] = 0x80;
     block[BLOCK - 8..].copy_from_slice(&((BLOCK as u64 + 32) * 8).to_be_bytes());
@@ -59,9 +59,9 @@ pub fn stretch(password: &[u8], salt: &[u8], rounds: u32) -> [u8; 32] {
 mod tests {
     use super::*;
 
-    /// Resultados do OpenSSL, com senhas de tamanhos em volta de um bloco, que é onde a conta muda de jeito.
+    /// Results from OpenSSL, with passwords of sizes around one block, which is where the computation changes its way.
     #[test]
-    fn conta_da_senha_bate_com_a_de_outro_programa() {
+    fn password_computation_matches_another_programs() {
         for (len, wanted) in [
             (
                 8,
@@ -90,10 +90,10 @@ mod tests {
         }
     }
 
-    /// Uma senha criada num sistema tem de abrir no outro.
+    /// A password created on one system has to open on the other.
     #[cfg(windows)]
     #[test]
-    fn conta_da_senha_e_a_mesma_do_windows() {
+    fn password_computation_is_the_same_as_windows() {
         let text: String = ('!'..='~').cycle().take(130).collect();
         for len in 0..text.len() {
             let (password, salt) = (&text[..len], &text.as_bytes()[len / 2..]);

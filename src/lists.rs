@@ -1,14 +1,14 @@
-//! Listas de textos, guardadas junto das preferências: o histórico, os favoritos e as pastas fora da busca.
+//! Lists of texts, kept next to the preferences: the history, the favorites and the folders excluded from the search.
 
 use crate::protocol::{MAX_WITHOUT, MAX_WITHOUT_TEXT};
 use crate::shelf;
 pub use crate::shelf::{load, save};
 use std::io;
 
-/// Onde ficam as pastas que a pessoa não quer ver nas buscas.
+/// Where the folders the user does not want to see in searches are kept.
 pub const EXCLUDED: &str = "Excluded";
 
-/// Elas, na ordem em que foram tiradas da busca. O serviço recusa uma lista maior que o limite, e aí nenhuma busca funcionaria.
+/// Those folders, in the order they were taken out of the search. The service refuses a list over the limit, and then no search would work.
 pub fn excluded(key: &str) -> io::Result<Vec<String>> {
     let mut folders = load(key, EXCLUDED)?;
     folders.truncate(MAX_WITHOUT);
@@ -18,12 +18,12 @@ pub fn excluded(key: &str) -> io::Result<Vec<String>> {
     Ok(folders)
 }
 
-/// O texto numa linha só e sem espaços sobrando nas pontas.
+/// The text on a single line and without extra spaces at the ends.
 pub fn tidy(text: &str) -> String {
     text.replace(char::is_control, " ").trim().to_owned()
 }
 
-/// Um lugar para guardar listas só de um teste, que some com ele. Não fica atrás de `cfg(test)` porque os testes da janela também a usam, e para eles esta é uma biblioteca comum.
+/// A place to keep lists for a test only, which goes away with it. It is not behind `cfg(test)` because the window's tests use it too, and to them this is an ordinary library.
 pub struct TestKey(pub String);
 
 impl TestKey {
@@ -34,7 +34,7 @@ impl TestKey {
         )))
     }
 
-    /// Põe em `name` alguma coisa que não é uma lista.
+    /// Puts something that is not a list in `name`.
     pub fn spoil(&self, name: &str) {
         shelf::spoil(&self.0, name).unwrap();
     }
@@ -51,7 +51,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lista_guardada_vai_e_volta() {
+    fn saved_list_round_trips() {
         let key = TestKey::new("lista");
         assert_eq!(load(&key.0, "A").unwrap(), [""; 0]);
         save(&key.0, "A", &[]).unwrap();
@@ -69,14 +69,14 @@ mod tests {
     }
 
     #[test]
-    fn o_que_nao_e_lista_da_erro_em_vez_de_parecer_vazio() {
+    fn what_is_not_a_list_errors_instead_of_looking_empty() {
         let key = TestKey::new("estragada");
         key.spoil("A");
         assert!(load(&key.0, "A").is_err());
     }
 
     #[test]
-    fn texto_vira_uma_linha_so() {
+    fn text_becomes_a_single_line() {
         assert_eq!(tidy("  foto\tpraia\r\n"), "foto praia");
         assert_eq!(tidy("a\0b"), "a b");
         assert_eq!(tidy(" \t "), "");

@@ -1,6 +1,6 @@
-//! A tela dos discos: quais estão na busca, tirar um inteiro, pôr de volta e ler todos de novo.
+//! The screen of the disks: which ones are in the search, taking one out entirely, putting it back and reading all of them again.
 //!
-//! O índice é de todos os usuários do computador, então quem muda é o serviço, e ele só atende um administrador. Esta janela não é um: ela pede ao Windows para abrir o `snout-service` com esse direito, e é aí que aparece a confirmação.
+//! The index belongs to all users of the computer, so the service is what changes it, and it only obeys an administrator. This window is not one: it asks Windows to open `snout-service` with that right, and that is when the confirmation appears.
 
 use super::errand::{ARRIVED, Errands};
 use super::form::{Form, Letter, Screen, TOP, list_tall};
@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Medidas em pixels de uma tela a 100%. Cada parte começa onde a de cima acaba.
+/// Measures in pixels of a screen at 100%. Each part starts where the one above ends.
 const WIDTH: i32 = ORGANIZE_WIDE;
 const ROOM: i32 = WIDTH - EDGE * 2;
 const LIST_WIDTH: i32 = ROOM - BUTTON_WIDTH - SMALL;
@@ -36,17 +36,17 @@ const CLOSE_TOP: i32 = NEWS_TOP + LINE + LARGE;
 const HEIGHT: i32 = CLOSE_TOP + BUTTON + EDGE;
 const _: () = assert!(BUTTON * 2 + SMALL <= LIST_TALL);
 
-/// Número de cada controle nos avisos do Windows.
+/// Number of each control in the Windows notices.
 const LIST: usize = 1;
 const TURN: usize = 2;
 const AGAIN: usize = 3;
 const CLOSE: usize = 4;
-/// De quanto em quanto tempo perguntar como os discos estão.
+/// How often to ask how the disks are.
 const LOOK: u32 = 1000;
 
 enum Answer {
     Drives(io::Result<Vec<Drive>>),
-    /// O que o administrador mandou fazer acabou.
+    /// What the administrator was told to do is done.
     Altered(io::Result<()>),
 }
 
@@ -55,21 +55,21 @@ struct Drives<'a> {
     form: Form,
     notes: [HWND; 2],
     list: HWND,
-    /// Tira o disco escolhido da busca ou o põe de volta.
+    /// Takes the selected disk out of the search or puts it back.
     turn: HWND,
     again: HWND,
     news: HWND,
     close: HWND,
     all: RefCell<Vec<Drive>>,
     errands: Errands<Answer>,
-    /// O que foi pedido ao administrador e ainda não acabou.
+    /// What was asked of the administrator and has not finished yet.
     asked: Cell<Option<Alter>>,
-    /// O que dizer no lugar da lista vazia.
+    /// What to say in place of the empty list.
     empty: Cell<&'static str>,
 }
 
 impl App {
-    /// Abre a tela por cima desta janela e só volta quando ela fecha.
+    /// Opens the screen on top of this window and only returns when it closes.
     pub fn drives(&self, owner: HWND) {
         super::warn_if(Drives::show(self, owner).is_err());
     }
@@ -77,7 +77,7 @@ impl App {
 
 fn find() -> io::Result<Vec<Drive>> {
     let about = |info: DiskInfo| {
-        // Um disco trancado pode não dizer nada, e continua na lista só com a letra.
+        // A locked disk may say nothing, and stays on the list with just the letter.
         let (label, system) = about(info.letter).unwrap_or_default();
         let title = format!("{}: {label}", info.letter);
         Drive {
@@ -90,12 +90,12 @@ fn find() -> io::Result<Vec<Drive>> {
     Ok(disks.into_iter().map(about).collect())
 }
 
-/// O nome que a pessoa deu ao disco e o sistema de arquivos dele.
+/// The name the user gave the disk and its file system.
 fn about(letter: char) -> Option<(String, String)> {
     let root = wide(&format!("{letter}:\\"));
     let (mut label, mut system) = ([0u16; 64], [0u16; 16]);
     let none = std::ptr::null_mut::<u32>();
-    // SAFETY: o caminho termina em zero, e cada tamanho informado é o do buffer. O resto não interessa e vai nulo.
+    // SAFETY: the path ends in zero, and each size given is that of the buffer. The rest does not matter and goes in null.
     let ok = unsafe {
         GetVolumeInformationW(
             root.as_ptr(),
@@ -115,7 +115,7 @@ fn about(letter: char) -> Option<(String, String)> {
     (ok != 0).then(|| (read(&label), read(&system)))
 }
 
-/// O que o `snout-service` recebe na linha de comando.
+/// What `snout-service` receives on the command line.
 fn arguments(alter: Alter) -> String {
     match alter {
         Alter::LeaveOut(serial) => format!("leave-out {serial:08X}"),
@@ -128,7 +128,7 @@ impl<'a> Drives<'a> {
     fn show(app: &'a App, owner: HWND) -> io::Result<()> {
         let t = text();
         let form = Form::new::<Drives>(w!("snout_drives"), t.drives_title, owner, [WIDTH, HEIGHT])?;
-        // A ordem de criação é a do Tab, e o leitor de tela dá à lista o nome do rótulo que vem antes dela.
+        // The order of creation is that of Tab, and the screen reader gives the list the name of the label that comes before it.
         let drives = Drives {
             app,
             notes: t.drives_notes.map(|note| form.line(note)),
@@ -146,7 +146,7 @@ impl<'a> Drives<'a> {
         Form::prepare(&drives);
         drives.fill(Vec::new());
         drives.errands.start(|| Answer::Drives(find()));
-        // SAFETY: a janela é nossa, e o despertador some com ela.
+        // SAFETY: the window is ours, and the timer goes away with it.
         unsafe { SetTimer(drives.form.window, LIST, LOOK, None) };
         Form::run(&drives, drives.close);
         Ok(())
@@ -174,10 +174,10 @@ impl<'a> Drives<'a> {
         send(self.list, WM_SETREDRAW, 1, 0);
         let is_empty = all.is_empty();
         self.all.replace(all);
-        // SAFETY: a lista e o botão são nossos.
+        // SAFETY: the list and the button are ours.
         unsafe {
             ShowWindow(self.list, if is_empty { SW_HIDE } else { SW_SHOWNA });
-            // A lista nasce vazia, e o teclado só pode ir para ela agora.
+            // The list starts empty, and the keyboard can only go to it now.
             if is_first && !is_empty && GetFocus() == self.close {
                 SetFocus(self.list);
             }
@@ -187,7 +187,7 @@ impl<'a> Drives<'a> {
         repaint(self.list);
     }
 
-    /// Acerta os botões com o disco escolhido e com o que estiver em andamento.
+    /// Sets the buttons according to the selected disk and to whatever is in progress.
     fn picked(&self) {
         let (t, all) = (text(), self.all.borrow());
         let chosen = self.chosen();
@@ -196,7 +196,7 @@ impl<'a> Drives<'a> {
         let label = to_utf16(if is_out { t.drives_put } else { t.take }.as_bytes());
         if paint::label(self.turn) != label {
             let label = wide(&String::from_utf16_lossy(&label));
-            // SAFETY: o botão é nosso e o texto termina em zero.
+            // SAFETY: the button is ours and the text ends in zero.
             unsafe { SetWindowTextW(self.turn, label.as_ptr()) };
         }
         let is_free = self.asked.get().is_none();
@@ -232,7 +232,7 @@ impl<'a> Drives<'a> {
     }
 
     fn look(&self) {
-        // Com a confirmação do Windows aberta, um pedido novo tomaria o lugar da resposta dela.
+        // With the Windows confirmation open, a new request would take the place of its answer.
         if self.asked.get().is_none() {
             self.errands.start(|| Answer::Drives(find()));
         }
@@ -253,7 +253,7 @@ impl<'a> Drives<'a> {
                     Ok(()) => {
                         let line = alter.map_or("", |alter| drives::done(t, alter));
                         self.form.tell(self.news, line, false);
-                        // A lista atrás ainda tem, ou ainda não tem, o que mudou.
+                        // The list behind still has, or does not yet have, what changed.
                         self.app.search();
                     }
                     Err(error) if setup::was_refused(&error) => {
@@ -281,7 +281,7 @@ impl<'a> Drives<'a> {
         let words = to_utf16(self.empty.get().as_bytes());
         let empty = self.all.borrow().is_empty().then_some(&words[..]);
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the device context is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, self.form.palette.get().back);
@@ -290,7 +290,7 @@ impl<'a> Drives<'a> {
         }
     }
 
-    /// O disco, o sistema de arquivos e como ele está.
+    /// The disk, the file system and how it is doing.
     fn draw_drive(&self, item: &DRAWITEMSTRUCT) {
         let all = self.all.borrow();
         let Some(drive) = all.get(item.itemID as usize) else {
@@ -316,7 +316,7 @@ impl<'a> Drives<'a> {
         let gap = s(SMALL);
         let standing_left = area.right - s(STANDING_WIDE);
         let system_left = standing_left - s(SYSTEM_WIDE);
-        // Um disco fora da busca fica apagado, como o que há nele.
+        // A disk out of the search is dimmed, like what is in it.
         let color = if drive.is_out() { muted } else { front };
         write(area.left, system_left - gap, &drive.title, color);
         write(system_left, standing_left - gap, &drive.system, muted);
@@ -333,7 +333,7 @@ impl Screen for Drives<'_> {
     fn arrange(&self) {
         let s = |n| self.form.scale(n);
         let place = |window, left, top, wide, tall| {
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { MoveWindow(window, left, top, wide, tall, 0) };
         };
         for (at, note) in self.notes.into_iter().enumerate() {
@@ -351,7 +351,7 @@ impl Screen for Drives<'_> {
     fn key(&self, message: &MSG) -> bool {
         let is_down = message.message == WM_KEYDOWN;
         let is_take = is_down && message.wParam as VIRTUAL_KEY == VK_DELETE;
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let can = unsafe { IsWindowEnabled(self.turn) } != 0;
         let all = self.all.borrow();
         let next = self.chosen().and_then(|at| turn(&all, at));
@@ -378,7 +378,7 @@ impl Screen for Drives<'_> {
             ARRIVED => self.arrived(),
             WM_PAINT => self.paint(),
             WM_DRAWITEM => {
-                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar, que aqui é sempre uma linha da lista.
+                // SAFETY: in this message `l` points to the description of what to draw, which here is always a row of the list.
                 self.draw_drive(unsafe { &*(l as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
@@ -395,7 +395,7 @@ mod tests {
     use snout::text::BOTH;
 
     #[test]
-    fn textos_cabem_na_tela() {
+    fn texts_fit_on_the_screen() {
         let ruler = Ruler::new();
         for t in BOTH {
             let lines = [
@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn disco_do_sistema_diz_o_que_e() {
+    fn system_disk_says_what_it_is() {
         let system = std::env::var("SystemDrive").unwrap();
         assert_eq!(about(system.chars().next().unwrap()).unwrap().1, "NTFS");
         assert_eq!(about('?'), None);

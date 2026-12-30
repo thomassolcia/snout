@@ -1,6 +1,6 @@
-//! Com o que uma janela ou uma aba começa: a busca, o filtro e a ordem.
+//! What a window or a tab starts with: the search, the filter and the order.
 //!
-//! Todas as janelas ficam no mesmo processo, porque uma a mais ali custa perto de 0,1 MB, e num processo só dela custaria outra vez os 4,4. Então quem abre o Snout de novo só entrega o pedido ao que já está aberto e termina.
+//! All windows stay in the same process, because one more there costs about 0.1 MB, and in a process of its own it would cost the 4.4 all over again. So whoever opens Snout again only hands the request to the one already open and exits.
 
 use snout::kind::Kind;
 use snout::pipe::wide;
@@ -15,15 +15,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, WM_COPYDATA,
 };
 
-/// Diz que o WM_COPYDATA traz um destes, e não a resposta do seletor de pastas.
+/// Says that the WM_COPYDATA carries one of these, and not the answer of the folder picker.
 const MARK: usize = 0x534E_5354;
-/// Quanto esperar pela janela que já está aberta, em milissegundos.
+/// How long to wait for the window already open, in milliseconds.
 const PATIENCE: u32 = 3000;
 
-/// Onde a busca aparece quando já há uma janela aberta.
+/// Where the search shows up when there is already an open window.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Place {
-    /// No lugar da que está lá.
+    /// In place of the one that is there.
     #[default]
     Here,
     Tab,
@@ -38,17 +38,17 @@ impl Place {
 pub struct Start {
     pub text: String,
     pub kind: Option<Kind>,
-    /// Sem nenhuma, vale a última que a pessoa usou.
+    /// Without one, the last one the user used applies.
     pub order: Option<(Order, bool)>,
-    /// A propriedade que ordena a lista no lugar de `order`, e se é da maior para a menor.
+    /// The property that sorts the list instead of `order`, and whether it goes from largest to smallest.
     pub by: Option<(String, bool)>,
     pub place: Place,
-    /// Já com a tela de opções aberta.
+    /// With the options screen already open.
     pub options: bool,
 }
 
 impl Start {
-    /// Uma janela nova, sem busca nenhuma.
+    /// A new window, with no search at all.
     pub fn window() -> Self {
         Self {
             place: Place::Window,
@@ -56,7 +56,7 @@ impl Start {
         }
     }
 
-    /// A janela com a tela de opções por cima, sem mexer na busca que estiver nela.
+    /// The window with the options screen on top, without touching the search that is in it.
     pub fn options() -> Self {
         Self {
             options: true,
@@ -64,18 +64,18 @@ impl Start {
         }
     }
 
-    /// Entrega o pedido à janela que já estiver aberta. Devolve se havia uma.
+    /// Hands the request to the window already open. Returns whether there was one.
     pub fn hand_over(&self) -> bool {
         if *self == Self::default() {
             return show_window();
         }
-        // SAFETY: a classe é constante. Uma janela que feche no meio só faz as chamadas falharem, e os dados vivem durante o envio.
+        // SAFETY: the class is constant. A window that closes in the middle only makes the calls fail, and the data lives while it is sent.
         unsafe {
             let window = FindWindowW(WINDOW, std::ptr::null());
             if window.is_null() {
                 return false;
             }
-            // Este processo acabou de ser aberto pela pessoa e pode ficar na frente. O outro só pode se ele deixar.
+            // This process has just been opened by the user and can come to the front. The other one can only if this one lets it.
             let mut owner = 0;
             GetWindowThreadProcessId(window, &mut owner);
             AllowSetForegroundWindow(owner);
@@ -91,7 +91,7 @@ impl Start {
             lpData: raw.as_ptr() as *mut _,
         };
         let mut answer = 0;
-        // SAFETY: a estrutura e os dados vivem até a chamada voltar.
+        // SAFETY: the structure and the data live until the call returns.
         let is_sent = unsafe {
             let how = SMTO_ABORTIFHUNG | SMTO_BLOCK;
             let data = (&raw const data) as LPARAM;
@@ -100,12 +100,12 @@ impl Start {
         is_sent != 0 && answer != 0
     }
 
-    /// O pedido que veio num WM_COPYDATA. `None` se for outra coisa.
+    /// The request that came in a WM_COPYDATA. `None` if it is something else.
     ///
     /// # Safety
-    /// `l` precisa ser o parâmetro da mensagem que está sendo atendida.
+    /// `l` must be the parameter of the message being handled.
     pub unsafe fn received(l: LPARAM) -> Option<Self> {
-        // SAFETY: nesta mensagem `l` aponta para a estrutura, e o Windows copiou para cá os dados que ela descreve.
+        // SAFETY: in this message `l` points to the structure, and Windows has copied here the data it describes.
         unsafe {
             let data = &*(l as *const COPYDATASTRUCT);
             if data.dwData != MARK || data.lpData.is_null() || data.cbData as usize > MAX_TEXT {
@@ -116,7 +116,7 @@ impl Start {
         }
     }
 
-    /// Quatro números numa linha, com zero para o que não foi dito, a propriedade que ordena, se houver uma, e a busca depois dela.
+    /// Four numbers on one line, with zero for what was not said, the property that sorts, if there is one, and the search after it.
     fn pack(&self) -> Vec<u8> {
         let place = self.place as usize;
         let kind = self.kind.map_or(0, |kind| kind as usize + 1);
@@ -133,7 +133,7 @@ impl Start {
         format!("{place} {kind} {order} {options}{by}\n{}", self.text).into_bytes()
     }
 
-    /// Qualquer programa pode mandar uma mensagem destas, então o que não fizer sentido é recusado inteiro.
+    /// Any program can send one of these messages, so whatever does not make sense is refused as a whole.
     fn unpack(raw: &[u8]) -> Option<Self> {
         let (head, text) = std::str::from_utf8(raw).ok()?.split_once('\n')?;
         let mut parts = head.split(' ');
@@ -163,7 +163,7 @@ impl Start {
     }
 }
 
-/// O sinal da ordem e o nome de uma propriedade, que nunca é mais do que letras, números e pontos.
+/// The sign of the order and the name of a property, which is never more than letters, numbers and dots.
 fn property(by: &str) -> Option<(String, bool)> {
     let is_descending = by.starts_with('-');
     let field = by.strip_prefix(['-', '+'])?;
@@ -172,7 +172,7 @@ fn property(by: &str) -> Option<(String, bool)> {
     is_good.then(|| (field.to_owned(), is_descending))
 }
 
-/// O título da janela, que é como ela se chama na barra de tarefas. Com várias abertas, é a busca que diz qual é qual.
+/// The title of the window, which is what it is called in the taskbar. With several open, the search is what tells which is which.
 pub fn title(search: &str) -> Vec<u16> {
     let search = search.trim();
     if search.is_empty() {
@@ -187,7 +187,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pedido_vai_e_volta() {
+    fn request_round_trips() {
         for start in [
             Start::default(),
             Start::window(),
@@ -220,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn pedido_estragado_e_recusado() {
+    fn broken_request_is_refused() {
         for bad in [
             &b""[..],
             b"0 0 0 0",
@@ -236,12 +236,12 @@ mod tests {
         ] {
             assert_eq!(Start::unpack(bad), None, "{bad:?}");
         }
-        // Uma quebra de linha no meio não cabe num campo de uma linha só.
+        // A line break in the middle does not fit in a single line field.
         assert_eq!(Start::unpack(b"0 0 0 0\na\nb").unwrap().text, "a b");
     }
 
     #[test]
-    fn mensagem_de_outro_assunto_nao_e_pedido() {
+    fn message_about_something_else_is_not_a_request() {
         let raw = Start::window().pack();
         let read = |mark, size| {
             let data = COPYDATASTRUCT {
@@ -249,7 +249,7 @@ mod tests {
                 cbData: size as u32,
                 lpData: raw.as_ptr() as *mut _,
             };
-            // SAFETY: é a estrutura que a mensagem traz, e quem recusa pelo tamanho não chega a ler os dados.
+            // SAFETY: it is the structure the message carries, and whoever refuses by the size does not get to read the data.
             unsafe { Start::received((&raw const data) as LPARAM) }
         };
         assert_eq!(read(MARK, raw.len()), Some(Start::window()));
@@ -259,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn titulo_diz_qual_e_a_janela() {
+    fn title_says_which_window_it_is() {
         let read = |search| String::from_utf16(&title(search)).unwrap();
         assert_eq!(read("  "), "Snout\0");
         assert_eq!(read("foto praia "), "foto praia - Snout\0");

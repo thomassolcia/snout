@@ -1,4 +1,4 @@
-//! Abrir outro processo do próprio Snout e conversar com ele, no Linux.
+//! Opening another process of Snout itself and talking to it, on Linux.
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -9,37 +9,37 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-/// O que um processo que lê os arquivos dos outros pode ocupar, contando os programas que ele chamar. É o mesmo do Windows.
+/// How much a process that reads other files may take up, counting the programs it calls. It is the same as on Windows.
 const MEMORY: u64 = 1 << 30;
 
 pub struct Process(Child);
 
-/// Um processo com quem se conversa: o que se escreve em `to` ele lê na entrada, e o que ele escreve na saída chega em `from`.
+/// A process we talk to: it reads on its input what is written to `to`, and what it writes on its output arrives in `from`.
 pub struct Talk {
     pub process: Process,
     pub to: File,
     pub from: File,
 }
 
-/// O bastante para encerrar um processo de outra thread, enquanto o dono dele não o solta.
+/// Enough to kill a process from another thread, as long as its owner has not let go of it.
 pub type Grip = libc::pid_t;
 
-/// Encerra o processo sem esperar por ele.
+/// Kills the process without waiting for it.
 ///
 /// # Safety
 ///
-/// O dono ainda não pode ter soltado o processo, senão o número já pode ser de outro.
+/// The owner must not have let go of the process yet, otherwise the number may already belong to another.
 pub unsafe fn cut(grip: Grip) {
-    // SAFETY: quem chamou garante que o número ainda é dele.
+    // SAFETY: the caller guarantees that the number is still theirs.
     unsafe { libc::kill(grip, libc::SIGKILL) };
 }
 
-/// Este mesmo programa, para abrir outro dele. Pelo caminho não serve: depois de uma atualização, o que há lá já é outro.
+/// This same program, to open another instance of it. The path will not do: after an update, what is there is already something else.
 pub fn own() -> io::Result<PathBuf> {
     Ok("/proc/self/exe".into())
 }
 
-/// Onde está o programa. Depois de uma atualização, o sistema diz que o arquivo de quem já estava aberto foi apagado, e o novo está no mesmo lugar.
+/// Where the program is. After an update, the system says that the file of an already open instance was deleted, and the new one is in the same place.
 pub fn myself() -> Option<PathBuf> {
     living(std::env::current_exe().ok()?)
 }
@@ -54,7 +54,7 @@ fn living(path: PathBuf) -> Option<PathBuf> {
 }
 
 impl Process {
-    /// Abre o programa para conversar com ele. O que o prende quem faz é ele mesmo, em [`become_hand`].
+    /// Opens the program to talk to it. What confines it is the program itself, in [`become_hand`].
     pub fn talk(program: &Path, argument: &str, _is_caged: bool) -> io::Result<Talk> {
         let mut child = Command::new(program)
             .arg0("snout")
@@ -78,38 +78,38 @@ impl Process {
         self.0.id() as Grip
     }
 
-    /// Encerra sem esperar por ele.
+    /// Kills without waiting for it.
     pub fn end(&self) {
-        // SAFETY: ele é nosso, e só é solto quando esta estrutura acaba.
+        // SAFETY: it is ours, and is only let go when this structure is dropped.
         unsafe { cut(self.grip()) };
     }
 }
 
 impl Drop for Process {
     fn drop(&mut self) {
-        // Sem esperar por ele, o sistema guardaria o número com que ele terminou até o Snout fechar.
+        // Without waiting for it, the system would keep the number it exited with until Snout closed.
         _ = self.0.kill();
         _ = self.0.wait();
     }
 }
 
-/// A entrada ou a saída deste processo como um arquivo, que pode ir de uma thread para outra.
+/// The input or output of this process as a file, which can move from one thread to another.
 pub fn standard(stream: impl AsFd) -> io::Result<File> {
     Ok(stream.as_fd().try_clone_to_owned()?.into())
 }
 
-/// Este processo é o que lê os arquivos: ele cede a vez a todos os outros e termina com quem o abriu.
+/// This process is the one that reads the files: it yields to all the others and ends with whoever opened it.
 pub fn become_sieve() {
-    // SAFETY: as chamadas só mudam este processo, e o nome termina em zero.
+    // SAFETY: the calls only change this process, and the name ends in zero.
     unsafe {
         libc::setpriority(libc::PRIO_PROCESS, 0, 10);
         libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-        // Quem foi aberto por `/proc/self/exe` apareceria como `exe` na lista de processos do computador.
+        // A process opened through `/proc/self/exe` would show up as `exe` in the computer's process list.
         libc::prctl(libc::PR_SET_NAME, c"snout-leitor".as_ptr());
     }
 }
 
-/// Este processo é um ajudante: um arquivo feito para encher a memória derruba só a ele, e nada do que ele abriu fica para trás.
+/// This process is a helper: a file crafted to fill up memory brings down only this process, and nothing it opened is left behind.
 pub fn become_hand() {
     become_sieve();
     for (what, most) in [(libc::RLIMIT_AS, MEMORY), (libc::RLIMIT_CORE, 0)] {
@@ -117,7 +117,7 @@ pub fn become_hand() {
             rlim_cur: most,
             rlim_max: most,
         };
-        // SAFETY: a estrutura vive durante a chamada, que só muda este processo.
+        // SAFETY: the structure lives for the duration of the call, which only changes this process.
         unsafe { libc::setrlimit(what, &limit) };
     }
 }
@@ -128,8 +128,8 @@ mod tests {
     use std::io::{Read, Write};
 
     #[test]
-    fn conversa_vai_e_volta() {
-        // O programa recebe um argumento só, então quem responde é o `cat` lendo a entrada dele.
+    fn talk_goes_back_and_forth() {
+        // The program gets a single argument, so the one answering is `cat` reading its input.
         let mut talk = Process::talk(Path::new("/usr/bin/cat"), "-", true).unwrap();
         talk.to.write_all("ação\0dois".as_bytes()).unwrap();
         drop(talk.to);
@@ -140,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn programa_atualizado_continua_no_mesmo_lugar() {
+    fn updated_program_stays_in_the_same_place() {
         let folder = std::env::temp_dir().join(format!("snout-lugar-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("snout");
@@ -152,9 +152,9 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    /// Um processo que ninguém mais quer não pode continuar aberto, nem ficar na lista do sistema depois de terminar.
+    /// A process no one wants anymore cannot stay open, or stay in the system's list after it ends.
     #[test]
-    fn processo_solto_termina_e_some() {
+    fn released_process_ends_and_disappears() {
         let mut talk = Process::talk(Path::new("/usr/bin/sleep"), "600", true).unwrap();
         let place = PathBuf::from(format!("/proc/{}", talk.process.grip()));
         assert!(place.exists());

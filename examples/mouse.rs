@@ -1,7 +1,7 @@
-//! Um mouse de mentira para testar a janela do Linux numa tela virtual do sway. Lê da entrada uma ordem por linha: `vai x y`, `aperta`, `solta`, `clica x y`, `direito x y`, `duplo x y`, `roda passos` e `lado passos`, com passos negativos para voltar.
+//! A fake mouse to test the Linux window on a virtual sway screen. Reads one command per line from the input: `move x y`, `press`, `release`, `click x y`, `right x y`, `double x y`, `wheel steps` and `side steps`, with negative steps to go back.
 
 #[cfg(target_os = "linux")]
-#[allow(dead_code, reason = "o mouse só usa parte da conversa")]
+#[allow(dead_code, reason = "the mouse uses only part of the conversation")]
 #[path = "../src/bin/snout/linux/wire.rs"]
 mod wire;
 
@@ -12,7 +12,7 @@ fn main() -> std::io::Result<()> {
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("este mouse só funciona no Linux");
+    eprintln!("this mouse only works on Linux");
 }
 
 #[cfg(target_os = "linux")]
@@ -57,20 +57,20 @@ mod mouse {
             let mut words = line.split_whitespace();
             let order = words.next().unwrap_or_default();
             let mut number = || words.next().and_then(|w| w.parse().ok()).unwrap_or(0i32);
-            if matches!(order, "vai" | "clica" | "direito" | "duplo") {
+            if matches!(order, "move" | "click" | "right" | "double") {
                 let (x, y) = (number() as u32, number() as u32);
-                // Onde, numa tela de 1280 por 800. Vai em dois passos, porque um mouse de verdade não chega num ponto e para.
+                // Where, on a 1280 by 800 screen. It goes in two steps, because a real mouse does not arrive at a pixel and stop.
                 for x in [x.saturating_sub(1), x] {
                     wire.send(mouse, 1, &[U(0), U(x), U(y), U(1280), U(800)]);
                     wire.send(mouse, 4, &[]);
                 }
             }
             let (button, moves): (u32, &[u32]) = match order {
-                "aperta" => (LEFT, &[1]),
-                "solta" => (LEFT, &[0]),
-                "clica" => (LEFT, &[1, 0]),
-                "duplo" => (LEFT, &[1, 0, 1, 0]),
-                "direito" => (RIGHT, &[1, 0]),
+                "press" => (LEFT, &[1]),
+                "release" => (LEFT, &[0]),
+                "click" => (LEFT, &[1, 0]),
+                "double" => (LEFT, &[1, 0, 1, 0]),
+                "right" => (RIGHT, &[1, 0]),
                 _ => (0, &[]),
             };
             for down in moves {
@@ -79,8 +79,8 @@ mod mouse {
                 wire.send(mouse, 2, &[U(0), U(button), U(*down)]);
                 wire.send(mouse, 4, &[]);
             }
-            if let "roda" | "lado" = order {
-                let (steps, axis) = (number(), u32::from(order == "lado"));
+            if let "wheel" | "side" = order {
+                let (steps, axis) = (number(), u32::from(order == "side"));
                 for _ in 0..steps.abs() {
                     let step = steps.signum();
                     wire.send(mouse, 5, &[U(0)]);

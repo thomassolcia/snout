@@ -1,4 +1,4 @@
-//! Os formatos de imagem: quantos pontos ela tem e, nos de câmera, como foi tirada.
+//! The image formats: how many pixels it has and, for camera ones, how it was taken.
 
 use super::exif::{self, Tiff};
 use super::*;
@@ -17,12 +17,12 @@ pub fn jpeg<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()>
             return None;
         }
         match head[1] {
-            // Uma marca pode vir com enchimento na frente.
+            // A marker may come with padding in front.
             0xFF => {
                 at += 1;
                 continue;
             }
-            // Daqui em diante é a imagem.
+            // From here on it is the image.
             0xDA | 0xD9 => break,
             _ => {}
         }
@@ -109,7 +109,7 @@ pub fn bmp(head: &[u8], tags: &mut Tags) -> Option<()> {
         size(tags, le16(head, 18)?, le16(head, 20)?, le16(head, 24)?);
         return Some(());
     }
-    // Com a altura negativa, as linhas vêm de cima para baixo.
+    // With a negative height, the rows run from top to bottom.
     let tall = (le32(head, 22)? as i32).unsigned_abs();
     size(tags, le32(head, 18)?, tall, le16(head, 28)?);
     Some(())
@@ -121,13 +121,13 @@ pub fn psd(head: &[u8], tags: &mut Tags) -> Option<()> {
     Some(())
 }
 
-/// O do GIMP.
+/// GIMP's.
 pub fn xcf(head: &[u8], tags: &mut Tags) -> Option<()> {
     size(tags, be32(head, 14)?, be32(head, 18)?, 0u8);
     Some(())
 }
 
-/// Um ícone é a mesma figura em vários tamanhos, e vale o maior.
+/// An icon is the same picture in several sizes, and the largest counts.
 pub fn icon<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()> {
     let head = from.all(0, 6)?;
     let raw = from.some(6, usize::from(le16(&head, 4)?) * 16);
@@ -138,7 +138,7 @@ pub fn icon<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()>
     Some(())
 }
 
-/// O TIFF e os originais de quase toda câmera, que são TIFFs com uma miniatura e a foto de verdade em tabelas diferentes. Vale a maior.
+/// TIFF and the raw files of almost every camera, which are TIFFs with a thumbnail and the real photo in different tables. The largest counts.
 pub fn tiff<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()> {
     let mut get = |at: usize, count: usize| from.all(at as u64, count);
     let (mut tiff, first) = Tiff::new(&mut get)?;
@@ -160,7 +160,7 @@ pub fn tiff<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()>
                 0x0102 => bits = tiff.number(entry),
                 0x0115 => parts = tiff.number(entry),
                 0x014A => todo.extend(tiff.numbers(entry).iter().map(|at| *at as usize)),
-                // O da Panasonic guarda o tamanho em outro lugar.
+                // Panasonic's keeps the size somewhere else.
                 0x0002 => wide = tiff.number(entry),
                 0x0003 => tall = tiff.number(entry),
                 _ => {}
@@ -176,7 +176,7 @@ pub fn tiff<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()>
     tags.get(names::IMAGE_WIDTH).map(drop)
 }
 
-/// As partes de um WebP, que vêm numa caixa RIFF.
+/// The parts of a WebP, which come in a RIFF box.
 pub fn webp(name: &[u8], raw: &[u8], tags: &mut Tags) -> Option<()> {
     let three = |at| Some(le32(&[raw.get(at..at + 3)?, &[0]].concat(), 0)? + 1);
     match name {
@@ -212,15 +212,15 @@ mod tests {
     }
 
     #[test]
-    fn jpeg_diz_tamanho_e_camera() {
-        let tags = read_all(include_bytes!("../../tests/foto.jpg").to_vec(), "jpg");
+    fn jpeg_says_size_and_camera() {
+        let tags = read_all(include_bytes!("../../tests/photo.jpg").to_vec(), "jpg");
         assert_eq!(sides(&tags), (48.0, 32.0, 24.0));
         assert_eq!(text(&tags, names::MODEL), "Focinho 3000");
         assert!(matches!(tags.get(names::TAKEN), Some(Value::Date(_))));
     }
 
     #[test]
-    fn png_e_webp_dizem_o_tamanho() {
+    fn png_and_webp_say_the_size() {
         let chunk = |name: &[u8], body: &[u8]| {
             [&(body.len() as u32).to_be_bytes(), name, body, &[0; 4]].concat()
         };
@@ -238,8 +238,8 @@ mod tests {
     }
 
     #[test]
-    fn original_da_camera_vale_pela_foto_e_nao_pela_miniatura() {
-        // A primeira tabela é a da miniatura, e aponta para a da foto.
+    fn camera_raw_counts_the_photo_not_the_thumbnail() {
+        // The first table is the thumbnail's, and points to the photo's.
         let long = |n: u32| n.to_le_bytes().to_vec();
         let mut raw = exif(
             false,
@@ -263,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn os_de_cabecalho_simples() {
+    fn the_ones_with_a_simple_header() {
         let mut bmp = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x20\x03\0\0".to_vec();
         bmp.extend((-600i32).to_le_bytes());
         bmp.extend([1, 0, 24, 0]);

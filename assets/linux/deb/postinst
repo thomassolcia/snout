@@ -2,7 +2,7 @@
 set -e
 
 if [ "$1" = configure ]; then
-    # Quem desligou o serviço de propósito continua com ele desligado depois de atualizar.
+    # A service turned off on purpose stays off after an update.
     deb-systemd-helper unmask snout.service >/dev/null || true
     if deb-systemd-helper --quiet was-enabled snout.service; then
         deb-systemd-helper enable snout.service >/dev/null || true
@@ -11,7 +11,7 @@ if [ "$1" = configure ]; then
     fi
     if [ -d /run/systemd/system ]; then
         systemctl --system daemon-reload >/dev/null || true
-        # O segundo argumento é a versão anterior, se havia uma.
+        # The second argument is the previous version, if there was one.
         deb-systemd-invoke "$([ -n "$2" ] && echo restart || echo start)" snout.service >/dev/null || true
     fi
 fi

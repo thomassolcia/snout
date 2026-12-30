@@ -1,28 +1,28 @@
-//! As miniaturas da grade, igual no Windows e no Linux. O que muda é quem as faz.
+//! The thumbnails of the grid, the same on Windows and Linux. What changes is who makes them.
 //!
-//! Aqui ficam só as da tela e algumas vizinhas: cada uma ocupa de 40 a 260 KB, e guardar todas as que já passaram encheria a memória em uma rolagem.
+//! Only the ones on screen and a few neighbors stay here: each one takes 40 to 260 KB, and keeping all the ones that have passed would fill the memory in one scroll.
 
 use snout::protocol::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 
-/// Duas dão conta de uma tela sem que duas fotos enormes virem quatro na memória ao mesmo tempo.
+/// Two can handle a screen without two huge photos becoming four in memory at the same time.
 const WORKERS: usize = 2;
 
-/// O arquivo e a data dele. Um arquivo salvo de novo é outra imagem.
+/// The file and its date. A file saved again is a different image.
 pub type Key = (Vec<u8>, u32);
 
 fn key(row: &Row) -> Key {
     (row.path(), row.modified)
 }
 
-/// O que a janela e as threads dividem.
+/// What the window and the threads share.
 struct Desk<I> {
-    /// O que falta para a tela de agora. A próxima é a do fim.
+    /// What is missing for the current screen. The next one is at the end.
     wanted: Vec<Key>,
     busy: Vec<Key>,
     done: Vec<(Key, Option<I>)>,
-    /// A janela já foi avisada e ainda não veio buscar.
+    /// The window has already been told and has not come to fetch yet.
     is_told: bool,
     is_closed: bool,
 }
@@ -41,7 +41,7 @@ fn empty<I>() -> Arc<Shared<I>> {
 }
 
 struct Slot<I> {
-    /// `None` quando o arquivo não tem miniatura.
+    /// `None` when the file has no thumbnail.
     image: Option<I>,
     seen: u64,
 }
@@ -53,7 +53,7 @@ pub struct Thumbs<I> {
 }
 
 impl<I: Send + 'static> Thumbs<I> {
-    /// `load` faz a imagem de um arquivo, ou diz que ele não tem uma, e pode demorar. `around` recebe o trabalho inteiro de cada thread, para quem precisa preparar alguma coisa antes e desfazer depois. `notify` é chamado de lá quando há imagens novas para buscar com [`Thumbs::collect`].
+    /// `load` makes the image of a file, or says it has none, and can take a while. `around` receives the whole work of each thread, for whoever needs to set something up before and undo it afterwards. `notify` is called from there when there are new images to fetch with [`Thumbs::collect`].
     pub fn start(
         load: impl Fn(&Key) -> Option<I> + Clone + Send + 'static,
         around: impl FnOnce(&mut dyn FnMut()) + Clone + Send + 'static,
@@ -76,11 +76,11 @@ impl<I: Send + 'static> Thumbs<I> {
         self.ready.get(&key(row))?.image.as_ref()
     }
 
-    /// Diz o que está na tela, de cima para baixo. O que falta vai para a fila no lugar do que se esperava antes, e o que saiu há mais tempo é apagado.
+    /// Says what is on screen, from top to bottom. What is missing goes into the queue in place of what was awaited before, and what left longest ago is erased.
     pub fn show<'a>(&mut self, rows: impl Iterator<Item = &'a Row>) {
         self.turn += 1;
         let (mut many, mut missing) = (0, Vec::new());
-        // Pasta tem sempre o mesmo desenho.
+        // A folder always has the same drawing.
         for row in rows.filter(|r| !r.is_dir) {
             many += 1;
             let key = key(row);
@@ -107,7 +107,7 @@ impl<I: Send + 'static> Thumbs<I> {
         }
     }
 
-    /// Busca as que ficaram prontas. Devolve se alguma tem imagem.
+    /// Fetches the ones that are ready. Returns whether any has an image.
     pub fn collect(&mut self) -> bool {
         let done = {
             let mut desk = self.shared.0.lock().unwrap();
@@ -122,7 +122,7 @@ impl<I: Send + 'static> Thumbs<I> {
         has_new
     }
 
-    /// Quantas já têm resposta, com imagem ou sem.
+    /// How many already have an answer, with or without an image.
     #[cfg(test)]
     pub fn known(&self) -> usize {
         self.ready.len()
@@ -171,7 +171,7 @@ mod tests {
         }
     }
 
-    /// Sem as threads, para o teste decidir quando cada imagem fica pronta.
+    /// Without the threads, so that the test decides when each image is ready.
     fn idle() -> Thumbs<()> {
         Thumbs {
             shared: empty(),
@@ -191,14 +191,14 @@ mod tests {
     }
 
     #[test]
-    fn guarda_so_o_que_esta_na_tela_e_um_pouco_mais() {
+    fn keeps_only_what_is_on_screen_and_a_bit_more() {
         let mut thumbs = idle();
         for screen in 0..30 {
             let rows: Vec<Row> = (screen * 20..screen * 20 + 20).map(row).collect();
             thumbs.show(rows.iter());
             finish_all(&mut thumbs);
             thumbs.show(rows.iter());
-            assert!(thumbs.ready.len() <= 30, "{} guardadas", thumbs.ready.len());
+            assert!(thumbs.ready.len() <= 30, "{} kept", thumbs.ready.len());
             assert!(rows.iter().all(|r| thumbs.get(r).is_some()), "{screen}");
         }
         thumbs.show(std::iter::empty());
@@ -206,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn rolar_troca_a_fila_e_a_de_cima_vem_primeiro() {
+    fn scrolling_replaces_the_queue_and_the_top_one_comes_first() {
         let mut thumbs = idle();
         let rows: Vec<Row> = (0..40).map(row).collect();
         thumbs.show(rows[..20].iter());
@@ -219,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn arquivo_salvo_de_novo_pede_outra_imagem() {
+    fn file_saved_again_asks_for_another_image() {
         let mut thumbs = idle();
         let mut one = row(1);
         thumbs.show([&one].into_iter());
@@ -227,7 +227,7 @@ mod tests {
         assert!(thumbs.get(&one).is_some());
         one.modified += 1;
         assert!(thumbs.get(&one).is_none());
-        // Pasta não entra na fila.
+        // A folder does not go into the queue.
         let folder = Row {
             is_dir: true,
             ..row(2)

@@ -1,8 +1,8 @@
-//! O desenho das partes que têm a cara do Snout: a linha da lista, o campo de texto, a caixa de marcar e os botões. É o mesmo em todas as janelas, e as medidas vêm de `design`.
+//! The drawing of the parts that have Snout's look: the list row, the text field, the checkbox and the buttons. It is the same in every window, and the measurements come from `design`.
 
 #![expect(
     clippy::not_unsafe_ptr_arg_deref,
-    reason = "HDC e HWND são só o número de uma folha ou de uma janela, e o Windows recusa um que não exista"
+    reason = "an HDC or HWND is only the number of a sheet or a window, and Windows refuses one that does not exist"
 )]
 
 use crate::design::*;
@@ -26,14 +26,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetWindowTextW, HICON, SendMessageW, UISF_HIDEFOCUS, WM_GETFONT, WM_QUERYUISTATE,
 };
 
-/// Número do ícone nos recursos do programa.
+/// Number of the icon in the program's resources.
 pub const ICON: windows_sys::core::PCWSTR = 1 as _;
 const DOTS: u16 = '…' as u16;
 
-/// O nosso ícone, neste tamanho. Quando não há um desenho exato, o maior seguinte é reduzido com cuidado, coisa que o `LoadImageW` não faz. Quem pede apaga depois.
+/// Our icon, at this size. When there is no exact drawing, the next larger one is scaled down carefully, something `LoadImageW` does not do. Whoever asks destroys it later.
 pub fn load_icon(side: i32) -> HICON {
     let mut icon = std::ptr::null_mut();
-    // SAFETY: o ícone vem dos recursos do próprio programa. Se falhar, `icon` continua nulo e nada é desenhado.
+    // SAFETY: the icon comes from the program's own resources. If it fails, `icon` stays null and nothing is drawn.
     unsafe {
         let program = GetModuleHandleW(std::ptr::null());
         LoadIconWithScaleDown(program, ICON, side, side, &mut icon);
@@ -41,10 +41,10 @@ pub fn load_icon(side: i32) -> HICON {
     icon
 }
 
-/// Atende um WM_PAINT desenhando numa folha à parte e passando tudo de uma vez para a tela, para nada piscar.
+/// Handles a WM_PAINT by drawing on a separate surface and passing it all to the screen at once, so nothing flickers.
 pub fn buffered(window: HWND, draw: impl FnOnce(HDC, &RECT)) {
     let (mut area, mut job) = (RECT::default(), PAINTSTRUCT::default());
-    // SAFETY: as folhas e a imagem são devolvidas aqui, depois de a folha receber de volta a imagem que tinha.
+    // SAFETY: the surfaces and the image are returned here, after the surface gets back the image it had.
     unsafe {
         GetClientRect(window, &mut area);
         let screen = BeginPaint(window, &mut job);
@@ -61,7 +61,7 @@ pub fn buffered(window: HWND, draw: impl FnOnce(HDC, &RECT)) {
 }
 
 pub fn fill(dc: HDC, area: &RECT, color: COLORREF) {
-    // SAFETY: sem texto, a chamada só pinta o retângulo.
+    // SAFETY: without text, the call only paints the rectangle.
     unsafe {
         SetBkColor(dc, color);
         ExtTextOutW(
@@ -77,10 +77,10 @@ pub fn fill(dc: HDC, area: &RECT, color: COLORREF) {
     }
 }
 
-/// Quantas unidades cabem em `room` e quanto elas ocupam.
+/// How many units fit in `room` and how much they take up.
 fn measure(dc: HDC, units: &[u16], room: i32) -> (usize, i32) {
     let (mut fits, mut size) = (0, SIZE::default());
-    // SAFETY: o texto tem o tamanho informado e as saídas só são preenchidas.
+    // SAFETY: the text has the size passed and the outputs are only filled in.
     unsafe {
         GetTextExtentExPointW(
             dc,
@@ -105,12 +105,12 @@ pub fn width(dc: HDC, units: &[u16]) -> i32 {
 
 pub fn height(dc: HDC) -> i32 {
     let mut metrics = TEXTMETRICW::default();
-    // SAFETY: a estrutura só é preenchida.
+    // SAFETY: the structure is only filled in.
     unsafe { GetTextMetricsW(dc, &mut metrics) };
     metrics.tmHeight
 }
 
-/// Troca o fim por reticências se não couber. Devolve também quanto do original ficou.
+/// Replaces the end with an ellipsis if it does not fit. Also returns how much of the original remained.
 fn shorten(dc: HDC, units: &[u16], room: i32) -> (Vec<u16>, usize) {
     if units.is_empty() || width(dc, units) <= room {
         return (units.to_vec(), units.len());
@@ -127,19 +127,19 @@ fn shorten(dc: HDC, units: &[u16], room: i32) -> (Vec<u16>, usize) {
 #[derive(Clone, Copy, Default)]
 pub struct Ink {
     pub text: COLORREF,
-    /// O que há atrás do texto, para arredondar o grifo.
+    /// What is behind the text, to round off the highlight.
     pub back: COLORREF,
     pub mark: COLORREF,
     pub on_mark: COLORREF,
 }
 
-/// Escreve no meio da altura de `area`, com os trechos de `marks` grifados.
+/// Writes at mid-height of `area`, with the stretches in `marks` highlighted.
 pub fn text(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: Ink) {
     let (shown, keep) = shorten(dc, units, area.right - area.left);
     let tall = height(dc);
     let top = area.top + (area.bottom - area.top - tall) / 2;
     let write = |options, clip: &RECT| {
-        // SAFETY: o texto tem o tamanho informado e o retângulo vive durante a chamada.
+        // SAFETY: the text has the size passed and the rectangle lives for the duration of the call.
         unsafe {
             ExtTextOutW(
                 dc,
@@ -153,7 +153,7 @@ pub fn text(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: In
             );
         }
     };
-    // SAFETY: as chamadas só mudam como o texto é desenhado.
+    // SAFETY: the calls only change how the text is drawn.
     unsafe {
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, ink.text);
@@ -164,7 +164,7 @@ pub fn text(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: In
         if start == end {
             continue;
         }
-        // O texto inteiro é escrito de novo, mas só aparece dentro do grifo. Assim as letras ficam no mesmo lugar de antes.
+        // The whole text is written again, but only shows inside the highlight. This way the letters stay where they were.
         let clip = RECT {
             left: area.left + width(dc, &shown[..start]),
             top: top.max(area.top),
@@ -180,13 +180,13 @@ pub fn text(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: In
             under: None,
         }
         .draw(dc, &clip);
-        // SAFETY: a chamada só muda a cor.
+        // SAFETY: the call only changes the color.
         unsafe { SetTextColor(dc, ink.on_mark) };
         write(ETO_CLIPPED, &clip);
     }
 }
 
-/// Uma frase em até `most` linhas que cabem em `room`, partida só nos espaços. Uma palavra maior que a linha fica sozinha nela.
+/// A sentence in up to `most` lines that fit in `room`, broken only at spaces. A word longer than the line stays alone on it.
 pub fn lines(dc: HDC, units: &[u16], room: i32, most: usize) -> Vec<&[u16]> {
     let is_space = |unit: &u16| *unit == b' ' as u16;
     let (mut out, mut rest) = (Vec::new(), units);
@@ -203,7 +203,7 @@ pub fn lines(dc: HDC, units: &[u16], room: i32, most: usize) -> Vec<&[u16]> {
     out
 }
 
-/// Onde acaba a primeira linha de um texto que não cabe em `room`: depois de um espaço ou traço, se houver um perto do fim, ou onde der.
+/// Where the first line of a text that does not fit in `room` ends: after a space or hyphen, if there is one near the end, or wherever it can.
 fn split(dc: HDC, units: &[u16], room: i32) -> usize {
     if units.is_empty() {
         return 0;
@@ -212,7 +212,7 @@ fn split(dc: HDC, units: &[u16], room: i32) -> usize {
     if fits >= units.len() {
         return units.len();
     }
-    // O ponto só serve se não houver outro lugar, porque quase sempre é o da extensão.
+    // The period only serves if there is no other place, because it is almost always the extension's.
     for pauses in [&b" -_"[..], b".,"] {
         let is_pause = |unit: &u16| u8::try_from(*unit).is_ok_and(|b| pauses.contains(&b));
         if let Some(at) = units[..fits].iter().rposition(is_pause) {
@@ -225,7 +225,7 @@ fn split(dc: HDC, units: &[u16], room: i32) -> usize {
     let is_half = fits > 0 && (0xD800..0xDC00).contains(&units[fits - 1]);
     fits - is_half as usize
 }
-/// Escreve um nome no centro de `area`, em até duas linhas.
+/// Writes a name in the center of `area`, on up to two lines.
 pub fn name(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: Ink) {
     let (room, tall) = (area.right - area.left, height(dc));
     let cut = split(dc, units, room);
@@ -250,23 +250,23 @@ pub fn name(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: In
     }
 }
 
-/// O maior canto que desenhamos: o de 6 num monitor a 500%.
+/// The largest corner we draw: that of 6 on a monitor at 500%.
 const ROUNDEST: usize = 32;
 
-/// Um retângulo de cantos redondos. O GDI só faz esses cantos serrilhados, então os quatro são calculados ponto a ponto.
+/// A rectangle with rounded corners. GDI only makes these corners jagged, so all four are computed pixel by pixel.
 #[derive(Clone, Copy)]
 pub struct Round {
     pub back: COLORREF,
     pub line: COLORREF,
-    /// A grossura do contorno.
+    /// The thickness of the outline.
     pub edge: i32,
     pub around: COLORREF,
     pub radius: i32,
-    /// A cor e a grossura do traço de baixo.
+    /// The color and thickness of the bottom line.
     pub under: Option<(COLORREF, i32)>,
 }
 
-/// `much` vai de 0, só a primeira, a 1, só a segunda.
+/// `much` goes from 0, only the first one, to 1, only the second.
 fn mix(a: COLORREF, b: COLORREF, much: f32) -> COLORREF {
     let part = |shift: u32| {
         let (a, b) = ((a >> shift & 0xFF) as f32, (b >> shift & 0xFF) as f32);
@@ -304,7 +304,7 @@ impl Round {
         let mut dots = [0_u32; ROUNDEST * ROUNDEST];
         for (at, dot) in dots[..(side * side) as usize].iter_mut().enumerate() {
             let (x, y) = (at as i32 % side, at as i32 / side);
-            // Contados a partir da ponta do retângulo, qualquer que seja ela.
+            // Counted from the corner of the rectangle, whichever it is.
             let x = if is_right { side - 1 - x } else { x };
             let y = if is_low { side - 1 - y } else { y };
             let part = |n: i32| side as f32 - n as f32 - 0.5;
@@ -314,7 +314,7 @@ impl Round {
                 Some((color, thick)) if is_low && y < thick => color,
                 _ => mix(self.line, self.back, reach(side - self.edge)),
             };
-            // A imagem guarda o azul primeiro, e a cor do Windows, o vermelho.
+            // The image stores blue first, and the Windows color stores red first.
             *dot = mix(self.around, body, reach(side)).swap_bytes() >> 8;
         }
         let info = BITMAPINFO {
@@ -335,7 +335,7 @@ impl Round {
         };
         let top = if is_low { area.bottom - side } else { area.top };
         let (wide, rows) = (side as u32, side as u32);
-        // SAFETY: a imagem tem o tamanho que a estrutura descreve, e as duas vivem durante a chamada.
+        // SAFETY: the image has the size the structure describes, and both live for the duration of the call.
         unsafe {
             let dots = dots.as_ptr().cast();
             SetDIBitsToDevice(
@@ -356,7 +356,7 @@ impl Round {
     }
 }
 
-/// Um símbolo no meio de `area`, com a letra que já estiver escolhida.
+/// A symbol in the middle of `area`, with whatever font is already selected.
 pub fn symbol(dc: HDC, area: &RECT, symbol: u16, color: COLORREF) {
     let ink = Ink {
         text: color,
@@ -367,29 +367,29 @@ pub fn symbol(dc: HDC, area: &RECT, symbol: u16, color: COLORREF) {
     text(dc, &place, &[symbol], &[], ink);
 }
 
-/// O contorno do foco só aparece para quem está usando o teclado.
+/// The focus outline only shows for whoever is using the keyboard.
 pub fn shows_focus(window: HWND) -> bool {
-    // SAFETY: a mensagem só consulta, e não leva endereço.
+    // SAFETY: the message only queries, and takes no address.
     unsafe { SendMessageW(window, WM_QUERYUISTATE, 0, 0) as u32 & UISF_HIDEFOCUS == 0 }
 }
 
-/// Se este é o aviso em que se desenha um botão. Quem dispensa o Windows antes de ele limpar o fundo não é perguntado de novo, então o desenho inteiro é feito já no primeiro.
+/// Whether this is the notification in which a button is drawn. Whoever dismisses Windows before it clears the background is not asked again, so the whole drawing is done on the first one.
 pub fn is_time(draw: &NMCUSTOMDRAW) -> bool {
     matches!(draw.dwDrawStage, CDDS_PREERASE | CDDS_PREPAINT)
 }
 
-/// Se o mouse está em cima de um botão que responde a ele, ou o apertando.
+/// Whether the mouse is over a button that responds to it, or pressing it.
 pub fn is_hot(draw: &NMCUSTOMDRAW) -> bool {
     draw.uItemState & CDIS_DISABLED == 0 && draw.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0
 }
 
-/// O fundo, o contorno e a letra de um botão neste estado.
+/// The background, outline and text of a button in this state.
 fn dress(p: &Palette, is_main: bool, state: u32) -> [COLORREF; 3] {
     let is = |what: u32| state & what != 0;
     if is(CDIS_DISABLED) {
         return [p.back, p.hover, p.off];
     }
-    // No alto contraste não há um tom entre o fundo e o escolhido. Sob o mouse, a letra e o fundo do escolhido trocam de lugar, e assim um botão comum não passa pelo principal.
+    // In high contrast there is no shade between the background and the selected. Under the mouse, the selected text and background colors swap places, so an ordinary button does not pass for the main one.
     if p.is_system && (is_main && is(CDIS_SELECTED) || is(CDIS_HOT) && !is(CDIS_SELECTED)) {
         return [p.on_chosen, p.chosen, p.chosen];
     }
@@ -412,7 +412,7 @@ fn dress(p: &Palette, is_main: bool, state: u32) -> [COLORREF; 3] {
     }
 }
 
-/// As cores e a escala da janela em que se desenha.
+/// The colors and scale of the window being drawn in.
 #[derive(Clone, Copy)]
 pub struct Brush {
     pub palette: Palette,
@@ -424,7 +424,7 @@ impl Brush {
         n * self.dpi as i32 / 96
     }
 
-    /// O fundo do que se escolhe: uma linha, uma célula da grade ou um filtro. O contorno é o de quem está com o teclado e, no alto contraste, também o do mouse, porque lá não há um tom entre o fundo e o escolhido.
+    /// The background of what is selected: a row, a grid cell or a filter. The outline is that of whatever has the keyboard and, in high contrast, also that of the mouse, because there is no shade between the background and the selected there.
     pub fn body(&self, dc: HDC, area: &RECT, back: COLORREF, has_focus: bool, is_hot: bool) {
         let p = self.palette;
         let is_lit = is_hot && p.is_system;
@@ -452,7 +452,7 @@ impl Brush {
         }
     }
 
-    /// O contorno do teclado por dentro, para quando o fundo é da mesma cor que ele e por fora não apareceria.
+    /// The keyboard outline on the inside, for when the background is the same color as it and it would not show on the outside.
     fn ring(&self, dc: HDC, area: &RECT, back: COLORREF, line: COLORREF) {
         let thick = self.scale(THICK);
         Round {
@@ -465,9 +465,9 @@ impl Brush {
         }
         .draw(dc, &inset(area, thick));
     }
-    /// A marca da linha escolhida.
+    /// The mark of the selected row.
     pub fn bar(&self, dc: HDC, body: &RECT) {
-        // No alto contraste ela é da cor da linha: não se vê, e ainda cobriria o contorno do teclado.
+        // In high contrast it is the color of the row: it cannot be seen, and it would still cover the keyboard outline.
         if self.palette.is_system {
             return;
         }
@@ -481,7 +481,7 @@ impl Brush {
         fill(dc, &bar, self.palette.accent);
     }
 
-    /// Onde se escreve. O traço de baixo diz se é ali que o teclado está.
+    /// Where one types. The bottom line says whether the keyboard is there.
     pub fn field(&self, dc: HDC, area: &RECT, has_focus: bool, is_hot: bool) {
         let p = self.palette;
         Round {
@@ -507,7 +507,7 @@ impl Brush {
         .draw(dc, area);
     }
 
-    /// O contorno em volta de uma lista.
+    /// The outline around a list.
     pub fn frame(&self, dc: HDC, area: &RECT) {
         let p = self.palette;
         Round {
@@ -521,12 +521,12 @@ impl Brush {
         .draw(dc, area);
     }
 
-    /// Uma caixa de marcar. A letra escolhida tem de ser a dos símbolos.
+    /// A checkbox. The selected font has to be the symbol one.
     pub fn check(&self, dc: HDC, area: &RECT, is_on: bool, is_hot: bool) {
         self.mark(dc, area, self.scale(ROUND_SMALL), CHECK, is_on, is_hot);
     }
 
-    /// A bolinha de uma escolha entre várias, com as mesmas cores da caixa de marcar.
+    /// The dot of a choice among several, with the same colors as the checkbox.
     pub fn radio(&self, dc: HDC, area: &RECT, is_on: bool, is_hot: bool) {
         self.mark(dc, area, (area.right - area.left) / 2, DOT, is_on, is_hot);
     }
@@ -534,7 +534,7 @@ impl Brush {
     fn mark(&self, dc: HDC, area: &RECT, radius: i32, sign: u16, is_on: bool, is_hot: bool) {
         let p = self.palette;
         let (back, line) = match (is_on, is_hot) {
-            // No alto contraste o fundo aceso é o da caixa marcada, e quem responde ao mouse é o contorno.
+            // In high contrast the lit background is that of the checked box, and the outline is what responds to the mouse.
             (true, true) if p.is_system => (p.button, p.line),
             (false, true) if p.is_system => (p.field, p.accent),
             (true, _) => {
@@ -558,22 +558,22 @@ impl Brush {
         }
     }
 
-    /// Um botão do Windows com o nosso desenho. O principal de cada tela vem em âmbar. `cues` diz se a pessoa está usando o teclado.
+    /// A Windows button with our drawing. The main one of each screen is in amber. `cues` says whether the user is using the keyboard.
     pub fn button(&self, draw: &NMCUSTOMDRAW, is_main: bool, cues: bool) -> LRESULT {
         if !is_time(draw) {
             return CDRF_DODEFAULT as LRESULT;
         }
         let window = draw.hdr.hwndFrom;
-        // SAFETY: as chamadas só consultam o botão, e a letra dele continua sendo dele.
+        // SAFETY: the calls only query the button, and its font remains its own.
         let old = unsafe {
             let font = SendMessageW(window, WM_GETFONT, 0, 0);
             SelectObject(draw.hdc, font as _)
         };
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let has_focus = cues && unsafe { GetFocus() } == window;
         let (state, label) = (draw.uItemState, label(window));
         self.push(draw.hdc, &draw.rc, &label, is_main, state, has_focus);
-        // SAFETY: a letra de antes volta para o lugar.
+        // SAFETY: the previous font goes back into place.
         unsafe { SelectObject(draw.hdc, old) };
         CDRF_SKIPDEFAULT as LRESULT
     }
@@ -590,8 +590,8 @@ impl Brush {
         let p = self.palette;
         let [back, line, front] = dress(&p, is_main, state);
         let thick = self.scale(THICK);
-        // O contorno comum já existe, então o do foco precisa ser mais grosso para se notar.
-        // Âmbar sobre âmbar não apareceria.
+        // The ordinary outline already exists, so the focus one has to be thicker to be noticed.
+        // Amber on amber would not show.
         let is_inside = has_focus && (is_main || back == p.accent);
         let (line, edge) = if has_focus && !is_inside {
             (p.accent, thick)
@@ -629,10 +629,10 @@ pub fn inset(area: &RECT, by: i32) -> RECT {
     }
 }
 
-/// O que está escrito num botão.
+/// What is written on a button.
 pub fn label(button: HWND) -> Vec<u16> {
     let mut units = [0; 128];
-    // SAFETY: o buffer tem o tamanho informado.
+    // SAFETY: the buffer has the size passed.
     let len = unsafe { GetWindowTextW(button, units.as_mut_ptr(), units.len() as i32) };
     to_utf16(String::from_utf16_lossy(&units[..len as usize]).as_bytes())
 }
@@ -646,9 +646,9 @@ pub mod tests {
         ReleaseDC, SelectObject,
     };
 
-    /// Uma folha em memória, para conferir os pixels sem abrir janela.
+    /// A surface in memory, to check the pixels without opening a window.
     pub fn on_paper(check: impl FnOnce(HDC)) {
-        // SAFETY: tudo o que é criado aqui é desfeito aqui, na ordem inversa.
+        // SAFETY: everything created here is destroyed here, in reverse order.
         unsafe {
             let screen = GetDC(std::ptr::null_mut());
             let dc = CreateCompatibleDC(screen);
@@ -680,7 +680,7 @@ pub mod tests {
     };
 
     #[test]
-    fn texto_comprido_ganha_reticencias_e_cabe() {
+    fn long_text_gets_an_ellipsis_and_fits() {
         on_paper(|dc| {
             let units = to_utf16("relatório de um nome bem comprido 🎉🎉🎉🎉.txt".as_bytes());
             assert_eq!(shorten(dc, &units, 5000), (units.clone(), units.len()));
@@ -689,16 +689,13 @@ pub mod tests {
                 assert_eq!(shown.last(), Some(&DOTS));
                 assert_eq!(shown[..keep], units[..keep]);
                 assert!(room < 20 || width(dc, &shown) <= room, "{room}");
-                assert!(
-                    String::from_utf16(&shown).is_ok(),
-                    "emoji partido em {room}"
-                );
+                assert!(String::from_utf16(&shown).is_ok(), "emoji split at {room}");
             }
         });
     }
 
     #[test]
-    fn frase_comprida_vira_linhas_sem_perder_nada() {
+    fn long_sentence_becomes_lines_without_losing_anything() {
         on_paper(|dc| {
             let whole = "“foto|conteúdo:multa” não tem resposta: um depende de abrir";
             let units = to_utf16(whole.as_bytes());
@@ -718,14 +715,14 @@ pub mod tests {
     }
 
     #[test]
-    fn grifo_cobre_so_o_trecho_achado() {
+    fn highlight_covers_only_the_stretch_found() {
         on_paper(|dc| {
             let units = to_utf16(b"abcdef");
             text(dc, &area(400), &units, std::slice::from_ref(&(2..4)), INK);
             let (start, end) = (width(dc, &units[..2]), width(dc, &units[..4]));
-            // Abaixo do canto redondo, e ainda acima das letras.
+            // Below the round corner, and still above the letters.
             let top = (40 - height(dc)) / 2 + height(dc) / 5;
-            // SAFETY: a chamada só lê um pixel da folha.
+            // SAFETY: the call only reads a pixel of the surface.
             let at = |x| unsafe { GetPixel(dc, x, top) };
             assert_eq!((at(start - 1), at(start)), (0, INK.mark));
             assert_eq!((at(end - 1), at(end)), (INK.mark, 0));
@@ -733,7 +730,7 @@ pub mod tests {
     }
 
     #[test]
-    fn canto_redondo_mostra_o_que_ha_em_volta_e_nao_sai_do_lugar() {
+    fn round_corner_shows_what_is_around_and_stays_in_place() {
         const SHAPE: Round = Round {
             back: 0x203040,
             line: 0x506070,
@@ -751,29 +748,29 @@ pub mod tests {
             };
             fill(dc, &area(400), SHAPE.around);
             SHAPE.draw(dc, &place);
-            // SAFETY: a chamada só lê um pixel da folha.
+            // SAFETY: the call only reads a pixel of the surface.
             let at = |x, y| unsafe { GetPixel(dc, x, y) };
             for (x, y) in [(10, 5), (59, 5), (10, 34), (59, 34)] {
-                assert_eq!(at(x, y), SHAPE.around, "ponta {x}, {y}");
+                assert_eq!(at(x, y), SHAPE.around, "corner {x}, {y}");
             }
             assert_eq!((at(35, 5), at(10, 20)), (SHAPE.line, SHAPE.line));
             assert_eq!((at(35, 20), at(16, 11)), (SHAPE.back, SHAPE.back));
             assert_eq!((at(35, 33), at(35, 32)), (0x3DB3F2, SHAPE.back));
-            // Um lado é o espelho do outro, e nada passa da área.
+            // One side is the mirror of the other, and nothing goes past the area.
             for y in 0..40 {
                 for x in 0..25 {
                     assert_eq!(at(10 + x, y), at(59 - x, y), "{x}, {y}");
                 }
                 assert_eq!((at(9, y), at(60, y)), (SHAPE.around, SHAPE.around));
             }
-            // O meio do canto não é nem a cor de dentro nem a de fora: é isso que tira o serrilhado.
+            // The middle of the corner is neither the inside color nor the outside one: that is what removes the jagged edge.
             let edge: Vec<_> = (10..16).map(|x| at(x, 5)).collect();
             assert!(edge.iter().any(|c| *c != SHAPE.around && *c != SHAPE.line));
         });
     }
 
     #[test]
-    fn canto_nao_passa_da_metade_de_uma_area_pequena() {
+    fn corner_does_not_exceed_half_of_a_small_area() {
         on_paper(|dc| {
             let shape = Round {
                 back: 0xFFFFFF,
@@ -792,7 +789,7 @@ pub mod tests {
                 };
                 fill(dc, &area(400), 0);
                 shape.draw(dc, &place);
-                // SAFETY: a chamada só lê um pixel da folha.
+                // SAFETY: the call only reads a pixel of the surface.
                 let at = |x, y| unsafe { GetPixel(dc, x, y) };
                 assert_eq!((at(4, tall / 2), at(5 + wide, tall / 2)), (0, 0));
                 let is_drawn = at(5 + wide / 2, tall / 2) == 0xFFFFFF;
@@ -801,25 +798,25 @@ pub mod tests {
         });
     }
 
-    /// Os estados em que um botão pode ser visto.
+    /// The states a button can be seen in.
     const STATES: [u32; 4] = [0, CDIS_HOT, CDIS_SELECTED | CDIS_HOT, CDIS_DISABLED];
 
     #[test]
-    fn botao_mostra_cada_estado_de_um_jeito() {
+    fn button_shows_each_state_in_its_own_way() {
         for p in [DARK, LIGHT] {
             for is_main in [false, true] {
                 let looks = STATES.map(|state| dress(&p, is_main, state));
                 for (at, look) in looks.iter().enumerate() {
                     let is_new = looks[..at].iter().all(|other| other != look);
-                    assert!(is_new, "escuro={} {is_main} {at}", p.is_dark);
+                    assert!(is_new, "dark={} {is_main} {at}", p.is_dark);
                 }
             }
-            // O mouse não faz um botão comum parecer o principal, nem o contrário.
+            // The mouse does not make an ordinary button look like the main one, or the other way around.
             for (common, main) in STATES[..3].iter().zip(STATES) {
                 assert_ne!(dress(&p, false, *common)[0], dress(&p, true, main)[0]);
             }
         }
-        // Quem escolheu o alto contraste também precisa ver o mouse em cima.
+        // Whoever chose high contrast also needs to see the mouse over it.
         let high = Palette {
             is_system: true,
             hover: DARK.back,
@@ -828,7 +825,7 @@ pub mod tests {
         assert_ne!(dress(&high, false, 0), dress(&high, false, CDIS_HOT));
     }
 
-    /// O botão como ele sai na folha, com a cor de fora já posta em volta.
+    /// The button as it comes out on the surface, with the outside color already put around it.
     fn drawn(dc: HDC, p: Palette, is_main: bool, state: u32, has_focus: bool) -> Vec<COLORREF> {
         let brush = Brush {
             palette: p,
@@ -841,12 +838,12 @@ pub mod tests {
         };
         brush.push(dc, &place, &[], is_main, state, has_focus);
         let dots = (0..place.bottom).flat_map(|y| (0..place.right).map(move |x| (x, y)));
-        // SAFETY: a chamada só lê um pixel da folha.
+        // SAFETY: the call only reads a pixel of the surface.
         dots.map(|(x, y)| unsafe { GetPixel(dc, x, y) }).collect()
     }
 
     #[test]
-    fn botao_com_o_teclado_tem_um_contorno_que_se_ve() {
+    fn button_with_keyboard_focus_has_a_visible_outline() {
         on_paper(|dc| {
             for p in [DARK, LIGHT] {
                 for is_main in [false, true] {
@@ -855,7 +852,7 @@ pub mod tests {
                     assert_eq!((corner, focused[0]), (p.back, p.back));
                     let ring = if is_main { p.on_button } else { p.accent };
                     let count = |dots: &[COLORREF]| dots.iter().filter(|c| **c == ring).count();
-                    // Os quatro lados, sem contar os cantos nem o que já era desta cor.
+                    // The four sides, not counting the corners or what already was this color.
                     let around = (BUTTON_WIDTH + BUTTON - ROUND * 4) as usize * 2;
                     let new = count(&focused) - count(&calm);
                     assert!(new >= around, "{is_main}: {new}");
@@ -865,7 +862,7 @@ pub mod tests {
     }
 
     #[test]
-    fn caixa_marcada_e_vazia_respondem_ao_mouse() {
+    fn checked_and_empty_boxes_respond_to_the_mouse() {
         on_paper(|dc| {
             for palette in [DARK, LIGHT] {
                 let brush = Brush { palette, dpi: 96 };
@@ -877,7 +874,7 @@ pub mod tests {
                 let looks = [(false, false), (false, true), (true, false), (true, true)];
                 let looks = looks.map(|(is_on, is_hot)| {
                     brush.check(dc, &place, is_on, is_hot);
-                    // SAFETY: a chamada só lê um pixel da folha, ao lado do certo.
+                    // SAFETY: the call only reads a pixel of the surface, next to the check mark.
                     unsafe { GetPixel(dc, BOX / 2, THICK) }
                 });
                 assert!(
@@ -889,7 +886,7 @@ pub mod tests {
     }
 
     #[test]
-    fn campo_com_o_teclado_ganha_o_traco_de_baixo() {
+    fn field_with_the_keyboard_gets_the_bottom_line() {
         on_paper(|dc| {
             let brush = Brush {
                 palette: DARK,
@@ -900,7 +897,7 @@ pub mod tests {
                 bottom: BUTTON,
                 ..area(0)
             };
-            // SAFETY: a chamada só lê um pixel da folha.
+            // SAFETY: the call only reads a pixel of the surface.
             let at = |y| unsafe { GetPixel(dc, 100, y) };
             brush.field(dc, &place, false, false);
             assert_eq!((at(BUTTON - 1), at(BUTTON - 2)), (DARK.line, DARK.field));
@@ -915,17 +912,17 @@ pub mod tests {
         });
     }
 
-    /// Todos os pontos do canto da folha até ali.
+    /// All the pixels from the corner of the surface up to there.
     fn dots(dc: HDC, wide: i32, tall: i32) -> Vec<COLORREF> {
         let all = (0..tall).flat_map(|y| (0..wide).map(move |x| (x, y)));
-        // SAFETY: a chamada só lê um pixel da folha.
+        // SAFETY: the call only reads a pixel of the surface.
         all.map(|(x, y)| unsafe { GetPixel(dc, x, y) }).collect()
     }
 
     #[test]
-    fn botao_no_alto_contraste_mostra_o_mouse_e_se_esta_apagado() {
+    fn high_contrast_button_shows_mouse_and_disabled() {
         for (name, p) in contrasts() {
-            // Só estes pares foram feitos um para o outro.
+            // Only these pairs were made for each other.
             let pairs = [
                 (p.back, p.text),
                 (p.back, p.off),
@@ -940,14 +937,14 @@ pub mod tests {
                 }
                 assert_eq!(looks[3][2], p.off, "{name} {is_main}");
             }
-            // Numa pergunta os dois estão lado a lado, e o que está sob o mouse não pode passar pelo principal.
+            // In a question dialog the two are side by side, and the one under the mouse cannot pass for the main one.
             let (common, main) = (dress(&p, false, CDIS_HOT), dress(&p, true, 0));
             assert_ne!(common[0], main[0], "{name}");
         }
     }
 
     #[test]
-    fn campo_sob_o_mouse_no_alto_contraste_nao_esconde_o_texto() {
+    fn high_contrast_hovered_field_does_not_hide_the_text() {
         on_paper(|dc| {
             for (name, palette) in contrasts() {
                 let brush = Brush { palette, dpi: 96 };
@@ -968,7 +965,7 @@ pub mod tests {
     }
 
     #[test]
-    fn caixa_vazia_sob_o_mouse_no_alto_contraste_nao_parece_marcada() {
+    fn high_contrast_hovered_empty_box_does_not_look_checked() {
         on_paper(|dc| {
             for (name, palette) in contrasts() {
                 let brush = Brush { palette, dpi: 96 };
@@ -990,7 +987,7 @@ pub mod tests {
     }
 
     #[test]
-    fn linha_no_alto_contraste_mostra_o_mouse_e_o_teclado() {
+    fn high_contrast_row_shows_mouse_and_keyboard() {
         on_paper(|dc| {
             for (name, palette) in contrasts() {
                 let brush = Brush { palette, dpi: 96 };
@@ -1014,7 +1011,7 @@ pub mod tests {
                     look(palette.back, true, false),
                 );
                 assert!(hot != calm && focused != calm && hot != focused, "{name}");
-                // O que está sob o mouse não pode passar por escolhido.
+                // What is under the mouse cannot pass for selected.
                 assert_eq!(hot[middle], palette.back, "{name}");
 
                 let count = |dots: &[COLORREF]| {
@@ -1023,7 +1020,7 @@ pub mod tests {
                 };
                 let [calm, focused] = [false, true].map(|f| look(palette.chosen, f, false));
                 assert_eq!((count(&calm), calm[middle]), (0, palette.chosen), "{name}");
-                // Os quatro lados inteiros, sem contar os cantos nem a folga.
+                // The four whole sides, not counting the corners or the gap.
                 let around = (200 + BUTTON - ROUND * 4 - THICK * 4) as usize * 2;
                 assert!(count(&focused) >= around, "{name}: {}", count(&focused));
             }
@@ -1031,7 +1028,7 @@ pub mod tests {
     }
 
     #[test]
-    fn nome_comprido_quebra_em_duas_linhas_sem_perder_nada() {
+    fn long_name_breaks_into_two_lines_without_losing_anything() {
         on_paper(|dc| {
             let units = to_utf16("praia com a família no verão.jpg".as_bytes());
             assert_eq!(split(dc, &units, 5000), units.len());
@@ -1042,7 +1039,7 @@ pub mod tests {
                 assert!(width(dc, &units[..cut]) <= room, "{room}");
                 assert_eq!(units[cut - 1], b' ' as u16, "{room}");
             }
-            // A extensão sozinha embaixo parece outra coisa. O nome quebra antes, se o resto couber.
+            // The extension alone below looks like something else. The name breaks earlier, if the rest fits.
             for (name, first) in [
                 ("estrada para a serra.jpg", "estrada para a "),
                 ("praia ao entardecer.jpg", "praia ao "),
@@ -1051,7 +1048,7 @@ pub mod tests {
                 let room = width(dc, &units[..units.len() - 3]) + 1;
                 assert_eq!(split(dc, &units, room), first.len(), "{name}");
             }
-            // Sem lugar bom para quebrar, quebra onde der, mas não no meio de um emoji.
+            // With no good place to break, it breaks wherever it can, but not in the middle of an emoji.
             let party = to_utf16("🎉🎉🎉🎉🎉🎉🎉🎉".as_bytes());
             for room in 0..60 {
                 let cut = split(dc, &party, room);
@@ -1061,15 +1058,15 @@ pub mod tests {
     }
 
     #[test]
-    fn grifo_nao_passa_das_reticencias() {
+    fn highlight_does_not_go_past_the_ellipsis() {
         on_paper(|dc| {
             let units = to_utf16(b"abcdefghijklmnopqrstuvwxyz");
             let (_, keep) = shorten(dc, &units, 60);
             text(dc, &area(60), &units, std::slice::from_ref(&(1..26)), INK);
             let end = width(dc, &units[..keep]);
-            // Abaixo do canto redondo, e ainda acima das letras.
+            // Below the round corner, and still above the letters.
             let top = (40 - height(dc)) / 2 + height(dc) / 5;
-            // SAFETY: a chamada só lê um pixel da folha.
+            // SAFETY: the call only reads a pixel of the surface.
             let at = |x| unsafe { GetPixel(dc, x, top) };
             assert_eq!((at(end - 1), at(end)), (INK.mark, 0));
         });
