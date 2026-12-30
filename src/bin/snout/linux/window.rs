@@ -3,6 +3,8 @@
 mod combo;
 mod forms;
 mod grid;
+mod inside;
+mod latest;
 mod many;
 mod menus;
 mod mouse;
@@ -39,6 +41,8 @@ use crate::history::{self, Trail};
 use crate::thumbs::Thumbs;
 use forms::Carrying;
 use grid::Tip;
+use inside::Inside;
+use latest::Question;
 use naming::Naming;
 use pane::Pane;
 use pull::Pull;
@@ -100,6 +104,8 @@ pub enum Wish {
     Outside(Swap),
     /// Abre quem espera a tecla e mostra o ícone.
     Wake,
+    /// Pergunta ao serviço o que mudou por último.
+    Latest(Question),
 }
 
 /// Quem recebe as teclas.
@@ -200,6 +206,9 @@ pub struct Window {
     asked: String,
     pub kind: Option<Kind>,
     parts: Parts,
+    inside: Inside,
+    /// O número da última pergunta sobre o que mudou.
+    latest: u64,
     pub query: Query,
     without: Vec<String>,
     trail: Trail,
@@ -354,6 +363,8 @@ impl Window {
             asked: String::new(),
             kind: None,
             parts: Parts::default(),
+            inside: Inside::default(),
+            latest: 0,
             query: Query::read("", &Calendar::now(Habits::current())),
             without: lists::excluded(&home).unwrap_or_default(),
             trail: Trail::default(),
@@ -421,6 +432,8 @@ impl Window {
         if let Ok(without) = lists::excluded(&self.home) {
             self.without = without;
         }
+        // Quem estava lendo os arquivos da busca anterior para aqui.
+        self.inside = Inside::default();
         let manners = self.settings.manners;
         let habits = Habits::current();
         self.parts = divide(&text, manners, &Calendar::now(habits));
@@ -434,7 +447,6 @@ impl Window {
             without: self.without.clone(),
             ..Search::default()
         };
-        // O que pede para abrir os arquivos ainda não tem resposta aqui, e mostrar o resto como se fosse ela enganaria.
         let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some();
         self.serial = self.client.search_part(search, is_partial);
         // A lista que está na tela já não é a resposta, e o que se arrasta nela não vale mais.
@@ -518,12 +530,14 @@ impl Window {
         let view = self.client.view();
         let old = self.view.clone();
         let is_new = old.serial != view.serial;
+        self.look_into(&view);
+        // O rodapé anda com a leitura, mesmo quando a lista ainda é a mesma.
+        self.is_dirty = true;
         if self.choice.is_early(&old, &view) {
             return;
         }
-        // Uma busca pela metade não mostra nada: o rodapé diria um número que não responde ao que se pediu.
-        let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some();
-        self.view = if is_partial {
+        // Uma busca que não deu para entender não mostra nada: o rodapé diria um número que não responde ao que se pediu.
+        self.view = if self.parts.unclear.is_some() {
             Arc::new(view.emptied())
         } else {
             view
@@ -547,7 +561,6 @@ impl Window {
             }
         }
         self.hold();
-        self.is_dirty = true;
     }
 
     /// Segura a rolagem dentro da lista.
@@ -596,7 +609,11 @@ impl Window {
                     not_understood(term)
                 }
             }
-            Status::Ready if self.parts.wants.is_some() => t.no_inside.to_owned(),
+            Status::Ready if self.parts.has_runs() => t.no_runs.to_owned(),
+            Status::Ready if let Some(line) = self.reading() => line,
+            Status::Ready if let Some(line) = self.left_unread() => {
+                format!("{}{line}.", t.nothing_read)
+            }
             Status::Ready if self.kind.is_some() => {
                 t.nothing_in.replace('*', &menu::filter_name(t, self.kind))
             }
@@ -618,7 +635,13 @@ impl Window {
             Status::Ready if many > 1 && view.revision == self.choice.revision => {
                 line::summary_of_chosen(many, view.total, view.chosen_space)
             }
-            Status::Ready => line::summary(view.total, view.space),
+            Status::Ready => {
+                let line = line::summary(view.total, view.space);
+                match self.reading() {
+                    Some(now) => format!("{now} · {line}"),
+                    None => line + &self.left_unread().unwrap_or_default(),
+                }
+            }
             _ => String::new(),
         }
     }
@@ -752,6 +775,11 @@ impl Window {
     fn go(&mut self, action: Action, rows: Vec<Row>) {
         let search = self.trail.used();
         self.remember(search);
+        self.carry_out(action, rows);
+    }
+
+    /// O mesmo com um item que não veio da busca, e que por isso não diz nada dela.
+    fn carry_out(&mut self, action: Action, rows: Vec<Row>) {
         if let Some(clip) = actions::clip(action, &rows, self.settings.shown) {
             return self.wishes.push_back(Wish::Copy(clip));
         }
@@ -964,6 +992,7 @@ impl Window {
                 self.wishes.push_back(Wish::Act(deed));
             }
             Command::Search => self.go_to_field(),
+            Command::Inside => self.look_inside(),
             Command::Insert(at) => self.put_piece(at),
             Command::Help => self.show_panel(Panel::help()),
             Command::About => self.show_panel(Panel::about()),
@@ -983,6 +1012,7 @@ impl Window {
             }
             Command::HotKey => self.open_combo(),
             Command::Without => self.show_without(None, None),
+            Command::Latest => self.show_latest(),
         }
     }
 
@@ -1126,7 +1156,8 @@ impl Window {
             News::Carrying => self.is_dirty = true,
             News::Carried(reply) => self.carried(reply),
             News::Renamed(reply) => self.renamed(reply),
-            News::Unopened(name) => self.say(text().unopened.replace('*', &name)),
+            News::Latest(serial, told) => self.told_latest(serial, told),
+            News::Unopened(name) => self.unopened(&text().unopened.replace('*', &name)),
         }
     }
 
@@ -1151,6 +1182,7 @@ impl Window {
             self.said.as_ref().map(|(_, at)| until(*at + SAID_FOR)),
             self.tip.and_then(|tip| tip.due()).map(until),
             self.pane.due().map(until),
+            self.inside.due.map(until),
             self.pull.as_ref().and_then(Pull::due).map(until),
         ]
         .into_iter()
@@ -1188,6 +1220,9 @@ impl Window {
         }
         if self.pane.due().is_some_and(|at| at <= now) {
             self.pane_is_late();
+        }
+        if self.inside.due.is_some_and(|at| at <= now) {
+            self.read_news();
         }
         let roll = self.pull.as_ref().and_then(Pull::due);
         if roll.is_some_and(|at| at <= now) {

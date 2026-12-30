@@ -92,8 +92,11 @@ impl Window {
 
     /// Fecha o que está na frente. Quem desiste de escolher uma pasta para esta tela volta para ela.
     pub(super) fn leave_panel(&mut self) {
-        let form = self.panel.take().and_then(Panel::into_form);
         self.is_dirty = true;
+        if self.is_latest() {
+            return self.leave_latest();
+        }
+        let form = self.panel.take().and_then(Panel::into_form);
         if form.is_some_and(|form| matches!(form.purpose, Purpose::Into(Errand::LeaveOut))) {
             self.show_without(None, None);
         }

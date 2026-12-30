@@ -21,7 +21,7 @@ sudo apt install build-essential pkg-config dpkg-dev libfreetype-dev libharfbuzz
 sh empacotar.sh
 ```
 
-Saem dois arquivos, um de pouco mais de 1 MB e outro de 2. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
+Saem dois arquivos, um de 1,4 MB e outro de 2,5. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
 
 ```bash
 sudo apt install ./snout_0.1.0_amd64.deb
@@ -38,7 +38,7 @@ O serviço já começa a ler os discos, e em alguns segundos o Snout está no me
 
 ![O Snout aberto pelo menu do GNOME, com o ícone na barra](gnome-linux.png)
 
-`sudo apt remove snout` tira o programa e deixa o índice, em `/var/lib/snout`, como é costume no Debian. `sudo apt purge snout` tira os dois. O que cada pessoa escolheu na janela fica na pasta dela, em `~/.config/snout`, até ela mesma apagar.
+`sudo apt remove snout` tira o programa e deixa o índice e a lista do que mudou, em `/var/lib/snout`, como é costume no Debian. `sudo apt purge snout` tira os dois. O que cada pessoa escolheu na janela fica na pasta dela, em `~/.config/snout`, até ela mesma apagar.
 
 ## Como funciona
 
@@ -50,7 +50,7 @@ Como no Windows, um aviso só diz para onde olhar, e o que vai para o índice é
 
 Entram os discos de verdade, os pendrives e a pasta temporária. Ficam de fora o que o sistema inventa, como `/proc`, as pastas de rede, os pacotes do snap e o que já aparece em outro lugar por estar montado duas vezes. `snout-service disks` mostra os que entraram.
 
-O serviço roda como administrador, e do que um administrador pode ele só guarda quatro coisas: entrar em qualquer pasta, não mudar a data de acesso do que lê, receber os avisos do disco e olhar uma pasta como outra conta olharia. A conversa passa por um soquete em `/run/snout`, que não existe para outra máquina. O índice só o administrador lê.
+O serviço roda como administrador, e do que um administrador pode ele só guarda quatro coisas: entrar em qualquer pasta, não mudar a data de acesso do que lê, receber os avisos do disco e olhar uma pasta como outra conta olharia. A conversa passa por um soquete em `/run/snout`, que não existe para outra máquina. O índice e a lista do que mudou, só o administrador lê.
 
 ### O que cada conta vê
 
@@ -96,6 +96,8 @@ O nome é trocado na própria lista, com F2, e nunca passa por cima de um item q
 
 "Abrir com" mostra primeiro os programas que conhecem aquele tipo de arquivo, com o de sempre na frente, e depois os outros. "Mudar as datas" troca a de modificação e a de abertura. A de criação aparece na lista, mas no Linux nenhum programa pode mudá-la.
 
+Ctrl+J, ou o fim do menu Pesquisar, mostra [o que mudou por último](#o-que-mudou-por-último).
+
 Arrastar um item pelo nome, ou qualquer parte de uma linha que já estava escolhida, leva os arquivos para outro programa. Arrastar a partir de qualquer outro lugar desenha o retângulo, que escolhe o que toca. Com Shift ele soma ao que já estava escolhido, e com Ctrl inverte. O arraste sempre oferece uma cópia. Para mover existem o "Mover para" e o recortar, em que não há como errar por soltar o mouse no lugar errado.
 
 Em Pesquisar > Pastas fora da busca ficam as pastas que a pessoa não quer ver nos resultados. Elas continuam no disco e no índice, então tirar uma da lista a traz de volta na hora. O `snout-cli` segue a mesma lista, e com `-all` mostra tudo. Aqui as maiúsculas contam, e um atalho para uma pasta vale pela pasta de verdade.
@@ -109,6 +111,31 @@ O Snout não sabe abrir JPEG nem vídeo. Ele usa a pasta de miniaturas que os pr
 O que se copia no Linux continua com quem copiou, e não com o sistema. Se a janela for fechada depois de copiar, um pedaço do Snout de 0,8 MB fica no ar, sem janela, até outro programa copiar alguma coisa.
 
 Com as miniaturas na tela a memória só dela vai de 0,9 para 1,3 MB nas médias e até 2,3 nas enormes. Trocando de arquivo com o painel aberto ela ficou em 1,9, com picos de 4,9 enquanto uma imagem é lida, e volta a 0,9 na lista.
+
+### O que há dentro dos arquivos
+
+`conteúdo:"nota fiscal"` e as propriedades, como `largura:>1920` ou `artista:caetano`, funcionam [como no Windows](recursos.md#texto-dentro-dos-arquivos), na janela e no `snout-cli`. O serviço não abre arquivo nenhum. Quem lê é um processo à parte, com a permissão de quem buscou e a menor prioridade, que termina junto com a leitura.
+
+No Windows quem conhece cada formato é o próprio sistema. No Linux não há com quem contar, então o Snout lê ele mesmo quase tudo:
+
+| | O que é lido |
+|---|---|
+| Texto | qualquer arquivo de texto, os documentos do Word, do Excel, do PowerPoint e do LibreOffice, os livros em EPUB, RTF e e-mails |
+| Imagens | JPEG, PNG, GIF, WebP, BMP, TIFF, HEIC e AVIF, com o que a câmera anotou |
+| Sons e vídeos | MP3, FLAC, Ogg, Opus, WAV, AIFF, M4A, MP4, MOV, MKV, WebM e AVI |
+| PDF | o texto, o título, o autor e o número de páginas, pelo `pdftotext` e o `pdfinfo` |
+
+Esses dois programas são do `poppler-utils`, que o `.deb` pede para instalar junto. Eles rodam na mesma caixa fechada das miniaturas. Sem eles, ou sem o bubblewrap, os PDF entram na conta dos que não puderam ser lidos, no rodapé.
+
+### O que mudou por último
+
+A lista é a mesma [do Windows](recursos.md#mudanças-recentes), com o mesmo campo e as mesmas teclas. O que muda é de onde ela vem. O NTFS guarda esse passado sozinho, e no Linux quem anota é o serviço, com o que ele já recebe do sistema para manter o índice em dia.
+
+Ele lembra até 1.250 mudanças, das quais a tela mostra as mil mais novas. No máximo 250 são de pastas em que os programas mexem o tempo todo, para um registro que cresce não tomar o lugar do que a pessoa fez. Ao desligar, guarda tudo em `/var/lib/snout/latest.snout`, que só o administrador lê. O que aconteceu com o serviço desligado não aparece, e se o computador for desligado à força perde-se o que mudou desde que ele ligou.
+
+Não entram o que durou menos de um minuto, os arquivos que um programa só salvou de novo e o que acontece dentro da Lixeira. Sem marcar a caixa, também ficam de fora `/usr`, `/var`, `/etc`, `/tmp`, `/opt`, `/boot` e `/snap` e tudo o que está escondido, com o nome começado por um ponto.
+
+Cada conta vê só o que houve nas pastas que pode abrir, e quem confere isso é o Linux, na hora em que a lista é pedida. Quando uma pasta é apagada, o que o serviço sabia de dentro dela é esquecido, porque outra com o mesmo nome pode ser de outra pessoa.
 
 ### A tecla e o ícone
 
@@ -133,7 +160,7 @@ Em 30/12/2026, num Ubuntu 26.04 dentro do Windows (WSL 2, num Ryzen 7 9800X3D), 
 
 | | |
 |---|---|
-| Memória privada, parado | 1,5 a 1,7 MB |
+| Memória privada, parado | 1,5 a 1,7 MB, e mais 0,2 a 0,3 com as mudanças recentes |
 | Memória privada, logo depois de 300 mil arquivos mudarem | 31 MB, e em menos de 2 minutos 1,6 |
 | Índice, que o Linux tira da memória quando precisa | 31 a 34 MB |
 | Ler tudo do zero | 1,5 a 2,6 s, ou 13 s sem nada na memória |
@@ -141,7 +168,7 @@ Em 30/12/2026, num Ubuntu 26.04 dentro do Windows (WSL 2, num Ryzen 7 9800X3D), 
 | Busca, dentro do serviço | 3 a 6 ms |
 | Busca, do comando até a resposta | 7 a 10 ms |
 | A mesma busca pelo nome com o `find` | 1,6 s |
-| Tamanho dos programas | 1,5 MB o serviço, 0,8 MB o `snout-cli` |
+| Tamanho dos programas | 1,7 MB o serviço, 1,2 MB o `snout-cli` |
 
 Durante a leitura completa, serviço e sistema juntos chegaram a 124 MB por alguns segundos.
 
@@ -152,13 +179,15 @@ Com esse mesmo disco, a lista do Snout e a do `find` foram iguais, item por item
 A janela já busca, filtra, ordena, mostra miniaturas e a prévia, guarda o histórico e os favoritos, muda de tema com o sistema e faz com os arquivos quase tudo o que faz no Windows. Do que o Snout do Windows tem, ainda faltam:
 
 - Na janela: as abas, a árvore de pastas, as Opções, organizar os favoritos, as outras colunas, exportar a lista (pelo terminal o `snout-cli` exporta), trocar os atalhos do teclado, ficar sempre à frente, guardar a janela no ícone e a tela dos discos.
-- Na busca: `conteúdo:`, as propriedades (como `largura:`), as listas do Everything, as mudanças recentes, quantas vezes cada arquivo foi aberto e o acesso pelo navegador. O `snout-cli` avisa quando alguém pede algo que ainda não existe aqui.
+- Na busca: as listas do Everything, quantas vezes cada arquivo foi aberto (`aberturas:` e `aberto:`) e o acesso pelo navegador. O `snout-cli` avisa quando alguém pede algo que ainda não existe aqui.
 
 Na tela de renomear vários, `<` e `>` marcam as partes do modelo, e por isso não dá para pôr um deles num nome, embora o Linux aceite. Trocando um nome só, dá. E uma pasta cujo nome não é texto, como os que vêm de sistemas antigos, não pode ficar fora da busca.
 
 Também não escreve em línguas que montam a letra em várias teclas numa janelinha à parte, como o chinês e o japonês, e o texto da direita para a esquerda misturado com o nosso pode sair na ordem errada.
 
 A miniatura depende dos programas que o sistema tem. Um tipo que nenhum deles conhece fica com o símbolo, e sem o bubblewrap só aparecem as que já estavam prontas. No painel, um PDF mostra só a primeira página, e um vídeo não diz quanto dura.
+
+Nos documentos antigos do Office (`.doc`, `.xls`, `.ppt`) e nas mensagens do Outlook (`.msg`), o texto é procurado sem entender o formato. O que aparece na lista tem mesmo o texto, mas pode faltar algum. WMA, WMV, FLV, MPEG-TS, SVG e JPEG XL não dizem as propriedades deles, e `prop:` só conhece os nomes do Windows que o Snout sabe ler.
 
 O ícone precisa de uma barra que mostre ícones. A do KDE e a do Ubuntu mostram; o GNOME puro só com a extensão AppIndicator. Na barra do sway o clique funciona, mas o menu do botão direito não aparece, porque ela não desenha o menu de nenhum programa.
 
@@ -169,7 +198,9 @@ Fora da janela, valem os [do Windows](limites.md) e mais estes:
 - Precisa do Linux 5.9 ou mais novo.
 - O tamanho e a quantidade de itens de uma pasta contam tudo o que há nela, também o que está numa pasta fechada para quem pergunta. São só os números, nunca os nomes.
 - Uma lista que já está na tela mostra o que mostrava até se refazer, o que leva um instante depois que uma pasta se fecha.
-- Um disco em exFAT não avisa o que muda. O serviço o compara de novo quando alguém busca, no máximo a cada 45 segundos. O mesmo vale para outros sistemas de arquivos que não dão avisos, e o registro do serviço diz quais são.
+- Um disco em exFAT não avisa o que muda. O serviço o compara de novo quando alguém busca, no máximo a cada 45 segundos, e o que muda nele não entra nas mudanças recentes. O mesmo vale para outros sistemas de arquivos que não dão avisos, e o registro do serviço diz quais são.
+- Antes do Linux 5.17 o sistema avisa uma troca de nome como duas coisas soltas, e nas mudanças recentes ela aparece como um apagado e um criado.
+- Num disco que não guarda a data de criação, o que mudou é esquecido quando o serviço desliga.
 - Um arquivo com dois nomes (hard link) aparece uma vez para cada um. Quando ele muda por um dos nomes, o outro continua com o tamanho e a data de antes até alguém mexer nele ou o serviço ligar de novo.
 - O tamanho de um arquivo que um programa mantém aberto, como um log, só se acerta quando ele é fechado. Receber um aviso por gravação resolveria, mas medi e cada gravação de qualquer programa do computador passaria de 0,6 para 1,3 microssegundo.
 - Muita coisa criada de uma vez demora a aparecer: com 941 mil arquivos criados em 67 segundos, o serviço levou mais meio minuto para alcançar.
@@ -217,6 +248,8 @@ As funções com os arquivos foram conferidas em telas dessas. No sway, um arqui
 A Lixeira foi conferida com o `gio`, a ferramenta do GNOME, que listou e devolveu o que o Snout excluiu, e com três discos à parte: um em ext4, um em FAT32 e um em que a conta não podia criar a Lixeira.
 
 As miniaturas foram conferidas com JPEG, PNG, WebP, GIF, SVG, PDF e um vídeo WebM, e com uma foto estragada, que fica com o símbolo. O nome que o Snout dá a cada uma foi comparado com o que o GLib, do GNOME, daria. Um teste roda um programa dentro da caixa e confere que ele não vê a pasta da pessoa nem a rede.
+
+A leitura das propriedades foi conferida com amostras de cada formato da tabela feitas por outros programas, e a do PDF, dentro da caixa. O que mudou por último é testado com histórias sorteadas, em que o serviço cai e volta no meio, e com o serviço de verdade. Na tela virtual foram vistos o campo, a lista com as mil mudanças, uma pasta fechada para a conta e a lista voltando depois de religar o serviço. Faltou ver um gerenciador de arquivos mostrar o item a partir dela, porque aquela tela não tinha nenhum, e um sistema anterior ao Linux 5.17.
 
 O leitor de tela foi conferido com o Orca 50, lendo no registro dele o que cada tecla fez ele falar, e com a biblioteca que os programas de acessibilidade usam. Ninguém que dependa de um leitor usou o Snout ainda.
 

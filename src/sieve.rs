@@ -3,28 +3,20 @@
 //! São dois papéis, os dois feitos pelo mesmo programa. O primeiro recebe as linhas pela entrada, lê os arquivos em várias threads e conta o que achou pela saída. O que depende de um leitor que não é nosso, como o texto de um PDF ou o artista de uma música, ele passa a ajudantes presos, um por thread: um arquivo estragado derruba só o ajudante, e o que demora demais é encerrado. Quando a leitura acaba os dois terminam, e nada do que ela usou fica com a janela.
 
 use crate::calendar::{Calendar, Habits};
-use crate::content::{Sight, find, find_inside};
+use crate::content::{Sight, can_read, find, find_inside};
 use crate::how::Manners;
 use crate::local::{Coding, Expr, Known, Want, divide};
 use crate::needle::Needle;
-use crate::process::{Process, Talk};
+use crate::process::{self, Grip, Process, Talk};
 use crate::property::{self, Fact, Value};
 use crate::protocol::{MAX_REPLY, Reader, Reply, Row, put_text, read_message, write_message};
 use crate::runs::{self, Run};
-use crate::setup::SETTINGS;
 use std::collections::{HashMap, VecDeque};
-use std::fs::File;
 use std::io;
-use std::os::windows::io::AsHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::HANDLE;
-use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-use windows_sys::Win32::System::Threading::{
-    BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass, TerminateProcess,
-};
 
 /// O que o programa recebe para ser a peneira e para ser um ajudante dela.
 pub const SIEVE: &str = "--sieve";
@@ -41,9 +33,10 @@ const START: Duration = Duration::from_secs(10);
 /// De quanto em quanto tempo a lista ordenada é contada, e quantas vezes o que contá-la custa.
 const RANK: Duration = Duration::from_secs(1);
 const RANK_COST: u32 = 20;
-/// O que se pede a um ajudante: textos dentro de um documento, propriedades de um arquivo ou a lista das que existem.
+/// O que se pede a um ajudante: textos dentro de um documento, propriedades de um arquivo ou, no Windows, a lista das que existem.
 const TEXTS: u8 = 1;
 const FACTS: u8 = 2;
+#[cfg(windows)]
 const NAMES: u8 = 3;
 /// Depois de tantos ajudantes seguidos que nem começaram, ninguém mais tenta. Sem isto, uma pasta com dez mil PDFs abriria dez mil processos à toa.
 const TRIES: u32 = 3;
@@ -133,7 +126,7 @@ impl Told {
 /// Quem está com um ajudante, e até quando ele tem para responder.
 #[derive(Default)]
 struct Watch {
-    waits: Mutex<Vec<(Instant, isize)>>,
+    waits: Mutex<Vec<(Instant, Grip)>>,
     /// Quantos ajudantes seguidos não começaram.
     failed: AtomicU32,
     is_over: Mutex<bool>,
@@ -143,7 +136,7 @@ struct Watch {
 impl Watch {
     /// O que ele responder a `question` dentro do prazo. Sem pergunta, é o sinal de que começou.
     fn ask(&self, talk: &mut Talk, question: Option<&[u8]>, wait: Duration) -> Option<Vec<u8>> {
-        let process = talk.process.raw() as isize;
+        let process = talk.process.grip();
         self.waits
             .lock()
             .unwrap()
@@ -173,7 +166,7 @@ impl Watch {
             let now = Instant::now();
             for wait in self.waits.lock().unwrap().iter().filter(|w| w.0 <= now) {
                 // SAFETY: quem espera por este processo só o solta depois de tirá-lo daqui, e para isso precisa da mesma trava.
-                unsafe { TerminateProcess(wait.1 as HANDLE, 1) };
+                unsafe { process::cut(wait.1) };
             }
         }
     }
@@ -213,7 +206,7 @@ impl Hand<'_> {
     fn run_of(&self, row: &Row) -> Run {
         match self.runs {
             Some(all) => all.get(&row.path()).copied().unwrap_or_default(),
-            None => runs::get(SETTINGS, &row.path()),
+            None => runs::get(runs::KEY, &row.path()),
         }
     }
 
@@ -236,6 +229,14 @@ impl Hand<'_> {
     }
 }
 
+/// O caminho de uma linha do jeito deste sistema. No Linux um nome pode não ser texto, e trocar o que não for daria no nome de outro arquivo.
+fn path_of(raw: Vec<u8>) -> PathBuf {
+    #[cfg(windows)]
+    return String::from_utf8_lossy(&raw).into_owned().into();
+    #[cfg(unix)]
+    return <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(raw).into();
+}
+
 /// O que se sabe de um arquivo, exigência por exigência.
 struct Case<'a> {
     path: PathBuf,
@@ -248,7 +249,7 @@ struct Case<'a> {
 impl<'a> Case<'a> {
     fn new(row: &'a Row, wants: &[&'a Want]) -> Self {
         Self {
-            path: String::from_utf8_lossy(&row.path()).into_owned().into(),
+            path: path_of(row.path()),
             row,
             facts: Vec::new(),
             known: wants.iter().map(|want| (*want, Known::Pending)).collect(),
@@ -383,7 +384,7 @@ fn facts(path: &Path, row: &Row, fields: &[&str], hand: &mut Hand) -> Option<Vec
 
 fn ask_facts(path: &Path, fields: &[&str]) -> Option<Vec<u8>> {
     let mut question = vec![FACTS];
-    put_text(&mut question, path.to_str()?.as_bytes());
+    put_text(&mut question, path.as_os_str().as_encoded_bytes());
     for field in fields {
         put_text(&mut question, field.as_bytes());
     }
@@ -397,8 +398,12 @@ fn read_facts(answer: &[u8], count: usize) -> Option<Vec<Fact>> {
 }
 
 fn ask_inside(path: &Path, texts: &[&Needle], hand: &mut Hand) -> Option<Vec<bool>> {
+    if !can_read(path) {
+        hand.is_lame = true;
+        return None;
+    }
     let mut question = vec![TEXTS];
-    put_text(&mut question, path.to_str()?.as_bytes());
+    put_text(&mut question, path.as_os_str().as_encoded_bytes());
     for text in texts {
         text.encode(&mut question);
     }
@@ -472,7 +477,7 @@ pub fn run(
         has_runs |= matches!(want, Want::Fact(field, _) if property::is_run(field));
     }
     let opened = if has_runs {
-        runs::all(SETTINGS)
+        runs::all(runs::KEY)
     } else {
         HashMap::new()
     };
@@ -617,9 +622,8 @@ pub fn look_up(
             runs: None,
         };
         while let Some((row, fields)) = next().filter(|_| !is_over()) {
-            let path = String::from_utf8_lossy(&row.path()).into_owned();
             let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
-            let facts = facts(Path::new(&path), &row, &fields, &mut hand);
+            let facts = facts(&path_of(row.path()), &row, &fields, &mut hand);
             tell(&row, facts);
         }
         watch.end();
@@ -627,6 +631,7 @@ pub fn look_up(
 }
 
 /// Toda propriedade que pode virar coluna neste Windows, com o nome que a pessoa conhece. Também passa por um ajudante, porque a lista traz para a memória bibliotecas que só servem para ela.
+#[cfg(windows)]
 pub fn all_fields(program: &Path) -> Option<Vec<(String, String)>> {
     let watch = Watch::default();
     std::thread::scope(|scope| {
@@ -653,17 +658,11 @@ pub fn all_fields(program: &Path) -> Option<Vec<(String, String)>> {
     })
 }
 
-/// A entrada ou a saída deste processo como um arquivo, que pode ir de uma thread para outra.
-fn standard(stream: impl AsHandle) -> io::Result<File> {
-    Ok(stream.as_handle().try_clone_to_owned()?.into())
-}
-
 /// O processo da peneira.
 pub fn sieve() -> io::Result<()> {
-    // SAFETY: a chamada só muda a prioridade deste processo. Os ajudantes nascem com a mesma.
-    unsafe { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) };
-    let mut from = standard(io::stdin())?;
-    let mut to = standard(io::stdout())?;
+    process::become_sieve();
+    let mut from = process::standard(io::stdin())?;
+    let mut to = process::standard(io::stdout())?;
     let job = read_message(&mut from, MAX_REPLY)?;
     let job = job.and_then(|raw| Job::decode(&raw));
     let job = job.ok_or(io::ErrorKind::InvalidData)?;
@@ -672,16 +671,15 @@ pub fn sieve() -> io::Result<()> {
         _ => None,
     };
     let tell = |told: &Told| write_message(&mut to, &told.encode()).is_ok();
-    run(&job, &std::env::current_exe()?, next, tell);
+    run(&job, &process::own()?, next, tell);
     Ok(())
 }
 
 /// O processo de um ajudante, que responde sobre um arquivo de cada vez.
 pub fn hand() -> io::Result<()> {
-    // SAFETY: a chamada só prepara esta thread, que vive até o processo terminar.
-    unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
-    let mut from = standard(io::stdin())?;
-    let mut to = standard(io::stdout())?;
+    process::become_hand();
+    let mut from = process::standard(io::stdin())?;
+    let mut to = process::standard(io::stdout())?;
     write_message(&mut to, &[])?;
     while let Some(question) = read_message(&mut from, MAX_REPLY)? {
         let answer = answer(&question).unwrap_or_default();
@@ -693,6 +691,7 @@ pub fn hand() -> io::Result<()> {
 fn answer(question: &[u8]) -> Option<Vec<u8>> {
     let mut from = Reader(question);
     let what = from.u8()?;
+    #[cfg(windows)]
     if what == NAMES {
         let mut out = Vec::new();
         for (field, label) in property::all().ok()? {
@@ -701,14 +700,14 @@ fn answer(question: &[u8]) -> Option<Vec<u8>> {
         }
         return Some(out);
     }
-    let path = String::from_utf8(from.text()?).ok()?;
+    let path = path_of(from.text()?);
     if what == FACTS {
         let mut fields = Vec::new();
         while let Some(field) = from.text() {
             fields.push(String::from_utf8(field).ok()?);
         }
         let mut out = Vec::new();
-        let facts = property::read(Path::new(&path), &fields).ok()?;
+        let facts = property::read(&path, &fields).ok()?;
         facts.iter().for_each(|fact| fact.encode(&mut out));
         return Some(out);
     }
@@ -717,7 +716,7 @@ fn answer(question: &[u8]) -> Option<Vec<u8>> {
         texts.push(Needle::decode(&mut from)?);
     }
     let texts: Vec<&Needle> = texts.iter().collect();
-    let found = find_inside(Path::new(&path), &texts).ok()?;
+    let found = find_inside(&path, &texts).ok()?;
     Some(found.into_iter().map(u8::from).collect())
 }
 
@@ -738,7 +737,7 @@ mod tests {
             count: 3,
             last: 1_735_000_000,
         };
-        let opened = HashMap::from([(b"C:\\fotos".to_vec(), run)]);
+        let opened = HashMap::from([(row("fotos", true).path(), run)]);
         let watch = Watch::default();
         let mut hand = Hand {
             program: Path::new(r"C:\não existe.exe"),

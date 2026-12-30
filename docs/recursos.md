@@ -94,7 +94,7 @@ O tamanho de uma pasta é a soma do que há nela, então `tamanho:>1gb` traz tam
 
 Ctrl+J, ou o fim do menu Pesquisar, abre uma lista do que foi criado, renomeado, movido, mandado para a Lixeira ou apagado, do mais novo para o mais antigo. O campo procura no nome e na pasta, de agora e de antes, e `!palavra` tira o que tiver a palavra. Enter mostra o item na pasta dele ou, se ele não existe mais, só a pasta.
 
-O Snout não guarda esse passado. O NTFS já o anota no diário, e o serviço lê os últimos 16 MB de cada um na hora em que alguém abre a lista, o que leva uns 70 ms aqui e não deixa nada na memória. Quanto tempo isso cobre depende do movimento do disco, e uma compilação grande enche tudo em pouco tempo. Discos sem diário e pastas de rede ficam de fora.
+O Snout não guarda esse passado. O NTFS já o anota no diário, e o serviço lê os últimos 16 MB de cada um na hora em que alguém abre a lista, o que leva uns 70 ms aqui e não deixa nada na memória. Quanto tempo isso cobre depende do movimento do disco, e uma compilação grande enche tudo em pouco tempo. Discos sem diário e pastas de rede ficam de fora. No Linux não há diário, e [quem anota é o serviço](linux.md#o-que-mudou-por-último).
 
 O diário anota muito mais do que interessa. Um arquivo que durou menos de um minuto não aparece, nem a troca que os programas fazem ao salvar, gravando ao lado e pondo o novo no lugar do original. As pastas do Windows e dos programas, com o AppData, só entram marcando a caixa.
 
@@ -108,7 +108,7 @@ Um termo desses pode estar num grupo ou depois de um `!`, e o `|` junta dois del
 
 O serviço nunca abre um arquivo, porque ele roda como SYSTEM e mostraria a uma pessoa o que é de outra. Quem lê é um processo à parte com a permissão de quem buscou, que termina junto com a leitura. Assim a janela fica nos mesmos 4,5 MB depois de uma busca dessas. Ele conta à janela só as posições que ficam, e ela as repassa ao serviço, que trata o resultado como qualquer outra lista.
 
-Texto puro é reconhecido em UTF-8, UTF-16 e na codificação antiga do Windows. Documentos do Word, do Excel, do PowerPoint e do LibreOffice são abertos pelo próprio Snout. PDF, RTF, e-mails e os formatos antigos do Office passam pelos leitores que o Windows tem instalados, os mesmos da pesquisa do Explorer. Como alguns vêm de outros programas, eles trabalham num segundo processo, sem permissão de gravar nem de abrir outro programa e com limite de tempo e de memória. Um leitor que trava perde só aquele arquivo, e o rodapé diz quantos não puderam ser lidos. O que está só na nuvem não é baixado.
+Texto puro é reconhecido em UTF-8, UTF-16 e na codificação antiga do Windows. Documentos do Word, do Excel, do PowerPoint e do LibreOffice são abertos pelo próprio Snout. PDF, RTF, e-mails e os formatos antigos do Office passam pelos leitores que o Windows tem instalados, os mesmos da pesquisa do Explorer. Como alguns vêm de outros programas, eles trabalham num segundo processo, sem permissão de gravar nem de abrir outro programa e com limite de tempo e de memória. Um leitor que trava perde só aquele arquivo, e o rodapé diz quantos não puderam ser lidos. O que está só na nuvem não é baixado. No Linux [quem lê cada formato é outro](linux.md#o-que-há-dentro-dos-arquivos).
 
 ## O que o arquivo diz de si
 

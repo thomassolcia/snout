@@ -82,6 +82,14 @@ pub trait Source: Send {
         Ok(())
     }
 
+    /// O que mudou por último em todos os discos.
+    fn latest(&mut self, catalog: &Catalog) -> Latest {
+        Latest::read(catalog, |volume, read| self.recent(volume, read))
+    }
+
+    /// O serviço vai parar.
+    fn end(&mut self) {}
+
     /// Quanto esperar até a próxima consulta. `is_idle` quer dizer que não há nenhuma janela aberta.
     fn pause(&self, is_idle: bool) -> Duration {
         if is_idle { IDLE_TICK } else { BUSY_TICK }
@@ -449,6 +457,9 @@ impl<S: Source> Engine<S> {
         if state.catalog.as_ref().is_some_and(|c| c.pending() > 0) {
             state.merge(self);
         }
+        if let Some(source) = &mut state.source {
+            source.end();
+        }
     }
 
     /// Uma busca grande é dividida entre todos os núcleos, e cada pedaço deixa espaço reservado para trás.
@@ -635,9 +646,7 @@ impl<S: Source> Engine<S> {
             return None;
         };
         self.has_leftover.store(true, Ordering::Relaxed);
-        Some(Latest::read(catalog, |volume, read| {
-            source.recent(volume, read)
-        }))
+        Some(source.latest(catalog))
     }
 
     /// O que esta pessoa pode saber do que mudou. Olhar as permissões vai até o disco, e as buscas dos outros não esperam por isso.

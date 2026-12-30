@@ -11,6 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const INDEX: &str = "index.snout";
+const DIARY: &str = "latest.snout";
 const STOPS: [i32; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 const ONLY_OWNER: libc::mode_t = 0o077;
 
@@ -42,7 +43,7 @@ pub fn attend(folder: &Path, pipe: &str) -> io::Result<()> {
     crate::memory::share_one_heap();
     let stops = hold_signals()?;
     std::fs::create_dir_all(folder)?;
-    let source = Tree::new(Linux::new(log)?, log);
+    let source = Tree::new(Linux::new(log)?, log).with_diary(folder.join(DIARY));
     if let Err(e) = super::account::can_be_others() {
         log(&format!(
             "folders that are not open to everyone will only show up for root: {e}"

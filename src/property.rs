@@ -1,15 +1,23 @@
 //! O que um arquivo diz de si mesmo: a largura de uma foto, o artista de uma música, as páginas de um documento. E as somas de verificação, que dizem se dois arquivos são iguais por dentro.
 //!
-//! Quem lê é o sistema de propriedades do Windows, o mesmo das colunas do Explorer. Ele chama os leitores que cada programa instalou, então isto só roda num processo preso, que pode cair. Uma propriedade é pedida pelo nome que ela tem no Windows, como `System.Image.HorizontalSize`, e as que são daqui começam por `Snout.`.
+//! No Windows quem lê é o sistema de propriedades dele, o mesmo das colunas do Explorer. Ele chama os leitores que cada programa instalou, então isto só roda num processo preso, que pode cair. No Linux quem lê é [`crate::media`], no mesmo processo à parte. Uma propriedade é pedida pelo nome que ela tem no Windows, como `System.Image.HorizontalSize`, e as que são daqui começam por `Snout.`.
 
+#[cfg(any(unix, test))]
+mod hash;
+mod sums;
 #[cfg(windows)]
 mod system;
+#[cfg(unix)]
+#[path = "linux/property.rs"]
+mod system;
 
+pub use self::system::read;
 #[cfg(windows)]
-pub use self::system::{all, label, read, run_fact};
+pub use self::system::{all, label};
 use crate::fold::{cmp_names, folded};
 use crate::kind::{Kind, extension};
 use crate::protocol::{Reader, put_text};
+use crate::runs::Run;
 use crate::search::Order;
 use crate::text::Text;
 use std::cmp::Ordering;
@@ -140,12 +148,65 @@ impl Fact {
     }
 }
 
+/// Uma propriedade daqui junta as do sistema que querem dizer a mesma coisa: a largura de uma foto tem um nome, e a de um vídeo, outro. As que não são daqui vão direto para `one`.
+fn joined(field: &str, one: &dyn Fn(&str) -> Fact) -> Fact {
+    let first = |fields: [&str; 2]| {
+        let mut all = fields.into_iter().map(one);
+        all.find(|fact| fact.value != Value::None)
+            .unwrap_or_default()
+    };
+    match field {
+        WIDTH => first(["System.Image.HorizontalSize", "System.Video.FrameWidth"]),
+        HEIGHT => first(["System.Image.VerticalSize", "System.Video.FrameHeight"]),
+        BITRATE => first(["System.Video.TotalBitrate", "System.Audio.EncodingBitrate"]),
+        DIMENSIONS => {
+            let side = |field| match joined(field, one).value {
+                Value::Number(side) => Some(side),
+                _ => None,
+            };
+            let sides = side(WIDTH).zip(side(HEIGHT));
+            sides.map_or_else(Fact::default, |(wide, tall)| Fact {
+                value: Value::Number(area(wide, tall)),
+                shown: format!("{wide} x {tall}"),
+            })
+        }
+        field => one(field),
+    }
+}
+
 pub fn is_sum(field: &str) -> bool {
     [CRC32, MD5, SHA1, SHA256].contains(&field)
 }
 
 pub fn is_run(field: &str) -> bool {
     [RUNS, LAST_RUN].contains(&field)
+}
+
+/// O que há para mostrar das aberturas. A data vai sem texto, porque quem a escreve é a janela, como nas outras datas dela.
+pub fn run_fact(field: &str, run: Run) -> Fact {
+    if run == Run::default() {
+        // Zero é uma resposta: `aberturas:0` acha o que nunca foi aberto.
+        let is_count = field == RUNS;
+        return Fact {
+            value: if is_count {
+                Value::Number(0.0)
+            } else {
+                Value::None
+            },
+            shown: String::new(),
+        };
+    }
+    if field == RUNS {
+        Fact {
+            value: Value::Number(run.count.into()),
+            shown: run.count.to_string(),
+        }
+    } else {
+        Fact {
+            value: Value::Date(run.last),
+            shown: String::new(),
+        }
+    }
 }
 
 /// O nome para o título da coluna. `None` se for uma do Windows, que só ele sabe dizer.

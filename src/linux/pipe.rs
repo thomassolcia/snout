@@ -80,9 +80,8 @@ impl Caller for Stream {
         user(self) == Some(0)
     }
 
-    /// Por enquanto ninguém pergunta o que mudou por último no Linux, e na dúvida a resposta é não.
     fn sight(&self) -> Option<Sight> {
-        None
+        Account::of(self).ok().map(account::sight)
     }
 
     fn gate(&self) -> Option<Gate> {

@@ -7,12 +7,11 @@ use snout::chosen::Chosen;
 use snout::client::Helper;
 use snout::local::divide;
 use snout::memory::give_back;
-use snout::process::{Process, Talk};
+use snout::process::{self, Process, Talk};
 use snout::protocol::{Keep, MAX_REPLY, MAX_ROWS, Reply, Row, read_message, write_message};
 use snout::sieve::{Job, SIEVE, Told};
 use std::fs::File;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -62,7 +61,7 @@ pub struct Progress {
     pub total: u32,
     /// Quantos não deu para ler.
     pub unread: u32,
-    /// Os leitores dos documentos do Windows nem começaram.
+    /// Quem lê os documentos nem começou, ou não existe neste computador.
     pub is_lame: bool,
 }
 
@@ -228,7 +227,7 @@ impl State {
             return None;
         }
         notify();
-        let talk = Process::talk(&program()?, SIEVE, false).ok()?;
+        let talk = Process::talk(&process::own().ok()?, SIEVE, false).ok()?;
         let Talk {
             process,
             mut to,
@@ -289,10 +288,6 @@ impl State {
         };
         helper.keep(base, keep).then_some(())
     }
-}
-
-fn program() -> Option<PathBuf> {
-    std::env::current_exe().ok()
 }
 
 #[cfg(test)]

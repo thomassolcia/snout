@@ -508,7 +508,13 @@ impl Window {
             let item = &form.list.items[at];
             let area = self.real(area);
             let (name, about) = match &item.state {
-                State::About => (item.name.clone(), item.more.clone()),
+                State::About => match &item.edges {
+                    Some((event, when)) => {
+                        let line = [event, &item.name[..], &item.more, when].join(", ");
+                        (line, String::new())
+                    }
+                    None => (item.name.clone(), item.more.clone()),
+                },
                 state => {
                     let line = text().rename_spoken.replacen('#', &item.more, 1);
                     let why = match state {
@@ -575,7 +581,12 @@ impl Window {
     fn last_said(&self) -> Said {
         let many = self.choice.now.items.len();
         let notice = self.said.as_ref().map(|(_, at)| *at);
-        let serial = if self.is_answered() { self.serial } else { 0 };
+        // Uma leitura que demora é dita uma vez quando começa e outra quando termina.
+        let serial = if self.is_answered() {
+            self.serial * 2 + u64::from(self.is_growing())
+        } else {
+            0
+        };
         let line = match self.view.total {
             0 if notice.is_none() => self.explanation(),
             _ => self.note(),

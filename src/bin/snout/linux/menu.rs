@@ -64,6 +64,8 @@ pub enum Command {
     Limit(What, usize),
     /// Só os arquivos com outro igual, ligado e desligado pelo próprio texto da busca.
     Repeated,
+    /// O texto dentro dos arquivos.
+    Inside,
     /// Um jeito de comparar, para a busca inteira.
     Compare(Manner),
     /// Repete uma busca guardada, contando da mais nova.
@@ -99,6 +101,8 @@ pub enum Command {
     HotKey,
     /// As pastas que ficam fora da busca.
     Without,
+    /// O que mudou por último.
+    Latest,
     /// Uma parte do modelo dos nomes, pela posição na lista de textos.
     Insert(usize),
 }
@@ -200,9 +204,11 @@ const SEARCH: &[Entry] = &[
     Sub(Sub::Date),
     Sub(Sub::Others),
     Item(Repeated),
+    Item(Inside),
     Line,
     Sub(Sub::Comparing),
     Sub(Sub::History),
+    Item(Latest),
     Item(Without),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(About)];
@@ -375,6 +381,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Only(kind) => t.filters[filter_place(kind)],
         Limit(what, at) => limit(t, what, at).0,
         Repeated => t.repeated.0,
+        Inside => t.inside.0,
         Compare(manner) => t.manners[manner as usize],
         // O texto destas é a própria busca.
         Again(_) | Command::Favorite(_) => "",
@@ -409,6 +416,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Command::Icon => t.tastes[1],
         HotKey => t.key_menu,
         Without => t.without_open,
+        Latest => t.latest,
     }
 }
 
@@ -449,6 +457,7 @@ fn keys(command: Command) -> &'static str {
         Preview => "Ctrl+Shift+P",
         FullScreen => "F11",
         Search => "Ctrl+F",
+        Latest => "Ctrl+J",
         Help => "F1",
         NewWindow => "Ctrl+N",
         Exit => "Alt+F4",
@@ -559,6 +568,8 @@ fn symbol(command: Command) -> u16 {
         AddFavorite => STAR,
         RemoveFavorite => sign::STAR_OFF,
         Repeated => sign::REPEATED,
+        Inside => sign::INSIDE,
+        Latest => sign::LATEST,
         As(Look::Details) => sign::DETAILS,
         As(Look::Medium) => sign::MEDIUM,
         As(Look::Large) => sign::LARGE,

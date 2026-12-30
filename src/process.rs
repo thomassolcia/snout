@@ -3,8 +3,8 @@
 use crate::pipe::wide;
 use std::fs::File;
 use std::io::{self, Write};
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::Path;
+use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{
     HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
 };
@@ -13,6 +13,7 @@ use windows_sys::Win32::Security::{
     SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
     TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel, TokenPrimary,
 };
+use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows_sys::Win32::System::Diagnostics::Debug::{
     GetErrorMode, SEM_FAILCRITICALERRORS, SetErrorMode,
 };
@@ -25,11 +26,12 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::SystemServices::{SE_GROUP_INTEGRITY, SECURITY_MANDATORY_LOW_RID};
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CreateProcessAsUserW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess,
-    InitializeProcThreadAttributeList, OpenProcessToken, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CreateProcessAsUserW,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, OpenProcessToken,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, SetPriorityClass, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 /// O que um processo que lê os arquivos dos outros pode ocupar. Um documento feito para encher a memória derruba só a ele.
@@ -39,6 +41,41 @@ const MEMORY: usize = 1 << 30;
 pub fn keep_quiet() {
     // SAFETY: a chamada só muda o que o Windows faz com os erros deste processo.
     unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | GetErrorMode()) };
+}
+
+/// O bastante para encerrar um processo de outra thread, enquanto o dono dele não o solta.
+pub type Grip = isize;
+
+/// Encerra o processo sem esperar por ele.
+///
+/// # Safety
+///
+/// O dono ainda não pode ter soltado o processo, senão o identificador já pode ser de outro.
+pub unsafe fn cut(grip: Grip) {
+    // SAFETY: quem chamou garante que o identificador ainda é dele, e um processo que já terminou só faz a chamada falhar.
+    unsafe { TerminateProcess(grip as HANDLE, 1) };
+}
+
+/// Este mesmo programa, para abrir outro dele.
+pub fn own() -> io::Result<PathBuf> {
+    std::env::current_exe()
+}
+
+/// A entrada ou a saída deste processo como um arquivo, que pode ir de uma thread para outra.
+pub fn standard(stream: impl AsHandle) -> io::Result<File> {
+    Ok(stream.as_handle().try_clone_to_owned()?.into())
+}
+
+/// Este processo é o que lê os arquivos, e cede a vez aos outros. Os ajudantes dele nascem com a mesma prioridade.
+pub fn become_sieve() {
+    // SAFETY: a chamada só muda a prioridade deste processo.
+    unsafe { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) };
+}
+
+/// Este processo é um ajudante, e os leitores do Windows precisam do COM.
+pub fn become_hand() {
+    // SAFETY: a chamada só prepara esta thread, que vive até o processo terminar.
+    unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
 }
 
 pub struct Process {
@@ -165,10 +202,14 @@ impl Process {
         self.handle.as_raw_handle()
     }
 
+    pub fn grip(&self) -> Grip {
+        self.raw() as Grip
+    }
+
     /// Encerra sem esperar por ele.
     pub fn end(&self) {
-        // SAFETY: o identificador é nosso, e um processo que já terminou só faz a chamada falhar.
-        unsafe { TerminateProcess(self.raw(), 1) };
+        // SAFETY: ele é nosso, e só é solto quando esta estrutura acaba.
+        unsafe { cut(self.grip()) };
     }
 
     /// O número com que ele terminou, ou `None` se ainda está aberto.

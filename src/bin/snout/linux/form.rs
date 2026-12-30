@@ -4,6 +4,7 @@ use super::desk::Errand;
 use super::field::Field;
 use super::panel::Answer;
 use super::programs::Program;
+use snout::changes::News;
 use snout::protocol::Row;
 
 pub struct Input {
@@ -49,6 +50,8 @@ pub struct Item {
     pub name: String,
     pub more: String,
     pub state: State,
+    /// Nas pontas da linha, na lista do que mudou por último: o que houve e quando.
+    pub edges: Option<(&'static str, String)>,
 }
 
 #[derive(Default)]
@@ -113,6 +116,7 @@ pub enum Part {
     Pair(usize, usize),
     /// Duas caixas, lado a lado se couberem.
     Checks(usize, usize),
+    Check(usize),
     List,
     News,
 }
@@ -129,6 +133,8 @@ pub enum Purpose {
     Many { rows: Vec<Row>, is_read: bool },
     /// As pastas fora da busca, com o caminho inteiro de cada uma.
     Without(Vec<String>),
+    /// O que mudou por último, e as palavras da última pergunta feita ao serviço.
+    Latest { news: Vec<News>, words: String },
 }
 
 pub struct Form {

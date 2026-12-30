@@ -83,6 +83,18 @@ impl View {
         self.rows.get(at.checked_sub(self.first)? as usize)
     }
 
+    /// Uma lista à espera de alguém dizer quais dos `base` ficam ou, sem eles, uma que já foi ditada.
+    pub fn waiting(serial: u64, list: u64, base: Option<u32>) -> Self {
+        Self {
+            status: Status::Ready,
+            serial,
+            list,
+            base,
+            is_kept: base.is_none(),
+            ..Self::default()
+        }
+    }
+
     /// O mesmo resultado sem nenhum item, para quem só quer ver a lista depois de buscar.
     pub fn emptied(&self) -> Self {
         Self {
@@ -556,12 +568,8 @@ impl Shared {
             },
             Ok(Reply::Busy) => empty(Status::Busy),
             Ok(Reply::Results(results)) if is_partial => View {
-                status: Status::Ready,
-                serial,
-                list: results.list,
-                base: Some(results.total),
                 revision,
-                ..Default::default()
+                ..View::waiting(serial, results.list, Some(results.total))
             },
             Ok(reply @ (Reply::Results(_) | Reply::Kept(..))) => {
                 let (is_kept, has_news) = match &reply {

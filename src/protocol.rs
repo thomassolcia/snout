@@ -35,8 +35,8 @@ pub const PIECE: usize = 256 << 10;
 const _: () = assert!(4 + (32 << 10) * 3 + PIECE < MAX_RANGES * 8);
 /// Linhas na lista do que mudou por último.
 pub const MAX_NEWS: u32 = 1000;
-/// Nela também ficam de fora as pastas do Windows e dos programas.
-pub const MAX_NEWS_WITHOUT: usize = MAX_WITHOUT + 5;
+/// Nela também ficam de fora as pastas do sistema e dos programas.
+pub const MAX_NEWS_WITHOUT: usize = MAX_WITHOUT + 8;
 /// Posições ditadas em cada pedido.
 pub const MAX_PLACES: usize = 100_000;
 const _: () = assert!(MAX_PLACES * 4 < MAX_RANGES * 8);

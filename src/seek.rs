@@ -4,16 +4,12 @@
 
 use crate::calendar::Calendar;
 use crate::chosen::Chosen;
-#[cfg(windows)]
-use crate::client::pieces;
-use crate::client::{begin, talk};
+use crate::client::{begin, pieces, talk};
 use crate::local::divide;
 use crate::pipe::{Stream, connect};
-#[cfg(windows)]
-use crate::protocol::Keep;
-use crate::protocol::{Ask, MAX_ROWS, Reply, Request, Results, Row, Search};
+use crate::property;
+use crate::protocol::{Ask, Keep, MAX_ROWS, Reply, Request, Results, Row, Search};
 use crate::search::Query;
-#[cfg(windows)]
 use crate::sieve::{self, Job};
 use std::io;
 use std::path::Path;
@@ -28,7 +24,8 @@ pub enum Trouble {
     Offline,
     /// O trecho da busca que não deu para entender, e se foi por misturar num `|` o que cada lado responde.
     Unclear(String, bool),
-
+    /// A busca depende de quantas vezes cada item foi aberto, num sistema em que isso ainda não é contado.
+    NoRuns,
     Broken(io::Error),
 }
 
@@ -48,6 +45,8 @@ pub struct Found {
     pub space: u64,
     /// Quantos não deu para ler, numa busca que precisou abrir os arquivos.
     pub unread: u32,
+    /// Alguns deles por faltar quem os leia, e não por culpa do arquivo.
+    pub is_lame: bool,
     is_sifted: bool,
 }
 
@@ -66,19 +65,16 @@ pub fn seek(
     if let Some(term) = Query::read_as(&parts.rest, search.manners, &calendar).unclear() {
         return Err(Trouble::Unclear(term.to_owned(), false));
     }
+    let is_run = |order: &(String, bool)| property::is_run(&order.0);
+    if cfg!(unix) && (parts.has_runs() || order.as_ref().is_some_and(is_run)) {
+        return Err(Trouble::NoRuns);
+    }
     let has_wants = parts.wants.is_some();
     let text = std::mem::replace(&mut search.text, parts.rest);
-    // Quem abre os arquivos, e os processos presos em que isso roda, ainda são só do Windows.
-    #[cfg(not(windows))]
-    if has_wants || order.is_some() {
-        _ = (text, program);
-        return Err(io::Error::from(io::ErrorKind::Unsupported).into());
-    }
     let mut stream = connect(pipe).map_err(|_| Trouble::Offline)?;
     let Results {
         list, total, space, ..
     } = begin(&mut stream, search.clone())?;
-    #[cfg_attr(not(windows), expect(unused_mut))]
     let mut found = Found {
         stream,
         search,
@@ -86,9 +82,9 @@ pub fn seek(
         total,
         space,
         unread: 0,
+        is_lame: false,
         is_sifted: false,
     };
-    #[cfg(windows)]
     if total > 0 && (has_wants || order.is_some()) {
         let job = Job {
             text,
@@ -113,7 +109,6 @@ impl Found {
     }
 
     /// Dita ao serviço quais ficam, e a lista passa a ser a deles.
-    #[cfg(windows)]
     fn keep(&mut self, keep: &Keep) -> io::Result<()> {
         let mut kept = None;
         for piece in pieces(keep) {
@@ -130,7 +125,6 @@ impl Found {
         Ok(())
     }
 
-    #[cfg(windows)]
     fn sift(&mut self, job: &Job, has_wants: bool, program: &Path) -> io::Result<()> {
         let nothing = Keep {
             is_last: true,
@@ -144,6 +138,7 @@ impl Found {
         let total = self.total;
         let (mut at, mut trouble) = (0, None);
         let (mut seen, mut unread, mut places) = (0, 0, Vec::new());
+        let mut is_lame = false;
         let next = || {
             let count = MAX_ROWS.min(total - at);
             if count == 0 || trouble.is_some() {
@@ -170,6 +165,7 @@ impl Found {
         sieve::run(job, program, next, |told| {
             seen += told.seen;
             unread += told.unread;
+            is_lame |= told.is_lame;
             if told.is_ranked {
                 places.clear();
             }
@@ -182,7 +178,7 @@ impl Found {
         if seen != total {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        self.unread = unread;
+        (self.unread, self.is_lame) = (unread, is_lame);
         self.is_sifted = true;
         self.keep(&Keep {
             places,

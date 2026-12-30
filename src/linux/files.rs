@@ -264,7 +264,7 @@ fn add(out: &mut Listing, folder: &OwnedFd, name: &CStr, is_dir: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::linux::trail::join;
     use std::fs;

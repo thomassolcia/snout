@@ -50,7 +50,7 @@ use screen::{News, Post, Screen};
 use settings::Settings;
 use snout::client::Client;
 use snout::protocol::PIPE;
-use snout::shelf;
+use snout::{shelf, sieve};
 use std::ffi::OsStr;
 use std::io;
 use std::os::fd::RawFd;
@@ -104,6 +104,11 @@ fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
     Ok(Box::new(x11::open(post.clone(), size, is_wide)?))
 }
 
+/// Por onde se fala com o serviço. Uma versão de teste conversa com um só dela.
+fn pipe() -> String {
+    std::env::var("SNOUT_CANAL").unwrap_or_else(|_| PIPE.to_owned())
+}
+
 fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
     match wish {
         Wish::Title(title) => screen.title(&title),
@@ -119,6 +124,13 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
         Wish::Rise(token) => return screen.rise(token),
         Wish::Outside(swap) => outside::change(shelf::home(), swap, post),
         Wish::Wake => outside::wake(),
+        Wish::Latest(ask) => {
+            let post = post.clone();
+            std::thread::spawn(move || {
+                let told = snout::client::news(&pipe(), &ask.words, &ask.without);
+                post.send(News::Latest(ask.serial, told.ok()));
+            });
+        }
     }
     Ok(())
 }
@@ -180,6 +192,8 @@ fn speak(voice: &mut Option<Voice>, window: &mut Window) {
 
 pub fn run() -> io::Result<()> {
     match std::env::args().nth(1).as_deref() {
+        Some(sieve::SIEVE) => return sieve::sieve(),
+        Some(sieve::HAND) => return sieve::hand(),
         Some(WAIT) => return wait::run(),
         Some(CALL) if wait::call() => return Ok(()),
         _ => {}
@@ -192,9 +206,7 @@ pub fn run() -> io::Result<()> {
     let mut screen = connect(&post, &settings)?;
     let screen = &mut *screen;
     let bell = post.clone();
-    // Uma versão de teste conversa com um serviço só dela.
-    let pipe = std::env::var("SNOUT_CANAL").unwrap_or_else(|_| PIPE.to_owned());
-    let client = Client::start(pipe, move || bell.ring());
+    let client = Client::start(pipe(), move || bell.ring());
     let mut window = Window::new(client, post.clone(), home, settings)?;
     let mut watch = Watch::default();
     window.desk = Desk::open();

@@ -2,43 +2,36 @@
 //!
 //! Quem chama é sempre um processo da pessoa, com a permissão dela. O serviço nunca passa por aqui.
 //!
-//! O arquivo é lido em pedaços, em qualquer dos alfabetos que um texto costuma ter. Os documentos do Word, do Excel, do PowerPoint e do LibreOffice são abertos por [`crate::zip`]; PDF, RTF, e-mails e os documentos antigos do Office passam pelos leitores de texto do Windows, os mesmos da indexação dele.
+//! O arquivo é lido em pedaços, em qualquer dos alfabetos que um texto costuma ter. Os documentos do Word, do Excel, do PowerPoint e do LibreOffice são abertos por [`crate::zip`]. PDF, RTF, e-mails e os documentos antigos do Office mudam de um sistema para o outro: no Windows passam pelos leitores de texto dele, os mesmos da indexação, e no Linux pelos daqui e pelo `pdftotext`.
 
-use crate::com::{Object, This, check};
+#[cfg(any(unix, test))]
+mod mail;
+#[cfg(any(unix, test))]
+mod rich;
+#[cfg(windows)]
+mod system;
+#[cfg(unix)]
+#[path = "linux/content.rs"]
+mod system;
+
+#[cfg(windows)]
+pub use self::system::is_away;
+#[cfg(all(unix, test))]
+pub(crate) use self::system::tests::has_reader;
+use self::system::{FOREIGN, filtered, has_inside, is_here, widen};
+pub(crate) use self::system::{can_read, open};
 use crate::fold::{push_code, utf16_into};
 use crate::kind::extension;
 use crate::local::Coding;
 use crate::needle::{Hunt, Needle, cut_letter};
-use crate::pipe::wide;
 use crate::zip;
 use std::fs::File;
 use std::io::{self, Read};
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
-use windows_sys::Win32::Foundation::PROPERTYKEY;
-use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    FILE_FLAG_SEQUENTIAL_SCAN,
-};
-use windows_sys::Win32::System::Com::{CLSIDFromString, STGM_READ, STGM_SHARE_DENY_NONE};
-use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW};
-use windows_sys::Win32::UI::Shell::SHCreateStreamOnFileEx;
-use windows_sys::core::{GUID, HRESULT, PCWSTR};
 
 const PIECE: usize = 256 << 10;
 /// Quanto do começo decide se o arquivo é um texto, e em que alfabeto.
 const HEAD: usize = 64 << 10;
-/// O texto que um leitor do Windows pode devolver de um arquivo só, em letras.
-const MOST: usize = 256 << 20;
-
-/// Se o conteúdo está só na nuvem, e ler seria baixar.
-pub fn is_away(attributes: u32) -> bool {
-    let away = FILE_ATTRIBUTE_OFFLINE
-        | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    attributes & away != 0
-}
 
 /// O que [`find`] conseguiu.
 #[derive(Debug, PartialEq)]
@@ -49,12 +42,6 @@ pub enum Sight {
     Unread,
     /// O texto deste só sai por um leitor que não é nosso. Quem quiser chama [`find_inside`], num processo que possa cair.
     Foreign,
-}
-
-fn open(path: &Path) -> io::Result<File> {
-    let mut how = File::options();
-    how.read(true).custom_flags(FILE_FLAG_SEQUENTIAL_SCAN);
-    how.open(path)
 }
 
 fn ending(path: &Path) -> Vec<u8> {
@@ -69,11 +56,11 @@ pub fn find(path: &Path, wanted: &[&Needle], coding: Coding) -> Sight {
 
 fn look(path: &Path, wanted: &[&Needle], coding: Coding) -> io::Result<Sight> {
     let about = std::fs::symlink_metadata(path)?;
-    if is_away(about.file_attributes()) {
+    if !is_here(&about) {
         return Ok(Sight::Unread);
     }
     let mut hunt = Hunt::new(wanted);
-    if about.len() > 0 && !hunt.is_done() {
+    if has_inside(&about) && !hunt.is_done() {
         let ending = ending(path);
         match pages(&ending).filter(|_| coding == Coding::Any) {
             Some(is_page) => packed(&mut open(path)?, is_page, &mut hunt)?,
@@ -86,22 +73,20 @@ fn look(path: &Path, wanted: &[&Needle], coding: Coding) -> io::Result<Sight> {
     Ok(hunt.end().map_or(Sight::Unread, Sight::Found))
 }
 
-/// O mesmo pelo leitor de texto que o Windows tem para este tipo de arquivo. A thread precisa ter ligado o COM.
+/// O mesmo pelo leitor de texto que o sistema tem para este tipo de arquivo. No Windows a thread precisa ter ligado o COM.
 pub fn find_inside(path: &Path, wanted: &[&Needle]) -> io::Result<Vec<bool>> {
     let mut hunt = Hunt::new(wanted);
-    if filtered(path, &ending(path), &mut hunt).is_err() {
+    if let Err(e) = filtered(path, &ending(path), &mut hunt) {
+        // No Linux quem lê já tentou isso, e um PDF olhado por fora só diria que o texto não está lá.
+        if cfg!(unix) {
+            return Err(e);
+        }
         // Sem o leitor neste Windows, resta olhar o arquivo como ele é.
         hunt = Hunt::new(wanted);
         plain(&mut open(path)?, Coding::Any, &mut hunt)?;
     }
     hunt.end().ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
-
-/// Os que têm um leitor no próprio Windows e que, lidos como texto, não diriam nada.
-const FOREIGN: [&[u8]; 14] = [
-    b"pdf", b"rtf", b"doc", b"dot", b"xls", b"xlt", b"xla", b"ppt", b"pps", b"pot", b"msg", b"eml",
-    b"mht", b"mhtml",
-];
 
 /// Num documento que é um ZIP, quais partes dele têm o texto.
 fn pages(ending: &[u8]) -> Option<fn(&str) -> bool> {
@@ -356,160 +341,11 @@ fn plain(file: &mut impl Read, coding: Coding, hunt: &mut Hunt) -> io::Result<()
     }
 }
 
-/// Texto no alfabeto antigo deste Windows, em que cada letra é um byte.
-fn widen(raw: &[u8], units: &mut Vec<u16>) {
-    units.resize(raw.len(), 0);
-    let (from, room) = (raw.len() as i32, units.len() as i32);
-    // SAFETY: as duas pontas têm o tamanho informado, e nenhum alfabeto antigo gasta mais de uma unidade por byte.
-    let len =
-        unsafe { MultiByteToWideChar(CP_ACP, 0, raw.as_ptr(), from, units.as_mut_ptr(), room) };
-    units.truncate(len as usize);
-}
-
-#[link(name = "query", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn LoadIFilter(path: PCWSTR, outer: This, out: *mut This) -> HRESULT;
-}
-
-/// Um trecho do documento, como o Windows o descreve no filter.h.
-#[repr(C)]
-#[derive(Default)]
-struct Chunk {
-    id: u32,
-    pause: i32,
-    kind: u32,
-    language: u32,
-    set: GUID,
-    how: u32,
-    property: usize,
-    source: u32,
-    start: u32,
-    len: u32,
-}
-
-/// O valor principal de uma chave da parte do registro em que os programas se apresentam.
-fn registered(key: &str) -> io::Result<String> {
-    let key = wide(key);
-    let mut out = [0u16; 128];
-    let mut size = size_of_val(&out) as u32;
-    let none = std::ptr::null_mut();
-    // SAFETY: a chave termina em zero, e o buffer tem o tamanho informado.
-    let result = unsafe {
-        let to = out.as_mut_ptr().cast();
-        let name = std::ptr::null();
-        RegGetValueW(
-            HKEY_CLASSES_ROOT,
-            key.as_ptr(),
-            name,
-            RRF_RT_REG_SZ,
-            none,
-            to,
-            &mut size,
-        )
-    };
-    if result != 0 {
-        return Err(io::Error::from_raw_os_error(result as i32));
-    }
-    Ok(String::from_utf16_lossy(
-        &out[..(size as usize / 2).saturating_sub(1)],
-    ))
-}
-
-/// O leitor de texto deste tipo de arquivo, já com o arquivo dentro.
-fn reader(path: &Path, ending: &[u8]) -> io::Result<Object> {
-    type Initialize = unsafe extern "system" fn(This, This, u32) -> HRESULT;
-    const WITH_STREAM: GUID = GUID::from_u128(0xb824b49d_22ac_4161_ac8a_9916e8fa3f7f);
-    let units = wide(&path.to_string_lossy());
-    // SAFETY: os textos terminam em zero, `Initialize` é o método 3 de IInitializeWithStream no propsys.h, e os objetos vivem durante as chamadas.
-    unsafe {
-        let ready = Object::from(|out| LoadIFilter(units.as_ptr(), std::ptr::null_mut(), out));
-        if let Ok(filter) = ready {
-            return filter.query(&FILTER);
-        }
-        // O de PDF só aceita o arquivo já aberto, e a função de cima não sabe fazer isso.
-        let ending = String::from_utf8_lossy(ending);
-        let handler = registered(&format!(".{ending}\\PersistentHandler"))?;
-        let place = "PersistentAddinsRegistered\\{89BCB740-6119-101A-BCB7-00DD010655AF}";
-        let class = wide(&registered(&format!("CLSID\\{handler}\\{place}"))?);
-        let mut id = GUID::from_u128(0);
-        check(CLSIDFromString(class.as_ptr(), &mut id))?;
-        let filter = Object::create(&id, &FILTER)?;
-        let how = STGM_READ | STGM_SHARE_DENY_NONE;
-        let none = std::ptr::null_mut();
-        let stream =
-            Object::from(|out| SHCreateStreamOnFileEx(units.as_ptr(), how, 0, 0, none, out))?;
-        let start = filter.query(&WITH_STREAM)?;
-        let initialize: Initialize = start.method(3);
-        check(initialize(start.raw(), stream.raw(), how))?;
-        Ok(filter)
-    }
-}
-
-const FILTER: GUID = GUID::from_u128(0x89bcb740_6119_101a_bcb7_00dd010655af);
-
-/// O texto do documento pelo leitor que o Windows tem para este tipo. A thread precisa ter ligado o COM.
-fn filtered(path: &Path, ending: &[u8], hunt: &mut Hunt) -> io::Result<()> {
-    type Init = unsafe extern "system" fn(This, u32, u32, *const PROPERTYKEY, *mut u32) -> HRESULT;
-    type GetChunk = unsafe extern "system" fn(This, *mut Chunk) -> HRESULT;
-    type GetText = unsafe extern "system" fn(This, *mut u32, *mut u16) -> HRESULT;
-    /// Parágrafos, linhas, traços e espaços do jeito de sempre, e o que o arquivo diz de si mesmo.
-    const HOW: u32 = 1 | 2 | 4 | 8 | 16 | 32;
-    const IS_TEXT: u32 = 1;
-    const NO_MORE_CHUNKS: HRESULT = 0x8004_1700_u32 as HRESULT;
-    /// Um trecho que não dá para ler não impede os seguintes.
-    const SKIPS: [HRESULT; 3] = [
-        0x8004_1705_u32 as HRESULT,
-        0x8004_1707_u32 as HRESULT,
-        0x8004_1708_u32 as HRESULT,
-    ];
-    let filter = reader(path, ending)?;
-    let mut text = Vec::new();
-    let mut total = 0;
-    // SAFETY: as posições são as de IFilter no filter.h: Init 3, GetChunk 4 e GetText 5. O texto tem o tamanho informado, e o objeto só é usado nesta thread.
-    unsafe {
-        let (init, chunk): (Init, GetChunk) = (filter.method(3), filter.method(4));
-        let get: GetText = filter.method(5);
-        let mut flags = 0;
-        check(init(filter.raw(), HOW, 0, std::ptr::null(), &mut flags))?;
-        // Um leitor com defeito poderia dar o mesmo trecho para sempre.
-        for _ in 0..1_000_000 {
-            let mut now = Chunk::default();
-            match chunk(filter.raw(), &mut now) {
-                NO_MORE_CHUNKS => return Ok(()),
-                skip if SKIPS.contains(&skip) => continue,
-                result => check(result)?,
-            }
-            if now.kind & IS_TEXT == 0 {
-                continue;
-            }
-            if now.pause != 0 && !hunt.see(b"\n") {
-                return Ok(());
-            }
-            loop {
-                let mut room = [0u16; 4096];
-                let mut len = room.len() as u32;
-                if get(filter.raw(), &mut len, room.as_mut_ptr()) < 0 || len == 0 {
-                    break;
-                }
-                let words = &room[..(len as usize).min(room.len())];
-                text.clear();
-                utf16_into(words, &mut text);
-                total += words.len();
-                if !hunt.see(&text) || total > MOST {
-                    return Ok(());
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::how::How;
     use std::path::PathBuf;
-    use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
     fn needle(text: &str) -> Needle {
         Needle::new(text, &How::default()).flatten().unwrap()
@@ -519,8 +355,12 @@ mod tests {
 
     impl Folder {
         fn new(name: &str) -> Self {
+            #[cfg(windows)]
             // SAFETY: a chamada só prepara esta thread, que termina com o teste.
-            unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+            unsafe {
+                use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+                CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32)
+            };
             let path = std::env::temp_dir().join(format!("snout-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
             Self(path)
@@ -684,12 +524,16 @@ mod tests {
     }
 
     #[test]
-    fn rtf_e_pdf_passam_pelo_leitor_do_windows() {
+    fn rtf_e_pdf_passam_por_quem_os_conhece() {
         let folder = Folder::new("filtros");
         let rich = br"{\rtf1\ansi Carta para a {\b diretoria} da empresa\par Fim}";
         let wanted = ["carta para a diretoria", "rtf1"];
         let found = folder.has("a.rtf", rich, &wanted, Coding::Any);
         assert_eq!(found, [true, false]);
+        #[cfg(unix)]
+        if !has_reader() {
+            return;
+        }
         let page = include_bytes!("../tests/texto.pdf");
         let wanted = ["contrato de aluguel", "helvetica"];
         let found = folder.has("a.pdf", page, &wanted, Coding::Any);
@@ -697,9 +541,11 @@ mod tests {
     }
 
     /// Procurar não pode baixar os arquivos de ninguém.
+    #[cfg(windows)]
     #[test]
     fn arquivo_so_na_nuvem_nao_e_lido() {
-        use windows_sys::Win32::Storage::FileSystem::SetFileAttributesW;
+        use crate::pipe::wide;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, SetFileAttributesW};
         let folder = Folder::new("nuvem-conteudo");
         let found = folder.has("a.txt", b"segredo", &["segredo"], Coding::Any);
         assert_eq!(found, [true]);

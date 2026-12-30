@@ -14,17 +14,20 @@ O que procurar
   -i -a -w -p            conta maiúsculas, conta acentos, só palavras inteiras
                          ou olha o caminho inteiro
   -search <texto>        a busca inteira num texto só, como na janela
+  -all                   também as pastas que a janela deixa de fora
 
 Em que ordem e quantos
   -sort <coluna>         name, path, size, date, ext, type, attributes,
-                         date-created, date-accessed ou date-recently-changed
+                         date-created, date-accessed, date-recently-changed
+                         ou uma propriedade, como width
   -ascending -descending
   -n <número>            no máximo tantos
   -offset <número>       pula os primeiros
 
 O que mostrar
   -name -folder -ext -type -size -date -dc -da -rc -attributes
-                         as colunas, na ordem em que aparecem
+                         as colunas, na ordem em que aparecem. Também as
+                         propriedades, como -width, -artist e -md5
   -columns <a,b,c>       as mesmas, numa lista só
   -csv -tsv -json        o formato, no lugar de texto
   -export-csv <arquivo>  grava num arquivo; também -export-tsv, -export-json,

@@ -7,10 +7,12 @@ use snout::protocol::{MAX_ROWS, MAX_TEXT, PIPE, Row, Search};
 use snout::search::Order;
 use snout::seek::{Found, Trouble, seek};
 use snout::text::text;
+use snout::{process, sieve};
 use std::collections::VecDeque;
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Os códigos com que ele termina, que são os do `es`.
 const FAILED: u8 = 1;
@@ -54,8 +56,8 @@ fn run() -> u8 {
             eprintln!("{}", line.replace('*', &term));
             BAD_OPTION
         }
-        Err(Trouble::Broken(e)) if cfg!(unix) && e.kind() == io::ErrorKind::Unsupported => {
-            eprintln!("{}", t.cli_inside);
+        Err(Trouble::NoRuns) => {
+            eprintln!("{}", t.no_runs);
             FAILED
         }
         // Quem lia a saída já tem o que queria, como em `snout-cli foto | select -First 1`.
@@ -106,7 +108,7 @@ fn answer(wish: &Wish, list: Option<&str>) -> Result<u64, Trouble> {
     if wish.text.len() > MAX_TEXT {
         return Err(io::Error::from(io::ErrorKind::ArgumentListTooLong).into());
     }
-    let program = std::env::current_exe()?;
+    let program = process::own()?;
     let (order, field) = match wish.sort.clone() {
         Some((Sort::By(order), is_descending)) => ((order, is_descending), None),
         Some((Sort::Field(field), way)) => ((Order::Name, false), Some((field, way))),
@@ -135,7 +137,11 @@ fn answer(wish: &Wish, list: Option<&str>) -> Result<u64, Trouble> {
         } else {
             t.unread_many.replace('*', &found.unread.to_string())
         };
-        eprintln!("{line}");
+        if cfg!(unix) && found.is_lame {
+            eprintln!("{line} ({})", t.no_pages);
+        } else {
+            eprintln!("{line}");
+        }
     }
     let total = found.total.into();
     match wish.show {
@@ -197,12 +203,33 @@ fn write(
             sheet.put(&row, &[])?;
         }
     } else {
-        system::look_up(&program, &mut pages, &mut sheet, &fields)?;
+        look_up(&program, &mut pages, &mut sheet, &fields)?;
     }
     pages.trouble?;
     let count = sheet.count;
     sheet.end()?;
     Ok(count)
+}
+
+/// Escreve as linhas com as propriedades de cada arquivo ao lado.
+fn look_up(
+    program: &Path,
+    pages: &mut Pages,
+    sheet: &mut Sheet<impl Write>,
+    fields: &[String],
+) -> io::Result<()> {
+    let mut result = Ok(());
+    let is_over = AtomicBool::new(false);
+    let next = || pages.next().map(|row| (row, fields.to_vec()));
+    let tell = |row: &Row, facts: Option<Vec<_>>| {
+        if result.is_ok() {
+            result = sheet.put(row, &facts.unwrap_or_default());
+            is_over.store(result.is_err(), Ordering::Relaxed);
+        }
+    };
+    let is_done = || is_over.load(Ordering::Relaxed);
+    sieve::look_up(program, next, tell, is_done);
+    result
 }
 
 /// As linhas da lista, uma de cada vez, pedidas ao serviço aos punhados.
@@ -243,10 +270,9 @@ mod system {
     use super::*;
     use snout::calendar::Habits;
     use snout::format::Local;
+    use snout::lists;
     use snout::saved::{self, Saved};
     use snout::setup::SETTINGS;
-    use snout::{lists, process, sieve};
-    use std::sync::atomic::{AtomicBool, Ordering};
     use windows_sys::Win32::System::Console::GetConsoleOutputCP;
 
     /// Este mesmo programa também é o ajudante preso da peneira e quem serve uma lista guardada. Devolve o código com que ele termina, se foi para isso que o chamaram.
@@ -284,35 +310,14 @@ mod system {
     pub fn habits() -> Habits {
         Local::current().habits
     }
-
-    /// Escreve as linhas com as propriedades de cada arquivo ao lado.
-    pub fn look_up(
-        program: &Path,
-        pages: &mut Pages,
-        sheet: &mut Sheet<impl Write>,
-        fields: &[String],
-    ) -> io::Result<()> {
-        let mut result = Ok(());
-        let is_over = AtomicBool::new(false);
-        let next = || pages.next().map(|row| (row, fields.to_vec()));
-        let tell = |row: &Row, facts: Option<Vec<_>>| {
-            if result.is_ok() {
-                result = sheet.put(row, &facts.unwrap_or_default());
-                is_over.store(result.is_err(), Ordering::Relaxed);
-            }
-        };
-        let is_done = || is_over.load(Ordering::Relaxed);
-        sieve::look_up(program, next, tell, is_done);
-        result
-    }
 }
 
-/// O que muda de um sistema para o outro. No Linux ainda não há quem abra os arquivos.
+/// O que muda de um sistema para o outro.
 #[cfg(unix)]
 mod system {
     use super::*;
     use snout::calendar::Habits;
-    use snout::{lists, prefs};
+    use snout::{lists, prefs, property};
 
     pub enum NoList {}
 
@@ -322,8 +327,12 @@ mod system {
         }
     }
 
+    /// Este mesmo programa também é o ajudante preso da peneira. Devolve o código com que ele termina, se foi para isso que o chamaram.
     pub fn help_out() -> Option<u8> {
-        None
+        let is_hand = std::env::args_os()
+            .nth(1)
+            .is_some_and(|word| word == sieve::HAND);
+        is_hand.then(|| sieve::hand().is_err() as u8)
     }
 
     pub fn wish() -> Result<Wish, Wrong> {
@@ -332,9 +341,10 @@ mod system {
     }
 
     pub fn list(wish: &Wish) -> Result<Option<NoList>, String> {
-        let is_field = |column: &Column| matches!(column, Column::Field(_));
-        if wish.shown().iter().any(is_field) {
-            return Err(text().cli_inside.to_owned());
+        let is_run =
+            |column: &Column| matches!(column, Column::Field(field) if property::is_run(field));
+        if wish.shown().iter().any(is_run) {
+            return Err(text().no_runs.to_owned());
         }
         Ok(None)
     }
@@ -353,14 +363,5 @@ mod system {
 
     pub fn habits() -> Habits {
         Habits::current()
-    }
-
-    pub fn look_up(
-        _: &Path,
-        _: &mut Pages,
-        _: &mut Sheet<impl Write>,
-        _: &[String],
-    ) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
     }
 }

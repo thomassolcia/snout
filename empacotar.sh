@@ -52,7 +52,7 @@ Architecture: $arch
 Maintainer: Thomas Solcia <thomassolcia.contato@gmail.com>
 Installed-Size: $(du -sk "$tree/usr" | cut -f 1)
 Depends: $needs
-Recommends: bubblewrap, xdg-utils
+Recommends: bubblewrap, poppler-utils, xdg-utils
 Section: utils
 Priority: optional
 Homepage: https://github.com/thomassolcia/snout
@@ -61,8 +61,8 @@ Description: instant file search with a compact index
  letter you type. A small service keeps the index up to date, so there is
  nothing to wait for when the window opens.
  .
- Bubblewrap is what lets it make thumbnails safely, and xdg-utils opens the
- files in their programs.
+ Bubblewrap is what lets it open files made by others safely, poppler-utils
+ reads the text inside PDFs, and xdg-utils opens the files in their programs.
 END
 dpkg-deb --root-owner-group -Zxz --build "$tree" "$out/snout_${version}_$arch.deb" >/dev/null
 ls -l "$out/snout_${version}_$arch.deb" "$out/$folder.tar.gz" | awk '{ printf "%s  %d KB\n", $NF, $5 / 1024 }'

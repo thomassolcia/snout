@@ -7,6 +7,7 @@ use crate::how::{Edge, How};
 use crate::protocol::{Reader, put_text};
 use crate::regex::{Edges, Look, Memory, Place, Regex, is_letter};
 use memchr::memmem::{self, Finder};
+use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Needle {
@@ -145,7 +146,10 @@ pub fn cut_letter(raw: &[u8]) -> usize {
 /// Um que passa por uma expressão, com o ponto em que ela está na linha de agora. Num texto grande, `^` e `$` são o começo e o fim de cada linha, e nada passa de uma para a outra.
 struct Careful {
     at: usize,
-    regex: Regex,
+    /// Se nada nele fala do começo ou do fim de uma linha. Só o leitor de PDFs do Linux pergunta.
+    #[cfg_attr(not(any(unix, test)), expect(dead_code))]
+    is_flat: bool,
+    regex: Rc<Regex>,
     memory: Memory,
     place: Place,
 }
@@ -178,9 +182,11 @@ impl Hunt {
                 hunt.longest = hunt.longest.max(text.len());
                 hunt.simple.push((at, Finder::new(&text).into_owned()));
             } else if let Some(regex) = needle.regex() {
+                let on_line = [needle.start, needle.end].contains(&Some(Edge::Name));
                 hunt.careful.push(Careful {
                     at,
-                    regex,
+                    is_flat: !needle.is_regex && !on_line,
+                    regex: regex.into(),
                     memory: Memory::default(),
                     place: Place::start(),
                 });
@@ -191,6 +197,34 @@ impl Hunt {
 
     pub fn is_done(&self) -> bool {
         self.found.iter().all(|found| *found)
+    }
+
+    /// Outra procura pelos mesmos textos, para um arquivo em que o fim da linha não quer dizer nada. O que depende das linhas fica de fora dela.
+    #[cfg(any(unix, test))]
+    pub fn flat(&self) -> Self {
+        let careful = self.careful.iter().filter(|one| one.is_flat);
+        let careful = careful.map(|one| Careful {
+            regex: one.regex.clone(),
+            memory: Memory::default(),
+            place: Place::start(),
+            ..*one
+        });
+        Self {
+            simple: self.simple.clone(),
+            careful: careful.collect(),
+            found: vec![false; self.found.len()],
+            text: Vec::new(),
+            longest: self.longest,
+            cut: Vec::new(),
+        }
+    }
+
+    /// Fica também com o que a outra achou.
+    #[cfg(any(unix, test))]
+    pub fn join(&mut self, other: &Self) {
+        for (found, other) in self.found.iter_mut().zip(&other.found) {
+            *found |= other;
+        }
     }
 
     /// Mais um pedaço do texto. Devolve se ainda falta achar algum.
