@@ -7,3 +7,6 @@
 /ghidra
 /pseudo
 /everything-ghidra.c
+
+# A compilacao dos prototipos.
+/prototipos/*/target

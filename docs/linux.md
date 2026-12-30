@@ -1,6 +1,6 @@
 # O Snout no Linux
 
-Por enquanto existem o serviço, que mantém o índice em dia, e o `snout-cli`, que busca pelo terminal. A janela e o pacote para instalar ainda não foram feitos.
+Por enquanto existem o serviço, que mantém o índice em dia, e o `snout-cli`, que busca pelo terminal. A janela e o pacote para instalar ainda não foram feitos. Para escolher como fazer a janela há [dois protótipos medidos](../prototipos/janela-linux/README.md).
 
 ```
 $ snout-cli -path /usr ext:service ssh
