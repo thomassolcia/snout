@@ -57,6 +57,7 @@ mod shelf;
 #[cfg(windows)]
 mod shell;
 mod sift;
+mod site;
 #[cfg(windows)]
 mod start;
 mod tastes;
