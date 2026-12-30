@@ -747,27 +747,52 @@ mod tests {
             ];
             for dpi in [96, 144] {
                 for body in pages {
-                    let mut area = RECT {
-                        right: (WIDTH - TEXT_LEFT - EDGE) * dpi / 96,
-                        ..Default::default()
-                    };
-                    let units = wide(body);
-                    // SAFETY: a folha é devolvida aqui, com a letra que tinha, e com DT_CALCRECT o texto só é medido.
-                    unsafe {
-                        let font = letter(dpi as u32, SCREEN_TEXT, false);
-                        let dc = GetDC(std::ptr::null_mut());
-                        let old = SelectObject(dc, font);
-                        let how = DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX;
-                        DrawTextW(dc, units.as_ptr(), -1, &mut area, how);
-                        SelectObject(dc, old);
-                        ReleaseDC(std::ptr::null_mut(), dc);
-                        DeleteObject(font);
-                    }
-                    let tall = area.bottom * 96 / dpi + 1;
+                    let tall = tall_of(body, dpi);
                     assert_eq!(tall_for(tall), HEIGHT, "{dpi}, {tall}: {body}");
                 }
             }
         }
+    }
+
+    /// O Sobre precisa dizer o que o programa faz, e não só repetir a frase de entrada do instalador, sem virar uma página.
+    #[test]
+    fn sobre_apresenta_o_programa_e_cabe_na_janela() {
+        for t in crate::text::BOTH {
+            let body = t.about_body.replace('*', "10.20.30");
+            let parts: Vec<&str> = body.split("\n\n").collect();
+            let [what, how, who] = parts[..] else {
+                panic!("três partes: {body}");
+            };
+            assert!(what.len() > t.tagline.len(), "{what}");
+            assert!(how.contains("Rust") && how.contains("internet"), "{how}");
+            assert_eq!(t.about_body.matches('*').count(), 1);
+            assert!(who.contains("10.20.30") && who.contains("Thomas Solcia"));
+            for dpi in [96, 144] {
+                let tall = tall_for(tall_of(&body, dpi));
+                assert!(tall <= WIDTH * 2 / 3, "{dpi}, {tall}: {body}");
+            }
+        }
+    }
+
+    /// A altura de um texto na largura da janela, em pixels de uma tela a 100%.
+    fn tall_of(body: &str, dpi: i32) -> i32 {
+        let mut area = RECT {
+            right: (WIDTH - TEXT_LEFT - EDGE) * dpi / 96,
+            ..Default::default()
+        };
+        let units = wide(body);
+        // SAFETY: a folha é devolvida aqui, com a letra que tinha, e com DT_CALCRECT o texto só é medido.
+        unsafe {
+            let font = letter(dpi as u32, SCREEN_TEXT, false);
+            let dc = GetDC(std::ptr::null_mut());
+            let old = SelectObject(dc, font);
+            let how = DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX;
+            DrawTextW(dc, units.as_ptr(), -1, &mut area, how);
+            SelectObject(dc, old);
+            ReleaseDC(std::ptr::null_mut(), dc);
+            DeleteObject(font);
+        }
+        area.bottom * 96 / dpi + 1
     }
 
     #[test]
