@@ -109,6 +109,20 @@ fn one_click_opens_and_the_second_does_not_open_again() {
 }
 
 #[test]
+fn slow_second_click_is_not_a_double_click() {
+    let mut stage = Stage::new("clique-lento", 6);
+    stage.click(stage.row(1));
+    let first = stage.window.click.as_mut().unwrap();
+    first.at = first.at.checked_sub(DOUBLE).unwrap();
+    stage.hear(News::Press(Button::Left));
+    stage.hear(News::Release(Button::Left));
+    assert!(stage.opened().is_empty());
+    // The one after it, right away, makes the pair.
+    stage.click(stage.row(1));
+    assert_eq!(stage.opened(), ["foto 1.jpg"]);
+}
+
+#[test]
 fn click_on_the_folder_column_opens_the_folder() {
     let mut stage = Stage::new("gosto-pasta", 6);
     turn(&mut stage, Taste::OneClick);

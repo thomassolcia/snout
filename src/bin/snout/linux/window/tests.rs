@@ -152,8 +152,12 @@ impl Stage {
         (x, y)
     }
 
+    /// Two in a row count as fast, however busy the computer running the tests is.
     pub fn click(&mut self, area: Area) {
         self.point(area);
+        if let Some(last) = &mut self.window.click {
+            last.at = Instant::now();
+        }
         self.hear(News::Press(Button::Left));
         self.hear(News::Release(Button::Left));
     }
