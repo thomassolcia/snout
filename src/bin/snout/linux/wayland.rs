@@ -90,6 +90,8 @@ pub struct Wayland {
     /// As formas de cada oferta que chegou, e a que está na área de transferência.
     offered: HashMap<u32, Vec<String>>,
     holding: u32,
+    /// A do que está sendo arrastado por cima da janela.
+    passing: u32,
     /// O que nós copiamos.
     source: u32,
     clip: Clip,
@@ -147,6 +149,7 @@ impl Wayland {
             clips: 0,
             offered: HashMap::new(),
             holding: 0,
+            passing: 0,
             source: 0,
             clip: Clip::default(),
             load: Load::default(),
@@ -472,12 +475,15 @@ impl Wayland {
     fn hear_clips(&mut self, code: u16, mut event: Event) {
         match code {
             0 => _ = self.offered.insert(event.u(), Vec::new()),
-            // Algo arrastado por cima da janela. Não aceitamos nada, e a oferta é jogada fora quando sair.
+            // Algo arrastado por cima da janela, que pode ser nosso. Não aceitamos nada, mas jogar a oferta fora antes de ela sair desmancharia o arraste.
             1 => {
                 for _ in 0..4 {
                     event.u();
                 }
-                let id = event.u();
+                self.passing = event.u();
+            }
+            2 | 4 => {
+                let id = std::mem::take(&mut self.passing);
                 self.forget(id);
             }
             5 => {
@@ -936,6 +942,31 @@ mod tests {
         screen.wire.flush().unwrap();
         let asked = other.read().unwrap();
         assert!(!asked.iter().any(|e| (e.object, e.code) == (source, 2)));
+    }
+
+    /// O que levamos passa primeiro por cima da nossa janela. Jogar a oferta fora ali seria desistir dela em nome de todos.
+    #[test]
+    fn oferta_que_passa_por_cima_so_sai_quando_o_mouse_sai() {
+        let (wire, mut other) = Wire::pair();
+        let (post, _news) = Post::new().unwrap();
+        let mut screen = Wayland::new(wire, post, (800, 600), false);
+        const OFFER: u32 = 0xFF00_0000;
+        let mut gone = |screen: &mut Wayland| {
+            // Um pedido qualquer no fim, para a leitura não ficar esperando.
+            screen.wire.send(1, 0, &[U(2)]);
+            screen.wire.flush().unwrap();
+            let asked = other.read().unwrap();
+            asked.iter().any(|e| (e.object, e.code) == (OFFER, 2))
+        };
+        for left in [2, 4] {
+            screen.hear_clips(0, event(9, 0, &[OFFER]));
+            screen.hear_clips(1, event(9, 1, &[5, 1, 0, 0, OFFER]));
+            screen.hear_clips(3, event(9, 3, &[0, 0, 0]));
+            assert!(!gone(&mut screen));
+            screen.hear_clips(left, event(9, left, &[]));
+            assert!(gone(&mut screen));
+            assert!(screen.offered.is_empty());
+        }
     }
 
     #[test]
