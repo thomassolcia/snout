@@ -5,15 +5,18 @@
 use super::choice::Trouble;
 use super::keys::Keys;
 use super::popup::{self, Mark, Piece, Sheet};
-use super::tabs::Tabbing;
 use super::typing::{Typing, WRITING};
 use super::zoom::Zoom;
 use super::{App, Column, send};
 use crate::actions::Action;
+use crate::arrange;
+pub use crate::arrange::filter_place;
 use crate::cells::Look;
 use crate::favorites::{self, Favorite};
 use crate::format::Units;
 use crate::history;
+use crate::keymap::Place;
+use crate::shelf::Tabbing;
 use crate::shell::{self, ShellMenu};
 use crate::start::Start;
 use crate::tastes::{Taste, Tastes};
@@ -477,16 +480,9 @@ pub fn choosable() -> impl Iterator<Item = Command> {
     })
 }
 
-/// Um comando com o nome dele e o caminho até lá pelos menus, sem as marcas do teclado.
-pub struct Place {
-    pub command: Command,
-    pub name: String,
-    pub path: String,
-}
-
 /// Todos os que podem ter uma tecla, na ordem dos menus.
-pub fn places(t: &Text) -> Vec<Place> {
-    fn walk(t: &Text, entries: &[Entry], path: &str, all: &mut Vec<Place>) {
+pub fn places(t: &Text) -> Vec<Place<Command>> {
+    fn walk(t: &Text, entries: &[Entry], path: &str, all: &mut Vec<Place<Command>>) {
         for entry in entries {
             match entry {
                 Line => {}
@@ -531,11 +527,6 @@ fn is_of_computer(command: Command) -> bool {
         command,
         Options | Web | Latest | Drives | Command::Taste(Taste::Folders)
     )
-}
-
-/// A posição de cada filtro nos textos e na barra: primeiro "Tudo", depois os tipos.
-pub fn filter_place(kind: Option<Kind>) -> usize {
-    kind.map_or(0, |kind| kind as usize + 1)
 }
 
 /// A linha do menu e o que ela escreve no campo de busca.
@@ -805,35 +796,12 @@ fn as_line(search: &str) -> String {
     line.replace('&', "&&")
 }
 
-fn filter_name(t: &Text, kind: Option<Kind>) -> String {
-    plain(t.filters[filter_place(kind)])
-}
-
-/// Como o favorito se chama: o nome que a pessoa deu ou a própria busca. Um que é só o filtro tem o nome dele.
-pub fn favorite_title(t: &Text, this: &Favorite) -> String {
-    let title = [&this.name, &this.search]
-        .into_iter()
-        .find(|s| !s.is_empty());
-    title.map_or_else(|| filter_name(t, this.kind), String::clone)
-}
-
-/// O que o título não diz: a busca, se ele for um nome, e o filtro.
-pub fn favorite_detail(t: &Text, this: &Favorite) -> String {
-    let search = (!this.name.is_empty() && !this.search.is_empty()).then(|| this.search.clone());
-    let is_said = this.name.is_empty() && this.search.is_empty();
-    let filter = this.kind.filter(|_| !is_said);
-    let filter = filter.map(|kind| filter_name(t, Some(kind)));
-    let parts: Vec<String> = search.into_iter().chain(filter).collect();
-    parts.join(" · ")
-}
-
 /// Um favorito como linha de menu, com o filtro na coluna dos atalhos.
 fn favorite_line(t: &Text, this: &Favorite) -> String {
-    let title = as_line(&favorite_title(t, this));
-    let is_filter_only = this.name.is_empty() && this.search.is_empty();
-    match this.kind {
-        Some(kind) if !is_filter_only => format!("{title}\t{}", filter_name(t, Some(kind))),
-        _ => title,
+    let title = as_line(&arrange::title(t, this));
+    match arrange::filter(t, this) {
+        Some(filter) => format!("{title}\t{filter}"),
+        None => title,
     }
 }
 
@@ -1837,7 +1805,7 @@ mod tests {
             assert_eq!(both, format!("a && b\t{pictures}"));
             assert_eq!(line("", Some(Kind::Picture)), pictures);
             assert_eq!(
-                favorite_detail(t, &Favorite::new("", Some(Kind::Picture)).unwrap()),
+                arrange::detail(t, &Favorite::new("", Some(Kind::Picture)).unwrap()),
                 ""
             );
             // Com um nome é ele que aparece, e a busca fica para a tela de organizar.
@@ -1846,19 +1814,19 @@ mod tests {
                 ..Favorite::new(search, kind).unwrap()
             };
             assert_eq!(favorite_line(t, &named("praia", None)), "Férias && cia");
-            assert_eq!(favorite_detail(t, &named("praia", None)), "praia");
+            assert_eq!(arrange::detail(t, &named("praia", None)), "praia");
             let both = named("praia", Some(Kind::Picture));
             assert_eq!(
                 favorite_line(t, &both),
                 format!("Férias && cia\t{pictures}")
             );
-            assert_eq!(favorite_detail(t, &both), format!("praia · {pictures}"));
+            assert_eq!(arrange::detail(t, &both), format!("praia · {pictures}"));
             let only = named("", Some(Kind::Picture));
             assert_eq!(
                 favorite_line(t, &only),
                 format!("Férias && cia\t{pictures}")
             );
-            assert_eq!(favorite_detail(t, &only), pictures);
+            assert_eq!(arrange::detail(t, &only), pictures);
         }
     }
 

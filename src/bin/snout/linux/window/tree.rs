@@ -1,8 +1,9 @@
 //! A janela como uma lista de coisas com nome, para quem a ouve em vez de ver. Os pontos da tela não dizem nada a um leitor de tela, e é daqui que ele tira o que falar.
 
-use super::super::form::State;
+use super::super::form::{Purpose, State};
 use super::super::panel::Place;
 use super::*;
+use crate::shelf::Tabbing;
 
 /// O que cada coisa é, com o número que o AT-SPI dá a ela.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,16 +23,20 @@ pub enum Role {
     Tabs = 38,
     #[default]
     Group = 39,
+    Secret = 40,
     OpenMenu = 41,
     Button = 43,
+    Radio = 44,
     RadioItem = 45,
     Rule = 50,
     Foot = 54,
     Column = 57,
     Text = 61,
     Toggle = 62,
+    Folders = 65,
     Program = 75,
     Field = 79,
+    Folder = 91,
 }
 
 impl Role {
@@ -50,15 +55,19 @@ impl Role {
             Self::MenuItem => "menu item",
             Self::Tab => "page tab",
             Self::Tabs => "page tab list",
+            Self::Secret => "password text",
             Self::Group => "panel",
             Self::OpenMenu => "popup menu",
             Self::Button => "button",
+            Self::Radio => "radio button",
             Self::RadioItem => "radio menu item",
             Self::Rule => "separator",
             Self::Foot => "status bar",
             Self::Column => "table column header",
             Self::Text => "text",
             Self::Toggle => "toggle button",
+            Self::Folders => "tree",
+            Self::Folder => "tree item",
             Self::Program => "application",
             Self::Field => "entry",
         }
@@ -124,6 +133,8 @@ pub struct Node {
     pub touch: Option<Touch>,
     /// Qual ela é e quantas há, quando a lista é maior que o pedaço que aparece.
     pub place: Option<(u32, u32)>,
+    /// A profundidade numa árvore, a partir de 1.
+    pub level: Option<u32>,
 }
 
 /// O que o rodapé diz e o que fez dizer isso. O total de arquivos muda sozinho o tempo todo, e só interessa falar dele quando a pessoa fez alguma coisa.
@@ -208,10 +219,11 @@ impl Window {
     pub fn tree(&self) -> Tree {
         let page = self.read_page().filter(|_| !self.is_in_form());
         let pen = page.map_or(self.pen().0, |page| &page.field);
+        let marked = pen.marked();
         let mut tree = Tree {
-            text: pen.text.clone(),
-            caret: pen.caret,
-            marked: pen.marked(),
+            text: pen.seen().into_owned(),
+            caret: pen.to_seen(pen.caret),
+            marked: pen.to_seen(marked.start)..pen.to_seen(marked.end),
             said: self.last_said(),
             ..Tree::default()
         };
@@ -234,20 +246,62 @@ impl Window {
             title.states |= on(self.open_title() == Some(at), is::EXPANDED | is::SELECTED);
             title.touch = Some(Touch::Press(super::Spot::Bar(at)));
         }
+        self.tree_of_tabs(&mut tree);
         let area = self.real(p.field);
-        let field = tree.put(WINDOW, FIELD, Role::Field, t.hint, area);
+        let field = tree.put(WINDOW, FIELD, Role::Field, &self.hint(), area);
         field.states |= is::FOCUSABLE | is::EDITABLE | is::SINGLE_LINE;
         field.touch = Some(Touch::Press(super::Spot::Field));
         tree.typed = tree.nodes.len() - 1;
         self.tree_of_buttons(&mut tree);
         self.tree_of_filters(&mut tree);
+        self.tree_of_folders(&mut tree);
         self.tree_of_list(&mut tree);
         self.tree_of_pane(&mut tree);
-        tree.put(WINDOW, "foot", Role::Foot, &self.note(), self.real(p.foot));
+        if p.foot.h > 0 {
+            tree.put(WINDOW, "foot", Role::Foot, &self.note(), self.real(p.foot));
+        }
+        self.tree_of_hints(&mut tree);
         self.tree_of_menus(&mut tree);
         self.tree_of_panel(&mut tree);
         self.tree_of_focus(&mut tree);
         tree
+    }
+
+    fn tree_of_hints(&self, tree: &mut Tree) {
+        let all = &self.hints.all;
+        if all.is_empty() {
+            return;
+        }
+        let ((whole, rows), count) = (self.hint_areas(), all.len() as u32);
+        let list = tree.nodes.len();
+        let area = self.real(whole);
+        tree.put(WINDOW, "hints", Role::List, text().hints_title, area);
+        for (at, (search, area)) in all.iter().zip(rows).enumerate() {
+            let area = self.real(area);
+            let node = tree.put(list, &format!("hints/{at}"), Role::Row, search, area);
+            node.states |= is::SELECTABLE | on(self.hints.at == Some(at), is::SELECTED);
+            node.place = Some((at as u32 + 1, count));
+            node.touch = Some(Touch::Press(super::Spot::Hint(at)));
+        }
+    }
+
+    fn tree_of_tabs(&self, tree: &mut Tree) {
+        let p = &self.places;
+        if p.tabs.is_empty() {
+            return;
+        }
+        let (t, tabs, count) = (text(), tree.nodes.len(), p.tabs.len() as u32);
+        tree.put(WINDOW, "tabs", Role::Tabs, t.tabs_title, Area::default());
+        for (at, area) in p.tabs.iter().enumerate() {
+            let (name, area) = (self.tab_name(at), self.real(*area));
+            let tab = tree.put(tabs, &format!("tabs/{at}"), Role::Tab, &name, area);
+            tab.states |= is::FOCUSABLE | is::SELECTABLE | on(at == self.shelf.at, is::SELECTED);
+            tab.place = Some((at as u32 + 1, count));
+            tab.touch = Some(Touch::Press(super::Spot::Tab(at)));
+        }
+        let name = plain(t.tabs[Tabbing::New as usize]);
+        let plus = tree.put(WINDOW, "plus", Role::Button, &name, self.real(p.plus));
+        plus.touch = Some(Touch::Press(super::Spot::Plus));
     }
 
     fn tree_of_buttons(&self, tree: &mut Tree) {
@@ -300,6 +354,26 @@ impl Window {
         }
     }
 
+    fn tree_of_folders(&self, tree: &mut Tree) {
+        let Some(folders) = self.folders.as_ref().filter(|_| self.places.tree.w > 0) else {
+            return;
+        };
+        let (at, area) = (tree.nodes.len(), self.real(self.places.tree));
+        let all = tree.put(WINDOW, "folders", Role::Folders, text().tree_title, area);
+        all.states |= is::FOCUSABLE;
+        let (seen, chosen) = (self.seen_folders(), folders.chosen());
+        let far = chosen.filter(|at| !seen.contains(at));
+        for nth in seen.chain(far) {
+            let line = &folders.lines[nth];
+            let id = format!("folders/{}", line.id);
+            let node = tree.put(at, &id, Role::Folder, &line.name, self.folder_place(nth));
+            node.level = Some(u32::from(line.depth) + 1);
+            node.states |= is::FOCUSABLE | is::SELECTABLE | on(chosen == Some(nth), is::SELECTED);
+            node.states |= on(line.opens, is::EXPANDABLE) | on(line.is_open, is::EXPANDED);
+            node.touch = Some(Touch::Press(super::Spot::Branch(nth)));
+        }
+    }
+
     fn tree_of_list(&self, tree: &mut Tree) {
         let p = &self.places;
         let heads = tree.nodes.len();
@@ -310,10 +384,10 @@ impl Window {
         for (column, area) in &p.columns {
             let id = format!("columns/{column}");
             let area = self.real(*area);
-            let head = tree.put(heads, &id, Role::Column, &line::title(*column), area);
-            if self.settings.order == ORDER_OF[*column] {
+            let head = tree.put(heads, &id, Role::Column, &self.title_of(*column), area);
+            if let Some(is_down) = self.order_of(*column) {
                 let down = [text().ascending, text().descending];
-                head.about = plain(down[usize::from(self.settings.is_descending)]);
+                head.about = plain(down[usize::from(is_down)]);
             }
             head.touch = Some(Touch::Press(super::Spot::Column(*column)));
         }
@@ -342,9 +416,7 @@ impl Window {
             // Na mesma busca, a linha continua sendo a mesma coisa mesmo que o arquivo nela mude.
             let id = format!("list/{}/{at}", self.view.serial);
             let node = tree.put(list, &id, Role::Row, &line::cell(item, line::NAME), area);
-            let cells = (1..COLUMNS).filter(|column| self.is_shown(*column));
-            let cells: Vec<_> = cells.map(|column| line::cell(item, column)).collect();
-            node.about = cells.join(", ");
+            node.about = self.cells(item, line::FOLDER).join(", ");
             node.states |= is::FOCUSABLE | is::SELECTABLE;
             node.states |= on(self.choice.now.items.has(at), is::SELECTED);
             node.touch = Some(Touch::Press(super::Spot::Row(at)));
@@ -459,12 +531,30 @@ impl Window {
         if let Some((shown, area)) = panel.combo() {
             tree.put(at, "panel/combo", Role::Label, shown, self.real(area));
         }
+        let sections = panel.section().map(|(now, count)| {
+            let mut all = panel.buttons().take(count).map(|shown| shown.area);
+            let first = all.next().unwrap_or_default();
+            let area = all.fold(first, |whole, area| Area {
+                h: area.below() - whole.y,
+                ..whole
+            });
+            let (list, area) = (tree.nodes.len(), self.real(area));
+            tree.put(at, "panel/parts", Role::List, text().parts_list, area);
+            (list, now, count as u32)
+        });
         for (spot, shown) in panel.buttons().enumerate() {
             let (id, area) = (format!("panel/{spot}"), self.real(shown.area));
+            let at = match (shown.kind, sections) {
+                (Place::Section(_), Some((list, ..))) => list,
+                _ => at,
+            };
             let role = match shown.kind {
-                Place::Example | Place::Button => Role::Button,
+                Place::Example | Place::Button | Place::Catch => Role::Button,
+                Place::Input(at) if panel.is_secret(at) => Role::Secret,
                 Place::Input(_) => Role::Field,
                 Place::Check(_) => Role::Check,
+                Place::Radio(_) => Role::Radio,
+                Place::Section(_) => Role::Row,
                 Place::List => Role::List,
             };
             let node = tree.put(at, &id, role, shown.label, area);
@@ -483,9 +573,19 @@ impl Window {
                         tree.typed = tree.nodes.len() - 1;
                     }
                 }
-                Place::Check(at) => {
+                Place::Section(at) => {
+                    let (_, now, count) = sections.unwrap_or_default();
+                    node.states |= is::SELECTABLE | on(now == at, is::SELECTED);
+                    node.place = Some((at as u32 + 1, count));
+                }
+                Place::Check(at) | Place::Radio(at) => {
                     let is_on = form.is_some_and(|form| form.checks[at].is_on);
                     node.states |= is::CHECKABLE | on(is_on, is::CHECKED);
+                }
+                Place::Catch => {
+                    if let Some(Purpose::Shortcuts(board)) = form.map(|form| &form.purpose) {
+                        node.about.clone_from(&board.key);
+                    }
                 }
                 Place::List => {
                     let (list, id) = (tree.nodes.len() - 1, format!("{id}/"));
@@ -513,7 +613,14 @@ impl Window {
                         let line = [event, &item.name[..], &item.more, when].join(", ");
                         (line, String::new())
                     }
-                    None => (item.name.clone(), item.more.clone()),
+                    None => {
+                        let key = item.key.as_ref().map(|key| format!(", {key}"));
+                        let about = item.more.clone() + &key.unwrap_or_default();
+                        match &item.spoken {
+                            Some(line) => (line.clone(), String::new()),
+                            None => (item.name.clone(), about),
+                        }
+                    }
                 },
                 state => {
                     let line = text().rename_spoken.replacen('#', &item.more, 1);
@@ -527,6 +634,9 @@ impl Window {
             let node = tree.put(list, &format!("{id}{at}"), Role::Row, &name, area);
             node.about = about;
             node.states |= is::SELECTABLE | on(form.list.at == Some(at), is::SELECTED);
+            if let Some(is_on) = item.check {
+                node.states |= is::CHECKABLE | on(is_on, is::CHECKED);
+            }
             node.place = Some((at as u32 + 1, count));
         }
     }
@@ -554,7 +664,17 @@ impl Window {
             "list/name".to_owned()
         } else {
             match self.focus {
-                Focus::Field => FIELD.to_owned(),
+                Focus::Tabs => format!("tabs/{}", self.shelf.at),
+                Focus::Folders => {
+                    let tree = self.folders.as_ref();
+                    let line = tree.and_then(|tree| tree.lines.get(tree.chosen()?));
+                    line.map_or("folders".to_owned(), |line| format!("folders/{}", line.id))
+                }
+                // O teclado não sai do campo, mas quem ouve precisa saber em qual linha as setas estão.
+                Focus::Field => match self.hints.at.filter(|_| self.hints.by_keys) {
+                    Some(at) => format!("hints/{at}"),
+                    None => FIELD.to_owned(),
+                },
                 Focus::Pane => PAGE.to_owned(),
                 Focus::Filters => {
                     let now = menu::filter_place(self.kind);
@@ -604,9 +724,7 @@ impl Window {
         let is_far = self.has_focus(Focus::Field) && self.menus.is_empty();
         let at = self.choice.now.items.only().filter(|_| is_far)?;
         let row = self.view.row(at)?;
-        let cells = (0..COLUMNS).filter(|column| self.is_shown(*column));
-        let cells: Vec<_> = cells.map(|column| line::cell(row, column)).collect();
-        Some(cells.join(", "))
+        Some(self.cells(row, line::NAME).join(", "))
     }
 
     /// Faz o que o clique naquela coisa faria.
@@ -637,6 +755,8 @@ impl Window {
             Touch::Press(_) if self.panel.is_some() => {}
             Touch::Press(super::Spot::Field | super::Spot::Page) => self.point_at(touch),
             Touch::Press(super::Spot::Star) => self.star(),
+            Touch::Press(super::Spot::Plus) => self.tab(Tabbing::New),
+            Touch::Press(super::Spot::Hint(at)) => self.take_hint(at),
             Touch::Press(super::Spot::Row(at)) => {
                 self.point_at(touch);
                 if self.choice.now.items.only() == Some(at) {
@@ -697,8 +817,8 @@ impl Window {
         if self.read_page().is_some() && !self.is_in_form() {
             return self.real(self.page_area(range));
         }
-        let typed = self.pen().1;
-        let [from, to] = [range.start, range.end].map(|at| self.caret(at) as i32);
+        let (pen, typed, _) = self.pen();
+        let [from, to] = [range.start, range.end].map(|at| self.caret(pen.real_at(at)) as i32);
         self.real(Area::new(from, typed.y, to - from, typed.h))
     }
 
@@ -712,8 +832,9 @@ impl Window {
             self.focus = Focus::Field;
         }
         let pen = self.pen_mut();
-        pen.go(range.start, false);
-        pen.go(range.end, true);
+        let [from, to] = [range.start, range.end].map(|at| pen.real_at(at));
+        pen.go(from, false);
+        pen.go(to, true);
         pen.put(text);
         self.wrote();
     }
@@ -724,8 +845,9 @@ impl Window {
             return self.mark_page(range);
         }
         let pen = self.pen_mut();
-        pen.go(range.start, false);
-        pen.go(range.end, true);
+        let [from, to] = [range.start, range.end].map(|at| pen.real_at(at));
+        pen.go(from, false);
+        pen.go(to, true);
         self.wrote();
     }
 }

@@ -185,6 +185,9 @@ struct Hand<'a> {
     is_lame: bool,
     /// As aberturas de todos, para quem vai olhar muitos. Sem elas, cada item é perguntado ao registro.
     runs: Option<&'a HashMap<Vec<u8>, Run>>,
+    /// No Linux elas estão num arquivo só, e perguntar por um item já lê os outros. Vale guardar todos enquanto isto durar.
+    #[cfg(unix)]
+    read: std::cell::OnceCell<HashMap<Vec<u8>, Run>>,
 }
 
 impl Hand<'_> {
@@ -204,9 +207,13 @@ impl Hand<'_> {
     }
 
     fn run_of(&self, row: &Row) -> Run {
+        let of = |all: &HashMap<Vec<u8>, Run>| all.get(&row.path()).copied().unwrap_or_default();
         match self.runs {
-            Some(all) => all.get(&row.path()).copied().unwrap_or_default(),
-            None => runs::get(runs::KEY, &row.path()),
+            Some(all) => of(all),
+            #[cfg(unix)]
+            None => of(self.read.get_or_init(|| runs::all(&runs::home()))),
+            #[cfg(windows)]
+            None => runs::get(&runs::home(), &row.path()),
         }
     }
 
@@ -477,7 +484,7 @@ pub fn run(
         has_runs |= matches!(want, Want::Fact(field, _) if property::is_run(field));
     }
     let opened = if has_runs {
-        runs::all(runs::KEY)
+        runs::all(&runs::home())
     } else {
         HashMap::new()
     };
@@ -502,6 +509,8 @@ pub fn run(
             talk: None,
             is_lame: false,
             runs: Some(&opened),
+            #[cfg(unix)]
+            read: Default::default(),
         };
         let mut told = Told::default();
         let mut last = Instant::now();
@@ -620,6 +629,8 @@ pub fn look_up(
             talk: None,
             is_lame: false,
             runs: None,
+            #[cfg(unix)]
+            read: Default::default(),
         };
         while let Some((row, fields)) = next().filter(|_| !is_over()) {
             let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
@@ -642,6 +653,8 @@ pub fn all_fields(program: &Path) -> Option<Vec<(String, String)>> {
             talk: None,
             is_lame: false,
             runs: None,
+            #[cfg(unix)]
+            read: Default::default(),
         };
         let answer = hand
             .open()
@@ -745,6 +758,8 @@ mod tests {
             talk: None,
             is_lame: false,
             runs: Some(&opened),
+            #[cfg(unix)]
+            read: Default::default(),
         };
         let calendar = Calendar::now(Habits::default());
         let mut passes = |text: &str, row: &Row| {

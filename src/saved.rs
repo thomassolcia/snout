@@ -11,9 +11,7 @@ use crate::process::{Process, Talk};
 use crate::protocol::{MAX_REPLY, read_message, write_message};
 use crate::server::{Engine, Source};
 use crate::text::text;
-use std::ffi::OsString;
 use std::io::{self, Read, Write};
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
@@ -53,16 +51,21 @@ pub struct Saved {
     pipe: String,
 }
 
-/// O que um programa que caiu não pôde apagar. Só o que é velho, porque outro pode estar escrevendo o dele agora, e um que ainda esteja aberto o Windows não apaga.
+/// O que um programa que caiu não pôde apagar. Só o que é velho, porque outro pode estar escrevendo o dele agora, e nunca o de quem ainda está aberto.
 fn sweep(folder: &Path) {
     let Ok(all) = std::fs::read_dir(folder) else {
         return;
     };
     for item in all.flatten() {
-        let is_ours = item.file_name().to_string_lossy().starts_with(NAME);
+        let name = item.file_name();
+        let name = name.to_string_lossy();
+        let Some(rest) = name.strip_prefix(NAME) else {
+            continue;
+        };
         let changed = item.metadata().and_then(|data| data.modified());
         let age = |at| SystemTime::now().duration_since(at).unwrap_or_default();
-        if is_ours && changed.is_ok_and(|at| age(at) > DAY) {
+        let owner = rest.split('-').next().unwrap_or_default();
+        if changed.is_ok_and(|at| age(at) > DAY) && !system::is_running(owner) {
             _ = std::fs::remove_file(item.path());
         }
     }
@@ -71,7 +74,9 @@ fn sweep(folder: &Path) {
 /// Por que a lista não abriu.
 pub fn explain(path: &Path, error: &io::Error) -> String {
     if error.kind() != io::ErrorKind::InvalidData {
-        return crate::panel::explain(error);
+        let mut line = error.to_string();
+        line.truncate(line.find(" (os error ").unwrap_or(line.len()));
+        return line;
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     text().list_wrong.replace('*', &name)
@@ -85,7 +90,7 @@ impl Saved {
         efu::check(&path)?;
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let name = format!("{NAME}{}-{count}", std::process::id());
-        let folder = std::env::temp_dir();
+        let folder = system::folder()?;
         sweep(&folder);
         let index = folder.join(format!("{name}.snout"));
         // Um processo antigo pode ter tido este mesmo número.
@@ -93,7 +98,7 @@ impl Saved {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
-        let pipe = format!(r"\\.\pipe\{name}");
+        let pipe = system::pipe(&name);
         let mut listener = Listener::private(&pipe)?;
         let shelf = Shelf {
             path,
@@ -123,26 +128,22 @@ impl Drop for Saved {
     fn drop(&mut self) {
         self.engine.close();
         _ = std::fs::remove_file(&self.index);
+        system::shut(&self.pipe);
     }
 }
 
 /// Uma lista atendida por outro processo, que termina quando isto sai de cena, mesmo que quem pediu caia.
 pub struct Lent {
     pipe: String,
-    _talk: Talk,
+    talk: Option<Talk>,
 }
 
 impl Lent {
     /// `program` é o `snout-cli`. O erro é o mesmo que ele teve ao abrir a lista.
     pub fn open(program: &Path, path: &Path) -> io::Result<Self> {
         let mut talk = Process::talk(program, SERVE, false)?;
-        let path: Vec<u8> = path
-            .as_os_str()
-            .encode_wide()
-            .flat_map(u16::to_le_bytes)
-            .collect();
         // Se ele já tiver caído, a resposta que não vem conta o mesmo que este erro.
-        _ = write_message(&mut talk.to, &path);
+        _ = write_message(&mut talk.to, &system::spell(path));
         let answer = read_message(&mut talk.from, MAX_REPLY)?.unwrap_or_default();
         let (kind, rest) = answer.split_first().ok_or(io::ErrorKind::BrokenPipe)?;
         let wrong = || io::Error::from(io::ErrorKind::InvalidData);
@@ -156,7 +157,7 @@ impl Lent {
         }
         Ok(Self {
             pipe: String::from_utf8(rest.to_vec()).map_err(|_| wrong())?,
-            _talk: talk,
+            talk: Some(talk),
         })
     }
 
@@ -165,13 +166,18 @@ impl Lent {
     }
 }
 
+impl Drop for Lent {
+    fn drop(&mut self) {
+        self.talk = None;
+        system::clean(&self.pipe);
+    }
+}
+
 /// O outro lado de [`Lent`]: atende até quem pediu soltar a entrada.
 pub fn serve() -> io::Result<()> {
     let (mut from, mut to) = (io::stdin().lock(), io::stdout().lock());
     let path = read_message(&mut from, MAX_REPLY)?.ok_or(io::ErrorKind::InvalidInput)?;
-    let pairs = path.as_chunks().0.iter();
-    let path: Vec<u16> = pairs.map(|pair| u16::from_le_bytes(*pair)).collect();
-    match Saved::open(Path::new(&OsString::from_wide(&path))) {
+    match Saved::open(&system::read(&path)) {
         Ok(saved) => {
             write_message(&mut to, &[&[0], saved.pipe().as_bytes()].concat())?;
             to.flush()?;
@@ -186,12 +192,108 @@ pub fn serve() -> io::Result<()> {
     Ok(())
 }
 
+/// O que muda de um sistema para o outro.
+#[cfg(windows)]
+mod system {
+    use std::ffi::OsString;
+    use std::io;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Path, PathBuf};
+
+    pub fn folder() -> io::Result<PathBuf> {
+        Ok(std::env::temp_dir())
+    }
+
+    pub fn pipe(name: &str) -> String {
+        format!(r"\\.\pipe\{name}")
+    }
+
+    /// Um arquivo que alguém ainda tem aberto o Windows não apaga, e por isso não é preciso saber.
+    pub fn is_running(_: &str) -> bool {
+        false
+    }
+
+    /// O canal some com quem o abriu.
+    pub fn shut(_: &str) {}
+
+    /// Quem atendia vê a entrada fechar e apaga o que é dele.
+    pub fn clean(_: &str) {}
+
+    pub fn spell(path: &Path) -> Vec<u8> {
+        let units = path.as_os_str().encode_wide();
+        units.flat_map(u16::to_le_bytes).collect()
+    }
+
+    pub fn read(raw: &[u8]) -> PathBuf {
+        let pairs = raw.as_chunks().0.iter();
+        let units: Vec<u16> = pairs.map(|pair| u16::from_le_bytes(*pair)).collect();
+        OsString::from_wide(&units).into()
+    }
+}
+
+/// O que muda de um sistema para o outro.
+#[cfg(unix)]
+mod system {
+    use crate::shelf;
+    use std::ffi::OsStr;
+    use std::fs::{self, DirBuilder};
+    use std::io;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::path::{Path, PathBuf};
+
+    /// O índice diz tudo o que há na lista, e a pasta de temporários é de todas as contas. Ela também costuma ficar na memória, que é o que o índice existe para poupar.
+    pub fn folder() -> io::Result<PathBuf> {
+        let folder = shelf::cache();
+        let made = DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&folder);
+        // A pasta do que se pode fazer de novo pode ser a de outra conta, ou estar num disco em que não se escreve.
+        Ok(match made {
+            Ok(()) if shelf::is_mine(&folder) => folder,
+            _ => shelf::runtime(),
+        })
+    }
+
+    /// O nome de um canal não pode passar de uns cem bytes, e o desta pasta é sempre curto.
+    pub fn pipe(name: &str) -> String {
+        shelf::runtime().join(name).to_string_lossy().into_owned()
+    }
+
+    pub fn is_running(owner: &str) -> bool {
+        Path::new("/proc").join(owner).exists()
+    }
+
+    /// O nome do canal continua no disco depois que ele fecha.
+    pub fn shut(pipe: &str) {
+        _ = fs::remove_file(pipe);
+    }
+
+    /// Soltar o processo aqui é encerrá-lo na hora, e quem fica é que apaga o que era dele.
+    pub fn clean(pipe: &str) {
+        shut(pipe);
+        if let (Some(name), Ok(folder)) = (Path::new(pipe).file_name(), folder()) {
+            _ = fs::remove_file(folder.join(name).with_extension("snout"));
+        }
+    }
+
+    pub fn spell(path: &Path) -> Vec<u8> {
+        path.as_os_str().as_bytes().to_owned()
+    }
+
+    pub fn read(raw: &[u8]) -> PathBuf {
+        OsStr::from_bytes(raw).into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::protocol::Search;
     use crate::search::Order;
     use crate::seek::seek;
+    use crate::slash::test::back;
 
     /// O formato do Everything traz a criação e os atributos, e as perguntas sobre eles valem numa lista como no computador.
     #[test]
@@ -249,7 +351,7 @@ mod tests {
             };
             let mut found = seek(saved.pipe(), Path::new(""), search, None).unwrap();
             let names = found.page(0, 10).unwrap().into_iter();
-            let names = names.map(|row| String::from_utf8(row.path()).unwrap());
+            let names = names.map(|row| back(row.path()));
             (names.collect::<Vec<_>>(), found.space)
         };
         let all = [r"X:\Fotos\praia.jpg", r"X:\Fotos\serra.jpg"];
@@ -257,8 +359,36 @@ mod tests {
         assert_eq!(find("serra"), (vec![all[1].to_owned()], 5));
         let index = saved.index.clone();
         assert!(index.exists());
+        let pipe = saved.pipe.clone();
         drop(saved);
         assert!(!index.exists());
+        assert!(cfg!(windows) || !Path::new(&pipe).exists());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// Um dia depois ninguém mais espera por estes, a não ser quem ainda está com a lista aberta.
+    #[cfg(unix)]
+    #[test]
+    fn sobra_de_quem_caiu_sai_e_a_de_quem_esta_aberto_fica() {
+        let folder = std::env::temp_dir().join(format!("snout-sobras-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let old = SystemTime::now() - DAY * 2;
+        let me = std::process::id();
+        // O sistema nunca dá o zero a ninguém.
+        let names = [
+            (format!("{NAME}0-0.snout"), old, false),
+            (format!("{NAME}0-1.snout"), SystemTime::now(), true),
+            (format!("{NAME}{me}-0.snout"), old, true),
+            ("outra coisa".to_owned(), old, true),
+        ];
+        for (name, at, _) in &names {
+            let file = std::fs::File::create(folder.join(name)).unwrap();
+            file.set_modified(*at).unwrap();
+        }
+        sweep(&folder);
+        for (name, _, stays) in &names {
+            assert_eq!(folder.join(name).exists(), *stays, "{name}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

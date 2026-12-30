@@ -1,5 +1,6 @@
 //! O que se escreve num campo de uma linha.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// O que se faz com o texto, no menu do botão direito ou pelo teclado.
@@ -27,6 +28,10 @@ pub struct Field {
     pub anchor: usize,
     /// Quanto o texto já andou para o cursor caber.
     pub slid: f32,
+    /// Quantas letras cabem nele, se há um limite.
+    pub most: Option<usize>,
+    /// Se é uma senha, que não aparece, não é copiada e não é dita por um leitor de tela.
+    pub is_secret: bool,
     /// Como o texto era antes de cada mudança.
     past: Vec<Moment>,
     /// Se a última coisa feita foi escrever uma letra. Várias seguidas se desfazem juntas.
@@ -35,6 +40,8 @@ pub struct Field {
 
 /// Quantas mudanças dá para desfazer.
 const MOST: usize = 100;
+/// O que aparece no lugar de cada letra de uma senha.
+const DOT: &str = "•";
 
 fn is_word(letter: char) -> bool {
     letter.is_alphanumeric() || letter == '_'
@@ -49,6 +56,43 @@ impl Field {
             anchor: marked.start,
             ..Self::default()
         }
+    }
+
+    /// Um campo de senha.
+    pub fn secret(most: usize) -> Self {
+        Self {
+            most: Some(most),
+            is_secret: true,
+            ..Self::default()
+        }
+    }
+
+    /// O texto como ele aparece.
+    pub fn seen(&self) -> Cow<'_, str> {
+        if self.is_secret {
+            DOT.repeat(self.text.chars().count()).into()
+        } else {
+            self.text.as_str().into()
+        }
+    }
+
+    /// Onde fica, no que aparece, este lugar do texto.
+    pub fn to_seen(&self, at: usize) -> usize {
+        if self.is_secret {
+            self.text[..at].chars().count() * DOT.len()
+        } else {
+            at
+        }
+    }
+
+    /// O contrário: que lugar do texto é este do que aparece.
+    pub fn real_at(&self, at: usize) -> usize {
+        if !self.is_secret {
+            return at;
+        }
+        let mut letters = self.text.char_indices();
+        let letter = letters.nth(at / DOT.len());
+        letter.map_or(self.text.len(), |(at, _)| at)
     }
 
     pub fn marked(&self) -> Range<usize> {
@@ -98,6 +142,10 @@ impl Field {
 
     /// O começo da palavra que está antes do cursor.
     pub fn word(&self) -> usize {
+        // Parar entre as palavras de uma senha diria onde elas estão.
+        if self.is_secret {
+            return 0;
+        }
         let rest = self.text[..self.caret].trim_end();
         let space = rest.rfind(char::is_whitespace);
         space.map_or(0, |at| {
@@ -107,6 +155,9 @@ impl Field {
 
     /// O começo da palavra seguinte.
     fn next_word(&self) -> usize {
+        if self.is_secret {
+            return self.text.len();
+        }
         let rest = &self.text[self.caret..];
         let gap = rest.find(char::is_whitespace).unwrap_or(rest.len());
         let word = rest[gap..].find(|c: char| !c.is_whitespace());
@@ -115,6 +166,9 @@ impl Field {
 
     /// Marca a palavra em que `at` está, como num duplo clique.
     pub fn mark_word(&mut self, at: usize) {
+        if self.is_secret {
+            return self.mark_all();
+        }
         let first = self.text[at..].chars().next();
         let first = first.or(self.text[..at].chars().next_back());
         let is_same = |c: char| first.is_some_and(|first| is_word(c) == is_word(first));
@@ -145,12 +199,17 @@ impl Field {
 
     /// Troca o trecho marcado por `text`. O que vem de fora pode ter linhas e tabulações, e aqui só há uma linha.
     pub fn put(&mut self, text: &str) {
+        let marked = self.marked();
+        let stay = self.text.chars().count() - self.text[marked.clone()].chars().count();
+        let spare = self
+            .most
+            .map_or(usize::MAX, |most| most.saturating_sub(stay));
         let text: String = text
             .trim_end_matches(['\r', '\n'])
             .chars()
             .map(flat)
+            .take(spare)
             .collect();
-        let marked = self.marked();
         if text.is_empty() && marked.is_empty() {
             return;
         }
@@ -193,6 +252,7 @@ impl Field {
         let marked = self.marked();
         match typing {
             Typing::Undo => self.can_undo(),
+            Typing::Cut | Typing::Copy if self.is_secret => false,
             Typing::Cut | Typing::Copy | Typing::Clear => !marked.is_empty(),
             Typing::Paste => true,
             Typing::All => marked.len() < self.text.len(),
@@ -231,6 +291,20 @@ mod tests {
         assert_eq!((field.before(), field.after()), (0, 2));
         field.erase(field.after());
         assert_eq!((field.text.as_str(), field.after()), ("", 0));
+    }
+
+    #[test]
+    fn campo_com_limite_so_aceita_o_que_cabe() {
+        let mut field = Field {
+            most: Some(5),
+            ..Field::with("praia".into(), 5..5)
+        };
+        field.put("s");
+        assert_eq!(field.text, "praia");
+        // O que está marcado dá lugar ao que entra.
+        field.go(0, true);
+        field.put("férias de verão");
+        assert_eq!((field.text.as_str(), field.caret), ("féria", 6));
     }
 
     #[test]

@@ -24,6 +24,9 @@ pub mod fold;
 pub mod fonts;
 #[cfg(windows)]
 pub mod format;
+#[cfg(unix)]
+#[path = "linux/format.rs"]
+pub mod format;
 #[cfg(windows)]
 pub mod hotkey;
 pub mod how;
@@ -59,7 +62,7 @@ pub mod prefs;
 /// As preferências que são um número só.
 #[cfg(unix)]
 pub mod prefs {
-    pub use crate::shelf::{home, keep, number};
+    pub use crate::shelf::{cache, home, keep, number, runtime};
 }
 #[cfg(windows)]
 pub mod process;
@@ -71,28 +74,9 @@ pub mod protocol;
 pub mod regex;
 #[cfg(windows)]
 pub mod runs;
-/// No Linux o Snout ainda não conta as aberturas, e quem pergunta por elas recebe um aviso antes de chegar aqui.
 #[cfg(unix)]
-pub mod runs {
-    use std::collections::HashMap;
-
-    pub const KEY: &str = "";
-
-    #[derive(Clone, Copy, Debug, Default, PartialEq)]
-    pub struct Run {
-        pub count: u32,
-        pub last: u64,
-    }
-
-    pub fn get(_: &str, _: &[u8]) -> Run {
-        Run::default()
-    }
-
-    pub fn all(_: &str) -> HashMap<Vec<u8>, Run> {
-        HashMap::new()
-    }
-}
-#[cfg(windows)]
+#[path = "linux/runs.rs"]
+pub mod runs;
 pub mod saved;
 pub mod scan;
 pub mod search;
@@ -117,9 +101,9 @@ pub mod text;
 #[cfg(windows)]
 pub mod theme;
 mod tree;
+pub mod units;
 #[cfg(windows)]
 pub mod volume;
-#[cfg(windows)]
 pub mod web;
 pub mod zip;
 

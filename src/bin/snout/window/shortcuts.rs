@@ -4,19 +4,20 @@
 
 use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
-use super::keys::{Keys, Refusal, check};
+use super::keys::{Keys, check};
 use super::menu::{self, Command};
 use super::press::{self, Press};
 use super::{App, repaint, send};
+use crate::keymap::{Place, matching};
 use snout::design::*;
-use snout::fold::{folded, to_utf16};
+use snout::fold::to_utf16;
 use snout::hotkey::HotKey;
 use snout::paint;
 use snout::panel::{Choice, Page, Panel, explain};
 use snout::pipe::wide;
 use snout::prefs;
 use snout::setup::SETTINGS;
-use snout::text::{Text, text};
+use snout::text::text;
 use std::cell::{Cell, RefCell};
 use std::io;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -58,61 +59,9 @@ const RESTORE: usize = 5;
 const RESTORE_ALL: usize = 6;
 const CLOSE: usize = 7;
 
-/// Os lugares de `all` que têm todas as palavras de `typed`: primeiro os que as têm no nome, depois os que precisam do caminho.
-fn matching(all: &[menu::Place], typed: &str) -> Vec<usize> {
-    let typed = folded(typed.as_bytes());
-    let words = typed.split(|b| *b == b' ').filter(|word| !word.is_empty());
-    let words: Vec<_> = words.collect();
-    let has_all = |line: &str| {
-        let line = folded(line.as_bytes());
-        let mut words = words.iter();
-        words.all(|word| memchr::memmem::find(&line, word).is_some())
-    };
-    let (mut found, mut rest) = (Vec::new(), Vec::new());
-    for (at, place) in all.iter().enumerate() {
-        if has_all(&place.name) {
-            found.push(at);
-        } else if has_all(&format!("{} {}", place.name, place.path)) {
-            rest.push(at);
-        }
-    }
-    found.append(&mut rest);
-    found
-}
-
-/// Por que a tecla não serve, para mostrar abaixo do campo.
-fn reason(t: &Text, refusal: &Refusal, name: &str) -> String {
-    match refusal {
-        Refusal::Plain => t.shortcuts_plain.replace('*', name),
-        Refusal::Fixed => t.shortcuts_fixed.replace('*', name),
-        Refusal::Types(typed) => t.key_types.replace('*', name).replace('#', typed),
-    }
-}
-
-/// O que se diz de um comando enquanto a pessoa não mexe nele: o de fábrica, se ela já o trocou, ou as outras teclas que ele tem.
-fn note(t: &Text, keys: &Keys, command: Command) -> String {
-    let names = |all: Vec<HotKey>| {
-        let mut names: Vec<String> = Vec::new();
-        for key in all {
-            let name = key.name(t.space_bar);
-            // O + do teclado comum e o do numérico têm o mesmo nome.
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
-    };
-    if keys.is_changed(command) {
-        let factory = names(Keys::default().of(command));
-        return match factory.first() {
-            Some(first) => t.shortcuts_factory.replace('*', first),
-            None => t.shortcuts_factory_none.to_owned(),
-        };
-    }
-    match names(keys.of(command)).get(1..) {
-        Some(others) if !others.is_empty() => t.shortcuts_also.replace('*', &others.join(", ")),
-        _ => t.shortcuts_hint.to_owned(),
-    }
+fn note(keys: &Keys, command: Command) -> String {
+    let t = text();
+    keys.note(t, command, |key| key.name(t.space_bar))
 }
 
 struct Board<'a> {
@@ -129,7 +78,7 @@ struct Board<'a> {
     news: HWND,
     restore_all: HWND,
     close: HWND,
-    all: Vec<menu::Place>,
+    all: Vec<Place<Command>>,
     /// Os que a procura deixou à mostra.
     shown: RefCell<Vec<usize>>,
     /// Uma tecla que já é de outro comando só passa para este se a pessoa a apertar de novo.
@@ -174,7 +123,7 @@ impl<'a> Board<'a> {
         Ok(())
     }
 
-    fn chosen(&self) -> Option<&menu::Place> {
+    fn chosen(&self) -> Option<&Place<Command>> {
         let at = usize::try_from(send(self.list, LB_GETCURSEL, 0, 0)).ok()?;
         self.all.get(*self.shown.borrow().get(at)?)
     }
@@ -231,7 +180,7 @@ impl<'a> Board<'a> {
         let is_changed = |command| keys.is_changed(command);
         enable(self.restore, command.is_some_and(is_changed));
         enable(self.restore_all, keys.has_changed());
-        let note = command.map(|command| note(text(), &keys, command));
+        let note = command.map(|command| note(&keys, command));
         drop(keys);
         self.write_key();
         self.form
@@ -287,7 +236,7 @@ impl<'a> Board<'a> {
         };
         let asked = self.asked.take();
         if let Err(refusal) = check(key, t) {
-            return self.tell(&reason(t, &refusal, &name), true);
+            return self.tell(&refusal.reason(t, &name), true);
         }
         let owner = self.app.keys.borrow().command_of(key);
         let owner = owner.filter(|owner| *owner != this);
@@ -554,8 +503,9 @@ impl Screen for Board<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::form::Ruler;
-    use super::super::tabs::Tabbing;
     use super::*;
+    use crate::keymap::Refusal;
+    use crate::shelf::Tabbing;
     use snout::text::BOTH;
 
     /// O que sobra para escrever numa linha da lista, sem o contorno, as folgas e a barra de rolagem.
@@ -575,7 +525,10 @@ mod tests {
                 let key = key.map_or(String::new(), |key| key.short(t.space_bar));
                 let rest = format!("{}{key}", place.path);
                 fits(&rest, LINE_WIDE - COMMAND_WIDE - SMALL);
-                fits(&note(t, &keys, place.command), ROOM);
+                fits(
+                    &keys.note(t, place.command, |key| key.name(t.space_bar)),
+                    ROOM,
+                );
             }
             let combination = "Ctrl + Alt + Shift + Backspace";
             let used = t.shortcuts_used.replace('*', combination);
@@ -583,7 +536,7 @@ mod tests {
             fits(&t.shortcuts_lost.replace('*', &longest.name), ROOM);
             fits(&t.shortcuts_factory.replace('*', combination), ROOM);
             for refusal in [Refusal::Plain, Refusal::Fixed, Refusal::Types("ß".into())] {
-                fits(&reason(t, &refusal, combination), ROOM);
+                fits(&refusal.reason(t, combination), ROOM);
             }
             for line in [
                 t.shortcuts_hint,
@@ -622,13 +575,14 @@ mod tests {
     #[test]
     fn explicacao_diz_o_de_fabrica_so_de_quem_mudou() {
         let t = &BOTH[0];
+        let note = |keys: &Keys, command| keys.note(t, command, |key| key.name(t.space_bar));
         let (new, close) = (Command::Tab(Tabbing::New), Command::Tab(Tabbing::Close));
         let mut keys = Keys::default();
-        assert_eq!(note(t, &keys, new), t.shortcuts_hint);
-        assert_eq!(note(t, &keys, close), "Também vale Ctrl + F4.");
+        assert_eq!(note(&keys, new), t.shortcuts_hint);
+        assert_eq!(note(&keys, close), "Também vale Ctrl + F4.");
         keys.set(new, Vec::new());
-        assert_eq!(note(t, &keys, new), "De fábrica: Ctrl + T.");
+        assert_eq!(note(&keys, new), "De fábrica: Ctrl + T.");
         keys.give(Command::Invert, Keys::default().of(new)[0]);
-        assert_eq!(note(t, &keys, Command::Invert), t.shortcuts_factory_none);
+        assert_eq!(note(&keys, Command::Invert), t.shortcuts_factory_none);
     }
 }

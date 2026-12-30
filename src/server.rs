@@ -19,6 +19,7 @@ use crate::protocol::{
     Row, Search, read_message, write_message,
 };
 use crate::search::{Hits, Order, Query};
+use crate::slash::IS_UNIX;
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::ops::Range;
@@ -595,8 +596,8 @@ impl<S: Source> Engine<S> {
     }
 }
 
-/// O número do Windows para "acesso negado".
-const DENIED: u32 = 5;
+/// O número que o sistema dá para "acesso negado".
+pub const DENIED: u32 = if IS_UNIX { 13 } else { 5 };
 
 impl<S: Source> Engine<S> {
     fn disks(&self) -> Reply {

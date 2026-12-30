@@ -174,6 +174,17 @@ mod tests {
         }
         pump();
         let picture = SEEN.take();
+        // SAFETY: a chamada só faz uma consulta.
+        if unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0 {
+            // Pela Área de Trabalho Remota o Windows só traceja a borda, com o fundo ao contrário, e não há azul para trocar.
+            let mut colors = picture.clone();
+            colors.sort();
+            colors.dedup();
+            let mut wanted = [seen(DARK.back), !seen(DARK.back) & 0xFF_FFFF];
+            wanted.sort();
+            assert_eq!(colors, wanted);
+            return;
+        }
         let inside = picture[(100 * WIDE + 100) as usize];
         assert_ne!(inside, seen(DARK.back), "o retângulo não apareceu");
         let is_cold = |pixel: &&u32| (*pixel & 0xFF) > (*pixel >> 16 & 0xFF);

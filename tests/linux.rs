@@ -6,6 +6,7 @@
 
 use snout::catalog::Fact;
 use snout::changes::{Event, News};
+use snout::client;
 use snout::linux::files::{Reader, stat};
 use snout::linux::mounts::Mounts;
 use snout::linux::service;
@@ -14,18 +15,20 @@ use snout::linux::tree::{Mail, System, Tree};
 use snout::linux::walk::Walk;
 use snout::listing::Listing;
 use snout::pipe::{Listener, connect};
-use snout::protocol::{MAX_ROWS, Search};
+use snout::protocol::{Alter, MAX_ROWS, Search, Standing};
+use snout::saved::Lent;
 use snout::seek::seek;
 use snout::server::Engine;
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, chown, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -94,6 +97,13 @@ impl System for Quiet {
     fn silent(&self) -> Vec<Vec<u8>> {
         Vec::new()
     }
+
+    fn disks(&self) -> Vec<(Vec<u8>, bool)> {
+        let used = self.mounts.used.iter();
+        used.map(|mount| (mount.point.clone(), true)).collect()
+    }
+
+    fn leave_out(&mut self, _: &[Vec<u8>]) {}
 
     fn mail(&mut self, _: &mut Vec<Note>) -> io::Result<Mail> {
         Ok(Mail::Empty)
@@ -165,6 +175,7 @@ impl Place {
             .args(words)
             .env("SNOUT_CANAL_DO_TESTE", self.socket())
             .env("XDG_CONFIG_HOME", &self.own)
+            .env("XDG_CACHE_HOME", self.own.join("cache"))
             .env("LC_ALL", "pt_BR.UTF-8");
         if let Some((user, groups)) = who {
             let groups = groups.to_vec();
@@ -191,22 +202,9 @@ impl Place {
     fn news_as(&self, who: Option<(u32, &[u32])>, words: &str) -> Vec<(Event, String)> {
         let (socket, words) = (self.socket(), words.to_owned());
         let who = who.map(|(user, groups)| (user, groups.to_vec()));
-        let ask = move || {
-            if let Some((user, groups)) = who {
-                // SAFETY: as chamadas vão direto ao sistema, e assim só esta thread, que acaba aqui, troca de conta.
-                let done = unsafe {
-                    let list = groups.as_ptr();
-                    [
-                        libc::syscall(libc::SYS_setgroups, groups.len(), list),
-                        libc::syscall(libc::SYS_setresgid, user, user, user),
-                        libc::syscall(libc::SYS_setresuid, user, user, user),
-                    ]
-                };
-                assert_eq!(done, [0; 3], "{}", io::Error::last_os_error());
-            }
+        let news = acting_as(who, move || {
             snout::client::news(&socket, &words, &[]).unwrap()
-        };
-        let news = std::thread::spawn(ask).join().unwrap();
+        });
         let here =
             |news: &News| Path::new(OsStr::from_bytes(&news.folder)).starts_with(&self.folder);
         let line = |news: News| (news.event, String::from_utf8(news.name).unwrap());
@@ -391,18 +389,115 @@ fn terminal_responde_com_o_que_ha_na_pasta() {
     let whole = ask(&["-all", "-path", folder, "fundo"]);
     assert_eq!(whole, [inside.to_str().unwrap()]);
 
-    // O que ainda não existe aqui é dito, e não respondido pela metade.
-    for words in [
-        &["aberturas:3"][..],
-        &["-run-count", "foto"],
-        &["-sort", "run-count"],
-    ] {
-        let (code, line) = place.ask(words);
-        assert_eq!(code, 1, "{words:?}");
-        assert!(String::from_utf8(line).unwrap().contains("No Linux"));
-    }
-    assert_eq!(place.ask(&["-filelist", "x"]).0, 6);
+    // As aberturas que a janela contou servem de busca, de coluna e de ordem.
+    let run = |count: u32, path: &str| format!("{count} 1735000000 {path}\0");
+    let opened = [run(3, &path("PRAIA.jpg")), run(1, &path("ação.txt"))];
+    fs::write(config.join("opened"), opened.concat()).unwrap();
+    assert_eq!(ask(&["aberturas:3"]), [path("PRAIA.jpg")]);
+    assert_eq!(ask(&["aberto:hoje"]), [""; 0]);
+    let most = ["-sort", "run-count-descending", "-n", "3"];
+    let columns = ["-name", "-run-count", "-csv", "-no-header"];
+    let lines = ask(&[&most[..], &columns, &["ext:jpg;txt"]].concat());
+    assert_eq!(lines[..2], ["PRAIA.jpg,3", "ação.txt,1"]);
+    assert!(lines[2].ends_with(",0"), "nunca aberto: {}", lines[2]);
     assert_eq!(place.ask(&["não existe", "-no-result-error"]).0, 9);
+}
+
+/// A janela só sabe por que um disco não saiu pelo número com que este programa termina.
+#[test]
+fn pedido_que_nao_deu_certo_diz_o_motivo_no_numero() {
+    let place = Place::new("motivo");
+    let ask = |words: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_snout-service"));
+        command
+            .args(words)
+            .env("SNOUT_CANAL_DO_TESTE", place.socket());
+        command.output().unwrap().status.code().unwrap()
+    };
+    let wrong = ["leave-out", "/pasta que não existe"];
+    assert_eq!(ask(&wrong), libc::ENOENT, "não há serviço");
+    place.serve();
+    place.agree("primeira leitura");
+    // SAFETY: a chamada não recebe nada.
+    let is_admin = unsafe { libc::geteuid() } == 0;
+    let denied = if is_admin { libc::ENODEV } else { libc::EACCES };
+    assert_eq!(ask(&wrong), denied);
+    assert_eq!(ask(&["disks"]), 0);
+}
+
+/// Uma lista feita aqui volta igual, sem o serviço e sem os arquivos.
+#[test]
+fn lista_guardada_abre_no_terminal_e_para_a_janela() {
+    let place = Place::new("lista");
+    for name in ["Praia.jpg", "praia.jpg", "ação, a\\b.txt"] {
+        fs::write(place.at(name), [0; 7]).unwrap();
+    }
+    fs::create_dir(place.at("vazia")).unwrap();
+    place.serve();
+    place.agree("primeira leitura");
+    let folder = place.folder.to_str().unwrap();
+    let list = place.own.join("HD antigo.efu");
+    let list = list.to_str().unwrap();
+    assert_eq!(
+        place.lines(&["-path", folder, "-export-efu", list]),
+        [""; 0]
+    );
+    let sheet = ["-csv", "-name", "-folder", "-size", "-date"];
+    let before = place.lines(&[&["-path", folder], &sheet[..]].concat());
+    assert_eq!(before.len(), 5);
+    for name in ["Praia.jpg", "praia.jpg"] {
+        fs::remove_file(place.at(name)).unwrap();
+    }
+
+    let nowhere = |words: &[&str]| {
+        let done = Command::new(PROGRAM)
+            .args(["-filelist", list])
+            .args(words)
+            .env("SNOUT_CANAL_DO_TESTE", "/nada")
+            .env("XDG_CACHE_HOME", place.own.join("cache"))
+            .output()
+            .unwrap();
+        let text = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
+        (done.status.code().unwrap(), text)
+    };
+    let (code, text) = nowhere(&sheet);
+    assert_eq!(
+        (code, text.lines().collect::<Vec<_>>()),
+        (0, {
+            let all = before.iter().map(|line| &**line);
+            all.collect()
+        })
+    );
+    assert_eq!(nowhere(&["-get-result-count", "-i", "Praia"]).1, "1\n");
+    let left = fs::read_dir(place.own.join("cache/snout")).unwrap();
+    assert_eq!(left.count(), 0, "o índice da lista ficou para trás");
+    let mode = fs::metadata(place.own.join("cache/snout")).unwrap();
+    assert_eq!(mode.permissions().mode() & 0o777, 0o700);
+
+    // A janela não tem o motor da busca, e pede ao `snout-cli` que atenda a lista dela.
+    let lent = Lent::open(Path::new(PROGRAM), Path::new(list)).unwrap();
+    let search = Search {
+        text: "ext:jpg".to_owned(),
+        ..Search::default()
+    };
+    let found = seek(lent.pipe(), Path::new(""), search, None).ok().unwrap();
+    assert_eq!((found.total, found.space), (2, 14));
+    let socket = PathBuf::from(lent.pipe());
+    let mode = fs::metadata(&socket).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "outra conta entraria neste canal");
+    let name = socket.file_name().unwrap().to_owned();
+    let index = snout::prefs::cache().join(name).with_extension("snout");
+    assert!(index.exists());
+    drop(lent);
+    assert!(!index.exists() && !socket.exists());
+
+    fs::write(list, "qualquer coisa").unwrap();
+    let (code, text) = nowhere(&[]);
+    assert!(code == 1 && text.contains("HD antigo.efu"), "{text}");
+    let open = |path: &str| Lent::open(Path::new(PROGRAM), Path::new(path)).err();
+    let kind = |path: &str| open(path).unwrap().kind();
+    assert_eq!(kind(list), io::ErrorKind::InvalidData);
+    assert_eq!(kind("/nada.efu"), io::ErrorKind::NotFound);
 }
 
 /// O que só se sabe abrindo cada arquivo, da busca até a coluna, com os ajudantes de verdade.
@@ -524,6 +619,143 @@ fn servico_de_verdade_acompanha_o_disco() {
     place.agree("muita coisa que mudou de lugar");
     fs::remove_dir_all(place.at("depois")).unwrap();
     place.agree("pasta apagada");
+}
+
+/// Um disco dentro de um arquivo, montado enquanto isto existir.
+struct Image(PathBuf);
+
+impl Image {
+    fn mount(file: &Path, point: &Path) -> Self {
+        fs::create_dir_all(point).unwrap();
+        let run = |program: &str, words: &[&OsStr]| {
+            let done = Command::new(program).args(words).status().unwrap();
+            assert!(done.success(), "{program}");
+        };
+        if !file.exists() {
+            fs::File::create(file).unwrap().set_len(8 << 20).unwrap();
+            run("mkfs.ext4", &["-q".as_ref(), file.as_ref()]);
+        }
+        let how = ["-o", "loop"].map(OsStr::new);
+        run("mount", &[how[0], how[1], file.as_ref(), point.as_ref()]);
+        Self(point.to_owned())
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        // Só sai se ninguém tiver nada aberto nele, e isso também está em teste.
+        let done = Command::new("umount").arg(&self.0).status();
+        if !std::thread::panicking() {
+            assert!(done.unwrap().success(), "alguém ainda segura o disco");
+        }
+    }
+}
+
+/// Tirar e pôr de volta um disco de verdade, e a raiz do computador, com o serviço de verdade.
+#[test]
+#[ignore = "precisa de administrador"]
+fn disco_de_verdade_sai_e_volta() {
+    let place = Place::new("discos");
+    let (file, point) = (place.own.join("disco.img"), place.at("disco"));
+    let disk = Image::mount(&file, &point);
+    fs::write(point.join("snout-dentro.txt"), "um").unwrap();
+    fs::write(place.at("snout-fora.txt"), "dois").unwrap();
+    let (own, socket) = (place.own.clone(), place.socket());
+    std::thread::spawn(move || service::attend(&own, &socket).unwrap());
+    wait_for(&place.socket());
+    place.agree("primeira leitura");
+    let pipe = place.socket();
+    let number = |path: &Path| snout::linux::mounts::number(path.as_os_str().as_bytes());
+    let (this, root) = (number(&point), number(Path::new("/")));
+    let standing = |serial: u32| {
+        let disks = client::disks(&pipe).unwrap();
+        let disk = disks.iter().find(|disk| disk.serial == serial);
+        disk.map(|disk| (disk.standing, disk.has_journal))
+    };
+    let until = |context: &str, is_done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !is_done() {
+            assert!(Instant::now() < deadline, "{context}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let find = |words: &[&str]| place.lines(&[&["-name"], words].concat());
+    let both = ["snout-dentro.txt", "snout-fora.txt"];
+    let inside = ["-path", place.folder.to_str().unwrap(), "ext:txt"];
+    assert_eq!(standing(this), Some((Standing::Ready, true)));
+
+    let asked = pipe.clone();
+    let denied = acting_as(Some((61_001, vec![61_001])), move || {
+        client::alter(&asked, Alter::LeaveOut(this)).unwrap_err()
+    });
+    assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+
+    client::alter(&pipe, Alter::LeaveOut(this)).unwrap();
+    until("o disco sai", &|| find(&inside) == both[1..]);
+    assert_eq!(standing(this).unwrap().0, Standing::Out);
+    fs::write(point.join("snout-novo.txt"), "três").unwrap();
+    fs::write(place.at("snout-outro.txt"), "quatro").unwrap();
+    until("o que muda fora dele continua chegando", &|| {
+        find(&inside) == ["snout-fora.txt", "snout-outro.txt"]
+    });
+    let kept = fs::read_to_string(place.own.join("left-out")).unwrap();
+    assert_eq!(Path::new(&kept), point);
+    drop(disk);
+    until("sem disco nenhum ali", &|| standing(this).is_none());
+    let disk = Image::mount(&file, &point);
+    until("o mesmo disco de novo", &|| standing(this).is_some());
+    assert_eq!(
+        standing(this).unwrap().0,
+        Standing::Out,
+        "ele continua fora"
+    );
+
+    client::alter(&pipe, Alter::TakeIn(this)).unwrap();
+    until("o disco volta", &|| find(&inside).len() == 4);
+    assert_eq!(standing(this), Some((Standing::Ready, true)));
+    fs::remove_file(point.join("snout-novo.txt")).unwrap();
+    until("os avisos dele também", &|| find(&inside).len() == 3);
+
+    // Sem a raiz só ficam as pastas que levam aos outros discos.
+    let is_apart = standing(number(Path::new("/tmp"))).is_some();
+    let has_etc = || !find(&["-path", "/etc", "hostname"]).is_empty();
+    if is_apart {
+        assert!(has_etc());
+        client::alter(&pipe, Alter::LeaveOut(root)).unwrap();
+        until("a raiz sai", &|| {
+            !has_etc() && standing(root).unwrap().0 == Standing::Out
+        });
+        assert_eq!(find(&inside).len(), 3);
+        client::alter(&pipe, Alter::TakeIn(root)).unwrap();
+        until("a raiz volta", &|| {
+            has_etc() && standing(root).unwrap().0 == Standing::Ready
+        });
+        place.agree("tudo de volta");
+    }
+    drop(disk);
+}
+
+/// Faz isto como uma conta com os grupos dela.
+fn acting_as<T: Send + 'static>(
+    who: Option<(u32, Vec<u32>)>,
+    act: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let run = move || {
+        if let Some((user, groups)) = who {
+            // SAFETY: as chamadas vão direto ao sistema, e assim só esta thread, que acaba aqui, troca de conta.
+            let done = unsafe {
+                let list = groups.as_ptr();
+                [
+                    libc::syscall(libc::SYS_setgroups, groups.len(), list),
+                    libc::syscall(libc::SYS_setresgid, user, user, user),
+                    libc::syscall(libc::SYS_setresuid, user, user, user),
+                ]
+            };
+            assert_eq!(done, [0; 3], "{}", io::Error::last_os_error());
+        }
+        act()
+    };
+    std::thread::spawn(run).join().unwrap()
 }
 
 /// Permissões dadas ou negadas a uma conta só, no formato em que o sistema as guarda.
@@ -657,4 +889,102 @@ fn cada_conta_so_acha_o_que_pode_abrir() {
     )
     .unwrap();
     expect("saiu da pasta fechada", "1345", "145", "1245");
+}
+
+/// Um processo que o teste abriu, e que não fica quando ele acaba.
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        _ = self.0.kill();
+        _ = self.0.wait();
+    }
+}
+
+/// O serviço sabe quem é a dona da busca, e não quem está do outro lado da conexão. Sem senha, só ela mesma pode estar lá.
+#[test]
+#[ignore = "precisa de administrador"]
+fn navegador_so_mostra_as_pastas_fechadas_a_dona_delas() {
+    const ANA: u32 = 61_001;
+    const BIA: u32 = 61_002;
+    let place = Place::new("navegador");
+    let shut = |path: &Path, owner: u32| {
+        fs::create_dir_all(path).unwrap();
+        chown(path, Some(owner), Some(owner)).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    for (name, owner) in [("da ana", ANA), ("da bia", BIA)] {
+        shut(&place.at(name), owner);
+        fs::write(place.at(name).join(format!("segredo {name}")), "").unwrap();
+    }
+    for path in [&place.folder, &place.own] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (own, socket) = (place.own.clone(), place.socket());
+    std::thread::spawn(move || service::attend(&own, &socket).unwrap());
+    wait_for(&place.socket());
+    place.agree("primeira leitura");
+
+    let port = {
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        free.local_addr().unwrap().port()
+    };
+    let home = place.own.join("casa da ana");
+    shut(&home, ANA);
+    let stored = home.join("snout");
+    // Uma senha que ninguém sabe, porque aqui só importa que ela exista.
+    let secret = [&[7; 16][..], &1000u32.to_le_bytes(), &[7; 32]].concat();
+    let serve = |marks: u8, secret: &[u8]| {
+        let [low, high] = port.to_le_bytes();
+        let raw = [&[1, marks, low, high], secret].concat();
+        let line: String = raw.iter().map(|byte| format!("{byte:02x}")).collect();
+        shut(&stored, ANA);
+        fs::write(stored.join("web"), line + "\n").unwrap();
+        chown(stored.join("web"), Some(ANA), Some(ANA)).unwrap();
+        let server = Command::new(env!("CARGO_BIN_EXE_snout"))
+            .arg(snout::web::ARGUMENT)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("XDG_RUNTIME_DIR", &home)
+            .env("SNOUT_CANAL", place.socket())
+            .env("LC_ALL", "pt_BR.UTF-8")
+            .uid(ANA)
+            .gid(ANA)
+            .spawn();
+        let server = Server(server.unwrap());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err() {
+            assert!(Instant::now() < deadline, "ninguém atendeu");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        server
+    };
+    let get = |who: Option<u32>| {
+        acting_as(who.map(|user| (user, vec![user])), move || {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            let host = format!("Host: localhost:{port}\r\n\r\n");
+            write!(stream, "GET /?q=segredo&j=1 HTTP/1.1\r\n{host}").unwrap();
+            let mut out = String::new();
+            stream.read_to_string(&mut out).unwrap();
+            out
+        })
+    };
+
+    let server = serve(1, &[]);
+    let hers = get(Some(ANA));
+    assert!(hers.starts_with("HTTP/1.1 200 "), "{hers}");
+    assert!(hers.contains("segredo da ana") && !hers.contains("segredo da bia"));
+    for who in [Some(BIA), None] {
+        let theirs = get(who);
+        assert!(theirs.starts_with("HTTP/1.1 403 "), "{theirs}");
+        assert!(!theirs.contains("segredo da"), "{theirs}");
+    }
+    drop(server);
+
+    // Aberta à rede ela tem senha, que é quem decide, e a pergunta chega a qualquer um.
+    let _server = serve(3, &secret);
+    for who in [Some(ANA), Some(BIA), None] {
+        let answer = get(who);
+        assert!(answer.starts_with("HTTP/1.1 401 "), "{answer}");
+        assert!(!answer.contains("segredo da"), "{answer}");
+    }
 }

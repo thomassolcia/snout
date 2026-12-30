@@ -459,8 +459,14 @@ fn varios_ganham_nome_por_um_modelo() {
     let said = t.rename_spoken.replace('*', "a.txt");
     let said = said.replace('#', "foto 01.txt");
     assert!(tree.nodes.iter().any(|node| node.name == said));
+    let home = table.stage.window.home.clone();
+    let path = |table: &Table, name: &str| table.room.0.join(name).into_os_string();
+    let old = path(&table, "de/a.txt");
+    runs::add(&home, [old.as_encoded_bytes()]).unwrap();
     table.stage.key(key::ENTER);
     table.arrived(|news| matches!(news, News::Renamed(_)));
+    let new = path(&table, "de/foto 01.txt");
+    assert_eq!(runs::get(&home, new.as_encoded_bytes()).count, 1);
     let note = table.stage.window.note();
     assert_eq!(note, t.renamed_many.replace('*', "3"));
     assert!(table.has("de/foto 03.md") && !table.has("de/a.txt"));

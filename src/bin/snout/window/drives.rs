@@ -5,15 +5,16 @@
 use super::errand::{ARRIVED, Errands};
 use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::{App, repaint, send};
+use crate::drives::{self, Drive, turn};
 use snout::client;
 use snout::design::*;
 use snout::fold::to_utf16;
 use snout::paint;
 use snout::panel::explain;
 use snout::pipe::wide;
-use snout::protocol::{Alter, DiskInfo, PIPE, Standing};
+use snout::protocol::{Alter, DiskInfo, PIPE};
 use snout::setup;
-use snout::text::{Text, text};
+use snout::text::text;
 use std::cell::{Cell, RefCell};
 use std::io;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -42,14 +43,6 @@ const AGAIN: usize = 3;
 const CLOSE: usize = 4;
 /// De quanto em quanto tempo perguntar como os discos estão.
 const LOOK: u32 = 1000;
-
-/// Um disco, com o que só o Windows sabe dele.
-#[derive(Clone, Debug, PartialEq)]
-struct Drive {
-    info: DiskInfo,
-    label: String,
-    system: String,
-}
 
 enum Answer {
     Drives(io::Result<Vec<Drive>>),
@@ -82,13 +75,14 @@ impl App {
     }
 }
 
-fn drives() -> io::Result<Vec<Drive>> {
+fn find() -> io::Result<Vec<Drive>> {
     let about = |info: DiskInfo| {
         // Um disco trancado pode não dizer nada, e continua na lista só com a letra.
         let (label, system) = about(info.letter).unwrap_or_default();
+        let title = format!("{}: {label}", info.letter);
         Drive {
             info,
-            label,
+            title: title.trim_end().to_owned(),
             system,
         }
     };
@@ -130,43 +124,6 @@ fn arguments(alter: Alter) -> String {
     }
 }
 
-/// O que o botão faria com este disco. O último que resta não sai.
-fn turn(all: &[Drive], at: usize) -> Option<Alter> {
-    let info = &all.get(at)?.info;
-    if info.standing == Standing::Out {
-        return Some(Alter::TakeIn(info.serial));
-    }
-    let stays = |other: &&Drive| other.info.standing != Standing::Out;
-    let is_last = all
-        .iter()
-        .filter(stays)
-        .all(|other| other.info.serial == info.serial);
-    (!is_last).then_some(Alter::LeaveOut(info.serial))
-}
-
-fn title(drive: &Drive) -> String {
-    format!("{}: {}", drive.info.letter, drive.label)
-        .trim_end()
-        .to_owned()
-}
-
-/// A linha como um leitor de tela a diz.
-fn spoken(t: &Text, drive: &Drive) -> String {
-    let standing = t.drives_standing[drive.info.standing as usize];
-    let parts = [title(drive), drive.system.clone(), standing.to_owned()];
-    let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-    parts.join(", ")
-}
-
-/// O que dizer depois de uma mudança que deu certo.
-fn done(t: &Text, alter: Alter) -> &'static str {
-    match alter {
-        Alter::LeaveOut(_) => t.drives_left,
-        Alter::TakeIn(_) => t.drives_back,
-        Alter::Again => t.drives_reading,
-    }
-}
-
 impl<'a> Drives<'a> {
     fn show(app: &'a App, owner: HWND) -> io::Result<()> {
         let t = text();
@@ -188,7 +145,7 @@ impl<'a> Drives<'a> {
         };
         Form::prepare(&drives);
         drives.fill(Vec::new());
-        drives.errands.start(|| Answer::Drives(self::drives()));
+        drives.errands.start(|| Answer::Drives(find()));
         // SAFETY: a janela é nossa, e o despertador some com ela.
         unsafe { SetTimer(drives.form.window, LIST, LOOK, None) };
         Form::run(&drives, drives.close);
@@ -210,7 +167,7 @@ impl<'a> Drives<'a> {
         send(self.list, WM_SETREDRAW, 0, 0);
         send(self.list, LB_RESETCONTENT, 0, 0);
         for drive in &all {
-            let line = wide(&spoken(text(), drive));
+            let line = wide(&drives::spoken(text(), drive));
             send(self.list, LB_ADDSTRING, 0, line.as_ptr() as isize);
         }
         send(self.list, LB_SETCURSEL, at.unwrap_or(0), 0);
@@ -235,7 +192,7 @@ impl<'a> Drives<'a> {
         let (t, all) = (text(), self.all.borrow());
         let chosen = self.chosen();
         let next = chosen.and_then(|at| turn(&all, at));
-        let is_out = chosen.is_some_and(|at| all[at].info.standing == Standing::Out);
+        let is_out = chosen.is_some_and(|at| all[at].is_out());
         let label = to_utf16(if is_out { t.drives_put } else { t.take }.as_bytes());
         if paint::label(self.turn) != label {
             let label = wide(&String::from_utf16_lossy(&label));
@@ -277,7 +234,7 @@ impl<'a> Drives<'a> {
     fn look(&self) {
         // Com a confirmação do Windows aberta, um pedido novo tomaria o lugar da resposta dela.
         if self.asked.get().is_none() {
-            self.errands.start(|| Answer::Drives(drives()));
+            self.errands.start(|| Answer::Drives(find()));
         }
     }
 
@@ -294,7 +251,7 @@ impl<'a> Drives<'a> {
                 let alter = self.asked.take();
                 match result {
                     Ok(()) => {
-                        let line = alter.map_or("", |alter| done(t, alter));
+                        let line = alter.map_or("", |alter| drives::done(t, alter));
                         self.form.tell(self.news, line, false);
                         // A lista atrás ainda tem, ou ainda não tem, o que mudou.
                         self.app.search();
@@ -360,11 +317,10 @@ impl<'a> Drives<'a> {
         let standing_left = area.right - s(STANDING_WIDE);
         let system_left = standing_left - s(SYSTEM_WIDE);
         // Um disco fora da busca fica apagado, como o que há nele.
-        let is_out = drive.info.standing == Standing::Out;
-        let color = if is_out { muted } else { front };
-        write(area.left, system_left - gap, &title(drive), color);
+        let color = if drive.is_out() { muted } else { front };
+        write(area.left, system_left - gap, &drive.title, color);
         write(system_left, standing_left - gap, &drive.system, muted);
-        let standing = text().drives_standing[drive.info.standing as usize];
+        let standing = drives::standing(text(), drive);
         write(standing_left, area.right, standing, muted);
     }
 }
@@ -438,19 +394,6 @@ mod tests {
     use super::*;
     use snout::text::BOTH;
 
-    fn drive(letter: char, serial: u32, standing: Standing) -> Drive {
-        Drive {
-            info: DiskInfo {
-                letter,
-                serial,
-                has_journal: true,
-                standing,
-            },
-            label: "Fotos".into(),
-            system: "NTFS".into(),
-        }
-    }
-
     #[test]
     fn textos_cabem_na_tela() {
         let ruler = Ruler::new();
@@ -477,31 +420,6 @@ mod tests {
         for system in ["NTFS", "exFAT", "FAT32", "ReFS"] {
             ruler.fits(system, Letter::Normal, SYSTEM_WIDE - SMALL);
         }
-    }
-
-    #[test]
-    fn ultimo_disco_nao_sai() {
-        let mut all = vec![
-            drive('C', 1, Standing::Ready),
-            drive('D', 2, Standing::Reading),
-            drive('E', 3, Standing::Out),
-        ];
-        assert_eq!(turn(&all, 0), Some(Alter::LeaveOut(1)));
-        assert_eq!(turn(&all, 2), Some(Alter::TakeIn(3)));
-        assert_eq!(turn(&all, 3), None);
-        all[1].info.standing = Standing::Out;
-        assert_eq!(turn(&all, 0), None);
-        assert_eq!(turn(&all, 1), Some(Alter::TakeIn(2)));
-    }
-
-    #[test]
-    fn linha_de_um_disco_sem_nome_nem_resposta() {
-        let [t, english] = BOTH;
-        let mut one = drive('D', 2, Standing::Out);
-        assert_eq!(spoken(t, &one), "D: Fotos, NTFS, Fora da busca");
-        (one.label, one.system) = Default::default();
-        one.info.standing = Standing::Closed;
-        assert_eq!(spoken(english, &one), "D:, Couldn't be read");
     }
 
     #[test]

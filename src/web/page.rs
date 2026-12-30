@@ -7,11 +7,12 @@ use crate::build::EPOCH;
 use crate::format::Local;
 use crate::how::{Manner, Manners};
 use crate::kind::Kind;
+use crate::palette::{DARK, LIGHT, Palette, rgb};
 use crate::protocol::Row;
 use crate::search::Order;
 use crate::sheet::json;
+use crate::slash::{IS_UNIX, SLASH};
 use crate::text::{Text, plain};
-use crate::theme::{DARK, LIGHT, Palette};
 use std::fmt::Write;
 
 /// O que a pessoa pediu.
@@ -155,33 +156,46 @@ fn head(t: &Text, wish: &Wish, at: usize, order: Order) -> String {
     format!("<th class=\"{class}\"{sort}><a href=\"{link}\">{title}{sign}</a></th>")
 }
 
+/// O que aparece no lugar de um nome ou de uma pasta. No Linux quem não tem nome é a raiz.
+fn shown(raw: &[u8]) -> String {
+    if IS_UNIX && raw.is_empty() {
+        return SLASH.to_string();
+    }
+    String::from_utf8_lossy(raw).into_owned()
+}
+
+/// O endereço do que há dentro de uma pasta. `None` se uma busca não consegue dizer qual é ela: no Linux o nome pode ter aspas, que acabariam com o trecho em que ele está escrito, um asterisco, que valeria por qualquer outro, ou nem ser um texto.
+fn inside(wish: &Wish, path: &[u8]) -> Option<String> {
+    let is_plain = |path: &str| !path.contains(['"', '*', '?']);
+    if IS_UNIX && !str::from_utf8(path).is_ok_and(is_plain) {
+        return None;
+    }
+    let path = String::from_utf8_lossy(path);
+    let wish = Wish {
+        text: format!("\"{}{SLASH}\"", path.trim_end_matches(SLASH)),
+        filter: 0,
+        first: 0,
+        ..wish.clone()
+    };
+    Some(link(&wish))
+}
+
 fn line(wish: &Wish, row: &Row) -> String {
     let local = Local::current();
-    let text = |raw: &[u8]| String::from_utf8_lossy(raw).into_owned();
-    let (name, folder) = (text(&row.name), text(&row.folder));
-    // Uma pasta mostra o que há dentro dela, e o que não é pasta não abre: daqui não sai arquivo.
-    let inside = |path: &str| {
-        let text = format!("\"{}\\\"", path.trim_end_matches('\\'));
-        let wish = Wish {
-            text,
-            filter: 0,
-            first: 0,
-            ..wish.clone()
-        };
-        link(&wish)
-    };
+    let (name, folder) = (escaped(&shown(&row.name)), escaped(&shown(&row.folder)));
     let mut out = String::from("<tr><td class=\"nome\">");
-    if row.is_dir {
-        let path = text(&row.path());
-        _ = write!(out, "<a href=\"{}\">{}</a>", inside(&path), escaped(&name));
-    } else {
-        out += &escaped(&name);
+    // Uma pasta mostra o que há dentro dela, e o que não é pasta não abre: daqui não sai arquivo.
+    match inside(wish, &row.path()).filter(|_| row.is_dir) {
+        Some(link) => _ = write!(out, "<a href=\"{link}\">{name}</a>"),
+        None => out += &name,
     }
     out += "</td><td class=\"pasta\">";
     if !folder.is_empty() {
         // O caminho comprido é cortado na coluna, e inteiro só com o mouse em cima.
-        let (link, folder) = (inside(&folder), escaped(&folder));
-        _ = write!(out, "<a href=\"{link}\" title=\"{folder}\">{folder}</a>");
+        _ = match inside(wish, &row.folder) {
+            Some(link) => write!(out, "<a href=\"{link}\" title=\"{folder}\">{folder}</a>"),
+            None => write!(out, "<span title=\"{folder}\">{folder}</span>"),
+        };
     }
     _ = writeln!(
         out,
@@ -320,7 +334,8 @@ fn colors(p: &Palette) -> String {
         ("no-botao", p.on_button),
         ("sobre", p.hover),
     ];
-    let hex = |color: u32| format!("#{:06x}", color.swap_bytes() >> 8);
+    // Trocar a ordem outra vez a desfaz, e a página escreve o vermelho na frente em qualquer sistema.
+    let hex = |color: u32| format!("#{:06x}", rgb(color));
     let all = all.map(|(name, color)| format!("--{name}:{};", hex(color)));
     all.concat()
 }
@@ -337,6 +352,7 @@ pub fn style() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slash::test::way;
     use crate::text::BOTH;
 
     fn wish(text: &str) -> Wish {
@@ -355,7 +371,7 @@ mod tests {
         let row = |name: &str, folder: &str, is_dir| Row {
             is_dir,
             name: name.into(),
-            folder: folder.into(),
+            folder: way(folder).into(),
             size: 1536,
             modified: 1_718_452_800,
             ..Default::default()
@@ -389,8 +405,38 @@ mod tests {
         let page = search(BOTH[0], &wish("x"), Ok(&list()), false);
         // O nome da pasta, e o lugar de cada um dos dois.
         assert_eq!(page.matches("<td class=\"nome\"><a ").count(), 1);
-        assert!(page.contains("/?q=%22C%3A%5Cx%5Cfotos%5C%22"), "{page}");
+        let inside = format!("\"/?q={}\"", encoded(&way(r#""C:\x\fotos\""#)));
+        assert!(page.contains(&inside), "{page}");
         assert!(!page.contains("/sair") && !page.contains("offset=0"));
+    }
+
+    /// No Linux um nome aceita quase tudo, e a raiz não tem nome nenhum.
+    #[cfg(any(unix, snout_unix))]
+    #[test]
+    fn pasta_do_linux_so_vira_endereco_se_a_busca_a_entende() {
+        let row = |name: &[u8], folder: &str| Row {
+            is_dir: true,
+            name: name.into(),
+            folder: folder.into(),
+            ..Default::default()
+        };
+        let line = |row| line(&wish("x"), &row);
+        let to = |text: &str| format!("<a href=\"/?q={}\"", encoded(&format!("\"{text}\"")));
+        let etc = line(row(b"etc", ""));
+        assert!(etc.contains(&to("/etc/")), "{etc}");
+        assert!(etc.contains(&format!("{} title=\"/\">/</a>", to("/"))));
+        assert!(line(row(b"", "")).contains(&format!("{}>/</a>", to("/"))));
+        let odd = line(row(br"C:\x (1)", "/a"));
+        assert!(odd.contains(&to(r"/a/C:\x (1)/")), "{odd}");
+        for name in [&b"a\"b"[..], b"a*b", b"a?b", b"latin-\xE9"] {
+            let line = line(row(name, "/a"));
+            assert_eq!(line.matches("<a ").count(), 1, "{line}");
+        }
+        let inside = line(row(b"b", "/a\"<i>"));
+        assert!(
+            !inside.contains("<a ") && !inside.contains("<i>"),
+            "{inside}"
+        );
     }
 
     #[test]
@@ -437,10 +483,10 @@ mod tests {
     fn dados_saem_como_os_do_everything() {
         let text = data(&list());
         assert!(text.starts_with("{\"totalResults\":5,\"results\":[{\"type\":\"file\","));
-        assert!(
-            text.contains(r#""path":"C:\\x","size":"1536","date_modified":"133629264000000000"}"#),
-            "{text}"
-        );
+        let path = json(&way(r"C:\x"), true);
+        let about =
+            format!(r#""path":{path},"size":"1536","date_modified":"133629264000000000"}}"#);
+        assert!(text.contains(&about), "{text}");
         assert!(text.contains(",{\"type\":\"folder\",\"name\":\"fotos\""));
         assert_eq!(trouble("a\"b"), "{\"error\":\"a\\\"b\"}");
     }

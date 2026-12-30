@@ -144,7 +144,7 @@ fn roda_com_ctrl_passa_do_maior_texto_para_a_grade_e_volta() {
     let mut all = Vec::new();
     for _ in 0..12 {
         stage.hear(News::Wheel(-3.0));
-        all.push((stage.window.settings.text, stage.window.settings.look));
+        all.push((stage.window.tastes.text, stage.window.settings.look));
     }
     assert_eq!(all[4], (200, Look::Details));
     assert_eq!(
@@ -156,7 +156,7 @@ fn roda_com_ctrl_passa_do_maior_texto_para_a_grade_e_volta() {
         stage.hear(News::Wheel(3.0));
     }
     assert_eq!(stage.window.settings.look, Look::Details);
-    assert!(stage.window.settings.text < 200);
+    assert!(stage.window.tastes.text < 200);
 }
 
 #[test]

@@ -1,13 +1,19 @@
-//! Como cada pessoa gosta da janela. Cada gosto é um valor só dele no registro, e quem deixou tudo como veio não tem nenhum.
+//! Como cada pessoa gosta da janela. Cada gosto é um valor só dele nas preferências, e quem deixou tudo como veio não tem nenhum.
 //!
-//! As janelas abertas ficam todas iguais: quem muda um gosto grava e avisa, e cada uma relê os seus.
+//! As janelas abertas ficam todas iguais: no Windows quem muda um gosto avisa as outras, e no Linux cada uma relê os seus quando volta para a frente.
 
-use crate::format::Units;
-use snout::{hotkey, prefs};
+use snout::prefs;
+use snout::units::Units;
 use std::io;
 
-/// Os tamanhos do texto da lista, em centésimos do tamanho que a letra do Windows tem.
-const SIZES: [u32; 8] = [80, 90, NORMAL, 115, 130, 150, 175, 200];
+/// No Windows quem espera a tecla fora da janela também lê este. No Linux o ícone tem um arquivo só dele, com a tecla, e o gosto só empresta a linha do menu.
+#[cfg(windows)]
+const ICON: &str = snout::hotkey::ICON;
+#[cfg(not(windows))]
+const ICON: &str = "TrayIcon";
+
+/// Os tamanhos do texto da lista, em centésimos do tamanho que a letra do sistema tem.
+pub const SIZES: [u32; 8] = [80, 90, NORMAL, 115, 130, 150, 175, 200];
 pub const NORMAL: u32 = 100;
 const TEXT: &str = "TextSize";
 const UNITS: &str = "SizeUnit";
@@ -52,11 +58,11 @@ impl Taste {
         Self::Foot,
     ];
 
-    /// O nome no registro, e como ele vem de fábrica.
+    /// O nome nas preferências, e como ele vem de fábrica.
     fn about(self) -> (&'static str, bool) {
         match self {
             Self::Suggest => ("SuggestSearches", true),
-            Self::Icon => (hotkey::ICON, false),
+            Self::Icon => (ICON, false),
             Self::CloseToIcon => ("CloseToTray", false),
             Self::Folders => ("FolderPane", false),
             Self::Stripes => ("StripedRows", false),
@@ -91,7 +97,7 @@ impl Tastes {
         Self {
             on: on.fold(0, |all, taste| all | 1 << taste as u32),
             units: *Units::ALL.get(units).unwrap_or(&Units::Automatic),
-            // O registro é da pessoa, e pode ter qualquer número.
+            // As preferências são da pessoa, e podem ter qualquer número.
             text: *SIZES
                 .iter()
                 .min_by_key(|size| size.abs_diff(text))
@@ -145,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn gostos_vao_e_voltam_do_registro() {
+    fn gostos_vao_e_voltam_das_preferencias() {
         let key = &TestKey::new("gostos").0;
         assert_eq!(Tastes::load(key).text, NORMAL);
         Tastes::keep_text(key, 150).unwrap();

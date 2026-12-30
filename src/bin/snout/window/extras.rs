@@ -1,27 +1,20 @@
-//! As colunas com o que cada arquivo diz de si mesmo, do lado da janela.
-//!
-//! Os valores são lidos só para as linhas que aparecem, por um processo preso que termina pouco depois de a pessoa parar de rolar. A janela guarda os últimos, já em texto.
+//! As colunas com o que cada arquivo diz de si mesmo, do lado da janela. Quem busca os valores é `gather.rs`.
 
 use super::columns::{self, Column};
 use super::{App, repaint, send};
 use crate::export;
-use crate::extras::{self, Extra};
-use crate::format::Local;
+use crate::extras::{self, Extra, fields};
+pub use crate::gather::Gather;
 use snout::design::*;
 use snout::fold::to_utf16;
-use snout::memory::give_back;
 use snout::paint::{self, Ink};
 use snout::pipe::wide;
 use snout::prefs;
-use snout::property::{self, Fact, Value};
+use snout::property;
 use snout::protocol::Row;
 use snout::runs;
 use snout::search::Order;
 use snout::setup::SETTINGS;
-use snout::sieve;
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::HDC;
 use windows_sys::Win32::UI::Controls::*;
@@ -32,132 +25,6 @@ pub const FACTS: u32 = WM_APP + 21;
 
 /// As contas de aberturas mudaram, nesta janela ou em outra.
 pub const COUNTED: u32 = WM_APP + 24;
-
-/// De quantas linhas os valores ficam na memória, e quantas podem estar esperando. A que sai da fila é pedida de novo se ainda estiver na tela.
-const KEPT: usize = 600;
-const WAITING: usize = 120;
-/// Quanto o processo espera por mais uma linha antes de terminar.
-const IDLE: Duration = Duration::from_secs(3);
-
-/// O arquivo e o estado dele: quando ele muda, o que se leu antes já não vale.
-type Key = (Vec<u8>, u32, u64);
-
-fn key(row: &Row) -> Key {
-    (row.path(), row.modified, row.size)
-}
-
-#[derive(Default)]
-struct Desk {
-    /// Cada mudança de colunas começa outra leitura, e as de antes param.
-    round: u64,
-    fields: Vec<String>,
-    waiting: VecDeque<Row>,
-    /// `None` enquanto o valor está para chegar.
-    known: HashMap<Key, Option<Vec<String>>>,
-    is_working: bool,
-    /// Já há um aviso a caminho da janela.
-    is_told: bool,
-}
-
-/// O que se sabe das linhas, e quem está buscando o resto.
-#[derive(Default)]
-pub struct Gather(Arc<(Mutex<Desk>, Condvar)>);
-
-impl Gather {
-    /// Troca as colunas pedidas e esquece o que se sabia.
-    pub fn reset(&self, fields: Vec<String>) {
-        let mut desk = self.0.0.lock().unwrap();
-        *desk = Desk {
-            round: desk.round + 1,
-            fields,
-            ..Default::default()
-        };
-        self.0.1.notify_all();
-    }
-
-    /// Os textos desta linha, se já chegaram, sem pedir por eles.
-    pub fn known(&self, row: &Row) -> Option<Vec<String>> {
-        self.0.0.lock().unwrap().known.get(&key(row))?.clone()
-    }
-
-    /// Os textos desta linha, se já chegaram. Senão ela entra na fila.
-    fn of(&self, row: &Row, window: HWND) -> Option<Vec<String>> {
-        let mut desk = self.0.0.lock().unwrap();
-        let key = key(row);
-        if let Some(known) = desk.known.get(&key) {
-            return known.clone();
-        }
-        if desk.known.len() >= KEPT {
-            desk.known.retain(|_, known| known.is_none());
-        }
-        desk.known.insert(key, None);
-        desk.waiting.push_back(row.clone());
-        if desk.waiting.len() > WAITING
-            && let Some(old) = desk.waiting.pop_front()
-        {
-            desk.known.remove(&self::key(&old));
-        }
-        if !std::mem::replace(&mut desk.is_working, true) {
-            let (desk, round, window) = (self.0.clone(), desk.round, window as isize);
-            std::thread::spawn(move || work(&desk, round, window));
-        }
-        self.0.1.notify_all();
-        None
-    }
-}
-
-impl Drop for Gather {
-    /// A janela fechou, mas com outra aberta o processo continua, e a leitura do que era desta não pode continuar com ele.
-    fn drop(&mut self) {
-        self.reset(Vec::new());
-    }
-}
-
-/// O Windows já escreveu as propriedades dele. As datas nossas saem como as outras da janela.
-fn shown(fact: Fact) -> String {
-    match fact.value {
-        Value::Date(seconds) if fact.shown.is_empty() => Local::current().date(seconds as u32),
-        _ => fact.shown,
-    }
-}
-
-fn work(shared: &(Mutex<Desk>, Condvar), round: u64, window: isize) {
-    let (desk, changed) = shared;
-    let next = || {
-        let mut desk = desk.lock().unwrap();
-        loop {
-            if desk.round != round {
-                return None;
-            }
-            if let Some(row) = desk.waiting.pop_front() {
-                return Some((row, desk.fields.clone()));
-            }
-            let (now, late) = changed.wait_timeout(desk, IDLE).unwrap();
-            desk = now;
-            if late.timed_out() && desk.round == round && desk.waiting.is_empty() {
-                desk.is_working = false;
-                return None;
-            }
-        }
-    };
-    let tell = |row: &Row, facts: Option<Vec<Fact>>| {
-        let texts = facts.map(|facts| facts.into_iter().map(shown).collect());
-        let mut desk = desk.lock().unwrap();
-        if desk.round != round {
-            return;
-        }
-        desk.known.insert(key(row), Some(texts.unwrap_or_default()));
-        if !std::mem::replace(&mut desk.is_told, true) {
-            // SAFETY: a chamada só deixa um recado, e uma janela que já fechou não o recebe.
-            unsafe { PostMessageW(window as HWND, FACTS, 0, 0) };
-        }
-    };
-    let is_over = || desk.lock().unwrap().round != round;
-    if let Ok(program) = std::env::current_exe() {
-        sieve::look_up(&program, next, tell, is_over);
-    }
-    give_back();
-}
 
 /// Tira das colunas a mais as que hoje são do índice, e devolve as que entram no lugar delas e a ordem, se era por uma.
 fn settle(
@@ -271,8 +138,15 @@ impl App {
         self.search();
     }
 
+    /// Quem avisa esta janela de que chegaram valores.
+    fn bell(&self) -> impl Fn() + Send + 'static {
+        let window = self.window as isize;
+        // SAFETY: a chamada só deixa um recado, e uma janela que já fechou não o recebe.
+        move || _ = unsafe { PostMessageW(window as HWND, FACTS, 0, 0) }
+    }
+
     pub fn facts_arrived(&self) {
-        self.gather.0.0.lock().unwrap().is_told = false;
+        self.gather.heard();
         repaint(self.list);
     }
 
@@ -325,7 +199,7 @@ impl App {
         if extras.is_empty() {
             return;
         }
-        let texts = self.gather.of(row, self.window).unwrap_or_default();
+        let texts = self.gather.of(row, self.bell()).unwrap_or_default();
         let start = self.columns.borrow().len();
         for (at, text) in texts.iter().enumerate().take(extras.len()) {
             let wide = self.width_at(start + at);
@@ -357,27 +231,14 @@ impl App {
         if at >= self.extras.borrow().len() {
             return None;
         }
-        self.gather.of(row, self.window)?.get(at).cloned()
+        self.gather.of(row, self.bell())?.get(at).cloned()
     }
-}
-
-fn fields(extras: &[Extra]) -> Vec<String> {
-    extras.iter().map(|extra| extra.field.clone()).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn row(name: &str) -> Row {
-        Row {
-            name: name.into(),
-            folder: b"C:".to_vec(),
-            ..Default::default()
-        }
-    }
-
-    /// O ajudante destes testes é o próprio programa deles, que não conhece o argumento e termina. A linha tem de ficar com o valor vazio, e não esperando para sempre.
     #[test]
     fn coluna_que_virou_do_indice_troca_de_lugar_sem_sumir() {
         let mut extras = vec![
@@ -395,59 +256,5 @@ mod tests {
         let mut order = Some(("System.Author".to_owned(), false));
         assert_eq!(settle(&mut extras, &mut order), (Vec::new(), None));
         assert_eq!(order, Some(("System.Author".to_owned(), false)));
-    }
-
-    #[test]
-    fn linha_que_ninguem_leu_nao_e_pedida_para_sempre() {
-        let gather = Gather::default();
-        gather.reset(vec!["System.Title".into()]);
-        let none = std::ptr::null_mut();
-        assert_eq!(gather.of(&row("a.mp3"), none), None);
-        let start = std::time::Instant::now();
-        let texts = loop {
-            if let Some(texts) = gather.of(&row("a.mp3"), none) {
-                break texts;
-            }
-            assert!(start.elapsed() < Duration::from_secs(20));
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        assert_eq!(texts, [""; 0]);
-        // Outra data é outro arquivo.
-        let newer = Row {
-            modified: 5,
-            ..row("a.mp3")
-        };
-        assert_eq!(gather.of(&newer, none), None);
-        gather.reset(Vec::new());
-        assert!(gather.0.0.lock().unwrap().known.is_empty());
-    }
-
-    #[test]
-    fn fechar_a_janela_encerra_a_leitura() {
-        let gather = Gather::default();
-        gather.reset(vec!["System.Title".into()]);
-        // Como se já houvesse alguém trabalhando, para a fila continuar cheia.
-        gather.0.0.lock().unwrap().is_working = true;
-        gather.of(&row("a.mp3"), std::ptr::null_mut());
-        let desk = gather.0.clone();
-        let round = desk.0.lock().unwrap().round;
-        drop(gather);
-        let desk = desk.0.lock().unwrap();
-        assert_ne!(desk.round, round);
-        assert!(desk.waiting.is_empty());
-    }
-
-    #[test]
-    fn fila_nao_cresce_quando_se_rola_depressa() {
-        let gather = Gather::default();
-        // Como se já houvesse alguém trabalhando, para ninguém tirar da fila.
-        gather.0.0.lock().unwrap().is_working = true;
-        for n in 0..5000 {
-            gather.of(&row(&n.to_string()), std::ptr::null_mut());
-        }
-        let desk = gather.0.0.lock().unwrap();
-        assert_eq!(desk.waiting.len(), WAITING);
-        assert_eq!(desk.known.len(), WAITING);
-        assert_eq!(desk.waiting.back().unwrap().name, b"4999");
     }
 }

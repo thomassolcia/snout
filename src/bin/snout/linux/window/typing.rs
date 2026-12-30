@@ -2,71 +2,12 @@
 
 use super::*;
 
-/// Os números das teclas que não são letras, os mesmos em todo teclado.
-pub(in super::super) mod sym {
-    pub const BACK: u32 = 0xFF08;
-    pub const TAB: u32 = 0xFF09;
-    pub const ENTER: u32 = 0xFF0D;
-    pub const ESC: u32 = 0xFF1B;
-    pub const HOME: u32 = 0xFF50;
-    pub const LEFT: u32 = 0xFF51;
-    pub const UP: u32 = 0xFF52;
-    pub const RIGHT: u32 = 0xFF53;
-    pub const DOWN: u32 = 0xFF54;
-    pub const PAGE_UP: u32 = 0xFF55;
-    pub const PAGE_DOWN: u32 = 0xFF56;
-    pub const END: u32 = 0xFF57;
-    pub const MENU: u32 = 0xFF67;
-    pub const F1: u32 = 0xFFBE;
-    pub const F5: u32 = 0xFFC2;
-    pub const F10: u32 = 0xFFC7;
-    pub const F12: u32 = 0xFFC9;
-    pub const ALT: [u32; 2] = [0xFFE9, 0xFFEA];
-    pub const DEL: u32 = 0xFFFF;
-    pub const BACK_TAB: u32 = 0xFE20;
-    pub const SPACE: u32 = 0x20;
-}
-
-/// O teclado numérico manda números próprios, que aqui valem o mesmo que os outros.
-fn common(sym: u32) -> u32 {
-    match sym {
-        0xFF8D => sym::ENTER,
-        0xFF95..=0xFF98 => sym - 0xFF95 + sym::HOME,
-        0xFF99 => sym::DOWN,
-        0xFF9A => sym::PAGE_UP,
-        0xFF9B => sym::PAGE_DOWN,
-        0xFF9C => sym::END,
-        0xFF9F => sym::DEL,
-        0xFFAB => u32::from('+'),
-        0xFFAD => u32::from('-'),
-        0xFFB0..=0xFFB9 => sym - 0xFFB0 + u32::from('0'),
-        _ => sym,
-    }
-}
+pub(super) use super::super::strokes::sym;
+use super::super::strokes::{Stroke, common};
 
 /// A combinação escrita como nos menus.
 pub(super) fn spelled(key: &Pressed) -> String {
-    let sym = common(key.sym);
-    let name = match sym {
-        sym::ENTER => "Enter".to_owned(),
-        sym::DEL => "Del".to_owned(),
-        sym::F1..=sym::F12 => format!("F{}", sym - sym::F1 + 1),
-        0x21..=0x7E => char::from(sym as u8).to_ascii_uppercase().to_string(),
-        _ => return String::new(),
-    };
-    // Num sinal o Shift já faz parte dele, como no + que está em cima do =.
-    let has_shift = key.shift && (sym > 0x7E || char::from(sym as u8).is_ascii_alphanumeric());
-    let mut out = String::new();
-    for (is_on, word) in [
-        (key.ctrl, "Ctrl+"),
-        (key.alt, "Alt+"),
-        (has_shift, "Shift+"),
-    ] {
-        if is_on {
-            out.push_str(word);
-        }
-    }
-    out + &name
+    Stroke::of(key).map_or_else(String::new, Stroke::short)
 }
 
 impl Window {
@@ -94,6 +35,8 @@ impl Window {
         } else {
             self.key_in_window(&pressed);
         }
+        self.hints.is_typing = false;
+        self.check_hints();
     }
 
     pub(super) fn key_in_panel(&mut self, key: &Pressed) {
@@ -217,8 +160,7 @@ impl Window {
             own.and_then(|c| c.to_lowercase().next()) == letter
         };
         let found = text().bar.iter().position(|title| has(title));
-        let can = !self.places.bar.is_empty();
-        if let Some(at) = found.filter(|_| can && letter.is_some()) {
+        if let Some(at) = found.filter(|_| letter.is_some()) {
             self.has_menu_keys = true;
             self.open_bar(at);
         }
@@ -230,13 +172,23 @@ impl Window {
         // Nos detalhes uma linha da página anterior continua à vista. Na grade, com poucas fileiras, isso seria metade do caminho.
         let page = i64::from(if self.is_grid() { rows } else { rows - 1 }.max(1));
         let is_in_list = self.focus == Focus::List;
+        if self.key_in_hints(key) {
+            return;
+        }
+        // Uma tecla que a pessoa deu a um comando vem antes do que ela faria sozinha. As que são da janela e as de escrever nunca são de um.
+        if let Some(command) = self.command_in_window(key) {
+            return self.run(command);
+        }
         if self.read_page().is_some() && self.key_in_page(key) {
+            return;
+        }
+        if self.key_in_folders(key) {
             return;
         }
         match key.sym {
             sym::F10 if key.shift => return self.key_menu(),
             sym::MENU => return self.key_menu(),
-            sym::F10 => return self.title_at = (!self.places.bar.is_empty()).then_some(0),
+            sym::F10 => return self.title_at = Some(0),
             sym::DOWN if key.alt => {
                 self.has_menu_keys = true;
                 return self.open_past();
@@ -253,6 +205,9 @@ impl Window {
                 return self.pass(key.shift || key.sym == sym::BACK_TAB);
             }
             sym::ESC => return self.escape(),
+            sym::LEFT | sym::RIGHT if self.focus == Focus::Tabs => {
+                return self.step_tab(key.sym == sym::RIGHT);
+            }
             sym::LEFT | sym::RIGHT if self.focus == Focus::Filters => {
                 return self.next_filter(key.sym == sym::RIGHT);
             }
@@ -261,14 +216,9 @@ impl Window {
         if self.key_in_field(key) {
             return;
         }
-        let name = spelled(key);
-        // Estes dois mudam com quem tem as teclas.
-        if name == "Ctrl+A" {
-            return if is_in_list {
-                self.run(Command::SelectAll)
-            } else {
-                self.edit(Typing::All)
-            };
+        // Nos filtros não há o que marcar, e quem aperta isto quer o que está escrito.
+        if spelled(key) == "Ctrl+A" && !is_in_list {
+            return self.edit(Typing::All);
         }
         if key.sym == sym::SPACE && is_in_list {
             if let Some(at) = self.choice.now.focus {
@@ -277,17 +227,32 @@ impl Window {
             }
             return;
         }
-        if let Some(command) = menu::command_of(&name) {
-            // Excluir só vale com o teclado na lista. Nos filtros, um Del distraído apagaria um arquivo.
-            let is_risky = matches!(command, Command::Act(Action::Delete | Action::Erase));
-            if is_risky && !is_in_list {
-                return;
-            }
-            return self.run(command);
-        }
         if key.alt && !key.ctrl {
             self.open_by_letter(key.sym);
         }
+    }
+
+    /// O comando desta tecla, se ela não for do texto que está em foco.
+    fn command_in_window(&self, key: &Pressed) -> Option<Command> {
+        let stroke = Stroke::of(key)?;
+        let command = self.strokes.command_of(stroke)?;
+        let is_in_list = self.focus == Focus::List;
+        let has_mark = match self.read_page() {
+            Some(page) => !page.field.marked().is_empty(),
+            None => self.focus == Focus::Field && !self.field.marked().is_empty(),
+        };
+        if !is_in_list && stroke.is_text(has_mark, false) {
+            return None;
+        }
+        // Excluir só vale com o teclado na lista. Nos filtros, uma tecla distraída apagaria um arquivo.
+        let is_risky = matches!(command, Command::Act(Action::Delete | Action::Erase));
+        // Na árvore elas falariam do que está escolhido na lista, e não da pasta marcada ali.
+        if self.focus == Focus::Folders && matches!(command, Command::Act(_)) {
+            return None;
+        }
+        // As ações dizem sozinhas por que não dá, e o resto apagado no menu também fica apagado aqui.
+        let can = matches!(command, Command::Act(_)) || self.state(command).0;
+        (can && self.has(command) && (is_in_list || !is_risky)).then_some(command)
     }
 
     /// As teclas de quem está escrevendo. Escrever leva para o campo, de onde quer que se esteja.
@@ -295,9 +260,12 @@ impl Window {
         if !key.text.is_empty() && !(key.sym == sym::SPACE && self.focus == Focus::List) {
             self.focus = Focus::Field;
             self.field.put(&key.text);
+            self.hints.is_typing = true;
             self.wrote();
             return true;
         }
+        // Apagar também é digitar, e o que ficou pode ser o começo de outra busca.
+        self.hints.is_typing = key.sym == sym::BACK;
         self.focus == Focus::Field && self.key_in_text(key)
     }
 
@@ -338,7 +306,11 @@ impl Window {
                 self.open_beside(menu::ITEM, Some(from));
             }
             Focus::List => self.open_beside(menu::BACKGROUND, Some(self.row_area())),
-            Focus::Filters => {}
+            Focus::Tabs => {
+                let from = self.places.tabs.get(self.shelf.at).copied();
+                self.open_beside(menu::WINDOWS, from);
+            }
+            Focus::Filters | Focus::Folders => {}
             Focus::Pane => {
                 let from = self.page_menu_area();
                 self.open_beside(menu::READING, Some(from));
@@ -359,6 +331,12 @@ impl Window {
         let mut all = vec![Focus::Field, Focus::List];
         if self.settings.has_filters {
             all.insert(1, Focus::Filters);
+        }
+        if self.places.tree.w > 0 {
+            all.insert(all.len() - 1, Focus::Folders);
+        }
+        if self.shelf.count() > 1 {
+            all.insert(0, Focus::Tabs);
         }
         if self.pane.page.is_some() {
             all.push(Focus::Pane);
@@ -386,14 +364,14 @@ impl Window {
         self.only_kind(to.checked_sub(1).map(|at| Kind::ALL[at]));
     }
 
-    /// Limpa a busca, depois o filtro, e por fim fecha a janela.
+    /// Limpa a busca, depois o filtro, e por fim fecha a aba, que pode ser a última.
     pub(super) fn escape(&mut self) {
         if !self.field.text.is_empty() {
             self.write("");
         } else if self.kind.is_some() {
             self.only_kind(None);
         } else {
-            self.is_over = true;
+            self.close_tab(self.shelf.at);
         }
     }
 }

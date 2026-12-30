@@ -19,9 +19,8 @@ pub struct Inside {
 impl Window {
     /// Começa a ler os arquivos, se o serviço achou uma lista que ainda ninguém peneirou, ou marca a hora de ler o que mudou nela.
     pub(super) fn look_into(&mut self, view: &View) {
-        let is_wanted = self.parts.wants.is_some()
+        let is_wanted = (self.parts.wants.is_some() || self.extras.order.is_some())
             && self.parts.unclear.is_none()
-            && !self.parts.has_runs()
             && view.serial == self.serial;
         if !is_wanted || view.status != Status::Ready {
             return;
@@ -46,7 +45,7 @@ impl Window {
             text: self.asked.clone(),
             manners: self.settings.manners,
             habits: Habits::current(),
-            order: None,
+            order: self.extras.order.clone(),
         };
         let bell = self.post.clone();
         // A anterior é cancelada antes de a nova nascer.
@@ -68,6 +67,11 @@ impl Window {
     pub(super) fn is_growing(&self) -> bool {
         let sift = self.inside.sift.as_ref();
         sift.is_some_and(|sift| sift.stage() == Stage::Going && !sift.is_again)
+    }
+
+    /// Se alguém já leu, ou está lendo, os arquivos desta busca.
+    pub(super) fn has_inside(&self) -> bool {
+        self.inside.sift.is_some()
     }
 
     /// O que o rodapé diz enquanto os arquivos são lidos.

@@ -17,10 +17,18 @@ pub const LESS: u16 = 3;
 pub const LEAST: u16 = 4;
 /// Uma pasta de fora. No Windows ela não aparece em menu nenhum.
 pub const WITHOUT: u16 = 5;
+/// A pasta da pessoa, na árvore.
+pub const HOME: u16 = 6;
+/// Um globo, para a busca pelo navegador.
+pub const WEB: u16 = 7;
 
 fn drawing(symbol: u16) -> &'static str {
     match symbol {
         SEARCH => "C 6.5 6.5 4.5 M 10 10 L 14 14",
+        HOME => {
+            "M 1.5 8.2 L 8 2.2 L 14.5 8.2 M 3.5 6.5 V 13.5 H 12.5 V 6.5 M 6.5 13.5 V 9.5 H 9.5 V 13.5"
+        }
+        WEB => "C 8 8 6.3 M 1.7 8 H 14.3 A 2 8 8.7 -46.4 46.4 A 14 8 8.7 133.6 226.4",
         STAR => {
             "M 8 1.9 L 9.7 6.05 L 14.2 6.4 L 10.8 9.3 L 11.8 13.7 L 8 11.3 L 4.2 13.7 L 5.2 9.3 L 1.8 6.4 L 6.3 6.05 Z"
         }
@@ -92,6 +100,11 @@ fn drawing(symbol: u16) -> &'static str {
         OPTIONS => {
             "C 8 8 2.1 C 8 8 4.9 M 8 1 V 3 M 8 13 V 15 M 1 8 H 3 M 13 8 H 15 M 3 3 L 4.5 4.5 M 11.5 11.5 L 13 13 M 3 13 L 4.5 11.5 M 11.5 4.5 L 13 3"
         }
+        SAVED => {
+            "M 2 2.5 H 5 V 13.5 H 2 Z M 5 2.5 H 8 V 13.5 H 5 M 9.3 3.4 L 12.1 2.7 L 14.4 13 L 11.6 13.7 Z"
+        }
+        DRIVES => "M 1.5 8.5 L 4 3 H 12 L 14.5 8.5 V 13 H 1.5 Z M 1.5 8.5 H 14.5 D 12 10.8 0.8",
+        OUTSIDE => "M 7 3 H 2.5 V 13.5 H 13 V 9 M 9.5 2.5 H 13.5 V 6.5 M 13.5 2.5 L 7 9",
         WARNING => "M 8 1.8 L 14.8 13.8 H 1.2 Z M 8 6 V 9.8 D 8 11.8 0.8",
 
         FILTER => "M 1.8 2.8 H 14.2 L 9.5 8.3 V 13.7 L 6.5 12 V 8.3 Z",
@@ -119,6 +132,17 @@ fn drawing(symbol: u16) -> &'static str {
         }
         NEW_WINDOW => "M 1.5 5 H 11 V 13.5 H 1.5 Z M 4.5 5 V 2.5 H 14.5 V 10.5 H 11",
         FRAME => "M 1.5 2.5 H 14.5 V 13.5 H 1.5 Z M 1.5 5.7 H 14.5",
+        LIST => {
+            "M 1.5 4 L 2.8 5.3 L 5 2.8 M 7.5 4 H 14.3 M 1.5 11.5 L 2.8 12.8 L 5 10.3 M 7.5 11.5 H 14.3"
+        }
+        PIN => "M 5.5 1.8 H 10.5 M 6.3 1.8 V 7 L 3.8 9.7 H 12.2 L 9.7 7 V 1.8 M 8 9.7 V 14.5",
+        TREE => {
+            "M 1.5 2 H 6.5 V 5 H 1.5 Z M 4 5 V 12.5 H 8.5 M 4 8 H 8.5 M 8.5 6.5 H 14.5 V 9.5 H 8.5 Z M 8.5 11 H 14.5 V 14 H 8.5 Z"
+        }
+        TABS => "M 1.5 13.5 V 3 H 7 V 6 H 14.5 V 13.5 Z M 7 3 H 11.5 V 6",
+        NEW_TAB => "M 7.5 2 V 13 M 2 7.5 H 13",
+        FORTH => "M 2 7.5 H 13.5 M 8.5 2.5 L 13.5 7.5 L 8.5 12.5",
+        BACK => "M 14 7.5 H 2.5 M 7.5 2.5 L 2.5 7.5 L 7.5 12.5",
         KEYBOARD => {
             "M 1 4 H 15 V 12.5 H 1 Z D 4 6.8 0.6 D 6.7 6.8 0.6 D 9.3 6.8 0.6 D 12 6.8 0.6 M 5 10 H 11"
         }

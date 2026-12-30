@@ -40,12 +40,16 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {
+    use snout::protocol::Alter;
     use std::io::ErrorKind;
     use std::process::ExitCode;
 
     const USAGE: &str = "usage:
-  snout-service serve <folder>   keep the index in this folder and answer searches (administrator)
-  snout-service disks            list the mounted disks that take part in the search";
+  snout-service serve <folder>       keep the index in this folder and answer searches (administrator)
+  snout-service disks                list the mounted disks and how each one stands in the search
+  snout-service leave-out <folder>   take the disk mounted there out of everyone's search (administrator)
+  snout-service take-in <folder>     put it back (administrator)
+  snout-service rebuild              compare every disk with the index again (administrator)";
 
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let words: Vec<_> = args.iter().map(|word| word.to_str()).collect();
@@ -54,6 +58,9 @@ fn main() -> std::process::ExitCode {
             snout::linux::service::attend(std::path::Path::new(&args[1]), snout::protocol::PIPE)
         }
         [Some("disks")] => disks(),
+        [Some("leave-out"), _] => alter(Alter::LeaveOut(disk(&args[1]))),
+        [Some("take-in"), _] => alter(Alter::TakeIn(disk(&args[1]))),
+        [Some("rebuild")] => alter(Alter::Again),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -64,21 +71,65 @@ fn main() -> std::process::ExitCode {
     };
     eprintln!("error: {e}");
     match e.kind() {
+        _ if e.raw_os_error() == Some(NOT_HERE) => {
+            eprintln!("no disk of the search is mounted there: see snout-service disks")
+        }
+        _ if e.raw_os_error() == Some(IN_USE) => {
+            eprintln!("it is the only disk left in the search")
+        }
+        ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
+            eprintln!("the Snout service is not running")
+        }
         ErrorKind::PermissionDenied => eprintln!("only the administrator can do this: try sudo"),
         ErrorKind::InvalidInput => eprintln!("this kernel is too old: it has to be at least 5.9"),
         ErrorKind::AddrInUse => eprintln!("another Snout service is already answering"),
         _ => {}
     }
-    ExitCode::FAILURE
+    // A janela lê este número para dizer por que não deu. De 126 em diante quem fala é o `pkexec`, que está entre ela e nós.
+    let number = e.raw_os_error().filter(|number| (1..126).contains(number));
+    ExitCode::from(number.unwrap_or(libc::EIO) as u8)
+}
+
+#[cfg(unix)]
+use snout::linux::tree::{IN_USE, NOT_HERE};
+
+/// O número do disco montado nesta pasta, com ou sem a barra no fim.
+#[cfg(unix)]
+fn disk(point: &std::ffi::OsStr) -> u32 {
+    use std::os::unix::ffi::OsStrExt;
+    let raw = point.as_bytes();
+    let point = raw.strip_suffix(b"/").filter(|raw| !raw.is_empty());
+    snout::linux::mounts::number(point.unwrap_or(raw))
+}
+
+#[cfg(unix)]
+fn alter(what: snout::protocol::Alter) -> std::io::Result<()> {
+    snout::client::alter(&pipe(), what)
+}
+
+/// O canal do serviço. Um teste conversa com o serviço dele, e não com o deste computador.
+#[cfg(unix)]
+fn pipe() -> String {
+    let other = std::env::var("SNOUT_CANAL_DO_TESTE").ok();
+    let other = other.filter(|_| cfg!(debug_assertions));
+    other.unwrap_or_else(|| snout::protocol::PIPE.to_owned())
 }
 
 #[cfg(unix)]
 fn disks() -> std::io::Result<()> {
+    use snout::linux::mounts::{Mounts, number};
     use std::io::Write;
-    let mounts = snout::linux::mounts::Mounts::read(&std::fs::read("/proc/self/mountinfo")?);
+    let mounts = Mounts::read(&std::fs::read("/proc/self/mountinfo")?);
+    // Sem o serviço ainda dá para dizer quais são.
+    let known = snout::client::disks(&pipe()).unwrap_or_default();
     let mut out = std::io::stdout().lock();
     for mount in mounts.used {
-        write!(out, "{:<8} ", mount.kind)?;
+        let mut known = known.iter();
+        let this = known.find(|disk| disk.serial == number(&mount.point));
+        let standing = this.map_or("-".to_owned(), |disk| {
+            format!("{:?}", disk.standing).to_lowercase()
+        });
+        write!(out, "{:<8} {standing:<8} ", mount.kind)?;
         out.write_all(&mount.point)?;
         writeln!(out)?;
     }

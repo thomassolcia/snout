@@ -43,6 +43,10 @@ impl Pull {
         self.roll
     }
 
+    pub fn is_on(&self) -> bool {
+        self.is_on
+    }
+
     /// Se guarda posições, que mudam de dono quando a lista é outra.
     pub fn has_places(&self) -> bool {
         match &self.load {
@@ -230,7 +234,7 @@ impl Window {
         let Some(rows) = self.chosen_rows() else {
             return;
         };
-        let Some(clip) = actions::clip(Action::Copy, &rows, self.settings.shown) else {
+        let Some(clip) = actions::clip(Action::Copy, &rows, self.settings.shown, &[]) else {
             return;
         };
         let search = self.trail.used();

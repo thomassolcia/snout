@@ -5,6 +5,7 @@
 //! Os controles cuidam do teclado, da rolagem e dos leitores de tela. O desenho é nosso, porque o deles não tem tema escuro nem sabe grifar um pedaço do nome.
 
 mod bar;
+mod branches;
 mod choice;
 mod columns;
 mod dates;
@@ -51,6 +52,7 @@ use crate::image::Image;
 use crate::network::{self, Rounds};
 use crate::picker::{CHANGED, EXPORTED, EXPORTING, LINKED, Purpose};
 use crate::settings::{self, Settings};
+use crate::shelf::Tabbing;
 use crate::shell::{self, ShellMenu};
 use crate::sift::{Over, Progress, Sift, Stage};
 use crate::start::{Place, Start, title};
@@ -98,7 +100,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, UNIX_EPOCH};
-use tabs::{Tabbing, Tabs};
+use tabs::Tabs;
 use tree::{FOLDED, GROWN, Tree};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{

@@ -6,11 +6,10 @@ use super::combo::Combo;
 use super::screen::{News, Post};
 use super::wait::{ANEW, is_x11};
 use super::{APP, WAIT, gnome};
+use snout::linux::start;
 use snout::shelf;
-use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
@@ -109,48 +108,6 @@ impl Outside {
     }
 }
 
-/// O arquivo que faz o ambiente abrir um programa quando a pessoa entra.
-fn start_file() -> Option<PathBuf> {
-    let place = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    let base = place("XDG_CONFIG_HOME").map(PathBuf::from);
-    let base = base.or_else(|| Some(PathBuf::from(place("HOME")?).join(".config")))?;
-    Some(base.join("autostart").join(format!("{APP}.desktop")))
-}
-
-/// Um argumento como esse arquivo o escreve.
-fn argument(text: &str) -> String {
-    let mut out = String::from('"');
-    for c in text.chars() {
-        // A barra some duas vezes: uma ao ler o arquivo e outra ao separar os argumentos.
-        match c {
-            '"' | '`' | '$' => out.extend(['\\', '\\', c]),
-            '\\' => out.push_str(r"\\\\"),
-            '%' => out.push_str("%%"),
-            _ => out.push(c),
-        }
-    }
-    out + "\""
-}
-
-/// Com `TryExec`, quem removeu o Snout não ganha um erro ao entrar na sessão.
-fn start_text(program: &str) -> String {
-    let path = program.replace('\\', r"\\");
-    let program = argument(program);
-    format!(
-        "[Desktop Entry]\nType=Application\nName=Snout\nTryExec={path}\nExec={program} {WAIT}\nNoDisplay=true\n"
-    )
-}
-
-fn save_start(is_wanted: bool, program: &str) {
-    let Some(path) = start_file() else { return };
-    if is_wanted {
-        _ = path.parent().map(fs::create_dir_all);
-        _ = fs::write(path, start_text(program));
-    } else {
-        _ = fs::remove_file(path);
-    }
-}
-
 /// Abre quem espera. `is_new` diz que a tecla é outra, e que o ambiente precisa esquecer a de antes. Se já havia um, é ele que dá o lugar, e se não há nada por que esperar o novo também sai.
 fn start(program: &str, is_new: bool) -> Option<Child> {
     let mut command = Command::new(program);
@@ -173,7 +130,8 @@ fn settle(
 ) -> Report {
     wanted.save(home);
     let needs_waiter = wanted.needs_waiter();
-    save_start(needs_waiter, program);
+    // Sem este arquivo o ícone e a tecla ainda valem até a pessoa sair.
+    _ = start::save(APP, needs_waiter.then_some(program), WAIT);
     let is_gnome = gnome::is_here();
     let is_bound = is_gnome && gnome::bind(wanted.combo, program);
     let mut line = String::new();
@@ -297,7 +255,7 @@ mod tests {
             wanted.save(home);
             assert_eq!(Outside::load(home), wanted);
         }
-        fs::remove_dir_all(home).unwrap();
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -349,13 +307,5 @@ mod tests {
         };
         let lost = report(Outcome::Lost, Outcome::Off);
         assert_eq!(fallen(icon, none, lost, true), none);
-    }
-
-    #[test]
-    fn arquivo_de_inicio_aceita_qualquer_pasta() {
-        let text = start_text(r#"/a b/50%/d"$\x"#);
-        assert!(text.contains(&format!(r#"Exec="/a b/50%%/d\\"\\$\\\\x" {WAIT}"#)));
-        assert!(text.contains(r#"TryExec=/a b/50%/d"$\\x"#));
-        assert!(text.starts_with("[Desktop Entry]\n") && text.ends_with('\n'));
     }
 }

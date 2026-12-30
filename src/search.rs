@@ -537,6 +537,8 @@ struct PathTerm {
     whole: Option<Vec<Pattern>>,
     /// Casar com uma pasta vale para tudo o que há dentro dela.
     goes_in: bool,
+    /// Só vale a partir da raiz do Linux.
+    is_rooted: bool,
 }
 
 /// Termo que só uma expressão resolve.
@@ -766,6 +768,7 @@ impl PathTerm {
             single: (parts.len() == 1 && !is_whole).then(|| Finder::new(term).into_owned()),
             whole,
             goes_in: !is_whole || ends_open,
+            is_rooted: !is_whole && slash::is_whole_folder(term),
             parts: parts.iter().map(|part| part.as_bytes().to_vec()).collect(),
         }
     }
@@ -781,7 +784,8 @@ impl PathTerm {
         let has = |i: usize| match &self.whole {
             Some(whole) => whole[i].matches(name),
             None if i == last => name.starts_with(&self.parts[i]),
-            None if i == 0 => name.ends_with(&self.parts[i]),
+            // A parte antes da primeira barra é vazia, e só a raiz se chama assim.
+            None if i == 0 && !self.is_rooted => name.ends_with(&self.parts[i]),
             None => name == &self.parts[i][..],
         };
         let mask = if has(last) { LAST } else { 0 };
@@ -794,7 +798,8 @@ impl PathTerm {
             // Pelas regras do termo de caminho, casar é o mesmo que aparecer em algum lugar do caminho completo.
             let term = self.parts.join(&slash::BYTE);
             let hits = Finder::new(&term).find_iter(path).collect::<Vec<_>>();
-            return hits.into_iter().map(|at| at..at + term.len()).collect();
+            let hits = hits.into_iter().filter(|at| !self.is_rooted || *at == 0);
+            return hits.map(|at| at..at + term.len()).collect();
         };
         // As duas barras de um servidor fazem parte do nome dele.
         let far = slash::far(path);
@@ -1116,6 +1121,9 @@ impl Query {
         }
         if edges.end == Some(Look::WordEnd) && !value.ends_with(is_letter) {
             edges.end = None;
+        }
+        if is_path && edges.start.is_none() && slash::is_whole_folder(term.raw()) {
+            edges.start = Some(Look::PartStart);
         }
         let has_words = [edges.start, edges.end]
             .iter()
@@ -2548,6 +2556,10 @@ mod tests {
             assert_eq!(format!("{marks:?}"), "[[1..5], [1..5]]");
             let marks = Query::parse("/ana/*.jpg").marks(b"/home/ana", b"a.jpg");
             assert_eq!(marks, [vec![], vec![]]);
+            for text in ["/ana/", "maiusculas:/ana/"] {
+                let marks = Query::parse(text).marks(b"/ana/copia/ana", b"a.jpg");
+                assert_eq!(format!("{marks:?}"), "[[0..5], []]", "{text}");
+            }
             return;
         }
         let folder = r"\\nas\Fotos\Praia";

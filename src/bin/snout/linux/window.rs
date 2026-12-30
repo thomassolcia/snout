@@ -1,20 +1,33 @@
 //! O que a janela sabe e o que cada notícia muda nela. O que ela quer do sistema sai como uma lista de pedidos, e por isso tudo aqui funciona também sem tela nenhuma, que é como os testes a usam.
 
 mod combo;
+mod display;
+mod drives;
+mod export;
+mod folders;
 mod forms;
 mod grid;
+mod hints;
 mod inside;
 mod latest;
 mod many;
 mod menus;
+mod more;
 mod mouse;
 mod naming;
+mod options;
+mod organize;
 pub mod pane;
 mod pull;
+mod saved;
+mod shortcuts;
+mod tabs;
 #[cfg(test)]
 pub mod tests;
 pub mod tree;
+mod tuck;
 mod typing;
+mod web;
 mod without;
 
 use super::actions;
@@ -33,36 +46,56 @@ use super::pictures::Pictures;
 use super::png::Picture;
 use super::popup::{Mark, Piece, Popup, Then, shown};
 use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, Tag, edge};
-use super::settings::{NORMAL, Settings, next_size};
+use super::settings::Settings;
+use super::strokes::{self, Stroke, Strokes};
 use super::view::{Places, caption};
 use super::wait::Called;
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::history::{self, Trail};
+use crate::shelf::Shelf;
+use crate::tastes::{NORMAL, Taste, Tastes, next_size};
 use crate::thumbs::Thumbs;
+pub use drives::Disks;
+use export::Leaving;
+pub use export::Parcel;
+pub use folders::Arrival;
+use folders::Folders;
 use forms::Carrying;
 use grid::Tip;
+use hints::Hints;
 use inside::Inside;
 use latest::Question;
+pub use more::Chooser;
+use more::Extras;
 use naming::Naming;
+pub use organize::Shown;
 use pane::Pane;
 use pull::Pull;
+pub use saved::Listed;
+pub use shortcuts::Board;
 use snout::calendar::{Calendar, Habits};
 use snout::client::{Client, Status, View};
 use snout::design::*;
+use snout::how::Manner;
 use snout::kind::Kind;
 use snout::lists;
 use snout::local::{Parts, divide};
 use snout::palette::Theme;
-use snout::protocol::{Row, Search};
+use snout::protocol::{Alter, PIPE, Row, Search};
+use snout::runs;
 use snout::search::{Order, Query};
 use snout::terms::{self, What};
 use snout::text::{plain, text};
+use snout::units;
+use snout::web::Config;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tuck::Tuck;
+pub use web::Site;
 
 /// Quanto esperar pelas linhas que vão aparecer, para a rolagem não piscar em branco.
 const PATIENCE: Duration = Duration::from_millis(15);
@@ -104,15 +137,28 @@ pub enum Wish {
     Outside(Swap),
     /// Abre quem espera a tecla e mostra o ícone.
     Wake,
+    /// Tira a janela da tela sem fechá-la.
+    Hide((i32, i32)),
     /// Pergunta ao serviço o que mudou por último.
     Latest(Question),
+    /// Pergunta ao serviço como os discos estão, e pede ao administrador que mude isso.
+    Drives,
+    Alter(Alter),
+    /// Passar a atender o navegador desta maneira, com a senha nova se há uma.
+    Serve(Config, String),
+    /// Abrir esta lista guardada noutra janela.
+    List(PathBuf),
 }
 
 /// Quem recebe as teclas.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Focus {
+    /// A tira das abas.
+    Tabs,
     Field,
     Filters,
+    /// A árvore de pastas.
+    Folders,
     List,
     /// O texto do painel de visualização.
     Pane,
@@ -130,6 +176,10 @@ pub enum Spot {
     Most,
     Close,
     Bar(usize),
+    /// Uma aba, o botão que a fecha e o que abre outra.
+    Tab(usize),
+    TabClose(usize),
+    Plus,
     Field,
     Star,
     Past,
@@ -139,6 +189,14 @@ pub enum Spot {
     /// A divisa à direita de uma coluna.
     Split(usize),
     Row(u32),
+    /// Uma pasta da árvore, a seta que a abre, a borda que muda a largura da árvore, por onde ela rola e o resto.
+    Branch(usize),
+    Twig(usize),
+    TreeGrip,
+    TreeTrack,
+    Ground,
+    /// Uma busca sugerida.
+    Hint(usize),
     /// A caixa em que um nome é trocado.
     Name,
     /// A parte da lista sem nenhum item.
@@ -175,11 +233,19 @@ struct Click {
 pub struct Window {
     pub post: Post,
     client: Client,
+    /// Por onde quem trabalha fora da janela fala com o serviço.
+    pub pipe: String,
+    /// A lista guardada que esta janela mostra, se ela não for a da busca no computador.
+    saved: Option<Listed>,
     /// Onde ficam as preferências.
     home: String,
     pub letters: RefCell<Letters>,
     keys: Keys,
     pub settings: Settings,
+    /// Estes valem para todas as janelas, e não só para a próxima.
+    pub tastes: Tastes,
+    strokes: Strokes,
+    pub extras: Extras,
     pub theme: Theme,
     pub desk: Option<Desk>,
     /// Onde está quem lê a tela para a pessoa, se há alguém.
@@ -195,8 +261,12 @@ pub struct Window {
     pub is_active: bool,
     pub is_wide: bool,
     pub is_full: bool,
+    /// Se ela fica na frente das outras, ou nada onde um programa não pode pedir isso.
+    pub is_on_top: Option<bool>,
     pub is_framed: bool,
     pub is_over: bool,
+    /// Se ela está fora da tela, à espera de quem a chame.
+    tuck: Tuck,
     pub is_dirty: bool,
     pub wishes: VecDeque<Wish>,
 
@@ -214,9 +284,12 @@ pub struct Window {
     trail: Trail,
     lost: Option<Lost>,
     pub is_starred: bool,
+    shelf: Shelf,
 
     pub view: Arc<View>,
     serial: u64,
+    /// A última busca que não pediu nada, e que por isso não mostra nada para quem prefere assim.
+    unseen: u64,
     /// Quanto a lista já rolou, em pontos, para baixo e para o lado.
     pub top: f64,
     pub left: i32,
@@ -230,6 +303,8 @@ pub struct Window {
     thumbs: Option<Thumbs<Picture>>,
     pub tip: Option<Tip>,
     pub pane: Pane,
+    /// A árvore, só enquanto ela está aberta.
+    folders: Option<Folders>,
     said: Option<(String, Instant)>,
 
     pub places: Places,
@@ -265,15 +340,21 @@ pub struct Window {
     /// Quando refazer uma lista grande, depois da última letra.
     recheck: Option<Instant>,
     pub panel: Option<Panel>,
+    /// As telas que esperam a da frente fechar.
+    under: Vec<Panel>,
+    hints: Hints,
     carrying: Option<Carrying>,
-    /// A última pasta que a pessoa escolheu, de onde a próxima escolha começa.
+    /// A última pasta que a pessoa escolheu, de onde a próxima escolha começa. A das listas exportadas não tem a ver com a das cópias.
     last_folder: Option<PathBuf>,
+    list_folder: Option<PathBuf>,
+    leaving: Option<Arc<Leaving>>,
 }
 
 impl State for Window {
     fn state(&self, command: Command) -> (bool, bool) {
         let settings = &self.settings;
         match command {
+            _ if !self.suits(command) => (false, false),
             // Da raiz não se muda nada.
             Command::Act(Action::Rename | Action::Cut | Action::Delete | Action::Erase) => {
                 let can = self.one().is_none_or(actions::can_change);
@@ -288,6 +369,12 @@ impl State for Window {
             Command::Act(_) => (!self.choice.is_empty(), false),
             Command::Halt => (self.is_carrying(), false),
             Command::SelectAll | Command::Invert => (self.view.total > 0, false),
+            Command::Export => (self.view.total > 0 && self.leaving.is_none(), false),
+            Command::StopExport => {
+                let can = self.leaving.as_ref().is_some_and(|now| now.can_stop());
+                (can, false)
+            }
+            Command::Tab(how) => (self.shelf.can(how), false),
             Command::Only(kind) => (true, self.kind == kind),
             Command::Limit(what, at) => {
                 let term = menu::limit(text(), what, at).1;
@@ -300,20 +387,34 @@ impl State for Window {
             Command::Compare(manner) => (true, settings.manners.has(manner)),
             Command::KeepHistory => (true, settings.keeps_history),
             Command::ClearHistory => (!history::load(&self.home).is_empty(), false),
+            Command::KeepRuns => (true, runs::is_on(&self.home)),
+            Command::ClearRuns => (!runs::is_empty(&self.home), false),
             Command::AddFavorite => (self.favorite().is_some(), false),
+            Command::Organize => {
+                let all = favorites::load(&self.home);
+                (all.map_or(true, |all| !all.is_empty()), false)
+            }
             Command::Favorite(at) => {
                 let all = favorites::load(&self.home).unwrap_or_default();
                 let now = self.favorite();
                 let is_now = |this: &Favorite| now.as_ref().is_some_and(|now| now.is_same(this));
                 (true, all.get(at).is_some_and(is_now))
             }
-            Command::Sort(order) => (true, settings.order == order),
-            Command::Descending(is_down) => (true, settings.is_descending == is_down),
+            Command::Sort(order) => {
+                let is_this = settings.order == order && self.extras.order.is_none();
+                (true, is_this)
+            }
+            Command::Descending(is_down) => {
+                let extra = self.extras.order.as_ref().map(|order| order.1);
+                (true, extra.unwrap_or(settings.is_descending) == is_down)
+            }
             // A grade não tem colunas.
             Command::Show(column) => (!self.is_grid(), self.is_shown(column)),
+            Command::MoreColumns => (!self.is_grid(), false),
             Command::As(look) => (true, settings.look == look),
             Command::Preview => (true, settings.has_pane),
             Command::FilterBar => (true, settings.has_filters),
+            Command::OnTop => (true, self.is_on_top == Some(true)),
             Command::FullScreen => (true, self.is_full),
             Command::Type(typing) => match self.read_page() {
                 Some(page) => {
@@ -323,11 +424,34 @@ impl State for Window {
                 None => (self.pen().0.suits(typing), false),
             },
             Command::Colors(theme) => (true, self.theme == theme),
-            Command::Text(Zoom::Larger) => (next_size(settings.text, true).is_some(), false),
-            Command::Text(Zoom::Smaller) => (next_size(settings.text, false).is_some(), false),
-            Command::Text(Zoom::Normal) => (settings.text != NORMAL, false),
-            Command::Icon => (true, Outside::load(&self.home).has_icon),
+            Command::Text(Zoom::Larger) => (next_size(self.tastes.text, true).is_some(), false),
+            Command::Text(Zoom::Smaller) => (next_size(self.tastes.text, false).is_some(), false),
+            Command::Text(Zoom::Normal) => (self.tastes.text != NORMAL, false),
+            Command::Taste(Taste::Icon) => (true, Outside::load(&self.home).has_icon),
+            Command::Taste(taste @ Taste::CloseToIcon) => {
+                let has_icon = Outside::load(&self.home).has_icon;
+                (has_icon, self.tastes.has(taste))
+            }
+            Command::Taste(taste) => (true, self.tastes.has(taste)),
+            Command::Units(units) => (true, self.tastes.units == units),
             _ => (true, false),
+        }
+    }
+
+    fn has(&self, command: Command) -> bool {
+        match command {
+            Command::OnTop => self.is_on_top.is_some(),
+            _ => true,
+        }
+    }
+
+    fn keys(&self, command: Command) -> String {
+        match command {
+            Command::Type(typing) => strokes::typing(typing).to_owned(),
+            _ => self
+                .strokes
+                .first(command)
+                .map_or_else(String::new, Stroke::short),
         }
     }
 
@@ -342,8 +466,13 @@ impl Window {
         let mut this = Self {
             post,
             client,
+            pipe: PIPE.to_owned(),
+            saved: None,
             letters: RefCell::new(Letters::open(FONTS)?),
             keys: Keys::new(),
+            tastes: Tastes::load(&home),
+            strokes: Strokes::load(&home).unwrap_or_default(),
+            extras: Extras::load(&home),
             theme: Theme::read(&home),
             desk: None,
             reader: None,
@@ -354,8 +483,10 @@ impl Window {
             is_active: true,
             is_wide: false,
             is_full: false,
+            is_on_top: None,
             is_framed: false,
             is_over: false,
+            tuck: Tuck::default(),
             is_dirty: true,
             wishes: VecDeque::new(),
             field: Field::default(),
@@ -370,8 +501,10 @@ impl Window {
             trail: Trail::default(),
             lost: None,
             is_starred: false,
+            shelf: Shelf::default(),
             view: Arc::default(),
             serial: 0,
+            unseen: 0,
             top: 0.0,
             left: 0,
             whole: 0,
@@ -381,6 +514,7 @@ impl Window {
             thumbs: None,
             tip: None,
             pane: Pane::default(),
+            folders: None,
             said: None,
             places: Places::default(),
             focus: Focus::Field,
@@ -406,12 +540,18 @@ impl Window {
             linger: None,
             recheck: None,
             panel: None,
+            under: Vec::new(),
+            hints: Hints::default(),
             carrying: None,
             last_folder: None,
+            list_folder: None,
+            leaving: None,
             settings,
             home,
         };
+        units::list_in(this.tastes.units);
         this.search();
+        this.show_folders();
         Ok(this)
     }
 
@@ -425,11 +565,14 @@ impl Window {
             let left = self.trail.typed(&text, self.has_results(), Instant::now());
             self.remember(left);
             self.asked.clone_from(&text);
-            self.wishes.push_back(Wish::Title(caption(&text)));
+            self.wishes.push_back(Wish::Title(self.caption()));
         }
         self.check_star();
         // Outra janela pode ter mudado a lista. A que não deu para ler não solta as pastas que já estavam de fora.
-        if let Ok(without) = lists::excluded(&self.home) {
+        // Uma lista guardada mostra tudo o que há nela.
+        if self.saved.is_some() {
+            self.without.clear();
+        } else if let Ok(without) = lists::excluded(&self.home) {
             self.without = without;
         }
         // Quem estava lendo os arquivos da busca anterior para aqui.
@@ -437,25 +580,33 @@ impl Window {
         let manners = self.settings.manners;
         let habits = Habits::current();
         self.parts = divide(&text, manners, &Calendar::now(habits));
+        // Pela propriedade quem ordena é o ajudante, em cima de uma lista que o serviço dá por nome.
+        let by_fact = self.extras.order.is_some();
+        let (order, descending) = if by_fact {
+            (Order::Name, false)
+        } else {
+            (self.settings.order, self.settings.is_descending)
+        };
         let search = Search {
             text: self.parts.rest.clone(),
             kind: self.kind,
-            order: self.settings.order,
-            descending: self.settings.is_descending,
+            order,
+            descending,
             manners,
             habits,
             without: self.without.clone(),
             ..Search::default()
         };
-        let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some();
+        let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some() || by_fact;
         self.serial = self.client.search_part(search, is_partial);
+        let is_blank = text.trim().is_empty() && self.kind.is_none();
+        if is_blank && self.tastes.has(Taste::HideAll) {
+            self.unseen = self.serial;
+        }
         // A lista que está na tela já não é a resposta, e o que se arrasta nela não vale mais.
         self.pull = None;
         self.is_dirty = true;
-    }
-
-    pub fn caption(&self) -> String {
-        caption(&self.asked)
+        self.follow_folders();
     }
 
     fn remember(&mut self, search: Option<String>) {
@@ -488,6 +639,7 @@ impl Window {
             self.check_form_soon();
         } else if self.naming.is_none() && self.field.text != self.asked {
             self.search();
+            self.hint_typed();
         }
     }
 
@@ -524,6 +676,7 @@ impl Window {
 
     /// Chegou resposta do serviço.
     pub fn arrived(&mut self) {
+        self.extras.heard();
         if self.naming.is_some() {
             return;
         }
@@ -537,7 +690,7 @@ impl Window {
             return;
         }
         // Uma busca que não deu para entender não mostra nada: o rodapé diria um número que não responde ao que se pediu.
-        self.view = if self.parts.unclear.is_some() {
+        self.view = if self.parts.unclear.is_some() || view.serial <= self.unseen {
             Arc::new(view.emptied())
         } else {
             view
@@ -550,6 +703,7 @@ impl Window {
             }
             self.choice.forget();
             self.top = 0.0;
+            self.restore_tab();
         } else if old.list != self.view.list {
             self.pull.take_if(|pull| pull.has_places());
             let view = self.view.clone();
@@ -599,8 +753,10 @@ impl Window {
         match self.view.status {
             Status::Starting => String::new(),
             Status::Offline => t.offline.to_owned(),
+            Status::Busy if self.saved.is_some() => t.list_busy.to_owned(),
             Status::Busy => t.busy.to_owned(),
             Status::Ready if self.view.serial != self.serial => String::new(),
+            Status::Ready if self.is_idle() => t.idle.to_owned(),
             Status::Ready if let Some(term) = self.query.unclear() => not_understood(term),
             Status::Ready if let Some(term) = &self.parts.unclear => {
                 if self.parts.is_mixed {
@@ -609,7 +765,6 @@ impl Window {
                     not_understood(term)
                 }
             }
-            Status::Ready if self.parts.has_runs() => t.no_runs.to_owned(),
             Status::Ready if let Some(line) = self.reading() => line,
             Status::Ready if let Some(line) = self.left_unread() => {
                 format!("{}{line}.", t.nothing_read)
@@ -626,7 +781,7 @@ impl Window {
         if let Some((line, _)) = &self.said {
             return line.clone();
         }
-        if let Some(line) = self.progress() {
+        if let Some(line) = self.progress().or_else(|| self.exporting()) {
             return line;
         }
         let view = &self.view;
@@ -635,15 +790,21 @@ impl Window {
             Status::Ready if many > 1 && view.revision == self.choice.revision => {
                 line::summary_of_chosen(many, view.total, view.chosen_space)
             }
+            Status::Ready if self.is_idle() => self.explanation(),
             Status::Ready => {
                 let line = line::summary(view.total, view.space);
-                match self.reading() {
+                self.about_list(match self.reading() {
                     Some(now) => format!("{now} · {line}"),
                     None => line + &self.left_unread().unwrap_or_default(),
-                }
+                })
             }
             _ => String::new(),
         }
+    }
+
+    /// Se a lista está vazia só porque ninguém escreveu nada.
+    fn is_idle(&self) -> bool {
+        self.view.serial <= self.unseen
     }
 
     fn say(&mut self, line: String) {
@@ -652,7 +813,13 @@ impl Window {
     }
 
     fn tell(&mut self, title: &str, body: &str) {
-        self.show_panel(Panel::tell(title, body));
+        self.nest(Panel::tell(title, body));
+    }
+
+    /// Abre uma tela por cima da que estiver aberta, que volta quando ela fechar.
+    fn nest(&mut self, panel: Panel) {
+        self.under.extend(self.panel.take());
+        self.show_panel(panel);
     }
 
     fn show_panel(&mut self, panel: Panel) {
@@ -775,12 +942,33 @@ impl Window {
     fn go(&mut self, action: Action, rows: Vec<Row>) {
         let search = self.trail.used();
         self.remember(search);
+        if matches!(action, Action::Open | Action::OpenWith) {
+            self.count_runs(&rows);
+        }
         self.carry_out(action, rows);
+    }
+
+    /// Conta mais uma abertura de cada um. Não conseguir guardar a conta não é motivo para não abrir.
+    fn count_runs(&mut self, rows: &[Row]) {
+        let paths: Vec<_> = rows.iter().map(Row::path).collect();
+        _ = runs::add(&self.home, paths.iter().map(|path| &path[..]));
+        self.follow_runs();
+    }
+
+    /// Diz no rodapé quando uma escolha não ficou guardada.
+    fn tried(&mut self, result: io::Result<()>) {
+        if result.is_err() {
+            self.say(text().failed.to_owned());
+        }
     }
 
     /// O mesmo com um item que não veio da busca, e que por isso não diz nada dela.
     fn carry_out(&mut self, action: Action, rows: Vec<Row>) {
-        if let Some(clip) = actions::clip(action, &rows, self.settings.shown) {
+        let more = match action {
+            Action::CopyTable => self.known(&rows),
+            _ => Vec::new(),
+        };
+        if let Some(clip) = actions::clip(action, &rows, self.settings.shown, &more) {
             return self.wishes.push_back(Wish::Copy(clip));
         }
         match action {
@@ -844,12 +1032,18 @@ impl Window {
             Told::Reader(address) => self.reader = address,
             Told::Called(Called::Rise(token)) => {
                 self.close_menus();
+                self.untuck();
                 // Há ambiente que recebe a senha e só marca a janela como urgente.
                 let may_fail = token.is_some() && !self.is_active;
                 self.rising = may_fail.then(|| Instant::now() + RISE);
                 self.wishes.push_back(Wish::Rise(token));
             }
-            Told::Called(Called::Quit) => self.take(News::Close),
+            Told::Called(Called::Quit) => {
+                self.end_naming(true);
+                self.is_over = true;
+            }
+            Told::Tuck(can) => self.tuck(can),
+            Told::Waiter(is_there) => self.waiter_changed(is_there),
             Told::Alone => self.wishes.push_back(Wish::Wake),
             Told::Folder(errand, folder) => self.found_folder(errand, folder),
             Told::Unasked(errand) => self.type_folder(errand),
@@ -881,6 +1075,8 @@ impl Window {
             Err(_) => {
                 let left = desk.leftovers();
                 self.desk = None;
+                // Ninguém mais tem como chamá-la.
+                self.is_over |= self.is_away();
                 left
             }
         };
@@ -896,6 +1092,7 @@ impl Window {
 
     fn sort_by(&mut self, order: Order, is_descending: bool) {
         (self.settings.order, self.settings.is_descending) = (order, is_descending);
+        self.extras.order = None;
         self.search();
     }
 
@@ -909,22 +1106,15 @@ impl Window {
     }
 
     fn zoom_text(&mut self, how: Zoom) {
-        let old = self.settings.text;
+        let old = self.tastes.text;
         let new = match how {
             Zoom::Larger => next_size(old, true),
             Zoom::Smaller => next_size(old, false),
             Zoom::Normal => Some(NORMAL),
         };
-        let Some(new) = new.filter(|new| *new != old) else {
-            return;
-        };
-        // Um tamanho ou uma data que coube na coluna continua cabendo. O nome e a pasta dividem o que sobra.
-        for (at, wide) in self.settings.widths.iter_mut().enumerate().skip(2) {
-            debug_assert!(at < COLUMNS);
-            *wide = (*wide * new as i32 + old as i32 / 2) / old as i32;
+        if let Some(new) = new.filter(|new| *new != old) {
+            self.kept(Tastes::keep_text(&self.home, new));
         }
-        self.settings.text = new;
-        self.is_dirty = true;
     }
 
     pub fn run(&mut self, command: Command) {
@@ -933,6 +1123,9 @@ impl Window {
         match command {
             Command::Act(action) => self.act(action),
             Command::Halt => self.halt(),
+            Command::Export => self.export(),
+            Command::StopExport => self.stop_exporting(),
+            Command::OpenList => self.ask_folder(Errand::List),
             Command::SelectAll | Command::Invert => {
                 // Com uma busca a caminho, o que está na tela ainda é da anterior.
                 if self.view.total > 0 && self.view.serial == self.serial {
@@ -966,7 +1159,17 @@ impl Window {
             }
             Command::KeepHistory => self.settings.keeps_history = !self.settings.keeps_history,
             Command::ClearHistory => history::clear(&self.home),
+            Command::KeepRuns => {
+                let is_on = runs::is_on(&self.home);
+                self.tried(runs::turn(&self.home, !is_on));
+            }
+            Command::ClearRuns => {
+                self.tried(runs::clear(&self.home));
+                self.follow_runs();
+            }
             Command::AddFavorite | Command::RemoveFavorite => self.star(),
+            Command::Organize => self.organize(),
+            Command::File(at) => self.file_favorite(at),
             Command::Favorite(at) => {
                 let all = favorites::load(&self.home).unwrap_or_default();
                 if let Some(this) = all.into_iter().nth(at) {
@@ -978,8 +1181,9 @@ impl Window {
                 }
             }
             Command::Sort(order) => self.sort_by(order, order.starts_descending()),
-            Command::Descending(is_down) => self.sort_by(self.settings.order, is_down),
+            Command::Descending(is_down) => self.sort_down(is_down),
             Command::Show(column) => self.settings.shown ^= 1 << column,
+            Command::MoreColumns => self.show_columns(),
             Command::As(look) => self.set_look(look),
             Command::Preview => self.toggle_pane(),
             Command::FilterBar => self.settings.has_filters = !self.settings.has_filters,
@@ -994,9 +1198,21 @@ impl Window {
             Command::Search => self.go_to_field(),
             Command::Inside => self.look_inside(),
             Command::Insert(at) => self.put_piece(at),
-            Command::Help => self.show_panel(Panel::help()),
+            Command::OnTop => {
+                let is_on = self.is_on_top == Some(true);
+                self.wishes.push_back(Wish::Act(Deed::Top(!is_on)));
+            }
+            Command::Help => {
+                let star = self.strokes.first(Command::AddFavorite);
+                self.show_panel(Panel::help(star.map(Stroke::short)));
+            }
+            Command::Shortcuts => self.show_shortcuts(),
+            Command::Options => self.show_options(),
+            Command::Drives => self.show_drives(),
+            Command::Web => self.show_web(),
             Command::About => self.show_panel(Panel::about()),
             Command::NewWindow => actions::another(&self.post),
+            Command::Tab(how) => self.tab(how),
             Command::Exit => self.is_over = true,
             Command::Type(typing) => self.edit(typing),
             Command::Colors(theme) => {
@@ -1006,10 +1222,15 @@ impl Window {
                 }
             }
             Command::Text(how) => self.zoom_text(how),
-            Command::Icon => {
+            Command::Taste(Taste::Icon) => {
                 let has_icon = Outside::load(&self.home).has_icon;
                 self.wishes.push_back(Wish::Outside(Swap::Icon(!has_icon)));
             }
+            Command::Taste(taste) => {
+                let is_on = self.tastes.has(taste);
+                self.kept(Tastes::keep(&self.home, taste, !is_on));
+            }
+            Command::Units(units) => self.kept(Tastes::keep_units(&self.home, units)),
             Command::HotKey => self.open_combo(),
             Command::Without => self.show_without(None, None),
             Command::Latest => self.show_latest(),
@@ -1035,6 +1256,9 @@ impl Window {
             self.focus = Focus::Field;
         }
         let pen = self.pen_mut();
+        if pen.is_secret && matches!(typing, Typing::Cut | Typing::Copy) {
+            return;
+        }
         let copied = pen.chosen().to_owned();
         match typing {
             Typing::Undo => pen.undo(),
@@ -1096,16 +1320,24 @@ impl Window {
                 (self.is_active, self.is_wide, self.is_full) = (is_active, is_wide, is_full);
                 self.settings.is_wide = is_wide;
                 self.rising = self.rising.filter(|_| !is_active);
+                if is_active {
+                    // Outra janela pode ter mudado alguma coisa enquanto esta estava atrás.
+                    self.follow();
+                }
                 self.typed = Instant::now();
                 self.is_dirty = true;
+                self.check_hints();
                 if !is_active && self.menus.is_empty() {
                     self.end_naming(true);
                 }
             }
-            News::Close => {
-                self.end_naming(true);
-                self.is_over = true;
+            News::Top(is_on) => {
+                self.is_on_top = Some(is_on);
+                self.settings.is_on_top = is_on;
+                self.fill_options();
             }
+            News::Close => self.shut(),
+            News::Least => self.minimized(),
             News::Outside(swap, report) => self.swapped(swap, report),
             News::Lost(0) => self.is_dirty = true,
             News::Lost(layer) => {
@@ -1142,7 +1374,6 @@ impl Window {
                     && self.menus.is_empty()
                     && self.panel.is_none()
                     && self.naming.is_none()
-                    && !self.places.bar.is_empty()
                 {
                     self.title_at = Some(0);
                     self.is_dirty = true;
@@ -1152,11 +1383,16 @@ impl Window {
             News::Dismissed => self.close_menus(),
             News::Pasted(text) => self.pasted(&text),
             News::Pictured => self.pictured(),
+            News::Folders(arrival) => self.grown(arrival),
             News::Away(done) => self.went(done),
             News::Carrying => self.is_dirty = true,
             News::Carried(reply) => self.carried(reply),
             News::Renamed(reply) => self.renamed(reply),
+            News::Exported(done) => self.exported(done),
             News::Latest(serial, told) => self.told_latest(serial, told),
+            News::Drives(told) => self.told_drives(told),
+            News::Served(port, done) => self.served(port, done),
+            News::Altered(ended) => self.altered(ended),
             News::Unopened(name) => self.unopened(&text().unopened.replace('*', &name)),
         }
     }
@@ -1164,6 +1400,9 @@ impl Window {
     /// Quanto dá para dormir até a próxima coisa que acontece sozinha.
     pub fn rest(&self) -> Option<Duration> {
         let now = Instant::now();
+        if self.is_away() {
+            return self.tuck_due().map(|at| at.saturating_duration_since(now));
+        }
         let quiet = now - self.typed;
         let has_caret = self.has_focus(Focus::Field) || self.has_focus(Focus::Pane);
         let is_writing = has_caret || self.naming.is_some() || self.is_in_form();
@@ -1177,8 +1416,10 @@ impl Window {
             blink,
             self.repeat.map(|(_, at)| until(at)),
             self.rising.map(until),
+            self.tuck_due().map(until),
             self.linger.map(|(at, _)| until(at)),
             self.recheck.map(until),
+            self.hints.due.map(until),
             self.said.as_ref().map(|(_, at)| until(*at + SAID_FOR)),
             self.tip.and_then(|tip| tip.due()).map(until),
             self.pane.due().map(until),
@@ -1193,6 +1434,10 @@ impl Window {
     /// O que já passou da hora. `is_idle` diz que nada mais acordou a janela, e então foi o cursor piscando.
     pub fn tick(&mut self, is_idle: bool) {
         let now = Instant::now();
+        self.is_over |= self.tuck_due().is_some_and(|at| at <= now);
+        if self.is_away() {
+            return;
+        }
         self.is_dirty |= is_idle;
         if let Some((key, at)) = self.repeat
             && at <= now
@@ -1203,6 +1448,9 @@ impl Window {
         }
         if self.recheck.is_some_and(|at| at <= now) {
             self.check_form();
+        }
+        if self.hints.due.is_some_and(|at| at <= now) {
+            self.show_hints();
         }
         if self.rising.is_some_and(|at| at <= now) {
             self.rising = None;
@@ -1244,6 +1492,7 @@ impl Window {
         let left = self.trail.closed(has_results, Instant::now());
         self.remember(left);
         self.settings.save(&self.home);
+        self.save_extras();
     }
 
     /// Se o que está na tela já é a resposta da última busca.

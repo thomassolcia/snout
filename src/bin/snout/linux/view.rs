@@ -5,14 +5,15 @@ use super::canvas::{Area, Canvas};
 use super::field::Field;
 use super::letters::{Style, letter};
 use super::line::{self, COLUMNS, FOLDER, NAME, SIZE};
-use super::menu::{self, ORDER_OF, kind_symbol};
+use super::menu::{self, kind_symbol};
 use super::panel::Panel;
 use super::popup::{px, shown};
 use super::roll::Flow;
 use super::signs;
 use super::window::{Focus, Spot, Window};
+use crate::branches::share;
 use crate::cells::{Cells, Sides};
-use crate::reader;
+use crate::tastes::Taste;
 use snout::design::*;
 use snout::palette::{DARK, LIGHT, Palette};
 use snout::protocol::Row;
@@ -24,6 +25,9 @@ pub struct Places {
     /// A moldura, quando é nossa.
     pub frame: Area,
     pub bar: Vec<Area>,
+    /// As abas e o botão que abre outra, enquanto há mais de uma.
+    pub tabs: Vec<Area>,
+    pub plus: Area,
     pub field: Area,
     /// O pedaço do campo em que se escreve.
     pub typed: Area,
@@ -32,6 +36,8 @@ pub struct Places {
     /// Os filtros que couberam, e por último o botão que abre a lista inteira.
     pub filters: Vec<Area>,
     pub more: Area,
+    /// A árvore de pastas, à esquerda da lista.
+    pub tree: Area,
     pub head: Area,
     pub columns: Vec<(usize, Area)>,
     pub list: Area,
@@ -71,12 +77,12 @@ pub fn gives(column: usize) -> bool {
 
 /// A largura de cada coluna que aparece. O nome e a pasta dividem o que sobra ou o que falta, e a que está sendo puxada fica como a pessoa a deixou.
 pub fn spread(
-    widths: &[i32; COLUMNS],
+    widths: &[i32],
     is_shown: impl Fn(usize) -> bool,
     room: i32,
     held: Option<usize>,
 ) -> Vec<(usize, i32)> {
-    let shown = (0..COLUMNS).filter(|at| is_shown(*at));
+    let shown = (0..widths.len()).filter(|at| is_shown(*at));
     let mut out: Vec<(usize, i32)> = shown.map(|at| (at, widths[at])).collect();
     let mut spare = room - out.iter().map(|(_, wide)| wide).sum::<i32>();
     let can_give = |at: usize| gives(at) && held != Some(at);
@@ -112,9 +118,10 @@ pub fn draw_typed(b: &mut Brush, field: &Field, area: Area, size: (i32, i32), ca
     let base = b.letters.base(area, size);
     let (up, down) = b.letters.heights(size);
     let left = area.x as f32 - field.slid;
-    let run = b.letters.measure(&field.text, size);
+    let run = b.letters.measure(&field.seen(), size);
     let marked = if caret.is_some() {
-        field.marked()
+        let marked = field.marked();
+        field.to_seen(marked.start)..field.to_seen(marked.end)
     } else {
         0..0
     };
@@ -132,7 +139,7 @@ pub fn draw_typed(b: &mut Brush, field: &Field, area: Area, size: (i32, i32), ca
     };
     b.letters.draw(&mut b.canvas, &run, size, (left, base), ink);
     if caret == Some(true) && marked.is_empty() {
-        let x = (left + run.at(field.caret)).round() as i32;
+        let x = (left + run.at(field.to_seen(field.caret))).round() as i32;
         b.canvas
             .fill(Area::new(x, base - up, b.hair(), up + down), p.text);
     }
@@ -166,13 +173,13 @@ impl Window {
 
     /// A altura de uma linha da lista, que cresce com o texto dela e nunca fica menor que o ícone.
     pub fn row(&self) -> i32 {
-        let high = ROW * self.settings.text as i32 / 100;
+        let high = ROW * self.tastes.text as i32 / 100;
         self.px(high.max(SYMBOL + SMALL)).max(1)
     }
 
     /// O tamanho do texto da lista, na forma das frações de `design`.
     pub fn listed(&self) -> (i32, i32) {
-        (LIST_TEXT.0 * self.settings.text as i32, LIST_TEXT.1 * 100)
+        (LIST_TEXT.0 * self.tastes.text as i32, LIST_TEXT.1 * 100)
     }
 
     /// Põe tudo no lugar.
@@ -185,8 +192,8 @@ impl Window {
         let mut p = Places::default();
         let mut y = 0;
         let listed = letter(zoom, LIST_TEXT);
-        // Os menus ficam na nossa moldura ou, com a do sistema, numa linha só deles. Na tela cheia somem, como no Windows.
-        let has_bar = !self.is_full;
+        // Os menus ficam na nossa moldura ou, sem ela, numa linha só deles.
+        let has_bar = self.shows_bar();
         let mut x = s(TIGHT);
         if !self.is_framed && !self.is_full {
             p.frame = Area::new(0, 0, w, s(TITLE_BAR));
@@ -204,6 +211,10 @@ impl Window {
             }
         }
         y += if has_bar { s(TIGHT) } else { s(SMALL) };
+        if self.has_strip() {
+            (p.tabs, p.plus) = self.strip(y, w);
+            y += s(ROW + TIGHT);
+        }
         p.field = Area::new(s(MARGIN), y, w - s(MARGIN) * 2, s(FIELD));
         let button = |from_end: i32| {
             let right = p.field.right() - s(TIGHT) - from_end * s(FIELD_BUTTON);
@@ -234,31 +245,32 @@ impl Window {
             }
             y += s(ROW + TIGHT);
         }
-        p.foot = Area::new(0, h - s(ROW), w, s(ROW));
-        let whole = w;
-        let pane = if self.settings.has_pane {
-            reader::fit(s(self.settings.pane), w, s(PANE_LEAST), s(LIST_LEAST))
-        } else {
-            0
-        };
-        // Daqui para baixo a lista e o painel dividem a largura.
-        let w = whole - pane;
-        p.pane = Area::new(w, y, pane, (p.foot.y - y).max(0));
+        let foot = if self.shows_foot() { s(ROW) } else { 0 };
+        p.foot = Area::new(0, h - foot, w, foot);
+        // Daqui para baixo a árvore, a lista e o painel dividem a largura.
+        let leasts = [TREE_LEAST, PANE_LEAST, LIST_LEAST].map(s);
+        let tree = self.has_folders().then(|| s(self.settings.tree));
+        let pane = self.settings.has_pane.then(|| s(self.settings.pane));
+        let [tree, pane] = share(w, tree, pane, leasts);
+        let below = (p.foot.y - y).max(0);
+        p.tree = Area::new(0, y, tree, below);
+        p.pane = Area::new(w - pane, y, pane, below);
+        let (start, w) = (tree, w - tree - pane);
         let is_grid = self.is_grid();
-        p.head = Area::new(0, y, w, if is_grid { 0 } else { s(ROW) });
+        p.head = Area::new(start, y, w, if is_grid { 0 } else { s(ROW) });
         y += p.head.h;
         let room = w - s(MARGIN);
-        let widths = self.settings.widths.map(s);
+        let widths: Vec<_> = self.widths().into_iter().map(s).collect();
         let is_shown = |at: usize| !is_grid && self.is_shown(at);
         let columns = spread(&widths, is_shown, room, self.held_column());
         let whole: i32 = columns.iter().map(|(_, wide)| wide).sum();
         let slide = if whole > room { s(MARGIN) } else { 0 };
-        p.slide = Area::new(0, p.foot.y - slide, room, slide);
-        p.list = Area::new(0, y, w, (p.slide.y - y).max(0));
-        p.track = Area::new(room, p.list.y, s(MARGIN), p.list.h);
+        p.slide = Area::new(start, p.foot.y - slide, room, slide);
+        p.list = Area::new(start, y, w, (p.slide.y - y).max(0));
+        p.track = Area::new(start + room, p.list.y, s(MARGIN), p.list.h);
         self.left = self.left.clamp(0, (whole - room).max(0));
         self.whole = whole;
-        let mut x = -self.left;
+        let mut x = start - self.left;
         for (at, wide) in columns {
             p.columns.push((at, Area::new(x, p.head.y, wide, p.head.h)));
             x += wide;
@@ -297,12 +309,9 @@ impl Window {
         if old.cells.picture != new.cells.picture {
             self.drop_pictures();
         }
+        self.hold_folders();
         self.lay_pane(up + down);
         self.place_name();
-    }
-
-    pub fn is_shown(&self, column: usize) -> bool {
-        self.settings.shown >> column & 1 != 0
     }
 
     /// Os três botões da nossa moldura, da direita para a esquerda: fechar, aumentar e esconder.
@@ -354,11 +363,14 @@ impl Window {
         self.draw_list(b);
         self.draw_head(b);
         self.draw_bar(b);
+        self.draw_strip(b);
         self.draw_field(b);
         self.draw_filters(b);
+        self.draw_folders(b);
         self.draw_pane(b);
         self.draw_foot(b);
         self.draw_tip(b);
+        self.draw_hints(b);
         if let Some(panel) = &self.panel {
             let at = |spot: Spot| match spot {
                 Spot::Panel(at) => Some(at),
@@ -476,16 +488,17 @@ impl Window {
     pub fn caret(&self, at: usize) -> f32 {
         let (field, area, size) = self.pen();
         let mut letters = self.letters.borrow_mut();
-        let run = letters.measure(&field.text, letter(self.zoom, size));
-        area.x as f32 + run.at(at) - field.slid
+        let run = letters.measure(&field.seen(), letter(self.zoom, size));
+        area.x as f32 + run.at(field.to_seen(at)) - field.slid
     }
 
     /// Que letra do campo está mais perto do mouse.
     pub fn letter_at(&self, x: f32) -> usize {
         let (field, area, size) = self.pen();
         let mut letters = self.letters.borrow_mut();
-        let run = letters.measure(&field.text, letter(self.zoom, size));
-        run.near(x - area.x as f32 + field.slid, field.text.len())
+        let seen = field.seen();
+        let run = letters.measure(&seen, letter(self.zoom, size));
+        field.real_at(run.near(x - area.x as f32 + field.slid, seen.len()))
     }
 
     /// Anda com o texto do campo até o cursor aparecer.
@@ -494,8 +507,9 @@ impl Window {
         let room = (area.w - self.px(THICK)) as f32;
         let (caret, end) = {
             let mut letters = self.letters.borrow_mut();
-            let run = letters.measure(&field.text, letter(self.zoom, size));
-            (run.at(field.caret), run.at(field.text.len()))
+            let seen = field.seen();
+            let run = letters.measure(&seen, letter(self.zoom, size));
+            (run.at(field.to_seen(field.caret)), run.at(seen.len()))
         };
         let slid = field.slid.min(caret).max(caret - room);
         self.pen_mut().slid = slid.min((end - room).max(0.0)).max(0.0).floor();
@@ -535,7 +549,7 @@ impl Window {
         if self.field.text.is_empty() {
             // O cursor fica antes da dica, e não em cima da primeira letra dela.
             let left = places.typed.x as f32 + (b.hair() + b.px(THICK)) as f32;
-            let run = b.letters.measure(text().hint, size);
+            let run = b.letters.measure(&self.hint(), size);
             b.letters
                 .draw(&mut b.canvas, &run, size, (left, base), |_| p.muted);
         }
@@ -612,7 +626,8 @@ impl Window {
         let clip = std::mem::replace(&mut b.canvas.clip, head);
         b.canvas.fill(head, p.back);
         for (at, area) in &self.places.columns {
-            let is_order = ORDER_OF[*at] == self.settings.order;
+            let order = self.order_of(*at);
+            let is_order = order.is_some();
             let is_over = self.hover == Spot::Column(*at);
             let ink = if is_order || is_over { p.text } else { p.muted };
             let mut cell = self.cell(*at, *area);
@@ -624,18 +639,14 @@ impl Window {
                 }
             }
             let ink = Ink::new(LIST_TEXT, ink).lean(lean(*at));
-            let (x, wide) = b.line(&line::title(*at), cell, ink);
-            if is_order {
+            let (x, wide) = b.line(&self.title_of(*at), cell, ink);
+            if let Some(is_down) = order {
                 let x = if *at == SIZE {
                     x as i32 - arrow - b.px(TIGHT)
                 } else {
                     (x + wide) as i32 + b.px(TIGHT)
                 };
-                let symbol = if self.settings.is_descending {
-                    DOWN
-                } else {
-                    UP
-                };
+                let symbol = if is_down { DOWN } else { UP };
                 let place = Area::new(x, area.y, arrow, area.h);
                 b.sign(place, SYMBOL_SMALL, symbol, p.muted);
             }
@@ -650,7 +661,7 @@ impl Window {
         }
         let hair = b.hair();
         b.canvas
-            .fill(Area::new(0, head.below() - hair, head.w, hair), p.line);
+            .fill(Area::new(head.x, head.below() - hair, head.w, hair), p.line);
         b.canvas.clip = clip;
     }
 
@@ -678,9 +689,13 @@ impl Window {
             }
             let y = self.corner(at).1;
             let tight = b.px(TIGHT);
-            let body = Area::new(tight, y, self.places.track.x - tight, row - b.hair());
+            let wide = self.places.track.x - list.x - tight;
+            let body = Area::new(list.x + tight, y, wide, row - b.hair());
             let is_chosen = self.choice.now.items.has(at);
             let is_over = self.hover == Spot::Row(at);
+            if at % 2 == 1 && !is_chosen && !is_over && self.tastes.has(Taste::Stripes) {
+                b.canvas.fill(Area::new(list.x, y, list.w, row), p.stripe);
+            }
             if is_chosen || is_over {
                 b.round(body, ROUND, if is_chosen { p.chosen } else { p.hover });
             }
@@ -728,10 +743,8 @@ impl Window {
             (p.text, p.muted)
         };
         let row = self.row();
-        let size = letter(self.zoom, self.listed());
-        let base = b.letters.base(Area::new(0, y, 0, row), size);
-        let (up, down) = b.letters.heights(size);
         let marks = line::marks(item, &self.query);
+        let facts = self.facts(item);
         for (at, area) in &self.places.columns {
             let mut area = self.cell(*at, Area { y, h: row, ..*area });
             if *at == NAME {
@@ -742,29 +755,17 @@ impl Window {
                 area.x += side + b.px(SMALL);
                 area.w -= side + b.px(SMALL);
             }
-            let text = line::cell(item, *at);
+            let text = match at.checked_sub(COLUMNS) {
+                Some(at) => facts.get(at).cloned().unwrap_or_default(),
+                None => line::cell(item, *at),
+            };
             if text.is_empty() || area.w <= 0 {
                 continue;
             }
-            let (run, end) = b.letters.fit(&text, size, area.w as f32);
-            let x = match lean(*at) {
-                Lean::Right => (area.right() as f32 - run.wide()).floor(),
-                _ => area.x as f32,
-            };
             let marks = marks.get(*at).map_or(&[][..], Vec::as_slice);
-            for mark in marks.iter().filter(|mark| mark.start < end) {
-                let (from, to) = (x + run.at(mark.start), x + run.at(mark.end.min(end)));
-                let back = Area::new(from as i32, base - up, (to - from).ceil() as i32, up + down);
-                b.round(back, ROUND_SMALL, p.mark);
-            }
-            let ink = if *at == NAME { front } else { muted };
-            b.letters.draw(&mut b.canvas, &run, size, (x, base), |at| {
-                if marks.iter().any(|mark| mark.contains(&at)) {
-                    p.on_mark
-                } else {
-                    ink
-                }
-            });
+            let color = if *at == NAME { front } else { muted };
+            let ink = Ink::new(self.listed(), color).lean(lean(*at));
+            b.marked(&text, area, ink, marks);
         }
     }
 
@@ -794,6 +795,9 @@ impl Window {
 
     fn draw_foot(&self, b: &mut Brush) {
         let foot = self.places.foot;
+        if foot.h == 0 {
+            return;
+        }
         b.canvas.fill(foot, b.p.back);
         b.canvas
             .fill(Area::new(0, foot.y, foot.w, b.hair()), b.p.line);
@@ -805,10 +809,13 @@ impl Window {
     pub fn snug(&self, column: usize) -> i32 {
         let mut letters = self.letters.borrow_mut();
         let size = letter(self.zoom, self.listed());
-        let title = letters.measure(&line::title(column), letter(self.zoom, LIST_TEXT));
+        let title = letters.measure(&self.title_of(column), letter(self.zoom, LIST_TEXT));
         let mut wide = title.wide() + self.px(SYMBOL_SMALL + TIGHT) as f32;
         for row in &self.view.rows {
-            let cell = line::cell(row, column);
+            let cell = match column.checked_sub(COLUMNS) {
+                Some(at) => self.facts(row).into_iter().nth(at).unwrap_or_default(),
+                None => line::cell(row, column),
+            };
             let icon = if column == NAME {
                 self.px(SYMBOL + SMALL)
             } else {

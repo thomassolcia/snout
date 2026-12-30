@@ -278,6 +278,9 @@ impl Voice {
                     all.push(pair("posinset", nth.to_string()));
                     all.push(pair("setsize", count.to_string()));
                 }
+                if let Some(level) = node.level {
+                    all.push(pair("level", level.to_string()));
+                }
                 Value::List("{ss}".to_owned(), all)
             }
             "GetInterfaces" => {
@@ -583,7 +586,9 @@ fn action(window: &mut Window, node: &Node, member: &str, at: i32) -> Option<Vec
     let touch = node.touch.filter(|_| at == 0)?;
     let name = match touch {
         Touch::Piece(..) => "click",
-        Touch::Press(_) if node.role == Role::Row || node.role == Role::Field => "activate",
+        Touch::Press(_) if matches!(node.role, Role::Row | Role::Field | Role::Secret) => {
+            "activate"
+        }
         Touch::Press(_) => "press",
     };
     Some(vec![match member {

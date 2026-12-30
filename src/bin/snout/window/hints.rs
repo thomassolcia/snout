@@ -22,9 +22,8 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// O relógio que espera a digitação parar, e quanto ela precisa parar, em milissegundos. Quem digita depressa passa pela palavra inteira sem ver a lista.
+/// O relógio que espera a digitação parar.
 pub const PAUSE: usize = 4;
-const PAUSED_FOR: u32 = 350;
 
 #[derive(Default)]
 pub struct Hints {
@@ -49,16 +48,6 @@ impl Hints {
     }
 }
 
-/// A linha seguinte ou a anterior. Entre a última e a primeira há um passo sem nenhuma, que é o texto como a pessoa o deixou.
-fn step(at: Option<usize>, is_down: bool, count: usize) -> Option<usize> {
-    match (at, is_down) {
-        (None, true) => Some(0),
-        (None, false) => count.checked_sub(1),
-        (Some(at), true) => Some(at + 1).filter(|at| *at < count),
-        (Some(at), false) => at.checked_sub(1),
-    }
-}
-
 impl App {
     /// O texto do campo mudou.
     pub fn text_typed(&self) {
@@ -73,7 +62,7 @@ impl App {
         }
         if hints.window.get().is_null() {
             // SAFETY: a janela é nossa. Com o relógio já andando, a espera recomeça.
-            unsafe { SetTimer(self.window, PAUSE, PAUSED_FOR, None) };
+            unsafe { SetTimer(self.window, PAUSE, history::PAUSE.as_millis() as u32, None) };
         } else {
             self.show_hints();
         }
@@ -181,7 +170,7 @@ impl App {
             (VK_DOWN | VK_UP, _) => {
                 let count = hints.all.borrow().len();
                 hints.by_keys.set(true);
-                self.point_hint(step(chosen, pressed.key == VK_DOWN, count));
+                self.point_hint(history::step(chosen, pressed.key == VK_DOWN, count));
             }
             (VK_ESCAPE, _) => {
                 hints.is_dismissed.set(true);
@@ -331,16 +320,6 @@ unsafe extern "system" fn procedure(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn setas_passam_pelo_texto_digitado_entre_a_ultima_e_a_primeira() {
-        assert_eq!(step(None, true, 3), Some(0));
-        assert_eq!(step(Some(1), true, 3), Some(2));
-        assert_eq!(step(Some(2), true, 3), None);
-        assert_eq!(step(None, false, 3), Some(2));
-        assert_eq!(step(Some(0), false, 3), None);
-        assert_eq!(step(None, false, 0), None);
-    }
 
     #[test]
     fn so_a_digitacao_chama_a_lista() {

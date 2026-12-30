@@ -2,16 +2,21 @@
 
 use super::desk::Errand;
 use super::field::Field;
+use super::menu::Command;
 use super::panel::Answer;
 use super::programs::Program;
+use super::window::{Board, Chooser, Disks, Shown, Site};
 use snout::changes::News;
 use snout::protocol::Row;
+use std::ops::Range;
 
 pub struct Input {
     pub title: &'static str,
     pub field: Field,
     /// Um botão ao lado do campo.
     pub side: Option<(&'static str, Answer)>,
+    /// A largura dele, se não for a da tela.
+    pub wide: Option<i32>,
 }
 
 impl Input {
@@ -21,13 +26,26 @@ impl Input {
             title,
             field: Field::with(text, 0..end),
             side: None,
+            wide: None,
         }
     }
 }
 
 pub struct Check {
-    pub label: &'static str,
+    pub label: String,
     pub is_on: bool,
+    /// Se ele depende de outra coisa que falta, e por isso não muda agora.
+    pub is_off: bool,
+}
+
+impl Check {
+    pub fn new(label: &str, is_on: bool) -> Self {
+        Self {
+            label: label.to_owned(),
+            is_on,
+            is_off: false,
+        }
+    }
 }
 
 /// O que a segunda metade de uma linha é da primeira.
@@ -52,6 +70,20 @@ pub struct Item {
     pub state: State,
     /// Nas pontas da linha, na lista do que mudou por último: o que houve e quando.
     pub edges: Option<(&'static str, String)>,
+    /// O sistema de arquivos de um disco e como ele está, na ponta direita.
+    pub ends: Option<(String, &'static str)>,
+    /// Se ela fica apagada, como um disco que saiu da busca.
+    pub is_faint: bool,
+    /// O atalho de um comando, na ponta direita, e se foi a pessoa que o escolheu.
+    pub key: Option<String>,
+    pub is_own: bool,
+    /// Se está marcada, nas listas em que cada linha é uma caixa.
+    pub check: Option<bool>,
+    /// O símbolo da frente, e se a linha é de uma que está acima dela.
+    pub sign: u16,
+    pub is_inside: bool,
+    /// O que um leitor de tela diz, onde o nome sozinho não basta.
+    pub spoken: Option<String>,
 }
 
 #[derive(Default)]
@@ -60,6 +92,8 @@ pub struct List {
     /// A escolhida, nas telas em que se escolhe uma.
     pub at: Option<usize>,
     pub can_choose: bool,
+    /// Os botões ao lado dela, de cima para baixo.
+    pub beside: Vec<(&'static str, Answer)>,
     /// O que aparece no lugar dela quando está vazia.
     pub empty: &'static str,
     /// A primeira que aparece e quantas cabem.
@@ -118,7 +152,45 @@ pub enum Part {
     Checks(usize, usize),
     Check(usize),
     List,
+    /// O campo que recebe uma combinação de teclas, com o nome de quem ela é.
+    Catch,
     News,
+}
+
+/// As Opções: uma folha por parte, e uma só à mostra.
+#[derive(Default)]
+pub struct Sheets {
+    pub at: usize,
+    pub all: Vec<Sheet>,
+    /// O comando de cada caixa e de cada bolinha, na ordem de `Form::checks`.
+    pub commands: Vec<Command>,
+}
+
+pub struct Sheet {
+    pub name: &'static str,
+    pub blocks: Vec<Block>,
+}
+
+/// Um pedaço de uma folha, com o título dele e quais das caixas são suas.
+pub enum Block {
+    Boxes(String, Range<usize>),
+    /// Uma escolha entre várias.
+    Choice(String, Range<usize>),
+    /// O que tem uma tela só para si.
+    Another {
+        title: String,
+        line: String,
+        button: &'static str,
+        command: Command,
+    },
+}
+
+impl Block {
+    pub fn title(&self) -> &str {
+        match self {
+            Self::Boxes(title, _) | Self::Choice(title, _) | Self::Another { title, .. } => title,
+        }
+    }
 }
 
 /// Para que é a tela.
@@ -126,15 +198,38 @@ pub enum Purpose {
     /// Uma pasta, escrita à mão onde o sistema não tem quem pergunte.
     Into(Errand),
     /// Um programa para abrir um arquivo, dos que há no computador.
-    With { path: Vec<u8>, all: Vec<Program> },
+    With {
+        path: Vec<u8>,
+        all: Vec<Program>,
+    },
     /// As datas, com o que estava escrito quando a tela abriu.
-    Dates { rows: Vec<Row>, before: [String; 2] },
+    Dates {
+        rows: Vec<Row>,
+        before: [String; 2],
+    },
     /// Os nomes de vários itens. `is_read` diz se deu para entender o que está escrito.
-    Many { rows: Vec<Row>, is_read: bool },
+    Many {
+        rows: Vec<Row>,
+        is_read: bool,
+    },
     /// As pastas fora da busca, com o caminho inteiro de cada uma.
     Without(Vec<String>),
     /// O que mudou por último, e as palavras da última pergunta feita ao serviço.
-    Latest { news: Vec<News>, words: String },
+    Latest {
+        news: Vec<News>,
+        words: String,
+    },
+    /// As teclas dos comandos.
+    Shortcuts(Board),
+    /// As colunas com o que cada arquivo diz de si.
+    Columns(Chooser),
+    /// Os favoritos, com o nome, a ordem e a pasta de cada um.
+    Organize(Shown),
+    /// Os discos do índice.
+    Drives(Disks),
+    /// A busca pelo navegador.
+    Web(Site),
+    Options(Sheets),
 }
 
 pub struct Form {
@@ -157,8 +252,14 @@ impl Form {
     pub fn is_off(&self, answer: &Answer) -> bool {
         match answer {
             Answer::Give => !self.can,
-            Answer::Drop => self.list.at.is_none(),
-            _ => false,
+            _ => match &self.purpose {
+                Purpose::Drives(disks) => disks.is_off(self.list.at, answer),
+                Purpose::Web(site) => site.is_off(answer),
+                _ if *answer == Answer::Drop => self.list.at.is_none(),
+                Purpose::Shortcuts(board) => board.is_off(answer),
+                Purpose::Organize(shown) => shown.is_off(answer),
+                _ => false,
+            },
         }
     }
 

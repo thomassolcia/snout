@@ -4,6 +4,7 @@
 
 use snout::command::{self, Coded, Column, END, Format, Sheet, Show, Sort, Wish, Wrong};
 use snout::protocol::{MAX_ROWS, MAX_TEXT, PIPE, Row, Search};
+use snout::saved::{self, Saved};
 use snout::search::Order;
 use snout::seek::{Found, Trouble, seek};
 use snout::text::text;
@@ -21,7 +22,27 @@ const OFFLINE: u8 = 8;
 const NOTHING: u8 = 9;
 
 fn main() -> ExitCode {
-    ExitCode::from(system::help_out().unwrap_or_else(run))
+    #[cfg(windows)]
+    process::keep_quiet();
+    ExitCode::from(help_out().unwrap_or_else(run))
+}
+
+/// Este mesmo programa também é o ajudante preso da peneira e quem serve uma lista guardada. Devolve o código com que ele termina, se foi para isso que o chamaram.
+fn help_out() -> Option<u8> {
+    match std::env::args_os().nth(1)?.to_str()? {
+        sieve::HAND => Some(sieve::hand().is_err() as u8),
+        saved::SERVE => Some(saved::serve().is_err() as u8),
+        _ => None,
+    }
+}
+
+/// A lista guardada em que procurar, ou por que ela não abriu.
+fn list(wish: &Wish) -> Result<Option<Saved>, String> {
+    let Some(path) = wish.list.as_deref() else {
+        return Ok(None);
+    };
+    let saved = Saved::open(path).map_err(|e| saved::explain(path, &e))?;
+    Ok(Some(saved))
 }
 
 fn run() -> u8 {
@@ -37,7 +58,7 @@ fn run() -> u8 {
             return BAD_OPTION;
         }
     };
-    let list = match system::list(&wish) {
+    let list = match list(&wish) {
         Ok(list) => list,
         Err(line) => {
             eprintln!("{line}");
@@ -55,10 +76,6 @@ fn run() -> u8 {
             let line = if is_mixed { t.mixed } else { t.cli_unclear };
             eprintln!("{}", line.replace('*', &term));
             BAD_OPTION
-        }
-        Err(Trouble::NoRuns) => {
-            eprintln!("{}", t.no_runs);
-            FAILED
         }
         // Quem lia a saída já tem o que queria, como em `snout-cli foto | select -First 1`.
         Err(Trouble::Broken(e)) if e.kind() == io::ErrorKind::BrokenPipe => 0,
@@ -271,31 +288,11 @@ mod system {
     use snout::calendar::Habits;
     use snout::format::Local;
     use snout::lists;
-    use snout::saved::{self, Saved};
     use snout::setup::SETTINGS;
     use windows_sys::Win32::System::Console::GetConsoleOutputCP;
 
-    /// Este mesmo programa também é o ajudante preso da peneira e quem serve uma lista guardada. Devolve o código com que ele termina, se foi para isso que o chamaram.
-    pub fn help_out() -> Option<u8> {
-        process::keep_quiet();
-        match std::env::args().nth(1).as_deref()? {
-            sieve::HAND => Some(sieve::hand().is_err() as u8),
-            saved::SERVE => Some(saved::serve().is_err() as u8),
-            _ => None,
-        }
-    }
-
     pub fn wish() -> Result<Wish, Wrong> {
         command::read(&command::line())
-    }
-
-    /// A lista guardada em que procurar, ou por que ela não abriu.
-    pub fn list(wish: &Wish) -> Result<Option<Saved>, String> {
-        let Some(path) = wish.list.as_deref() else {
-            return Ok(None);
-        };
-        let saved = Saved::open(path).map_err(|e| saved::explain(path, &e))?;
-        Ok(Some(saved))
     }
 
     pub fn page() -> u32 {
@@ -317,36 +314,11 @@ mod system {
 mod system {
     use super::*;
     use snout::calendar::Habits;
-    use snout::{lists, prefs, property};
-
-    pub enum NoList {}
-
-    impl NoList {
-        pub fn pipe(&self) -> &str {
-            match *self {}
-        }
-    }
-
-    /// Este mesmo programa também é o ajudante preso da peneira. Devolve o código com que ele termina, se foi para isso que o chamaram.
-    pub fn help_out() -> Option<u8> {
-        let is_hand = std::env::args_os()
-            .nth(1)
-            .is_some_and(|word| word == sieve::HAND);
-        is_hand.then(|| sieve::hand().is_err() as u8)
-    }
+    use snout::{lists, prefs};
 
     pub fn wish() -> Result<Wish, Wrong> {
         let words = std::env::args_os().skip(1);
         command::read_args(words.map(|word| word.to_string_lossy().into_owned()))
-    }
-
-    pub fn list(wish: &Wish) -> Result<Option<NoList>, String> {
-        let is_run =
-            |column: &Column| matches!(column, Column::Field(field) if property::is_run(field));
-        if wish.shown().iter().any(is_run) {
-            return Err(text().no_runs.to_owned());
-        }
-        Ok(None)
     }
 
     pub fn page() -> u32 {

@@ -17,6 +17,8 @@ const LONGEST: usize = 260;
 /// Quanto tempo na tela faz de um texto uma busca. Uma pausa no meio da palavra também chega a isso, e por isso a busca só é guardada quando a pessoa passa para outra.
 const REST: Duration = Duration::from_secs(2);
 const NAME: &str = "History";
+/// O que separa as pastas de um caminho, que também começa uma palavra.
+const SLASH: u8 = std::path::MAIN_SEPARATOR as u8;
 
 /// O que está escrito no campo e a última busca que valeu mas ainda pode ser só o começo de outra.
 #[derive(Default)]
@@ -124,11 +126,24 @@ pub fn found(text: &str, typed: &str) -> Vec<Range<usize>> {
     if typed.is_empty() {
         return Vec::new();
     }
-    let is_word = |at: &usize| *at == 0 || matches!(text[at - 1], b' ' | b'"' | b'\\');
+    let is_word = |at: &usize| *at == 0 || matches!(text[at - 1], b' ' | b'"' | SLASH);
     let at = memmem::find_iter(&text, &typed).find(is_word);
     at.map(|at| places[at]..places[at + typed.len()])
         .into_iter()
         .collect()
+}
+
+/// Quanto a digitação precisa parar até as sugestões aparecerem. Quem digita depressa passa pela palavra inteira sem ver a lista.
+pub const PAUSE: Duration = Duration::from_millis(350);
+
+/// A linha seguinte ou a anterior. Entre a última e a primeira há um passo sem nenhuma, que é o texto como a pessoa o deixou.
+pub fn step(at: Option<usize>, is_down: bool, count: usize) -> Option<usize> {
+    match (at, is_down) {
+        (None, true) => Some(0),
+        (None, false) => count.checked_sub(1),
+        (Some(at), true) => Some(at + 1).filter(|at| *at < count),
+        (Some(at), false) => at.checked_sub(1),
+    }
 }
 
 /// Não conseguir guardar uma busca não vale interromper ninguém.
@@ -143,6 +158,16 @@ pub fn clear(key: &str) {
 mod tests {
     use super::*;
     use crate::lists::TestKey;
+
+    #[test]
+    fn setas_passam_pelo_texto_digitado_entre_a_ultima_e_a_primeira() {
+        assert_eq!(step(None, true, 3), Some(0));
+        assert_eq!(step(Some(1), true, 3), Some(2));
+        assert_eq!(step(Some(2), true, 3), None);
+        assert_eq!(step(None, false, 3), Some(2));
+        assert_eq!(step(Some(0), false, 3), None);
+        assert_eq!(step(None, false, 0), None);
+    }
 
     #[test]
     fn sugere_o_que_continua_a_digitacao() {

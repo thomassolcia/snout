@@ -1,7 +1,10 @@
 //! O que veio na linha de comando de quem abriu a janela, no jeito que ela entende.
 
+#[cfg(windows)]
 use crate::start::{self, Start};
-use snout::command::{Place, Sort, Wish};
+use snout::command::Wish;
+#[cfg(windows)]
+use snout::command::{Place, Sort};
 use snout::efu;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +19,7 @@ pub fn list(wish: &mut Wish) -> Option<PathBuf> {
     })
 }
 
+#[cfg(windows)]
 pub fn start(wish: Wish) -> Start {
     let (order, by) = match wish.sort {
         Some((Sort::By(order), is_descending)) => (Some((order, is_descending)), None),
@@ -36,7 +40,7 @@ pub fn start(wish: Wish) -> Start {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use snout::command::read;
@@ -93,6 +97,31 @@ mod tests {
         ] {
             let mut wish = read(line).unwrap();
             assert_eq!(list(&mut wish).as_deref(), path.map(Path::new), "{line}");
+            assert_eq!(wish.text, text);
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use snout::command::read_args;
+
+    #[test]
+    fn lista_solta_em_cima_do_programa_abre() {
+        for (words, path, text) in [
+            (
+                &["/home/ana/Meus dados/a.EFU"][..],
+                Some("/home/ana/Meus dados/a.EFU"),
+                "",
+            ),
+            (&["-filelist", "/a b.csv", "foto"], Some("/a b.csv"), "foto"),
+            (&["a.efu"], None, "a.efu"),
+            (&[], None, ""),
+        ] {
+            let words = words.iter().map(|word| word.to_string());
+            let mut wish = read_args(words).unwrap();
+            assert_eq!(list(&mut wish).as_deref(), path.map(Path::new));
             assert_eq!(wish.text, text);
         }
     }

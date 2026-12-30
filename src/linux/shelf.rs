@@ -2,7 +2,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 /// Em bytes, bem mais do que as nossas listas chegam a ter. Qualquer programa da pessoa pode escrever ali.
@@ -18,6 +18,33 @@ pub fn home() -> String {
     base.join("snout").to_string_lossy().into_owned()
 }
 
+/// A pasta do que o Snout pode fazer de novo.
+pub fn cache() -> PathBuf {
+    let named = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
+    let named = named.filter(|path| path.is_absolute());
+    let usual = || std::env::home_dir().unwrap_or_default().join(".cache");
+    named.unwrap_or_else(usual).join("snout")
+}
+
+/// A pasta que o sistema dá a cada pessoa enquanto ela usa o computador, e que as outras contas não abrem. Sem uma, serve a das preferências.
+pub fn runtime() -> PathBuf {
+    let given = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let usual = format!("/run/user/{}", me());
+    let mut all = given.into_iter().chain([usual.into()]);
+    let folder = all.find(|folder| is_mine(folder));
+    folder.unwrap_or_else(|| home().into())
+}
+
+fn me() -> u32 {
+    // SAFETY: a chamada não recebe nada.
+    unsafe { libc::getuid() }
+}
+
+/// Se a pasta existe e é desta conta. Com `runuser` e parecidos, o que o ambiente diz ainda é de quem chamou.
+pub fn is_mine(folder: &Path) -> bool {
+    fs::metadata(folder).is_ok_and(|about| about.is_dir() && about.uid() == me())
+}
+
 fn read(path: &Path) -> io::Result<String> {
     let file = match File::open(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
@@ -30,8 +57,8 @@ fn read(path: &Path) -> io::Result<String> {
 }
 
 /// Escreve ao lado e troca de uma vez, para quem estiver lendo nunca ver um arquivo pela metade.
-fn write(path: &Path, text: &str) -> io::Result<()> {
-    if text.is_empty() {
+pub(crate) fn write(path: &Path, raw: &[u8]) -> io::Result<()> {
+    if raw.is_empty() {
         return match fs::remove_file(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             result => result,
@@ -45,7 +72,7 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
     // O histórico diz o que a pessoa procura, e as outras contas do computador não têm nada com isso.
     options.write(true).create(true).truncate(true).mode(0o600);
     let result = (|| {
-        options.open(&draft)?.write_all(text.as_bytes())?;
+        options.open(&draft)?.write_all(raw)?;
         fs::rename(&draft, path)
     })();
     if result.is_err() {
@@ -68,7 +95,7 @@ pub fn load(key: &str, name: &str) -> io::Result<Vec<String>> {
 /// Os textos não podem ser vazios nem ter uma quebra de linha no meio, que é o que os separa.
 pub fn save(key: &str, name: &str, texts: &[String]) -> io::Result<()> {
     let text: String = texts.iter().flat_map(|text| [text, "\n"]).collect();
-    write(&place(key, name), &text)
+    write(&place(key, name), text.as_bytes())
 }
 
 /// `None` se ninguém mexeu nele, ou se o que está lá não é um número.

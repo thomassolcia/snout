@@ -5,14 +5,13 @@
 use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::{App, repaint, send};
-use crate::extras::{self, Extra};
+use crate::extras::{self, Choice, choices, matching, spoken};
 use snout::design::*;
-use snout::fold::{folded, to_utf16};
+use snout::fold::to_utf16;
 use snout::paint;
 use snout::pipe::wide;
-use snout::property;
 use snout::sieve;
-use snout::text::{Text, text};
+use snout::text::text;
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -44,24 +43,6 @@ const NAMED: u32 = WM_APP + 1;
 
 type Names = Option<Vec<(String, String)>>;
 
-/// Uma propriedade que pode virar coluna.
-struct Choice {
-    field: String,
-    label: String,
-    /// O nome e a propriedade como a busca os compara, sem acento nem maiúscula.
-    folded: Vec<u8>,
-}
-
-impl Choice {
-    fn new(field: &str, label: &str) -> Self {
-        Self {
-            field: field.to_owned(),
-            label: label.to_owned(),
-            folded: folded(format!("{label} {field}").as_bytes()),
-        }
-    }
-}
-
 struct Chooser<'a> {
     app: &'a App,
     form: Form,
@@ -85,54 +66,6 @@ impl App {
     }
 }
 
-/// As que já aparecem vêm primeiro, na ordem delas. Depois as nossas e as do Windows, menos as que têm o mesmo nome de uma nossa: a largura do Windows é só a das fotos, e a nossa vale também para os vídeos. As que o índice já tem ficam no menu Colunas, e aqui apareceriam pela segunda vez.
-fn gather(t: &Text, extras: &[Extra], names: &[(String, String)]) -> Vec<Choice> {
-    let mut out: Vec<Choice> = extras
-        .iter()
-        .map(|extra| Choice::new(&extra.field, extra.title()))
-        .collect();
-    let own = property::OWN
-        .iter()
-        .filter_map(|field| Some((*field, property::own_name(t, field)?)));
-    let is_new = |label: &str| {
-        let same = |field: &&str| property::own_name(t, field) == Some(label);
-        !property::OWN.iter().any(same)
-    };
-    let is_new =
-        |(field, label): &&(String, String)| is_new(label) && property::in_index(field).is_none();
-    let names = names.iter().filter(is_new);
-    let names = names.map(|(field, label)| (&**field, &**label));
-    for (field, label) in own.chain(names) {
-        if !extras.iter().any(|extra| extra.field == field) {
-            out.push(Choice::new(field, label));
-        }
-    }
-    out
-}
-
-/// Cada palavra escrita precisa aparecer no nome ou na propriedade.
-fn matching(all: &[Choice], find: &str) -> Vec<usize> {
-    let find = folded(find.as_bytes());
-    let words: Vec<_> = find
-        .split(|b| *b == b' ')
-        .filter(|word| !word.is_empty())
-        .collect();
-    let suits = |choice: &Choice| {
-        let has = |word: &&[u8]| memchr::memmem::find(&choice.folded, word).is_some();
-        words.iter().all(has)
-    };
-    (0..all.len()).filter(|at| suits(&all[*at])).collect()
-}
-
-/// A linha como um leitor de tela a diz.
-fn spoken(t: &Text, label: &str, is_on: bool) -> String {
-    if is_on {
-        t.more_checked.replace('*', label)
-    } else {
-        label.to_owned()
-    }
-}
-
 impl<'a> Chooser<'a> {
     fn show(app: &'a App) -> io::Result<()> {
         let t = text();
@@ -151,7 +84,7 @@ impl<'a> Chooser<'a> {
             list: form.list(LIST),
             news: form.line(t.more_keys),
             close: form.main_button(t.close, CLOSE),
-            all: RefCell::new(gather(t, &app.extras.borrow(), &[])),
+            all: RefCell::new(choices(t, &app.extras.borrow(), &[])),
             shown: RefCell::default(),
             arrived: Arc::default(),
             is_waiting: Cell::new(true),
@@ -189,7 +122,7 @@ impl<'a> Chooser<'a> {
             self.form.tell(self.news, text().more_failed, true);
         }
         let names = names.unwrap_or_default();
-        let all = gather(text(), &self.app.extras.borrow(), &names);
+        let all = choices(text(), &self.app.extras.borrow(), &names);
         self.all.replace(all);
         self.fill();
     }
@@ -426,40 +359,6 @@ mod tests {
             let full = t.more_full.replace('*', &extras::MOST.to_string());
             ruler.fits(&full, Letter::Normal, ROOM);
             ruler.fits(t.close, Letter::Normal, BUTTON_WIDTH - LARGE);
-        }
-    }
-
-    #[test]
-    fn colunas_em_uso_vem_primeiro_e_nao_se_repetem() {
-        let names = [
-            ("System.Author", "Autores"),
-            ("System.Title", "Título"),
-            ("System.Music.Artist", "Artistas participantes"),
-        ];
-        let names = names.map(|(field, label)| (field.to_owned(), label.to_owned()));
-        let extras = [Extra::new("System.Title", "Título")];
-        for t in BOTH {
-            let mut names = names.to_vec();
-            let width = property::own_name(t, property::WIDTH).unwrap();
-            names.push(("System.Image.HorizontalSize".into(), width.into()));
-            // Estas duas já são colunas do índice.
-            names.push(("System.DateCreated".into(), "Data da criação".into()));
-            names.push(("System.Size".into(), "Tamanho".into()));
-            let all = gather(t, &extras, &names);
-            assert_eq!(all[0].field, "System.Title");
-            assert_eq!(all.len(), names.len() - 3 + property::OWN.len());
-            let found = |find: &str| -> Vec<String> {
-                let at = matching(&all, find);
-                at.into_iter().map(|at| all[at].label.clone()).collect()
-            };
-            assert_eq!(found("titulo"), ["Título"]);
-            assert_eq!(found("part ART"), ["Artistas participantes"]);
-            assert_eq!(found("system.author"), ["Autores"]);
-            assert_eq!(found("sha-256").len(), 1);
-            assert_eq!(found("nada assim"), [""; 0]);
-            assert_eq!(found("  ").len(), all.len());
-            assert!(spoken(t, "Título", true).starts_with("Título, "));
-            assert_eq!(spoken(t, "Título", false), "Título");
         }
     }
 }

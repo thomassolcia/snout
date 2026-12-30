@@ -4,42 +4,28 @@
 
 #[cfg(windows)]
 mod actions;
-#[cfg(windows)]
+mod arrange;
 mod asked;
 mod batch;
-#[cfg(windows)]
 mod branches;
 mod captures;
 mod cells;
 #[cfg(windows)]
 mod dates;
+mod drives;
 mod excluded;
 #[cfg(windows)]
 mod explorer;
-#[cfg(windows)]
 mod export;
-#[cfg(windows)]
 mod extras;
-#[cfg_attr(
-    not(windows),
-    allow(
-        dead_code,
-        reason = "a tela que arruma os favoritos só existe no Windows"
-    )
-)]
 mod favorites;
-#[cfg_attr(
-    not(windows),
-    allow(
-        dead_code,
-        reason = "as sugestões enquanto se digita só existem no Windows"
-    )
-)]
+mod gather;
 mod history;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]
 mod image;
+mod keymap;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
@@ -53,12 +39,13 @@ mod preview;
 mod reader;
 #[cfg(windows)]
 mod settings;
+mod shelf;
 #[cfg(windows)]
 mod shell;
 mod sift;
+mod site;
 #[cfg(windows)]
 mod start;
-#[cfg(windows)]
 mod tastes;
 mod thumbs;
 #[cfg(windows)]
@@ -67,7 +54,6 @@ mod tray;
 mod uninstall;
 #[cfg(windows)]
 mod window;
-#[cfg(windows)]
 mod within;
 
 use snout::lists;

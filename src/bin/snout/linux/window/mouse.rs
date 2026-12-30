@@ -2,7 +2,9 @@
 
 use super::super::panel::Place;
 use super::super::view::gives;
+use super::tabs::tab_of;
 use super::*;
+use crate::shelf::Tabbing;
 
 impl Window {
     /// A coluna que está sendo puxada.
@@ -47,8 +49,17 @@ impl Window {
                 None => Spot::Behind,
             };
         }
+        if let Some(spot) = self.hint_spot(x, y) {
+            return spot;
+        }
         if let Some(at) = find(&p.bar) {
             return Spot::Bar(at);
+        }
+        if let Some(spot) = self.strip_spot(x, y) {
+            return spot;
+        }
+        if let Some(spot) = self.folders_spot(x, y) {
+            return spot;
         }
         if let Some(at) = find(&p.filters) {
             return Spot::Filter(at);
@@ -116,6 +127,8 @@ impl Window {
             Spot::Slide => self.drag_slide(),
             Spot::Split(column) => self.drag_split(column),
             Spot::Grip => self.drag_grip(),
+            Spot::TreeGrip => self.drag_folders_grip(),
+            Spot::TreeTrack => self.drag_folders(),
             Spot::Rail => self.drag_rail(),
             Spot::Page if self.click.as_ref().is_none_or(|c| c.count == 1) => {
                 let (at, y) = (self.letter_in_page(), self.mouse.1 as i32);
@@ -132,6 +145,7 @@ impl Window {
             _ => {}
         }
         self.look();
+        self.point_hint();
     }
 
     /// Se o mouse está marcando o texto de um campo.
@@ -157,6 +171,8 @@ impl Window {
                 | Spot::Field
                 | Spot::Name
                 | Spot::Grip
+                | Spot::TreeGrip
+                | Spot::TreeTrack
                 | Spot::Page
                 | Spot::Rail
         ) || self.is_pulling();
@@ -178,8 +194,9 @@ impl Window {
         let cursor = match spot {
             Spot::Field | Spot::Name | Spot::Page => Cursor::Text,
             Spot::Panel(at) if self.is_input(at) => Cursor::Text,
-            Spot::Split(_) | Spot::Grip => Cursor::Column,
+            Spot::Split(_) | Spot::Grip | Spot::TreeGrip => Cursor::Column,
             Spot::Edge(edges) => Cursor::Edge(edges),
+            Spot::Row(_) if self.tastes.has(Taste::OneClick) => Cursor::Hand,
             _ => Cursor::Arrow,
         };
         self.point_with(cursor);
@@ -254,6 +271,9 @@ impl Window {
             spot = self.spot();
         }
         self.is_dirty = true;
+        if !matches!(spot, Spot::Hint(_) | Spot::Sheet) {
+            self.close_hints();
+        }
         if !self.menus.is_empty() {
             let source = self.source;
             self.close_menus();
@@ -271,6 +291,8 @@ impl Window {
         match button {
             Button::Left => self.press_left(spot),
             Button::Right => self.press_right(spot),
+            // O do meio fecha a aba, se for solto em cima dela.
+            Button::Middle if tab_of(spot).is_some() => self.pressed = spot,
             Button::Middle => {}
         }
     }
@@ -311,6 +333,7 @@ impl Window {
                 }
                 self.wrote();
             }
+            Spot::Tab(at) => self.go_to_tab(at),
             Spot::Filter(at) => {
                 let kind = at.checked_sub(1).map(|at| Kind::ALL[at]);
                 self.only_kind(kind);
@@ -320,22 +343,16 @@ impl Window {
                 self.open_menu(pieces, self.places.more, Side::BelowRight, Source::Other);
             }
             Spot::Column(at) => {
-                let order = ORDER_OF[at];
-                let is_down = if self.settings.order == order {
-                    !self.settings.is_descending
-                } else {
-                    order.starts_descending()
-                };
-                self.sort_by(order, is_down);
+                self.sort_by_column(at);
             }
             Spot::Split(column) => self.take_split(column, count),
             Spot::Panel(at) => self.press_in_form(at, count),
             Spot::Row(at) => {
                 self.focus = Focus::List;
                 // O segundo clique abre o que o primeiro escolheu.
-                if count == 2 && self.held == Held::default() {
+                if count == 2 && self.opens(true) {
                     self.pressed = Spot::Nothing;
-                    return self.act(Action::Open);
+                    return self.open_clicked();
                 }
                 self.take_row(at);
             }
@@ -352,6 +369,23 @@ impl Window {
                 }
             }
             Spot::Grip => self.grab = self.mouse.0 - self.places.pane.x as f32,
+            Spot::TreeGrip => self.grab = self.places.tree.right() as f32 - self.mouse.0,
+            Spot::Twig(at) => {
+                self.focus = Focus::Folders;
+                self.toggle_folder(at);
+            }
+            // O primeiro clique já escolheu a pasta.
+            Spot::Branch(at) if count == 2 => self.toggle_folder(at),
+            Spot::Branch(at) => self.click_folder(at),
+            Spot::Ground => self.focus = Focus::Folders,
+            Spot::TreeTrack => {
+                if let Some(thumb) = self.folders_thumb() {
+                    let (y, top) = (self.mouse.1, thumb.y as f32);
+                    let is_on = y >= top && y < thumb.below() as f32;
+                    self.grab = if is_on { y - top } else { thumb.h as f32 / 2.0 };
+                    self.drag_folders();
+                }
+            }
             Spot::Page => {
                 self.focus = Focus::Pane;
                 let (at, shift) = (self.letter_in_page(), self.held.shift);
@@ -412,6 +446,11 @@ impl Window {
                 self.open_beside(menu::BACKGROUND, None);
             }
             Spot::Column(_) | Spot::Split(_) => self.open_beside(menu::SHOWN, None),
+            Spot::Tab(at) | Spot::TabClose(at) => {
+                // Os comandos do menu falam da aba da frente, então a do clique vem para ela.
+                self.go_to_tab(at);
+                self.open_beside(menu::WINDOWS, None);
+            }
             Spot::Field => {
                 self.focus = Focus::Field;
                 self.open_beside(menu::WRITING, None);
@@ -430,12 +469,22 @@ impl Window {
     }
 
     pub(super) fn release(&mut self, button: Button) {
+        if let (Button::Middle, Some(at)) = (button, tab_of(self.pressed)) {
+            self.pressed = Spot::Nothing;
+            if tab_of(self.spot()) == Some(at) {
+                self.close_tab(at);
+            }
+            return self.look();
+        }
         if button != Button::Left {
             return;
         }
         if self.held_column().is_some() {
             self.freeze();
         }
+        // Quem arrastou não clicou, e o segundo de dois cliques não abre de novo.
+        let is_click = self.pull.as_ref().is_some_and(|pull| !pull.is_on())
+            && self.click.as_ref().is_some_and(|click| click.count == 1);
         self.drop_pull();
         let pressed = std::mem::take(&mut self.pressed);
         self.is_dirty = true;
@@ -455,10 +504,17 @@ impl Window {
         let spot = self.spot();
         if pressed == spot {
             match pressed {
-                Spot::Close => self.is_over = true,
+                Spot::Close => self.shut(),
+                Spot::TabClose(at) => self.close_tab(at),
+                Spot::Plus => self.tab(Tabbing::New),
                 Spot::Most => self.toggle_wide(),
-                Spot::Least => self.wishes.push_back(Wish::Act(Deed::Least)),
+                Spot::Least => {
+                    self.minimized();
+                    self.wishes.push_back(Wish::Act(Deed::Least));
+                }
+                Spot::Row(_) if is_click && self.opens(false) => self.open_clicked(),
                 Spot::Star => self.star(),
+                Spot::Hint(at) => self.take_hint(at),
                 Spot::Behind => self.leave_panel(),
                 Spot::Panel(at) => {
                     let panel = self.panel.as_mut();
@@ -477,25 +533,39 @@ impl Window {
         // Estas são de uma tela que pode continuar aberta.
         if matches!(
             answer,
-            Answer::Give | Answer::Toggle(_) | Answer::Pick | Answer::Add | Answer::Drop
+            Answer::Give
+                | Answer::Toggle(_)
+                | Answer::Pick
+                | Answer::Add
+                | Answer::Drop
+                | Answer::Unset
+                | Answer::Shift(_)
+                | Answer::File
+                | Answer::Again
+                | Answer::Browse
+                | Answer::Restore
         ) {
             return self.answer_form(answer);
         }
-        if answer == Answer::Close {
-            return self.leave_panel();
-        }
-        self.panel = None;
         match answer {
-            Answer::Give
-            | Answer::Toggle(_)
-            | Answer::Pick
-            | Answer::Add
-            | Answer::Drop
-            | Answer::Close => {}
+            Answer::Close => return self.leave_panel(),
+            Answer::RestoreAll(is_sure) => return self.restore_shortcuts(is_sure),
+            Answer::Section(at) => return self.show_section(at),
+            Answer::Open(command) => return self.open_over(command),
+            Answer::Unbind => return self.bind(None),
+            Answer::Search(line) => {
+                // A busca é na lista, e não na tela de onde ela saiu.
+                self.panel = None;
+                self.under.clear();
+                return self.write(&line);
+            }
+            _ => {}
+        }
+        self.back();
+        match answer {
             Answer::Carry(job) => self.carry(job),
-            Answer::Search(line) => self.write(&line),
             Answer::Go(action, rows) => self.go(action, rows),
-            Answer::Unbind => self.bind(None),
+            _ => {}
         }
     }
 
@@ -519,8 +589,9 @@ impl Window {
     /// As larguras passam a ser as que estão na tela, senão a coluna daria um pulo ao ser pega e outro ao ser solta.
     fn freeze(&mut self) {
         let zoom = self.zoom as i32;
-        for (at, area) in &self.places.columns {
-            self.settings.widths[*at] = (area.w * 120 + zoom / 2) / zoom;
+        for at in 0..self.places.columns.len() {
+            let (column, area) = self.places.columns[at];
+            *self.width_of(column) = (area.w * 120 + zoom / 2) / zoom;
         }
     }
 
@@ -539,7 +610,7 @@ impl Window {
             least = COLUMN_LEAST;
             most = (self.places.slide.w - taken.sum::<i32>()) * 120 / self.zoom as i32;
         }
-        self.settings.widths[column] = wide.clamp(least, most.max(least));
+        *self.width_of(column) = wide.clamp(least, most.max(least));
     }
 
     pub(super) fn take_split(&mut self, column: usize, count: u32) {
@@ -578,6 +649,10 @@ impl Window {
             return;
         } else if matches!(self.hover, Spot::Page | Spot::Rail | Spot::Pane) {
             return self.roll_page(lines.into());
+        } else if self.is_on_folders() && self.held.shift {
+            return self.slide_folders(lines);
+        } else if self.is_on_folders() && !self.held.ctrl {
+            return self.roll_folders(lines);
         } else if self.held.ctrl {
             self.turn(lines < 0.0);
         } else if self.held.shift {
@@ -596,6 +671,9 @@ impl Window {
     pub(super) fn slide(&mut self, lines: f32) {
         if self.naming.is_some() {
             return;
+        }
+        if self.is_on_folders() && self.panel.is_none() {
+            return self.slide_folders(lines);
         }
         self.left += (lines * self.px(ROW) as f32) as i32;
         self.is_dirty = true;

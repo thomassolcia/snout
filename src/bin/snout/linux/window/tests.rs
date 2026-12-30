@@ -3,16 +3,31 @@
 use super::super::screen::Board;
 use super::*;
 use crate::lists::TestKey;
+use std::sync::mpsc::Receiver;
 
 mod combo;
+mod counts;
+mod display;
+mod drives;
+mod export;
+mod folders;
 mod forms;
 mod grid;
 mod heard;
+mod hints;
 mod inside;
 mod latest;
+mod more;
 mod naming;
+mod options;
+mod organize;
 mod pane;
 mod pull;
+mod saved;
+mod shortcuts;
+mod tabs;
+mod tuck;
+mod web;
 mod without;
 
 /// As teclas de um teclado comum, pelo número que o Linux dá a cada uma.
@@ -55,14 +70,20 @@ pub mod key {
 
 pub struct Stage {
     pub window: Window,
+    /// O que as outras threads mandariam para ela.
+    letters: Receiver<News>,
     _home: TestKey,
 }
 
 impl Stage {
     /// Uma janela aberta, com uma lista de `total` itens na frente dela.
     pub fn new(name: &str, total: u32) -> Self {
-        let home = TestKey::new(name);
-        let (post, _) = Post::new().unwrap();
+        Self::at(TestKey::new(name), name, total)
+    }
+
+    /// O mesmo, com as preferências que já estiverem guardadas.
+    pub fn at(home: TestKey, name: &str, total: u32) -> Self {
+        let (post, letters) = Post::new().unwrap();
         // Ninguém atende neste endereço, e a lista é posta aqui mesmo.
         let client = Client::start(format!("snout-teste-{name}"), || {});
         let settings = Settings::default();
@@ -71,6 +92,7 @@ impl Stage {
         window.pictures = None;
         let mut stage = Self {
             window,
+            letters,
             _home: home,
         };
         let names = ["evdev", "pc105", "us", "", ""].map(str::to_owned);
@@ -139,6 +161,16 @@ impl Stage {
     pub fn row(&self, at: i32) -> Area {
         let (list, high) = (self.window.places.list, self.window.row());
         Area::new(list.x, list.y + at * high, list.w / 2, high)
+    }
+
+    /// Os itens que a janela mandou abrir.
+    pub fn opened(&self) -> Vec<String> {
+        let all = self.letters.try_iter();
+        all.filter_map(|news| match news {
+            News::Unopened(name) => Some(name),
+            _ => None,
+        })
+        .collect()
     }
 
     pub fn wishes(&mut self) -> Vec<Wish> {

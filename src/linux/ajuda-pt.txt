@@ -15,6 +15,7 @@ O que procurar
                          ou olha o caminho inteiro
   -search <texto>        a busca inteira num texto só, como na janela
   -all                   também as pastas que a janela deixa de fora
+  -filelist <arquivo>    numa lista guardada, e não no computador
 
 Em que ordem e quantos
   -sort <coluna>         name, path, size, date, ext, type, attributes,

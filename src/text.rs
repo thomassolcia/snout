@@ -109,7 +109,6 @@ pub struct Text {
     pub has_disk: &'static str,
     pub system_said: &'static str,
     /// O mesmo na janela, e o que mais só acontece no Linux.
-    pub no_runs: &'static str,
     pub no_pages: &'static str,
     pub no_terminal: &'static str,
     pub unopened: &'static str,
@@ -148,8 +147,6 @@ pub struct Text {
     pub unlinked: &'static str,
     /// Abrir com um programa escolhido na hora.
     pub with_find: &'static str,
-    /// O mesmo que `new_window`, com outra letra, porque aqui ela divide o menu com o Abrir com.
-    pub another_window: &'static str,
     pub with_none: &'static str,
     pub with_usual: &'static str,
     pub with_known: &'static str,
@@ -214,6 +211,7 @@ pub struct Text {
     pub web_next: &'static str,
     pub web_content: &'static str,
     pub web_missing: &'static str,
+    pub web_other: &'static str,
     pub web_refused: &'static str,
     pub web_odd: &'static str,
     pub web_broken: &'static str,
@@ -258,11 +256,17 @@ pub struct Text {
     pub export_failed: &'static str,
     pub export_lost: &'static str,
     pub export_efu: &'static str,
+    /// O botão que salva e, onde o sistema não pergunta o arquivo, o título do campo e o que há de errado nele.
+    pub export_go: &'static str,
+    pub export_file: &'static str,
+    pub export_wrong: &'static str,
+    pub export_over: &'static str,
     pub open_list: &'static str,
     pub open_list_title: &'static str,
     pub list_types: &'static str,
     pub list_failed: &'static str,
     pub list_wrong: &'static str,
+    pub list_missing: &'static str,
     /// O que uma lista guardada diz no lugar do que se diz do computador: na dica do campo, enquanto é lida e no rodapé, com a data dela.
     pub list_hint: &'static str,
     pub list_busy: &'static str,
@@ -381,6 +385,11 @@ pub struct Text {
     pub drives_reading: &'static str,
     /// Na ordem de `Standing`.
     pub drives_standing: [&'static str; 4],
+    /// As da janela do Linux, em que um disco é uma pasta e quem pede a senha é o sistema.
+    pub drives_root: &'static str,
+    pub drives_note_here: &'static str,
+    pub drives_asking_here: &'static str,
+    pub drives_by_hand: &'static str,
     pub inside: (&'static str, &'static str),
     /// Os tipos na ordem de `Kind`, com o lugar da extensão.
     pub kinds: [&'static str; 9],
@@ -448,6 +457,9 @@ pub struct Text {
     pub all_folders: &'static str,
     pub disk: &'static str,
     pub more_folders: &'static str,
+    /// Onde a árvore começa no Linux.
+    pub home_folder: &'static str,
+    pub file_system: &'static str,
     /// As pastas de favoritos. O asterisco é o lugar do nome da pasta, na frase que um leitor de tela diz.
     pub folder_button: &'static str,
     pub no_folder: &'static str,
@@ -606,8 +618,16 @@ static PORTUGUESE: Text = Text {
     ],
     more_columns: "Ma&is colunas…",
     more_title: "Mais colunas",
-    more_note: "O que o Windows sabe dizer de cada arquivo. Cada coluna aparece assim que é marcada.",
-    more_keys: "Espaço marca e desmarca. O nome à direita serve na busca: prop:System.Author:ana",
+    more_note: if IS_UNIX {
+        "O que cada arquivo diz de si mesmo. Cada coluna aparece assim que é marcada."
+    } else {
+        "O que o Windows sabe dizer de cada arquivo. Cada coluna aparece assim que é marcada."
+    },
+    more_keys: if IS_UNIX {
+        "Enter marca e desmarca. Para buscar: prop:System.Author:ana"
+    } else {
+        "Espaço marca e desmarca. O nome à direita serve na busca: prop:System.Author:ana"
+    },
     more_find: "Procurar uma coluna",
     more_none: "Nenhuma coluna com esse nome.",
     more_full: "Já há * destas colunas. Desmarque uma para pôr outra.",
@@ -737,13 +757,12 @@ serviço do Snout não está rodando.
     name_wrong: "Este disco não aceita esse nome.",
     has_disk: "Há um disco dentro desta pasta, e tudo o que está nele iria junto. Ejete o disco antes.",
     system_said: "O sistema respondeu: *",
-    no_runs: "No Linux o Snout ainda não conta as aberturas.",
     no_pages: "para ler PDFs, instale o bubblewrap e o poppler-utils",
     no_terminal: "Nenhum programa de terminal foi encontrado.",
     unopened: "Nenhum programa abriu *.",
     carrying: ["Copiando…", "Movendo…"],
     carrying_part: "*% de #",
-    stop_carrying: "Parar de &copiar ou mover",
+    stop_carrying: "Parar de copiar ou mover",
     carry_busy: "Espere a cópia que já está em andamento.",
     copied: ["1 item copiado para #", "* itens copiados para #"],
     moved: ["1 item movido para #", "* itens movidos para #"],
@@ -771,7 +790,6 @@ serviço do Snout não está rodando.
     folder_wrong: "Esta pasta não existe.",
     unlinked: "O atalho não foi criado",
     with_find: "Procurar um programa",
-    another_window: "Nova &janela",
     with_none: "Nenhum programa com esse nome",
     with_usual: "O de sempre para este tipo",
     with_known: "Conhece este tipo",
@@ -807,7 +825,7 @@ serviço do Snout não está rodando.
     copy_table: "&Linha, com as colunas da lista",
     terminal: "Abrir o terminal aq&ui",
     web_language: "pt-BR",
-    web_line: "&Busca pelo navegador…",
+    web_line: "Busca pelo &navegador…",
     web_title: "Busca pelo navegador",
     web_about: "Para procurar pelo celular ou por outro programa.",
     web_on: "Responder a buscas feitas num navegador",
@@ -838,6 +856,7 @@ serviço do Snout não está rodando.
     web_next: "Próximos",
     web_content: "Pelo navegador só dá para buscar pelo nome, pela pasta, pelo tamanho e pela data.",
     web_missing: "Esta página não existe.",
+    web_other: "Sem senha, só a conta que ligou esta busca pode usá-la.",
     web_refused: "O Snout não responde a este endereço.",
     web_odd: "Não deu para entender o pedido.",
     web_broken: "A busca parou no meio do caminho. Tente de novo.",
@@ -877,11 +896,16 @@ serviço do Snout não está rodando.
     export_failed: "A lista não foi exportada",
     export_lost: "O serviço do Snout parou de responder no meio do caminho. Espere um pouco e tente de novo.",
     export_efu: "Lista de arquivos, para abrir de novo aqui ou no Everything",
+    export_go: "Exportar",
+    export_file: "Arquivo",
+    export_wrong: "Escreva uma pasta que exista e o nome do arquivo.",
+    export_over: "Já existe um arquivo com este nome. Ele será trocado pela lista.",
     open_list: "Abrir uma l&ista…",
     open_list_title: "Abrir uma lista",
     list_types: "Lista de arquivos",
     list_failed: "A lista não foi aberta",
     list_wrong: "“*” não é uma lista de arquivos do Snout nem do Everything.",
+    list_missing: "Este arquivo não existe.",
     list_hint: "Buscar em *",
     list_busy: "Lendo a lista…",
     list_of: "Lista guardada em *",
@@ -1094,6 +1118,10 @@ serviço do Snout não está rodando.
     drives_back: "O disco volta para a busca assim que a leitura terminar.",
     drives_reading: "Lendo todos os discos de novo. Até lá a busca usa o índice de antes.",
     drives_standing: ["Na busca", "Lendo…", "Não deu para ler", "Fora da busca"],
+    drives_root: "Disco do sistema (/)",
+    drives_note_here: "Por isso o sistema pede a senha de um administrador para mudar qualquer coisa aqui.",
+    drives_asking_here: "Esperando a confirmação do sistema…",
+    drives_by_hand: "O sistema não pediu a senha. O comando para um terminal foi copiado.",
     inside: ("Te&xto dentro dos arquivos…", "conteúdo:\"\""),
     kinds: [
         "Pasta",
@@ -1203,6 +1231,8 @@ serviço do Snout não está rodando.
     all_folders: "Todas as pastas",
     disk: "Disco local",
     more_folders: "e mais * pastas",
+    home_folder: "Pasta pessoal",
+    file_system: "Sistema de arquivos",
     folder_button: "Pasta…",
     no_folder: "&Fora de pastas",
     new_folder: "&Nova pasta",
@@ -1400,8 +1430,16 @@ static ENGLISH: Text = Text {
     ],
     more_columns: "Mo&re columns…",
     more_title: "More columns",
-    more_note: "What Windows can tell about each file. A column shows up as soon as you check it.",
-    more_keys: "Space checks and unchecks. Search by the name on the right: prop:System.Author:ana",
+    more_note: if IS_UNIX {
+        "What each file tells about itself. A column shows up as soon as you check it."
+    } else {
+        "What Windows can tell about each file. A column shows up as soon as you check it."
+    },
+    more_keys: if IS_UNIX {
+        "Enter checks and unchecks. To search: prop:System.Author:ana"
+    } else {
+        "Space checks and unchecks. Search by the name on the right: prop:System.Author:ana"
+    },
     more_find: "Find a column",
     more_none: "No column with that name.",
     more_full: "There are already * of these columns. Uncheck one to add another.",
@@ -1532,7 +1570,6 @@ request and 8 if the Snout service is not running.
     name_wrong: "This disk doesn't accept that name.",
     has_disk: "There's a disk inside this folder, and everything on it would go too. Eject the disk first.",
     system_said: "The system said: *",
-    no_runs: "On Linux, Snout doesn't count how many times things are opened yet.",
     no_pages: "to read PDFs, install bubblewrap and poppler-utils",
     no_terminal: "No terminal program was found.",
     unopened: "No program opened *.",
@@ -1569,7 +1606,6 @@ request and 8 if the Snout service is not running.
     folder_wrong: "This folder doesn't exist.",
     unlinked: "The shortcut wasn't created",
     with_find: "Find a program",
-    another_window: "&New window",
     with_none: "No program with that name",
     with_usual: "Usual one for this type",
     with_known: "Knows this type",
@@ -1629,6 +1665,7 @@ request and 8 if the Snout service is not running.
     web_next: "Next",
     web_content: "From a browser you can only search by name, folder, size and date.",
     web_missing: "This page does not exist.",
+    web_other: "Without a password, only the account that turned this on can use it.",
     web_refused: "Snout does not answer at this address.",
     web_odd: "Couldn't understand the request.",
     web_broken: "The search stopped along the way. Try again.",
@@ -1668,11 +1705,16 @@ request and 8 if the Snout service is not running.
     export_failed: "The list was not exported",
     export_lost: "The Snout service stopped answering along the way. Wait a moment and try again.",
     export_efu: "File list, to open again here or in Everything",
+    export_go: "Export",
+    export_file: "File",
+    export_wrong: "Type a folder that exists and a file name.",
+    export_over: "A file with this name already exists. The list will replace it.",
     open_list: "Open a &list…",
     open_list_title: "Open a list",
     list_types: "File list",
     list_failed: "The list was not opened",
     list_wrong: "“*” is not a file list from Snout or Everything.",
+    list_missing: "This file doesn't exist.",
     list_hint: "Search in *",
     list_busy: "Reading the list…",
     list_of: "List saved on *",
@@ -1880,6 +1922,10 @@ request and 8 if the Snout service is not running.
     drives_back: "The disk returns to the search as soon as it has been read.",
     drives_reading: "Reading every disk again. Until then the search uses the previous index.",
     drives_standing: ["In the search", "Reading…", "Couldn't be read", "Left out"],
+    drives_root: "System disk (/)",
+    drives_note_here: "That is why the system asks for an administrator's password to change anything here.",
+    drives_asking_here: "Waiting for the system to confirm…",
+    drives_by_hand: "No password prompt appeared. The command for a terminal was copied.",
     inside: ("Te&xt inside files…", "content:\"\""),
     kinds: [
         "Folder",
@@ -1982,6 +2028,8 @@ request and 8 if the Snout service is not running.
     all_folders: "All folders",
     disk: "Local disk",
     more_folders: "and * more folders",
+    home_folder: "Home",
+    file_system: "File system",
     folder_button: "Folder…",
     no_folder: "N&ot in a folder",
     new_folder: "&New folder",

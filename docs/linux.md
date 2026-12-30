@@ -10,7 +10,7 @@ $ snout-cli -path /usr ext:service ssh
 /usr/lib/systemd/user/graphical-session-pre.target.wants/ssh-agent.service
 ```
 
-A linguagem de busca é [a mesma do Windows](busca.md), com `/` no lugar de `\`. `snout-cli -help` mostra as opções.
+A linguagem de busca é [a mesma do Windows](busca.md), com `/` no lugar de `\`. Uma pasta escrita inteira, da primeira à última barra, vale só por ela: `/home/ana/Fotos/ praia` procura ali dentro, e `Fotos/ praia` em toda pasta com o nome terminado assim. `snout-cli -help` mostra as opções.
 
 ## Instalar
 
@@ -21,7 +21,7 @@ sudo apt install build-essential pkg-config dpkg-dev libfreetype-dev libharfbuzz
 sh empacotar.sh
 ```
 
-Saem dois arquivos, um de 1,4 MB e outro de 2,5. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
+Saem dois arquivos, um de 1,7 MB e outro de 3,2. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
 
 ```bash
 sudo apt install ./snout_0.1.0_amd64.deb
@@ -48,7 +48,15 @@ O Linux não tem uma tabela única como a do NTFS, então o serviço abre pasta 
 
 Como no Windows, um aviso só diz para onde olhar, e o que vai para o índice é o que o disco responde na hora. Num pendrive em FAT32 isso não basta: para ele `foto` e `Foto` são o mesmo nome, e o aviso traz o nome como alguém o digitou. Nesses discos o serviço confere na pasta como o nome está escrito.
 
-Entram os discos de verdade, os pendrives e a pasta temporária. Ficam de fora o que o sistema inventa, como `/proc`, as pastas de rede, os pacotes do snap e o que já aparece em outro lugar por estar montado duas vezes. `snout-service disks` mostra os que entraram.
+Entram os discos de verdade, os pendrives e a pasta temporária. Ficam de fora o que o sistema inventa, como `/proc`, as pastas de rede, os pacotes do snap e o que já aparece em outro lugar por estar montado duas vezes. Arquivo > Discos na busca mostra os que entraram.
+
+Dali também se tira um disco inteiro do índice, se põe de volta e se manda ler todos de novo, como [no Windows](recursos.md#opções). O índice é um só para todas as contas, então o que muda ali muda para todos, e só um administrador pode. Quem pede a senha é o próprio sistema, pelo `pkexec`. Onde não há quem a peça, o Snout copia o comando para colar num terminal, que é este:
+
+```bash
+sudo /usr/lib/snout/snout-service leave-out /media/ana/HD
+```
+
+`take-in` o põe de volta, `rebuild` lê tudo de novo e `disks` mostra a lista. A escolha fica em `/var/lib/snout/left-out`, pelo número que o disco ganhou ao ser formatado, então vale também quando ele for ligado de novo em outra pasta.
 
 O serviço roda como administrador, e do que um administrador pode ele só guarda quatro coisas: entrar em qualquer pasta, não mudar a data de acesso do que lê, receber os avisos do disco e olhar uma pasta como outra conta olharia. A conversa passa por um soquete em `/run/snout`, que não existe para outra máquina. O índice e a lista do que mudou, só o administrador lê.
 
@@ -80,13 +88,17 @@ O preço é ter de fazer aqui o que o GTK já traz: menus, copiar e colar, leito
 
 | | Wayland | X11 |
 |---|---|---|
-| Memória só dela | 0,9 MB | 1,0 MB |
+| Memória só dela | 1,0 MB | 1,1 a 1,3 MB |
 | O desenho da janela, que o sistema também usa | 1,4 a 2,8 MB | 1,4 MB |
-| Tudo o que ela ocupa, com a parte dela nas bibliotecas | 4,4 a 6,2 MB | 5,7 MB |
-| Do comando até a janela aparecer cheia | 12 ms | 15 ms |
+| Tudo o que ela ocupa, com a parte dela nas bibliotecas | até 7,5 MB | 6,2 MB |
+| Do comando até a janela aparecer cheia | 13 ms | 15 ms |
 | Da tecla até o resultado desenhado | 10 ms | 10 ms |
 
 Quem não vê a tela usa a janela pelo leitor de tela do sistema, como o Orca. Ela diz o nome de cada parte, o que está escolhido, o total de cada busca quando a pessoa para de escrever, e o arquivo que as setas escolhem sem o cursor sair do campo. O leitor também pode escrever no campo e acionar qualquer coisa. Toda essa conversa só existe quando há um leitor ligado: sem ele a janela não abre nem a conexão, e a memória continua a mesma. Com o Orca lendo, ela passa de 0,9 para 1,2 MB.
+
+As [abas](recursos.md#abas-e-janelas), o [painel de pastas](recursos.md#painel-de-pastas), as [Opções](recursos.md#opções), a tela que organiza os [favoritos](recursos.md#favoritos), [as colunas com o que cada arquivo diz de si](recursos.md#o-que-o-arquivo-diz-de-si), [exportar a lista](recursos.md#exportar-a-lista) e [trocar os atalhos](recursos.md#atalhos-de-teclado) são iguais aos do Windows, com as mesmas teclas. O painel de pastas começa pela pasta da pessoa, e só depois vêm os discos. Cada janela é um processo, então fechar uma nunca mexe na outra, e o que se muda numa vale nas outras assim que elas vêm para a frente. Três abas e o painel aberto levam a memória só dela a 1,1 MB.
+
+![Três abas, o painel de pastas aberto e a busca presa a uma pasta](pastas-linux.png)
 
 Excluir manda para a Lixeira que os outros programas do Linux também usam, então o gerenciador de arquivos mostra o que foi e devolve ao lugar. Num pendrive ela fica no próprio pendrive. Se o disco não tem uma que esta conta possa usar, ou se o item já está nela, o Snout oferece excluir de vez, e excluir de vez sempre pergunta antes. Uma pasta que tem outro disco montado dentro não é excluída, porque o que está no disco iria junto.
 
@@ -111,6 +123,12 @@ O Snout não sabe abrir JPEG nem vídeo. Ele usa a pasta de miniaturas que os pr
 O que se copia no Linux continua com quem copiou, e não com o sistema. Se a janela for fechada depois de copiar, um pedaço do Snout de 0,8 MB fica no ar, sem janela, até outro programa copiar alguma coisa.
 
 Com as miniaturas na tela a memória só dela vai de 0,9 para 1,3 MB nas médias e até 2,3 nas enormes. Trocando de arquivo com o painel aberto ela ficou em 1,9, com picos de 4,9 enquanto uma imagem é lida, e volta a 0,9 na lista.
+
+O Snout conta quantas vezes cada item foi aberto por ele, para as colunas "Aberturas" e "Aberto em" e para buscas como `aberto:hoje`. A conta fica em `~/.config/snout/opened`, que só a pessoa lê, e no menu Pesquisar, em Histórico, dá para zerar ou parar de contar.
+
+### Listas guardadas
+
+As [listas do Everything](recursos.md#listas-guardadas) abrem por Ctrl+O ou por `snout -filelist hd.efu`, tanto as feitas aqui, com `/`, como as que vieram de um Windows, com `C:\`. Quem lê o arquivo e responde às buscas é o `snout-cli`, chamado por aquela janela, com 0,4 MB. O índice dela fica em `~/.cache/snout` e some quando a janela fecha.
 
 ### O que há dentro dos arquivos
 
@@ -154,6 +172,14 @@ No sway, a linha do arquivo de configuração é `bindsym Ctrl+Alt+s exec snout 
 
 O processo que espera não tem janela e ocupa 0,4 MB só dele, ou de 1,1 a 2,3 MB com a parte dele nas bibliotecas. Ele também é quem mostra o ícone, e só existe para quem ligou uma das duas coisas. Quem não usa nenhuma continua sem nada rodando com a janela fechada.
 
+Fechar a janela encerra o processo dela, como no Windows. Quem prefere encontrá-la como estava, com as abas e a busca, liga "Fechar guarda a janela no ícone": o X só esconde a última janela, e ela volta pelo ícone, pela tecla ou abrindo o Snout de novo. Escondida ela fica com cerca de 1 MB e não faz nada. A opção só acende para quem tem o ícone. Se na hora ele não estiver na tela, o X fecha de verdade, porque não haveria como trazer a janela de volta, e pelo mesmo motivo ela fecha se o ícone sumir depois. Arquivo > Sair sempre fecha.
+
+### Pelo navegador
+
+Arquivo > Busca pelo navegador liga [a mesma página do Windows](recursos.md#pelo-navegador), em `http://127.0.0.1:8321/`. Vem desligada. Quem atende é um processo na conta da pessoa, de 0,4 MB parado e até 0,7 depois de muitas páginas, que começa junto com a sessão. Duas contas do mesmo computador precisam de portas diferentes.
+
+Sem senha, só a própria conta é atendida. No Linux dá para saber de quem é o programa que está pedindo, e responder a outra conta seria mostrar a ela os nomes das pastas que esta fecha. Com a opção de atender a rede a senha vale para todos, inclusive daqui. Em `~/.config/snout/web` fica só o resultado da conta feita com ela, e a senha não volta de lá.
+
 ## Medidas
 
 Em 30/12/2026, num Ubuntu 26.04 dentro do Windows (WSL 2, num Ryzen 7 9800X3D), com 1.038.182 itens. Quase todos são arquivos vazios com os nomes, os tamanhos e as datas de um Windows em uso, para a conta ser parecida com a de [lá](medidas.md). Num computador só com Linux os tempos de disco vão ser outros.
@@ -168,7 +194,7 @@ Em 30/12/2026, num Ubuntu 26.04 dentro do Windows (WSL 2, num Ryzen 7 9800X3D), 
 | Busca, dentro do serviço | 3 a 6 ms |
 | Busca, do comando até a resposta | 7 a 10 ms |
 | A mesma busca pelo nome com o `find` | 1,6 s |
-| Tamanho dos programas | 1,7 MB o serviço, 1,2 MB o `snout-cli` |
+| Tamanho dos programas | 1,7 MB o serviço, 2,0 MB o `snout-cli` e 2,9 MB a janela |
 
 Durante a leitura completa, serviço e sistema juntos chegaram a 124 MB por alguns segundos.
 
@@ -176,10 +202,13 @@ Com esse mesmo disco, a lista do Snout e a do `find` foram iguais, item por item
 
 ## Limites
 
-A janela já busca, filtra, ordena, mostra miniaturas e a prévia, guarda o histórico e os favoritos, muda de tema com o sistema e faz com os arquivos quase tudo o que faz no Windows. Do que o Snout do Windows tem, ainda faltam:
+O que o Snout faz no Windows ele faz aqui, menos isto:
 
-- Na janela: as abas, a árvore de pastas, as Opções, organizar os favoritos, as outras colunas, exportar a lista (pelo terminal o `snout-cli` exporta), trocar os atalhos do teclado, ficar sempre à frente, guardar a janela no ícone e a tela dos discos.
-- Na busca: as listas do Everything, quantas vezes cada arquivo foi aberto (`aberturas:` e `aberto:`) e o acesso pelo navegador. O `snout-cli` avisa quando alguém pede algo que ainda não existe aqui.
+- As pastas de rede não entram na busca, nem escolhidas uma a uma.
+- Não há um "Pesquisar aqui" no botão direito do gerenciador de arquivos, porque cada um tem o seu jeito de aceitar isso.
+- Uma busca pedida na linha de comando, como `snout praia`, sempre abre outra janela, mesmo com `-new-tab`.
+- No Wayland nenhum programa pode se pôr sempre à frente dos outros, então essa linha fica apagada. A mesma escolha costuma estar no menu que abre com o botão direito no título da janela. No X11 ela funciona.
+- "Limpar a busca ao fechar ou minimizar" não percebe quando quem minimiza é a barra de título do sistema, porque no Wayland o programa não fica sabendo. No GNOME a barra é do próprio Snout, e funciona.
 
 Na tela de renomear vários, `<` e `>` marcam as partes do modelo, e por isso não dá para pôr um deles num nome, embora o Linux aceite. Trocando um nome só, dá. E uma pasta cujo nome não é texto, como os que vêm de sistemas antigos, não pode ficar fora da busca.
 
@@ -244,6 +273,8 @@ O pacote é gerado e aberto por um teste, que confere cada arquivo, a permissão
 O que cada conta vê foi conferido com o serviço ligado pelo systemd. Num computador com 136 mil itens, o administrador, uma pessoa e uma conta sem nada pediram a lista inteira, e ela foi igual, item por item, à do `find` feito por cada um.
 
 As funções com os arquivos foram conferidas em telas dessas. No sway, um arquivo e depois três foram arrastados para janelas feitas em GTK, que receberam os caminhos certos. No X11 foi um. A pergunta da pasta foi conferida com a janela do KDE, para copiar e para deixar uma pasta de fora. Faltaram a do GNOME e arrastar para dentro do gerenciador de arquivos de cada ambiente.
+
+As abas, o painel de pastas, as Opções, os favoritos, as colunas, a tela dos discos, as listas guardadas e a busca pelo navegador foram conferidos no sway, e guardar a janela no ícone, nele e no X11. Um disco de verdade saiu do índice e voltou com o serviço ligado. Três coisas ficaram sem ver. O Ubuntu dos testes não tem a tela que pede a senha de administrador, então o pedido foi conferido com um programa de mentira no lugar do `pkexec`. A página não foi aberta de outro aparelho nem num navegador do próprio Linux. E ela não começou junto com uma sessão de verdade, só com o arquivo que manda começar no lugar certo.
 
 A Lixeira foi conferida com o `gio`, a ferramenta do GNOME, que listou e devolveu o que o Snout excluiu, e com três discos à parte: um em ext4, um em FAT32 e um em que a conta não podia criar a Lixeira.
 

@@ -5,12 +5,13 @@ use super::field::flatten;
 use super::form::{Form, Screen, TOP};
 use super::send;
 use crate::actions;
+use crate::site::{self, Flaw};
 use snout::design::*;
 use snout::paint;
 use snout::panel::explain;
 use snout::setup::SETTINGS;
-use snout::text::{Text, text};
-use snout::web::{self, Config, LONGEST, SHORTEST, Secret};
+use snout::text::text;
+use snout::web::{self, Config, LONGEST};
 use std::cell::RefCell;
 use std::io;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -64,55 +65,6 @@ struct Site {
     config: RefCell<Config>,
 }
 
-/// O que falta para a escolha valer.
-#[derive(Debug, PartialEq)]
-enum Flaw {
-    Port,
-    Password,
-}
-
-/// A escolha que está na tela. A senha vazia deixa a que já existe, e só falta se a rede for atendida.
-fn wanted(before: &Config, is_on: bool, is_open: bool, port: &str) -> Result<Config, Flaw> {
-    let port = port.trim().parse().ok().filter(|port| *port >= 1024);
-    Ok(Config {
-        is_on,
-        is_open,
-        port: port.ok_or(Flaw::Port)?,
-        secret: before.secret.clone(),
-    })
-}
-
-fn is_good(password: &str) -> bool {
-    password.chars().count() >= SHORTEST && password.len() <= LONGEST
-}
-
-/// O que está errado com a escolha, na linha de baixo.
-fn missing(t: &Text, flaw: &Flaw, password: &str) -> &'static str {
-    match flaw {
-        Flaw::Port => t.web_bad_port,
-        Flaw::Password if password.is_empty() => t.web_need,
-        Flaw::Password if password.chars().count() < SHORTEST => t.web_short,
-        Flaw::Password => t.web_long,
-    }
-}
-
-/// A regra da senha, embaixo do campo dela.
-fn rule(t: &Text, config: &Config) -> &'static str {
-    if config.secret.is_some() {
-        t.web_keep
-    } else {
-        t.web_least
-    }
-}
-
-fn state(t: &Text, config: &Config) -> String {
-    if config.is_on {
-        t.web_where.replace('*', &config.address())
-    } else {
-        t.web_is_off.to_owned()
-    }
-}
-
 impl App {
     /// Abre a tela por cima de `owner` e só volta quando ela fecha.
     pub fn web(&self, owner: HWND) {
@@ -164,8 +116,8 @@ impl Site {
     /// O que vale agora, na linha de baixo e no botão que abre o navegador.
     fn tell_state(&self) {
         let (t, config) = (text(), self.config.borrow());
-        self.form.tell(self.keep, rule(t, &config), false);
-        self.form.tell(self.news, &state(t, &config), false);
+        self.form.tell(self.keep, site::rule(t, &config), false);
+        self.form.tell(self.news, &site::state(t, &config), false);
         self.form.enable(self.go, config.is_on, self.close);
     }
 
@@ -175,38 +127,29 @@ impl Site {
         let read = |field| String::from_utf16_lossy(&paint::label(field));
         let before = self.config.borrow().clone();
         let password = read(self.word);
-        let config = wanted(&before, is_on(self.on), is_on(self.open), &read(self.port));
-        let config = config.and_then(|config| {
-            let is_missing = config.is_open && config.secret.is_none() && password.is_empty();
-            if is_missing || !(password.is_empty() || is_good(&password)) {
-                return Err(Flaw::Password);
-            }
-            Ok(config)
-        });
-        let mut config = match config {
+        let ticks = [is_on(self.on), is_on(self.open)];
+        let config = match site::wanted(&before, ticks, &read(self.port), &password) {
             Ok(config) => config,
             Err(flaw) => {
-                let field = if flaw == Flaw::Port {
-                    self.port
-                } else {
-                    self.word
+                let field = match flaw {
+                    Flaw::Port => self.port,
+                    Flaw::Password => self.word,
                 };
-                self.form
-                    .tell(self.news, missing(t, &flaw, &password), true);
+                let line = site::missing(t, flaw, &password);
+                self.form.tell(self.news, line, true);
                 // SAFETY: o campo é nosso.
                 unsafe { SetFocus(field) };
                 return;
             }
         };
-        let done = if password.is_empty() {
-            Ok(())
-        } else {
-            Secret::new(&password).map(|secret| config.secret = Some(secret))
+        let port = config.port;
+        let config = match site::settle(config, &password) {
+            Ok(config) => config,
+            Err(error) => {
+                let line = site::trouble(t, port, &error, &explain(&error));
+                return self.form.tell(self.news, &line, true);
+            }
         };
-        if let Err(error) = done.and_then(|()| web::change(&config)) {
-            let line = trouble(t, config.port, &error);
-            return self.form.tell(self.news, &line, true);
-        }
         // A senha não fica na tela nem na memória do campo.
         // SAFETY: o campo é nosso e o texto é constante.
         unsafe { SetWindowTextW(self.word, w!("")) };
@@ -245,16 +188,6 @@ impl Site {
             }
             EndPaint(self.form.window, &job);
         }
-    }
-}
-
-fn trouble(t: &Text, port: u16, error: &io::Error) -> String {
-    match error.kind() {
-        // O Windows guarda algumas portas para ele, e aí a resposta é que falta permissão.
-        io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied => {
-            t.web_taken.replace('*', &port.to_string())
-        }
-        _ => t.web_failed.replace('*', &explain(error)),
     }
 }
 
@@ -324,8 +257,7 @@ impl Screen for Site {
                 }
                 (SAVE, BN_CLICKED) => self.save(),
                 (GO, BN_CLICKED) => {
-                    let port = self.config.borrow().port;
-                    actions::browse(&format!("http://127.0.0.1:{port}/"));
+                    actions::browse(&site::here(&self.config.borrow()));
                 }
                 (CLOSE, BN_CLICKED) => self.form.close(),
                 _ => return None,
@@ -380,35 +312,6 @@ mod tests {
             }
             for label in [t.web_save, t.web_go, t.close] {
                 ruler.fits(label, Letter::Normal, BUTTON_WIDTH - LARGE);
-            }
-        }
-    }
-
-    #[test]
-    fn escolha_da_tela_e_conferida() {
-        let before = Config::default();
-        let read = |port| wanted(&before, true, false, port);
-        assert_eq!(read(" 8080 ").unwrap().port, 8080);
-        for port in ["", "80", "0", "65536", "-1", "abc"] {
-            assert_eq!(read(port), Err(Flaw::Port), "{port}");
-        }
-        assert!(is_good("açaí com") && !is_good("curta") && !is_good(&"a".repeat(129)));
-        let t = BOTH[0];
-        assert_eq!(state(t, &before), t.web_is_off);
-        let on = read("8080").unwrap();
-        assert!(state(t, &on).ends_with("http://127.0.0.1:8080/"));
-        let taken = trouble(t, 8080, &io::ErrorKind::AddrInUse.into());
-        assert!(taken.contains("8080"));
-        let other = trouble(t, 8080, &io::ErrorKind::TimedOut.into());
-        assert!(!other.contains("8080") && !other.contains('*'));
-    }
-
-    #[test]
-    fn senha_recusada_diz_mais_do_que_a_regra_acima() {
-        for t in BOTH {
-            for password in ["", "curta", &"ã".repeat(LONGEST)] {
-                let line = missing(t, &Flaw::Password, password);
-                assert_ne!(line, rule(t, &Config::default()), "{password}");
             }
         }
     }

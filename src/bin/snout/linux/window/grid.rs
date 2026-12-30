@@ -11,10 +11,10 @@ use snout::memory::give_back;
 /// Quanto o mouse precisa parar em cima de um item para a dica dele aparecer.
 const TIP_AFTER: Duration = Duration::from_millis(500);
 
-/// A dica de um item da grade, esperando a hora ou já na tela.
+/// A dica de um item da grade, de uma aba ou de uma pasta da árvore, esperando a hora ou já na tela.
 #[derive(Clone, Copy, Debug)]
 pub struct Tip {
-    at: u32,
+    spot: Spot,
     since: Instant,
     corner: (f32, f32),
     pub is_on: bool,
@@ -53,7 +53,7 @@ impl Window {
     /// Um passo da roda com o Ctrl. O texto cresce até o maior tamanho e, dali em diante, a lista vira miniaturas. O caminho de volta é o mesmo.
     pub(super) fn turn(&mut self, is_larger: bool) {
         let look = self.settings.look;
-        if !look.is_grid() && next_size(self.settings.text, is_larger).is_some() {
+        if !look.is_grid() && next_size(self.tastes.text, is_larger).is_some() {
             let how = if is_larger {
                 Zoom::Larger
             } else {
@@ -217,21 +217,24 @@ impl Window {
     /// O mouse andou, ou a lista andou embaixo dele.
     pub(super) fn follow_tip(&mut self) {
         let is_free = self.menus.is_empty() && self.pressed == Spot::Nothing;
-        let at = match self.hover {
-            Spot::Row(at) if self.is_grid() && is_free => Some(at),
-            _ => None,
+        let spot = self.hover;
+        let has_tip = match spot {
+            Spot::Row(_) => self.is_grid(),
+            Spot::Tab(at) => self.is_cut(at),
+            Spot::Branch(at) => self.is_folder_cut(at),
+            _ => false,
         };
-        let Some(at) = at else {
+        if !has_tip || !is_free {
             return self.drop_tip();
-        };
+        }
         let (since, corner) = (Instant::now(), self.mouse);
         match &mut self.tip {
-            Some(tip) if tip.at == at && tip.is_on => {}
-            Some(tip) if tip.at == at => (tip.since, tip.corner) = (since, corner),
+            Some(tip) if tip.spot == spot && tip.is_on => {}
+            Some(tip) if tip.spot == spot => (tip.since, tip.corner) = (since, corner),
             _ => {
                 self.drop_tip();
                 self.tip = Some(Tip {
-                    at,
+                    spot,
                     since,
                     corner,
                     is_on: false,
@@ -260,14 +263,20 @@ impl Window {
         let Some(tip) = self.tip.filter(|tip| tip.is_on) else {
             return;
         };
-        let Some(item) = self.view.row(tip.at) else {
-            return;
+        let words = match tip.spot {
+            Spot::Row(at) => match self.view.row(at) {
+                Some(item) => Self::tip_lines(item).to_vec(),
+                None => return,
+            },
+            Spot::Tab(at) => vec![self.tab_name(at)],
+            Spot::Branch(at) => self.folder_tip(at),
+            _ => return,
         };
         let p = b.p;
         let size = super::super::letters::letter(self.zoom, LIST_TEXT);
         let room = b.px(TIP).min(self.places.list.w - b.px(EDGE)).max(1) as f32;
         let mut lines = Vec::new();
-        for (at, words) in Self::tip_lines(item).iter().enumerate() {
+        for (at, words) in words.iter().enumerate() {
             let ink = if at == 0 { p.text } else { p.muted };
             for part in b.letters.lines(words, size, room) {
                 if !part.is_empty() {

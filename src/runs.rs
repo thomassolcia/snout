@@ -4,7 +4,6 @@
 
 use crate::fold::{to_utf16, utf16_into};
 use crate::pipe::wide;
-pub use crate::setup::SETTINGS as KEY;
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Mutex, PoisonError};
@@ -30,6 +29,11 @@ const LONGEST: usize = 16_383;
 
 /// Somar é ler e gravar, e as janelas deste processo fazem isso cada uma na sua thread.
 static CHANGING: Mutex<()> = Mutex::new(());
+
+/// A chave em que ficam as contas da pessoa.
+pub fn home() -> String {
+    crate::setup::SETTINGS.to_owned()
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Run {

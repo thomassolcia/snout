@@ -346,7 +346,12 @@ pub fn folders(rows: &[Row]) -> Vec<&[u8]> {
 }
 
 /// O que copiar põe na área de transferência. `None` para as ações que não copiam nada.
-pub fn clip(action: Action, rows: &[Row], shown: u32) -> Option<Clip> {
+pub fn clip(
+    action: Action,
+    rows: &[Row],
+    shown: u32,
+    more: &[(String, Vec<String>)],
+) -> Option<Clip> {
     let paths = || rows.iter().map(Row::path);
     let each = |of: &dyn Fn(&Row) -> String| rows.iter().map(of).collect::<Vec<_>>().join("\n");
     let path = |row: &Row| String::from_utf8_lossy(&row.path()).into_owned();
@@ -355,7 +360,7 @@ pub fn clip(action: Action, rows: &[Row], shown: u32) -> Option<Clip> {
         Action::CopyName => each(&|row| line::shown(&row.name)),
         Action::CopyFolder => each(&|row| line::shown(&row.folder)),
         Action::CopyStem => each(&stem),
-        Action::CopyTable => table(rows, shown),
+        Action::CopyTable => table(rows, shown, more),
         _ => return None,
     };
     let has_files = matches!(action, Action::Cut | Action::Copy);
@@ -382,13 +387,15 @@ fn stem(row: &Row) -> String {
     }
 }
 
-/// As colunas que aparecem, com o título de cada uma. Uma planilha separa as colunas pela tabulação.
-fn table(rows: &[Row], shown: u32) -> String {
+/// As colunas que aparecem, com o título de cada uma. `more` são as que não vêm do índice, cada uma com o valor de cada linha. Uma planilha separa as colunas pela tabulação.
+fn table(rows: &[Row], shown: u32, more: &[(String, Vec<String>)]) -> String {
     let columns: Vec<usize> = (0..COLUMNS).filter(|at| shown >> at & 1 != 0).collect();
     let titles = columns.iter().map(|at| line::title(*at));
+    let titles = titles.chain(more.iter().map(|one| one.0.clone()));
     let mut out = titles.collect::<Vec<_>>().join("\t");
-    for row in rows {
+    for (nth, row) in rows.iter().enumerate() {
         let cells = columns.iter().map(|at| line::cell(row, *at));
+        let cells = cells.chain(more.iter().map(|one| one.1[nth].clone()));
         let cells = cells.map(|cell| cell.replace(['\t', '\n', '\r'], " "));
         out.push('\n');
         out.push_str(&cells.collect::<Vec<_>>().join("\t"));
@@ -419,7 +426,9 @@ pub fn open(path: Vec<u8>, post: &Post) {
     let path = PathBuf::from(OsString::from_vec(path));
     let name = path.file_name().unwrap_or(path.as_os_str());
     let name = name.to_string_lossy().into_owned();
-    let mut command = Command::new("xdg-open");
+    // Um teste não abre nada na tela de quem o roda.
+    let program = if cfg!(test) { "snout-nada" } else { "xdg-open" };
+    let mut command = Command::new(program);
     command.arg(&path);
     if launch(command, post, name.clone()).is_err() {
         post.send(News::Unopened(name));
@@ -495,6 +504,20 @@ pub fn another(post: &Post) {
     }
 }
 
+/// Abre outra janela com esta lista guardada.
+pub fn show_list(path: &Path, post: &Post) {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy().into_owned();
+    let is_open = super::myself().is_some_and(|program| {
+        let mut command = Command::new(program);
+        command.arg("-filelist").arg(path);
+        launch(command, post, name.clone()).is_ok()
+    });
+    if !is_open {
+        post.send(News::Unopened(name));
+    }
+}
+
 /// O que se sabe de um item, para quem não tem um gerenciador de arquivos que mostre isso.
 pub fn about(row: &Row) -> String {
     let columns = (1..COLUMNS).map(|at| (line::title(at), line::cell(row, at)));
@@ -519,7 +542,7 @@ mod tests {
     #[test]
     fn copiar_leva_o_arquivo_e_o_caminho() {
         let rows = [file("/a", "x y.txt"), file("", "etc")];
-        let clip = |action| super::clip(action, &rows, 0b1001).unwrap();
+        let clip = |action| super::clip(action, &rows, 0b1001, &[]).unwrap();
         let copied = clip(Action::Copy);
         assert_eq!(copied.text, "/a/x y.txt\n/etc");
         assert_eq!(copied.files, [b"/a/x y.txt".to_vec(), b"/etc".to_vec()]);
@@ -529,7 +552,7 @@ mod tests {
         assert_eq!(clip(Action::CopyName).text, "x y.txt\netc");
         assert_eq!(clip(Action::CopyFolder).text, "/a\n/");
         assert_eq!(clip(Action::CopyStem).text, "x y\netc");
-        assert_eq!(super::clip(Action::Open, &rows, 1), None);
+        assert_eq!(super::clip(Action::Open, &rows, 1, &[]), None);
     }
 
     #[test]
@@ -545,10 +568,11 @@ mod tests {
 
     #[test]
     fn tabela_tem_as_colunas_que_aparecem() {
-        let table = table(&[file("/a", "x\ty.txt")], 0b1001);
+        let more = [("Autores".to_owned(), vec!["Ana\ne Bia".to_owned()])];
+        let table = table(&[file("/a", "x\ty.txt")], 0b1001, &more);
         let lines: Vec<Vec<&str>> = table.lines().map(|l| l.split('\t').collect()).collect();
-        assert_eq!(lines[0], [line::title(0), line::title(3)]);
-        assert_eq!(lines[1], ["x y.txt", &line::size(1536)]);
+        assert_eq!(lines[0], [&line::title(0), &line::title(3), "Autores"]);
+        assert_eq!(lines[1], ["x y.txt", &line::size(1536), "Ana e Bia"]);
     }
 
     #[test]

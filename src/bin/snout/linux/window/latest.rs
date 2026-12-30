@@ -67,10 +67,7 @@ impl Window {
                 Part::News,
             ],
             inputs: vec![Input::new(t.latest_find, String::new())],
-            checks: vec![Check {
-                label: t.latest_all_here,
-                is_on: false,
-            }],
+            checks: vec![Check::new(t.latest_all_here, false)],
             list: List {
                 can_choose: true,
                 empty: t.latest_reading_here,
@@ -207,7 +204,7 @@ impl Window {
             sym::ENTER | sym::DOWN if is_above => {
                 let has_any = self.latest().is_some_and(|form| form.can);
                 if let Some(panel) = self.panel.as_mut().filter(|_| has_any) {
-                    panel.point_list();
+                    panel.point_to(Place::List);
                 }
             }
             _ if in_list && spelled(key) == "Ctrl+C" => {
@@ -224,7 +221,7 @@ impl Window {
     /// A lista pode passar de centenas de KB, e não serve para mais nada depois de fechada.
     pub(super) fn leave_latest(&mut self) {
         self.recheck = None;
-        self.panel = None;
+        self.back();
         give_back();
     }
 }

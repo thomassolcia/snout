@@ -2,7 +2,7 @@
 
 use super::super::carry::{Clash, Job, Meter, Outcome, Reply};
 use super::super::dates::{self, Dates};
-use super::super::desk::Errand;
+use super::super::desk::{self, Errand};
 use super::super::form::{Form, Input, Item, List, Part, Purpose};
 use super::super::names;
 use super::super::panel::Place;
@@ -10,6 +10,7 @@ use super::super::programs::{self, Program};
 use super::typing::sym;
 use super::*;
 use snout::fold::folded;
+use snout::protocol::Alter;
 use std::path::PathBuf;
 
 /// O que está sendo copiado ou movido.
@@ -23,16 +24,35 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
-/// Uma pasta escrita à mão. Só vale a que existe, contada a partir da raiz ou da pasta pessoal.
-fn typed_folder(text: &str) -> Option<PathBuf> {
+/// Um caminho escrito à mão, contado a partir da raiz ou da pasta pessoal.
+fn typed_path(text: &str) -> PathBuf {
     let text = text.trim();
-    let path = match text.strip_prefix('~') {
+    match text.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
             home().join(rest.trim_start_matches('/'))
         }
         _ => PathBuf::from(text),
-    };
+    }
+}
+
+/// Só vale a pasta que existe.
+fn typed_folder(text: &str) -> Option<PathBuf> {
+    let path = typed_path(text);
     (path.is_absolute() && path.is_dir()).then_some(path)
+}
+
+/// Só vale um arquivo numa pasta que existe.
+fn typed_file(text: &str) -> Option<PathBuf> {
+    Some(typed_path(text)).filter(|path| export::suits(path))
+}
+
+/// O que serve de resposta a este pedido.
+fn typed_for(errand: &Errand, text: &str) -> Option<PathBuf> {
+    match errand {
+        Errand::Save(_) => typed_file(text),
+        Errand::List => Some(typed_path(text)).filter(|path| path.is_absolute() && path.is_file()),
+        Errand::Carry { .. } | Errand::LeaveOut => typed_folder(text),
+    }
 }
 
 /// Quais programas têm o que se escreveu no nome, sem ligar para maiúsculas nem acentos.
@@ -72,11 +92,29 @@ impl Window {
             return;
         };
         match &form.purpose {
-            Purpose::Into(_) => {
-                let is_empty = form.text(0).trim().is_empty();
-                form.can = typed_folder(form.text(0)).is_some();
-                let is_wrong = !form.can && !is_empty;
-                let line = if is_wrong { text().folder_wrong } else { "" };
+            Purpose::Into(Errand::Save(_)) => {
+                let (t, is_empty) = (text(), form.text(0).trim().is_empty());
+                let path = typed_file(form.text(0));
+                form.can = path.is_some();
+                let line = match path {
+                    // Quem escreve o nome aqui não passou por nenhuma tela que avisasse disso.
+                    Some(path) if path.exists() => t.export_over,
+                    None if !is_empty => t.export_wrong,
+                    _ => "",
+                };
+                form.news = (line.to_owned(), !line.is_empty());
+            }
+            Purpose::Into(errand) => {
+                let (t, written) = (text(), form.text(0));
+                let can = typed_for(errand, written).is_some();
+                let (is_ended, line) = match errand {
+                    // Quem ainda está numa pasta só não acabou de escrever.
+                    Errand::List => (!typed_path(written).is_dir(), t.list_missing),
+                    _ => (true, t.folder_wrong),
+                };
+                let is_wrong = !can && !written.trim().is_empty() && is_ended;
+                let line = if is_wrong { line } else { "" };
+                form.can = can;
                 form.news = (line.to_owned(), is_wrong);
             }
             Purpose::With { all, .. } => {
@@ -104,7 +142,12 @@ impl Window {
             }
             Purpose::Many { .. } => form.name_all(),
             Purpose::Latest { .. } => self.ask_latest(),
-            Purpose::Without(_) => {}
+            Purpose::Without(_) | Purpose::Web(_) => {}
+            Purpose::Shortcuts(_) => self.find_shortcuts(),
+            Purpose::Columns(_) => self.find_columns(),
+            Purpose::Organize(_) => self.name_favorite(),
+            Purpose::Drives(_) => self.wishes.push_back(Wish::Drives),
+            Purpose::Options(_) => self.fill_options(),
             Purpose::Dates { before, .. } => {
                 let now = [form.text(0), form.text(1)];
                 let wanted = dates::wanted(now, before);
@@ -126,6 +169,7 @@ impl Window {
             return;
         };
         match answer {
+            Answer::Toggle(at) if form.sheets().is_some() => self.toggle_option(at),
             Answer::Toggle(at) => {
                 if let Some(check) = form.checks.get_mut(at) {
                     check.is_on = !check.is_on;
@@ -134,15 +178,38 @@ impl Window {
             }
             Answer::Pick => self.pick_piece(),
             Answer::Add => self.ask_folder(Errand::LeaveOut),
+            Answer::Drop if matches!(form.purpose, Purpose::Organize(_)) => self.take_favorite(),
+            Answer::Drop if matches!(form.purpose, Purpose::Drives(_)) => self.turn_drive(),
             Answer::Drop => self.take_back(),
+            Answer::Again => self.alter_drives(Alter::Again),
+            Answer::Browse => self.browse(),
+            Answer::Shift(is_up) => self.shift_favorite(is_up),
+            Answer::File => self.ask_home(),
+            Answer::Unset => self.unset_shortcut(),
+            Answer::Restore => self.restore_shortcut(),
             Answer::Give => {
-                // O que está na tela pode ser de antes da última letra.
-                if self.recheck.is_some() {
+                // O que está na tela pode ser de antes da última letra, e uma pasta pode ter sumido desde então.
+                if self.recheck.is_some() || matches!(form.purpose, Purpose::Into(_)) {
                     self.check_form();
                 }
                 // Esta continua aberta, para a pessoa ver mais de um.
                 if self.is_latest() {
                     return self.reveal_news();
+                }
+                if self.is_shortcuts() {
+                    return self.go_to_catch();
+                }
+                if self.is_organizing() {
+                    return self.go_to_name();
+                }
+                if self.is_choosing_columns() {
+                    return self.toggle_column();
+                }
+                if self.is_showing_drives() {
+                    return;
+                }
+                if self.is_on_web() {
+                    return self.save_web();
                 }
                 let form = self.panel.as_ref().and_then(Panel::as_form);
                 if form.is_some_and(|form| form.can) {
@@ -160,7 +227,7 @@ impl Window {
         let [written, second] = [0, 1].map(|at| form.text(at).to_owned());
         match form.purpose {
             Purpose::Into(errand) => {
-                if let Some(folder) = typed_folder(&written) {
+                if let Some(folder) = typed_for(&errand, &written) {
                     self.found_folder(errand, folder);
                 }
             }
@@ -171,10 +238,17 @@ impl Window {
                     actions::open_with(&all[at], &path, &self.post);
                 }
             }
-            Purpose::Without(_) | Purpose::Latest { .. } => {}
+            Purpose::Without(_)
+            | Purpose::Latest { .. }
+            | Purpose::Shortcuts(_)
+            | Purpose::Columns(_)
+            | Purpose::Organize(_)
+            | Purpose::Drives(_)
+            | Purpose::Web(_)
+            | Purpose::Options(_) => {}
             Purpose::Many { rows, .. } => {
                 let names = form.list.items.into_iter().map(|item| item.more);
-                names::start(rows, names.collect(), &self.post);
+                names::start(rows, names.collect(), &self.home, &self.post);
             }
             Purpose::Dates { rows, before } => {
                 if let Ok(dates) = dates::wanted([&written, &second], &before) {
@@ -190,6 +264,13 @@ impl Window {
         if is_latest && self.key_in_latest(key) {
             return true;
         }
+        if self.key_in_organizer(key) {
+            return true;
+        }
+        if self.panel.as_ref().is_some_and(Panel::is_options) {
+            // O resto é como num aviso: o Tab anda, e o Enter e o espaço apertam.
+            return self.key_in_options(key);
+        }
         let page = self.panel.as_ref().and_then(Panel::as_form);
         let Some(page) = page.map(|form| form.list.room as isize) else {
             return false;
@@ -198,6 +279,9 @@ impl Window {
             return false;
         };
         let place = panel.kind(panel.pointed());
+        if place == Some(Place::Catch) {
+            return self.key_in_catch(key);
+        }
         let is_writing = matches!(place, Some(Place::Input(_)));
         let has_list = panel.as_form().is_some_and(|form| {
             let is_listed = form.parts.iter().any(|part| matches!(part, Part::List));
@@ -225,6 +309,14 @@ impl Window {
             && matches!(place, Some(Place::Input(_) | Place::List | Place::Check(_)))
         {
             self.answer(Answer::Give);
+            return true;
+        }
+        if key.sym == sym::SPACE && place == Some(Place::List) && self.is_choosing_columns() {
+            self.answer(Answer::Give);
+            return true;
+        }
+        if key.sym == sym::DEL && place == Some(Place::List) && self.is_showing_drives() {
+            self.drop_drive();
             return true;
         }
         if key.sym == sym::DEL && place == Some(Place::List) {
@@ -273,10 +365,16 @@ impl Window {
                 let line = panel.line_at(y);
                 if let (Some(line), Some(form)) = (line, panel.as_form_mut()) {
                     form.list.point(line);
-                    // Só onde escolher uma linha é a resposta.
-                    if count == 2
-                        && matches!(form.purpose, Purpose::With { .. } | Purpose::Latest { .. })
-                    {
+                    // Só onde escolher uma linha é a resposta. Uma com caixa muda no primeiro clique.
+                    let is_answer = match form.purpose {
+                        Purpose::Columns(_) => true,
+                        Purpose::With { .. }
+                        | Purpose::Latest { .. }
+                        | Purpose::Shortcuts(_)
+                        | Purpose::Organize(_) => count == 2,
+                        _ => false,
+                    };
+                    if is_answer {
                         self.pressed = Spot::Nothing;
                         self.answer(Answer::Give);
                     } else {
@@ -284,12 +382,22 @@ impl Window {
                     }
                 }
             }
+            Some(Place::Catch) => panel.point(at),
             _ => {}
         }
     }
 
     /// Outra linha da lista foi escolhida.
     fn pick_line(&mut self) {
+        if self.is_shortcuts() {
+            return self.pick_shortcut();
+        }
+        if self.is_organizing() {
+            return self.pick_favorite();
+        }
+        if self.is_showing_drives() {
+            return self.check_drives();
+        }
         if let Some(form) = self.panel.as_mut().and_then(Panel::as_form_mut)
             && matches!(form.purpose, Purpose::Many { is_read: true, .. })
         {
@@ -383,27 +491,43 @@ impl Window {
     /// Pergunta a pasta a quem o sistema tem para isso.
     pub(super) fn ask_folder(&mut self, errand: Errand) {
         let (title, label) = errand.words();
-        let start = self.last_folder.clone();
-        let start = start.filter(|folder| folder.is_dir()).unwrap_or_else(home);
+        let start = self.first_folder(&errand);
         let left = match &mut self.desk {
-            Some(desk) => desk.seek_folder([&title, label], &start, errand),
+            Some(desk) => desk.seek([&title, label], &start, errand),
             None => Some(Told::Unasked(errand)),
         };
         left.into_iter().for_each(|told| self.hear(told));
     }
 
-    /// Ninguém pergunta por nós, e então a pasta é escrita aqui.
+    /// Onde a escolha começa: na pasta da vez anterior, se ela ainda existir.
+    fn first_folder(&self, errand: &Errand) -> PathBuf {
+        let last = match errand {
+            Errand::Save(_) | Errand::List => &self.list_folder,
+            _ => &self.last_folder,
+        };
+        let last = last.clone().filter(|folder| folder.is_dir());
+        last.unwrap_or_else(home)
+    }
+
+    /// Ninguém pergunta por nós, e então o caminho é escrito aqui.
     pub(super) fn type_folder(&mut self, errand: Errand) {
         let t = text();
         let (title, label) = errand.words();
-        let start = self.last_folder.clone().unwrap_or_else(home);
+        let mut start = self.first_folder(&errand);
+        let mut name = t.folder;
+        if let Errand::Save(_) = errand {
+            start.push(desk::file_name());
+        }
+        if let Errand::Save(_) | Errand::List = errand {
+            name = t.export_file;
+        }
         let start = line::shown(std::os::unix::ffi::OsStrExt::as_bytes(start.as_os_str()));
         self.show_form(Form {
             purpose: Purpose::Into(errand),
             title,
             wide: PANEL_SIZE.0,
             parts: vec![Part::Input(0), Part::News],
-            inputs: vec![Input::new(t.folder, start)],
+            inputs: vec![Input::new(name, start)],
             checks: Vec::new(),
             list: List::default(),
             news: (String::new(), false),
@@ -418,6 +542,8 @@ impl Window {
     pub(super) fn found_folder(&mut self, errand: Errand, folder: PathBuf) {
         match errand {
             Errand::LeaveOut => self.leave_out(&folder),
+            Errand::Save(parcel) => self.save_list(*parcel, folder),
+            Errand::List => self.open_list(folder),
             Errand::Carry { rows, is_move } => {
                 self.last_folder = Some(folder.clone());
                 let rows = actions::outermost(&rows).into_iter().cloned().collect();
@@ -475,7 +601,7 @@ impl Window {
         match reply {
             Reply::Clash(job, names) => {
                 let words = actions::clash(&names, &job.to);
-                self.show_panel(Panel::clash(words, &job));
+                self.nest(Panel::clash(words, &job));
             }
             Reply::Done(out) => self.tell_carried(&out),
         }

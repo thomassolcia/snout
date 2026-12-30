@@ -3,13 +3,14 @@
 //! Com o serviço parado ninguém guarda os avisos. Por isso, quando ele volta, o índice antigo já responde às buscas enquanto o disco inteiro é comparado com ele. O mesmo vale para uma pasta em que um disco acabou de ser montado e para os sistemas de arquivos que não dão avisos, que são comparados de tempos em tempos.
 
 use super::diary::Diary;
-use super::mounts::is_within;
+use super::mounts::{escaped, is_within, lines, number};
 use super::trail::{Disk, Note, Trail, build};
 use super::walk::{Over, Walk};
 use crate::calendar;
 use crate::catalog::Catalog;
 use crate::changes::Latest;
 use crate::index::VolumeInfo;
+use crate::protocol::{Alter, DiskInfo, Standing};
 use crate::server::{Reading, Source};
 use crate::slash::BYTE;
 use std::collections::HashMap;
@@ -27,6 +28,10 @@ const WATCHED: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(5);
 /// Descanso dos discos que não dão avisos.
 const REST: Duration = Duration::from_secs(45);
+
+/// Os números que o sistema dá para um disco que não está aqui e para um que não pode sair agora.
+pub const NOT_HERE: i32 = 19;
+pub const IN_USE: i32 = 16;
 
 /// Os avisos que o sistema tinha guardados.
 #[derive(Debug, PartialEq)]
@@ -51,6 +56,12 @@ pub trait System: Disk + Send {
 
     /// Os discos que não avisam quando algo muda neles.
     fn silent(&self) -> Vec<Vec<u8>>;
+
+    /// Onde cada disco está montado, e se ele entra na busca.
+    fn disks(&self) -> Vec<(Vec<u8>, bool)>;
+
+    /// Os discos destas pastas não entram mais. O que isso muda vem na próxima pergunta.
+    fn leave_out(&mut self, points: &[Vec<u8>]);
 
     /// Traz uma parte dos avisos, na ordem em que foram dados. Eles valem até a próxima chamada.
     fn mail(&mut self, notes: &mut Vec<Note>) -> io::Result<Mail>;
@@ -77,6 +88,13 @@ pub struct Tree<S> {
     is_behind: bool,
     /// Onde o diário espera o serviço voltar.
     diary: Option<PathBuf>,
+    /// Os discos que o administrador tirou, também os que não estão montados agora, e onde isso fica guardado.
+    out: Vec<Vec<u8>>,
+    out_path: Option<PathBuf>,
+    /// Os discos que chegaram e ainda não foram lidos.
+    fresh: Vec<Vec<u8>>,
+    /// O índice inteiro está sendo comparado com os discos.
+    is_checking: bool,
     log: fn(&str),
 }
 
@@ -92,6 +110,10 @@ impl<S: System> Tree<S> {
             unread: Vec::new(),
             is_behind: true,
             diary: None,
+            out: Vec::new(),
+            out_path: None,
+            fresh: Vec::new(),
+            is_checking: false,
             log,
         }
     }
@@ -105,8 +127,31 @@ impl<S: System> Tree<S> {
         self
     }
 
+    /// Deixa de fora os discos escritos neste arquivo, e guarda nele os que o administrador tirar.
+    pub fn with_left_out(mut self, path: PathBuf) -> Self {
+        self.out = lines(&std::fs::read(&path).unwrap_or_default());
+        self.system.leave_out(&self.out);
+        self.out_path = Some(path);
+        self
+    }
+
+    fn keep_out(&mut self, out: Vec<Vec<u8>>) -> io::Result<()> {
+        if let Some(path) = &self.out_path {
+            let text: Vec<Vec<u8>> = out.iter().map(|point| escaped(point)).collect();
+            let new = path.with_extension("new");
+            std::fs::write(&new, text.join(&b'\n'))?;
+            std::fs::rename(new, path)?;
+        }
+        self.system.leave_out(&out);
+        self.out = out;
+        self.is_behind = true;
+        Ok(())
+    }
+
     fn drop_all(&mut self) {
         self.trail.forget();
+        self.fresh.clear();
+        self.is_checking = false;
         (self.walk, self.is_stale) = (None, false);
         self.left.clear();
         self.unread.clear();
@@ -170,6 +215,7 @@ impl<S: System> Tree<S> {
                     let (path, cost) = (path.clone(), walk.started().elapsed());
                     if path == [BYTE] {
                         (self.log)(&format!("index compared with the disks in {cost:.1?}"));
+                        self.is_checking = false;
                     }
                     self.walk = None;
                     self.trail.end_audit();
@@ -196,6 +242,7 @@ impl<S: System> Tree<S> {
         if self.is_stale {
             self.drop_all();
             self.trail.want(catalog, &[BYTE]);
+            self.is_checking = true;
             // A comparação passa por todos os discos, e os que já estavam no índice não precisam ser lidos do zero.
             turned.clear();
         }
@@ -205,9 +252,15 @@ impl<S: System> Tree<S> {
         }
         let mut result = Ok(());
         for path in &turned {
+            if path == &[BYTE] {
+                // A raiz não é uma pasta de outra, e o que mudou nela só aparece comparando tudo.
+                self.trail.want(catalog, path);
+                self.is_checking = true;
+            }
             let it = self.trail.visit(catalog, &mut self.system, path, now);
             result = result.and(it);
         }
+        self.fresh.append(&mut turned);
         if is_watched && self.walk.is_none() && !self.trail.is_waiting() {
             let is_due = |point: &Vec<u8>| {
                 let read = self.readings.get(point);
@@ -223,6 +276,9 @@ impl<S: System> Tree<S> {
         // Os avisos podem ter trazido pastas novas. Deixá-las para a próxima consulta faria a busca que pediu esta responder sem o que há nelas.
         if !self.is_behind {
             self.trail.read_new(catalog, &mut self.system, until, now);
+        }
+        if !self.trail.is_behind() {
+            self.fresh.clear();
         }
         let audit = self.audit(catalog, until, now);
         self.is_behind |= self.is_stale
@@ -272,6 +328,57 @@ impl<S: System> Source for Tree<S> {
         self.walk = None;
         self.left.extend(self.trail.leave(catalog));
         self.is_behind = true;
+    }
+
+    fn disks(&self, catalog: Option<&Catalog>) -> Vec<DiskInfo> {
+        let silent = self.system.silent();
+        let standing = |point: &Vec<u8>, is_in| match catalog {
+            _ if !is_in => Standing::Out,
+            Some(catalog) if !self.is_checking && !self.fresh.contains(point) => {
+                match catalog.folder_of(point) {
+                    Some(_) => Standing::Ready,
+                    None => Standing::Closed,
+                }
+            }
+            _ => Standing::Reading,
+        };
+        let mut disks = self.system.disks();
+        disks.sort_unstable();
+        let about = |(point, is_in): &(Vec<u8>, bool)| DiskInfo {
+            letter: '\0',
+            serial: number(point),
+            has_journal: !silent.contains(point),
+            standing: standing(point, *is_in),
+        };
+        disks.iter().map(about).collect()
+    }
+
+    fn alter(&mut self, alter: Alter) -> io::Result<()> {
+        let mut out = self.out.clone();
+        match alter {
+            Alter::LeaveOut(serial) => {
+                let refuse = |code| Err(io::Error::from_raw_os_error(code));
+                let mut disks = self.system.disks();
+                disks.retain(|(_, is_in)| *is_in);
+                let this = disks.iter().find(|(point, _)| number(point) == serial);
+                let Some((point, _)) = this else {
+                    return refuse(NOT_HERE);
+                };
+                // Sem disco nenhum não sobraria nada para buscar.
+                if disks.len() == 1 {
+                    return refuse(IN_USE);
+                }
+                out.push(point.clone());
+            }
+            Alter::TakeIn(serial) => out.retain(|point| number(point) != serial),
+            Alter::Again => {
+                self.is_stale = true;
+                self.is_checking = true;
+                self.is_behind = true;
+                return Ok(());
+            }
+        }
+        self.keep_out(out)
     }
 
     fn latest(&mut self, _: &Catalog) -> Latest {

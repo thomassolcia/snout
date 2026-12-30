@@ -135,8 +135,11 @@ fn resposta_do_ambiente_aparece_mesmo_com_a_tela_fechada() {
 #[test]
 fn icone_liga_pelo_menu_e_avisa_quando_nao_ha_onde_aparecer() {
     let mut stage = Stage::new("combo-icone", 3);
-    assert_eq!(stage.window.state(Command::Icon), (true, false));
-    stage.window.run(Command::Icon);
+    assert_eq!(
+        stage.window.state(Command::Taste(Taste::Icon)),
+        (true, false)
+    );
+    stage.window.run(Command::Taste(Taste::Icon));
     assert_eq!(swaps(&mut stage), [Swap::Icon(true)]);
     let report = |icon| Report {
         icon,
@@ -152,8 +155,11 @@ fn icone_liga_pelo_menu_e_avisa_quando_nao_ha_onde_aparecer() {
         combo: None,
     };
     saved.save(&stage.window.home);
-    assert_eq!(stage.window.state(Command::Icon), (true, true));
-    stage.window.run(Command::Icon);
+    assert_eq!(
+        stage.window.state(Command::Taste(Taste::Icon)),
+        (true, true)
+    );
+    stage.window.run(Command::Taste(Taste::Icon));
     assert_eq!(swaps(&mut stage), [Swap::Icon(false)]);
 }
 

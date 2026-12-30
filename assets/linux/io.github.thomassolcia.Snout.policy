@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Snout</vendor>
+  <icon_name>io.github.thomassolcia.Snout</icon_name>
+  <!-- A senha é pedida a cada vez. Lembrada por uns minutos, ela valeria para qualquer programa que chamasse o serviço nesse tempo, e não só para a janela. -->
+  <action id="io.github.thomassolcia.Snout.disks">
+    <description>Change the disks in the search</description>
+    <description xml:lang="pt">Mudar os discos da busca</description>
+    <message>The Snout index is shared by everyone who uses this computer. Only an administrator can change its disks.</message>
+    <message xml:lang="pt">O índice do Snout é de todos os usuários deste computador. Só um administrador pode mudar os discos dele.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/snout/snout-service</annotate>
+  </action>
+</policyconfig>

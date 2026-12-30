@@ -1,7 +1,7 @@
 //! O Linux de verdade, para quem mantém a árvore em dia.
 
 use super::files::{Reader, stat};
-use super::mounts::Mounts;
+use super::mounts::{Mount, Mounts};
 use super::notify::{Handles, Watch};
 use super::trail::{Disk, Key, Note};
 use super::tree::{Mail, System};
@@ -24,6 +24,8 @@ pub struct Linux {
     table: File,
     is_new: bool,
     mounts: Arc<Mounts>,
+    /// Os que o administrador tirou.
+    out: Vec<Vec<u8>>,
     reader: Reader,
     watch: Watch,
     handles: Handles,
@@ -39,6 +41,7 @@ impl Linux {
             table: File::open(MOUNTS)?,
             is_new: true,
             mounts: Arc::default(),
+            out: Vec::new(),
             reader: Reader::new(Arc::default()),
             watch: Watch::new()?,
             handles: Handles::default(),
@@ -104,7 +107,7 @@ impl System for Linux {
             return Ok(Vec::new());
         }
         self.is_new = true;
-        let mounts = Mounts::read(&std::fs::read(MOUNTS)?);
+        let mounts = Mounts::without(&std::fs::read(MOUNTS)?, &self.out);
         let changes = mounts.changes(&self.mounts);
         self.mounts = Arc::new(mounts);
         self.reader = Reader::new(self.mounts.clone());
@@ -121,8 +124,23 @@ impl System for Linux {
             }
             self.silent.insert(mount.point.clone());
         }
+        for mount in self.mounts.alone() {
+            _ = self.watch.leave(&mount.point);
+        }
         self.is_new = false;
         Ok(changes)
+    }
+
+    fn disks(&self) -> Vec<(Vec<u8>, bool)> {
+        let one = |is_in| move |mount: &Mount| (mount.point.clone(), is_in);
+        let used = self.mounts.used.iter().map(one(true));
+        used.chain(self.mounts.aside.iter().map(one(false)))
+            .collect()
+    }
+
+    fn leave_out(&mut self, points: &[Vec<u8>]) {
+        self.out = points.to_vec();
+        self.is_new = true;
     }
 
     fn silent(&self) -> Vec<Vec<u8>> {

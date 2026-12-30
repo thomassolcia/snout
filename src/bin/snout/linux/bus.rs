@@ -98,6 +98,13 @@ impl Value {
         })
     }
 
+    /// O tipo dele, para uma lista dizer o que há nela.
+    pub fn kind(&self) -> String {
+        let mut out = String::new();
+        self.sign(&mut out);
+        out
+    }
+
     fn sign(&self, out: &mut String) {
         match self {
             Byte(_) => out.push('y'),

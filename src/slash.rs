@@ -25,6 +25,11 @@ pub fn is_rooted(text: &str) -> bool {
     text.starts_with(if IS_UNIX { "/" } else { FAR })
 }
 
+/// Se isto é uma pasta do Linux escrita inteira, como `/home/ana/`. No Windows a letra do disco já diz de onde o caminho começa.
+pub fn is_whole_folder(text: &str) -> bool {
+    IS_UNIX && text.len() > 1 && text.starts_with(SLASH) && text.ends_with(SLASH)
+}
+
 /// Os testes escrevem os caminhos e as buscas como no Windows. Daqui eles saem com a barra do sistema, e voltam para serem comparados.
 #[cfg(test)]
 pub(crate) mod test {
@@ -72,7 +77,13 @@ pub(crate) mod test {
         if ["c:", "d:", "C:", "D:"].contains(&start) {
             return format!("{not}path:{bare}");
         }
-        let bare = if start.contains(['*', '?']) {
+        let has_wildcard = start.contains(['*', '?']);
+        // `\a\` é qualquer pasta com esse nome, e no Linux `/a/` é só a que está na raiz.
+        if !has_wildcard && start.len() > 1 && start.starts_with('\\') && start.ends_with('\\') {
+            let (folder, rest) = bare.split_at(start.len());
+            return format!("{not}{}**{rest}", way(folder.trim_start_matches('\\')));
+        }
+        let bare = if has_wildcard {
             bare.trim_start_matches('\\')
         } else {
             bare
@@ -86,5 +97,7 @@ pub(crate) mod test {
         assert_eq!(back(way(r"C:\a\b").into()), r"C:\a\b");
         let is_same = ask(r"\a\* !c: regex:\\a") == r"\a\* !c: regex:\\a";
         assert_eq!(is_same, !IS_UNIX);
+        let wanted = if IS_UNIX { "a/**|b/" } else { r"\a\|b\" };
+        assert_eq!(ask(r"\a\|b\"), wanted);
     }
 }

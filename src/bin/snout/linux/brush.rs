@@ -6,6 +6,7 @@ use super::popup::px;
 use super::signs;
 use snout::design::*;
 use snout::palette::Palette;
+use std::ops::Range;
 
 /// Onde um texto encosta no lugar que ele tem.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -99,6 +100,30 @@ impl Brush<'_> {
         self.letters
             .draw(&mut self.canvas, &run, size, (x, base), |_| ink.color);
         (x, run.wide())
+    }
+
+    /// O mesmo, com estes trechos acesos, como na lista. O texto fica sempre na frente do destaque, na cor que se lê sobre ele.
+    pub fn marked(&mut self, text: &str, area: Area, ink: Ink, marks: &[Range<usize>]) {
+        let size = letter(self.zoom, ink.size);
+        let (run, end) = self.letters.fit(text, size, area.w.max(0) as f32);
+        let x = match ink.lean {
+            Lean::Right => (area.right() as f32 - run.wide()).floor(),
+            _ => area.x as f32,
+        };
+        let base = self.letters.base(area, size);
+        let (up, down) = self.letters.heights(size);
+        let p = self.p;
+        for mark in marks.iter().filter(|mark| mark.start < end) {
+            let (from, to) = (x + run.at(mark.start), x + run.at(mark.end.min(end)));
+            let back = Area::new(from as i32, base - up, (to - from).ceil() as i32, up + down);
+            self.round(back, ROUND_SMALL, p.mark);
+        }
+        let ink = |at: usize| match marks.iter().any(|mark| mark.contains(&at)) {
+            true => p.on_mark,
+            false => ink.color,
+        };
+        self.letters
+            .draw(&mut self.canvas, &run, size, (x, base), ink);
     }
 
     /// A moldura de um campo, com o traço embaixo quando é ele que recebe as teclas.

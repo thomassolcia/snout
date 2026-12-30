@@ -7,7 +7,6 @@ use crate::chosen::Chosen;
 use crate::client::{begin, pieces, talk};
 use crate::local::divide;
 use crate::pipe::{Stream, connect};
-use crate::property;
 use crate::protocol::{Ask, Keep, MAX_ROWS, Reply, Request, Results, Row, Search};
 use crate::search::Query;
 use crate::sieve::{self, Job};
@@ -24,8 +23,6 @@ pub enum Trouble {
     Offline,
     /// O trecho da busca que não deu para entender, e se foi por misturar num `|` o que cada lado responde.
     Unclear(String, bool),
-    /// A busca depende de quantas vezes cada item foi aberto, num sistema em que isso ainda não é contado.
-    NoRuns,
     Broken(io::Error),
 }
 
@@ -64,10 +61,6 @@ pub fn seek(
     }
     if let Some(term) = Query::read_as(&parts.rest, search.manners, &calendar).unclear() {
         return Err(Trouble::Unclear(term.to_owned(), false));
-    }
-    let is_run = |order: &(String, bool)| property::is_run(&order.0);
-    if cfg!(unix) && (parts.has_runs() || order.as_ref().is_some_and(is_run)) {
-        return Err(Trouble::NoRuns);
     }
     let has_wants = parts.wants.is_some();
     let text = std::mem::replace(&mut search.text, parts.rest);

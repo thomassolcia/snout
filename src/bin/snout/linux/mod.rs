@@ -2,6 +2,7 @@
 
 mod actions;
 mod arrow;
+mod branches;
 mod brush;
 mod bus;
 mod canvas;
@@ -10,13 +11,14 @@ mod choice;
 mod combo;
 mod dates;
 mod desk;
+mod drives;
 mod field;
 mod form;
 mod glance;
 mod gnome;
 mod keys;
 mod letters;
-mod line;
+pub mod line;
 mod makers;
 mod menu;
 mod names;
@@ -32,6 +34,7 @@ mod screen;
 mod settings;
 mod sheet;
 mod signs;
+mod strokes;
 mod trash;
 mod tray;
 mod view;
@@ -44,21 +47,21 @@ mod wire;
 mod work;
 mod x11;
 
+use crate::tastes::{Taste, Tastes};
+use crate::{asked, site};
 use desk::Desk;
 use outside::Outside;
 use screen::{News, Post, Screen};
 use settings::Settings;
 use snout::client::Client;
+use snout::process::myself;
 use snout::protocol::PIPE;
-use snout::{shelf, sieve};
-use std::ffi::OsStr;
+use snout::{command, shelf, sieve, web};
 use std::io;
 use std::os::fd::RawFd;
-use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
 use voice::Voice;
 use watch::Watch;
-use window::{Window, Wish};
+use window::{Listed, Window, Wish};
 
 /// O nome do Snout para o resto da área de trabalho. É também o do arquivo que o põe no menu de programas, e é por ele que a janela ganha o ícone.
 const APP: &str = "io.github.thomassolcia.Snout";
@@ -67,25 +70,14 @@ const APP_PATH: &str = "/io/github/thomassolcia/Snout";
 const APP_FACE: &str = "io.github.thomassolcia.Snout";
 /// O nome de quem espera a tecla e mostra o ícone.
 const WAITER: &str = "io.github.thomassolcia.Snout.Wait";
+/// O nome a mais da janela que está guardada no ícone, e a pergunta se ele está na tela.
+const TUCKED: &str = "io.github.thomassolcia.Snout.Tucked";
+const HAS_ICON: &str = "HasIcon";
 /// O aviso para todas as janelas fecharem.
 const QUIT: &str = "Quit";
 /// Traz a janela que já está aberta, ou abre uma.
 const CALL: &str = "--call";
 const WAIT: &str = "--wait";
-
-/// Onde está o programa. Depois de uma atualização, o sistema diz que o arquivo de quem já estava aberto foi apagado, e o novo está no mesmo lugar.
-fn myself() -> Option<PathBuf> {
-    living(std::env::current_exe().ok()?)
-}
-
-fn living(path: PathBuf) -> Option<PathBuf> {
-    if path.exists() {
-        return Some(path);
-    }
-    let name = path.as_os_str().as_bytes().strip_suffix(b" (deleted)")?;
-    let path = PathBuf::from(OsStr::from_bytes(name));
-    path.exists().then_some(path)
-}
 
 /// O Wayland, se a sessão for dele, ou o X. O `SNOUT_TELA=x11` escolhe à mão, para comparar os dois na mesma sessão.
 fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
@@ -101,7 +93,7 @@ fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
             Err(_) => {}
         }
     }
-    Ok(Box::new(x11::open(post.clone(), size, is_wide)?))
+    Ok(Box::new(x11::open(post.clone(), settings)?))
 }
 
 /// Por onde se fala com o serviço. Uma versão de teste conversa com um só dela.
@@ -124,6 +116,26 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
         Wish::Rise(token) => return screen.rise(token),
         Wish::Outside(swap) => outside::change(shelf::home(), swap, post),
         Wish::Wake => outside::wake(),
+        Wish::Hide(size) => {
+            screen.vanish(size);
+            snout::memory::give_back();
+        }
+        Wish::Drives => {
+            let post = post.clone();
+            std::thread::spawn(move || post.send(News::Drives(drives::find(&pipe()).ok())));
+        }
+        Wish::Alter(what) => {
+            let post = post.clone();
+            std::thread::spawn(move || post.send(News::Altered(drives::alter(what))));
+        }
+        Wish::List(path) => actions::show_list(&path, post),
+        Wish::Serve(config, password) => {
+            let post = post.clone();
+            std::thread::spawn(move || {
+                let port = config.port;
+                post.send(News::Served(port, site::settle(config, &password)));
+            });
+        }
         Wish::Latest(ask) => {
             let post = post.clone();
             std::thread::spawn(move || {
@@ -137,7 +149,7 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
 
 /// Desenha o que mudou. O que o sistema ainda não deixa desenhar fica para a próxima volta.
 fn paint(window: &mut Window, screen: &mut dyn Screen, watch: &mut Watch) -> io::Result<()> {
-    if window.is_dirty && window.is_ready {
+    if window.is_dirty && window.is_ready && !window.is_away() {
         window.place();
         window.hold();
         window.need();
@@ -190,26 +202,67 @@ fn speak(voice: &mut Option<Voice>, window: &mut Window) {
     }
 }
 
+/// Atende o navegador. Quem o abriu fica sabendo pelo número com que ele termina por que não deu, e quase sempre é a porta.
+fn attend() -> ! {
+    let code = web::run().map_or_else(
+        |error| {
+            eprintln!("snout: {error}");
+            web::code(&error)
+        },
+        |()| 0,
+    );
+    std::process::exit(code)
+}
+
 pub fn run() -> io::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some(sieve::SIEVE) => return sieve::sieve(),
         Some(sieve::HAND) => return sieve::hand(),
         Some(WAIT) => return wait::run(),
-        Some(CALL) if wait::call() => return Ok(()),
+        Some(web::ARGUMENT) => attend(),
+        Some(CALL) if wait::call(APP) => return Ok(()),
         _ => {}
     }
     snout::memory::share_one_heap();
     let (post, letters) = Post::new()?;
     let home = shelf::home();
+    // Para quem guarda a janela no ícone, abrir o Snout é trazê-la de volta.
+    let is_plain = std::env::args_os().len() == 1;
+    if is_plain && Tastes::load(&home).has(Taste::CloseToIcon) && wait::call(TUCKED) {
+        return Ok(());
+    }
     let needs_waiter = Outside::load(&home).needs_waiter();
+    if web::load(&home).is_on {
+        // Quem ligou isto espera que funcione, mesmo num ambiente que não abre nada ao entrar.
+        std::thread::spawn(|| myself().map(|program| web::start(&program)));
+    }
     let settings = Settings::load(&home);
     let mut screen = connect(&post, &settings)?;
     let screen = &mut *screen;
+    // Uma opção que ele não conhece não pode impedir a janela de abrir.
+    let words = std::env::args_os().skip(1);
+    let words = words.map(|word| word.to_string_lossy().into_owned());
+    let mut asked = command::read_args(words).unwrap_or_default();
+    let path = asked::list(&mut asked);
+    let list = path.as_deref().map(Listed::open);
+    let (list, trouble) = match list.transpose() {
+        Ok(list) => (list, None),
+        Err(error) => (None, Some(error)),
+    };
     let bell = post.clone();
-    let client = Client::start(pipe(), move || bell.ring());
+    let at = list.as_ref().map_or_else(pipe, |list| list.pipe.clone());
+    let client = Client::start(at, move || bell.ring());
     let mut window = Window::new(client, post.clone(), home, settings)?;
+    window.pipe = pipe();
+    window.desk = Desk::open(list.is_none());
+    if let Some(list) = list {
+        window = window.of_list(list);
+    }
+    window.begin(asked);
+    if let (Some(path), Some(error)) = (&path, &trouble) {
+        window.tell_unlisted(path, error);
+    }
     let mut watch = Watch::default();
-    window.desk = Desk::open();
     if needs_waiter && let Some(desk) = &mut window.desk {
         desk.seek_waiter();
     }
@@ -262,16 +315,22 @@ pub fn run() -> io::Result<()> {
         window.tick(!woken.contains(&true));
     }
     window.finish();
+    let size = window.settings.size;
     drop(window);
-    stay(screen, &post, &mut news)
+    stay(screen, size, &post, &mut news)
 }
 
 /// Quem copiou aqui e fechou a janela ainda espera colar. No Linux o que se copia mora em quem copiou, e por isso o programa fica, sem janela nenhuma, até alguém copiar outra coisa. Fica também até acabar de copiar, mover ou excluir os arquivos que mandaram.
-fn stay(screen: &mut dyn Screen, post: &Post, news: &mut Vec<News>) -> io::Result<()> {
+fn stay(
+    screen: &mut dyn Screen,
+    size: (i32, i32),
+    post: &Post,
+    news: &mut Vec<News>,
+) -> io::Result<()> {
     if !screen.is_owner() && !work::is_busy() {
         return Ok(());
     }
-    screen.vanish();
+    screen.vanish(size);
     snout::memory::give_back();
     while screen.is_owner() || work::is_busy() {
         screen.flush()?;
@@ -291,19 +350,6 @@ fn stay(screen: &mut dyn Screen, post: &Post, news: &mut Vec<News>) -> io::Resul
 mod tests {
     use super::*;
     use std::fs;
-
-    #[test]
-    fn programa_atualizado_continua_no_mesmo_lugar() {
-        let folder = std::env::temp_dir().join(format!("snout-lugar-{}", std::process::id()));
-        fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("snout");
-        let old = folder.join("snout (deleted)");
-        assert_eq!(living(old.clone()), None);
-        fs::write(&path, "").unwrap();
-        assert_eq!(living(path.clone()), Some(path.clone()));
-        assert_eq!(living(old), Some(path));
-        fs::remove_dir_all(folder).unwrap();
-    }
 
     /// O sistema liga a janela ao ícone e ao menu de programas pelo nome, e um engano aqui não dá erro nenhum.
     #[test]

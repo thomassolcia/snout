@@ -4,8 +4,9 @@
 
 use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
-use super::menu::{Folder, favorite_detail, favorite_title};
+use super::menu::Folder;
 use super::{App, repaint, send};
+use crate::arrange::{Row, detail, find, folders, is_taken, new_folder, rows, spoken, title, ways};
 use crate::favorites::{self, Favorite, LONGEST_NAME};
 use snout::design::*;
 use snout::fold::to_utf16;
@@ -14,7 +15,7 @@ use snout::panel::explain;
 use snout::pipe::wide;
 use snout::prefs;
 use snout::setup::SETTINGS;
-use snout::text::{Text, text};
+use snout::text::text;
 use std::cell::{Cell, RefCell};
 use std::io;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -50,54 +51,6 @@ const NAME: usize = 5;
 const CLOSE: usize = 6;
 const FILE: usize = 7;
 
-/// Uma linha da lista, com o lugar do favorito dela. A de uma pasta fica em cima dos favoritos que estão nela, e o lugar é o do primeiro.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Row {
-    Folder(usize),
-    One(usize),
-}
-
-/// `all` já vem com os de cada pasta juntos.
-fn rows(all: &[Favorite]) -> Vec<Row> {
-    let mut rows = Vec::with_capacity(all.len());
-    let mut at = 0;
-    for group in all.chunk_by(Favorite::is_beside) {
-        if !group[0].folder.is_empty() {
-            rows.push(Row::Folder(at));
-        }
-        rows.extend((at..).take(group.len()).map(Row::One));
-        at += group.len();
-    }
-    rows
-}
-
-/// Se a linha pode subir e se pode descer. Um favorito de uma pasta só anda dentro dela.
-fn ways(all: &[Favorite], row: Row) -> [bool; 2] {
-    let (Row::Folder(at) | Row::One(at)) = row;
-    let mut start = 0;
-    for group in all.chunk_by(Favorite::is_beside) {
-        let end = start + group.len();
-        if at < end {
-            let is_inside = row == Row::One(at) && !group[0].folder.is_empty();
-            return if is_inside {
-                [at > start, at + 1 < end]
-            } else {
-                [start > 0, end < all.len()]
-            };
-        }
-        start = end;
-    }
-    [false; 2]
-}
-
-/// Um nome que nenhuma pasta tem ainda.
-fn new_folder(t: &Text, all: &[Favorite]) -> String {
-    let is_free = |name: &String| all.iter().all(|this| this.folder != *name);
-    let first = std::iter::once(t.new_folder_name.to_owned());
-    let mut names = first.chain((2..).map(|n| format!("{} {n}", t.new_folder_name)));
-    names.find(is_free).unwrap_or_default()
-}
-
 struct Organizer<'a> {
     app: &'a App,
     form: Form,
@@ -125,21 +78,6 @@ impl App {
         // A estrela das outras janelas pode ter mudado.
         prefs::announce();
     }
-}
-
-/// A linha como um leitor de tela a diz.
-fn spoken(t: &Text, all: &[Favorite], row: Row) -> String {
-    let folder = |this: &Favorite| t.folder_row.replace('*', &this.folder);
-    let this = match row {
-        Row::Folder(at) => return folder(&all[at]),
-        Row::One(at) => &all[at],
-    };
-    let mut parts = vec![favorite_title(t, this), favorite_detail(t, this)];
-    if !this.folder.is_empty() {
-        parts.push(folder(this));
-    }
-    parts.retain(|part| !part.is_empty());
-    parts.join(", ")
 }
 
 impl<'a> Organizer<'a> {
@@ -236,18 +174,10 @@ impl<'a> Organizer<'a> {
     /// Mostra o que mudou e continua no mesmo favorito ou na mesma pasta, onde quer que estejam agora.
     fn follow(&self, this: &Favorite, is_folder: bool) {
         self.fill(self.place());
-        let row = {
-            let all = self.all.borrow();
-            let Some(at) = all.iter().position(|old| old.is_same(this)) else {
-                return;
-            };
-            let first = all.iter().position(|old| old.is_beside(&all[at]));
-            match first.filter(|_| is_folder) {
-                Some(first) => Row::Folder(first),
-                None => Row::One(at),
-            }
-        };
-        self.choose_this(row);
+        let row = find(&self.all.borrow(), this, is_folder);
+        if let Some(row) = row {
+            self.choose_this(row);
+        }
     }
 
     fn place(&self) -> usize {
@@ -259,8 +189,7 @@ impl<'a> Organizer<'a> {
         let at = usize::try_from(send(self.list, LB_GETCURSEL, 0, 0)).ok()?;
         let all = self.all.borrow();
         let row = *rows(&all).get(at)?;
-        let (Row::Folder(at) | Row::One(at)) = row;
-        Some((row, all[at].clone()))
+        Some((row, all[row.place()].clone()))
     }
 
     /// Outro favorito foi escolhido: acerta os botões e o campo do nome.
@@ -316,8 +245,7 @@ impl<'a> Organizer<'a> {
                 if new.folder.is_empty() {
                     return self.tell(None);
                 }
-                let is_other = |old: &Favorite| old.is_beside(&new) && !old.is_beside(&this);
-                if self.all.borrow().iter().any(is_other) {
+                if is_taken(&self.all.borrow(), &this, &name) {
                     return self.tell(Some(text().folder_taken));
                 }
                 favorites::rename_folder(SETTINGS, &this.folder, &name).inspect(|_| {
@@ -406,10 +334,7 @@ impl<'a> Organizer<'a> {
         let Some((Row::One(_), this)) = self.chosen() else {
             return;
         };
-        let mut folders: Vec<String> = Vec::new();
-        for group in self.all.borrow().chunk_by(Favorite::is_beside) {
-            folders.extend(Some(&group[0].folder).filter(|f| !f.is_empty()).cloned());
-        }
+        let folders = folders(&self.all.borrow());
         let choice = self.app.folder_menu(self.file, &folders, &this.folder);
         let is_new = choice == Some(Folder::New);
         let folder = match choice {
@@ -510,17 +435,17 @@ impl<'a> Organizer<'a> {
             }
             Row::One(at) => &all[at],
         };
-        let mut title = if this.folder.is_empty() { area } else { inside };
-        let detail = favorite_detail(text(), this);
+        let mut left = if this.folder.is_empty() { area } else { inside };
+        let detail = detail(text(), this);
         if !detail.is_empty() {
             let half = RECT {
                 left: (area.left + area.right) / 2,
                 ..area
             };
-            title.right = half.left - self.form.scale(SMALL);
+            left.right = half.left - self.form.scale(SMALL);
             write(&half, &detail, muted);
         }
-        write(&title, &favorite_title(text(), this), front);
+        write(&left, &title(text(), this), front);
     }
 }
 
@@ -607,7 +532,6 @@ impl Screen for Organizer<'_> {
 mod tests {
     use super::super::form::Ruler;
     use super::*;
-    use snout::kind::Kind;
     use snout::text::BOTH;
 
     #[test]
@@ -629,73 +553,6 @@ mod tests {
             for label in [t.move_up, t.move_down, t.take, t.folder_button, t.close] {
                 ruler.fits(label, Letter::Normal, BUTTON_WIDTH - LARGE);
             }
-        }
-    }
-
-    #[test]
-    fn leitor_de_tela_ouve_o_nome_e_o_que_ele_procura() {
-        for t in BOTH {
-            let of = |this: &Favorite| spoken(t, std::slice::from_ref(this), Row::One(0));
-            let mut this = Favorite::new("fotos & praia", Some(Kind::Picture)).unwrap();
-            let filter = favorite_detail(t, &this);
-            assert_eq!(of(&this), format!("fotos & praia, {filter}"));
-            this.name = "Férias".into();
-            let line = format!("Férias, fotos & praia · {filter}");
-            assert_eq!(of(&this), line);
-            let plain = Favorite::new("contrato", None).unwrap();
-            assert_eq!(of(&plain), "contrato");
-            // Quem não vê a linha mais para dentro precisa ouvir de que pasta ela é.
-            this.folder = "2025".into();
-            let folder = spoken(t, std::slice::from_ref(&this), Row::Folder(0));
-            assert!(folder.ends_with("2025") && folder != "2025");
-            assert_eq!(of(&this), format!("{line}, {folder}"));
-        }
-    }
-
-    fn all(places: &[&str]) -> Vec<Favorite> {
-        let one = |(at, folder): (usize, &&str)| Favorite {
-            folder: (*folder).to_owned(),
-            ..Favorite::new(&at.to_string(), None).unwrap()
-        };
-        places.iter().enumerate().map(one).collect()
-    }
-
-    #[test]
-    fn pasta_ganha_uma_linha_em_cima_dos_favoritos_dela() {
-        let all = all(&["", "a", "a", "", "b"]);
-        let expected = [
-            Row::One(0),
-            Row::Folder(1),
-            Row::One(1),
-            Row::One(2),
-            Row::One(3),
-            Row::Folder(4),
-            Row::One(4),
-        ];
-        assert_eq!(rows(&all), expected);
-        assert_eq!(rows(&[]), []);
-        for (row, can) in expected.into_iter().zip([
-            [false, true],
-            [true, true],
-            // Dentro da pasta, só até as pontas dela.
-            [false, true],
-            [true, false],
-            [true, true],
-            [true, false],
-            [false, false],
-        ]) {
-            assert_eq!(ways(&all, row), can, "{row:?}");
-        }
-    }
-
-    #[test]
-    fn pasta_nova_nao_repete_nome() {
-        for t in BOTH {
-            let first = new_folder(t, &[]);
-            assert_eq!(first, t.new_folder_name);
-            let second = new_folder(t, &all(&["", &first]));
-            assert_eq!(second, format!("{first} 2"));
-            assert_eq!(new_folder(t, &all(&[&second])), first);
         }
     }
 }

@@ -26,6 +26,8 @@ pub mod edge {
 pub enum Cursor {
     Arrow,
     Text,
+    /// Em cima do que abre com um clique só.
+    Hand,
     /// Entre duas colunas.
     Column,
     Edge(u32),
@@ -43,6 +45,8 @@ pub enum Deed {
     /// A tela inteira, sem moldura nenhuma, e a volta dela.
     Fill,
     Unfill,
+    /// Fica na frente das outras, ou deixa de ficar.
+    Top(bool),
     /// O menu que toda janela tem, neste lugar dela.
     Menu(i32, i32),
 }
@@ -105,7 +109,11 @@ pub enum News {
         is_wide: bool,
         is_full: bool,
     },
+    /// Se a janela fica na frente das outras. Só diz isso o sistema em que um programa pode pedir.
+    Top(bool),
     Close,
+    /// A janela foi minimizada. No Wayland o programa não fica sabendo.
+    Least,
     /// O que está na tela se perdeu, e precisa ser desenhado de novo.
     Lost(Layer),
     /// O mouse está nesta janela, sem contar a ampliação.
@@ -134,12 +142,21 @@ pub enum News {
     Carried(Reply),
     /// Os nomes de vários itens mudaram, ou não.
     Renamed(super::names::Reply),
+    /// A lista está no arquivo, ou não deu.
+    Exported(Result<usize, crate::export::Trouble>),
     /// O que mudou por último, para a pergunta deste número, ou nada se ninguém respondeu.
     Latest(u64, Option<Vec<snout::changes::News>>),
+    /// Como os discos estão, ou nada se o serviço não respondeu, e como acabou o que se pediu ao administrador.
+    Drives(Option<Vec<crate::drives::Drive>>),
+    Altered(super::drives::Ended),
+    /// O que ficou valendo na busca pelo navegador, ou por que não deu, e a porta pedida.
+    Served(u16, io::Result<snout::web::Config>),
     /// O que deu a troca do ícone ou da tecla que abre o Snout.
     Outside(Swap, Report),
     /// Ficaram prontas miniaturas da grade, ou o arquivo do painel.
     Pictured,
+    /// O que há num nível da árvore de pastas.
+    Folders(super::window::Arrival),
     /// Quantas linhas a roda ou o touchpad andou para o lado.
     Slide(f32),
     /// O sistema fechou os menus.
@@ -214,8 +231,8 @@ pub trait Screen {
     fn paste(&mut self);
     /// Se o que copiamos ainda está valendo. Sem o programa aberto ele se perde.
     fn is_owner(&self) -> bool;
-    /// Tira a janela da tela sem sair do programa.
-    fn vanish(&mut self);
+    /// Tira a janela da tela sem sair do programa. Quem a traz de volta é `rise`, com o tamanho `size`, que é o de quando ela não ocupa a tela inteira.
+    fn vanish(&mut self, size: (i32, i32));
     /// Põe a janela na frente das outras. O `token` é a senha do ambiente para isso, que nem todos dão.
     fn rise(&mut self, token: Option<String>) -> io::Result<()>;
     /// Se já há notícias lidas esperando, e então não é hora de dormir.

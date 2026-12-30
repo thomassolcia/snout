@@ -5,21 +5,21 @@
 use super::line::{COLUMNS, FIRST_SHOWN, ORDERS, WIDTHS};
 use crate::cells::Look;
 use snout::design::{
-    COLUMN_LEAST, FIRST_SIZE, LEAST_SIZE, MOST_WIDE, NAME_LEAST, PANE, PANE_LEAST,
+    COLUMN_LEAST, FIRST_SIZE, LEAST_SIZE, MOST_WIDE, NAME_LEAST, PANE, PANE_LEAST, TREE_LEAST,
+    TREE_WIDE,
 };
 use snout::how::Manners;
 use snout::search::Order;
 use snout::shelf;
 
 const NAME: &str = "Window";
-/// Os tamanhos do texto da lista, em porcentagem do normal, iguais aos do Windows.
-const SIZES: [u32; 8] = [80, 90, 100, 115, 130, 150, 175, 200];
-pub const NORMAL: u32 = 100;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub size: (i32, i32),
     pub is_wide: bool,
+    /// Se ela fica na frente das outras.
+    pub is_on_top: bool,
     /// Um bit para cada coluna que aparece.
     pub shown: u32,
     /// Larguras em pixels de uma tela a 100%.
@@ -31,12 +31,12 @@ pub struct Settings {
     pub keeps_history: bool,
     /// O que está ligado no menu Comparar os nomes.
     pub manners: Manners,
-    /// O tamanho do texto da lista.
-    pub text: u32,
     pub look: Look,
     /// Se o painel de visualização está aberto, e a largura dele numa tela a 100%.
     pub has_pane: bool,
     pub pane: i32,
+    /// A largura da árvore de pastas. Se ela aparece é um gosto, que vale para todas as janelas.
+    pub tree: i32,
     /// Se da última vez o sistema estava no tema escuro. A janela já abre com ele, em vez de piscar enquanto pergunta de novo.
     pub is_dark: bool,
 }
@@ -46,6 +46,7 @@ impl Default for Settings {
         Self {
             size: FIRST_SIZE,
             is_wide: false,
+            is_on_top: false,
             shown: FIRST_SHOWN,
             widths: WIDTHS,
             order: Order::Name,
@@ -53,21 +54,12 @@ impl Default for Settings {
             has_filters: true,
             keeps_history: true,
             manners: Manners::NONE,
-            text: NORMAL,
             look: Look::Details,
             has_pane: false,
             pane: PANE,
+            tree: TREE_WIDE,
             is_dark: true,
         }
-    }
-}
-
-/// O tamanho seguinte, para mais ou para menos, ou `None` no fim do caminho.
-pub fn next_size(size: u32, is_larger: bool) -> Option<u32> {
-    if is_larger {
-        SIZES.into_iter().find(|next| *next > size)
-    } else {
-        SIZES.into_iter().rev().find(|next| *next < size)
     }
 }
 
@@ -77,16 +69,17 @@ impl Settings {
             format!("Wide={}", self.size.0),
             format!("High={}", self.size.1),
             format!("Maximized={}", u32::from(self.is_wide)),
+            format!("Top={}", u32::from(self.is_on_top)),
             format!("Shown={}", self.shown),
             format!("Order={}", self.order as u32),
             format!("Descending={}", u32::from(self.is_descending)),
             format!("Filters={}", u32::from(self.has_filters)),
             format!("History={}", u32::from(self.keeps_history)),
             format!("Manners={}", self.manners.bits()),
-            format!("Text={}", self.text),
             format!("Look={}", self.look as u32),
             format!("Pane={}", u32::from(self.has_pane)),
             format!("PaneWide={}", self.pane),
+            format!("TreeWide={}", self.tree),
             format!("Dark={}", u32::from(self.is_dark)),
         ];
         let widths = self.widths.iter().enumerate();
@@ -109,6 +102,7 @@ impl Settings {
                 "Wide" => out.size.0 = number.max(LEAST_SIZE.0),
                 "High" => out.size.1 = number.max(LEAST_SIZE.1),
                 "Maximized" => out.is_wide = value != 0,
+                "Top" => out.is_on_top = value != 0,
                 // Sem o nome a lista não diz nada.
                 "Shown" => out.shown = value & ((1 << COLUMNS) - 1) | 1,
                 "Order" => {
@@ -123,13 +117,13 @@ impl Settings {
                     let manners = u8::try_from(value).ok().and_then(Manners::new);
                     out.manners = manners.unwrap_or_default();
                 }
-                "Text" if SIZES.contains(&value) => out.text = value,
                 "Look" => {
                     let look = Look::ALL.into_iter().find(|look| *look as u32 == value);
                     out.look = look.unwrap_or_default();
                 }
                 "Pane" => out.has_pane = value != 0,
                 "PaneWide" => out.pane = number.clamp(PANE_LEAST, MOST_WIDE as i32),
+                "TreeWide" => out.tree = number.clamp(TREE_LEAST, MOST_WIDE as i32),
                 "Dark" => out.is_dark = value != 0,
                 _ => {
                     let column = name.strip_prefix("Column").and_then(|n| n.parse().ok());
@@ -163,16 +157,17 @@ mod tests {
         let mut settings = Settings {
             size: (900, 700),
             is_wide: true,
+            is_on_top: true,
             shown: 0b1_0000_0111,
             order: Order::Extension,
             is_descending: true,
             has_filters: false,
             keeps_history: false,
             manners: Manners::new(3).unwrap(),
-            text: 150,
             look: Look::Large,
             has_pane: true,
             pane: 444,
+            tree: 333,
             is_dark: false,
             ..Settings::default()
         };
@@ -190,7 +185,6 @@ mod tests {
             "Shown=0",
             "Order=77",
             "Manners=999",
-            "Text=3",
             "Look=9",
             "PaneWide=1",
             "Column0=0",
@@ -203,22 +197,9 @@ mod tests {
         let settings = Settings::read(&lines.map(str::to_owned));
         assert_eq!(settings.size.0, LEAST_SIZE.0);
         assert_eq!((settings.shown, settings.order), (1, Order::Name));
-        assert_eq!((settings.manners, settings.text), (Manners::NONE, NORMAL));
+        assert_eq!(settings.manners, Manners::NONE);
         assert_eq!((settings.look, settings.pane), (Look::Details, PANE_LEAST));
         assert_eq!(settings.widths[0], COLUMN_LEAST);
         assert_eq!(settings.widths[4], MOST_WIDE as i32);
-    }
-
-    #[test]
-    fn tamanho_do_texto_vai_ate_as_pontas_e_volta() {
-        let mut size = NORMAL;
-        while let Some(next) = next_size(size, true) {
-            size = next;
-        }
-        assert_eq!(size, 200);
-        while let Some(next) = next_size(size, false) {
-            size = next;
-        }
-        assert_eq!(size, 80);
     }
 }

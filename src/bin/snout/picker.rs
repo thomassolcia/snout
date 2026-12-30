@@ -4,7 +4,7 @@
 
 use crate::actions::bytes_of;
 use crate::excluded;
-use crate::export::{self, Extra, List};
+use crate::export::{self, Extra, Format, List};
 use crate::format::Local;
 use crate::shell::{self, AnyFile, Question, Transfer};
 use snout::efu;
@@ -226,7 +226,7 @@ fn export(request: &Request, path: &Path, extras: &[Extra], list: &List) -> io::
         }
         is_over != 0
     };
-    let result = export::save(path, extras, list, &request.pipe, &tell);
+    let result = export::save(path, Format::of(path), extras, list, &request.pipe, &tell);
     let count = *result.as_ref().unwrap_or(&0);
     // SAFETY: a chamada só manda dois números, que uma janela que já fechou não recebe.
     unsafe { PostMessageW(request.reply, EXPORTED, count, result.is_ok() as isize) };

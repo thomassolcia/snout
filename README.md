@@ -96,9 +96,9 @@ O índice guarda cada nome uma vez só e fica num arquivo que o Windows pode tir
 
 ## Bom saber
 
-- No Windows só foi testado no 11. No [Linux](docs/linux.md) ele já abre, busca, mostra e organiza os arquivos, mas [ainda não faz tudo](docs/linux.md#limites) o que faz no Windows, e só rodou em telas virtuais.
+- No Windows só foi testado no 11. No [Linux](docs/linux.md) ele faz quase tudo o que faz no Windows ([o que fica de fora](docs/linux.md#limites)), mas só rodou em telas virtuais.
 - Em pendrives FAT32 ou exFAT e em pastas de rede não há diário para acompanhar. Uma mudança pode levar 15 segundos para aparecer no pendrive, e um minuto na rede.
-- Qualquer usuário do computador vê os nomes dos arquivos dos outros. O conteúdo continua protegido pelo Windows.
+- No Windows, qualquer usuário do computador vê os nomes dos arquivos dos outros. O conteúdo continua protegido. No Linux cada um só vê o que pode abrir.
 - O instalador não tem assinatura digital. Se ele vier da internet, o Windows avisa antes de abrir.
 
 A lista inteira está em [docs/limites.md](docs/limites.md).

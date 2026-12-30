@@ -6,8 +6,13 @@ use super::field::Typing;
 pub use super::line::ORDERS as ORDER_OF;
 use super::popup::{Mark, Piece, Then};
 use super::signs::WITHOUT;
+use crate::arrange;
+pub use crate::arrange::{filter_name, filter_place};
 use crate::cells::Look;
 use crate::favorites::{self, Favorite};
+use crate::keymap::Place;
+use crate::shelf::Tabbing;
+use crate::tastes::Taste;
 use snout::design::{SEARCH as LENS, STAR, sign};
 use snout::how::Manner;
 use snout::kind::Kind;
@@ -15,6 +20,7 @@ use snout::palette::Theme;
 use snout::search::Order;
 use snout::terms::What;
 use snout::text::{Text, plain, text};
+use snout::units::Units;
 
 /// O que se faz com os itens escolhidos.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,31 +78,54 @@ pub enum Command {
     Again(usize),
     KeepHistory,
     ClearHistory,
+    /// Contar o que se abre, e esquecer o que já foi contado.
+    KeepRuns,
+    ClearRuns,
     AddFavorite,
     RemoveFavorite,
+    /// A tela que dá nome e ordem aos favoritos, e a pasta de um deles, pela linha do menu que ela abre.
+    Organize,
+    File(usize),
     /// Abre um favorito, contando do primeiro guardado.
     Favorite(usize),
     Sort(Order),
     Descending(bool),
     /// Uma coluna, pela posição.
     Show(usize),
+    /// A tela das outras colunas.
+    MoreColumns,
     /// Como a lista mostra os itens.
     As(Look),
     /// O painel de visualização.
     Preview,
     FilterBar,
+    /// Na frente das outras janelas, onde um programa pode pedir isso.
+    OnTop,
     FullScreen,
     Search,
     Help,
+    Options,
+    /// A tela dos discos do índice.
+    Drives,
+    Web,
+    /// A tela que troca as teclas.
+    Shortcuts,
     About,
     NewWindow,
+    Tab(Tabbing),
+    /// Guarda a lista num arquivo, e larga no meio a que está lendo colunas.
+    Export,
+    StopExport,
+    /// Mostra uma lista guardada.
+    OpenList,
     Exit,
     /// O que se faz com o texto do campo.
     Type(Typing),
     Colors(Theme),
     Text(Zoom),
-    /// O ícone perto do relógio.
-    Icon,
+    /// Um jeito da janela que se liga e desliga.
+    Taste(Taste),
+    Units(Units),
     /// A tecla que abre o Snout de qualquer lugar.
     HotKey,
     /// As pastas que ficam fora da busca.
@@ -134,7 +163,11 @@ pub enum Sub {
     CopyMore,
     Theme,
     Text,
+    List,
     Frame,
+    Units,
+    /// As janelas e as abas.
+    Windows,
 }
 
 use Command::*;
@@ -154,8 +187,25 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Properties)),
     Line,
     Item(Halt),
-    Item(NewWindow),
+    Sub(Sub::Windows),
+    Item(Export),
+    Item(StopExport),
+    Item(OpenList),
+    Line,
+    Item(Options),
+    Item(Drives),
+    Item(Web),
     Item(Exit),
+];
+pub const WINDOWS: &[Entry] = &[
+    Item(NewWindow),
+    Item(Tab(Tabbing::New)),
+    Line,
+    Item(Tab(Tabbing::Close)),
+    Item(Tab(Tabbing::Reopen)),
+    Line,
+    Item(Tab(Tabbing::Next)),
+    Item(Tab(Tabbing::Previous)),
 ];
 const EDIT: &[Entry] = &[
     Item(Act(Action::Cut)),
@@ -177,16 +227,40 @@ const VIEW: &[Entry] = &[
     Item(As(Look::Huge)),
     Line,
     Item(Preview),
+    Item(Command::Taste(Taste::Folders)),
     Item(FilterBar),
     Sub(Sub::Columns),
     Sub(Sub::Sort),
     Line,
+    Item(OnTop),
     Item(FullScreen),
     Sub(Sub::Theme),
     Sub(Sub::Text),
+    Sub(Sub::List),
     Sub(Sub::Frame),
 ];
-const FRAME: &[Entry] = &[Item(Command::Icon), Item(HotKey)];
+const FRAME: &[Entry] = &[
+    Item(Command::Taste(Taste::MenuBar)),
+    Item(Command::Taste(Taste::Foot)),
+    Line,
+    Item(Command::Taste(Taste::Clear)),
+    Item(Command::Taste(Taste::Icon)),
+    Item(Command::Taste(Taste::CloseToIcon)),
+    Item(HotKey),
+];
+const LIST: &[Entry] = &[
+    Item(Command::Taste(Taste::Stripes)),
+    Item(Command::Taste(Taste::HideAll)),
+    Line,
+    Item(Command::Taste(Taste::OneClick)),
+    Item(Command::Taste(Taste::OpenFolder)),
+];
+const UNITS: &[Entry] = &[
+    Item(Command::Units(Units::Automatic)),
+    Item(Command::Units(Units::Bytes)),
+    Item(Command::Units(Units::Kilo)),
+    Item(Command::Units(Units::Mega)),
+];
 const SEARCH: &[Entry] = &[
     Item(Search),
     Line,
@@ -211,7 +285,7 @@ const SEARCH: &[Entry] = &[
     Item(Latest),
     Item(Without),
 ];
-const HELP: &[Entry] = &[Item(Help), Item(About)];
+const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(About)];
 /// Os favoritos mudam, e o menu deles é montado na hora de abrir.
 pub const BAR: [&[Entry]; 6] = [FILE, EDIT, VIEW, SEARCH, &[], HELP];
 pub const FAVORITES_IN_BAR: usize = 4;
@@ -245,6 +319,8 @@ pub const BACKGROUND: &[Entry] = &[
     Sub(Sub::Sort),
     Sub(Sub::Filter),
     Sub(Sub::Columns),
+    Line,
+    Item(Export),
 ];
 pub const WRITING: &[Entry] = &[
     Item(Type(Typing::Undo)),
@@ -283,6 +359,18 @@ pub const SHOWN: &[Entry] = &[
     Item(Show(6)),
     Item(Show(7)),
     Item(Show(8)),
+    Line,
+    Sub(Sub::Units),
+    Item(MoreColumns),
+];
+/// O que vem depois das buscas guardadas.
+const HISTORY: &[Entry] = &[
+    Item(KeepHistory),
+    Item(Command::Taste(Taste::Suggest)),
+    Item(ClearHistory),
+    Line,
+    Item(KeepRuns),
+    Item(ClearRuns),
 ];
 const COPY_MORE: &[Entry] = &[
     Item(Act(Action::CopyFolder)),
@@ -331,15 +419,6 @@ const fn limits(what: What) -> [Entry; 8] {
     out
 }
 
-/// A posição de cada filtro nos textos e na barra: primeiro "Tudo", depois os tipos.
-pub fn filter_place(kind: Option<Kind>) -> usize {
-    kind.map_or(0, |kind| kind as usize + 1)
-}
-
-pub fn filter_name(t: &Text, kind: Option<Kind>) -> String {
-    plain(t.filters[filter_place(kind)])
-}
-
 /// A linha do menu e o que ela escreve no campo de busca.
 pub fn limit(t: &Text, what: What, at: usize) -> (&'static str, &'static str) {
     match what {
@@ -352,7 +431,7 @@ pub fn limit(t: &Text, what: What, at: usize) -> (&'static str, &'static str) {
     }
 }
 
-fn label(t: &Text, command: Command) -> &'static str {
+pub fn label(t: &Text, command: Command) -> &'static str {
     match command {
         Act(action) => match action {
             Action::Open => t.open,
@@ -384,24 +463,37 @@ fn label(t: &Text, command: Command) -> &'static str {
         Inside => t.inside.0,
         Compare(manner) => t.manners[manner as usize],
         // O texto destas é a própria busca.
-        Again(_) | Command::Favorite(_) => "",
+        Again(_) | Command::Favorite(_) | Command::File(_) => "",
         Insert(at) => t.rename_pieces[at].0,
         KeepHistory => t.keep_history,
         ClearHistory => t.clear_history,
+        KeepRuns => t.keep_runs,
+        ClearRuns => t.clear_runs,
         AddFavorite => t.add_favorite,
         RemoveFavorite => t.remove_favorite,
+        Organize => t.organize,
         Sort(order) => t.orders[order as usize],
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
         Show(column) => t.columns[column],
+        MoreColumns => t.more_columns,
         As(look) => t.looks[look as usize],
         Preview => t.preview,
         FilterBar => t.filter_bar,
+        OnTop => t.on_top,
         FullScreen => t.full_screen,
         Search => t.go_search,
         Help => t.help,
+        Options => t.options,
+        Drives => t.drives,
+        Web => t.web_line,
+        Shortcuts => t.shortcuts,
         About => t.about,
-        NewWindow => t.another_window,
+        NewWindow => t.new_window,
+        Tab(how) => t.tabs[how as usize],
+        Export => t.export,
+        StopExport => t.stop_export,
+        OpenList => t.open_list,
         Exit => t.exit,
         Type(typing) => match typing {
             Typing::Undo => t.undo,
@@ -413,80 +505,43 @@ fn label(t: &Text, command: Command) -> &'static str {
         },
         Colors(theme) => t.themes[theme as usize],
         Command::Text(zoom) => t.zooms[zoom as usize],
-        Command::Icon => t.tastes[1],
+        Command::Taste(taste) => t.tastes[taste as usize],
+        Command::Units(units) => t.units[units as usize],
         HotKey => t.key_menu,
         Without => t.without_open,
         Latest => t.latest,
     }
 }
 
-/// O atalho, escrito como nos menus do Windows. Quem o reconhece é `keys_of`.
-fn keys(command: Command) -> &'static str {
-    match command {
-        Act(Action::Open) => "Enter",
-        Act(Action::Reveal) => "Ctrl+Enter",
-        Act(Action::Cut) | Type(Typing::Cut) => "Ctrl+X",
-        Act(Action::Copy) | Type(Typing::Copy) => "Ctrl+C",
-        Act(Action::CopyPath) => "Ctrl+Shift+C",
-        Act(Action::Rename) => "F2",
-        Act(Action::Delete) | Type(Typing::Clear) => "Del",
-        Act(Action::Erase) => "Shift+Del",
-        Act(Action::Properties) => "Alt+Enter",
-        SelectAll | Type(Typing::All) => "Ctrl+A",
-        Type(Typing::Undo) => "Ctrl+Z",
-        Type(Typing::Paste) => "Ctrl+V",
-        Only(kind) => {
-            const DIGITS: [&str; 9] = [
-                "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8",
-                "Ctrl+9",
-            ];
-            DIGITS.get(filter_place(kind)).copied().unwrap_or_default()
+/// Todos os que podem ter uma tecla, na ordem dos menus.
+pub fn places(t: &Text) -> Vec<Place<Command>> {
+    fn walk(t: &Text, entries: &[Entry], path: &str, all: &mut Vec<Place<Command>>) {
+        for entry in entries {
+            match entry {
+                Line => {}
+                Item(command) => all.push(Place {
+                    command: *command,
+                    name: plain(label(t, *command)),
+                    path: path.to_owned(),
+                }),
+                Sub(sub) => {
+                    let (title, _, inside) = about(t, *sub);
+                    walk(t, inside, &format!("{path} › {}", plain(title)), all);
+                }
+            }
         }
-        Compare(manner) => match manner {
-            Manner::Case => "Ctrl+I",
-            Manner::Accents => "Ctrl+M",
-            Manner::Words => "Ctrl+Shift+B",
-            Manner::Path => "Ctrl+U",
-            Manner::Regex => "Ctrl+R",
-        },
-        AddFavorite | RemoveFavorite => "Ctrl+D",
-        As(Look::Details) => "Ctrl+Shift+6",
-        As(Look::Medium) => "Ctrl+Shift+3",
-        As(Look::Large) => "Ctrl+Shift+2",
-        As(Look::Huge) => "Ctrl+Shift+1",
-        Preview => "Ctrl+Shift+P",
-        FullScreen => "F11",
-        Search => "Ctrl+F",
-        Latest => "Ctrl+J",
-        Help => "F1",
-        NewWindow => "Ctrl+N",
-        Exit => "Alt+F4",
-        Command::Text(Zoom::Larger) => "Ctrl++",
-        Command::Text(Zoom::Smaller) => "Ctrl+-",
-        Command::Text(Zoom::Normal) => "Ctrl+0",
-        _ => "",
     }
-}
-
-/// O comando de uma combinação, escrita do mesmo jeito que no menu. As que mudam com o que está em foco, como o Ctrl+C, ficam com quem sabe disso.
-pub fn command_of(pressed: &str) -> Option<Command> {
-    // Os comandos sem tecla também têm o texto vazio.
-    if pressed.is_empty() {
-        return None;
+    let mut all = Vec::new();
+    for (at, (title, entries)) in t.bar.into_iter().zip(BAR).enumerate() {
+        // O resto deste menu são os favoritos da pessoa.
+        let entries = if at == FAVORITES_IN_BAR {
+            &[Item(AddFavorite), Item(Organize)]
+        } else {
+            entries
+        };
+        walk(t, entries, &plain(title), &mut all);
     }
-    let pressed = if pressed == "Ctrl+=" {
-        "Ctrl++"
-    } else {
-        pressed
-    };
-    let all = BAR
-        .iter()
-        .copied()
-        .chain([COMPARING, TEXTS, &[Item(AddFavorite)]]);
-    all.flatten().find_map(|entry| match entry {
-        Item(command) if keys(*command) == pressed => Some(*command),
-        _ => None,
-    })
+    all
 }
 
 /// Os comandos que valem um por vez ganham uma bolinha, e os que se liga e desliga, um visto.
@@ -497,6 +552,7 @@ fn mark(command: Command) -> Mark {
         | Sort(_)
         | Descending(_)
         | Command::Favorite(_)
+        | Command::Units(_)
         | Colors(_)
         | As(_) => Mark::Dot,
         Show(_)
@@ -504,9 +560,11 @@ fn mark(command: Command) -> Mark {
         | Compare(_)
         | Preview
         | FilterBar
+        | OnTop
         | FullScreen
         | KeepHistory
-        | Command::Icon => Mark::Check,
+        | KeepRuns
+        | Command::Taste(_) => Mark::Check,
         _ => Mark::Never,
     }
 }
@@ -520,6 +578,29 @@ pub fn name_pieces() -> Vec<Piece> {
         ..Piece::default()
     };
     (0..count).map(piece).collect()
+}
+
+/// As pastas em que um favorito pode ficar: fora de todas, em cada uma das que existem e numa nova.
+pub fn homes(folders: &[String], now: &str) -> Vec<Piece> {
+    let t = text();
+    let count = folders.len();
+    let piece = |at: usize, label: String, mark| Piece {
+        label,
+        mark,
+        then: Then::Do(Command::File(at)),
+        ..Piece::default()
+    };
+    let mut out = vec![Piece {
+        is_on: now.is_empty(),
+        ..piece(0, t.no_folder.to_owned(), Mark::Dot)
+    }];
+    out.extend(folders.iter().enumerate().map(|(at, folder)| Piece {
+        is_on: folder == now,
+        ..piece(at + 1, as_line(folder), Mark::Dot)
+    }));
+    out.push(Piece::default());
+    out.push(piece(count + 1, t.new_folder.to_owned(), Mark::Never));
+    out
 }
 
 pub fn kind_symbol(kind: Option<Kind>) -> u16 {
@@ -567,6 +648,7 @@ fn symbol(command: Command) -> u16 {
         Only(kind) => kind_symbol(kind),
         AddFavorite => STAR,
         RemoveFavorite => sign::STAR_OFF,
+        Organize => sign::ORGANIZE,
         Repeated => sign::REPEATED,
         Inside => sign::INSIDE,
         Latest => sign::LATEST,
@@ -576,11 +658,25 @@ fn symbol(command: Command) -> u16 {
         As(Look::Huge) => sign::HUGE,
         Preview => sign::PANE,
         FilterBar => sign::FILTER,
+        Command::Taste(Taste::Folders) => sign::TREE,
+        OnTop => sign::PIN,
         FullScreen => sign::FULL_SCREEN,
         Search => LENS,
         Help => sign::HELP,
+        Options => sign::OPTIONS,
+        Drives => sign::DRIVES,
+        Web => super::signs::WEB,
+        Shortcuts => sign::KEYBOARD,
         About => sign::ABOUT,
         NewWindow => sign::NEW_WINDOW,
+        Tab(Tabbing::New) => sign::NEW_TAB,
+        Tab(Tabbing::Close) => sign::CLOSE,
+        Tab(Tabbing::Reopen) => sign::REOPEN,
+        Tab(Tabbing::Next) => sign::FORTH,
+        Tab(Tabbing::Previous) => sign::BACK,
+        Export => sign::EXPORT,
+        StopExport => sign::STOP,
+        OpenList => sign::SAVED,
         Exit => sign::EXIT,
         Type(typing) => match typing {
             Typing::Undo => sign::UNDO,
@@ -599,13 +695,18 @@ fn symbol(command: Command) -> u16 {
         | Compare(_)
         | KeepHistory
         | ClearHistory
+        | KeepRuns
+        | ClearRuns
         | Command::Favorite(_)
         | Sort(_)
         | Descending(_)
         | Show(_)
+        | MoreColumns
         | Colors(_)
-        | Command::Icon
+        | Command::Taste(_)
+        | Command::Units(_)
         | Insert(_)
+        | Command::File(_)
         | HotKey => 0,
     }
 }
@@ -623,13 +724,17 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Accessed => (t.others[1], 0, ACCESSED),
         Sub::Seen => (t.others[2], 0, SEEN),
         Sub::Attributes => (t.others[3], 0, ATTRIBUTES),
-        Sub::History => (t.history, sign::HISTORY, &[]),
+        Sub::History => (t.history, sign::HISTORY, HISTORY),
         Sub::Comparing => (t.comparing, sign::COMPARING, COMPARING),
         Sub::Columns => (t.show_columns, sign::COLUMNS, SHOWN),
         Sub::CopyMore => (t.copy_more, sign::COPY_MORE, COPY_MORE),
         Sub::Theme => (t.theme, sign::THEME, THEMES),
         Sub::Text => (t.text_size, sign::TEXT_SIZE, TEXTS),
+        Sub::List => (t.list, sign::LIST, LIST),
         Sub::Frame => (t.frame, sign::FRAME, FRAME),
+        Sub::Windows => (t.windows, sign::TABS, WINDOWS),
+        // Fica no menu das colunas, que não tem símbolos.
+        Sub::Units => (t.unit, 0, UNITS),
     }
 }
 
@@ -642,6 +747,12 @@ pub fn filters() -> &'static [Entry] {
 pub trait State {
     /// Se o comando pode ser usado agora e se já está valendo.
     fn state(&self, command: Command) -> (bool, bool);
+    /// Se ele existe nesta janela. Um que nunca funcionaria aqui não aparece.
+    fn has(&self, _: Command) -> bool {
+        true
+    }
+    /// A tecla dele, como nos menus.
+    fn keys(&self, command: Command) -> String;
     fn history(&self) -> Vec<String>;
 }
 
@@ -649,7 +760,7 @@ pub fn item(state: &dyn State, command: Command) -> Piece {
     let (can, is_on) = state.state(command);
     Piece {
         label: label(text(), command).to_owned(),
-        keys: keys(command).to_owned(),
+        keys: state.keys(command),
         symbol: symbol(command),
         mark: mark(command),
         is_on,
@@ -660,7 +771,11 @@ pub fn item(state: &dyn State, command: Command) -> Piece {
 }
 
 pub fn pieces(state: &dyn State, entries: &[Entry]) -> Vec<Piece> {
-    let each = entries.iter().map(|entry| match entry {
+    let entries = entries.iter().filter(|entry| match entry {
+        Item(command) => state.has(*command),
+        _ => true,
+    });
+    let each = entries.map(|entry| match entry {
         Line => Piece::default(),
         Item(command) => item(state, *command),
         Sub(sub) => {
@@ -715,16 +830,8 @@ pub fn past(state: &dyn State) -> Vec<Piece> {
         out.push(note(text().no_history, 0));
     }
     out.push(Piece::default());
-    out.extend([KeepHistory, ClearHistory].map(|command| item(state, command)));
+    out.extend(pieces(state, HISTORY));
     out
-}
-
-/// Como o favorito se chama: o nome que a pessoa deu ou a própria busca. Um que é só o filtro tem o nome dele.
-fn favorite_title(t: &Text, this: &Favorite) -> String {
-    let title = [&this.name, &this.search]
-        .into_iter()
-        .find(|s| !s.is_empty());
-    title.map_or_else(|| filter_name(t, this.kind), String::clone)
 }
 
 /// Os favoritos, com os de uma pasta num submenu.
@@ -735,7 +842,8 @@ pub fn starred(state: &dyn State, is_starred: bool, all: Option<Vec<Favorite>>) 
     } else {
         AddFavorite
     };
-    let mut out = vec![item(state, change), Piece::default()];
+    let organize = item(state, Organize);
+    let mut out = vec![item(state, change), organize, Piece::default()];
     let all = match all {
         Some(all) if !all.is_empty() => all,
         Some(_) => {
@@ -752,11 +860,9 @@ pub fn starred(state: &dyn State, is_starred: bool, all: Option<Vec<Favorite>>) 
         let lines = group.iter().map(|this| {
             let command = Command::Favorite(at);
             at += 1;
-            let is_filter_only = this.name.is_empty() && this.search.is_empty();
-            let filter = this.kind.filter(|_| !is_filter_only);
             Piece {
-                label: as_line(&favorite_title(t, this)),
-                keys: filter.map_or_else(String::new, |kind| filter_name(t, Some(kind))),
+                label: as_line(&arrange::title(t, this)),
+                keys: arrange::filter(t, this).unwrap_or_default(),
                 symbol: this.kind.map_or(LENS, |kind| kind_symbol(Some(kind))),
                 ..item(state, command)
             }
@@ -789,6 +895,10 @@ mod tests {
     impl State for Anything {
         fn state(&self, _: Command) -> (bool, bool) {
             (true, false)
+        }
+
+        fn keys(&self, _: Command) -> String {
+            String::new()
         }
 
         fn history(&self) -> Vec<String> {
@@ -898,18 +1008,6 @@ mod tests {
                 assert!(!pieces.windows(2).any(|two| two.iter().all(Piece::is_rule)));
             });
         }
-    }
-
-    #[test]
-    fn tecla_do_menu_leva_ao_comando_dele() {
-        assert_eq!(command_of("Ctrl+3"), Some(Only(Some(Kind::Document))));
-        assert_eq!(command_of("Ctrl+Shift+B"), Some(Compare(Manner::Words)));
-        assert_eq!(command_of("F11"), Some(FullScreen));
-        assert_eq!(command_of("Ctrl+="), Some(Command::Text(Zoom::Larger)));
-        assert_eq!(command_of("Ctrl+D"), Some(AddFavorite));
-        assert_eq!(command_of("Ctrl+Shift+2"), Some(As(Look::Large)));
-        assert_eq!(command_of("Ctrl+Q"), None);
-        assert_eq!(command_of(""), None);
     }
 
     #[test]

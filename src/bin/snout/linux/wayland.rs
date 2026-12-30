@@ -639,7 +639,10 @@ impl Screen for Wayland {
 
     fn title(&mut self, title: &str) {
         title.clone_into(&mut self.title);
-        self.wire.send(self.layers[0].role, 2, &[S(title)]);
+        // Guardada no ícone, a janela não existe para o sistema, e o título vai com ela quando voltar.
+        if self.layers[0].role != 0 {
+            self.wire.send(self.layers[0].role, 2, &[S(title)]);
+        }
     }
 
     fn cursor(&mut self, cursor: Cursor) {
@@ -651,6 +654,7 @@ impl Screen for Wayland {
             let number = match cursor {
                 Cursor::Arrow => 1,
                 Cursor::Text => 9,
+                Cursor::Hand => 4,
                 Cursor::Column => 30,
                 Cursor::Edge(edges) => match edges {
                     1 => 19,
@@ -692,6 +696,8 @@ impl Screen for Wayland {
             Deed::Back => self.wire.send(window, 10, &[]),
             Deed::Fill => self.wire.send(window, 11, &[U(0)]),
             Deed::Unfill => self.wire.send(window, 12, &[]),
+            // Aqui só a pessoa pode pedir isso, no menu que o sistema abre na barra de título.
+            Deed::Top(_) => {}
             Deed::Menu(x, y) => {
                 let args = [U(seat), U(serial), I(x), I(y)];
                 self.wire.send(window, 4, &args);
@@ -838,9 +844,11 @@ impl Screen for Wayland {
         self.source != 0
     }
 
-    fn vanish(&mut self) {
+    fn vanish(&mut self, size: (i32, i32)) {
         self.close(0);
         let surface = std::mem::take(&mut self.layers[0]);
+        self.layers[0].next = size;
+        (self.over, self.cursor) = (None, None);
         for id in [&mut self.fraction, &mut self.decoration] {
             if *id != 0 {
                 self.wire.send(std::mem::take(id), 0, &[]);
@@ -851,16 +859,17 @@ impl Screen for Wayland {
 
     /// Sem a senha, o Wayland não deixa um programa se pôr na frente. Uma janela nova, sim, então a nossa sai e entra de novo, no espaço de trabalho em que a pessoa está.
     fn rise(&mut self, token: Option<String>) -> io::Result<()> {
+        let id = self.layers[0].id;
+        if id == 0 {
+            self.token = token;
+            return self.build();
+        }
         if let Some(token) = token.filter(|_| self.offers.activation != 0) {
-            let id = self.layers[0].id;
             self.wire
                 .send(self.offers.activation, 2, &[S(&token), U(id)]);
             return Ok(());
         }
-        let size = self.layers[0].size;
-        self.vanish();
-        self.layers[0].next = size;
-        (self.over, self.cursor) = (None, None);
+        self.vanish(self.layers[0].size);
         self.build()
     }
 }
@@ -942,6 +951,37 @@ mod tests {
         screen.wire.flush().unwrap();
         let asked = other.read().unwrap();
         assert!(!asked.iter().any(|e| (e.object, e.code) == (source, 2)));
+    }
+
+    /// Guardada no ícone, a janela deixa de existir para o sistema. Um pedido feito em nome dela derrubaria o programa.
+    #[test]
+    fn janela_guardada_nao_pede_nada_e_volta_do_mesmo_tamanho() {
+        let (wire, mut other) = Wire::pair();
+        let (post, _news) = Post::new().unwrap();
+        let mut screen = Wayland::new(wire, post, (800, 600), false);
+        let offers = &mut screen.offers;
+        (offers.compositor, offers.shm, offers.base) = (72, 73, 74);
+        offers.activation = 75;
+        screen.build().unwrap();
+        // Maximizada, ela volta sabendo o tamanho que tinha antes disso.
+        screen.layers[0].size = (1280, 777);
+        screen.wire.flush().unwrap();
+        other.read().unwrap();
+        screen.vanish((640, 480));
+        screen.title("praia - Snout");
+        screen.wire.flush().unwrap();
+        let asked = other.read().unwrap();
+        assert!(asked.iter().all(|event| event.object != 0));
+        assert_eq!(screen.layers[0].id, 0);
+        screen.rise(Some("abc".to_owned())).unwrap();
+        assert_eq!(screen.layers[0].next, (640, 480));
+        screen.wire.flush().unwrap();
+        let role = screen.layers[0].role;
+        let mut asked = other.read().unwrap().into_iter();
+        let title = asked.find(|event| (event.object, event.code) == (role, 2));
+        assert_eq!(title.unwrap().text(), "praia - Snout");
+        // A senha só vale depois do primeiro desenho.
+        assert_eq!(screen.token.as_deref(), Some("abc"));
     }
 
     /// O que levamos passa primeiro por cima da nossa janela. Jogar a oferta fora ali seria desistir dela em nome de todos.
