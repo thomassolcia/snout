@@ -21,7 +21,7 @@ sudo apt install build-essential pkg-config dpkg-dev libfreetype-dev libharfbuzz
 sh empacotar.sh
 ```
 
-Saem dois arquivos, um de pouco mais de 1 MB e outro de 2. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
+Saem dois arquivos, um de 1,4 MB e outro de 2,5. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
 
 ```bash
 sudo apt install ./snout_0.1.0_amd64.deb
@@ -248,6 +248,8 @@ As funções com os arquivos foram conferidas em telas dessas. No sway, um arqui
 A Lixeira foi conferida com o `gio`, a ferramenta do GNOME, que listou e devolveu o que o Snout excluiu, e com três discos à parte: um em ext4, um em FAT32 e um em que a conta não podia criar a Lixeira.
 
 As miniaturas foram conferidas com JPEG, PNG, WebP, GIF, SVG, PDF e um vídeo WebM, e com uma foto estragada, que fica com o símbolo. O nome que o Snout dá a cada uma foi comparado com o que o GLib, do GNOME, daria. Um teste roda um programa dentro da caixa e confere que ele não vê a pasta da pessoa nem a rede.
+
+A leitura das propriedades foi conferida com amostras de cada formato da tabela feitas por outros programas, e a do PDF, dentro da caixa. O que mudou por último é testado com histórias sorteadas, em que o serviço cai e volta no meio, e com o serviço de verdade. Na tela virtual foram vistos o campo, a lista com as mil mudanças, uma pasta fechada para a conta e a lista voltando depois de religar o serviço. Faltou ver um gerenciador de arquivos mostrar o item a partir dela, porque aquela tela não tinha nenhum, e um sistema anterior ao Linux 5.17.
 
 O leitor de tela foi conferido com o Orca 50, lendo no registro dele o que cada tecla fez ele falar, e com a biblioteca que os programas de acessibilidade usam. Ninguém que dependa de um leitor usou o Snout ainda.
 
