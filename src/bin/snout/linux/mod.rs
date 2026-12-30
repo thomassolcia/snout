@@ -16,7 +16,7 @@ mod glance;
 mod gnome;
 mod keys;
 mod letters;
-mod line;
+pub mod line;
 mod makers;
 mod menu;
 mod names;
@@ -207,6 +207,7 @@ pub fn run() -> io::Result<()> {
     let client = Client::start(pipe(), move || bell.ring());
     let mut window = Window::new(client, post.clone(), home, settings)?;
     let mut watch = Watch::default();
+    window.pipe = pipe();
     window.desk = Desk::open();
     if needs_waiter && let Some(desk) = &mut window.desk {
         desk.seek_waiter();

@@ -1,35 +1,33 @@
 //! A lista de achados num arquivo: uma planilha CSV, um caminho por linha ou uma lista que abre de novo.
 //!
-//! Quem escreve é o processo de `picker`, com uma conversa só dele com o serviço. As linhas vão chegando e indo para o disco, então nem a lista inteira do computador passa pela memória da janela, e dá para fechar o Snout no meio.
+//! No Windows quem escreve é o processo de `picker`, e no Linux uma thread à parte da janela, sempre com uma conversa só dela com o serviço. As linhas vão chegando e indo para o disco, então nem a lista inteira do computador passa pela memória da janela, e dá para fechar o Snout no meio.
 //!
 //! As colunas de "Mais colunas" vão junto na planilha. Elas saem de dentro dos arquivos, um por um, e por isso uma lista grande pode levar muitos minutos: a janela acompanha e pode mandar parar.
 
-use crate::format::Local;
-use crate::window::kind_name;
 use snout::attributes::letters;
 use snout::calendar::moment;
 use snout::client::each_piece;
+use snout::command::END;
 use snout::efu;
 use snout::pipe::connect;
+use snout::process;
 use snout::property::{Fact, Value};
-use snout::protocol::{
-    Ask, MAX_REPLY, MAX_ROWS, Reply, Request, Row, Search, read_message, write_message,
-};
+#[cfg(windows)]
+use snout::protocol::{Ask, Request};
+use snout::protocol::{MAX_REPLY, MAX_ROWS, Reply, Row, Search, read_message, write_message};
 use snout::sheet::quoted;
 use snout::sieve;
 use snout::text::{Text, plain, text};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Seek, Write};
 use std::ops::Range;
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
 
-/// Sem esta marca o Excel e o PowerShell trocam os acentos por outras letras.
-const MARK: &[u8] = "\u{feff}".as_bytes();
+/// Sem esta marca o Excel e o PowerShell trocam os acentos por outras letras. No Linux ela só atrapalharia, porque lá todo texto já é assim.
+const MARK: &str = if cfg!(windows) { "\u{feff}" } else { "" };
 /// O serviço troca a numeração dos itens de tempos em tempos, e quem estiver no meio da lista recomeça.
 const TRIES: usize = 3;
 /// De quanto em quanto tempo a janela sabe em que pé está a leitura das colunas.
@@ -43,6 +41,7 @@ pub struct Extra {
 }
 
 /// As colunas do jeito que passam de um processo para o outro, antes da lista. Nem o nome nem o título têm letras de controle.
+#[cfg(windows)]
 pub fn head(extras: &[Extra]) -> Vec<u8> {
     let one = |extra: &Extra| format!("{}\t{}\t", extra.field, extra.title);
     let mut line: String = extras.iter().map(one).collect();
@@ -51,6 +50,7 @@ pub fn head(extras: &[Extra]) -> Vec<u8> {
 }
 
 /// As colunas e a lista que vieram do outro processo.
+#[cfg(windows)]
 pub fn unpack(bytes: &[u8]) -> Option<(Vec<Extra>, List)> {
     let end = bytes.iter().position(|b| *b == b'\n')?;
     let words = std::str::from_utf8(&bytes[..end]).ok()?;
@@ -70,12 +70,57 @@ pub fn unpack(bytes: &[u8]) -> Option<(Vec<Extra>, List)> {
 
 /// O que vai para o arquivo.
 #[derive(Debug, PartialEq)]
+#[cfg_attr(unix, derive(Clone))]
 pub enum List {
     /// Tudo o que esta busca acha.
     Whole(Search),
     These(Vec<Row>),
+    /// A lista que só a janela sabe fazer, porque precisou abrir os arquivos.
+    #[cfg(unix)]
+    Kept(Kept),
 }
 
+/// As linhas de uma lista dessas, guardadas num arquivo desde que se mandou exportar. A pessoa pode buscar outra coisa enquanto escolhe onde salvar.
+#[cfg(unix)]
+#[derive(Clone)]
+pub struct Kept(std::sync::Arc<Mutex<std::sync::mpsc::Receiver<File>>>);
+
+#[cfg(unix)]
+impl Kept {
+    pub fn new(
+        total: u32,
+        rows: impl FnMut(Range<u32>) -> Option<Vec<Row>> + Send + 'static,
+    ) -> Self {
+        let (to, from) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let file = aside(|out| Ok(pour(out, total, rows)?));
+            // Se a pessoa já desistiu, o arquivo some com ele.
+            _ = file.map(|file| to.send(file));
+        });
+        Self(std::sync::Arc::new(Mutex::new(from)))
+    }
+
+    /// Só dá para pegar uma vez.
+    fn take(&self) -> Result<File, Trouble> {
+        self.0.lock().unwrap().recv().map_err(|_| Trouble::Service)
+    }
+}
+
+#[cfg(unix)]
+impl PartialEq for Kept {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[cfg(unix)]
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Kept")
+    }
+}
+
+#[cfg(windows)]
 impl List {
     /// Do jeito que passa de um processo para o outro.
     pub fn pack(self) -> Vec<u8> {
@@ -121,23 +166,34 @@ impl List {
 }
 
 /// Manda `total` linhas como uma [`List::These`], pedindo a `rows` um punhado de cada vez.
+#[cfg(windows)]
 pub fn send(
+    mut to: impl Write,
+    total: u32,
+    rows: impl FnMut(Range<u32>) -> Option<Vec<Row>>,
+) -> io::Result<()> {
+    to.write_all(&[1])?;
+    pour(&mut to, total, rows)?;
+    write_message(&mut to, &Reply::Taken(Vec::new()).encode())
+}
+
+/// Escreve `total` linhas, um punhado de cada vez. Um que não venha quer dizer que a lista mudou no meio.
+fn pour(
     mut to: impl Write,
     total: u32,
     mut rows: impl FnMut(Range<u32>) -> Option<Vec<Row>>,
 ) -> io::Result<()> {
-    to.write_all(&[1])?;
     for start in (0..total).step_by(MAX_ROWS as usize) {
         let piece = rows(start..total.min(start + MAX_ROWS));
         let piece = piece.filter(|rows| !rows.is_empty());
         let piece = piece.ok_or(io::ErrorKind::UnexpectedEof)?;
         write_message(&mut to, &Reply::Taken(piece).encode())?;
     }
-    write_message(&mut to, &Reply::Taken(Vec::new()).encode())
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Format {
+pub enum Format {
     Csv,
     Paths,
     /// A lista de arquivos do Everything.
@@ -145,8 +201,22 @@ enum Format {
 }
 
 impl Format {
+    /// Na ordem em que são oferecidos. O primeiro é o que já vem escolhido.
+    #[cfg(unix)]
+    pub const ALL: [Self; 3] = [Self::Csv, Self::Paths, Self::Efu];
+
+    /// A extensão dos arquivos dele e o nome que aparece na escolha.
+    #[cfg(unix)]
+    pub fn words(self, t: &Text) -> (&'static str, &'static str) {
+        match self {
+            Self::Csv => ("csv", t.export_sheet),
+            Self::Paths => ("txt", t.export_paths),
+            Self::Efu => (efu::EXTENSION, t.export_efu),
+        }
+    }
+
     /// Quem escolhe é o nome do arquivo. A janela do Windows já troca a extensão junto com o tipo.
-    fn of(path: &Path) -> Self {
+    pub fn of(path: &Path) -> Self {
         let is = |end| {
             path.extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case(end))
@@ -181,7 +251,7 @@ impl<W: Write> Sheet<W> {
         if format == Format::Efu {
             write!(out, "{}\r\n", efu::HEADER)?;
         } else {
-            out.write_all(MARK)?;
+            out.write_all(MARK.as_bytes())?;
         }
         let mut sheet = Self {
             out,
@@ -199,7 +269,7 @@ impl<W: Write> Sheet<W> {
 
     fn line(&mut self, cells: &[String]) -> io::Result<()> {
         let cells: Vec<String> = cells.iter().map(|c| quoted(c, self.between)).collect();
-        write!(self.out, "{}\r\n", cells.join(self.between))
+        write!(self.out, "{}{END}", cells.join(self.between))
     }
 
     /// Mais um item, com o que ele tem em cada coluna a mais.
@@ -211,7 +281,14 @@ impl<W: Write> Sheet<W> {
         self.count += 1;
         let words = |raw: &[u8]| String::from_utf8_lossy(raw).into_owned();
         match self.format {
-            Format::Paths => write!(self.out, "{}\r\n", words(&row.path())),
+            // No Linux um nome são bytes, que podem não formar texto, e trocar um deles levaria a outro arquivo.
+            #[cfg(unix)]
+            Format::Paths => {
+                self.out.write_all(&row.path())?;
+                self.out.write_all(END.as_bytes())
+            }
+            #[cfg(windows)]
+            Format::Paths => write!(self.out, "{}{END}", words(&row.path())),
             Format::Efu => self.out.write_all(efu::line(row).as_bytes()),
             Format::Csv => {
                 let mut cells = vec![
@@ -231,6 +308,26 @@ impl<W: Write> Sheet<W> {
             }
         }
     }
+}
+
+#[cfg(windows)]
+use crate::window::kind_name;
+
+#[cfg(unix)]
+fn kind_name(row: &Row) -> String {
+    crate::linux::line::kind(row)
+}
+
+/// O que a planilha de cada região espera entre uma coluna e outra.
+#[cfg(windows)]
+fn between() -> &'static str {
+    &crate::format::Local::current().list
+}
+
+/// O Linux não tem onde perguntar isso. Quem usa a vírgula nos decimais separa as colunas com ponto e vírgula.
+#[cfg(unix)]
+fn between() -> &'static str {
+    if text().decimal == "," { ";" } else { "," }
 }
 
 /// O que vai na célula: o mesmo que a janela mostra, com as datas como a da coluna de sempre.
@@ -261,6 +358,7 @@ impl From<io::Error> for Trouble {
 /// Guarda a lista em `path` e devolve quantos itens foram. O arquivo só aparece com esse nome depois de inteiro, e o que houver nele até lá continua como estava. Enquanto as colunas a mais são lidas, `tell` recebe de tempos em tempos quantos itens já foram e responde se é para parar.
 pub fn save(
     path: &Path,
+    format: Format,
     extras: &[Extra],
     list: &List,
     pipe: &str,
@@ -276,7 +374,7 @@ pub fn save(
     let draft = PathBuf::from(name);
     let mut result = Err(Trouble::Service);
     for _ in 0..TRIES {
-        result = write(&draft, Format::of(path), extras, list, pipe, tell);
+        result = write(&draft, format, extras, list, pipe, tell);
         if !matches!(result, Err(Trouble::Service)) {
             break;
         }
@@ -300,13 +398,18 @@ fn write(
     tell: &(dyn Fn(usize) -> bool + Sync),
 ) -> Result<usize, Trouble> {
     let out = BufWriter::new(File::create(draft)?);
-    let mut sheet = Sheet::new(out, format, &Local::current().list, text(), extras)?;
+    let mut sheet = Sheet::new(out, format, between(), text(), extras)?;
     if format == Format::Csv && !extras.is_empty() {
         let aside;
         let rows: &mut dyn Iterator<Item = Row> = match list {
             List::These(rows) => &mut rows.iter().cloned(),
             List::Whole(search) => {
                 aside = set_aside(search, pipe)?;
+                &mut back(aside)
+            }
+            #[cfg(unix)]
+            List::Kept(kept) => {
+                aside = kept.take()?;
                 &mut back(aside)
             }
         };
@@ -329,6 +432,13 @@ fn each(
     let search = match list {
         List::These(rows) => return Ok(see(rows)?),
         List::Whole(search) => search.clone(),
+        #[cfg(unix)]
+        List::Kept(kept) => {
+            for row in back(kept.take()?) {
+                see(&[row])?;
+            }
+            return Ok(());
+        }
     };
     let mut trouble = Ok(());
     let see = |rows: &[Row]| {
@@ -341,28 +451,55 @@ fn each(
     Ok(trouble?)
 }
 
-/// Deixa as linhas da busca num arquivo que some sozinho ao ser fechado. Ler as colunas demora, e o serviço não guarda a lista por tanto tempo.
+/// Deixa as linhas da busca à parte. Ler as colunas demora, e o serviço não guarda a lista por tanto tempo.
 fn set_aside(search: &Search, pipe: &str) -> Result<File, Trouble> {
+    aside(|to| {
+        each(&List::Whole(search.clone()), pipe, |rows| {
+            write_message(&mut *to, &Reply::Taken(rows.to_vec()).encode())
+        })
+    })
+}
+
+/// Um arquivo que some sozinho ao ser fechado, com o que `fill` escrever nele.
+fn aside(fill: impl FnOnce(&mut BufWriter<&File>) -> Result<(), Trouble>) -> Result<File, Trouble> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     let name = format!("snout-lista-{}-{number}.tmp", std::process::id());
-    let file = File::options()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
-        .open(std::env::temp_dir().join(name))?;
+    let file = passing(&name)?;
     let mut to = BufWriter::new(&file);
-    each(&List::Whole(search.clone()), pipe, |rows| {
-        write_message(&mut to, &Reply::Taken(rows.to_vec()).encode())
-    })?;
+    fill(&mut to)?;
     to.flush()?;
     drop(to);
     (&file).rewind()?;
     Ok(file)
 }
 
-/// As linhas que [`set_aside`] deixou.
+#[cfg(windows)]
+fn passing(name: &str) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+    let mut how = File::options();
+    let how = how.read(true).write(true).create_new(true);
+    let how = how.custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+    how.open(std::env::temp_dir().join(name))
+}
+
+/// Já sai da pasta ao nascer, e só quem o abriu o vê. O `/tmp` de muitos sistemas fica na memória, e uma lista grande a encheria.
+#[cfg(unix)]
+fn passing(name: &str) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut how = File::options();
+    how.read(true).write(true).create_new(true).mode(0o600);
+    let open = |folder: &Path| {
+        let path = folder.join(name);
+        let file = how.open(&path)?;
+        std::fs::remove_file(&path)?;
+        Ok(file)
+    };
+    open(Path::new("/var/tmp")).or_else(|_: io::Error| open(&std::env::temp_dir()))
+}
+
+/// As linhas que [`aside`] deixou.
 fn back(file: File) -> impl Iterator<Item = Row> {
     let mut from = BufReader::new(file);
     let next = move || match Reply::decode(&read_message(&mut from, MAX_REPLY).ok()??)? {
@@ -379,7 +516,7 @@ fn look_up(
     rows: &mut dyn Iterator<Item = Row>,
     tell: &(dyn Fn(usize) -> bool + Sync),
 ) -> Result<(), Trouble> {
-    let program = std::env::current_exe()?;
+    let program = process::own()?;
     let fields: Vec<String> = extras.iter().map(|extra| extra.field.clone()).collect();
     let (done, last) = (AtomicUsize::new(0), Mutex::new(Instant::now()));
     let (is_stopped, is_broken) = (AtomicBool::new(false), AtomicBool::new(false));
@@ -417,6 +554,7 @@ fn look_up(
 mod tests {
     use super::*;
     use snout::property;
+    use snout::slash::SLASH;
     use snout::text::BOTH;
 
     fn row(folder: &str, name: &str, size: u64) -> Row {
@@ -429,7 +567,7 @@ mod tests {
     }
 
     fn save(path: &Path, list: &List, pipe: &str) -> Result<usize, Trouble> {
-        super::save(path, &[], list, pipe, &|_| false)
+        super::save(path, Format::of(path), &[], list, pipe, &|_| false)
     }
 
     fn extras(all: &[(&str, &str)]) -> Vec<Extra> {
@@ -450,9 +588,10 @@ mod tests {
             rows.iter().filter(|r| !r.name.is_empty()).count()
         );
         let text = String::from_utf8(sheet.out).unwrap();
-        text.strip_prefix('\u{feff}').unwrap().to_owned()
+        text.strip_prefix(MARK).unwrap().replace(END, "\r\n")
     }
 
+    #[cfg(windows)]
     #[test]
     fn lista_passa_inteira_de_um_processo_ao_outro() {
         let rows = |n: usize| (0..n).map(|i| row(r"C:\ação", &format!("{i}.txt"), i as u64));
@@ -481,6 +620,7 @@ mod tests {
         assert_eq!(List::unpack(&[0, 9]), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn colunas_vao_na_frente_da_lista() {
         let list = || List::These(vec![row(r"C:\a", "1.txt", 1)]);
@@ -514,13 +654,14 @@ mod tests {
     }
 
     /// Nenhuma destas colunas precisa abrir os arquivos, que nem existem: a primeira vem do registro, e um texto não tem artista.
+    #[cfg(windows)]
     #[test]
     fn planilha_leva_as_colunas_a_mais() {
         let folder = std::env::temp_dir().join(format!("snout-colunas-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let (from, path) = (folder.join("lista.efu"), folder.join("saída.csv"));
         let count = 700;
-        let line = |i| format!("X:\\não existe\\{i:03}.txt,{i}\r\n");
+        let line = |i| format!("X:{SLASH}não existe{SLASH}{i:03}.txt,{i}\r\n");
         let lines: String = (0..count).map(line).collect();
         std::fs::write(&from, format!("Filename,Size\r\n{lines}")).unwrap();
         let saved = snout::saved::Saved::open(&from).unwrap();
@@ -537,9 +678,10 @@ mod tests {
             Row::default(),
             row(r"X:\a", "2.txt", 2),
         ]);
-        let between = &*Local::current().list;
+        let between = between();
         for (list, wanted) in [(&whole, count), (&these, 2)] {
-            let done = super::save(&path, &more, list, saved.pipe(), &|_| false).unwrap();
+            let done =
+                super::save(&path, Format::Csv, &more, list, saved.pipe(), &|_| false).unwrap();
             assert_eq!(done, wanted);
             let sheet = std::fs::read_to_string(&path).unwrap();
             let mut lines = sheet.trim_start_matches('\u{feff}').lines();
@@ -552,7 +694,10 @@ mod tests {
         }
         // Nos outros formatos não há onde pôr colunas.
         let paths = folder.join("saída.txt");
-        super::save(&paths, &more, &these, saved.pipe(), &|_| true).unwrap();
+        super::save(&paths, Format::Paths, &more, &these, saved.pipe(), &|_| {
+            true
+        })
+        .unwrap();
         assert_eq!(std::fs::read_to_string(&paths).unwrap().lines().count(), 2);
 
         // Quem manda parar fica com o que já tinha.
@@ -563,13 +708,63 @@ mod tests {
             heard.lock().unwrap().push(done);
             true
         };
-        let stopped = super::save(&path, &more, &endless, saved.pipe(), &tell);
+        let stopped = super::save(&path, Format::Csv, &more, &endless, saved.pipe(), &tell);
         assert!(matches!(stopped, Err(Trouble::Stopped)), "{stopped:?}");
         assert!(matches!(heard.lock().unwrap()[..], [1..300_000]));
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 3);
         drop(saved);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A lista que a janela fez é guardada na hora, e o que ela mostrar depois não muda o arquivo.
+    #[cfg(unix)]
+    #[test]
+    fn lista_da_janela_sai_como_estava_ao_exportar() {
+        let folder = std::env::temp_dir().join(format!("snout-guardada-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("lista.txt");
+        let rows = |range: Range<u32>| {
+            let one = |at| row("/a", &format!("{at}.txt"), 1);
+            Some(range.map(one).collect::<Vec<_>>())
+        };
+        let kept = List::Kept(Kept::new(700, rows));
+        assert_eq!(save(&path, &kept, "").unwrap(), 700);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("/a/0.txt\n/a/1.txt\n") && text.ends_with("/a/699.txt\n"));
+        assert_eq!(text.lines().count(), 700);
+        // As colunas a mais também saem dela.
+        let sheet = folder.join("lista.csv");
+        let kept = List::Kept(Kept::new(300, rows));
+        let more = extras(&[(property::RUNS, "Aberturas")]);
+        let done = super::save(&sheet, Format::Csv, &more, &kept, "", &|_| false);
+        assert_eq!(done.unwrap(), 300);
+        let text = std::fs::read_to_string(&sheet).unwrap();
+        assert!(
+            text.lines().next().unwrap().ends_with("Aberturas"),
+            "{text}"
+        );
+        // A lista mudou no meio, e metade dela não pode passar por inteira.
+        let half = move |range: Range<u32>| (range.start == 0).then(|| rows(range)).flatten();
+        let kept = List::Kept(Kept::new(700, half));
+        let done = save(&folder.join("outra.txt"), &kept, "");
+        assert!(matches!(done, Err(Trouble::Service)), "{done:?}");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Um nome que não é texto continua levando ao arquivo dele.
+    #[cfg(unix)]
+    #[test]
+    fn caminho_que_nao_e_texto_sai_como_e() {
+        let odd = Row {
+            name: b"a\xff.txt".to_vec(),
+            folder: b"/a".to_vec(),
+            ..Row::default()
+        };
+        let mut sheet = Sheet::new(Vec::new(), Format::Paths, ";", text(), &[]).unwrap();
+        sheet.put(&odd, Vec::new()).unwrap();
+        assert_eq!(sheet.out, b"/a/a\xff.txt\n");
     }
 
     #[test]
@@ -612,7 +807,9 @@ mod tests {
             row("", "D:", 9),
         ];
         let text = written(Format::Paths, ";", BOTH[0], &rows);
-        assert_eq!(text, "C:\\a\\ação; 1.txt\r\nD:\\\r\n");
+        let paths = rows.map(|row| String::from_utf8(row.path()).unwrap());
+        assert!(paths[0].ends_with("ação; 1.txt"));
+        assert_eq!(text, format!("{}\r\n{}\r\n", paths[0], paths[2]));
     }
 
     #[test]
@@ -646,7 +843,9 @@ mod tests {
         let names = || {
             let all = std::fs::read_dir(&folder).unwrap();
             let names = all.map(|e| e.unwrap().file_name().into_string().unwrap());
-            names.collect::<Vec<_>>()
+            let mut names: Vec<_> = names.collect();
+            names.sort();
+            names
         };
 
         // Sem serviço nenhum neste canal.
@@ -662,20 +861,20 @@ mod tests {
         let these = List::These(vec![row(r"C:\a", "1.txt", 1), row(r"C:\a", "2.txt", 2)]);
         assert_eq!(save(&path, &these, nowhere).unwrap(), 2);
         let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text, "\u{feff}C:\\a\\1.txt\r\nC:\\a\\2.txt\r\n");
+        let lines = ["1.txt", "2.txt"].map(|name| format!(r"C:\a{SLASH}{name}{END}"));
+        assert_eq!(text, format!("{MARK}{}", lines.concat()));
         assert_eq!(names(), ["lista.txt"]);
 
         // Outro programa está com ele aberto, e isso aparece antes de se falar com o serviço.
-        let busy = File::options()
-            .read(true)
-            .share_mode(0)
-            .open(&path)
-            .unwrap();
-        assert!(matches!(
-            save(&path, &whole, nowhere),
-            Err(Trouble::File(_))
-        ));
-        drop(busy);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut how = File::options();
+            let busy = how.read(true).share_mode(0).open(&path).unwrap();
+            let done = save(&path, &whole, nowhere);
+            assert!(matches!(done, Err(Trouble::File(_))));
+            drop(busy);
+        }
 
         // Uma pasta no lugar do arquivo não some, e o rascunho não fica para trás.
         let taken = folder.join("pasta.csv");

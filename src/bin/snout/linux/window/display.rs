@@ -66,7 +66,10 @@ impl Window {
 
     /// Quem esconde o rodapé ainda o vê enquanto há um aviso nele, porque é só ali que o Snout conta que uma cópia terminou ou quanto falta.
     pub fn shows_foot(&self) -> bool {
-        self.tastes.has(Taste::Foot) || self.said.is_some() || self.progress().is_some()
+        self.tastes.has(Taste::Foot)
+            || self.said.is_some()
+            || self.progress().is_some()
+            || self.leaving.is_some()
     }
 
     /// Se este clique abre alguma coisa. Com Ctrl ou Shift, um clique está escolhendo vários.

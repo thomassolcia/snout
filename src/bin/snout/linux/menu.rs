@@ -103,6 +103,9 @@ pub enum Command {
     Shortcuts,
     About,
     NewWindow,
+    /// Guarda a lista num arquivo, e larga no meio a que está lendo colunas.
+    Export,
+    StopExport,
     Exit,
     /// O que se faz com o texto do campo.
     Type(Typing),
@@ -171,6 +174,9 @@ const FILE: &[Entry] = &[
     Line,
     Item(Halt),
     Item(NewWindow),
+    Line,
+    Item(Export),
+    Item(StopExport),
     Line,
     Item(Options),
     Item(Exit),
@@ -284,6 +290,8 @@ pub const BACKGROUND: &[Entry] = &[
     Sub(Sub::Sort),
     Sub(Sub::Filter),
     Sub(Sub::Columns),
+    Line,
+    Item(Export),
 ];
 pub const WRITING: &[Entry] = &[
     Item(Type(Typing::Undo)),
@@ -459,6 +467,8 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Shortcuts => t.shortcuts,
         About => t.about,
         NewWindow => t.another_window,
+        Export => t.export,
+        StopExport => t.stop_export,
         Exit => t.exit,
         Type(typing) => match typing {
             Typing::Undo => t.undo,
@@ -607,6 +617,8 @@ fn symbol(command: Command) -> u16 {
         Shortcuts => sign::KEYBOARD,
         About => sign::ABOUT,
         NewWindow => sign::NEW_WINDOW,
+        Export => sign::EXPORT,
+        StopExport => sign::STOP,
         Exit => sign::EXIT,
         Type(typing) => match typing {
             Typing::Undo => sign::UNDO,

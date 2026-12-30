@@ -2,7 +2,7 @@
 
 use super::super::carry::{Clash, Job, Meter, Outcome, Reply};
 use super::super::dates::{self, Dates};
-use super::super::desk::Errand;
+use super::super::desk::{self, Errand};
 use super::super::form::{Form, Input, Item, List, Part, Purpose};
 use super::super::names;
 use super::super::panel::Place;
@@ -23,16 +23,26 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
-/// Uma pasta escrita à mão. Só vale a que existe, contada a partir da raiz ou da pasta pessoal.
-fn typed_folder(text: &str) -> Option<PathBuf> {
+/// Um caminho escrito à mão, contado a partir da raiz ou da pasta pessoal.
+fn typed_path(text: &str) -> PathBuf {
     let text = text.trim();
-    let path = match text.strip_prefix('~') {
+    match text.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
             home().join(rest.trim_start_matches('/'))
         }
         _ => PathBuf::from(text),
-    };
+    }
+}
+
+/// Só vale a pasta que existe.
+fn typed_folder(text: &str) -> Option<PathBuf> {
+    let path = typed_path(text);
     (path.is_absolute() && path.is_dir()).then_some(path)
+}
+
+/// Só vale um arquivo numa pasta que existe.
+fn typed_file(text: &str) -> Option<PathBuf> {
+    Some(typed_path(text)).filter(|path| export::suits(path))
 }
 
 /// Quais programas têm o que se escreveu no nome, sem ligar para maiúsculas nem acentos.
@@ -72,6 +82,18 @@ impl Window {
             return;
         };
         match &form.purpose {
+            Purpose::Into(Errand::Save(_)) => {
+                let (t, is_empty) = (text(), form.text(0).trim().is_empty());
+                let path = typed_file(form.text(0));
+                form.can = path.is_some();
+                let line = match path {
+                    // Quem escreve o nome aqui não passou por nenhuma tela que avisasse disso.
+                    Some(path) if path.exists() => t.export_over,
+                    None if !is_empty => t.export_wrong,
+                    _ => "",
+                };
+                form.news = (line.to_owned(), !line.is_empty());
+            }
             Purpose::Into(_) => {
                 let is_empty = form.text(0).trim().is_empty();
                 form.can = typed_folder(form.text(0)).is_some();
@@ -142,8 +164,8 @@ impl Window {
             Answer::Unset => self.unset_shortcut(),
             Answer::Restore => self.restore_shortcut(),
             Answer::Give => {
-                // O que está na tela pode ser de antes da última letra.
-                if self.recheck.is_some() {
+                // O que está na tela pode ser de antes da última letra, e uma pasta pode ter sumido desde então.
+                if self.recheck.is_some() || matches!(form.purpose, Purpose::Into(_)) {
                     self.check_form();
                 }
                 // Esta continua aberta, para a pessoa ver mais de um.
@@ -172,7 +194,11 @@ impl Window {
         let [written, second] = [0, 1].map(|at| form.text(at).to_owned());
         match form.purpose {
             Purpose::Into(errand) => {
-                if let Some(folder) = typed_folder(&written) {
+                let found = match errand {
+                    Errand::Save(_) => typed_file(&written),
+                    _ => typed_folder(&written),
+                };
+                if let Some(folder) = found {
                     self.found_folder(errand, folder);
                 }
             }
@@ -419,27 +445,41 @@ impl Window {
     /// Pergunta a pasta a quem o sistema tem para isso.
     pub(super) fn ask_folder(&mut self, errand: Errand) {
         let (title, label) = errand.words();
-        let start = self.last_folder.clone();
-        let start = start.filter(|folder| folder.is_dir()).unwrap_or_else(home);
+        let start = self.first_folder(&errand);
         let left = match &mut self.desk {
-            Some(desk) => desk.seek_folder([&title, label], &start, errand),
+            Some(desk) => desk.seek([&title, label], &start, errand),
             None => Some(Told::Unasked(errand)),
         };
         left.into_iter().for_each(|told| self.hear(told));
     }
 
-    /// Ninguém pergunta por nós, e então a pasta é escrita aqui.
+    /// Onde a escolha começa: na pasta da vez anterior, se ela ainda existir.
+    fn first_folder(&self, errand: &Errand) -> PathBuf {
+        let last = match errand {
+            Errand::Save(_) => &self.list_folder,
+            _ => &self.last_folder,
+        };
+        let last = last.clone().filter(|folder| folder.is_dir());
+        last.unwrap_or_else(home)
+    }
+
+    /// Ninguém pergunta por nós, e então o caminho é escrito aqui.
     pub(super) fn type_folder(&mut self, errand: Errand) {
         let t = text();
         let (title, label) = errand.words();
-        let start = self.last_folder.clone().unwrap_or_else(home);
+        let mut start = self.first_folder(&errand);
+        let mut name = t.folder;
+        if let Errand::Save(_) = errand {
+            start.push(desk::file_name());
+            name = t.export_file;
+        }
         let start = line::shown(std::os::unix::ffi::OsStrExt::as_bytes(start.as_os_str()));
         self.show_form(Form {
             purpose: Purpose::Into(errand),
             title,
             wide: PANEL_SIZE.0,
             parts: vec![Part::Input(0), Part::News],
-            inputs: vec![Input::new(t.folder, start)],
+            inputs: vec![Input::new(name, start)],
             checks: Vec::new(),
             list: List::default(),
             news: (String::new(), false),
@@ -454,6 +494,7 @@ impl Window {
     pub(super) fn found_folder(&mut self, errand: Errand, folder: PathBuf) {
         match errand {
             Errand::LeaveOut => self.leave_out(&folder),
+            Errand::Save(parcel) => self.save_list(*parcel, folder),
             Errand::Carry { rows, is_move } => {
                 self.last_folder = Some(folder.clone());
                 let rows = actions::outermost(&rows).into_iter().cloned().collect();

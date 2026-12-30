@@ -84,7 +84,7 @@ pub fn kind_of(row: &Row) -> Kind {
     Kind::of(row.is_dir, &folded(ending(row)))
 }
 
-fn kind(row: &Row) -> String {
+pub fn kind(row: &Row) -> String {
     let shown = String::from_utf8_lossy(ending(row)).to_uppercase();
     let name = text().kinds[kind_of(row) as usize].replace('*', &shown);
     let mut letters = name.trim().chars();

@@ -2,6 +2,7 @@
 
 mod combo;
 mod display;
+mod export;
 mod forms;
 mod grid;
 mod hints;
@@ -46,6 +47,8 @@ use crate::favorites::{self, Change, Favorite, Lost};
 use crate::history::{self, Trail};
 use crate::tastes::{NORMAL, Taste, Tastes, next_size};
 use crate::thumbs::Thumbs;
+use export::Leaving;
+pub use export::Parcel;
 use forms::Carrying;
 use grid::Tip;
 use hints::Hints;
@@ -64,7 +67,7 @@ use snout::kind::Kind;
 use snout::lists;
 use snout::local::{Parts, divide};
 use snout::palette::Theme;
-use snout::protocol::{Row, Search};
+use snout::protocol::{PIPE, Row, Search};
 use snout::runs;
 use snout::search::{Order, Query};
 use snout::terms::{self, What};
@@ -190,6 +193,8 @@ struct Click {
 pub struct Window {
     pub post: Post,
     client: Client,
+    /// Por onde quem trabalha fora da janela fala com o serviço.
+    pub pipe: String,
     /// Onde ficam as preferências.
     home: String,
     pub letters: RefCell<Letters>,
@@ -292,8 +297,10 @@ pub struct Window {
     under: Vec<Panel>,
     hints: Hints,
     carrying: Option<Carrying>,
-    /// A última pasta que a pessoa escolheu, de onde a próxima escolha começa.
+    /// A última pasta que a pessoa escolheu, de onde a próxima escolha começa. A das listas exportadas não tem a ver com a das cópias.
     last_folder: Option<PathBuf>,
+    list_folder: Option<PathBuf>,
+    leaving: Option<Arc<Leaving>>,
 }
 
 impl State for Window {
@@ -314,6 +321,11 @@ impl State for Window {
             Command::Act(_) => (!self.choice.is_empty(), false),
             Command::Halt => (self.is_carrying(), false),
             Command::SelectAll | Command::Invert => (self.view.total > 0, false),
+            Command::Export => (self.view.total > 0 && self.leaving.is_none(), false),
+            Command::StopExport => {
+                let can = self.leaving.as_ref().is_some_and(|now| now.can_stop());
+                (can, false)
+            }
             Command::Only(kind) => (true, self.kind == kind),
             Command::Limit(what, at) => {
                 let term = menu::limit(text(), what, at).1;
@@ -397,6 +409,7 @@ impl Window {
         let mut this = Self {
             post,
             client,
+            pipe: PIPE.to_owned(),
             letters: RefCell::new(Letters::open(FONTS)?),
             keys: Keys::new(),
             tastes: Tastes::load(&home),
@@ -470,6 +483,8 @@ impl Window {
             hints: Hints::default(),
             carrying: None,
             last_folder: None,
+            list_folder: None,
+            leaving: None,
             settings,
             home,
         };
@@ -702,7 +717,7 @@ impl Window {
         if let Some((line, _)) = &self.said {
             return line.clone();
         }
-        if let Some(line) = self.progress() {
+        if let Some(line) = self.progress().or_else(|| self.exporting()) {
             return line;
         }
         let view = &self.view;
@@ -1036,6 +1051,8 @@ impl Window {
         match command {
             Command::Act(action) => self.act(action),
             Command::Halt => self.halt(),
+            Command::Export => self.export(),
+            Command::StopExport => self.stop_exporting(),
             Command::SelectAll | Command::Invert => {
                 // Com uma busca a caminho, o que está na tela ainda é da anterior.
                 if self.view.total > 0 && self.view.serial == self.serial {
@@ -1291,6 +1308,7 @@ impl Window {
             News::Carrying => self.is_dirty = true,
             News::Carried(reply) => self.carried(reply),
             News::Renamed(reply) => self.renamed(reply),
+            News::Exported(done) => self.exported(done),
             News::Latest(serial, told) => self.told_latest(serial, told),
             News::Unopened(name) => self.unopened(&text().unopened.replace('*', &name)),
         }

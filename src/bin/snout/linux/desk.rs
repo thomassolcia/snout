@@ -6,7 +6,9 @@ use super::bus::{Bus, Kind, Message, Value, options};
 use super::line;
 use super::screen::{link, path_in};
 use super::wait::{Called, read_call};
+use super::window::Parcel;
 use super::{APP, APP_FACE, QUIT, WAITER};
+use crate::export::Format;
 use snout::protocol::Row;
 use snout::text::text;
 use std::collections::HashMap;
@@ -37,7 +39,7 @@ const LOOKS: &str = "org.freedesktop.appearance";
 const SCHEME: &str = "color-scheme";
 const DARK: u32 = 1;
 
-/// Para que é a pasta que se pergunta.
+/// Para que é a pasta que se pergunta, ou o arquivo.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Errand {
     Carry {
@@ -46,16 +48,21 @@ pub enum Errand {
     },
     /// Uma pasta que não aparece mais nas buscas.
     LeaveOut,
+    /// Onde salvar a lista. Aqui o que se escolhe é um arquivo.
+    Save(Box<Parcel>),
 }
 
 impl Errand {
     /// O título de quem pergunta e o que o botão dele diz.
     pub fn words(&self) -> (String, &'static str) {
         let t = text();
+        let items = |count: u64| {
+            let word = if count == 1 { t.item } else { t.items };
+            format!("{} {word}", line::number(count))
+        };
         match self {
             Self::Carry { rows, is_move } => {
-                let word = if rows.len() == 1 { t.item } else { t.items };
-                let many = format!("{} {word}", line::number(rows.len() as u64));
+                let many = items(rows.len() as u64);
                 let (title, label) = if *is_move {
                     (t.move_into, t.move_here)
                 } else {
@@ -64,6 +71,10 @@ impl Errand {
                 (title.replace('*', &many), label)
             }
             Self::LeaveOut => (t.without_pick.to_owned(), t.without_go),
+            Self::Save(parcel) => {
+                let many = items(parcel.count.into());
+                (t.export_title.replace('*', &many), t.export_go)
+            }
         }
     }
 }
@@ -221,8 +232,8 @@ impl Desk {
         self.files("ShowItemProperties", rows, Wait::About)
     }
 
-    /// Pede a pasta na tela que o sistema tem para isso, a mesma dos outros programas. Devolve o pedido se não há quem o ouça.
-    pub fn seek_folder(
+    /// Pede a pasta, ou o arquivo, na tela que o sistema tem para isso, a mesma dos outros programas. Devolve o pedido se não há quem o ouça.
+    pub fn seek(
         &mut self,
         [title, label]: [&str; 2],
         start: &Path,
@@ -237,15 +248,30 @@ impl Desk {
         // Um caminho não precisa ser texto, e vai em bytes, com um zero no fim.
         let start = start.as_os_str().as_bytes().iter().chain(&[0]);
         let start = start.map(|byte| Value::Byte(*byte)).collect();
-        let how = options([
+        let common = [
             ("handle_token", folder_token(number).as_str().into()),
             ("accept_label", label.into()),
-            ("directory", Value::Bool(true)),
             ("current_folder", Value::List("y".to_owned(), start)),
-        ]);
+        ];
+        let [token, accept, folder] = common;
+        let (member, how) = match &errand {
+            Errand::Save(_) => {
+                let name = ("current_name", file_name().into());
+                let all = Format::ALL.map(filter);
+                let all = Value::List(all[0].kind(), all.into());
+                (
+                    "SaveFile",
+                    options([token, accept, folder, name, ("filters", all)]),
+                )
+            }
+            _ => {
+                let only = ("directory", Value::Bool(true));
+                ("OpenFile", options([token, accept, folder, only]))
+            }
+        };
         let place = (PORTAL.0, PORTAL.1, CHOOSER);
         let body = vec!["".into(), title.into(), how];
-        match self.bus.call(place, "OpenFile", body) {
+        match self.bus.call(place, member, body) {
             Ok(serial) => {
                 self.waits.insert(serial, Wait::Chooser(number));
                 self.errands.insert(number, errand);
@@ -259,9 +285,13 @@ impl Desk {
     fn hear_folder(&mut self, message: &Message) -> Option<Told> {
         let is_it = |number: &&u32| message.path.ends_with(&folder_token(**number));
         let number = *self.errands.keys().find(is_it)?;
-        let errand = self.errands.remove(&number)?;
+        let mut errand = self.errands.remove(&number)?;
         match message.body.first()?.uint()? {
             0 => {
+                if let Errand::Save(parcel) = &mut errand {
+                    let chosen = message.body.get(1)?.get("current_filter");
+                    parcel.format = chosen.and_then(chosen_format).unwrap_or(parcel.format);
+                }
                 let found = message.body.get(1)?.get("uris")?.list().first()?;
                 Some(Told::Folder(errand, path_in(found.text()?)?))
             }
@@ -338,6 +368,28 @@ impl Desk {
     }
 }
 
+/// O nome que a tela de salvar já traz.
+pub fn file_name() -> String {
+    let (extension, _) = Format::ALL[0].words(text());
+    format!("{}.{extension}", text().export_name)
+}
+
+/// Um tipo de arquivo, como a tela de salvar o espera: o nome e os jeitos de reconhecer, em que zero é pelo nome do arquivo.
+fn filter(format: Format) -> Value {
+    let (extension, label) = format.words(text());
+    let by_name = Value::Group(vec![Value::Uint(0), format!("*.{extension}").into()]);
+    Value::Group(vec![
+        label.into(),
+        Value::List("(us)".to_owned(), vec![by_name]),
+    ])
+}
+
+fn chosen_format(filter: &Value) -> Option<Format> {
+    let label = filter.list().first()?.text()?;
+    let mut all = Format::ALL.into_iter();
+    all.find(|format| format.words(text()).1 == label)
+}
+
 fn folder_token(number: u32) -> String {
     format!("snout_folder_{number}")
 }
@@ -399,7 +451,7 @@ mod tests {
         };
         let mut ask = |desk: &mut Desk, is_move| {
             let start = Path::new("/casa/é");
-            let told = desk.seek_folder(["Título", "Botão"], start, errand(is_move));
+            let told = desk.seek(["Título", "Botão"], start, errand(is_move));
             assert_eq!(told, None);
             let mut asked = system.read().unwrap();
             asked.pop().unwrap()
@@ -448,6 +500,55 @@ mod tests {
         assert_eq!(desk.hear(&refused), Some(Told::Unasked(errand(true))));
         ask(&mut desk, true);
         assert!(desk.leftovers().contains(&Told::Unasked(errand(true))));
+    }
+
+    #[test]
+    fn arquivo_e_pedido_com_o_nome_e_os_tipos() {
+        let (bus, other) = Bus::pipe();
+        let mut desk = Desk::over(bus).unwrap();
+        let mut system = Bus::over(other);
+        system.read().unwrap();
+        let parcel = |format| {
+            Errand::Save(Box::new(Parcel {
+                list: crate::export::List::These(Vec::new()),
+                extras: Vec::new(),
+                count: 7,
+                format,
+            }))
+        };
+        let errand = parcel(Format::Csv);
+        let (title, label) = errand.words();
+        assert!(title.contains('7'), "{title}");
+        let told = desk.seek([&title, label], Path::new("/casa"), errand);
+        assert_eq!(told, None);
+        let asked = system.read().unwrap().pop().unwrap();
+        assert_eq!(asked.member, "SaveFile");
+        let how = &asked.body[2];
+        assert_eq!(how.get("directory"), None);
+        let name = how.get("current_name").and_then(Value::text).unwrap();
+        assert_eq!(name, file_name());
+        let filters = how.get("filters").unwrap().list();
+        assert_eq!(filters.len(), Format::ALL.len());
+        let patterns = filters[1].list()[1].list()[0].list();
+        assert_eq!(patterns, [Value::Uint(0), "*.txt".into()]);
+        // O tipo escolhido volta junto com o arquivo.
+        let token = how.get("handle_token").and_then(Value::text).unwrap();
+        let link = Value::List("s".to_owned(), vec!["file:///casa/a.csv".into()]);
+        let response = Message {
+            kind: Kind::Signal,
+            path: format!("/x/{token}"),
+            member: "Response".to_owned(),
+            body: vec![
+                Value::Uint(0),
+                options([("uris", link), ("current_filter", filters[1].clone())]),
+            ],
+            ..Message::default()
+        };
+        let told = desk.hear(&response);
+        assert_eq!(
+            told,
+            Some(Told::Folder(parcel(Format::Paths), "/casa/a.csv".into()))
+        );
     }
 
     fn status(is_on: bool) -> Value {

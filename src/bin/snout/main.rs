@@ -16,7 +16,6 @@ mod dates;
 mod excluded;
 #[cfg(windows)]
 mod explorer;
-#[cfg(windows)]
 mod export;
 mod extras;
 #[cfg_attr(
