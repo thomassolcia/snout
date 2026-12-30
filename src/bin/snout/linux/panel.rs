@@ -4,7 +4,7 @@ use super::brush::{Brush, Ink, Lean, Touch};
 use super::canvas::Area;
 use super::carry::{Clash, Job};
 use super::field::Field;
-use super::form::{Form, List, Part, State};
+use super::form::{Form, Item, List, Part, Purpose, State};
 use super::letters::{Letters, Style, letter};
 use super::menu::Action;
 use super::popup::px;
@@ -42,6 +42,10 @@ pub enum Answer {
 /// Quantas linhas uma lista mostra, e com quantas ela ainda serve numa janela baixa.
 const LISTED: i32 = 8;
 const LISTED_LEAST: i32 = 3;
+/// Na lista do que mudou por último, que existe para ser percorrida.
+const LISTED_LATEST: i32 = 12;
+/// Com menos que isto para o nome e a pasta, a data sai da linha. A lista já está em ordem de data.
+const MIDDLE_LEAST: i32 = 320;
 
 enum What {
     /// Um aviso, com os botões da direita para a esquerda a partir do principal.
@@ -442,15 +446,17 @@ impl Panel {
                     self.lay_input(&form, *two, Area::new(beside, y, half, 0), letters, zoom);
                     y += s(TITLE + BUTTON + SMALL);
                 }
+                Part::Check(at) => {
+                    let area = Area::new(left, y, wide, s(ROW));
+                    self.lay_check(&form, *at, area, letters, zoom);
+                    y += s(ROW);
+                }
                 Part::Checks(one, two) => {
                     let half = (wide - s(MARGIN)) / 2;
                     let mut x = left;
                     for (at, is_last) in [(*one, false), (*two, true)] {
-                        let label = form.checks[at].label;
-                        let run = letters.measure(label, size);
-                        let mine = s(BOX + SMALL) + run.wide().ceil() as i32 + s(TIGHT);
-                        let area = Area::new(x, y, mine.min(wide), s(ROW));
-                        self.put_spot(Place::Check(at), label, area, Answer::Toggle(at));
+                        let area = Area::new(x, y, wide, s(ROW));
+                        let mine = self.lay_check(&form, at, area, letters, zoom);
                         if mine <= half && !is_last {
                             x = left + wide - half;
                         } else {
@@ -473,7 +479,9 @@ impl Panel {
         }
         if let Some((at, below)) = listed {
             let spare = (most - s(FOOT) - y - s(SMALL)) / s(ROW);
-            let rows = spare.clamp(LISTED_LEAST, LISTED);
+            let is_latest = matches!(form.purpose, Purpose::Latest { .. });
+            let most = if is_latest { LISTED_LATEST } else { LISTED };
+            let rows = spare.clamp(LISTED_LEAST, most);
             let high = rows * s(ROW) + s(TIGHT) * 2;
             self.spots[at].area.h = high;
             form.list.room = rows as usize;
@@ -493,6 +501,26 @@ impl Panel {
         self.what = What::Form(form);
         self.put_buttons(buttons, letters, zoom);
         y + s(SMALL)
+    }
+
+    /// Uma caixa só ocupa o texto dela, e não a linha inteira. Devolve quanto ele pede.
+    fn lay_check(
+        &mut self,
+        form: &Form,
+        at: usize,
+        place: Area,
+        letters: &mut Letters,
+        zoom: u32,
+    ) -> i32 {
+        let label = form.checks[at].label;
+        let run = letters.measure(label, letter(zoom, SCREEN_TEXT));
+        let mine = px(zoom, BOX + SMALL) + run.wide().ceil() as i32 + px(zoom, TIGHT);
+        let area = Area {
+            w: mine.min(place.w),
+            ..place
+        };
+        self.put_spot(Place::Check(at), label, area, Answer::Toggle(at));
+        mine
     }
 
     fn lay_input(&mut self, form: &Form, at: usize, place: Area, letters: &mut Letters, zoom: u32) {
@@ -793,6 +821,18 @@ impl Panel {
         if let Some(field) = self.pen_mut() {
             field.mark_all();
         }
+        self.follow();
+    }
+
+    /// Leva o teclado à lista.
+    pub fn point_list(&mut self) {
+        let list = self.spots.iter().position(|spot| spot.kind == Place::List);
+        self.at = list.unwrap_or(self.at);
+        self.follow();
+    }
+
+    /// Foi o teclado que apontou, e o lugar tem de aparecer.
+    fn follow(&mut self) {
         self.has_keys = true;
         if let Some(spot) = self.spots.get(self.at).filter(|spot| !spot.is_foot) {
             let (above, below) = (spot.area.y - self.top, spot.area.below() - self.top);
@@ -992,9 +1032,15 @@ impl Panel {
                 State::Wrong(_) => (sign::WARNING, back, front),
             };
             let line = Area::new(line.x + b.px(SMALL), line.y, line.w - b.px(LARGE), line.h);
+            let line = draw_edges(b, item, line, back);
             let mut left = line;
             if !item.more.is_empty() || item.state != State::About {
-                left.w = (line.w - b.px(MARGIN)) / 2;
+                let spare = line.w - b.px(MARGIN);
+                left.w = match item.edges {
+                    // Uma pasta costuma ser mais comprida que um nome.
+                    Some(_) => spare * 2 / 5,
+                    None => spare / 2,
+                };
                 let used = left.w + b.px(MARGIN);
                 let mut right = Area::new(line.x + used, line.y, line.w - used, line.h);
                 if item.state != State::About {
@@ -1033,6 +1079,32 @@ impl Panel {
     fn main(&self) -> usize {
         self.spots.iter().position(|spot| spot.is_foot).unwrap_or(0)
     }
+}
+
+/// O que houve e quando, nas pontas da linha. Devolve o que sobra no meio.
+fn draw_edges(b: &mut Brush, item: &Item, line: Area, color: u32) -> Area {
+    let Some((event, when)) = &item.edges else {
+        return line;
+    };
+    let gap = b.px(MARGIN);
+    let ink = Ink::new(LIST_TEXT, color);
+    let mine = b.px(EVENT_WIDE);
+    b.line(
+        event,
+        Area {
+            w: mine - gap,
+            ..line
+        },
+        ink,
+    );
+    let mut middle = Area::new(line.x + mine, line.y, line.w - mine, line.h);
+    let mine = b.px(WHEN_WIDE);
+    if middle.w - mine >= b.px(MIDDLE_LEAST) {
+        let place = Area::new(middle.right() - mine, line.y, mine, line.h);
+        b.line(when, place, ink);
+        middle.w -= mine + gap;
+    }
+    middle
 }
 
 fn draw_example(

@@ -18,6 +18,7 @@ pub(in super::super) mod sym {
     pub const END: u32 = 0xFF57;
     pub const MENU: u32 = 0xFF67;
     pub const F1: u32 = 0xFFBE;
+    pub const F5: u32 = 0xFFC2;
     pub const F10: u32 = 0xFFC7;
     pub const F12: u32 = 0xFFC9;
     pub const ALT: [u32; 2] = [0xFFE9, 0xFFEA];

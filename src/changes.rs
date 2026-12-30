@@ -2,6 +2,8 @@
 //!
 //! Nada disto fica guardado. O NTFS já anota tudo no diário dele, e o fim do diário só é lido quando alguém abre a lista. Assim ela não custa memória nem disco, e também mostra o que aconteceu com o serviço parado.
 //!
+//! O Linux não tem um diário desses. Lá quem anota é o serviço, enquanto está ligado, e o `linux::diary` guarda só o fim da história.
+//!
 //! Um arquivo apagado não tem mais permissões que digam quem podia vê-lo. Quem responde por ele é a pasta em que estava: só aparece o que aconteceu dentro de uma pasta que ainda existe e que a pessoa pode abrir.
 
 use crate::catalog::Catalog;
@@ -9,6 +11,7 @@ use crate::fold::folded;
 use crate::index::VolumeInfo;
 use crate::journal::{CLOSE, Change, FILE_CREATE, FILE_DELETE, RENAME_NEW_NAME, RENAME_OLD_NAME};
 use crate::slash;
+use crate::text::Text;
 use std::collections::HashMap;
 use std::io;
 use std::rc::Rc;
@@ -72,6 +75,43 @@ impl News {
             .map_or(0, |old| old.0.len() + old.1.len());
         size_of::<Self>() + self.name.len() + self.folder.len() + old
     }
+
+    /// Onde foi e, para quem mudou de nome ou de lugar, como era antes.
+    pub fn place(&self, t: &Text) -> String {
+        let shown = |folder: &[u8]| match folder {
+            // No Linux a raiz não tem nome.
+            [] => slash::SLASH.to_string(),
+            folder => String::from_utf8_lossy(folder).into_owned(),
+        };
+        let now = shown(&self.folder);
+        let fill = |line: &str, old: &str| {
+            // Um pedaço de cada vez, porque um nome pode ter o `#`.
+            let (before, after) = line.split_once('#').unwrap_or((line, ""));
+            before.replace('*', old) + &now + &after.replace('*', old)
+        };
+        match &self.before {
+            None => now,
+            Some((name, _)) if self.event == Event::Renamed => {
+                fill(t.latest_renamed, &String::from_utf8_lossy(name))
+            }
+            Some((name, folder)) if *name == self.name => fill(t.latest_moved, &shown(folder)),
+            Some((name, folder)) => {
+                let old = [&folder[..], &[slash::BYTE], name].concat();
+                fill(t.latest_moved, &String::from_utf8_lossy(&old))
+            }
+        }
+    }
+}
+
+/// O que se diz embaixo da lista: quantas são, já escrito em `count`, e o que se faz com elas. `is_full` quer dizer que há mais do que coube.
+pub fn foot(t: &Text, many: usize, is_full: bool, count: &str) -> String {
+    let line = match many {
+        0 => return String::new(),
+        1 => t.latest_one.to_owned(),
+        _ if is_full => t.latest_most.replace('*', count),
+        _ => t.latest_many.replace('*', count),
+    };
+    format!("{line} · {}", t.latest_keys)
 }
 
 type Place = (u32, Vec<u8>);

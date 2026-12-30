@@ -508,7 +508,13 @@ impl Window {
             let item = &form.list.items[at];
             let area = self.real(area);
             let (name, about) = match &item.state {
-                State::About => (item.name.clone(), item.more.clone()),
+                State::About => match &item.edges {
+                    Some((event, when)) => {
+                        let line = [event, &item.name[..], &item.more, when].join(", ");
+                        (line, String::new())
+                    }
+                    None => (item.name.clone(), item.more.clone()),
+                },
                 state => {
                     let line = text().rename_spoken.replacen('#', &item.more, 1);
                     let why = match state {

@@ -9,6 +9,7 @@ mod forms;
 mod grid;
 mod heard;
 mod inside;
+mod latest;
 mod naming;
 mod pane;
 mod pull;

@@ -103,6 +103,7 @@ impl Window {
                 form.can = form.list.at.is_some();
             }
             Purpose::Many { .. } => form.name_all(),
+            Purpose::Latest { .. } => self.ask_latest(),
             Purpose::Without(_) => {}
             Purpose::Dates { before, .. } => {
                 let now = [form.text(0), form.text(1)];
@@ -139,6 +140,10 @@ impl Window {
                 if self.recheck.is_some() {
                     self.check_form();
                 }
+                // Esta continua aberta, para a pessoa ver mais de um.
+                if self.is_latest() {
+                    return self.reveal_news();
+                }
                 let form = self.panel.as_ref().and_then(Panel::as_form);
                 if form.is_some_and(|form| form.can) {
                     self.give_form();
@@ -166,7 +171,7 @@ impl Window {
                     actions::open_with(&all[at], &path, &self.post);
                 }
             }
-            Purpose::Without(_) => {}
+            Purpose::Without(_) | Purpose::Latest { .. } => {}
             Purpose::Many { rows, .. } => {
                 let names = form.list.items.into_iter().map(|item| item.more);
                 names::start(rows, names.collect(), &self.post);
@@ -181,6 +186,10 @@ impl Window {
 
     /// As teclas de uma tela com campos. Devolve se a tecla era para ela.
     pub(super) fn key_in_form(&mut self, key: &Pressed) -> bool {
+        let is_latest = self.is_latest();
+        if is_latest && self.key_in_latest(key) {
+            return true;
+        }
         let page = self.panel.as_ref().and_then(Panel::as_form);
         let Some(page) = page.map(|form| form.list.room as isize) else {
             return false;
@@ -192,7 +201,7 @@ impl Window {
         let is_writing = matches!(place, Some(Place::Input(_)));
         let has_list = panel.as_form().is_some_and(|form| {
             let is_listed = form.parts.iter().any(|part| matches!(part, Part::List));
-            is_listed && (is_writing || place == Some(Place::List))
+            is_listed && (is_writing && !is_latest || place == Some(Place::List))
         });
         let steps = match key.sym {
             sym::UP => -1,
@@ -265,7 +274,9 @@ impl Window {
                 if let (Some(line), Some(form)) = (line, panel.as_form_mut()) {
                     form.list.point(line);
                     // Só onde escolher uma linha é a resposta.
-                    if count == 2 && matches!(form.purpose, Purpose::With { .. }) {
+                    if count == 2
+                        && matches!(form.purpose, Purpose::With { .. } | Purpose::Latest { .. })
+                    {
                         self.pressed = Spot::Nothing;
                         self.answer(Answer::Give);
                     } else {

@@ -4,6 +4,7 @@ mod combo;
 mod forms;
 mod grid;
 mod inside;
+mod latest;
 mod many;
 mod menus;
 mod mouse;
@@ -41,6 +42,7 @@ use crate::thumbs::Thumbs;
 use forms::Carrying;
 use grid::Tip;
 use inside::Inside;
+use latest::Question;
 use naming::Naming;
 use pane::Pane;
 use pull::Pull;
@@ -102,6 +104,8 @@ pub enum Wish {
     Outside(Swap),
     /// Abre quem espera a tecla e mostra o ícone.
     Wake,
+    /// Pergunta ao serviço o que mudou por último.
+    Latest(Question),
 }
 
 /// Quem recebe as teclas.
@@ -203,6 +207,8 @@ pub struct Window {
     pub kind: Option<Kind>,
     parts: Parts,
     inside: Inside,
+    /// O número da última pergunta sobre o que mudou.
+    latest: u64,
     pub query: Query,
     without: Vec<String>,
     trail: Trail,
@@ -358,6 +364,7 @@ impl Window {
             kind: None,
             parts: Parts::default(),
             inside: Inside::default(),
+            latest: 0,
             query: Query::read("", &Calendar::now(Habits::current())),
             without: lists::excluded(&home).unwrap_or_default(),
             trail: Trail::default(),
@@ -768,6 +775,11 @@ impl Window {
     fn go(&mut self, action: Action, rows: Vec<Row>) {
         let search = self.trail.used();
         self.remember(search);
+        self.carry_out(action, rows);
+    }
+
+    /// O mesmo com um item que não veio da busca, e que por isso não diz nada dela.
+    fn carry_out(&mut self, action: Action, rows: Vec<Row>) {
         if let Some(clip) = actions::clip(action, &rows, self.settings.shown) {
             return self.wishes.push_back(Wish::Copy(clip));
         }
@@ -1000,6 +1012,7 @@ impl Window {
             }
             Command::HotKey => self.open_combo(),
             Command::Without => self.show_without(None, None),
+            Command::Latest => self.show_latest(),
         }
     }
 
@@ -1143,7 +1156,8 @@ impl Window {
             News::Carrying => self.is_dirty = true,
             News::Carried(reply) => self.carried(reply),
             News::Renamed(reply) => self.renamed(reply),
-            News::Unopened(name) => self.say(text().unopened.replace('*', &name)),
+            News::Latest(serial, told) => self.told_latest(serial, told),
+            News::Unopened(name) => self.unopened(&text().unopened.replace('*', &name)),
         }
     }
 

@@ -134,6 +134,8 @@ pub enum News {
     Carried(Reply),
     /// Os nomes de vários itens mudaram, ou não.
     Renamed(super::names::Reply),
+    /// O que mudou por último, para a pergunta deste número, ou nada se ninguém respondeu.
+    Latest(u64, Option<Vec<snout::changes::News>>),
     /// O que deu a troca do ícone ou da tecla que abre o Snout.
     Outside(Swap, Report),
     /// Ficaram prontas miniaturas da grade, ou o arquivo do painel.

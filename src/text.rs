@@ -359,6 +359,11 @@ pub struct Text {
     pub latest_keys: &'static str,
     pub latest_renamed: &'static str,
     pub latest_moved: &'static str,
+    /// O mesmo no Linux, onde quem anota é o serviço.
+    pub latest_note_here: &'static str,
+    pub latest_all_here: &'static str,
+    pub latest_reading_here: &'static str,
+    pub latest_gone: &'static str,
     /// Na ordem de `Event`.
     pub latest_events: [&'static str; 6],
     /// A tela dos discos.
@@ -1062,6 +1067,10 @@ serviço do Snout não está rodando.
     latest_keys: "Enter mostra na pasta, Ctrl+C copia o caminho, F5 lê de novo.",
     latest_renamed: "era *, em #",
     latest_moved: "#, veio de *",
+    latest_note_here: "O que foi criado, renomeado, movido ou apagado com o serviço ligado, nas pastas que você pode abrir.",
+    latest_all_here: "Mostrar também as pastas do sistema e as escondidas",
+    latest_reading_here: "Lendo as mudanças…",
+    latest_gone: "Nem o item nem a pasta dele estão mais lá.",
     latest_events: [
         "Criado",
         "Renomeado",
@@ -1849,6 +1858,10 @@ request and 8 if the Snout service is not running.
     latest_keys: "Enter shows it in its folder, Ctrl+C copies the path, F5 reads again.",
     latest_renamed: "was *, in #",
     latest_moved: "#, came from *",
+    latest_note_here: "What was created, renamed, moved or deleted while the service was running, in the folders you can open.",
+    latest_all_here: "Include system and hidden folders",
+    latest_reading_here: "Reading the changes…",
+    latest_gone: "Neither the item nor its folder is there anymore.",
     latest_events: [
         "Created", "Renamed", "Moved", "Recycled", "Restored", "Deleted",
     ],

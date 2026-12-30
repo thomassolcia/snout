@@ -99,6 +99,9 @@ impl Window {
 
     /// Uma letra a mais ou a menos numa tela. Com muitos nomes para refazer, espera a pessoa parar de escrever.
     pub(super) fn check_form_soon(&mut self) {
+        if self.is_latest() {
+            return self.ask_latest_soon();
+        }
         let form = self.panel.as_ref().and_then(Panel::as_form);
         let is_big = form.is_some_and(
             |form| matches!(&form.purpose, Purpose::Many { rows, .. } if rows.len() > FEW),

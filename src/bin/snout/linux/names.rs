@@ -76,6 +76,7 @@ pub fn items(rows: &[Row], names: Vec<String>, flaws: &[Option<Flaw>]) -> Vec<It
             None => State::Same,
         },
         more: name,
+        ..Item::default()
     };
     rows.iter().zip(names).zip(flaws).map(item).collect()
 }

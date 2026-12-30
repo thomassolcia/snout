@@ -8,7 +8,7 @@ use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::{App, is_down, repaint, send};
 use crate::actions::{self, Action};
 use crate::format::Local;
-use snout::changes::{Event, News};
+use snout::changes::{self, News};
 use snout::client;
 use snout::design::*;
 use snout::fold::to_utf16;
@@ -87,48 +87,18 @@ fn busy_folders(read: impl Fn(&str) -> Option<String>) -> Vec<String> {
     names.into_iter().filter_map(read).chain(above).collect()
 }
 
-fn join(folder: &[u8], name: &[u8]) -> String {
-    let folder = String::from_utf8_lossy(folder);
-    format!("{folder}\\{}", String::from_utf8_lossy(name))
-}
-
-/// Onde foi e, para quem mudou de nome ou de lugar, como era antes.
-fn place(t: &Text, news: &News) -> String {
-    let now = String::from_utf8_lossy(&news.folder);
-    let fill = |line: &str, old: &str| {
-        // Um pedaço de cada vez, porque um nome pode ter o `#`.
-        let (before, after) = line.split_once('#').unwrap_or((line, ""));
-        before.replace('*', old) + &now + &after.replace('*', old)
-    };
-    match &news.before {
-        None => now.into_owned(),
-        Some((name, _)) if news.event == Event::Renamed => {
-            fill(t.latest_renamed, &String::from_utf8_lossy(name))
-        }
-        Some((name, folder)) if *name == news.name => {
-            fill(t.latest_moved, &String::from_utf8_lossy(folder))
-        }
-        Some((name, folder)) => fill(t.latest_moved, &join(folder, name)),
-    }
-}
-
 /// A linha como um leitor de tela a diz.
 fn spoken(t: &Text, local: &Local, news: &News) -> String {
     let event = t.latest_events[news.event as usize];
     let name = String::from_utf8_lossy(&news.name);
-    let (place, date) = (place(t, news), local.date(news.time));
+    let (place, date) = (news.place(t), local.date(news.time));
     format!("{event}, {name}, {place}, {date}")
 }
 
 /// O que há embaixo da lista.
 fn foot(t: &Text, local: &Local, many: usize) -> String {
-    let line = match many {
-        0 => return String::new(),
-        1 => t.latest_one.to_owned(),
-        many if many == MAX_NEWS as usize => t.latest_most.replace('*', &local.count(many as u64)),
-        many => t.latest_many.replace('*', &local.count(many as u64)),
-    };
-    format!("{line} · {}", t.latest_keys)
+    let is_full = many == MAX_NEWS as usize;
+    changes::foot(t, many, is_full, &local.count(many as u64))
 }
 
 /// O item de uma linha, para o que se faz com ele.
@@ -313,7 +283,7 @@ impl<'a> Latest<'a> {
         let event = to_utf16(t.latest_events[news.event as usize].as_bytes());
         write(area.left, name_left - gap, &event, muted);
         write(name_left, place_left - gap, &to_utf16(&news.name), front);
-        let place = to_utf16(place(t, news).as_bytes());
+        let place = to_utf16(news.place(t).as_bytes());
         write(place_left, when_left - gap, &place, muted);
         let when = to_utf16(Local::current().date(news.time).as_bytes());
         write(when_left, area.right, &when, muted);
@@ -420,6 +390,7 @@ impl Screen for Latest<'_> {
 mod tests {
     use super::super::form::Ruler;
     use super::*;
+    use snout::changes::Event;
     use snout::text::BOTH;
 
     fn news(event: Event, before: Option<(&str, &str)>) -> News {
@@ -459,15 +430,15 @@ mod tests {
     #[test]
     fn linha_diz_como_era_antes() {
         let [t, english] = BOTH;
-        assert_eq!(place(t, &news(Event::Created, None)), r"C:\Casa");
+        assert_eq!(news(Event::Created, None).place(t), r"C:\Casa");
         let renamed = news(Event::Renamed, Some(("velha *#.txt", r"C:\Casa")));
-        assert_eq!(place(t, &renamed), r"era velha *#.txt, em C:\Casa");
-        assert_eq!(place(english, &renamed), r"was velha *#.txt, in C:\Casa");
+        assert_eq!(renamed.place(t), r"era velha *#.txt, em C:\Casa");
+        assert_eq!(renamed.place(english), r"was velha *#.txt, in C:\Casa");
         let moved = news(Event::Moved, Some(("nota #1.txt", "D:")));
-        assert_eq!(place(t, &moved), r"C:\Casa, veio de D:");
+        assert_eq!(moved.place(t), r"C:\Casa, veio de D:");
         let both = news(Event::Moved, Some(("velha.txt", r"D:\Avulsos")));
         assert_eq!(
-            place(english, &both),
+            both.place(english),
             r"C:\Casa, came from D:\Avulsos\velha.txt"
         );
         let local = Local::current();
