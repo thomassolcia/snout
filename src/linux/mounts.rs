@@ -90,25 +90,33 @@ impl Mounts {
     /// `text` é o que o sistema escreve em `/proc/self/mountinfo`.
     pub fn read(text: &[u8]) -> Self {
         let all: Vec<Mount> = text.split(|b| *b == b'\n').filter_map(mount).collect();
-        let is_under = |mount: &Mount, other: &Mount| {
-            let mut up = mount.parent;
-            // Uma volta por linha basta, e a mais alta de todas fala de uma que não está na lista.
-            for _ in 0..all.len() {
-                if up == other.id {
-                    return true;
-                }
-                match all.iter().find(|m| m.id == up) {
-                    Some(next) if next.parent != up => up = next.parent,
-                    _ => return false,
+        // A mais alta de todas está em cima de uma que não aparece na lista.
+        let top = all.iter().find(|mount| {
+            let is_under = |other: &Mount| other.id == mount.parent && other.id != mount.id;
+            mount.point == [BYTE] && !all.iter().any(is_under)
+        });
+        // Quem se encontra ao descer da raiz até esta pasta, como o sistema faz.
+        let reached = |path: &[u8]| {
+            let mut here = top?.id;
+            let mut folders: Vec<&[u8]> = upwards(path).collect();
+            folders.reverse();
+            for folder in folders {
+                let above = |under: u32| {
+                    let mut all = all.iter().filter(|mount| mount.id != under);
+                    all.rfind(|mount| mount.parent == under && mount.point == folder)
+                };
+                // Podem estar várias na mesma pasta, uma sobre a outra.
+                for _ in 0..all.len() {
+                    match above(here) {
+                        Some(next) => here = next.id,
+                        None => break,
+                    }
                 }
             }
-            false
+            Some(here)
         };
         // Uma que foi coberta por outra montada depois não aparece para ninguém.
-        let is_seen = |mount: &&Mount| {
-            let mut others = all.iter().filter(|other| other.id != mount.id);
-            others.all(|other| !is_within(&mount.point, &other.point) || is_under(mount, other))
-        };
+        let is_seen = |mount: &&Mount| reached(&mount.point) == Some(mount.id);
         let seen: Vec<&Mount> = all.iter().filter(is_seen).collect();
         let has_files = |mount: &&&Mount| match &*mount.point {
             [BYTE] => true,
@@ -287,6 +295,17 @@ mod tests {
         let mounts = Mounts::read(text.as_bytes());
         assert_eq!(points(&mounts), ["/", "/dados", "/home", "/fotos"]);
         assert_eq!(mounts.used[1].kind, "xfs");
+        // A pasta temporária foi coberta por outra, e o que estava montado dentro dela foi montado de novo. São linhas do Ubuntu no WSL.
+        let again = "\
+85 69 8:48 / / rw - ext4 /dev/sdd rw
+135 85 0:40 /.X11-unix /tmp/.X11-unix ro shared:2 - tmpfs none rw
+145 85 0:74 / /tmp rw - tmpfs tmpfs rw
+165 145 0:40 /.X11-unix /tmp/.X11-unix ro shared:2 - tmpfs none rw
+";
+        let again = Mounts::read(again.as_bytes());
+        assert_eq!(points(&again), ["/", "/tmp"]);
+        assert!(!again.is_left_out(b"/tmp/.X11-unix"));
+        assert!(again.is_left_out(b"/tmp/.X11-unix/X0"));
         // O que não dá para entender não derruba o resto.
         let odd = Mounts::read(b"\n1 2\nx y z\n1 0 8:1 / / rw - ext4 /dev/sda1 rw\n");
         assert_eq!(points(&odd), ["/"]);
