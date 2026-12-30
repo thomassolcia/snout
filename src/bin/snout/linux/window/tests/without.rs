@@ -42,8 +42,8 @@ fn pasta_sai_da_busca_e_volta() {
     stage.with(key::CTRL, key::A);
     stage.hear(News::Pasted(path.clone()));
     stage.key(key::ENTER);
-    assert_eq!(names(&stage), [path.clone()]);
-    assert_eq!(asked(&stage), [path.clone()]);
+    assert_eq!(names(&stage), std::slice::from_ref(&path));
+    assert_eq!(asked(&stage), std::slice::from_ref(&path));
     assert!(stage.window.serial > serial, "a busca é refeita na hora");
     // Uma de dentro já estava de fora.
     std::fs::create_dir(room.0.join("casa/quarto")).unwrap();

@@ -607,7 +607,7 @@ mod tests {
         let (room, other) = (Room::new("falha"), Room::on("/dev/shm", "falha"));
         fill(&room);
         let shut = room.put("de/viagem/fechado.txt", "x");
-        fs::set_permissions(&shut, Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(&shut, Permissions::from_mode(0o000)).unwrap();
         let out = done(go(&room, &["de/viagem"], &other.0, true, Clash::Ask));
         assert_eq!((out.done, out.missed), (0, 1));
         assert!(out.left[0].0.ends_with(b"/de/viagem/fechado.txt"));

@@ -725,7 +725,7 @@ serviço do Snout não está rodando.
     unopened: "Nenhum programa abriu *.",
     carrying: ["Copiando…", "Movendo…"],
     carrying_part: "*% de #",
-    stop_carrying: "&Parar de copiar ou mover",
+    stop_carrying: "Parar de &copiar ou mover",
     carry_busy: "Espere a cópia que já está em andamento.",
     copied: ["1 item copiado para #", "* itens copiados para #"],
     moved: ["1 item movido para #", "* itens movidos para #"],

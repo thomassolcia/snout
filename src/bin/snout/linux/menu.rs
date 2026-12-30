@@ -770,6 +770,7 @@ pub fn starred(state: &dyn State, is_starred: bool, all: Option<Vec<Favorite>>) 
 mod tests {
     use super::super::signs;
     use super::*;
+    use snout::text::BOTH;
     use std::collections::HashSet;
 
     struct Anything;
@@ -840,6 +841,40 @@ mod tests {
                     }
                 }
             });
+        }
+    }
+
+    /// O teste de cima só vê a língua de quem o roda.
+    #[test]
+    fn letras_nao_se_repetem_em_nenhuma_lingua() {
+        fn check(t: &Text, entries: &[Entry]) {
+            let mut seen = HashSet::new();
+            for entry in entries {
+                let line = match entry {
+                    Line => continue,
+                    Item(command) => label(t, *command),
+                    Sub(sub) => {
+                        let (title, _, inside) = about(t, *sub);
+                        check(t, inside);
+                        title
+                    }
+                };
+                let piece = Piece {
+                    label: line.to_owned(),
+                    ..Piece::default()
+                };
+                if let Some(letter) = piece.letter() {
+                    assert!(seen.insert(letter), "{letter} em {line}");
+                }
+            }
+        }
+        for t in BOTH {
+            for entries in BAR
+                .iter()
+                .chain(&[ITEM, BACKGROUND, WRITING, READING, SHOWN])
+            {
+                check(t, entries);
+            }
         }
     }
 
