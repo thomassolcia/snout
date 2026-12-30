@@ -3,12 +3,13 @@
 //! São botões de opção do próprio Windows, com o nosso desenho, para um leitor de tela dizer qual está marcado e quantos são.
 
 use super::{App, client_area, send};
+use snout::design::{MARGIN, ROW, TIGHT};
 use snout::fold::to_utf16;
 use snout::kind::Kind;
 use snout::paint::{self, Ink};
 use snout::pipe::wide;
 use snout::text::{plain, text};
-use windows_sys::Win32::Foundation::{HWND, LRESULT, RECT};
+use windows_sys::Win32::Foundation::{HWND, LRESULT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
     BST_CHECKED, BST_UNCHECKED, CDDS_PREERASE, CDDS_PREPAINT, CDIS_HOT, CDIS_SELECTED,
@@ -23,11 +24,6 @@ pub const COUNT: usize = 9;
 /// Número do primeiro botão. O último é o que abre a lista inteira quando ela não cabe.
 pub const FIRST: usize = 100;
 const MORE: usize = FIRST + COUNT;
-
-/// Medidas em pixels de uma tela a 100%.
-pub const TALL: i32 = 28;
-const INSIDE: i32 = 12;
-const GAP: i32 = 4;
 
 /// Quantos botões mostrar para caber em `room`. Se não couberem todos, sobra lugar para o botão que abre a lista.
 fn fit(widths: &[i32], gap: i32, more: i32, room: i32) -> usize {
@@ -91,14 +87,14 @@ impl App {
         self.with_dc(self.window, |dc| {
             self.with_font(dc, 0, || {
                 for (width, button) in widths.iter_mut().zip(self.filters) {
-                    *width = paint::width(dc, &label(button)) + s(INSIDE) * 2;
+                    *width = paint::width(dc, &label(button)) + s(MARGIN) * 2;
                 }
             });
         });
-        let room = client_area(self.window).right - s(super::MARGIN) * 2;
+        let room = client_area(self.window).right - s(MARGIN) * 2;
         let more = widths[COUNT];
-        let count = fit(&widths[..COUNT], s(GAP), more, room);
-        let mut left = s(super::MARGIN);
+        let count = fit(&widths[..COUNT], s(TIGHT), more, room);
+        let mut left = s(MARGIN);
         for (at, (button, width)) in self.filters.into_iter().zip(widths).enumerate() {
             let fits = if at == COUNT {
                 count < COUNT
@@ -108,8 +104,8 @@ impl App {
             // SAFETY: a janela é nossa.
             unsafe {
                 if is_shown && fits {
-                    MoveWindow(button, left, top, width, s(TALL), 1);
-                    left += width + s(GAP);
+                    MoveWindow(button, left, top, width, s(ROW), 1);
+                    left += width + s(TIGHT);
                 }
                 let how = if is_shown && fits { SW_SHOWNA } else { SW_HIDE };
                 ShowWindow(button, how);
@@ -201,21 +197,13 @@ impl App {
         } else {
             (p.back, p.muted)
         };
-        paint::fill(dc, &area, back);
-        if is_on {
-            let under = RECT {
-                top: area.bottom - self.scale(2),
-                ..area
-            };
-            paint::fill(dc, &under, p.accent);
-        }
-        if has_focus && super::shows_focus(self.window) {
-            let thick = self.scale(1).max(1);
-            for edge in super::edges(&area, thick) {
-                paint::fill(dc, &edge, p.accent);
-            }
-        }
-        paint::soften(dc, &area, p.back);
+        paint::fill(dc, &area, p.back);
+        self.draw_body(
+            dc,
+            &area,
+            back,
+            has_focus && super::shows_focus(self.window),
+        );
         let units = label(button);
         self.with_font(dc, 0, || {
             let mut middle = area;

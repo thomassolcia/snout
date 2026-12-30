@@ -3,6 +3,7 @@
 use super::{App, client_area, send};
 use crate::format::Local;
 use crate::settings;
+use snout::design::COLUMN_LEAST;
 use snout::fold::folded;
 use snout::kind::{Kind, extension};
 use snout::pipe::wide;
@@ -166,7 +167,7 @@ impl App {
             .map(|at| self.width_at(at))
             .sum();
         let room = client_area(self.list).right - bar - others;
-        let width = room.max(self.scale(160));
+        let width = room.max(self.scale(COLUMN_LEAST));
         if self.width_at(flexible) != width {
             send(self.list, LVM_SETCOLUMNWIDTH, flexible, width as isize);
         }

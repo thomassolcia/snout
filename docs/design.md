@@ -1,0 +1,56 @@
+# As regras do visual
+
+O Snout desenha a própria janela, então nada impede que cada tela saia com uma margem, um canto e um tom diferentes. Foi o que começou a acontecer quando as telas passaram de uma para cinco. Este documento diz como as coisas devem parecer e por quê. Os números moram em [`src/design.rs`](../src/design.rs) e as cores em [`src/theme.rs`](../src/theme.rs), e um teste recusa medida ou cor escrita direto nos arquivos da janela principal.
+
+Por enquanto as regras valem para a janela principal. Opções, Organizar favoritos, os avisos e o instalador ainda usam as medidas antigas, e entram na lista do teste (`FOLLOWERS`) quando forem refeitos.
+
+## Uma cor só chama atenção
+
+O âmbar marca onde a pessoa está e o que ela escolheu: o traço do campo em que se escreve, a barra da linha escolhida, a estrela de uma busca guardada, o botão principal de uma tela. Se ele aparecer em qualquer outro lugar, deixa de dizer isso. A seta de ordenação, a lupa e os filtros usam as cores de texto.
+
+O grifo do trecho encontrado é o caso mais delicado, porque se repete em todas as linhas. Por isso ele é um fundo fraco com a letra mais viva, e não o âmbar cheio.
+
+| Nome | Escuro | Claro | Para quê |
+|---|---|---|---|
+| `back` | `#1B1A18` | `#FBF9F5` | fundo da janela |
+| `field` | `#282622` | `#FFFFFF` | fundo do que recebe texto |
+| `text`, `muted` | `#ECE9E3`, `#A59F94` | `#26231E`, `#6B6458` | o que se lê primeiro, e o resto |
+| `line` | `#38352F` | `#E2DCCF` | contornos e divisões |
+| `accent` | `#F2B33D` | `#B57808` | foco e escolha |
+| `hover` | `#282622` | `#F5F0E6` | sob o mouse, no meio do caminho entre o fundo e o escolhido |
+| `chosen` | `#35322C` | `#EEE5D3` | escolhido, ou botão aceso |
+| `mark`, `on_mark` | `#4D3D1E`, `#FFD98C` | `#FFE7B8`, `#5E3D00` | trecho encontrado |
+| `select`, `on_select` | `#5A4722`, `#FFFFFF` | `#FFE1A6`, `#26231E` | texto marcado num campo |
+
+Todo texto tem contraste de pelo menos 4,5 com o fundo em que aparece, e isso também é conferido por teste. No alto contraste do Windows nada disso vale: as cores são as que a pessoa escolheu.
+
+## Espaços e alturas
+
+Os espaços andam de quatro em quatro, em pixels de uma tela a 100%.
+
+| Nome | Valor | Onde |
+|---|---|---|
+| `TIGHT` | 4 | entre vizinhos do mesmo grupo |
+| `SMALL` | 8 | dentro de um componente, e entre um e outro |
+| `MARGIN` | 12 | da borda da janela até o conteúdo |
+| `LARGE` | 16 | entre blocos |
+| `ROW` | 28 | linha da lista, filtro e rodapé |
+| `FIELD` | 38 | campo de busca |
+
+A linha da lista tem 28 porque a janela serve para ver muitos resultados de uma vez. Deixá-la mais alta ficaria mais bonito numa foto e pior no uso.
+
+## Cantos e traços
+
+O que se clica ou se escolhe tem canto de 6. Um botão dentro de outro componente tem 4, para as duas curvas não brigarem. O grifo acompanha o tamanho da letra. O contorno tem 1, o traço do campo em que se escreve tem 2 e a barra do que está escolhido tem 3.
+
+O GDI só faz canto redondo serrilhado, e trazer outra biblioteca de desenho custaria memória. Os quatro cantos são calculados ponto a ponto em `paint::Round`.
+
+## Letras e símbolos
+
+A letra é a que a pessoa escolheu no Windows, e no campo de busca ela aparece um quarto maior. Os símbolos vêm da fonte do próprio sistema: Segoe Fluent Icons no Windows 11 e Segoe MDL2 Assets no 10, que tem os mesmos números. Símbolo novo entra em `design.rs` com um nome.
+
+## Estados
+
+Tudo o que se clica responde ao mouse antes do clique, com um fundo (`hover` ou, dentro do campo, `chosen`). Um botão que abriu um menu continua aceso até o menu fechar. O contorno âmbar de foco só aparece quando a cor da linha não basta para dizer onde o teclado está.
+
+A área que aceita o clique pode ser maior que o desenho: a estrela e a seta do campo têm 30 de lado, mas valem na altura toda dele.

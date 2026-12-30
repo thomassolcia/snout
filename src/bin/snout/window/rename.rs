@@ -4,6 +4,7 @@
 
 use super::{App, Column, send};
 use crate::actions;
+use snout::design::{NAME_LEAST, TIGHT};
 use snout::fold::to_utf16;
 use snout::kind::extension;
 use snout::paint;
@@ -78,7 +79,7 @@ impl App {
     }
 
     /// A lista avisa que vai abrir a edição. Devolve se é para impedir.
-    pub fn rename_opening(&self, at: i32) -> bool {
+    pub fn rename_opening(&'static self, at: i32) -> bool {
         let only = self.only.borrow().clone();
         let Some((place, row)) = only.filter(|c| c.0 as i32 == at) else {
             return true;
@@ -92,6 +93,7 @@ impl App {
         // SAFETY: o campo é um controle da nossa lista, e o `App` nunca é liberado.
         unsafe {
             SetWindowSubclass(field, Some(procedure), 1, self as *const _ as usize);
+            self.naming.follow(field);
             // Logo depois deste aviso a lista marca o nome inteiro, então a nossa marca precisa vir depois.
             PostMessageW(field, EM_SETSEL, 0, end as isize);
         }
@@ -137,7 +139,7 @@ impl App {
             (&raw mut area) as isize,
         );
         // A borda e a margem de dentro do campo, para as letras não saírem do lugar ao começar a edição.
-        let (aside, above) = (self.scale(4) + 1, 2);
+        let (aside, above) = (self.scale(TIGHT) + 1, 2);
         if self.look.get().is_grid() {
             let name = self.name_area(&area);
             return Some(RECT {
@@ -157,7 +159,8 @@ impl App {
         Some(RECT {
             left: start - aside,
             top,
-            right: (area.left + self.width_at(0) - self.scale(4)).max(start + self.scale(60)),
+            right: (area.left + self.width_at(0) - self.scale(TIGHT))
+                .max(start + self.scale(NAME_LEAST)),
             bottom: top + tall + above * 2,
         })
     }

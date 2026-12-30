@@ -7,11 +7,11 @@
 mod bar;
 mod choice;
 mod columns;
+mod field;
 mod filters;
 mod folder;
 mod form;
 mod grid;
-mod hint;
 mod menu;
 mod options;
 mod organize;
@@ -27,16 +27,17 @@ use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
 use crate::thumbs::Thumbs;
 use columns::Column;
+use field::Field;
 use grid::{Cells, Icons, Look, PICTURED};
-use hint::Hint;
 use menu::Command;
 use snout::calendar::Calendar;
 use snout::chosen::Selection;
 use snout::client::{Client, Status, View};
+use snout::design::*;
 use snout::fold::to_utf16;
 use snout::hotkey;
 use snout::kind::Kind;
-use snout::paint::{self, ICON, Ink, load_icon};
+use snout::paint::{self, ICON, Ink, Round, load_icon};
 use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
@@ -52,12 +53,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontIndirectW, DC_BRUSH, DEFAULT_CHARSET, DeleteObject, EndPaint, GetDC,
-    GetStockObject, HDC, HFONT, InvalidateRect, LOGFONTW, MapWindowPoints, PAINTSTRUCT,
-    RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, ReleaseDC, ScreenToClient,
-    SelectObject, SetBkColor, SetDCBrushColor, SetTextColor,
+    BeginPaint, CreateFontIndirectW, DC_BRUSH, DeleteObject, EndPaint, GetDC, GetStockObject, HDC,
+    HFONT, InvalidateRect, MapWindowPoints, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE,
+    RDW_INVALIDATE, RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor,
+    SetDCBrushColor, SetTextColor,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
@@ -100,18 +101,9 @@ const FIRST: Settings = Settings {
     keeps_history: true,
 };
 
-/// Medidas em pixels de uma tela a 100%.
-const MARGIN: i32 = 12;
-const FIELD_TOP: i32 = 4;
-const FIELD: i32 = 38;
-/// Onde começa a barra de filtros ou, sem ela, a lista.
-const UNDER_FIELD: i32 = FIELD_TOP + FIELD + 8;
-const ROW: i32 = 28;
-const FOOT: i32 = 28;
-const PADDING: i32 = 8;
-
-/// A estrela vazia e a cheia, na fonte de símbolos que vem com o Windows.
-const STARS: [u16; 2] = [0xE734, 0xE735];
+/// Onde começa a barra de filtros, e onde começa a lista com ela à mostra.
+const UNDER_FIELD: i32 = TIGHT + FIELD + SMALL;
+const UNDER_FILTERS: i32 = UNDER_FIELD + ROW + SMALL;
 
 struct App {
     window: HWND,
@@ -172,7 +164,9 @@ struct App {
     has_blank: Cell<bool>,
     /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
     asked: RefCell<String>,
-    hint: Hint,
+    /// O campo de busca e o de renomear na lista.
+    typing: Field,
+    naming: Field,
     query: RefCell<Query>,
     /// O caminho até a busca atual, para saber quais valem guardar.
     trail: RefCell<Trail>,
@@ -197,8 +191,11 @@ struct App {
     /// Uma imagem vazia. A altura dela é o que dá a altura das linhas, e a largura guarda o lugar do ícone.
     spacer: Cell<HIMAGELIST>,
     badges: Cell<[HICON; 2]>,
-    /// A do Windows, a mesma um pouco maior e a dos símbolos.
-    fonts: Cell<[HFONT; 3]>,
+    /// A comum, a do campo de busca, a dos símbolos e a das setas.
+    fonts: Cell<[HFONT; 4]>,
+    /// A parte do campo que está sob o mouse, quando é um botão.
+    hot: Cell<Spot>,
+    is_past_open: Cell<bool>,
     dpi: Cell<u32>,
 }
 
@@ -363,7 +360,8 @@ pub fn run() -> io::Result<()> {
             is_saying: Cell::default(),
             has_blank: Cell::new(false),
             asked: RefCell::default(),
-            hint: Hint::new(),
+            typing: Field::new(text().hint),
+            naming: Field::default(),
             query: RefCell::default(),
             trail: RefCell::default(),
             keeps_history: Cell::new(saved.keeps_history),
@@ -379,7 +377,9 @@ pub fn run() -> io::Result<()> {
             icons: RefCell::default(),
             spacer: Cell::new(0),
             badges: Cell::new([std::ptr::null_mut(); 2]),
-            fonts: Cell::new([std::ptr::null_mut(); 3]),
+            fonts: Cell::new([std::ptr::null_mut(); 4]),
+            hot: Cell::new(Spot::Outside),
+            is_past_open: Cell::new(false),
             dpi: Cell::new(GetDpiForWindow(window)),
         }));
         app.prepare();
@@ -500,7 +500,7 @@ impl App {
                 1,
                 self as *const _ as usize,
             );
-            self.hint.follow(self.edit);
+            self.typing.follow(self.edit);
             // Desliga as sugestões, mas de quebra faz o Ctrl+Backspace apagar uma palavra em vez de escrever um quadradinho.
             SHAutoComplete(
                 self.edit,
@@ -544,7 +544,7 @@ impl App {
                 SetWindowPlacement(self.window, &to);
             } else {
                 let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
-                let (wide, tall) = (self.scale(1100), self.scale(660));
+                let (wide, tall) = (self.scale(FIRST_SIZE.0), self.scale(FIRST_SIZE.1));
                 SetWindowPos(self.window, std::ptr::null_mut(), 0, 0, wide, tall, flags);
                 ShowWindow(self.window, SW_SHOWNORMAL);
             }
@@ -623,7 +623,7 @@ impl App {
             let (mut wide, mut tall) = (0, 0);
             ImageList_GetIconSize(self.images.get(), &mut wide, &mut tall);
             let height = self.scale(ROW).max(tall + 2);
-            let spacer = ImageList_Create(wide + self.scale(PADDING), height, ILC_COLOR32, 1, 0);
+            let spacer = ImageList_Create(wide + self.scale(SMALL), height, ILC_COLOR32, 1, 0);
             let kind = LVSIL_SMALL as usize;
             send(self.list, LVM_SETIMAGELIST, kind, spacer);
             let old = self.spacer.replace(spacer);
@@ -648,9 +648,7 @@ impl App {
     fn dress(&self) {
         let palette = Palette::current();
         self.palette.set(palette);
-        let font = self.fonts.get()[1];
-        self.hint
-            .dress(self.edit, font, palette.muted, palette.field);
+        self.dress_fields();
         palette.frame(self.window);
         palette.control(self.list);
         palette.control(send(self.list, LVM_GETTOOLTIPS, 0, 0) as HWND);
@@ -667,6 +665,12 @@ impl App {
             RedrawWindow(self.window, std::ptr::null(), std::ptr::null_mut(), all);
             DrawMenuBar(self.window);
         }
+    }
+
+    fn dress_fields(&self) {
+        let ([small, big, ..], palette) = (self.fonts.get(), self.palette.get());
+        self.typing.dress(big, palette);
+        self.naming.dress(small, palette);
     }
 
     fn with_dc(&self, window: HWND, draw: impl FnOnce(HDC)) {
@@ -692,29 +696,130 @@ impl App {
         let area = client_area(self.window);
         RECT {
             left: self.scale(MARGIN),
-            top: self.scale(FIELD_TOP),
+            top: self.scale(TIGHT),
             right: area.right - self.scale(MARGIN),
-            bottom: self.scale(FIELD_TOP + FIELD),
+            bottom: self.scale(TIGHT + FIELD),
         }
     }
 
-    /// A ponta do campo, com a seta que mostra as buscas guardadas.
-    fn past_button(&self) -> RECT {
-        let field = self.field();
+    /// Os dois botões da ponta do campo, do jeito que aparecem: o da seta, que mostra as buscas guardadas, e o da estrela, que põe a busca nos favoritos.
+    fn past_face(&self) -> RECT {
+        let mut face = paint::inset(&self.field(), self.scale(TIGHT));
+        face.left = face.right - self.scale(FIELD_BUTTON);
+        face
+    }
+
+    fn star_face(&self) -> RECT {
+        let past = self.past_face();
+        let step = self.scale(FIELD_BUTTON + THICK);
         RECT {
-            left: field.right - (field.bottom - field.top),
+            left: past.left - step,
+            right: past.right - step,
+            ..past
+        }
+    }
+
+    /// Onde o clique vale para cada um: na altura toda do campo e até a beirada, para ninguém errar por pouco.
+    fn past_button(&self) -> RECT {
+        RECT {
+            left: self.past_face().left - self.scale(HAIR),
+            ..self.field()
+        }
+    }
+
+    fn star_button(&self) -> RECT {
+        RECT {
+            left: self.star_face().left - self.scale(HAIR),
+            right: self.past_button().left,
+            ..self.field()
+        }
+    }
+
+    /// A lupa, só um enfeite que diz para que serve o campo.
+    fn lens(&self) -> RECT {
+        let field = self.field();
+        let left = field.left + self.scale(MARGIN);
+        RECT {
+            left,
+            right: left + self.scale(SYMBOL),
             ..field
         }
     }
 
-    /// Ao lado dela, a estrela que põe a busca nos favoritos.
-    fn star_button(&self) -> RECT {
-        let past = self.past_button();
-        RECT {
-            left: past.left - self.scale(30),
-            right: past.left,
-            ..past
+    /// Acende o botão que está sob o mouse, e pede para saber quando ele sair.
+    fn feel(&self, spot: Spot) {
+        let spot = spot.button();
+        if self.hot.replace(spot) == spot {
+            return;
         }
+        let mut track = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: self.window,
+            dwHoverTime: 0,
+        };
+        // SAFETY: a janela é nossa, e as estruturas vivem durante as chamadas.
+        unsafe {
+            TrackMouseEvent(&mut track);
+            for button in [self.past_button(), self.star_button()] {
+                InvalidateRect(self.window, &button, 0);
+            }
+        }
+    }
+
+    /// O que está sob o mouse agora. Um menu aberto fica com os avisos dele, e a janela não sabe para onde ele foi.
+    fn feel_again(&self) {
+        let mut at = POINT::default();
+        // SAFETY: as chamadas só consultam e preenchem o ponto.
+        let is_ours = unsafe {
+            GetCursorPos(&mut at);
+            let is_ours = WindowFromPoint(at) == self.window;
+            ScreenToClient(self.window, &mut at);
+            is_ours
+        };
+        self.hot.set(Spot::Outside);
+        self.feel(if is_ours {
+            self.spot(packed(at))
+        } else {
+            Spot::Outside
+        });
+        self.repaint_field();
+    }
+
+    fn draw_field_button(&self, dc: HDC, face: &RECT, symbol: u16, spot: Spot, color: COLORREF) {
+        let p = self.palette.get();
+        let is_open = spot == Spot::Past && self.is_past_open.get();
+        let is_hot = is_open || self.hot.get() == spot;
+        if is_hot {
+            Round {
+                back: p.chosen,
+                line: p.chosen,
+                edge: 0,
+                around: p.field,
+                radius: self.scale(ROUND_SMALL),
+                under: None,
+            }
+            .draw(dc, face);
+        }
+        let color = lit(&p, color, is_hot);
+        paint::symbol(dc, face, symbol, color);
+    }
+
+    /// O fundo do que se escolhe: uma linha, uma célula da grade ou um filtro. O contorno é o de quem está com o teclado.
+    fn draw_body(&self, dc: HDC, area: &RECT, back: COLORREF, has_focus: bool) {
+        let p = self.palette.get();
+        if back == p.back && !has_focus {
+            return;
+        }
+        Round {
+            back,
+            line: if has_focus { p.accent } else { back },
+            edge: self.scale(HAIR).max(1),
+            around: p.back,
+            radius: self.scale(ROUND),
+            under: None,
+        }
+        .draw(dc, area);
     }
 
     /// O que há no lugar do clique.
@@ -744,26 +849,35 @@ impl App {
         unsafe {
             let dc = BeginPaint(self.window, &mut job);
             paint::fill(dc, &area, p.back);
-            let is_active = GetFocus() == self.edit;
-            let under = if is_active { p.accent } else { p.line };
-            let thick = if is_active { self.scale(2) } else { 1 };
-            paint::field(dc, &self.field(), p.field, p.line, under, p.back, thick);
-            let (button, rows) = (self.past_button(), self.scale(4));
-            let left = (button.left + button.right) / 2 - rows;
-            let middle = (button.top + button.bottom) / 2;
-            paint::arrow(dc, left, middle, rows, true, p.muted);
-            if let Some(is_on) = self.star.get() {
-                let ink = Ink {
-                    text: if is_on { p.accent } else { p.muted },
-                    ..Default::default()
-                };
-                self.with_font(dc, 2, || {
-                    let (mut place, star) = (self.star_button(), [STARS[is_on as usize]]);
-                    place.left += (place.right - place.left - paint::width(dc, &star)) / 2;
-                    paint::text(dc, &place, &star, &[], ink);
-                });
+            let (under, thick) = if GetFocus() == self.edit {
+                (p.accent, self.scale(THICK))
+            } else {
+                (p.line, 1)
+            };
+            Round {
+                back: p.field,
+                line: p.line,
+                edge: 1,
+                around: p.back,
+                radius: self.scale(ROUND),
+                under: Some((under, thick)),
             }
-            let top = area.bottom - self.scale(FOOT) - 1;
+            .draw(dc, &self.field());
+            self.with_font(dc, 2, || {
+                paint::symbol(dc, &self.lens(), SEARCH, p.muted);
+                if let Some(is_on) = self.star.get() {
+                    let (star, color) = if is_on {
+                        (STAR_FULL, p.accent)
+                    } else {
+                        (STAR, p.muted)
+                    };
+                    self.draw_field_button(dc, &self.star_face(), star, Spot::Star, color);
+                }
+            });
+            self.with_font(dc, 3, || {
+                self.draw_field_button(dc, &self.past_face(), DOWN, Spot::Past, p.muted);
+            });
+            let top = area.bottom - self.scale(ROW) - 1;
             let line = RECT {
                 top,
                 bottom: top + 1,
@@ -804,7 +918,7 @@ impl App {
             return;
         }
         let area = client_area(self.list);
-        let side = self.scale(64);
+        let side = self.scale(EMPTY);
         let units = to_utf16(why.as_bytes());
         let ink = Ink {
             text: self.palette.get().muted,
@@ -812,8 +926,8 @@ impl App {
         };
         self.with_font(dc, 1, || {
             let (wide, tall) = (paint::width(dc, &units), paint::height(dc));
-            let gap = self.scale(16);
-            let top = ((area.bottom - side - gap - tall) * 2 / 5).max(self.scale(40));
+            let gap = self.scale(LARGE);
+            let top = ((area.bottom - side - gap - tall) * 2 / 5).max(self.scale(LARGE));
             let left = ((area.right - wide) / 2).max(self.scale(MARGIN));
             let line = RECT {
                 left,
@@ -880,9 +994,9 @@ impl App {
         paint::fill(dc, &area, p.back);
         let edge = RECT {
             left: area.right - 1,
-            top: area.top + self.scale(6),
+            top: area.top + self.scale(SMALL),
             right: area.right,
-            bottom: area.bottom - self.scale(6),
+            bottom: area.bottom - self.scale(SMALL),
         };
         paint::fill(dc, &edge, p.line);
         let (current, descending) = self.order.get();
@@ -899,25 +1013,29 @@ impl App {
         let units = to_utf16(column.title().as_bytes());
         area.left += self.scale(match column {
             Column::Name => MARGIN,
-            _ => PADDING,
+            _ => SMALL,
         });
-        area.right -= self.scale(PADDING);
+        area.right -= self.scale(SMALL);
         self.with_font(dc, 0, || {
             let wide = paint::width(dc, &units);
-            let (rows, gap) = (self.scale(4), self.scale(6));
-            let arrow = rows * 2 + gap;
+            let (side, gap) = (self.scale(SYMBOL_SMALL), self.scale(TIGHT));
             if column == Column::Size {
                 area.left = area.left.max(area.right - wide);
-                if is_current {
-                    let (left, middle) = (area.left - arrow, (area.top + area.bottom) / 2);
-                    paint::arrow(dc, left, middle, rows, descending, p.accent);
-                }
-            } else if is_current {
-                let left = area.left + wide + gap;
-                if left + rows * 2 <= area.right {
-                    let middle = (area.top + area.bottom) / 2;
-                    paint::arrow(dc, left, middle, rows, descending, p.accent);
-                }
+            }
+            // A seta fica do lado de fora da ponta em que o texto se apoia.
+            let left = if column == Column::Size {
+                area.left - gap - side
+            } else {
+                area.left + wide + gap
+            };
+            if is_current && left + side <= area.right {
+                let place = RECT {
+                    left,
+                    right: left + side,
+                    ..area
+                };
+                let arrow = if descending { DOWN } else { UP };
+                self.with_font(dc, 3, || paint::symbol(dc, &place, arrow, p.muted));
             }
             paint::text(dc, &area, &units, &[], ink);
         });
@@ -962,21 +1080,28 @@ impl App {
             right: client_area(self.list).right,
             ..area
         };
-        paint::fill(dc, &row, back);
-        if is_chosen {
-            let bar = RECT {
-                right: self.scale(3),
-                ..row
-            };
-            paint::fill(dc, &bar, p.accent);
-        }
+        paint::fill(dc, &row, p.back);
+        let body = RECT {
+            left: self.scale(TIGHT),
+            right: row.right - self.scale(TIGHT),
+            bottom: row.bottom - 1,
+            ..row
+        };
         // Com um item só, a cor da linha já diz onde o teclado está. Com vários, ou com Ctrl e setas, não.
         // SAFETY: a chamada só consulta.
-        let has_focus = state & LVIS_FOCUSED != 0 && unsafe { GetFocus() } == self.list;
-        if has_focus && self.selection.borrow().items.only() != Some(at as u32) {
-            for edge in edges(&row, self.scale(1).max(1)) {
-                paint::fill(dc, &edge, p.accent);
-            }
+        let has_focus = state & LVIS_FOCUSED != 0
+            && unsafe { GetFocus() } == self.list
+            && self.selection.borrow().items.only() != Some(at as u32);
+        self.draw_body(dc, &body, back, has_focus);
+        if is_chosen {
+            let inside = (body.bottom - body.top) / 4;
+            let bar = RECT {
+                right: body.left + self.scale(BAR),
+                top: body.top + inside,
+                bottom: body.bottom - inside,
+                ..body
+            };
+            paint::fill(dc, &bar, p.accent);
         }
         if self.view.borrow().row(at as u32).is_none() {
             self.need(at as i32, at as i32);
@@ -988,6 +1113,7 @@ impl App {
         };
         let ink = |text| Ink {
             text,
+            back,
             mark: p.mark,
             on_mark: p.on_mark,
         };
@@ -997,8 +1123,8 @@ impl App {
             for (place, column) in self.columns.borrow().iter().enumerate() {
                 let wide = self.width_at(place);
                 let mut cell = RECT {
-                    left: left + self.scale(PADDING),
-                    right: left + wide - self.scale(PADDING),
+                    left: left + self.scale(SMALL),
+                    right: left + wide - self.scale(SMALL),
                     ..area
                 };
                 left += wide;
@@ -1047,7 +1173,7 @@ impl App {
                 ImageList_Draw(images, icon, dc, cell.left, top, ILD_TRANSPARENT);
             }
         }
-        cell.left += wide + self.scale(PADDING);
+        cell.left += wide + self.scale(SMALL);
     }
 
     /// Distância do começo da linha até o texto do nome.
@@ -1055,7 +1181,7 @@ impl App {
         let (mut wide, mut tall) = (0, 0);
         // SAFETY: a lista de ícones é do sistema e as medidas só são preenchidas.
         unsafe { ImageList_GetIconSize(self.images.get(), &mut wide, &mut tall) };
-        self.scale(MARGIN) + wide + self.scale(PADDING)
+        self.scale(MARGIN) + wide + self.scale(SMALL)
     }
 
     /// Usa a letra que a pessoa escolheu no Windows, um pouco maior no campo de busca.
@@ -1077,20 +1203,16 @@ impl App {
             let small = CreateFontIndirectW(&font);
             font.lfHeight = font.lfHeight * 5 / 4;
             let big = CreateFontIndirectW(&font);
-            let mut symbols = LOGFONTW {
-                lfHeight: -self.scale(16),
-                lfCharSet: DEFAULT_CHARSET,
-                ..Default::default()
-            };
-            copy_units(&wide("Segoe MDL2 Assets"), &mut symbols.lfFaceName);
-            let symbols = CreateFontIndirectW(&symbols);
-            let old = self.fonts.replace([small, big, symbols]);
+            let (large, tiny) = (self.scale(SYMBOL), self.scale(SYMBOL_SMALL));
+            let old = self
+                .fonts
+                .replace([small, big, symbols(large), symbols(tiny)]);
             for window in [self.list, self.foot].iter().chain(&self.filters) {
                 send(*window, WM_SETFONT, small as usize, 1);
             }
             send(self.edit, WM_SETFONT, big as usize, 1);
-            let p = self.palette.get();
-            self.hint.dress(self.edit, big, p.muted, p.field);
+            field::flatten(self.edit);
+            self.dress_fields();
             for font in old.into_iter().filter(|f| !f.is_null()) {
                 DeleteObject(font);
             }
@@ -1099,25 +1221,26 @@ impl App {
 
     fn arrange(&self) {
         let (area, field) = (client_area(self.window), self.field());
-        let (margin, foot) = (self.scale(MARGIN), self.scale(FOOT));
+        let (margin, foot) = (self.scale(MARGIN), self.scale(ROW));
         let mut tall = 0;
         self.with_dc(self.edit, |dc| {
             self.with_font(dc, 1, || tall = paint::height(dc));
         });
         self.place_filters(self.scale(UNDER_FIELD));
         let top = if self.has_filters.get() {
-            self.scale(UNDER_FIELD + filters::TALL + 8)
+            self.scale(UNDER_FILTERS)
         } else {
             self.scale(UNDER_FIELD)
         };
         let list = (area.bottom - foot - 1 - top).max(0);
+        let left = self.lens().right + self.scale(SMALL);
         // SAFETY: as janelas são nossas.
         unsafe {
             MoveWindow(
                 self.edit,
-                field.left + margin,
+                left,
                 field.top + (field.bottom - field.top - tall) / 2,
-                (self.star_button().left - field.left - margin).max(0),
+                (self.star_button().left - self.scale(TIGHT) - left).max(0),
                 tall,
                 1,
             );
@@ -1144,7 +1267,9 @@ impl App {
             (p.text, p.field)
         };
         if control == self.edit {
-            self.hint.covered();
+            self.typing.covered();
+        } else if control != self.foot {
+            self.naming.covered();
         }
         // SAFETY: a folha é a do controle que está perguntando, e o pincel é do sistema.
         unsafe {
@@ -1155,7 +1280,7 @@ impl App {
         }
     }
 
-    fn handle(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+    fn handle(&'static self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match message {
             ARRIVED => self.arrived(),
             SETTLE => self.settle(),
@@ -1224,6 +1349,11 @@ impl App {
                 Spot::Text => self.click_text(w, l),
                 Spot::Outside => return None,
             },
+            WM_MOUSEMOVE => {
+                self.feel(self.spot(l));
+                return None;
+            }
+            WM_MOUSELEAVE => self.feel(Spot::Outside),
             // As outras janelas perguntam a esta antes de escolher o seu cursor, e o delas já está certo.
             WM_SETCURSOR if w as HWND == self.window && l as u32 & 0xFFFF == HTCLIENT => {
                 let mut at = POINT::default();
@@ -1247,8 +1377,8 @@ impl App {
                 // SAFETY: nesta mensagem `l` aponta para a estrutura que o Windows vai ler.
                 let info = unsafe { &mut *(l as *mut MINMAXINFO) };
                 info.ptMinTrackSize = POINT {
-                    x: self.scale(560),
-                    y: self.scale(380),
+                    x: self.scale(LEAST_SIZE.0),
+                    y: self.scale(LEAST_SIZE.1),
                 };
             }
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
@@ -1290,7 +1420,7 @@ impl App {
 
     /// # Safety
     /// `l` precisa ser o endereço que veio em um WM_NOTIFY.
-    unsafe fn notice(&self, l: LPARAM) -> Option<LRESULT> {
+    unsafe fn notice(&'static self, l: LPARAM) -> Option<LRESULT> {
         // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira.
         unsafe {
             let header = &*(l as *const NMHDR);
@@ -1877,6 +2007,25 @@ enum Spot {
     Outside,
 }
 
+impl Spot {
+    /// Só os botões respondem ao mouse.
+    fn button(self) -> Self {
+        match self {
+            Self::Past | Self::Star => self,
+            Self::Text | Self::Outside => Self::Outside,
+        }
+    }
+}
+
+/// A cor do símbolo de um botão do campo. A estrela cheia continua âmbar com o mouse em cima, menos no alto contraste, em que o âmbar é a própria cor do fundo aceso.
+fn lit(p: &Palette, color: COLORREF, is_hot: bool) -> COLORREF {
+    if is_hot && (color != p.accent || p.is_system) {
+        p.on_chosen
+    } else {
+        color
+    }
+}
+
 /// Sem estrela à mostra, o lugar dela faz parte do texto.
 fn spot(field: &RECT, past: &RECT, star: Option<&RECT>, l: LPARAM) -> Spot {
     if !is_inside(field, l) {
@@ -2053,6 +2202,24 @@ mod tests {
         assert!(!is_inside(&area, at(138, 20)) && !is_inside(&area, at(120, 42)));
         // Com o mouse preso e fora da janela, as posições são negativas.
         assert!(!is_inside(&area, at(-120, 20)) && !is_inside(&area, at(120, -20)));
+    }
+
+    #[test]
+    fn so_os_botoes_do_campo_acendem_com_o_mouse() {
+        assert_eq!(Spot::Past.button(), Spot::Past);
+        assert_eq!(Spot::Star.button(), Spot::Star);
+        assert_eq!(Spot::Text.button(), Spot::Outside);
+        for p in [theme::DARK, theme::LIGHT] {
+            assert_eq!(lit(&p, p.muted, false), p.muted);
+            assert_eq!(lit(&p, p.muted, true), p.on_chosen);
+            // A estrela de uma busca guardada não pode parecer apagada só porque o mouse passou.
+            assert_eq!(lit(&p, p.accent, true), p.accent);
+        }
+        let high = Palette {
+            is_system: true,
+            ..theme::DARK
+        };
+        assert_eq!(lit(&high, high.accent, true), high.on_chosen);
     }
 
     #[test]

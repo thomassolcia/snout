@@ -9,6 +9,8 @@ pub mod chosen;
 pub mod client;
 #[cfg(windows)]
 pub mod com;
+#[cfg(windows)]
+pub mod design;
 pub mod fold;
 #[cfg(windows)]
 pub mod hotkey;
