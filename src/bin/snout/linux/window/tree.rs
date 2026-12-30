@@ -1,0 +1,567 @@
+//! A janela como uma lista de coisas com nome, para quem a ouve em vez de ver. Os pontos da tela não dizem nada a um leitor de tela, e é daqui que ele tira o que falar.
+
+use super::*;
+
+/// O que cada coisa é, com o número que o AT-SPI dá a ela.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(u32)]
+pub enum Role {
+    CheckItem = 8,
+    Dialog = 16,
+    Window = 23,
+    Label = 29,
+    List = 31,
+    Row = 32,
+    Menu = 33,
+    MenuBar = 34,
+    MenuItem = 35,
+    Tab = 37,
+    Tabs = 38,
+    #[default]
+    Group = 39,
+    OpenMenu = 41,
+    Button = 43,
+    RadioItem = 45,
+    Rule = 50,
+    Foot = 54,
+    Column = 57,
+    Toggle = 62,
+    Program = 75,
+    Field = 79,
+}
+
+impl Role {
+    /// O nome que os programas de leitura usam entre si. O que a pessoa ouve é a tradução deles.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CheckItem => "check menu item",
+            Self::Dialog => "dialog",
+            Self::Window => "frame",
+            Self::Label => "label",
+            Self::List => "list",
+            Self::Row => "list item",
+            Self::Menu => "menu",
+            Self::MenuBar => "menu bar",
+            Self::MenuItem => "menu item",
+            Self::Tab => "page tab",
+            Self::Tabs => "page tab list",
+            Self::Group => "panel",
+            Self::OpenMenu => "popup menu",
+            Self::Button => "button",
+            Self::RadioItem => "radio menu item",
+            Self::Rule => "separator",
+            Self::Foot => "status bar",
+            Self::Column => "table column header",
+            Self::Toggle => "toggle button",
+            Self::Program => "application",
+            Self::Field => "entry",
+        }
+    }
+}
+
+/// Como cada coisa está, um bit para cada estado do AT-SPI.
+pub mod is {
+    pub const ACTIVE: u64 = 1 << 1;
+    pub const CHECKED: u64 = 1 << 4;
+    pub const EDITABLE: u64 = 1 << 7;
+    pub const ENABLED: u64 = 1 << 8;
+    pub const EXPANDABLE: u64 = 1 << 9;
+    pub const EXPANDED: u64 = 1 << 10;
+    pub const FOCUSABLE: u64 = 1 << 11;
+    pub const FOCUSED: u64 = 1 << 12;
+    pub const MODAL: u64 = 1 << 16;
+    pub const MULTISELECTABLE: u64 = 1 << 18;
+    pub const SELECTABLE: u64 = 1 << 22;
+    pub const SELECTED: u64 = 1 << 23;
+    pub const SENSITIVE: u64 = 1 << 24;
+    pub const SHOWING: u64 = 1 << 25;
+    pub const SINGLE_LINE: u64 = 1 << 26;
+    pub const VISIBLE: u64 = 1 << 30;
+    pub const CHECKABLE: u64 = 1 << 41;
+    pub const HAS_POPUP: u64 = 1 << 42;
+
+    /// Os que mudam com a janela aberta, e que precisam ser avisados.
+    pub const NAMES: [(u64, &str); 6] = [
+        (ACTIVE, "active"),
+        (CHECKED, "checked"),
+        (ENABLED, "enabled"),
+        (SENSITIVE, "sensitive"),
+        (EXPANDED, "expanded"),
+        (SELECTED, "selected"),
+    ];
+}
+
+/// O que acontece quando alguém aciona uma coisa sem usar o mouse nem o teclado.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Touch {
+    Press(Spot),
+    /// Uma linha de um menu aberto.
+    Piece(Layer, usize),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Node {
+    /// O caminho dela, que continua o mesmo enquanto ela for a mesma coisa.
+    pub id: String,
+    /// A posição de quem a contém.
+    pub parent: usize,
+    pub role: Role,
+    pub name: String,
+    pub about: String,
+    /// A letra e o atalho que a acionam, na escrita do AT-SPI.
+    pub keys: String,
+    /// Onde ela está na janela, numa tela a 100%.
+    pub area: Area,
+    pub states: u64,
+    pub touch: Option<Touch>,
+    /// Qual ela é e quantas há, quando a lista é maior que o pedaço que aparece.
+    pub place: Option<(u32, u32)>,
+}
+
+/// O que o rodapé diz e o que fez dizer isso. O total de arquivos muda sozinho o tempo todo, e só interessa falar dele quando a pessoa fez alguma coisa.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Said {
+    pub why: (u64, u32, Option<Instant>),
+    pub line: String,
+    /// O item que as setas escolheram sem o teclado sair do campo.
+    /// O que a pessoa acabou de fazer e só se vê, como a estrela que acendeu.
+    pub done: Option<(&'static str, Instant)>,
+    pub picked: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    /// Quem recebe as teclas, se a janela as recebe.
+    pub focus: Option<usize>,
+    pub text: String,
+    pub caret: usize,
+    pub marked: std::ops::Range<usize>,
+    pub said: Said,
+}
+
+pub const ROOT: usize = 0;
+pub const WINDOW: usize = 1;
+pub const FIELD: &str = "field";
+
+const HERE: u64 = is::ENABLED | is::SENSITIVE | is::SHOWING | is::VISIBLE;
+
+impl Tree {
+    pub fn find(&self, id: &str) -> Option<usize> {
+        self.nodes.iter().position(|node| node.id == id)
+    }
+
+    pub fn inside(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
+        let is_in = move |(child, node): &(usize, &Node)| *child != ROOT && node.parent == at;
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(is_in)
+            .map(|(at, _)| at)
+    }
+
+    pub fn focused(&self) -> Option<&Node> {
+        self.nodes.get(self.focus?)
+    }
+
+    fn put(&mut self, parent: usize, id: &str, role: Role, name: &str, area: Area) -> &mut Node {
+        self.nodes.push(Node {
+            id: id.to_owned(),
+            parent,
+            role,
+            name: name.to_owned(),
+            area,
+            states: HERE,
+            ..Node::default()
+        });
+        self.nodes.last_mut().unwrap()
+    }
+}
+
+/// `Ctrl+Shift+C` e a letra sublinhada, como o AT-SPI os escreve.
+fn keys(letter: Option<char>, shortcut: &str) -> String {
+    let mut out: String = letter.into_iter().collect();
+    if !shortcut.is_empty() {
+        out.push_str(";;");
+        out.push_str(&shortcut.replace("Ctrl+", "<Control>"));
+        out = out.replace("Shift+", "<Shift>").replace("Alt+", "<Alt>");
+    }
+    out
+}
+
+fn on(is_on: bool, state: u64) -> u64 {
+    if is_on { state } else { 0 }
+}
+
+impl Window {
+    pub fn tree(&self) -> Tree {
+        let mut tree = Tree {
+            text: self.field.text.clone(),
+            caret: self.field.caret,
+            marked: self.field.marked(),
+            said: self.last_said(),
+            ..Tree::default()
+        };
+        let (t, p) = (text(), &self.places);
+        let whole = Area::new(0, 0, self.size.0, self.size.1);
+        tree.put(ROOT, "root", Role::Program, "Snout", whole);
+        let window = tree.put(ROOT, "window", Role::Window, &self.caption(), whole);
+        window.states |= on(self.is_active, is::ACTIVE);
+        let bar = tree.nodes.len();
+        tree.put(WINDOW, "bar", Role::MenuBar, "", Area::default());
+        for (at, area) in p.bar.iter().enumerate() {
+            let (name, letter) = shown(t.bar[at]);
+            let letter = letter.and_then(|at| name[at..].chars().next());
+            let area = self.real(*area);
+            let title = tree.put(bar, &format!("bar/{at}"), Role::Menu, &name, area);
+            let letter = letter.map(|letter| letter.to_lowercase().to_string());
+            title.keys =
+                letter.map_or_else(String::new, |letter| format!("{letter};<Alt>{letter};"));
+            title.states |= is::FOCUSABLE | is::EXPANDABLE | is::SELECTABLE;
+            title.states |= on(self.open_title() == Some(at), is::EXPANDED | is::SELECTED);
+            title.touch = Some(Touch::Press(super::Spot::Bar(at)));
+        }
+        let area = self.real(p.field);
+        let field = tree.put(WINDOW, FIELD, Role::Field, t.hint, area);
+        field.states |= is::FOCUSABLE | is::EDITABLE | is::SINGLE_LINE;
+        field.touch = Some(Touch::Press(super::Spot::Field));
+        self.tree_of_buttons(&mut tree);
+        self.tree_of_filters(&mut tree);
+        self.tree_of_list(&mut tree);
+        tree.put(WINDOW, "foot", Role::Foot, &self.note(), self.real(p.foot));
+        self.tree_of_menus(&mut tree);
+        self.tree_of_panel(&mut tree);
+        self.tree_of_focus(&mut tree);
+        tree
+    }
+
+    fn tree_of_buttons(&self, tree: &mut Tree) {
+        let star = menu::item(self, Command::AddFavorite);
+        let area = self.real(self.places.star);
+        let node = tree.put(WINDOW, "star", Role::Toggle, &plain(&star.label), area);
+        node.states |= is::CHECKABLE | on(self.is_starred, is::CHECKED);
+        if star.is_off {
+            node.states &= !(is::ENABLED | is::SENSITIVE);
+        }
+        node.keys = keys(None, &star.keys);
+        node.touch = Some(Touch::Press(super::Spot::Star));
+        let area = self.real(self.places.past);
+        let node = tree.put(WINDOW, "past", Role::Button, &plain(text().history), area);
+        node.states |= is::HAS_POPUP | is::EXPANDABLE | on(self.is_past_open(), is::EXPANDED);
+        node.touch = Some(Touch::Press(super::Spot::Past));
+    }
+
+    fn tree_of_filters(&self, tree: &mut Tree) {
+        let (t, p) = (text(), &self.places);
+        if p.filters.is_empty() {
+            return;
+        }
+        let tabs = tree.nodes.len();
+        let name = plain(t.filter_bar);
+        tree.put(WINDOW, "filters", Role::Tabs, &name, Area::default());
+        let now = menu::filter_place(self.kind);
+        for (at, area) in p.filters.iter().enumerate() {
+            let kind = at.checked_sub(1).map(|at| Kind::ALL[at]);
+            let name = plain(&menu::filter_name(t, kind));
+            let area = self.real(*area);
+            let tab = tree.put(tabs, &format!("filters/{at}"), Role::Tab, &name, area);
+            tab.states |= is::FOCUSABLE | is::SELECTABLE | on(at == now, is::SELECTED);
+            tab.touch = Some(Touch::Press(super::Spot::Filter(at)));
+        }
+        if p.more.h > 0 {
+            let more = tree.put(
+                tabs,
+                "more",
+                Role::Button,
+                t.other_filters,
+                self.real(p.more),
+            );
+            more.states |= is::HAS_POPUP;
+            // Com o filtro escondido nele, é nele que o teclado para.
+            if now >= p.filters.len() {
+                more.about = plain(&menu::filter_name(t, self.kind));
+            }
+            more.touch = Some(Touch::Press(super::Spot::More));
+        }
+    }
+
+    fn tree_of_list(&self, tree: &mut Tree) {
+        let p = &self.places;
+        let heads = tree.nodes.len();
+        let area = self.real(p.head);
+        tree.put(WINDOW, "columns", Role::Group, "", area);
+        for (column, area) in &p.columns {
+            let id = format!("columns/{column}");
+            let area = self.real(*area);
+            let head = tree.put(heads, &id, Role::Column, &line::title(*column), area);
+            if self.settings.order == ORDER_OF[*column] {
+                let down = [text().ascending, text().descending];
+                head.about = plain(down[usize::from(self.settings.is_descending)]);
+            }
+            head.touch = Some(Touch::Press(super::Spot::Column(*column)));
+        }
+        let (list, total) = (tree.nodes.len(), self.view.total);
+        let node = tree.put(
+            WINDOW,
+            "list",
+            Role::List,
+            text().results,
+            self.real(p.list),
+        );
+        node.states |= is::FOCUSABLE | is::MULTISELECTABLE;
+        node.about = if total == 0 {
+            self.explanation()
+        } else {
+            String::new()
+        };
+        let row = self.row();
+        let seen = roll::visible(self.top, p.list.h, row);
+        // O item em que o teclado está pode ter ficado para trás com a rolagem.
+        let far = self.choice.now.focus.filter(|at| !seen.contains(at));
+        for at in seen.chain(far) {
+            let Some(item) = self.view.row(at) else {
+                continue;
+            };
+            let y = f64::from(p.list.y) + f64::from(at) * f64::from(row) - self.top;
+            let area = self.real(Area::new(p.list.x, y as i32, p.list.w, row));
+            // Na mesma busca, a linha continua sendo a mesma coisa mesmo que o arquivo nela mude.
+            let id = format!("list/{}/{at}", self.view.serial);
+            let node = tree.put(list, &id, Role::Row, &line::cell(item, line::NAME), area);
+            let cells = (1..COLUMNS).filter(|column| self.is_shown(*column));
+            let cells: Vec<_> = cells.map(|column| line::cell(item, column)).collect();
+            node.about = cells.join(", ");
+            node.states |= is::FOCUSABLE | is::SELECTABLE;
+            node.states |= on(self.choice.now.items.has(at), is::SELECTED);
+            node.touch = Some(Touch::Press(super::Spot::Row(at)));
+            node.place = Some((at + 1, total));
+        }
+    }
+
+    fn tree_of_menus(&self, tree: &mut Tree) {
+        for (at, popup) in self.menus.iter().enumerate() {
+            let layer = at + 1;
+            let name = match (self.open_title(), layer) {
+                (Some(title), 1) => plain(text().bar[title]),
+                (None, 1) if self.is_past_open() => plain(text().history),
+                _ => self.opener(at).map(|p| plain(&p.label)).unwrap_or_default(),
+            };
+            let menu = tree.nodes.len();
+            let id = format!("menu/{}", popup.born);
+            let (x, y) = popup.corner;
+            let area = Area::new(x, y, popup.size.0, popup.size.1);
+            tree.put(WINDOW, &id, Role::OpenMenu, &name, area);
+            for (at, piece) in popup.pieces.iter().enumerate() {
+                let (label, _) = shown(&piece.label);
+                let role = match (&piece.then, piece.mark) {
+                    (Then::Rule, _) => Role::Rule,
+                    (Then::Open(_), _) => Role::Menu,
+                    (_, Mark::Check) => Role::CheckItem,
+                    (_, Mark::Dot) => Role::RadioItem,
+                    _ => Role::MenuItem,
+                };
+                let place = self.real(popup.area(at, self.zoom));
+                let place = Area::new(x + place.x, y + place.y, place.w, place.h);
+                let node = tree.put(menu, &format!("{id}/{at}"), role, &label, place);
+                node.states |= is::FOCUSABLE | is::SELECTABLE | on(piece.is_on, is::CHECKED);
+                node.states |= on(popup.at == Some(at), is::SELECTED);
+                node.states |= match role {
+                    Role::Menu => is::EXPANDABLE | on(popup.inside == Some(at), is::EXPANDED),
+                    Role::CheckItem | Role::RadioItem => is::CHECKABLE,
+                    _ => 0,
+                };
+                if piece.is_open() {
+                    node.touch = Some(Touch::Piece(layer, at));
+                } else {
+                    node.states &= !(is::ENABLED | is::SENSITIVE);
+                }
+                // Nos favoritos, o que vem no lugar do atalho é o filtro.
+                if matches!(piece.then, Then::Do(Command::Favorite(_))) {
+                    node.about.clone_from(&piece.keys);
+                } else {
+                    node.keys = keys(piece.letter(), &piece.keys);
+                }
+            }
+        }
+    }
+
+    /// A linha que abriu o menu desta posição.
+    fn opener(&self, at: usize) -> Option<&Piece> {
+        let popup = self.menus.get(at.checked_sub(1)?)?;
+        popup.pieces.get(popup.inside?)
+    }
+
+    fn tree_of_panel(&self, tree: &mut Tree) {
+        let Some(panel) = &self.panel else { return };
+        let (at, (title, body)) = (tree.nodes.len(), panel.words());
+        let area = self.real(panel.area);
+        let dialog = tree.put(WINDOW, "panel", Role::Dialog, title, area);
+        dialog.states |= is::MODAL | on(self.is_active, is::ACTIVE);
+        body.clone_into(&mut dialog.about);
+        if !body.is_empty() {
+            tree.put(at, "panel/body", Role::Label, body, area);
+        }
+        for (spot, (label, meaning, area)) in panel.buttons().enumerate() {
+            let area = self.real(area);
+            let button = tree.put(at, &format!("panel/{spot}"), Role::Button, label, area);
+            meaning.clone_into(&mut button.about);
+            button.states |= is::FOCUSABLE;
+            button.touch = Some(Touch::Press(super::Spot::Panel(spot)));
+        }
+    }
+
+    fn tree_of_focus(&self, tree: &mut Tree) {
+        if !self.is_active {
+            return;
+        }
+        let id = if let Some(panel) = &self.panel {
+            format!("panel/{}", panel.pointed())
+        } else if let Some(popup) = self.menus.last() {
+            match popup.at {
+                Some(at) => format!("menu/{}/{at}", popup.born),
+                None => format!("menu/{}", popup.born),
+            }
+        } else if let Some(at) = self.title_at {
+            format!("bar/{at}")
+        } else {
+            match self.focus {
+                Focus::Field => FIELD.to_owned(),
+                Focus::Filters => {
+                    let now = menu::filter_place(self.kind);
+                    let id = format!("filters/{now}");
+                    if tree.find(&id).is_some() {
+                        id
+                    } else {
+                        "more".to_owned()
+                    }
+                }
+                Focus::List => match self.choice.now.focus {
+                    Some(at) => format!("list/{}/{at}", self.view.serial),
+                    None => "list".to_owned(),
+                },
+            }
+        };
+        // Uma linha que ainda não chegou do serviço não tem nome para dizer.
+        tree.focus = tree.find(&id);
+        if let Some(node) = tree.focus.and_then(|at| tree.nodes.get_mut(at)) {
+            node.states |= is::FOCUSED;
+        }
+    }
+
+    fn last_said(&self) -> Said {
+        let many = self.choice.now.items.len();
+        let notice = self.said.as_ref().map(|(_, at)| *at);
+        let serial = if self.is_answered() { self.serial } else { 0 };
+        let line = match self.view.total {
+            0 if notice.is_none() => self.explanation(),
+            _ => self.note(),
+        };
+        Said {
+            // Um item só já é dito pelo nome dele.
+            why: (serial, if many > 1 { many } else { 0 }, notice),
+            line,
+            picked: self.picked(),
+            done: self.done,
+        }
+    }
+
+    fn picked(&self) -> Option<String> {
+        let is_far = self.has_focus(Focus::Field) && self.menus.is_empty();
+        let at = self.choice.now.items.only().filter(|_| is_far)?;
+        let row = self.view.row(at)?;
+        let cells = (0..COLUMNS).filter(|column| self.is_shown(*column));
+        let cells: Vec<_> = cells.map(|column| line::cell(row, column)).collect();
+        Some(cells.join(", "))
+    }
+
+    /// Faz o que o clique naquela coisa faria.
+    pub fn touch(&mut self, touch: Touch) {
+        self.is_dirty = true;
+        match touch {
+            Touch::Piece(layer, at) => {
+                self.leave_menus(layer);
+                let Some(popup) = self.menus.get_mut(layer - 1) else {
+                    return;
+                };
+                if popup.pieces.get(at).is_some_and(Piece::is_open) {
+                    popup.at = Some(at);
+                    self.stale[layer - 1] = true;
+                    self.take_piece();
+                }
+            }
+            Touch::Press(super::Spot::Panel(at)) => {
+                if let Some(answer) = self.panel.as_ref().map(|panel| panel.answer(at)) {
+                    self.answer(answer);
+                }
+            }
+            // O que está atrás de um aviso espera a resposta dele.
+            Touch::Press(_) if self.panel.is_some() => {}
+            Touch::Press(super::Spot::Field) => self.point_at(touch),
+            Touch::Press(super::Spot::Star) => self.star(),
+            Touch::Press(super::Spot::Row(at)) => {
+                self.point_at(touch);
+                if self.choice.now.items.only() == Some(at) {
+                    self.act(Action::Open);
+                }
+            }
+            Touch::Press(spot) => {
+                self.close_menus();
+                self.has_menu_keys = true;
+                self.press_left(spot);
+                (self.pressed, self.click) = (super::Spot::Nothing, None);
+            }
+        }
+    }
+
+    /// Leva o teclado até lá, sem acionar.
+    pub fn point_at(&mut self, touch: Touch) {
+        if self.panel.is_some() {
+            return;
+        }
+        self.is_dirty = true;
+        match touch {
+            Touch::Press(super::Spot::Field) => {
+                self.close_menus();
+                (self.focus, self.title_at) = (Focus::Field, None);
+                self.typed = Instant::now();
+            }
+            Touch::Press(super::Spot::Row(at)) if at < self.view.total => {
+                self.close_menus();
+                (self.focus, self.title_at) = (Focus::List, None);
+                self.choice.only_at(at);
+                self.reveal(at);
+                self.settle();
+            }
+            Touch::Piece(layer, at) => {
+                self.leave_menus(layer);
+                if let Some(popup) = self.menus.get_mut(layer - 1) {
+                    popup.at = Some(at);
+                    self.stale[layer - 1] = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Onde está um trecho do campo, a 100%.
+    pub fn text_area(&self, range: std::ops::Range<usize>) -> Area {
+        let typed = self.places.typed;
+        let [from, to] = [range.start, range.end].map(|at| (self.caret(at) - self.slid) as i32);
+        self.real(Area::new(typed.x + from, typed.y, to - from, typed.h))
+    }
+
+    /// Escreve no campo no lugar de um trecho, contando em bytes.
+    pub fn put_text(&mut self, range: std::ops::Range<usize>, text: &str) {
+        self.focus = Focus::Field;
+        self.field.go(range.start, false);
+        self.field.go(range.end, true);
+        self.field.put(text);
+        self.wrote();
+    }
+
+    /// Marca um trecho do campo, ou só leva o cursor.
+    pub fn mark_text(&mut self, range: std::ops::Range<usize>) {
+        self.field.go(range.start, false);
+        self.field.go(range.end, true);
+        self.wrote();
+    }
+}

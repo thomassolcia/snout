@@ -3,7 +3,8 @@
 mod menus;
 mod mouse;
 #[cfg(test)]
-mod tests;
+pub mod tests;
+pub mod tree;
 mod typing;
 
 use super::actions;
@@ -16,7 +17,7 @@ use super::letters::Letters;
 use super::line::{self, COLUMNS};
 use super::menu::{self, Action, Command, ORDER_OF, State, Zoom};
 use super::panel::{Answer, Panel};
-use super::popup::{Piece, Popup, Then, shown};
+use super::popup::{Mark, Piece, Popup, Then, shown};
 use super::roll;
 use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, edge};
 use super::settings::{NORMAL, Settings, next_size};
@@ -133,6 +134,10 @@ pub struct Window {
     pub settings: Settings,
     pub theme: Theme,
     pub desk: Option<Desk>,
+    /// Onde está quem lê a tela para a pessoa, se há alguém.
+    pub reader: Option<String>,
+    /// O que foi feito e que só um leitor de tela precisa dizer.
+    done: Option<(&'static str, Instant)>,
     /// Quanto a tela amplia, em 120 avos.
     pub zoom: u32,
     /// Sem contar a ampliação.
@@ -192,6 +197,8 @@ pub struct Window {
     pub menus: Vec<Popup>,
     /// Os menus que precisam ser desenhados.
     pub stale: Vec<bool>,
+    /// Quantos já foram abertos.
+    opened: u32,
     source: Source,
     has_menu_keys: bool,
     linger: Option<(Instant, Layer)>,
@@ -252,6 +259,8 @@ impl Window {
             keys: Keys::new(),
             theme: Theme::read(&home),
             desk: None,
+            reader: None,
+            done: None,
             zoom: 120,
             size: settings.size,
             is_ready: false,
@@ -296,6 +305,7 @@ impl Window {
             title_at: None,
             menus: Vec::new(),
             stale: Vec::new(),
+            opened: 0,
             source: Source::Other,
             has_menu_keys: false,
             linger: None,
@@ -397,7 +407,8 @@ impl Window {
                 let body = t.full_favorites_body.replace('*', &most);
                 self.tell(t.full_favorites, &body);
             }
-            Ok(_) => {}
+            Ok(Change::Added) => self.done = Some((t.starred, Instant::now())),
+            Ok(Change::Removed) => self.done = Some((t.unstarred, Instant::now())),
             Err(_) => self.say(t.failed.to_owned()),
         }
         self.check_star();
@@ -646,6 +657,7 @@ impl Window {
                 self.settings.is_dark = is_dark;
                 self.stale.fill(true);
             }
+            Told::Reader(address) => self.reader = address,
             // Sem quem mostre o item, abrir a pasta dele é o mais perto disso.
             Told::Unrevealed(rows) => {
                 for folder in actions::folders(&rows) {

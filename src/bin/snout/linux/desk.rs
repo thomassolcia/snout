@@ -1,4 +1,4 @@
-//! O que se pede ao resto da área de trabalho da pessoa: mostrar um arquivo na pasta dele, dizer as propriedades e contar qual é o tema.
+//! O que se pede ao resto da área de trabalho da pessoa: mostrar um arquivo na pasta dele, dizer as propriedades e contar qual é o tema e se alguém lê a tela.
 //!
 //! Sem ninguém do outro lado, a janela continua funcionando, e cada pedido tem um jeito mais simples de ser atendido.
 
@@ -18,6 +18,12 @@ const FILES: (&str, &str, &str) = (
     "/org/freedesktop/FileManager1",
     "org.freedesktop.FileManager1",
 );
+const READER: (&str, &str, &str) = (
+    "org.a11y.Bus",
+    "/org/a11y/bus",
+    "org.freedesktop.DBus.Properties",
+);
+const STATUS: &str = "org.a11y.Status";
 const LOOKS: &str = "org.freedesktop.appearance";
 const SCHEME: &str = "color-scheme";
 const DARK: u32 = 1;
@@ -27,12 +33,17 @@ enum Wait {
     Scheme,
     Reveal(Vec<Row>),
     About(Vec<Row>),
+    /// Se há quem leia a tela, e onde.
+    Status,
+    Address,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Told {
     /// Se o sistema está no tema escuro.
     Dark(bool),
+    /// Onde encontrar o leitor de tela, ou que ele foi desligado.
+    Reader(Option<String>),
     /// Ninguém mostrou estes itens.
     Unrevealed(Vec<Row>),
     /// Ninguém disse as propriedades destes.
@@ -42,12 +53,17 @@ pub enum Told {
 pub struct Desk {
     bus: Bus,
     waits: HashMap<u32, Wait>,
+    /// Se o sistema pede para falar com ele, e se há um leitor de tela. Basta um dos dois.
+    ears: [bool; 2],
 }
 
 impl Desk {
     /// Pergunta o tema já na entrada, e fica ouvindo as mudanças dele.
     pub fn open() -> Option<Self> {
-        let mut bus = Bus::session().ok()?;
+        Self::over(Bus::session().ok()?)
+    }
+
+    fn over(mut bus: Bus) -> Option<Self> {
         let mut waits = HashMap::new();
         let ask = vec![LOOKS.into(), SCHEME.into()];
         waits.insert(bus.call(PORTAL, "Read", ask).ok()?, Wait::Scheme);
@@ -56,7 +72,52 @@ impl Desk {
             PORTAL.2
         );
         bus.follow(&rule).ok()?;
-        Some(Self { bus, waits })
+        let rule = format!(
+            "type='signal',path='{}',member='PropertiesChanged'",
+            READER.1
+        );
+        bus.follow(&rule).ok()?;
+        // Quem liga o leitor de tela com o Snout já aberto traz junto o serviço que responde isto.
+        let rule = format!(
+            "type='signal',member='NameOwnerChanged',arg0='{}'",
+            READER.0
+        );
+        bus.follow(&rule).ok()?;
+        let mut this = Self {
+            bus,
+            waits,
+            ears: [false; 2],
+        };
+        this.ask_status();
+        Some(this)
+    }
+
+    fn ask_status(&mut self) {
+        let asked = self.bus.ask(READER, "GetAll", vec![STATUS.into()]);
+        self.waits
+            .extend(asked.ok().map(|serial| (serial, Wait::Status)));
+    }
+
+    /// Junta o que mudou. Quando alguém começa a ler a tela, falta ainda saber onde ele atende.
+    fn listen(&mut self, status: &Value) -> Option<Told> {
+        let was = self.ears.contains(&true);
+        for (ear, name) in self
+            .ears
+            .iter_mut()
+            .zip(["IsEnabled", "ScreenReaderEnabled"])
+        {
+            if let Some(is_on) = status.get(name).and_then(Value::uint) {
+                *ear = is_on != 0;
+            }
+        }
+        let is = self.ears.contains(&true);
+        if is && !was {
+            let place = (READER.0, READER.1, READER.0);
+            let asked = self.bus.ask(place, "GetAddress", vec![]);
+            self.waits
+                .extend(asked.ok().map(|serial| (serial, Wait::Address)));
+        }
+        (was && !is).then_some(Told::Reader(None))
     }
 
     pub fn fd(&self) -> RawFd {
@@ -99,12 +160,30 @@ impl Desk {
         match message.kind {
             Kind::Reply => match self.waits.remove(&message.to)? {
                 Wait::Scheme => dark(message.body.first()?),
+                Wait::Status => self.listen(message.body.first()?),
+                // Podem ter desligado o leitor enquanto a resposta vinha.
+                Wait::Address => self
+                    .ears
+                    .contains(&true)
+                    .then(|| Told::Reader(Some(message.text(0).to_owned()))),
                 _ => None,
             },
             Kind::Error => refused(self.waits.remove(&message.to)?),
             Kind::Signal if message.member == "SettingChanged" => {
                 let is_ours = message.text(0) == LOOKS && message.text(1) == SCHEME;
                 is_ours.then(|| dark(message.body.get(2)?)).flatten()
+            }
+            Kind::Signal if message.member == "PropertiesChanged" => {
+                let is_ours = message.text(0) == STATUS;
+                is_ours.then(|| self.listen(message.body.get(1)?)).flatten()
+            }
+            Kind::Signal if message.member == "NameOwnerChanged" => {
+                if message.text(2).is_empty() {
+                    self.ears = [false; 2];
+                    return Some(Told::Reader(None));
+                }
+                self.ask_status();
+                None
             }
             _ => None,
         }
@@ -124,7 +203,7 @@ fn dark(value: &Value) -> Option<Told> {
 
 fn refused(wait: Wait) -> Option<Told> {
     match wait {
-        Wait::Scheme => None,
+        Wait::Scheme | Wait::Status | Wait::Address => None,
         Wait::Reveal(rows) => Some(Told::Unrevealed(rows)),
         Wait::About(rows) => Some(Told::Unexplained(rows)),
     }
@@ -132,7 +211,7 @@ fn refused(wait: Wait) -> Option<Told> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::bus::any;
+    use super::super::bus::{any, options};
     use super::*;
 
     #[test]
@@ -142,5 +221,63 @@ mod tests {
         assert_eq!(dark(&any(one(2))), Some(Told::Dark(false)));
         assert_eq!(dark(&one(0)), Some(Told::Dark(false)));
         assert_eq!(dark(&any("x")), None);
+    }
+
+    fn status(is_on: bool) -> Value {
+        options([
+            ("IsEnabled", Value::Bool(false)),
+            ("ScreenReaderEnabled", Value::Bool(is_on)),
+        ])
+    }
+
+    /// Ligar um leitor de tela com a janela aberta precisa bastar, e desligar também.
+    #[test]
+    fn leitor_de_tela_pode_chegar_e_ir_embora_a_qualquer_hora() {
+        let (bus, other) = Bus::pipe();
+        let mut desk = Desk::over(bus).unwrap();
+        let mut system = Bus::over(other);
+        let asked = system.read().unwrap();
+        let find = |all: &[Message], member: &str| {
+            let one = all.iter().find(|one| one.member == member);
+            one.map(|one| one.serial).unwrap()
+        };
+        let reply = |to: u32, body: Value| Message {
+            kind: Kind::Reply,
+            to,
+            body: vec![body],
+            ..Message::default()
+        };
+        let signal = |member: &str, body: Vec<Value>| Message {
+            kind: Kind::Signal,
+            member: member.to_owned(),
+            body,
+            ..Message::default()
+        };
+        let changed = |is_on| signal("PropertiesChanged", vec![STATUS.into(), status(is_on)]);
+        // Ninguém lê a tela ao abrir, e então nem se pergunta onde.
+        let first = reply(find(&asked, "GetAll"), status(false));
+        assert_eq!(desk.hear(&first), None);
+        assert_eq!(desk.hear(&changed(true)), None);
+        let asked = system.read().unwrap();
+        let place = reply(find(&asked, "GetAddress"), "unix:path=/x".into());
+        let found = Told::Reader(Some("unix:path=/x".to_owned()));
+        assert_eq!(desk.hear(&place), Some(found));
+        // Dizer de novo o que já se sabe não abre outra conversa.
+        assert_eq!(desk.hear(&changed(true)), None);
+        assert_eq!(desk.hear(&changed(false)), Some(Told::Reader(None)));
+        // Desligado antes de a resposta chegar.
+        assert_eq!(desk.hear(&changed(true)), None);
+        let asked = system.read().unwrap();
+        assert_eq!(desk.hear(&changed(false)), Some(Told::Reader(None)));
+        let late = reply(find(&asked, "GetAddress"), "unix:path=/x".into());
+        assert_eq!(desk.hear(&late), None);
+        // O serviço que sabe disso pode nem existir ainda quando a janela abre.
+        let name = |new: &str| vec![READER.0.into(), "".into(), new.into()];
+        assert_eq!(desk.hear(&signal("NameOwnerChanged", name(":1.9"))), None);
+        let asked = system.read().unwrap();
+        let on = reply(find(&asked, "GetAll"), status(true));
+        assert_eq!(desk.hear(&on), None);
+        let gone = desk.hear(&signal("NameOwnerChanged", name("")));
+        assert_eq!(gone, Some(Told::Reader(None)));
     }
 }

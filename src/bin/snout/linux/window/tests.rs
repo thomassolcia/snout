@@ -4,8 +4,10 @@ use super::super::screen::Board;
 use super::*;
 use crate::lists::TestKey;
 
+mod heard;
+
 /// As teclas de um teclado comum, pelo número que o Linux dá a cada uma.
-mod key {
+pub mod key {
     pub const ESC: u32 = 1;
     pub const THREE: u32 = 4;
     pub const BACK: u32 = 14;
@@ -32,14 +34,14 @@ mod key {
     pub const PAUSE: u32 = 119;
 }
 
-struct Stage {
-    window: Window,
+pub struct Stage {
+    pub window: Window,
     _home: TestKey,
 }
 
 impl Stage {
     /// Uma janela aberta, com uma lista de `total` itens na frente dela.
-    fn new(name: &str, total: u32) -> Self {
+    pub fn new(name: &str, total: u32) -> Self {
         let home = TestKey::new(name);
         let (post, _) = Post::new().unwrap();
         // Ninguém atende neste endereço, e a lista é posta aqui mesmo.
@@ -57,7 +59,7 @@ impl Stage {
         stage
     }
 
-    fn fill(&mut self, total: u32) {
+    pub fn fill(&mut self, total: u32) {
         let mut view = View::default();
         (view.status, view.serial, view.list) = (Status::Ready, self.window.serial, 1);
         view.total = total;
@@ -72,13 +74,13 @@ impl Stage {
         self.draw();
     }
 
-    fn hear(&mut self, news: News) {
+    pub fn hear(&mut self, news: News) {
         self.window.take(news);
         self.window.place();
         self.window.hold();
     }
 
-    fn key(&mut self, key: u32) {
+    pub fn key(&mut self, key: u32) {
         self.hear(News::Key { key, is_down: true });
         self.hear(News::Key {
             key,
@@ -87,7 +89,7 @@ impl Stage {
     }
 
     /// Uma combinação, com o que muda as outras teclas já apertado.
-    fn with(&mut self, held: u32, key: u32) {
+    pub fn with(&mut self, held: u32, key: u32) {
         let bit = match held {
             key::SHIFT => 1,
             key::CTRL => 4,
@@ -98,7 +100,7 @@ impl Stage {
         self.hear(News::Hold([0; 4]));
     }
 
-    fn point(&mut self, area: Area) -> (f32, f32) {
+    pub fn point(&mut self, area: Area) -> (f32, f32) {
         let zoom = self.window.zoom as f32 / 120.0;
         let (x, y) = (area.x + area.w / 2, area.y + area.h / 2);
         let (x, y) = (x as f32 / zoom, y as f32 / zoom);
@@ -106,22 +108,22 @@ impl Stage {
         (x, y)
     }
 
-    fn click(&mut self, area: Area) {
+    pub fn click(&mut self, area: Area) {
         self.point(area);
         self.hear(News::Press(Button::Left));
         self.hear(News::Release(Button::Left));
     }
 
-    fn row(&self, at: i32) -> Area {
+    pub fn row(&self, at: i32) -> Area {
         let (list, high) = (self.window.places.list, self.window.row());
         Area::new(list.x, list.y + at * high, list.w / 2, high)
     }
 
-    fn wishes(&mut self) -> Vec<Wish> {
+    pub fn wishes(&mut self) -> Vec<Wish> {
         self.window.wishes.drain(..).collect()
     }
 
-    fn draw(&mut self) -> Vec<u32> {
+    pub fn draw(&mut self) -> Vec<u32> {
         self.window.place();
         let (w, h) = self.window.dots();
         let mut dots = vec![0; (w * h) as usize];
@@ -135,7 +137,7 @@ impl Stage {
     }
 
     /// O item do menu de cima em que o teclado está.
-    fn pointed(&self) -> String {
+    pub fn pointed(&self) -> String {
         let popup = self.window.menus.last().unwrap();
         shown(&popup.pieces[popup.at.unwrap()].label).0
     }

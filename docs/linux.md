@@ -50,6 +50,8 @@ O preço é ter de fazer aqui o que o GTK já traz: menus, copiar e colar, leito
 | Do comando até a janela aparecer cheia | 12 ms | 15 ms |
 | Da tecla até o resultado desenhado | 10 ms | 10 ms |
 
+Quem não vê a tela usa a janela pelo leitor de tela do sistema, como o Orca. Ela diz o nome de cada parte, o que está escolhido, o total de cada busca quando a pessoa para de escrever, e o arquivo que as setas escolhem sem o cursor sair do campo. O leitor também pode escrever no campo e acionar qualquer coisa. Toda essa conversa só existe quando há um leitor ligado: sem ele a janela não abre nem a conexão, e a memória continua a mesma. Com o Orca lendo, ela passa de 0,9 para 1,2 MB.
+
 O que se copia no Linux continua com quem copiou, e não com o sistema. Se a janela for fechada depois de copiar, um pedaço do Snout de 0,8 MB fica no ar, sem janela, até outro programa copiar alguma coisa.
 
 ## Medidas
@@ -74,9 +76,11 @@ Com esse mesmo disco, a lista do Snout e a do `find` foram iguais, item por item
 
 ## Limites
 
-A janela já busca, filtra, ordena, abre, mostra na pasta, copia e recorta arquivos, guarda o histórico e os favoritos e muda de tema com o sistema. O que a do Windows tem e esta ainda não: leitor de tela, miniaturas e prévia, lixeira e renomear, ícone perto do relógio e tecla global, abas, árvore de pastas, Opções, organizar os favoritos, arrastar arquivos e o retângulo de seleção.
+A janela já busca, filtra, ordena, abre, mostra na pasta, copia e recorta arquivos, guarda o histórico e os favoritos e muda de tema com o sistema. O que a do Windows tem e esta ainda não: miniaturas e prévia, lixeira e renomear, ícone perto do relógio e tecla global, abas, árvore de pastas, Opções, organizar os favoritos, arrastar arquivos e o retângulo de seleção.
 
 Também não escreve em línguas que montam a letra em várias teclas numa janelinha à parte, como o chinês e o japonês, e o texto da direita para a esquerda misturado com o nosso pode sair na ordem errada.
+
+Com o leitor de tela, passar o mouse sobre a janela não faz ele ler o que está embaixo, porque no Wayland um programa não sabe em que ponto da tela está. Pelo teclado, tudo é lido.
 
 Fora da janela, valem os [do Windows](limites.md) e mais estes:
 
@@ -125,5 +129,7 @@ bash examples/medir-janela.sh target/release /tmp/fotos
 ```
 
 Com telas dessas, a janela foi conferida nos gerenciadores do GNOME (Mutter), no sway, no Weston e no X11 com o Openbox: abrir, buscar, menus e submenus, copiar e colar com outros programas, mover, puxar as bordas, maximizar, esconder, tela cheia, colunas, tema claro e escuro e tela a 150%. Falta o KDE, e falta um computador só com Linux, com monitor e mouse de verdade.
+
+O leitor de tela foi conferido com o Orca 50, lendo no registro dele o que cada tecla fez ele falar, e com a biblioteca que os programas de acessibilidade usam. Ninguém que dependa de um leitor usou o Snout ainda.
 
 Foram conferidos à mão os discos em ext4, btrfs (com um subvolume), xfs, FAT32 e exFAT, ligados e ejetados com o serviço no ar, e o serviço ligado pelo systemd. Os discos eram arquivos montados como disco. Faltou testar o serviço num computador só com Linux, com um pendrive de verdade, em outra distribuição e com um núcleo mais antigo que o 6.18.

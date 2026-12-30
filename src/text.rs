@@ -82,6 +82,11 @@ pub struct Text {
     pub cli_failed: &'static str,
     /// A busca depende de abrir os arquivos num sistema em que isso ainda não existe.
     pub cli_inside: &'static str,
+    /// A língua, a lista e o que mais só um leitor de tela diz.
+    pub locale: &'static str,
+    pub results: &'static str,
+    pub starred: &'static str,
+    pub unstarred: &'static str,
     /// O mesmo na janela, e o que mais só acontece no Linux.
     pub no_inside: &'static str,
     pub no_terminal: &'static str,
@@ -614,6 +619,10 @@ serviço do Snout não está rodando.
     cli_unclear: "Não entendi “*”.",
     cli_failed: "Não deu certo: *",
     cli_inside: "No Linux o Snout ainda não procura pelo que há dentro dos arquivos, nem pelas propriedades deles.",
+    locale: "pt_BR",
+    results: "Resultados",
+    starred: "Guardada nos favoritos",
+    unstarred: "Tirada dos favoritos",
     no_inside: "No Linux o Snout ainda não procura pelo que há dentro dos arquivos, nem pelas propriedades deles.",
     no_terminal: "Nenhum programa de terminal foi encontrado.",
     unopened: "Nenhum programa abriu *.",
@@ -1314,6 +1323,10 @@ request and 8 if the Snout service is not running.
     cli_unclear: "I don't understand “*”.",
     cli_failed: "It didn't work: *",
     cli_inside: "On Linux, Snout doesn't look inside files or at their properties yet.",
+    locale: "en_US",
+    results: "Results",
+    starred: "Added to favorites",
+    unstarred: "Removed from favorites",
     no_inside: "On Linux, Snout doesn't look inside files or at their properties yet.",
     no_terminal: "No terminal program was found.",
     unopened: "No program opened *.",
