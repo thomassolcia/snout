@@ -77,7 +77,10 @@ impl List {
         };
         let to = to.min(last);
         self.at = self.can_choose.then_some(to);
-        self.top = self.top.clamp((to + 1).saturating_sub(self.room), to);
+        // Antes de a tela ser montada ainda não se sabe quantas cabem.
+        self.top = self
+            .top
+            .clamp((to + 1).saturating_sub(self.room.max(1)), to);
     }
 
     pub fn step(&mut self, by: isize) {
@@ -124,6 +127,8 @@ pub enum Purpose {
     Dates { rows: Vec<Row>, before: [String; 2] },
     /// Os nomes de vários itens. `is_read` diz se deu para entender o que está escrito.
     Many { rows: Vec<Row>, is_read: bool },
+    /// As pastas fora da busca, com o caminho inteiro de cada uma.
+    Without(Vec<String>),
 }
 
 pub struct Form {

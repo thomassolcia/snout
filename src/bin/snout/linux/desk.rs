@@ -40,7 +40,12 @@ const DARK: u32 = 1;
 /// Para que é a pasta que se pergunta.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Errand {
-    Carry { rows: Vec<Row>, is_move: bool },
+    Carry {
+        rows: Vec<Row>,
+        is_move: bool,
+    },
+    /// Uma pasta que não aparece mais nas buscas.
+    LeaveOut,
 }
 
 impl Errand {
@@ -58,6 +63,7 @@ impl Errand {
                 };
                 (title.replace('*', &many), label)
             }
+            Self::LeaveOut => (t.without_pick.to_owned(), t.without_go),
         }
     }
 }

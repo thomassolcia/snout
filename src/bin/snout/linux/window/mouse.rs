@@ -459,7 +459,7 @@ impl Window {
                 Spot::Most => self.toggle_wide(),
                 Spot::Least => self.wishes.push_back(Wish::Act(Deed::Least)),
                 Spot::Star => self.star(),
-                Spot::Behind => self.panel = None,
+                Spot::Behind => self.leave_panel(),
                 Spot::Panel(at) => {
                     let panel = self.panel.as_mut();
                     if let Some(answer) = panel.and_then(|panel| panel.take(at)) {
@@ -480,6 +480,9 @@ impl Window {
             Answer::Give | Answer::Toggle(_) | Answer::Pick | Answer::Add | Answer::Drop
         ) {
             return self.answer_form(answer);
+        }
+        if answer == Answer::Close {
+            return self.leave_panel();
         }
         self.panel = None;
         match answer {

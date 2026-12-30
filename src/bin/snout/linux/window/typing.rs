@@ -104,7 +104,7 @@ impl Window {
         }
         let Some(panel) = &mut self.panel else { return };
         match key.sym {
-            sym::ESC => self.panel = None,
+            sym::ESC => self.leave_panel(),
             sym::TAB if !key.shift => panel.step(true),
             sym::DOWN | sym::RIGHT => panel.step(true),
             sym::TAB | sym::BACK_TAB | sym::UP | sym::LEFT => panel.step(false),

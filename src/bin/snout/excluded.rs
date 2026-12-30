@@ -3,6 +3,7 @@
 //! O índice é um só para o computador inteiro, então isto não muda o índice: a lista vai junto com cada busca, e só vale para quem a fez.
 
 use crate::lists::{self, EXCLUDED as NAME};
+#[cfg(windows)]
 use crate::network;
 use snout::protocol::{MAX_WITHOUT, MAX_WITHOUT_TEXT};
 use std::io;
@@ -21,6 +22,7 @@ pub enum Added {
     /// Não cabe mais nenhuma, e nada mudou.
     Full,
     /// Fica na rede e não está entre as pastas de rede da busca, então já não aparecia.
+    #[cfg(windows)]
     Far,
 }
 
@@ -29,6 +31,16 @@ fn size(folders: &[String]) -> usize {
 }
 
 /// Deixa de fora uma pasta que a pessoa escolheu.
+#[cfg(unix)]
+pub fn leave_out(key: &str, folder: &Path) -> io::Result<Added> {
+    // A lista só guarda texto, e um nome que não é texto não teria como ser achado de novo.
+    let real = std::fs::canonicalize(folder)?;
+    let real = real.to_str().ok_or(io::ErrorKind::InvalidFilename)?;
+    add(key, real)
+}
+
+/// Deixa de fora uma pasta que a pessoa escolheu.
+#[cfg(windows)]
 pub fn leave_out(key: &str, folder: &Path) -> io::Result<Added> {
     if let Some(real) = real_path(folder)? {
         return add(key, &real);
@@ -63,6 +75,14 @@ pub fn remove(key: &str, folder: &str) -> io::Result<()> {
 }
 
 /// Se `folder` é esta outra pasta ou está dentro dela.
+#[cfg(unix)]
+fn is_under(folder: &str, other: &str) -> bool {
+    let rest = folder.strip_prefix(other.trim_end_matches('/'));
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Se `folder` é esta outra pasta ou está dentro dela.
+#[cfg(windows)]
 pub fn is_under(folder: &str, other: &str) -> bool {
     let (folder, other) = (folder.to_lowercase(), other.to_lowercase());
     let rest = folder.strip_prefix(other.trim_end_matches('\\'));
@@ -70,6 +90,7 @@ pub fn is_under(folder: &str, other: &str) -> bool {
 }
 
 /// O caminho da pasta como ele está no índice, sem atalhos no meio e com as maiúsculas do disco. `None` se ela não fica num disco deste computador.
+#[cfg(windows)]
 pub fn real_path(folder: &Path) -> io::Result<Option<String>> {
     let real = std::fs::canonicalize(folder)?;
     let path = real.to_str().and_then(|path| path.strip_prefix(r"\\?\"));
@@ -82,6 +103,34 @@ mod tests {
     use super::*;
     use crate::lists::TestKey;
 
+    /// No Linux as maiúsculas contam, e um atalho para uma pasta é a pasta de verdade.
+    #[cfg(unix)]
+    #[test]
+    fn pasta_entra_com_o_caminho_de_verdade() {
+        let key = &TestKey::new("fora").0;
+        assert_eq!(add(key, "/fotos").unwrap(), Added::New(0));
+        assert_eq!(add(key, "/fotos/praia").unwrap(), Added::Old(0));
+        assert_eq!(add(key, "/fotos").unwrap(), Added::Old(0));
+        assert_eq!(add(key, "/Fotos").unwrap(), Added::New(1));
+        assert_eq!(add(key, "/fotos antigas").unwrap(), Added::New(2));
+        let place = std::env::temp_dir().join(format!("snout-fora-{}", std::process::id()));
+        std::fs::create_dir_all(place.join("de verdade")).unwrap();
+        std::os::unix::fs::symlink("de verdade", place.join("atalho")).unwrap();
+        assert_eq!(
+            leave_out(key, &place.join("atalho")).unwrap(),
+            Added::New(3)
+        );
+        assert!(load(key).unwrap()[3].ends_with("/de verdade"));
+        assert!(leave_out(key, &place.join("não há")).is_err());
+        std::fs::remove_dir_all(&place).unwrap();
+        // A raiz contém todas as outras.
+        assert_eq!(add(key, "/").unwrap(), Added::New(4));
+        assert_eq!(add(key, "/qualquer").unwrap(), Added::Old(4));
+        remove(key, "/").unwrap();
+        assert_eq!(load(key).unwrap().len(), 4);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn pasta_entra_uma_vez_e_sai() {
         let key = &TestKey::new("fora").0;
@@ -139,6 +188,7 @@ mod tests {
         assert_eq!(load(key).unwrap(), long[..2]);
     }
 
+    #[cfg(windows)]
     #[test]
     fn caminho_e_o_que_esta_no_disco() {
         let folder = std::env::temp_dir().join(format!("snout-Fora-{}", std::process::id()));

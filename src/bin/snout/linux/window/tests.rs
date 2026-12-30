@@ -11,6 +11,7 @@ mod heard;
 mod naming;
 mod pane;
 mod pull;
+mod without;
 
 /// As teclas de um teclado comum, pelo número que o Linux dá a cada uma.
 pub mod key {

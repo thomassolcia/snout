@@ -103,6 +103,7 @@ impl Window {
                 form.can = form.list.at.is_some();
             }
             Purpose::Many { .. } => form.name_all(),
+            Purpose::Without(_) => {}
             Purpose::Dates { before, .. } => {
                 let now = [form.text(0), form.text(1)];
                 let wanted = dates::wanted(now, before);
@@ -131,6 +132,8 @@ impl Window {
                 self.check_form();
             }
             Answer::Pick => self.pick_piece(),
+            Answer::Add => self.ask_folder(Errand::LeaveOut),
+            Answer::Drop => self.take_back(),
             Answer::Give => {
                 // O que está na tela pode ser de antes da última letra.
                 if self.recheck.is_some() {
@@ -163,6 +166,7 @@ impl Window {
                     actions::open_with(&all[at], &path, &self.post);
                 }
             }
+            Purpose::Without(_) => {}
             Purpose::Many { rows, .. } => {
                 let names = form.list.items.into_iter().map(|item| item.more);
                 names::start(rows, names.collect(), &self.post);
@@ -401,9 +405,10 @@ impl Window {
     }
 
     pub(super) fn found_folder(&mut self, errand: Errand, folder: PathBuf) {
-        self.last_folder = Some(folder.clone());
         match errand {
+            Errand::LeaveOut => self.leave_out(&folder),
             Errand::Carry { rows, is_move } => {
+                self.last_folder = Some(folder.clone());
                 let rows = actions::outermost(&rows).into_iter().cloned().collect();
                 self.carry(Job {
                     rows,

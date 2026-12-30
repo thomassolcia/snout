@@ -13,7 +13,6 @@ mod captures;
 mod cells;
 #[cfg(windows)]
 mod dates;
-#[cfg(windows)]
 mod excluded;
 #[cfg(windows)]
 mod explorer;

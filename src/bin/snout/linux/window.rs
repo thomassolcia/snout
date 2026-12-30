@@ -13,6 +13,7 @@ mod pull;
 pub mod tests;
 pub mod tree;
 mod typing;
+mod without;
 
 use super::actions;
 use super::canvas::{Area, Canvas};
@@ -416,6 +417,10 @@ impl Window {
             self.wishes.push_back(Wish::Title(caption(&text)));
         }
         self.check_star();
+        // Outra janela pode ter mudado a lista. A que não deu para ler não solta as pastas que já estavam de fora.
+        if let Ok(without) = lists::excluded(&self.home) {
+            self.without = without;
+        }
         let manners = self.settings.manners;
         let habits = Habits::current();
         self.parts = divide(&text, manners, &Calendar::now(habits));
@@ -977,6 +982,7 @@ impl Window {
                 self.wishes.push_back(Wish::Outside(Swap::Icon(!has_icon)));
             }
             Command::HotKey => self.open_combo(),
+            Command::Without => self.show_without(None, None),
         }
     }
 

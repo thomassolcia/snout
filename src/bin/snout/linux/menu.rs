@@ -5,6 +5,7 @@
 use super::field::Typing;
 pub use super::line::ORDERS as ORDER_OF;
 use super::popup::{Mark, Piece, Then};
+use super::signs::WITHOUT;
 use crate::cells::Look;
 use crate::favorites::{self, Favorite};
 use snout::design::{SEARCH as LENS, STAR, sign};
@@ -96,6 +97,8 @@ pub enum Command {
     Icon,
     /// A tecla que abre o Snout de qualquer lugar.
     HotKey,
+    /// As pastas que ficam fora da busca.
+    Without,
     /// Uma parte do modelo dos nomes, pela posição na lista de textos.
     Insert(usize),
 }
@@ -200,6 +203,7 @@ const SEARCH: &[Entry] = &[
     Line,
     Sub(Sub::Comparing),
     Sub(Sub::History),
+    Item(Without),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(About)];
 /// Os favoritos mudam, e o menu deles é montado na hora de abrir.
@@ -404,6 +408,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Command::Text(zoom) => t.zooms[zoom as usize],
         Command::Icon => t.tastes[1],
         HotKey => t.key_menu,
+        Without => t.without_open,
     }
 }
 
@@ -526,6 +531,7 @@ pub fn kind_symbol(kind: Option<Kind>) -> u16 {
 /// O símbolo de um comando, ou zero para os dos menus que não têm nenhum.
 fn symbol(command: Command) -> u16 {
     match command {
+        Without => WITHOUT,
         Act(action) => match action {
             Action::Open => sign::OPEN,
             Action::OpenWith => sign::OPEN_WITH,

@@ -15,6 +15,8 @@ pub const FILE: u16 = 1;
 pub const MOST: u16 = 2;
 pub const LESS: u16 = 3;
 pub const LEAST: u16 = 4;
+/// Uma pasta de fora. No Windows ela não aparece em menu nenhum.
+pub const WITHOUT: u16 = 5;
 
 fn drawing(symbol: u16) -> &'static str {
     match symbol {
@@ -33,6 +35,7 @@ fn drawing(symbol: u16) -> &'static str {
         NEXT => "M 5 2 L 11 8 L 5 14",
         CHECK => "M 2.5 8.5 L 6.3 12.2 L 13.5 4.2",
         DOT => "D 8 8 3",
+        WITHOUT => "M 1.5 13 V 3 H 6.2 L 7.7 5 H 14.5 V 13 Z M 5.2 9.2 H 10.8",
         FILE => "M 3 1.5 H 9.5 L 13 5 V 14.5 H 3 Z M 9.5 1.5 V 5 H 13",
 
         OPEN => {
