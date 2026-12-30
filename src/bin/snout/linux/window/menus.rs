@@ -94,9 +94,9 @@ impl Window {
     pub(super) fn row_area(&self) -> Area {
         let list = self.places.list;
         let at = self.choice.now.focus.unwrap_or(0);
-        let y = list.y + roll::place(at, self.top, self.row());
+        let (x, y) = self.corner(at);
         let y = y.clamp(list.y, list.below().max(list.y));
-        Area::new(self.px(MARGIN), y, self.px(SYMBOL), self.row())
+        Area::new(x + self.px(MARGIN), y, self.px(SYMBOL), self.row())
     }
 
     /// Abre o submenu da linha apontada no menu de cima, se ela tiver um.

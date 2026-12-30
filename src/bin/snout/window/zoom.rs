@@ -1,7 +1,7 @@
 //! O tamanho do texto da lista, que muda sem mexer no do Windows. O campo de busca, os filtros e os menus ficam como estão.
 
-use super::grid::Look;
 use super::{App, Column, send};
+use crate::cells::Look;
 use crate::tastes::{NORMAL, Tastes, next_size};
 use snout::design::{ROW, SMALL};
 use snout::prefs;

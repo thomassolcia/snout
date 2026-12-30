@@ -1,113 +1,69 @@
-//! As miniaturas da grade.
+//! As miniaturas da grade, igual no Windows e no Linux. O que muda é quem as faz.
 //!
-//! Quem as faz é o Windows, que já guarda num cache as que o Explorer mostrou. Aqui ficam só as da tela e algumas vizinhas: cada uma ocupa de 40 a 260 KB, e guardar todas as que já passaram encheria a memória em uma rolagem.
+//! Aqui ficam só as da tela e algumas vizinhas: cada uma ocupa de 40 a 260 KB, e guardar todas as que já passaram encheria a memória em uma rolagem.
 
-use crate::icons;
-use crate::image::{FROM_CACHE, Image, Picture, THUMBNAIL, square};
-use snout::kind::extension;
-use snout::memory::give_back;
 use snout::protocol::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    GetFileAttributesW, INVALID_FILE_ATTRIBUTES,
-};
-use windows_sys::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-};
 
 /// Duas dão conta de uma tela sem que duas fotos enormes virem quatro na memória ao mesmo tempo.
 const WORKERS: usize = 2;
 
 /// O arquivo e a data dele. Um arquivo salvo de novo é outra imagem.
-type Key = (Vec<u8>, u32);
+pub type Key = (Vec<u8>, u32);
 
 fn key(row: &Row) -> Key {
     (row.path(), row.modified)
 }
 
-/// O lado da miniatura e o do ícone de quem não tem uma, em pixels deste monitor.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sides {
-    pub picture: i32,
-    pub icon: i32,
-}
-
-/// Se abrir um arquivo com estes atributos faria o Windows baixá-lo.
-pub fn is_away(attributes: u32) -> bool {
-    let away = FILE_ATTRIBUTE_OFFLINE
-        | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-    attributes & away != 0
-}
-
-/// A imagem de um arquivo, ou `None` se ele não tiver uma. Pode demorar.
-fn load(row: &Key, sides: Sides) -> Option<Image> {
-    let path = crate::actions::with_zero(&row.0);
-    // SAFETY: o caminho termina em zero.
-    let attributes = unsafe { GetFileAttributesW(path.as_ptr()) };
-    if attributes == INVALID_FILE_ATTRIBUTES {
-        return None;
-    }
-    // Um arquivo que está só na nuvem não é aberto: rolar a lista não pode baixar uma pasta inteira.
-    let is_away = is_away(attributes);
-    let ending = extension(&row.0).to_ascii_lowercase();
-    if icons::is_own(&ending) {
-        let icon = (!is_away).then(|| icons::of_file(&path, &ending, sides.icon));
-        return icon.flatten();
-    }
-    let how = if is_away {
-        THUMBNAIL | FROM_CACHE
-    } else {
-        THUMBNAIL
-    };
-    let picture = Picture::of_file(&path, square(sides.picture), how);
-    picture.ok().map(Image::Picture)
-}
 /// O que a janela e as threads dividem.
-#[derive(Default)]
-struct Desk {
+struct Desk<I> {
     /// O que falta para a tela de agora. A próxima é a do fim.
     wanted: Vec<Key>,
     busy: Vec<Key>,
-    done: Vec<(Key, Option<Image>)>,
+    done: Vec<(Key, Option<I>)>,
     /// A janela já foi avisada e ainda não veio buscar.
     is_told: bool,
     is_closed: bool,
 }
 
-type Shared = (Mutex<Desk>, Condvar);
+type Shared<I> = (Mutex<Desk<I>>, Condvar);
 
-struct Slot {
+fn empty<I>() -> Arc<Shared<I>> {
+    let desk = Desk {
+        wanted: Vec::new(),
+        busy: Vec::new(),
+        done: Vec::new(),
+        is_told: false,
+        is_closed: false,
+    };
+    Arc::new((Mutex::new(desk), Condvar::new()))
+}
+
+struct Slot<I> {
     /// `None` quando o arquivo não tem miniatura.
-    image: Option<Image>,
+    image: Option<I>,
     seen: u64,
 }
 
-pub struct Thumbs {
-    shared: Arc<Shared>,
-    ready: HashMap<Key, Slot>,
+pub struct Thumbs<I> {
+    shared: Arc<Shared<I>>,
+    ready: HashMap<Key, Slot<I>>,
     turn: u64,
 }
 
-impl Thumbs {
-    /// `notify` é chamado de outra thread quando há imagens novas para buscar com [`Thumbs::collect`].
-    pub fn start(sides: Sides, notify: impl Fn() + Clone + Send + 'static) -> Self {
-        let shared = Arc::new(Shared::default());
+impl<I: Send + 'static> Thumbs<I> {
+    /// `load` faz a imagem de um arquivo, ou diz que ele não tem uma, e pode demorar. `around` recebe o trabalho inteiro de cada thread, para quem precisa preparar alguma coisa antes e desfazer depois. `notify` é chamado de lá quando há imagens novas para buscar com [`Thumbs::collect`].
+    pub fn start(
+        load: impl Fn(&Key) -> Option<I> + Clone + Send + 'static,
+        around: impl FnOnce(&mut dyn FnMut()) + Clone + Send + 'static,
+        notify: impl Fn() + Clone + Send + 'static,
+    ) -> Self {
+        let shared = empty();
         for _ in 0..WORKERS {
-            let (shared, notify) = (shared.clone(), notify.clone());
-            std::thread::spawn(move || {
-                let mode = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32;
-                // SAFETY: o COM é ligado e desligado na mesma thread, e nada dele sobra depois de `work`.
-                unsafe {
-                    CoInitializeEx(std::ptr::null(), mode);
-                    work(&shared, |key| load(key, sides), notify);
-                    CoUninitialize();
-                }
-                drop(shared);
-                give_back();
-            });
+            let shared = shared.clone();
+            let (load, around, notify) = (load.clone(), around.clone(), notify.clone());
+            std::thread::spawn(move || around(&mut || work(&shared, &load, &notify)));
         }
         Self {
             shared,
@@ -116,7 +72,7 @@ impl Thumbs {
         }
     }
 
-    pub fn get(&self, row: &Row) -> Option<&Image> {
+    pub fn get(&self, row: &Row) -> Option<&I> {
         self.ready.get(&key(row))?.image.as_ref()
     }
 
@@ -165,9 +121,15 @@ impl Thumbs {
         }
         has_new
     }
+
+    /// Quantas já têm resposta, com imagem ou sem.
+    #[cfg(test)]
+    pub fn known(&self) -> usize {
+        self.ready.len()
+    }
 }
 
-impl Drop for Thumbs {
+impl<I> Drop for Thumbs<I> {
     fn drop(&mut self) {
         let mut desk = self.shared.0.lock().unwrap();
         desk.is_closed = true;
@@ -175,7 +137,7 @@ impl Drop for Thumbs {
     }
 }
 
-fn work(shared: &Shared, load: impl Fn(&Key) -> Option<Image>, notify: impl Fn()) {
+fn work<I>(shared: &Shared<I>, load: &impl Fn(&Key) -> Option<I>, notify: &impl Fn()) {
     let (desk, changed) = shared;
     let mut now = desk.lock().unwrap();
     while !now.is_closed {
@@ -199,14 +161,6 @@ fn work(shared: &Shared, load: impl Fn(&Key) -> Option<Image>, notify: impl Fn()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image::tests::{Com, painted};
-    use std::path::Path;
-    use std::time::{Duration, Instant};
-
-    const SIDES: Sides = Sides {
-        picture: 96,
-        icon: 48,
-    };
 
     fn row(at: u32) -> Row {
         Row {
@@ -218,20 +172,19 @@ mod tests {
     }
 
     /// Sem as threads, para o teste decidir quando cada imagem fica pronta.
-    fn idle() -> Thumbs {
+    fn idle() -> Thumbs<()> {
         Thumbs {
-            shared: Arc::default(),
+            shared: empty(),
             ready: HashMap::new(),
             turn: 0,
         }
     }
 
-    fn finish_all(thumbs: &mut Thumbs) {
+    fn finish_all(thumbs: &mut Thumbs<()>) {
         {
             let mut desk = thumbs.shared.0.lock().unwrap();
             while let Some(key) = desk.wanted.pop() {
-                let image = Image::Picture(painted(4, 4, 0xFF00_0000));
-                desk.done.push((key, Some(image)));
+                desk.done.push((key, Some(())));
             }
         }
         thumbs.collect();
@@ -281,98 +234,5 @@ mod tests {
         };
         thumbs.show([&one, &folder].into_iter());
         assert_eq!(thumbs.shared.0.lock().unwrap().wanted, [key(&one)]);
-    }
-
-    /// Uma imagem de verdade, para a miniatura vir do Windows e não de um dublê.
-    fn write_picture(folder: &Path, name: &str, wide: u32, tall: u32) -> Row {
-        let mut raw = b"BM".to_vec();
-        let points = wide * tall * 4;
-        for n in [54 + points, 0, 54, 40, wide, tall, 32 << 16 | 1, 0, points] {
-            raw.extend(n.to_le_bytes());
-        }
-        raw.extend([0; 16]);
-        raw.extend((0..wide * tall).flat_map(|_| 0xFF20_80F0_u32.to_le_bytes()));
-        let path = folder.join(name);
-        std::fs::write(&path, raw).unwrap();
-        Row {
-            name: name.into(),
-            folder: folder.to_str().unwrap().into(),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn miniatura_vem_do_windows_na_proporcao_do_arquivo() {
-        let folder = std::env::temp_dir().join(format!("snout-miniaturas-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let photo = write_picture(&folder, "larga.bmp", 400, 200);
-        let plain = Row {
-            name: b"nota.qualquercoisa".to_vec(),
-            ..photo.clone()
-        };
-        std::fs::write(folder.join("nota.qualquercoisa"), "oi").unwrap();
-        let gone = Row {
-            name: b"sumiu.bmp".to_vec(),
-            ..photo.clone()
-        };
-        let (told, hear) = std::sync::mpsc::channel();
-        let mut thumbs = Thumbs::start(SIDES, move || _ = told.send(()));
-        thumbs.show([&photo, &plain, &gone].into_iter());
-        let limit = Instant::now() + Duration::from_secs(20);
-        while thumbs.ready.len() < 3 && Instant::now() < limit {
-            _ = hear.recv_timeout(Duration::from_millis(200));
-            thumbs.collect();
-        }
-        let size = match thumbs.get(&photo) {
-            Some(Image::Picture(photo)) => Some((photo.wide, photo.tall)),
-            _ => None,
-        };
-        let none = (thumbs.get(&plain).is_none(), thumbs.get(&gone).is_none());
-        let many = thumbs.ready.len();
-        drop(thumbs);
-        std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(size, Some((96, 48)));
-        assert_eq!((none, many), ((true, true), 3));
-    }
-
-    /// O Explorer guarda dentro do programa cada ícone que faz para ele, e nunca solta. Uma pasta cheia de atalhos levava a janela de 5 para 30 MB.
-    #[test]
-    fn icones_de_programas_nao_se_acumulam_na_memoria() {
-        // Os outros testes também gastam memória, então a conta é feita num processo à parte.
-        const ALONE: &str = "SNOUT_SOZINHO";
-        if std::env::var_os(ALONE).is_none() {
-            let name = "thumbs::tests::icones_de_programas_nao_se_acumulam_na_memoria";
-            let test = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", name])
-                .env(ALONE, "1")
-                .output()
-                .unwrap();
-            let said = String::from_utf8_lossy(&test.stdout);
-            assert!(test.status.success() && said.contains("1 passed"), "{said}");
-            return;
-        }
-        let _com = Com::start();
-        let folder = std::env::var("SystemRoot").unwrap() + "\\System32";
-        let programs = std::fs::read_dir(&folder).unwrap().filter_map(|f| {
-            let name = f.ok()?.file_name().into_string().ok()?;
-            name.ends_with(".exe").then(|| format!("{folder}\\{name}"))
-        });
-        let sides = Sides {
-            picture: 256,
-            icon: 128,
-        };
-        let (mut many, mut before) = (0, 0);
-        for (at, path) in programs.take(260).enumerate() {
-            if at == 20 {
-                give_back();
-                before = snout::memory::usage().PrivateUsage;
-            }
-            many += load(&(path.into_bytes(), 0), sides).is_some() as u32;
-        }
-        give_back();
-        let grown = snout::memory::usage().PrivateUsage.saturating_sub(before);
-        // Só uns 70 deles trazem um ícone.
-        assert!(many > 30, "só {many} com ícone");
-        assert!(grown < 4_000_000, "{grown} bytes a mais");
     }
 }

@@ -25,6 +25,7 @@ pub enum Role {
     Rule = 50,
     Foot = 54,
     Column = 57,
+    Text = 61,
     Toggle = 62,
     Program = 75,
     Field = 79,
@@ -52,6 +53,7 @@ impl Role {
             Self::Rule => "separator",
             Self::Foot => "status bar",
             Self::Column => "table column header",
+            Self::Text => "text",
             Self::Toggle => "toggle button",
             Self::Program => "application",
             Self::Field => "entry",
@@ -70,6 +72,7 @@ pub mod is {
     pub const FOCUSABLE: u64 = 1 << 11;
     pub const FOCUSED: u64 = 1 << 12;
     pub const MODAL: u64 = 1 << 16;
+    pub const MANY_LINES: u64 = 1 << 17;
     pub const MULTISELECTABLE: u64 = 1 << 18;
     pub const SELECTABLE: u64 = 1 << 22;
     pub const SELECTED: u64 = 1 << 23;
@@ -79,6 +82,7 @@ pub mod is {
     pub const VISIBLE: u64 = 1 << 30;
     pub const CHECKABLE: u64 = 1 << 41;
     pub const HAS_POPUP: u64 = 1 << 42;
+    pub const READ_ONLY: u64 = 1 << 43;
 
     /// Os que mudam com a janela aberta, e que precisam ser avisados.
     pub const NAMES: [(u64, &str); 6] = [
@@ -145,6 +149,7 @@ pub struct Tree {
 pub const ROOT: usize = 0;
 pub const WINDOW: usize = 1;
 pub const FIELD: &str = "field";
+pub const PAGE: &str = "pane/text";
 
 const HERE: u64 = is::ENABLED | is::SENSITIVE | is::SHOWING | is::VISIBLE;
 
@@ -197,7 +202,7 @@ fn on(is_on: bool, state: u64) -> u64 {
 
 impl Window {
     pub fn tree(&self) -> Tree {
-        let pen = self.pen().0;
+        let pen = self.read_page().map_or(self.pen().0, |page| &page.field);
         let mut tree = Tree {
             text: pen.text.clone(),
             caret: pen.caret,
@@ -232,6 +237,7 @@ impl Window {
         self.tree_of_buttons(&mut tree);
         self.tree_of_filters(&mut tree);
         self.tree_of_list(&mut tree);
+        self.tree_of_pane(&mut tree);
         tree.put(WINDOW, "foot", Role::Foot, &self.note(), self.real(p.foot));
         self.tree_of_menus(&mut tree);
         self.tree_of_panel(&mut tree);
@@ -292,8 +298,10 @@ impl Window {
     fn tree_of_list(&self, tree: &mut Tree) {
         let p = &self.places;
         let heads = tree.nodes.len();
-        let area = self.real(p.head);
-        tree.put(WINDOW, "columns", Role::Group, "", area);
+        if !p.columns.is_empty() {
+            let area = self.real(p.head);
+            tree.put(WINDOW, "columns", Role::Group, "", area);
+        }
         for (column, area) in &p.columns {
             let id = format!("columns/{column}");
             let area = self.real(*area);
@@ -318,16 +326,14 @@ impl Window {
         } else {
             String::new()
         };
-        let row = self.row();
-        let seen = roll::visible(self.top, p.list.h, row);
+        let seen = p.flow.visible(self.top, p.list.h);
         // O item em que o teclado está pode ter ficado para trás com a rolagem.
         let far = self.choice.now.focus.filter(|at| !seen.contains(at));
         for at in seen.chain(far) {
             let Some(item) = self.view.row(at) else {
                 continue;
             };
-            let y = f64::from(p.list.y) + f64::from(at) * f64::from(row) - self.top;
-            let area = self.real(Area::new(p.list.x, y as i32, p.list.w, row));
+            let area = self.real(self.item_area(at));
             // Na mesma busca, a linha continua sendo a mesma coisa mesmo que o arquivo nela mude.
             let id = format!("list/{}/{at}", self.view.serial);
             let node = tree.put(list, &id, Role::Row, &line::cell(item, line::NAME), area);
@@ -344,6 +350,41 @@ impl Window {
             let node = tree.put(list, "list/name", Role::Field, text().rename_name, area);
             node.states |= is::FOCUSABLE | is::EDITABLE | is::SINGLE_LINE;
             tree.typed = tree.nodes.len() - 1;
+        }
+    }
+
+    fn tree_of_pane(&self, tree: &mut Tree) {
+        let p = &self.places;
+        if p.pane.w == 0 {
+            return;
+        }
+        let (at, t) = (tree.nodes.len(), text());
+        let pane = tree.put(
+            WINDOW,
+            "pane",
+            Role::Group,
+            &plain(t.preview),
+            self.real(p.pane),
+        );
+        pane.about = match self.pane_details() {
+            Some((name, details)) => {
+                let details = details.into_iter().filter(|line| !line.is_empty());
+                [name]
+                    .into_iter()
+                    .chain(details)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+            None => t.preview_empty.to_owned(),
+        };
+        if self.pane.page.is_some() {
+            let area = self.real(p.body);
+            let page = tree.put(at, PAGE, Role::Text, t.preview_text, area);
+            page.states |= is::FOCUSABLE | is::MANY_LINES | is::READ_ONLY;
+            page.touch = Some(Touch::Press(super::Spot::Page));
+            if self.read_page().is_some() {
+                tree.typed = tree.nodes.len() - 1;
+            }
         }
     }
 
@@ -437,6 +478,7 @@ impl Window {
         } else {
             match self.focus {
                 Focus::Field => FIELD.to_owned(),
+                Focus::Pane => PAGE.to_owned(),
                 Focus::Filters => {
                     let now = menu::filter_place(self.kind);
                     let id = format!("filters/{now}");
@@ -508,7 +550,7 @@ impl Window {
             }
             // O que está atrás de um aviso espera a resposta dele.
             Touch::Press(_) if self.panel.is_some() => {}
-            Touch::Press(super::Spot::Field) => self.point_at(touch),
+            Touch::Press(super::Spot::Field | super::Spot::Page) => self.point_at(touch),
             Touch::Press(super::Spot::Star) => self.star(),
             Touch::Press(super::Spot::Row(at)) => {
                 self.point_at(touch);
@@ -538,6 +580,11 @@ impl Window {
                 (self.focus, self.title_at) = (Focus::Field, None);
                 self.typed = Instant::now();
             }
+            Touch::Press(super::Spot::Page) if self.pane.page.is_some() => {
+                self.close_menus();
+                (self.focus, self.title_at) = (Focus::Pane, None);
+                self.typed = Instant::now();
+            }
             Touch::Press(super::Spot::Row(at)) if at < self.view.total => {
                 self.close_menus();
                 (self.focus, self.title_at) = (Focus::List, None);
@@ -558,6 +605,9 @@ impl Window {
 
     /// Onde está um trecho do campo, a 100%.
     pub fn text_area(&self, range: std::ops::Range<usize>) -> Area {
+        if self.read_page().is_some() {
+            return self.real(self.page_area(range));
+        }
         let typed = self.pen().1;
         let [from, to] = [range.start, range.end].map(|at| self.caret(at) as i32);
         self.real(Area::new(from, typed.y, to - from, typed.h))
@@ -565,6 +615,10 @@ impl Window {
 
     /// Escreve no campo no lugar de um trecho, contando em bytes.
     pub fn put_text(&mut self, range: std::ops::Range<usize>, text: &str) {
+        // O do painel só se lê.
+        if self.read_page().is_some() {
+            return;
+        }
         if self.naming.is_none() {
             self.focus = Focus::Field;
         }
@@ -577,6 +631,9 @@ impl Window {
 
     /// Marca um trecho do campo, ou só leva o cursor.
     pub fn mark_text(&mut self, range: std::ops::Range<usize>) {
+        if self.read_page().is_some() {
+            return self.mark_page(range);
+        }
         let pen = self.pen_mut();
         pen.go(range.start, false);
         pen.go(range.end, true);

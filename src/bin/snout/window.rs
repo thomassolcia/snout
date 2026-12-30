@@ -41,11 +41,13 @@ mod web;
 mod zoom;
 
 use crate::actions::{self, Action};
+use crate::cells::{Cells, Look};
 use crate::excluded;
 use crate::extras::{self as extra_columns, Extra};
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::format::{self, Local};
 use crate::history::{self, Trail};
+use crate::image::Image;
 use crate::network::{self, Rounds};
 use crate::picker::{CHANGED, EXPORTED, EXPORTING, LINKED, Purpose};
 use crate::settings::{self, Settings};
@@ -58,7 +60,7 @@ use columns::Column;
 pub use columns::kind_name;
 use extras::{FACTS, Gather};
 use field::Field;
-use grid::{Cells, Icons, Look, PICTURED};
+use grid::{Icons, PICTURED};
 use hints::{Hints, PAUSE};
 use keys::Keys;
 use menu::Command;
@@ -214,7 +216,7 @@ struct App {
     cells: Cell<Cells>,
     /// A imagem vazia que dá ao controle o tamanho de cada item da grade.
     blank: Cell<HIMAGELIST>,
-    thumbs: RefCell<Option<Thumbs>>,
+    thumbs: RefCell<Option<Thumbs<Image>>>,
     icons_large: RefCell<Icons>,
     /// Alguém de fora quer saber o texto de um item da grade. Nas contas do próprio controle ele fica vazio, senão a área do item cresceria com o nome.
     is_telling: Cell<bool>,

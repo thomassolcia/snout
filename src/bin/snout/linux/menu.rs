@@ -5,6 +5,7 @@
 use super::field::Typing;
 pub use super::line::ORDERS as ORDER_OF;
 use super::popup::{Mark, Piece, Then};
+use crate::cells::Look;
 use crate::favorites::{self, Favorite};
 use snout::design::{SEARCH as LENS, STAR, sign};
 use snout::how::Manner;
@@ -68,6 +69,10 @@ pub enum Command {
     Descending(bool),
     /// Uma coluna, pela posição.
     Show(usize),
+    /// Como a lista mostra os itens.
+    As(Look),
+    /// O painel de visualização.
+    Preview,
     FilterBar,
     FullScreen,
     Search,
@@ -90,6 +95,7 @@ pub enum Entry {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sub {
+    Looks,
     Sort,
     Filter,
     Size,
@@ -137,6 +143,12 @@ const EDIT: &[Entry] = &[
     Item(Invert),
 ];
 const VIEW: &[Entry] = &[
+    Item(As(Look::Details)),
+    Item(As(Look::Medium)),
+    Item(As(Look::Large)),
+    Item(As(Look::Huge)),
+    Line,
+    Item(Preview),
     Item(FilterBar),
     Sub(Sub::Columns),
     Sub(Sub::Sort),
@@ -191,7 +203,12 @@ pub const ITEM: &[Entry] = &[
     Sub(Sub::Sort),
 ];
 /// O botão direito na área vazia.
-pub const BACKGROUND: &[Entry] = &[Sub(Sub::Sort), Sub(Sub::Filter), Sub(Sub::Columns)];
+pub const BACKGROUND: &[Entry] = &[
+    Sub(Sub::Looks),
+    Sub(Sub::Sort),
+    Sub(Sub::Filter),
+    Sub(Sub::Columns),
+];
 pub const WRITING: &[Entry] = &[
     Item(Type(Typing::Undo)),
     Line,
@@ -202,6 +219,8 @@ pub const WRITING: &[Entry] = &[
     Line,
     Item(Type(Typing::All)),
 ];
+/// O botão direito no texto do painel, que só se lê.
+pub const READING: &[Entry] = &[Item(Type(Typing::Copy)), Line, Item(Type(Typing::All))];
 const SORT: &[Entry] = &[
     Item(Sort(Order::Name)),
     Item(Sort(Order::Path)),
@@ -330,6 +349,8 @@ fn label(t: &Text, command: Command) -> &'static str {
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
         Show(column) => t.columns[column],
+        As(look) => t.looks[look as usize],
+        Preview => t.preview,
         FilterBar => t.filter_bar,
         FullScreen => t.full_screen,
         Search => t.go_search,
@@ -380,6 +401,11 @@ fn keys(command: Command) -> &'static str {
             Manner::Regex => "Ctrl+R",
         },
         AddFavorite | RemoveFavorite => "Ctrl+D",
+        As(Look::Details) => "Ctrl+Shift+6",
+        As(Look::Medium) => "Ctrl+Shift+3",
+        As(Look::Large) => "Ctrl+Shift+2",
+        As(Look::Huge) => "Ctrl+Shift+1",
+        Preview => "Ctrl+Shift+P",
         FullScreen => "F11",
         Search => "Ctrl+F",
         Help => "F1",
@@ -416,10 +442,16 @@ pub fn command_of(pressed: &str) -> Option<Command> {
 /// Os comandos que valem um por vez ganham uma bolinha, e os que se liga e desliga, um visto.
 fn mark(command: Command) -> Mark {
     match command {
-        Only(_) | Limit(..) | Sort(_) | Descending(_) | Command::Favorite(_) | Colors(_) => {
-            Mark::Dot
+        Only(_)
+        | Limit(..)
+        | Sort(_)
+        | Descending(_)
+        | Command::Favorite(_)
+        | Colors(_)
+        | As(_) => Mark::Dot,
+        Show(_) | Repeated | Compare(_) | Preview | FilterBar | FullScreen | KeepHistory => {
+            Mark::Check
         }
-        Show(_) | Repeated | Compare(_) | FilterBar | FullScreen | KeepHistory => Mark::Check,
         _ => Mark::Never,
     }
 }
@@ -463,6 +495,11 @@ fn symbol(command: Command) -> u16 {
         AddFavorite => STAR,
         RemoveFavorite => sign::STAR_OFF,
         Repeated => sign::REPEATED,
+        As(Look::Details) => sign::DETAILS,
+        As(Look::Medium) => sign::MEDIUM,
+        As(Look::Large) => sign::LARGE,
+        As(Look::Huge) => sign::HUGE,
+        Preview => sign::PANE,
         FilterBar => sign::FILTER,
         FullScreen => sign::FULL_SCREEN,
         Search => LENS,
@@ -498,6 +535,7 @@ fn symbol(command: Command) -> u16 {
 /// O título de um submenu, o símbolo dele e o que há dentro.
 fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
     match sub {
+        Sub::Looks => (t.show_as, sign::VIEW, &VIEW[..4]),
         Sub::Sort => (t.sort, sign::SORT, SORT),
         Sub::Filter => (t.filter, sign::FILTER, filters()),
         Sub::Size => (t.by_size, sign::SIZE, SIZES),
@@ -689,7 +727,7 @@ mod tests {
 
     fn menus() -> Vec<Vec<Piece>> {
         let bar = BAR.iter().copied().filter(|entries| !entries.is_empty());
-        let lists = bar.chain([ITEM, BACKGROUND, WRITING, SHOWN]);
+        let lists = bar.chain([ITEM, BACKGROUND, WRITING, READING, SHOWN]);
         let mut all: Vec<_> = lists.map(|entries| pieces(&Anything, entries)).collect();
         let kinds = [None, Some(Kind::Audio), None];
         let favorites = kinds.map(|kind| Favorite::new("foto", kind).unwrap());
@@ -755,6 +793,7 @@ mod tests {
         assert_eq!(command_of("F11"), Some(FullScreen));
         assert_eq!(command_of("Ctrl+="), Some(Command::Text(Zoom::Larger)));
         assert_eq!(command_of("Ctrl+D"), Some(AddFavorite));
+        assert_eq!(command_of("Ctrl+Shift+2"), Some(As(Look::Large)));
         assert_eq!(command_of("Ctrl+Q"), None);
         assert_eq!(command_of(""), None);
     }

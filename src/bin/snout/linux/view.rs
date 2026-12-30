@@ -7,9 +7,11 @@ use super::letters::{Style, letter};
 use super::line::{self, COLUMNS, FOLDER, NAME, SIZE};
 use super::menu::{self, ORDER_OF, kind_symbol};
 use super::popup::{px, shown};
-use super::roll;
+use super::roll::Flow;
 use super::signs;
 use super::window::{Focus, Spot, Window};
+use crate::cells::{Cells, Sides};
+use crate::reader;
 use snout::design::*;
 use snout::palette::{DARK, LIGHT, Palette};
 use snout::protocol::Row;
@@ -32,11 +34,18 @@ pub struct Places {
     pub head: Area,
     pub columns: Vec<(usize, Area)>,
     pub list: Area,
+    /// Como os itens se arrumam nela e, na grade, as medidas de cada um.
+    pub flow: Flow,
+    pub cells: Cells,
     /// A caixa em que um nome é trocado, em cima da lista.
     pub name: Area,
     pub track: Area,
     /// Por onde a lista anda para os lados, quando as colunas não cabem.
     pub slide: Area,
+    /// O painel de visualização, onde o arquivo aparece nele e onde fica o que se sabe do arquivo.
+    pub pane: Area,
+    pub body: Area,
+    pub about: Area,
     pub foot: Area,
 }
 
@@ -128,7 +137,7 @@ impl Window {
     }
 
     /// O tamanho do texto da lista, na forma das frações de `design`.
-    fn listed(&self) -> (i32, i32) {
+    pub fn listed(&self) -> (i32, i32) {
         (LIST_TEXT.0 * self.settings.text as i32, LIST_TEXT.1 * 100)
     }
 
@@ -191,12 +200,23 @@ impl Window {
             }
             y += s(ROW + TIGHT);
         }
-        p.head = Area::new(0, y, w, s(ROW));
-        y += p.head.h;
         p.foot = Area::new(0, h - s(ROW), w, s(ROW));
+        let whole = w;
+        let pane = if self.settings.has_pane {
+            reader::fit(s(self.settings.pane), w, s(PANE_LEAST), s(LIST_LEAST))
+        } else {
+            0
+        };
+        // Daqui para baixo a lista e o painel dividem a largura.
+        let w = whole - pane;
+        p.pane = Area::new(w, y, pane, (p.foot.y - y).max(0));
+        let is_grid = self.is_grid();
+        p.head = Area::new(0, y, w, if is_grid { 0 } else { s(ROW) });
+        y += p.head.h;
         let room = w - s(MARGIN);
         let widths = self.settings.widths.map(s);
-        let columns = spread(&widths, |at| self.is_shown(at), room, self.held_column());
+        let is_shown = |at: usize| !is_grid && self.is_shown(at);
+        let columns = spread(&widths, is_shown, room, self.held_column());
         let whole: i32 = columns.iter().map(|(_, wide)| wide).sum();
         let slide = if whole > room { s(MARGIN) } else { 0 };
         p.slide = Area::new(0, p.foot.y - slide, room, slide);
@@ -209,11 +229,41 @@ impl Window {
             p.columns.push((at, Area::new(x, p.head.y, wide, p.head.h)));
             x += wide;
         }
-        self.places = p;
+        let size = letter(zoom, self.listed());
+        let (up, down) = letters.heights(size);
+        p.flow = if is_grid {
+            let sides = self.settings.look.sides();
+            let sides = Sides {
+                picture: s(sides.picture),
+                icon: s(sides.icon),
+            };
+            p.cells = Cells::new(sides, room, up + down, s);
+            Flow {
+                columns: p.cells.columns,
+                wide: p.cells.wide,
+                high: p.cells.tall,
+            }
+        } else {
+            Flow {
+                columns: 1,
+                wide: w,
+                high: self.row(),
+            }
+        };
+        let (up, down) = letters.heights(letter(zoom, LIST_TEXT));
         if let Some(panel) = &mut self.panel {
-            panel.lay((w, h), letters, zoom);
+            panel.lay((p.foot.w, h), letters, zoom);
         }
         drop(borrowed);
+        let old = std::mem::replace(&mut self.places, p);
+        let new = &self.places;
+        if old.flow.high > 0 && old.flow != new.flow {
+            self.top = new.flow.moved(self.top, &old.flow);
+        }
+        if old.cells.picture != new.cells.picture {
+            self.drop_pictures();
+        }
+        self.lay_pane(up + down);
         self.place_name();
     }
 
@@ -230,7 +280,7 @@ impl Window {
     /// A barra de rolagem, se a lista não cabe inteira.
     pub fn thumb(&self) -> Option<Area> {
         let track = self.places.track;
-        let whole = f64::from(self.view.total) * f64::from(self.row());
+        let whole = self.places.flow.whole(self.view.total);
         let page = f64::from(track.h);
         if whole <= page || track.h == 0 {
             return None;
@@ -272,7 +322,9 @@ impl Window {
         self.draw_bar(b);
         self.draw_field(b);
         self.draw_filters(b);
+        self.draw_pane(b);
         self.draw_foot(b);
+        self.draw_tip(b);
         if let Some(panel) = &self.panel {
             let at = |spot: Spot| match spot {
                 Spot::Panel(at) => Some(at),
@@ -362,15 +414,19 @@ impl Window {
     /// A caixa em que o nome é trocado, em cima do nome da lista e com as letras no mesmo lugar.
     fn name_box(&self) -> Option<Area> {
         let naming = self.naming.as_ref()?;
+        let size = letter(self.zoom, self.listed());
+        let (up, down) = self.letters.borrow_mut().heights(size);
+        let line = up + down + self.px(THICK) * 2;
+        if self.is_grid() {
+            let area = self.name_area(naming.at);
+            return Some(Area::new(area.x, area.y - self.px(THICK), area.w, line));
+        }
         let (_, column) = self.places.columns.iter().find(|(at, _)| *at == NAME)?;
-        let (list, row) = (self.places.list, self.row());
-        let y = list.y + roll::place(naming.at, self.top, row);
+        let (row, y) = (self.row(), self.corner(naming.at).1);
         let start = self.cell(NAME, *column).x + self.px(SYMBOL + SMALL);
         let end = (column.right() - self.px(TIGHT)).max(start + self.px(NAME_LEAST));
         let aside = self.px(TIGHT) + self.px(HAIR);
-        let size = letter(self.zoom, self.listed());
-        let (up, down) = self.letters.borrow_mut().heights(size);
-        let high = (up + down + self.px(THICK) * 2).min(row);
+        let high = line.min(row);
         let left = start - aside;
         Some(Area::new(left, y + (row - high) / 2, end - left, high))
     }
@@ -556,6 +612,9 @@ impl Window {
     fn draw_head(&self, b: &mut Brush) {
         let p = b.p;
         let head = self.places.head;
+        if head.h == 0 {
+            return;
+        }
         let clip = std::mem::replace(&mut b.canvas.clip, head);
         b.canvas.fill(head, p.back);
         for (at, area) in &self.places.columns {
@@ -617,9 +676,13 @@ impl Window {
         let p = b.p;
         let (list, row) = (self.places.list, self.row());
         let whole = std::mem::replace(&mut b.canvas.clip, list);
-        let seen = roll::visible(self.top, list.h, row);
+        let seen = self.places.flow.visible(self.top, list.h);
         for at in seen.start..seen.end.min(self.view.total) {
-            let y = list.y + roll::place(at, self.top, row);
+            if self.is_grid() {
+                self.draw_cell(b, at);
+                continue;
+            }
+            let y = self.corner(at).1;
             let tight = b.px(TIGHT);
             let body = Area::new(tight, y, self.places.track.x - tight, row - b.hair());
             let is_chosen = self.choice.now.items.has(at);
@@ -632,9 +695,7 @@ impl Window {
                 let bar = Area::new(body.x, y + inset, b.px(BAR), body.h - inset * 2);
                 b.round(bar, THICK, p.accent);
             }
-            // Com um item só, a cor da linha já diz onde o teclado está. Com vários, ou com Ctrl e setas, não.
-            let is_here = self.choice.now.focus == Some(at);
-            if is_here && self.has_focus(Focus::List) && self.choice.now.items.only() != Some(at) {
+            if self.is_pointed(at) {
                 b.outline(body, ROUND, HAIR, p.accent);
             }
             if let Some(item) = self.view.row(at) {
@@ -653,6 +714,12 @@ impl Window {
                 b.round(thumb, SCROLL / 2, ink);
             }
         }
+    }
+
+    /// Se o contorno do teclado aparece neste item. Com um item só, a cor da linha já diz onde o teclado está. Com vários, ou com Ctrl e setas, não.
+    pub fn is_pointed(&self, at: u32) -> bool {
+        let choice = &self.choice.now;
+        choice.focus == Some(at) && self.has_focus(Focus::List) && choice.items.only() != Some(at)
     }
 
     fn draw_row(&self, b: &mut Brush, item: &Row, y: i32, is_chosen: bool) {

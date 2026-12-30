@@ -1,61 +1,28 @@
 //! O que o painel de visualização mostra de um arquivo: a imagem, a página de um PDF ou o começo do texto.
 //!
-//! Tudo é lido numa thread só, que esquece o pedido anterior quando chega outro. Quem desce a lista com a seta passa por dezenas de arquivos, e só interessa o último.
+//! Quem espera a vez e esquece os pedidos velhos é o `crate::reader`.
 
 use crate::actions::with_zero;
+use crate::explorer::{is_away, with_com};
 use crate::icons;
 use crate::image::{FROM_CACHE, Image, Picture, THUMBNAIL};
 use crate::pdf;
-use crate::thumbs::is_away;
+use crate::reader::{self, START, Why, Wish, is_odd, kind};
 use snout::com::{Object, This, check};
-use snout::fold::folded;
 use snout::kind::{Kind, extension};
-use snout::memory::give_back;
-use snout::protocol::Row;
 use std::ffi::OsString;
 use std::io::Read;
 use std::os::windows::ffi::OsStringExt;
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
 use windows_sys::Win32::Foundation::{PROPERTYKEY, SIZE};
 use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
 use windows_sys::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
-use windows_sys::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-};
 use windows_sys::Win32::UI::Shell::SHCreateItemFromParsingName;
 use windows_sys::core::{GUID, HRESULT};
-
-/// Quanto de um arquivo de texto aparece. Dá umas mil linhas, e o campo do Windows fica lento com muito mais que isso.
-const START: usize = 64 * 1024;
-/// Quanto esperar antes de um tipo demorado, para quem está só passando por ele.
-const PASSING: Duration = Duration::from_millis(150);
 
 const ITEM: GUID = GUID::from_u128(0x7e9fb0d3_919f_4307_ab2e_9b1860310c93);
 const IMAGE: GUID = GUID::from_u128(0x6444048f_4c8b_11d1_8b70_080036b11a03);
 const VIDEO: GUID = GUID::from_u128(0x64440491_4c8b_11d1_8b70_080036b11a03);
 const MEDIA: GUID = GUID::from_u128(0x64440490_4c8b_11d1_8b70_080036b11a03);
-
-/// O arquivo, o tamanho em que ele vai aparecer e a página, se tiver páginas.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Wish {
-    pub row: Row,
-    pub room: (i32, i32),
-    /// O lado do ícone de quem não tem imagem.
-    pub icon: i32,
-    pub page: u32,
-}
-
-/// Por que o arquivo não aparece por dentro.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Why {
-    /// Não há nada para mostrar de uma pasta.
-    Folder,
-    /// Está só na nuvem, e mostrar seria baixar.
-    Away,
-    Empty,
-    Unknown,
-}
 
 pub enum Body {
     Image(Image),
@@ -72,20 +39,6 @@ pub struct Found {
     pub sides: Option<(u32, u32)>,
     /// A duração em segundos.
     pub lasts: Option<u64>,
-}
-
-/// O tipo do item, para decidir como olhar dentro dele.
-fn kind(row: &Row) -> Kind {
-    Kind::of(row.is_dir, &folded(extension(&row.name)))
-}
-
-fn is_pdf(row: &Row) -> bool {
-    extension(&row.name).eq_ignore_ascii_case(b"pdf")
-}
-
-/// Se vale esperar um pouco antes de abrir este.
-fn is_slow(row: &Row) -> bool {
-    is_pdf(row) || kind(row) == Kind::Video
 }
 
 /// Lê o que der para mostrar. Pode demorar, e a thread precisa ter ligado o COM.
@@ -210,9 +163,7 @@ fn words(raw: &[u8]) -> Option<Vec<u16>> {
 
 /// Texto com um byte ou mais por letra: UTF-8 ou, se não for, o alfabeto antigo deste Windows.
 fn narrow(raw: &[u8]) -> Option<Vec<u16>> {
-    // Um arquivo de texto não tem estes sinais. O ESC fica de fora da conta por causa das cores nos registros de alguns programas.
-    let is_odd = |b: &u8| matches!(b, 0..=8 | 14..=26 | 28..=31);
-    if raw.iter().any(is_odd) {
+    if raw.iter().any(|b| is_odd(*b)) {
         return None;
     }
     match std::str::from_utf8(raw) {
@@ -260,90 +211,19 @@ fn about(path: &[u16]) -> (Option<(u32, u32)>, Option<u64>) {
     }
 }
 
-/// O que a janela e a thread dividem.
-#[derive(Default)]
-struct Desk {
-    wanted: Option<Wish>,
-    done: Option<(Wish, Found)>,
-    is_closed: bool,
-}
+pub type Reader = reader::Reader<Found>;
 
-type Shared = (Mutex<Desk>, Condvar);
-
-pub struct Reader(Arc<Shared>);
-
-impl Reader {
-    /// `notify` é chamado de outra thread quando há o que buscar com [`Reader::take`].
-    pub fn start(notify: impl Fn() + Send + 'static) -> Self {
-        let shared = Arc::new(Shared::default());
-        let theirs = shared.clone();
-        std::thread::spawn(move || {
-            let mode = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32;
-            // SAFETY: o COM é ligado e desligado na mesma thread, e nada dele sobra depois de `work`.
-            unsafe {
-                CoInitializeEx(std::ptr::null(), mode);
-                work(&theirs, load, notify);
-                CoUninitialize();
-            }
-            drop(theirs);
-            give_back();
-        });
-        Self(shared)
-    }
-
-    /// Troca o pedido. O que ainda não começou é esquecido.
-    pub fn ask(&self, wish: Option<Wish>) {
-        let (desk, changed) = &*self.0;
-        let mut desk = desk.lock().unwrap();
-        desk.wanted = wish;
-        desk.done = None;
-        changed.notify_all();
-    }
-
-    pub fn take(&self) -> Option<(Wish, Found)> {
-        self.0.0.lock().unwrap().done.take()
-    }
-}
-
-impl Drop for Reader {
-    fn drop(&mut self) {
-        self.0.0.lock().unwrap().is_closed = true;
-        self.0.1.notify_all();
-    }
-}
-
-fn work(shared: &Shared, load: impl Fn(&Wish) -> Found, notify: impl Fn()) {
-    let (desk, changed) = shared;
-    let mut now = desk.lock().unwrap();
-    while !now.is_closed {
-        let Some(wish) = now.wanted.take() else {
-            now = changed.wait(now).unwrap();
-            continue;
-        };
-        if is_slow(&wish.row) {
-            let is_same = |now: &mut Desk| now.wanted.is_none() && !now.is_closed;
-            now = changed.wait_timeout_while(now, PASSING, is_same).unwrap().0;
-            if now.wanted.is_some() || now.is_closed {
-                continue;
-            }
-        }
-        drop(now);
-        let found = load(&wish);
-        now = desk.lock().unwrap();
-        // Quem pediu outro no meio do caminho não quer mais este.
-        if now.wanted.is_none() && !now.is_closed {
-            now.done = Some((wish, found));
-            notify();
-        }
-    }
+/// `notify` é chamado de outra thread quando há o que buscar.
+pub fn start_reader(notify: impl Fn() + Send + 'static) -> Reader {
+    Reader::start(load, with_com, notify)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::image::tests::Com;
+    use snout::protocol::Row;
     use std::path::{Path, PathBuf};
-    use std::sync::mpsc::{Receiver, channel};
 
     fn text(raw: &[u8]) -> Option<String> {
         words(raw).map(|units| String::from_utf16(&units).unwrap())
@@ -480,65 +360,5 @@ mod tests {
         );
         let found = load(&away);
         assert!(matches!(found.body, Body::Icon(Some(_), Why::Away)));
-    }
-
-    /// Uma thread com um leitor de mentira, que só anda quando o teste deixa.
-    fn slow() -> (Reader, Receiver<Vec<u8>>, impl Fn(), Receiver<()>) {
-        let shared = Arc::new(Shared::default());
-        let ((began, hear), (go, may)) = (channel(), channel());
-        let (told, notice) = channel();
-        let theirs = shared.clone();
-        std::thread::spawn(move || {
-            let load = |wish: &Wish| {
-                began.send(wish.row.name.clone()).unwrap();
-                may.recv().unwrap();
-                Found {
-                    body: Body::Icon(None, Why::Unknown),
-                    sides: None,
-                    lasts: None,
-                }
-            };
-            work(&theirs, load, move || _ = told.send(()));
-        });
-        (Reader(shared), hear, move || go.send(()).unwrap(), notice)
-    }
-
-    #[test]
-    fn so_o_ultimo_pedido_e_entregue() {
-        const LONG: Duration = Duration::from_secs(10);
-        let (reader, began, go, notice) = slow();
-        let ask = |name: &str| reader.ask(Some(wish(Path::new("C:"), name, 1)));
-        ask("um");
-        assert_eq!(began.recv_timeout(LONG).unwrap(), b"um");
-        ask("dois");
-        ask("três");
-        go();
-        // O segundo nem é aberto.
-        assert_eq!(began.recv_timeout(LONG).unwrap(), "três".as_bytes());
-        assert!(reader.take().is_none(), "o primeiro já não interessava");
-        go();
-        notice.recv_timeout(LONG).unwrap();
-        assert_eq!(reader.take().unwrap().0.row.name, "três".as_bytes());
-        assert!(reader.take().is_none());
-        // Desistir também vale para o que está pronto.
-        ask("quatro");
-        began.recv_timeout(LONG).unwrap();
-        go();
-        notice.recv_timeout(LONG).unwrap();
-        reader.ask(None);
-        assert!(reader.take().is_none());
-    }
-
-    #[test]
-    fn quem_so_passa_por_um_pdf_nao_o_abre() {
-        let (reader, began, go, _notice) = slow();
-        for at in 0..5 {
-            reader.ask(Some(wish(Path::new("C:"), &format!("{at}.pdf"), 1)));
-        }
-        reader.ask(Some(wish(Path::new("C:"), "fim.pdf", 1)));
-        let first = began.recv_timeout(Duration::from_secs(10)).unwrap();
-        go();
-        assert_eq!(first, b"fim.pdf");
-        assert!(began.recv_timeout(PASSING * 2).is_err());
     }
 }

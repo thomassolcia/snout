@@ -4,7 +4,8 @@
 
 use super::{App, client_area, is_inside, kind_name, send, unpacked};
 use crate::format::Local;
-use crate::preview::{Body, Found, Reader, Why, Wish};
+use crate::preview::{Body, Found, Reader, start_reader};
+use crate::reader::{Why, Wish, fit};
 use snout::design::*;
 use snout::fold::to_utf16;
 use snout::memory::give_back;
@@ -94,11 +95,6 @@ struct Parts {
     about: RECT,
     /// A altura de uma linha de texto.
     line: i32,
-}
-
-/// A largura que o painel pode ter numa janela com `room` de largura, sem espremer a lista.
-pub fn fit(wanted: i32, room: i32, least: i32, list: i32) -> i32 {
-    wanted.min(room - list).max(least)
 }
 
 /// Uma duração como `3:07` ou `1:02:45`.
@@ -251,7 +247,7 @@ impl App {
         }
         let target = self.window as isize;
         let reader = reader.get_or_insert_with(|| {
-            Reader::start(move || {
+            start_reader(move || {
                 // SAFETY: se a janela já tiver fechado, a mensagem só não chega.
                 unsafe { PostMessageW(target as HWND, PREVIEWED, 0, 0) };
             })
@@ -572,18 +568,6 @@ mod tests {
             sides: None,
             lasts: None,
         }
-    }
-
-    #[test]
-    fn painel_nao_espreme_a_lista_nem_some() {
-        assert_eq!(fit(320, 1100, 200, 320), 320);
-        assert_eq!(fit(900, 1100, 200, 320), 780);
-        assert_eq!(fit(50, 1100, 200, 320), 200);
-        // Na menor janela os dois ainda cabem.
-        let room = LEAST_SIZE.0;
-        let pane = fit(900, room, PANE_LEAST, LIST_LEAST);
-        assert!(pane >= PANE_LEAST && room - pane >= LIST_LEAST);
-        const { assert!(PANE >= PANE_LEAST && FIRST_SIZE.0 - PANE >= LIST_LEAST) };
     }
 
     #[test]

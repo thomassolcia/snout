@@ -1,8 +1,10 @@
 //! O que a janela sabe e o que cada notícia muda nela. O que ela quer do sistema sai como uma lista de pedidos, e por isso tudo aqui funciona também sem tela nenhuma, que é como os testes a usam.
 
+mod grid;
 mod menus;
 mod mouse;
 mod naming;
+pub mod pane;
 #[cfg(test)]
 pub mod tests;
 pub mod tree;
@@ -18,14 +20,18 @@ use super::letters::Letters;
 use super::line::{self, COLUMNS};
 use super::menu::{self, Action, Command, ORDER_OF, State, Zoom};
 use super::panel::{Answer, Panel};
+use super::pictures::Pictures;
+use super::png::Picture;
 use super::popup::{Mark, Piece, Popup, Then, shown};
-use super::roll;
 use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, edge};
 use super::settings::{NORMAL, Settings, next_size};
 use super::view::{Places, caption};
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::history::{self, Trail};
+use crate::thumbs::Thumbs;
+use grid::Tip;
 use naming::Naming;
+use pane::Pane;
 use snout::calendar::{Calendar, Habits};
 use snout::client::{Client, Status, View};
 use snout::design::*;
@@ -79,6 +85,8 @@ pub enum Focus {
     Field,
     Filters,
     List,
+    /// O texto do painel de visualização.
+    Pane,
 }
 
 /// O que há debaixo do mouse.
@@ -108,6 +116,11 @@ pub enum Spot {
     Blank,
     Track,
     Slide,
+    /// A borda do painel de visualização, que muda a largura dele, o texto que há nele, por onde esse texto rola e o resto.
+    Grip,
+    Page,
+    Rail,
+    Pane,
     Panel(usize),
     /// O painel, fora dos botões dele.
     Sheet,
@@ -179,6 +192,12 @@ pub struct Window {
     pub whole: i32,
     pub choice: Choice,
     pub naming: Option<Naming>,
+    /// De onde vêm as miniaturas, se a pessoa tem uma pasta onde guardá-las.
+    pub pictures: Option<Arc<Pictures>>,
+    /// As da grade, só enquanto ela está na tela.
+    thumbs: Option<Thumbs<Picture>>,
+    pub tip: Option<Tip>,
+    pub pane: Pane,
     said: Option<(String, Instant)>,
 
     pub places: Places,
@@ -243,10 +262,19 @@ impl State for Window {
             }
             Command::Sort(order) => (true, settings.order == order),
             Command::Descending(is_down) => (true, settings.is_descending == is_down),
-            Command::Show(column) => (true, self.is_shown(column)),
+            // A grade não tem colunas.
+            Command::Show(column) => (!self.is_grid(), self.is_shown(column)),
+            Command::As(look) => (true, settings.look == look),
+            Command::Preview => (true, settings.has_pane),
             Command::FilterBar => (true, settings.has_filters),
             Command::FullScreen => (true, self.is_full),
-            Command::Type(typing) => (self.pen().0.suits(typing), false),
+            Command::Type(typing) => match self.read_page() {
+                Some(page) => {
+                    let can = matches!(typing, Typing::Copy | Typing::All);
+                    (can && page.field.suits(typing), false)
+                }
+                None => (self.pen().0.suits(typing), false),
+            },
             Command::Colors(theme) => (true, self.theme == theme),
             Command::Text(Zoom::Larger) => (next_size(settings.text, true).is_some(), false),
             Command::Text(Zoom::Smaller) => (next_size(settings.text, false).is_some(), false),
@@ -299,6 +327,10 @@ impl Window {
             whole: 0,
             choice: Choice::default(),
             naming: None,
+            pictures: Pictures::here().map(Arc::new),
+            thumbs: None,
+            tip: None,
+            pane: Pane::default(),
             said: None,
             places: Places::default(),
             focus: Focus::Field,
@@ -467,7 +499,7 @@ impl Window {
 
     /// Segura a rolagem dentro da lista.
     pub fn hold(&mut self) {
-        let whole = f64::from(self.view.total) * f64::from(self.row());
+        let whole = self.places.flow.whole(self.view.total);
         let most = (whole - f64::from(self.places.list.h)).max(0.0);
         self.top = self.top.clamp(0.0, most);
         self.place_name();
@@ -475,8 +507,10 @@ impl Window {
 
     /// Pede as linhas que vão aparecer, se ainda não estão aqui.
     pub fn need(&mut self) {
-        let seen = roll::visible(self.top, self.places.list.h, self.row());
+        let seen = self.places.flow.visible(self.top, self.places.list.h);
         self.fetch(seen);
+        self.want_pictures();
+        self.follow_pane();
     }
 
     fn fetch(&mut self, range: std::ops::Range<u32>) {
@@ -609,8 +643,9 @@ impl Window {
 
     /// Rola o necessário para um item aparecer inteiro.
     fn reveal(&mut self, at: u32) {
-        let (row, high) = (f64::from(self.row()), f64::from(self.places.list.h));
-        let y = f64::from(at) * row;
+        let (flow, high) = (self.places.flow, f64::from(self.places.list.h));
+        let row = f64::from(flow.high);
+        let y = f64::from(at / flow.columns.max(1)) * row;
         self.top = self.top.clamp((y + row - high).max(0.0), y.max(0.0));
         self.hold();
     }
@@ -619,6 +654,18 @@ impl Window {
         let Some(to) = choice::next(self.choice.now.focus, by, self.view.total) else {
             return;
         };
+        self.walk_to(to);
+    }
+
+    /// Anda `by` fileiras, que nos detalhes são linhas.
+    fn climb(&mut self, by: i64) {
+        let flow = self.places.flow;
+        if let Some(to) = flow.step(self.choice.now.focus, by, self.view.total) {
+            self.walk_to(to);
+        }
+    }
+
+    fn walk_to(&mut self, to: u32) {
         self.choice.walk(to, self.held);
         self.reveal(to);
         self.settle();
@@ -762,9 +809,7 @@ impl Window {
             debug_assert!(at < COLUMNS);
             *wide = (*wide * new as i32 + old as i32 / 2) / old as i32;
         }
-        let first = self.top / f64::from(self.row());
         self.settings.text = new;
-        self.top = first * f64::from(self.row());
         self.is_dirty = true;
     }
 
@@ -820,6 +865,8 @@ impl Window {
             Command::Sort(order) => self.sort_by(order, order.starts_descending()),
             Command::Descending(is_down) => self.sort_by(self.settings.order, is_down),
             Command::Show(column) => self.settings.shown ^= 1 << column,
+            Command::As(look) => self.set_look(look),
+            Command::Preview => self.toggle_pane(),
             Command::FilterBar => self.settings.has_filters = !self.settings.has_filters,
             Command::FullScreen => {
                 let deed = if self.is_full {
@@ -852,6 +899,13 @@ impl Window {
     }
 
     fn edit(&mut self, typing: Typing) {
+        if self.read_page().is_some() {
+            return match (typing, &mut self.pane.page) {
+                (Typing::Copy, _) => self.copy_page(),
+                (Typing::All, Some(page)) => page.field.mark_all(),
+                _ => {}
+            };
+        }
         if self.naming.is_none() {
             self.focus = Focus::Field;
         }
@@ -970,6 +1024,7 @@ impl Window {
             News::Unheard => (self.repeat, self.is_alt_alone) = (None, false),
             News::Dismissed => self.close_menus(),
             News::Pasted(text) => self.pasted(&text),
+            News::Pictured => self.pictured(),
             News::Away(done) => self.went(done),
             News::Unopened(name) => self.say(text().unopened.replace('*', &name)),
         }
@@ -979,7 +1034,8 @@ impl Window {
     pub fn rest(&self) -> Option<Duration> {
         let now = Instant::now();
         let quiet = now - self.typed;
-        let is_writing = self.has_focus(Focus::Field) || self.naming.is_some();
+        let has_caret = self.has_focus(Focus::Field) || self.has_focus(Focus::Pane);
+        let is_writing = has_caret || self.naming.is_some();
         let blinks = is_writing && self.menus.is_empty() && quiet < BLINKS;
         let blink = blinks.then(|| {
             let passed = quiet.as_millis() % BLINK.as_millis();
@@ -991,6 +1047,8 @@ impl Window {
             self.repeat.map(|(_, at)| until(at)),
             self.linger.map(|(at, _)| until(at)),
             self.said.as_ref().map(|(_, at)| until(*at + SAID_FOR)),
+            self.tip.and_then(|tip| tip.due()).map(until),
+            self.pane.due().map(until),
         ]
         .into_iter()
         .flatten()
@@ -1012,6 +1070,14 @@ impl Window {
             && at <= now
         {
             self.lingered(layer);
+        }
+        if let Some(tip) = &mut self.tip
+            && tip.due().is_some_and(|at| at <= now)
+        {
+            (tip.is_on, self.is_dirty) = (true, true);
+        }
+        if self.pane.due().is_some_and(|at| at <= now) {
+            self.pane_is_late();
         }
         if self
             .said

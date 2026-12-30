@@ -21,6 +21,7 @@ unsafe extern "C" {
         names: *const [*const c_char; 5],
         flags: c_int,
     ) -> *mut c_void;
+    fn xkb_state_key_get_layout(state: *mut c_void, key: u32) -> u32;
     fn xkb_keymap_key_get_syms_by_level(
         keymap: *mut c_void,
         key: u32,
@@ -206,6 +207,10 @@ impl Keys {
     /// A letra que vale para um atalho. Num teclado grego ou russo ela vem do outro idioma que a pessoa tem.
     fn latin(&self, key: u32, sym: u32) -> u32 {
         const LATIN: std::ops::RangeInclusive<u32> = 0x20..=0x7E;
+        // Num atalho vale o número escrito na tecla, com Shift ou sem. Num teclado francês é o Shift que o escreve, e nos outros é ele que o troca por um sinal.
+        if let Some(digit) = self.digit(key) {
+            return digit;
+        }
         // As teclas que não são letras têm números altos, iguais em todo teclado.
         if LATIN.contains(&sym) || (0xFE00..=0xFFFF).contains(&sym) {
             return sym;
@@ -221,5 +226,19 @@ impl Keys {
             }
         }
         sym
+    }
+
+    fn digit(&self, key: u32) -> Option<u32> {
+        const DIGITS: std::ops::RangeInclusive<u32> = 0x30..=0x39;
+        // SAFETY: o teclado e o estado existem, e a lista tem o tamanho que a chamada devolve.
+        unsafe {
+            let layout = xkb_state_key_get_layout(self.state, key);
+            (0..2).find_map(|level| {
+                let mut all = std::ptr::null();
+                let keymap = self.keymap;
+                let count = xkb_keymap_key_get_syms_by_level(keymap, key, layout, level, &mut all);
+                (count > 0 && DIGITS.contains(&*all)).then(|| *all)
+            })
+        }
     }
 }

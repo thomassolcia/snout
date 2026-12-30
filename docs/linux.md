@@ -28,7 +28,7 @@ O serviço roda como administrador, com três privilégios: entrar em qualquer p
 
 Ela pinta cada ponto e fala direto com o sistema de janelas, como no Windows. As medidas, as cores e os textos são os mesmos, e saem dos mesmos arquivos ([design](design.md)). O que muda é quem fala com o sistema: `src/bin/snout/linux`.
 
-O Linux tem dois sistemas de janelas, o Wayland, dos atuais, e o X11, o de antes. O Snout usa o que estiver no ar. As letras são desenhadas pelo FreeType e o HarfBuzz, que todo Linux com janelas já tem, e o desenho do teclado vem do xkbcommon. Fora isso não há biblioteca nenhuma.
+O Linux tem dois sistemas de janelas, o Wayland, dos atuais, e o X11, o de antes. O Snout usa o que estiver no ar. As letras são desenhadas pelo FreeType e o HarfBuzz, que todo Linux com janelas já tem, as imagens são lidas pela libpng, de que o próprio FreeType precisa, e o desenho do teclado vem do xkbcommon. Fora isso não há biblioteca nenhuma.
 
 Isso foi decidido com dois protótipos, um com desenho próprio e outro com o GTK 4, a biblioteca de janelas do GNOME, medidos do mesmo jeito:
 
@@ -56,7 +56,15 @@ Excluir manda para a Lixeira que os outros programas do Linux também usam, ent�
 
 O nome é trocado na própria lista, com F2, e nunca passa por cima de um item que já existe. Enquanto alguém escreve a lista não se mexe.
 
+A lista também vira uma grade de miniaturas, em três tamanhos, e o painel ao lado mostra a imagem, a primeira página do PDF, um quadro do vídeo ou o começo do texto do arquivo escolhido.
+
+![A grade de miniaturas com o painel de visualização aberto](grade-linux.png)
+
+O Snout não sabe abrir JPEG nem vídeo. Ele usa a pasta de miniaturas que os programas do Linux já dividem, em `~/.cache/thumbnails`: a que o gerenciador de arquivos fez serve para ele, e a que ele faz serve para os outros. Quando não há uma pronta, ele chama o programa que o sistema registrou para aquele tipo de arquivo. Um arquivo baixado da internet pode ter sido feito para enganar quem o abre, por isso esse programa roda sempre fechado numa caixa, com o bubblewrap: sem rede, sem os arquivos da pessoa e com 10 segundos para terminar. A caixa custa de 5 a 11 ms por imagem.
+
 O que se copia no Linux continua com quem copiou, e não com o sistema. Se a janela for fechada depois de copiar, um pedaço do Snout de 0,8 MB fica no ar, sem janela, até outro programa copiar alguma coisa.
+
+Com as miniaturas na tela a memória só dela vai de 0,9 para 1,3 MB nas médias e até 2,3 nas enormes. Trocando de arquivo com o painel aberto ela ficou em 1,9, com picos de 4,9 enquanto uma imagem é lida, e volta a 0,9 na lista.
 
 ## Medidas
 
@@ -80,9 +88,11 @@ Com esse mesmo disco, a lista do Snout e a do `find` foram iguais, item por item
 
 ## Limites
 
-A janela já busca, filtra, ordena, abre, mostra na pasta, copia e recorta arquivos, exclui e troca o nome, guarda o histórico e os favoritos e muda de tema com o sistema. O que a do Windows tem e esta ainda não: miniaturas e prévia, renomear vários de uma vez, ícone perto do relógio e tecla global, abas, árvore de pastas, Opções, organizar os favoritos, arrastar arquivos e o retângulo de seleção.
+A janela já busca, filtra, ordena, abre, mostra na pasta, mostra miniaturas e a prévia, copia e recorta arquivos, exclui e troca o nome, guarda o histórico e os favoritos e muda de tema com o sistema. O que a do Windows tem e esta ainda não: renomear vários de uma vez, ícone perto do relógio e tecla global, abas, árvore de pastas, Opções, organizar os favoritos, arrastar arquivos e o retângulo de seleção.
 
 Também não escreve em línguas que montam a letra em várias teclas numa janelinha à parte, como o chinês e o japonês, e o texto da direita para a esquerda misturado com o nosso pode sair na ordem errada.
+
+A miniatura depende dos programas que o sistema tem. Um tipo que nenhum deles conhece fica com o símbolo, e sem o bubblewrap só aparecem as que já estavam prontas. No painel, um PDF mostra só a primeira página, e um vídeo não diz quanto dura.
 
 Com o leitor de tela, passar o mouse sobre a janela não faz ele ler o que está embaixo, porque no Wayland um programa não sabe em que ponto da tela está. Pelo teclado, tudo é lido.
 
@@ -99,10 +109,10 @@ Fora da janela, valem os [do Windows](limites.md) e mais estes:
 
 ## Para desenvolver
 
-A janela precisa das bibliotecas de desenvolvimento do FreeType, do HarfBuzz, do fontconfig e do xkbcommon. No Ubuntu:
+A janela precisa das bibliotecas de desenvolvimento do FreeType, do HarfBuzz, do fontconfig, da libpng e do xkbcommon. No Ubuntu:
 
 ```bash
-sudo apt install libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev
+sudo apt install libfreetype-dev libharfbuzz-dev libfontconfig-dev libpng-dev libxkbcommon-dev
 ```
 
 O serviço precisa de administrador, e o resto não:
@@ -136,6 +146,8 @@ bash examples/medir-janela.sh target/release /tmp/fotos
 Com telas dessas, a janela foi conferida nos gerenciadores do GNOME (Mutter), no sway, no Weston e no X11 com o Openbox: abrir, buscar, menus e submenus, copiar e colar com outros programas, mover, puxar as bordas, maximizar, esconder, tela cheia, colunas, tema claro e escuro e tela a 150%. Falta o KDE, e falta um computador só com Linux, com monitor e mouse de verdade.
 
 A Lixeira foi conferida com o `gio`, a ferramenta do GNOME, que listou e devolveu o que o Snout excluiu, e com três discos à parte: um em ext4, um em FAT32 e um em que a conta não podia criar a Lixeira.
+
+As miniaturas foram conferidas com JPEG, PNG, WebP, GIF, SVG, PDF e um vídeo WebM, e com uma foto estragada, que fica com o símbolo. O nome que o Snout dá a cada uma foi comparado com o que o GLib, do GNOME, daria. Um teste roda um programa dentro da caixa e confere que ele não vê a pasta da pessoa nem a rede.
 
 O leitor de tela foi conferido com o Orca 50, lendo no registro dele o que cada tecla fez ele falar, e com a biblioteca que os programas de acessibilidade usam. Ninguém que dependa de um leitor usou o Snout ainda.
 

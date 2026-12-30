@@ -3,7 +3,10 @@
 //! São linhas `Nome=valor` num arquivo da pessoa. O filtro por tipo não entra: abrir o Snout com metade dos arquivos escondida pareceria defeito.
 
 use super::line::{COLUMNS, FIRST_SHOWN, ORDERS, WIDTHS};
-use snout::design::{COLUMN_LEAST, FIRST_SIZE, LEAST_SIZE, MOST_WIDE, NAME_LEAST};
+use crate::cells::Look;
+use snout::design::{
+    COLUMN_LEAST, FIRST_SIZE, LEAST_SIZE, MOST_WIDE, NAME_LEAST, PANE, PANE_LEAST,
+};
 use snout::how::Manners;
 use snout::search::Order;
 use snout::shelf;
@@ -30,6 +33,10 @@ pub struct Settings {
     pub manners: Manners,
     /// O tamanho do texto da lista.
     pub text: u32,
+    pub look: Look,
+    /// Se o painel de visualização está aberto, e a largura dele numa tela a 100%.
+    pub has_pane: bool,
+    pub pane: i32,
     /// Se da última vez o sistema estava no tema escuro. A janela já abre com ele, em vez de piscar enquanto pergunta de novo.
     pub is_dark: bool,
 }
@@ -47,6 +54,9 @@ impl Default for Settings {
             keeps_history: true,
             manners: Manners::NONE,
             text: NORMAL,
+            look: Look::Details,
+            has_pane: false,
+            pane: PANE,
             is_dark: true,
         }
     }
@@ -74,6 +84,9 @@ impl Settings {
             format!("History={}", u32::from(self.keeps_history)),
             format!("Manners={}", self.manners.bits()),
             format!("Text={}", self.text),
+            format!("Look={}", self.look as u32),
+            format!("Pane={}", u32::from(self.has_pane)),
+            format!("PaneWide={}", self.pane),
             format!("Dark={}", u32::from(self.is_dark)),
         ];
         let widths = self.widths.iter().enumerate();
@@ -111,6 +124,12 @@ impl Settings {
                     out.manners = manners.unwrap_or_default();
                 }
                 "Text" if SIZES.contains(&value) => out.text = value,
+                "Look" => {
+                    let look = Look::ALL.into_iter().find(|look| *look as u32 == value);
+                    out.look = look.unwrap_or_default();
+                }
+                "Pane" => out.has_pane = value != 0,
+                "PaneWide" => out.pane = number.clamp(PANE_LEAST, MOST_WIDE as i32),
                 "Dark" => out.is_dark = value != 0,
                 _ => {
                     let column = name.strip_prefix("Column").and_then(|n| n.parse().ok());
@@ -151,6 +170,9 @@ mod tests {
             keeps_history: false,
             manners: Manners::new(3).unwrap(),
             text: 150,
+            look: Look::Large,
+            has_pane: true,
+            pane: 444,
             is_dark: false,
             ..Settings::default()
         };
@@ -169,6 +191,8 @@ mod tests {
             "Order=77",
             "Manners=999",
             "Text=3",
+            "Look=9",
+            "PaneWide=1",
             "Column0=0",
             "Column4=9999999",
             "Column77=5",
@@ -180,6 +204,7 @@ mod tests {
         assert_eq!(settings.size.0, LEAST_SIZE.0);
         assert_eq!((settings.shown, settings.order), (1, Order::Name));
         assert_eq!((settings.manners, settings.text), (Manners::NONE, NORMAL));
+        assert_eq!((settings.look, settings.pane), (Look::Details, PANE_LEAST));
         assert_eq!(settings.widths[0], COLUMN_LEAST);
         assert_eq!(settings.widths[4], MOST_WIDE as i32);
     }
