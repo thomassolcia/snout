@@ -1,9 +1,10 @@
-//! O que se escreve no campo de busca, dividido em termos, e a leitura dos que falam de tamanho, de data e de ser arquivo ou pasta.
+//! O que se escreve no campo de busca, dividido em termos, e a leitura dos que falam de tamanho, de data, de extensão e de ser arquivo ou pasta.
 //!
 //! `:` não existe em nome de arquivo, então `tamanho:` nunca atrapalha a busca de um nome. As palavras valem em português e em inglês, com o Windows em qualquer idioma: quem vem do Everything já escreve `size:` e `dm:`.
 
 use crate::calendar::{self, Calendar, Day};
 use crate::fold::folded;
+use crate::pattern::Pattern;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,9 +13,10 @@ pub enum What {
     Modified,
     Files,
     Folders,
+    Extension,
 }
 
-const NAMES: [(&str, What); 9] = [
+const NAMES: [(&str, What); 12] = [
     ("tamanho:", What::Size),
     ("size:", What::Size),
     ("data:", What::Modified),
@@ -24,6 +26,9 @@ const NAMES: [(&str, What); 9] = [
     ("file:", What::Files),
     ("pasta:", What::Folders),
     ("folder:", What::Folders),
+    ("ext:", What::Extension),
+    ("extensao:", What::Extension),
+    ("extension:", What::Extension),
 ];
 
 const UNITS: [(&str, u64); 10] = [
@@ -44,7 +49,11 @@ pub struct Term {
     /// Como a pessoa escreveu, sem as aspas e sem os espaços que ficaram no meio de um tamanho ou de uma data.
     pub text: String,
     pub what: Option<What>,
-    /// Onde ele está no texto.
+    /// Veio com um `!` antes, e vale o contrário do que ele diz.
+    pub is_not: bool,
+    /// Um `|` o liga ao anterior, e basta um dos dois.
+    pub is_or: bool,
+    /// Onde ele está no texto, contando o `!`.
     place: Range<usize>,
 }
 
@@ -68,6 +77,7 @@ impl Term {
                 is_open || (self.text.ends_with(|c: char| c.is_ascii_digit()) && is_unit())
             }
             Some(What::Modified) => is_open,
+            Some(What::Extension) => self.text.ends_with([':', ';', ',']),
             _ => false,
         }
     }
@@ -77,41 +87,64 @@ fn simple(text: &str) -> String {
     String::from_utf8_lossy(&folded(text.as_bytes())).into_owned()
 }
 
-/// Separa nos espaços, menos dentro das aspas.
+/// Separa nos espaços e nos `|`, menos dentro das aspas. Um `|` ou um `!` que ainda não tem nada do outro lado não aparece no resultado: a pessoa está no meio da frase.
 pub fn split(text: &str) -> Vec<Term> {
     let mut out: Vec<Term> = Vec::new();
     let place = |part: &str| {
         let start = part.as_ptr() as usize - text.as_ptr() as usize;
         start..start + part.len()
     };
+    // O que já se sabe do próximo termo: o `|`, o `!` e onde este começou.
+    let (mut is_or, mut is_not, mut from) = (false, false, None);
     for (i, piece) in text.split('"').enumerate() {
         if i % 2 == 1 {
             if !piece.is_empty() {
+                let place = place(piece);
                 out.push(Term {
                     text: piece.to_owned(),
                     what: None,
-                    place: place(piece),
+                    is_not: std::mem::take(&mut is_not),
+                    is_or: std::mem::take(&mut is_or),
+                    place: from.take().unwrap_or(place.start)..place.end,
                 });
             }
             continue;
         }
         let first = out.len();
         for word in piece.split_whitespace() {
-            let place = place(word);
-            if let Some(last) = out[first..].last_mut()
-                && last.goes_on(word)
-            {
-                last.text.push_str(word);
-                last.place.end = place.end;
-                continue;
+            for (at, part) in word.split('|').enumerate() {
+                if at > 0 {
+                    (is_or, is_not, from) = (!out.is_empty(), false, None);
+                }
+                let bare = part.trim_start_matches('!');
+                let signs = part.len() - bare.len();
+                if signs > 0 {
+                    from.get_or_insert(place(part).start);
+                    is_not ^= signs % 2 == 1;
+                }
+                if bare.is_empty() {
+                    continue;
+                }
+                let place = place(bare);
+                if !is_or
+                    && from.is_none()
+                    && let Some(last) = out[first..].last_mut()
+                    && last.goes_on(bare)
+                {
+                    last.text.push_str(bare);
+                    last.place.end = place.end;
+                    continue;
+                }
+                let start = simple(bare);
+                let name = NAMES.iter().find(|n| start.starts_with(n.0));
+                out.push(Term {
+                    text: bare.to_owned(),
+                    what: name.map(|n| n.1),
+                    is_not: std::mem::take(&mut is_not),
+                    is_or: std::mem::take(&mut is_or),
+                    place: from.take().unwrap_or(place.start)..place.end,
+                });
             }
-            let start = simple(word);
-            let name = NAMES.iter().find(|n| start.starts_with(n.0));
-            out.push(Term {
-                text: word.to_owned(),
-                what: name.map(|n| n.1),
-                place,
-            });
         }
     }
     out
@@ -119,31 +152,57 @@ pub fn split(text: &str) -> Vec<Term> {
 
 /// Se é exatamente `term` o que o texto diz sobre `what`. Com `term` vazio, se ele não diz nada.
 pub fn says(text: &str, what: What, term: &str) -> bool {
-    let values = |text: &str| -> Vec<String> {
-        let terms = split(text).into_iter().filter(|t| t.what == Some(what));
-        terms.map(|t| t.value()).collect()
+    let values = |text: &str| -> Vec<Option<String>> {
+        let terms = split(text);
+        let is_or = |at: usize| terms.get(at).is_some_and(|t| t.is_or);
+        let found = terms.iter().enumerate().filter(|t| t.1.what == Some(what));
+        // Ao contrário, ou com outra opção ao lado, ele já não limita o que a linha do menu limita.
+        let is_plain = |at: usize, t: &Term| !t.is_not && !is_or(at) && !is_or(at + 1);
+        found
+            .map(|(at, t)| is_plain(at, t).then(|| t.value()))
+            .collect()
     };
     values(text) == values(term)
 }
 
 /// O mesmo texto com `term` no lugar do que ele dizia sobre `what`. Vazio só tira.
 pub fn replaced(text: &str, what: What, term: &str) -> String {
+    let is_link = |c: char| c == '|' || c.is_whitespace();
     let mut out = String::new();
     let mut at = 0;
     let mut add = |part: &str| {
         let is_apart = out.is_empty() || out.ends_with(' ');
         out.push_str(if is_apart { part.trim_start() } else { part });
     };
-    for old in split(text).iter().filter(|t| t.what == Some(what)) {
-        add(&text[at..old.place.start]);
-        at = old.place.end;
+    let terms = split(text);
+    // Se já ficou algum termo da mesma exigência, os que um `|` liga.
+    let mut is_joined = false;
+    for (i, old) in terms.iter().enumerate() {
+        is_joined &= old.is_or;
+        if old.what != Some(what) {
+            is_joined = true;
+            continue;
+        }
+        // O `|` que o ligava a um vizinho sai junto com ele.
+        let Range { mut start, mut end } = old.place;
+        if is_joined {
+            start = text[..start].trim_end_matches(is_link).len();
+        } else if terms.get(i + 1).is_some_and(|next| next.is_or) {
+            end = text.len() - text[end..].trim_start_matches(is_link).len();
+        }
+        add(&text[at..start]);
+        at = end;
     }
     add(&text[at..]);
+    let is_quoted = !text.matches('"').count().is_multiple_of(2);
     // Com uma aspa ainda aberta, o termo novo cairia dentro dela.
-    if !term.is_empty() && !text.matches('"').count().is_multiple_of(2) {
+    if is_quoted && !term.is_empty() {
         out.push('"');
     }
     out.truncate(out.trim_end().len());
+    if !is_quoted {
+        drop_loose_end(&mut out);
+    }
     if !term.is_empty() {
         if !out.is_empty() {
             out.push(' ');
@@ -153,6 +212,21 @@ pub fn replaced(text: &str, what: What, term: &str) -> String {
     out
 }
 
+/// Tira o `|` e o `!` do fim que não têm nada depois, porque eles passariam a valer para o que fosse escrito ali.
+fn drop_loose_end(text: &mut String) {
+    let is_edge = |c: char| c == '|' || c == '"' || c.is_whitespace();
+    loop {
+        text.truncate(
+            text.trim_end_matches(|c: char| c == '|' || c.is_whitespace())
+                .len(),
+        );
+        let last = text.rsplit(is_edge).next().unwrap_or_default();
+        if last.is_empty() || !last.trim_start_matches('!').is_empty() {
+            return;
+        }
+        text.truncate(text.len() - last.len());
+    }
+}
 /// Um valor escrito, como `10mb` ou `06/2024`.
 struct Point {
     /// Para comparar com `>` e `<` e para as pontas de uma faixa.
@@ -290,6 +364,27 @@ fn days(text: &str, calendar: &Calendar) -> Option<Range<Day>> {
         }
         _ => None,
     }
+}
+
+/// As extensões pedidas, separadas por `;` ou por vírgula. A resposta segue a de [`sizes`].
+pub fn extensions(value: &str) -> Option<Option<Vec<Pattern>>> {
+    let bare = |text| {
+        let after = ["*.", "."]
+            .iter()
+            .find_map(|dot| str::strip_prefix(text, dot));
+        after.unwrap_or(text)
+    };
+    let parts = value.split([';', ',']).map(bare).filter(|e| !e.is_empty());
+    let parts: Vec<&str> = parts.collect();
+    // Extensão é só o que vem depois do último ponto: `tar.gz` nunca acharia nada.
+    if parts
+        .iter()
+        .any(|e| e.contains(['.', '\\', '/', ':', '<', '>', '=']))
+    {
+        return None;
+    }
+    let found = parts.into_iter().map(Pattern::new).collect();
+    Some(Some(found).filter(|found: &Vec<Pattern>| !found.is_empty()))
 }
 
 /// Os limites de tamanho, em bytes. `None` se não deu para entender, e `Some(None)` se ainda falta o valor.
@@ -495,6 +590,72 @@ mod tests {
         assert_eq!(texts("d: a"), two("d:", None, "a"));
         assert_eq!(split("Data:Mês")[0].value(), "mes");
         assert_eq!(texts("  "), []);
+        let list = Some(What::Extension);
+        assert_eq!(texts("ext: jpg; png"), one("ext:jpg;png", list));
+        assert_eq!(texts("Extensão:PDF a"), two("Extensão:PDF", list, "a"));
+        assert_eq!(texts("tamanho: !a"), two("tamanho:", size, "a"));
+        assert_eq!(texts("tamanho:|1"), two("tamanho:", size, "1"));
+    }
+
+    /// Os termos como ficariam escritos do jeito mais simples, com tudo separado por espaços.
+    fn read(text: &str) -> String {
+        let show = |t: Term| {
+            let (or, not) = (
+                if t.is_or { "| " } else { "" },
+                if t.is_not { "!" } else { "" },
+            );
+            format!("{or}{not}{}", t.text)
+        };
+        split(text)
+            .into_iter()
+            .map(show)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn opcoes_e_negacao_em_qualquer_espacamento() {
+        for (text, wanted) in [
+            ("a|b", "a | b"),
+            ("a |b| c", "a | b | c"),
+            ("a b|\"c d\" e", "a b | c d e"),
+            ("\"a|b\" !c", "a|b !c"),
+            ("!a|!b", "!a | !b"),
+            ("!\"a b\"", "!a b"),
+            ("! a", "!a"),
+            ("!!a", "a"),
+            ("!!!a", "!a"),
+            // No meio do nome ele é só uma letra.
+            ("oi! a!b", "oi! a!b"),
+            ("\"!a\"", "!a"),
+            // A pessoa ainda não terminou de escrever.
+            ("a|", "a"),
+            ("a !", "a"),
+            ("a | !", "a"),
+            ("|a", "a"),
+            ("a||b", "a | b"),
+            ("! | a", "a"),
+            ("|", ""),
+        ] {
+            assert_eq!(read(text), wanted, "{text}");
+        }
+        assert!(!split("\"!a\"")[0].is_not);
+        assert_eq!(split("!Tamanho:>1GB|x")[0].value(), ">1gb");
+    }
+
+    #[test]
+    fn extensoes_escritas_de_varios_jeitos() {
+        let found = |text: &str| -> Option<Vec<Pattern>> { extensions(text).unwrap() };
+        let made = |list: &[&str]| Some(list.iter().map(|e| Pattern::new(e)).collect());
+        assert_eq!(found("jpg"), made(&["jpg"]));
+        assert_eq!(found(".jpg;png,*.gif;"), made(&["jpg", "png", "gif"]));
+        assert_eq!(found("doc*"), made(&["doc*"]));
+        for text in ["", ";", ".", "*."] {
+            assert_eq!(extensions(text), Some(None), "{text}");
+        }
+        for text in ["tar.gz", "a\\b", "jpg;c:", ">1"] {
+            assert_eq!(extensions(text), None, "{text}");
+        }
     }
 
     #[test]
@@ -507,6 +668,10 @@ mod tests {
         assert!(!size("tamanho:>1gb tamanho:<2gb", "tamanho:>1gb"));
         assert!(!size("\"tamanho:0\"", "tamanho:0"));
         assert!(says("data:mes", What::Modified, "data:mês"));
+        for text in ["!tamanho:0", "tamanho:0|a", "a | tamanho:0"] {
+            assert!(!size(text, "tamanho:0") && !size(text, ""), "{text}");
+        }
+        assert!(size("a|b tamanho:0 !c", "tamanho:0"));
     }
 
     #[test]
@@ -520,5 +685,19 @@ mod tests {
         assert_eq!(size("\"x  y\" size:1", ""), "\"x  y\"");
         assert_eq!(size("\"nota fis", "size:0"), "\"nota fis\" size:0");
         assert_eq!(size("ação size:1 é", "size:2"), "ação é size:2");
+        // O termo do menu sempre limita a busca, sem herdar um `!` ou um `|` que era do antigo.
+        assert_eq!(size("a !size:1 b", "size:2"), "a b size:2");
+        assert_eq!(size("a | size:1", "size:2"), "a size:2");
+        assert_eq!(size("size:1|a", "size:2"), "a size:2");
+        assert_eq!(size("a|size:1|b c", "size:2"), "a|b c size:2");
+        assert_eq!(size("size:1 | size:3 | b", ""), "b");
+        assert_eq!(size("a size:1 | size:3 | b", ""), "a b");
+        assert_eq!(size("a | size:1 | size:3 b", ""), "a b");
+        assert_eq!(size("a | ! size:1", ""), "a");
+        // Nem um que ficou solto no fim.
+        assert_eq!(size("a |", "size:2"), "a size:2");
+        assert_eq!(size("\"a\" !", "size:2"), "\"a\" size:2");
+        assert_eq!(size("oi!", "size:2"), "oi! size:2");
+        assert_eq!(size("\"a |", "size:2"), "\"a |\" size:2");
     }
 }

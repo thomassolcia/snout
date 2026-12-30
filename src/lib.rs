@@ -26,6 +26,7 @@ pub mod names;
 pub mod paint;
 #[cfg(windows)]
 pub mod panel;
+pub mod pattern;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]

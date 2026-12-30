@@ -556,6 +556,123 @@ fn check_limits(catalog: &Catalog, expected: &[Row], context: &str) {
     }
 }
 
+/// Um nome inteiro com `*` e `?`, letra por letra.
+fn is_like(pattern: &str, name: &str) -> bool {
+    let mut rest = pattern.chars();
+    match (rest.next(), name.chars().next()) {
+        (None, first) => first.is_none(),
+        (Some('*'), first) => {
+            let next = first.map_or(0, char::len_utf8);
+            is_like(rest.as_str(), name) || (next > 0 && is_like(pattern, &name[next..]))
+        }
+        (Some(letter), Some(first)) if letter == '?' || letter == first => {
+            is_like(rest.as_str(), &name[first.len_utf8()..])
+        }
+        _ => false,
+    }
+}
+
+/// Pastas e nome no fim de um caminho, cada parte por inteiro.
+fn ends_like(path: &[&str], parts: &[&str]) -> bool {
+    let tail = path.len().checked_sub(parts.len()).map(|at| &path[at..]);
+    tail.is_some_and(|tail| parts.iter().zip(tail).all(|(p, name)| is_like(p, name)))
+}
+
+/// Buscas montadas ao acaso com `|`, `!`, curingas e extensões, contra a conferência direta de cada termo.
+fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
+    type Rule = fn(&Row, &[&str], &str) -> bool;
+    let terms: [(&str, Rule); 27] = [
+        ("a", |_, _, name| name.contains('a')),
+        ("É", |_, _, name| name.contains('e')),
+        ("\"x y\"", |_, _, name| name.contains("x y")),
+        ("日", |_, _, name| name.contains('日')),
+        ("*.JPG", |_, _, name| name.ends_with(".jpg")),
+        ("foto*", |_, _, name| name.starts_with("foto")),
+        ("*o*f*", |_, _, name| is_like("*o*f*", name)),
+        ("?", |_, _, name| name.chars().count() == 1),
+        ("\"* *\"", |_, _, name| name.contains(' ')),
+        ("ext:jpg", |r, _, name| !r.1 && name.ends_with(".jpg")),
+        ("ext:p*;git", |r, _, name| {
+            !r.1 && (name.ends_with(".pdf") || name == ".git")
+        }),
+        ("arquivo:", |r, _, _| !r.1),
+        ("pasta:", |r, _, _| r.1),
+        ("arquivo:e", |r, _, name| !r.1 && name.contains('e')),
+        ("pasta:?", |r, _, name| r.1 && name.chars().count() == 1),
+        ("arquivo:c:\\a", |r, _, _| {
+            !r.1 && folded(r.0.as_bytes()).starts_with(b"c:\\a")
+        }),
+        ("tamanho:>2kb", |r, _, _| r.2 > 2048),
+        ("tamanho:0", |r, _, _| r.2 == 0),
+        ("data:>=10/01/2024", |r, _, _| {
+            calendar::date((r.3 / 86_400) as Day) >= (2024, 1, 10)
+        }),
+        ("c:", |_, path, _| path[0] == "c:"),
+        ("\\a\\", |_, path, _| {
+            path[1..].iter().rev().skip(1).any(|f| *f == "a")
+        }),
+        ("b\\", |_, path, _| {
+            path.iter().rev().skip(1).any(|f| f.ends_with('b'))
+        }),
+        ("c:\\*", |_, path, _| ends_like(path, &["c:", "*"])),
+        ("\\a\\*", |_, path, _| ends_like(path, &["a", "*"])),
+        ("*b*\\?", |_, path, _| ends_like(path, &["*b*", "?"])),
+        ("?\\*\\*e*", |_, path, _| {
+            ends_like(path, &["?", "*", "*e*"])
+        }),
+        ("d:\\*\\a*\\", |_, path, _| {
+            (3..path.len()).any(|end| ends_like(&path[..end], &["d:", "*", "a*"]))
+        }),
+    ];
+    let rows: Vec<(&Row, String)> = expected
+        .iter()
+        .map(|r| (r, String::from_utf8(folded(r.0.as_bytes())).unwrap()))
+        .collect();
+    let mut dice = Disk::new("X:", expected.len() as u64 * 31 + catalog.pending() as u64);
+    for round in 0..terms.len() + 40 {
+        // Cada termo sozinho uma vez, e depois até três exigências com até três opções.
+        let mut needs: Vec<Vec<(usize, bool)>> = Vec::new();
+        if round < terms.len() {
+            needs.push(vec![(round, false)]);
+        } else {
+            for _ in 0..1 + dice.random(3) {
+                let count = 1 + dice.random(3);
+                let one = |_| (dice.random(terms.len()), dice.random(3) == 0);
+                needs.push((0..count).map(one).collect());
+            }
+        }
+        let show = |(at, is_not): &(usize, bool)| {
+            format!("{}{}", if *is_not { "!" } else { "" }, terms[*at].0)
+        };
+        let joined = |need: &Vec<_>| need.iter().map(show).collect::<Vec<_>>().join(" | ");
+        let text = needs.iter().map(joined).collect::<Vec<_>>().join(" ");
+        let kind = [None, None, Some(Kind::Folder), Some(Kind::Picture)][round % 4];
+        let wanted = rows.iter().filter(|(r, path)| {
+            let parts: Vec<&str> = path.split('\\').collect();
+            let name = parts[parts.len() - 1];
+            let holds = |(at, is_not): &(usize, bool)| terms[*at].1(r, &parts, name) != *is_not;
+            kind.is_none_or(|kind| group(r).0 == kind)
+                && needs.iter().all(|need| need.iter().any(holds))
+        });
+        let hits = catalog.search(&Query::read(&text, &thursday()).only(kind));
+        let items = hits.page(0..hits.len()).into_iter();
+        let mut found: Vec<Row> = items.map(|i| row(catalog, i)).collect();
+        found.sort();
+        let wanted: Vec<&Row> = wanted.map(|w| w.0).collect();
+        let extra: Vec<&Row> = found.iter().filter(|r| !wanted.contains(r)).collect();
+        let missing: Vec<&&Row> = wanted.iter().filter(|r| !found.contains(r)).collect();
+        assert!(
+            extra.is_empty() && missing.is_empty() && found.len() == wanted.len(),
+            "{context}, busca {text}, {kind:?}: a mais {extra:?}, faltando {missing:?}"
+        );
+        assert_eq!(
+            catalog.space(&hits),
+            space_by_hand(catalog, &hits),
+            "{text}"
+        );
+    }
+}
+
 /// Algumas pastas do disco, um disco inteiro e coisas que não são pasta nenhuma.
 fn some_folders(expected: &[Row], seed: usize) -> Vec<Vec<String>> {
     let folders: Vec<&Row> = expected.iter().filter(|r| r.1).collect();
@@ -667,6 +784,7 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) {
     );
     assert_eq!(found.len(), expected.len(), "{context}: item repetido");
     check_limits(catalog, &expected, context);
+    check_mixed(catalog, &expected, context);
     check_without(catalog, &expected, context);
 
     let queries = [
@@ -944,6 +1062,26 @@ fn busca_dividida_entre_threads() {
         });
         assert!(kept.eq(some.page(0..some.len())), "{text} sem {without:?}");
         assert_eq!(catalog.space(&some), space_by_hand(&catalog, &some));
+        type Rule = fn(&[u8], bool) -> bool;
+        for (more, rule) in [
+            ("*.jpg", (|path, _| path.ends_with(b".jpg")) as Rule),
+            ("!*.jpg", |path, _| !path.ends_with(b".jpg")),
+            ("pasta:|ext:jpg", |path, is_dir| {
+                is_dir || path.ends_with(b".jpg")
+            }),
+            ("!\\foto*\\", |path, _| {
+                let names: Vec<&[u8]> = path.split(|b| *b == b'\\').collect();
+                let folders = &names[1..names.len().max(2) - 1];
+                !folders.iter().any(|f| f.starts_with(b"foto"))
+            }),
+        ] {
+            let some = catalog.search(&Query::parse(&format!("{text} {more}")));
+            let all = hits.page(0..hits.len()).into_iter();
+            let wanted: Vec<u32> = all
+                .filter(|i| rule(&folded(&catalog.path(*i)), catalog.is_dir(*i)))
+                .collect();
+            assert_eq!(some.page(0..some.len()), wanted, "{text} {more}");
+        }
         let by_kind = catalog.sorted(&hits, Order::Kind);
         assert_eq!(by_kind.len(), hits.len());
         assert!(by_kind.is_sorted_by_key(|i| group(&row(&catalog, *i))));
