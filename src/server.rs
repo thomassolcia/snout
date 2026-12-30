@@ -377,7 +377,6 @@ impl<S: Source> Engine<S> {
     /// Uma busca grande é dividida entre todos os núcleos, e cada pedaço deixa espaço reservado para trás.
     fn give_back(&self) {
         if self.has_leftover.swap(false, Ordering::Relaxed) {
-            #[cfg(windows)]
             crate::memory::give_back();
         }
     }

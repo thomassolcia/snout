@@ -41,7 +41,6 @@ pub mod local;
 pub mod map;
 #[cfg(windows)]
 pub mod measure;
-#[cfg(windows)]
 pub mod memory;
 pub mod mft;
 pub mod names;

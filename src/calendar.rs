@@ -2,6 +2,7 @@
 //!
 //! O índice guarda segundos em UTC, e quem busca por "hoje" pensa no próprio relógio. A conta de um para o outro usa a mesma função que mostra a data na lista, para um arquivo que aparece como de ontem nunca ser achado como de hoje.
 
+use crate::build::EPOCH;
 use std::cell::Cell;
 use std::ops::Range;
 use std::time::SystemTime;
@@ -240,8 +241,63 @@ pub fn read_clock(text: &str, habits: Habits) -> Option<Clock> {
     is_real.then_some([year.0, month.0, day_at.0, hour[0], hour[1], hour[2]])
 }
 
+/// A hora deste computador num instante do disco, que conta de 100 em 100 nanossegundos desde 1601.
+pub fn clock_of(ticks: u64) -> Option<Clock> {
+    clock((ticks / 10_000_000).checked_sub(EPOCH)?)
+}
+
+#[cfg(unix)]
+use here::clock;
+#[cfg(unix)]
+pub use here::ticks_of;
 #[cfg(windows)]
-pub use here::{clock_of, local_time, ticks_of};
+pub use here::{local_time, ticks_of};
+
+#[cfg(windows)]
+fn clock(seconds: u64) -> Option<Clock> {
+    let at = local_time(seconds)?;
+    Some([
+        at.wYear, at.wMonth, at.wDay, at.wHour, at.wMinute, at.wSecond,
+    ])
+}
+
+#[cfg(unix)]
+mod here {
+    use super::Clock;
+    use crate::build::EPOCH;
+
+    /// O relógio deste computador num instante, contado desde 1970, com o horário de verão da época.
+    pub fn clock(seconds: u64) -> Option<Clock> {
+        let seconds = libc::time_t::try_from(seconds).ok()?;
+        // SAFETY: a estrutura só tem números e um ponteiro, e zero serve para todos.
+        let mut at: libc::tm = unsafe { std::mem::zeroed() };
+        // SAFETY: a função lê o instante e preenche a estrutura.
+        if unsafe { libc::localtime_r(&seconds, &mut at) }.is_null() {
+            return None;
+        }
+        let year = u16::try_from(at.tm_year as i64 + 1900).ok()?;
+        // O segundo a mais que alguns relógios contam não existe nas nossas contas.
+        let rest = [at.tm_mon + 1, at.tm_mday, at.tm_hour, at.tm_min];
+        let [month, day, hour, minute] = rest.map(|n| n as u16);
+        Some([year, month, day, hour, minute, at.tm_sec.min(59) as u16])
+    }
+
+    /// O instante do disco em que o relógio deste computador marcava isto, na mesma conta do Windows, que é a das listas de arquivos.
+    pub fn ticks_of(wanted: Clock) -> Option<u64> {
+        let [year, month, day, hour, minute, second] = wanted.map(libc::c_int::from);
+        // SAFETY: a estrutura só tem números e um ponteiro, e zero serve para todos.
+        let mut at: libc::tm = unsafe { std::mem::zeroed() };
+        (at.tm_year, at.tm_mon, at.tm_mday) = (year - 1900, month - 1, day);
+        (at.tm_hour, at.tm_min, at.tm_sec) = (hour, minute, second);
+        // Negativo quer dizer que o sistema descobre sozinho se era horário de verão.
+        at.tm_isdst = -1;
+        // SAFETY: a função lê e acerta a estrutura.
+        let seconds = u64::try_from(unsafe { libc::mktime(&mut at) }).ok()?;
+        // Um dia que não existe, como 30 de fevereiro, a função transforma em outro.
+        let is_same = at.tm_mday == day && at.tm_mon + 1 == month;
+        is_same.then_some(seconds.checked_add(EPOCH)?.checked_mul(10_000_000)?)
+    }
+}
 
 #[cfg(windows)]
 mod here {
@@ -252,14 +308,6 @@ mod here {
         FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
         TzSpecificLocalTimeToSystemTime,
     };
-
-    /// A hora deste computador num instante do disco, que conta de 100 em 100 nanossegundos desde 1601.
-    pub fn clock_of(ticks: u64) -> Option<Clock> {
-        let at = local_time((ticks / 10_000_000).checked_sub(EPOCH)?)?;
-        Some([
-            at.wYear, at.wMonth, at.wDay, at.wHour, at.wMinute, at.wSecond,
-        ])
-    }
 
     /// O instante do disco em que o relógio deste computador marcava isto, com o horário de verão da época.
     pub fn ticks_of([year, month, day, hour, minute, second]: Clock) -> Option<u64> {
@@ -299,25 +347,19 @@ mod here {
 }
 
 /// Um instante na hora deste computador, no formato que qualquer programa entende, seja qual for a região. Zero quer dizer que o disco não tem essa data.
-#[cfg(windows)]
 pub fn moment(seconds: u64) -> String {
-    let at = local_time(seconds).filter(|_| seconds > 0);
-    at.map_or_else(String::new, |at| {
-        format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-            at.wYear, at.wMonth, at.wDay, at.wHour, at.wMinute, at.wSecond
-        )
+    let at = clock(seconds).filter(|_| seconds > 0);
+    at.map_or_else(String::new, |[year, month, day, hour, minute, second]| {
+        format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
     })
 }
 
 fn local_clock(seconds: u64) -> i64 {
-    #[cfg(windows)]
-    if let Some(at) = local_time(seconds) {
-        let day = count(at.wYear as i64, at.wMonth as i64, at.wDay as i64);
-        let time = (at.wHour as i64 * 60 + at.wMinute as i64) * 60 + at.wSecond as i64;
-        return day * DAY + time;
-    }
-    seconds as i64
+    let Some(at) = clock(seconds) else {
+        return seconds as i64;
+    };
+    let [year, month, day, hour, minute, second] = at.map(i64::from);
+    count(year, month, day) * DAY + (hour * 60 + minute) * 60 + second
 }
 
 #[cfg(test)]
@@ -369,7 +411,6 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
     #[test]
     fn hora_daqui_vira_instante_e_volta() {
         for clock in [
