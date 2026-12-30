@@ -1,1 +1,9 @@
+* text=auto eol=lf
+*.ps1 text eol=lf
 *.pdf binary
+*.docx binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.wav binary
+*.deflate binary
