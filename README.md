@@ -93,7 +93,7 @@ O índice guarda cada nome uma vez só e fica num arquivo que o Windows pode tir
 
 ## Bom saber
 
-- Só foi testado no Windows 11.
+- Só foi testado no Windows 11. A versão para [Linux](docs/linux.md) está no começo: por enquanto só busca pelo terminal.
 - Em pendrives FAT32 ou exFAT e em pastas de rede não há diário para acompanhar. Uma mudança pode levar 15 segundos para aparecer no pendrive, e um minuto na rede.
 - Qualquer usuário do computador vê os nomes dos arquivos dos outros. O conteúdo continua protegido pelo Windows.
 - O instalador não tem assinatura digital. Se ele vier da internet, o Windows avisa antes de abrir.
@@ -120,5 +120,6 @@ O exemplo `pasta` faz o papel do serviço com uma pasta comum, sem administrador
 | [Como funciona](docs/como-funciona.md) | o índice, o serviço, a janela e o instalador |
 | [Memória e velocidade](docs/medidas.md) | as medições ao lado do Everything |
 | [Limites conhecidos](docs/limites.md) | o que ele ainda não faz |
+| [No Linux](docs/linux.md) | o que já funciona, as medidas e como rodar |
 | [Para desenvolver](docs/desenvolver.md) | como rodar e testar |
 | [O visual](docs/design.md) | cores, medidas e regras das telas |
