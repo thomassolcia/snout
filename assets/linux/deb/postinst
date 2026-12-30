@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    # Quem desligou o serviço de propósito continua com ele desligado depois de atualizar.
+    deb-systemd-helper unmask snout.service >/dev/null || true
+    if deb-systemd-helper --quiet was-enabled snout.service; then
+        deb-systemd-helper enable snout.service >/dev/null || true
+    else
+        deb-systemd-helper update-state snout.service >/dev/null || true
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null || true
+        # O segundo argumento é a versão anterior, se havia uma.
+        deb-systemd-invoke "$([ -n "$2" ] && echo restart || echo start)" snout.service >/dev/null || true
+    fi
+fi

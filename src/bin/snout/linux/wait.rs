@@ -154,7 +154,8 @@ impl Waiter {
         if matches!(message.kind, Kind::Reply | Kind::Error) {
             if let Some(token) = self.calls.remove(&message.to) {
                 if is_error {
-                    open(token);
+                    // Quem removeu o Snout com ele no ar não quer mais o ícone.
+                    self.is_over = !open(token);
                 }
                 return Ok(());
             }
@@ -203,7 +204,7 @@ impl Waiter {
                     Asked::Nothing => {}
                     Asked::Token(token) => self.token = Some(token),
                     Asked::Do(Choice::Open) => self.call()?,
-                    Asked::Do(Choice::New) => open(self.token.take()),
+                    Asked::Do(Choice::New) => self.is_over = !open(self.token.take()),
                     Asked::Do(Choice::Exit) => {
                         self.bus.signal(APP_PATH, APP_FACE, QUIT, vec![])?;
                         self.is_over = true;
@@ -239,10 +240,10 @@ pub fn activate(bus: &mut Bus, token: Option<&str>) -> io::Result<u32> {
     bus.ask(place, "Activate", vec![data])
 }
 
-/// Outra janela.
-fn open(token: Option<String>) {
-    let Ok(program) = std::env::current_exe() else {
-        return;
+/// Outra janela. Diz se o programa ainda existe.
+fn open(token: Option<String>) -> bool {
+    let Some(program) = super::myself() else {
+        return false;
     };
     let mut command = Command::new(program);
     command.stdin(Stdio::null()).stdout(Stdio::null());
@@ -251,6 +252,7 @@ fn open(token: Option<String>) {
         command.env("XDG_ACTIVATION_TOKEN", token);
     }
     _ = command.spawn();
+    true
 }
 
 /// Tira da lista do sistema as janelas que já fecharam.

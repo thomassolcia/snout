@@ -1,6 +1,6 @@
 # O Snout no Linux
 
-São três programas: o serviço, que mantém o índice em dia, a janela e o `snout-cli`, que busca pelo terminal. O pacote para instalar ainda não foi feito.
+São três programas: o serviço, que mantém o índice em dia, a janela e o `snout-cli`, que busca pelo terminal.
 
 ![A janela do Snout no Linux, com o menu de um arquivo aberto](janela-linux.png)
 
@@ -11,6 +11,34 @@ $ snout-cli -path /usr ext:service ssh
 ```
 
 A linguagem de busca é [a mesma do Windows](busca.md), com `/` no lugar de `\`. `snout-cli -help` mostra as opções.
+
+## Instalar
+
+Ainda não há pacote pronto para baixar. Para gerar um é preciso o Rust estável e, no Ubuntu ou no Debian, isto:
+
+```bash
+sudo apt install build-essential pkg-config dpkg-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libpng-dev libxkbcommon-dev
+sh empacotar.sh
+```
+
+Saem dois arquivos, com menos de 2 MB cada um. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
+
+```bash
+sudo apt install ./snout_0.1.0_amd64.deb
+```
+
+O `.tar.gz` é para os outros, desde que usem o systemd. Ele traz um `instalar.sh`, que também serve para atualizar e remover:
+
+```bash
+sudo sh instalar.sh
+sudo sh instalar.sh remover
+```
+
+O serviço já começa a ler os discos, e em alguns segundos o Snout está no menu de programas. O pacote serve para o sistema em que foi gerado e para os mais novos que ele. Gerado num Ubuntu 22.04, ele abre em qualquer Linux de 2022 para cá.
+
+![O Snout aberto pelo menu do GNOME, com o ícone na barra](gnome-linux.png)
+
+`sudo apt remove snout` tira o programa e deixa o índice, em `/var/lib/snout`, como é costume no Debian. `sudo apt purge snout` tira os dois. O que cada pessoa escolheu na janela fica na pasta dela, em `~/.config/snout`, até ela mesma apagar.
 
 ## Como funciona
 
@@ -128,13 +156,7 @@ Fora da janela, valem os [do Windows](limites.md) e mais estes:
 
 ## Para desenvolver
 
-A janela precisa das bibliotecas de desenvolvimento do FreeType, do HarfBuzz, do fontconfig, da libpng e do xkbcommon. No Ubuntu:
-
-```bash
-sudo apt install libfreetype-dev libharfbuzz-dev libfontconfig-dev libpng-dev libxkbcommon-dev
-```
-
-O serviço precisa de administrador, e o resto não:
+As bibliotecas de que a janela precisa são as da lista em [Instalar](#instalar). O serviço precisa de administrador, e o resto não:
 
 ```bash
 cargo build --release
@@ -165,6 +187,8 @@ bash examples/medir-janela.sh target/release /tmp/fotos
 Com telas dessas, a janela foi conferida nos gerenciadores do GNOME (Mutter) e do KDE (KWin), no sway, no Weston e no X11 com o Openbox: abrir, buscar, menus e submenus, copiar e colar com outros programas, mover, puxar as bordas, maximizar, esconder, tela cheia, colunas, tema claro e escuro e tela a 150%. Falta um computador só com Linux, com monitor e mouse de verdade.
 
 A tecla foi conferida no GNOME Shell 50, no KWin 6.6 com o portal do KDE, no sway e no X11: escolher, trocar, desistir, ficar sem nenhuma, abrir com tudo fechado e trazer a janela de trás de outra. O ícone foi conferido na barra do GNOME, com a extensão do Ubuntu, e na do sway. Faltou vê-lo na barra do KDE, que não rodou aqui.
+
+O pacote é gerado e aberto por um teste, que confere cada arquivo, a permissão e o dono, e instala, atualiza e remove o `.tar.gz` numa pasta à parte. À mão, um `.deb` gerado no Ubuntu 22.04 foi instalado nele e no 26.04, com o `apt`. No 26.04 foi também atualizado com a janela e o ícone abertos, atualizado com o serviço desligado de propósito, que continuou desligado, removido com o ícone no ar e limpo sem deixar arquivo. O 22.04 era só uma pasta com o sistema dentro, então lá a janela abriu e buscou, mas o serviço não foi ligado. O `.tar.gz` não foi experimentado fora do Ubuntu.
 
 A Lixeira foi conferida com o `gio`, a ferramenta do GNOME, que listou e devolveu o que o Snout excluiu, e com três discos à parte: um em ext4, um em FAT32 e um em que a conta não podia criar a Lixeira.
 
