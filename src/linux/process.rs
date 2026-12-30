@@ -1,8 +1,10 @@
 //! Abrir outro processo do próprio Snout e conversar com ele, no Linux.
 
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -35,6 +37,20 @@ pub unsafe fn cut(grip: Grip) {
 /// Este mesmo programa, para abrir outro dele. Pelo caminho não serve: depois de uma atualização, o que há lá já é outro.
 pub fn own() -> io::Result<PathBuf> {
     Ok("/proc/self/exe".into())
+}
+
+/// Onde está o programa. Depois de uma atualização, o sistema diz que o arquivo de quem já estava aberto foi apagado, e o novo está no mesmo lugar.
+pub fn myself() -> Option<PathBuf> {
+    living(std::env::current_exe().ok()?)
+}
+
+fn living(path: PathBuf) -> Option<PathBuf> {
+    if path.exists() {
+        return Some(path);
+    }
+    let name = path.as_os_str().as_bytes().strip_suffix(b" (deleted)")?;
+    let path = PathBuf::from(OsStr::from_bytes(name));
+    path.exists().then_some(path)
 }
 
 impl Process {
@@ -121,6 +137,19 @@ mod tests {
         talk.from.read_to_string(&mut out).unwrap();
         assert_eq!(out, "ação\0dois");
         assert!(Process::talk(Path::new("/não existe"), "", true).is_err());
+    }
+
+    #[test]
+    fn programa_atualizado_continua_no_mesmo_lugar() {
+        let folder = std::env::temp_dir().join(format!("snout-lugar-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("snout");
+        let old = folder.join("snout (deleted)");
+        assert_eq!(living(old.clone()), None);
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(living(path.clone()), Some(path.clone()));
+        assert_eq!(living(old), Some(path));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// Um processo que ninguém mais quer não pode continuar aberto, nem ficar na lista do sistema depois de terminar.

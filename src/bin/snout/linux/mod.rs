@@ -50,13 +50,11 @@ use outside::Outside;
 use screen::{News, Post, Screen};
 use settings::Settings;
 use snout::client::Client;
+use snout::process::myself;
 use snout::protocol::PIPE;
 use snout::{shelf, sieve};
-use std::ffi::OsStr;
 use std::io;
 use std::os::fd::RawFd;
-use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
 use voice::Voice;
 use watch::Watch;
 use window::{Window, Wish};
@@ -73,20 +71,6 @@ const QUIT: &str = "Quit";
 /// Traz a janela que já está aberta, ou abre uma.
 const CALL: &str = "--call";
 const WAIT: &str = "--wait";
-
-/// Onde está o programa. Depois de uma atualização, o sistema diz que o arquivo de quem já estava aberto foi apagado, e o novo está no mesmo lugar.
-fn myself() -> Option<PathBuf> {
-    living(std::env::current_exe().ok()?)
-}
-
-fn living(path: PathBuf) -> Option<PathBuf> {
-    if path.exists() {
-        return Some(path);
-    }
-    let name = path.as_os_str().as_bytes().strip_suffix(b" (deleted)")?;
-    let path = PathBuf::from(OsStr::from_bytes(name));
-    path.exists().then_some(path)
-}
 
 /// O Wayland, se a sessão for dele, ou o X. O `SNOUT_TELA=x11` escolhe à mão, para comparar os dois na mesma sessão.
 fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
@@ -292,19 +276,6 @@ fn stay(screen: &mut dyn Screen, post: &Post, news: &mut Vec<News>) -> io::Resul
 mod tests {
     use super::*;
     use std::fs;
-
-    #[test]
-    fn programa_atualizado_continua_no_mesmo_lugar() {
-        let folder = std::env::temp_dir().join(format!("snout-lugar-{}", std::process::id()));
-        fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("snout");
-        let old = folder.join("snout (deleted)");
-        assert_eq!(living(old.clone()), None);
-        fs::write(&path, "").unwrap();
-        assert_eq!(living(path.clone()), Some(path.clone()));
-        assert_eq!(living(old), Some(path));
-        fs::remove_dir_all(folder).unwrap();
-    }
 
     /// O sistema liga a janela ao ícone e ao menu de programas pelo nome, e um engano aqui não dá erro nenhum.
     #[test]
