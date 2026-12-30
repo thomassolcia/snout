@@ -18,7 +18,7 @@ O índice, a busca e a conversa com quem pergunta são o mesmo código do Window
 
 O Linux não tem uma tabela única como a do NTFS, então o serviço abre pasta por pasta, com várias leituras ao mesmo tempo. Também não há um diário que sobreviva a desligar o computador. O sistema avisa o que muda num disco inteiro, por um recurso chamado `fanotify`, mas só enquanto alguém está ouvindo. Por isso, ao ligar, o serviço já responde com o índice antigo e enquanto isso compara tudo com o disco.
 
-Como no Windows, um aviso só diz para onde olhar, e o que vai para o índice é o que o disco responde na hora.
+Como no Windows, um aviso só diz para onde olhar, e o que vai para o índice é o que o disco responde na hora. Num pendrive em FAT32 isso não basta: para ele `foto` e `Foto` são o mesmo nome, e o aviso traz o nome como alguém o digitou. Nesses discos o serviço confere na pasta como o nome está escrito.
 
 Entram os discos de verdade, os pendrives e a pasta temporária. Ficam de fora o que o sistema inventa, como `/proc`, as pastas de rede, os pacotes do snap e o que já aparece em outro lugar por estar montado duas vezes. `snout-service disks` mostra os que entraram.
 
@@ -52,6 +52,10 @@ O preço é ter de fazer aqui o que o GTK já traz: menus, copiar e colar, leito
 
 Quem não vê a tela usa a janela pelo leitor de tela do sistema, como o Orca. Ela diz o nome de cada parte, o que está escolhido, o total de cada busca quando a pessoa para de escrever, e o arquivo que as setas escolhem sem o cursor sair do campo. O leitor também pode escrever no campo e acionar qualquer coisa. Toda essa conversa só existe quando há um leitor ligado: sem ele a janela não abre nem a conexão, e a memória continua a mesma. Com o Orca lendo, ela passa de 0,9 para 1,2 MB.
 
+Excluir manda para a Lixeira que os outros programas do Linux também usam, então o gerenciador de arquivos mostra o que foi e devolve ao lugar. Num pendrive ela fica no próprio pendrive. Se o disco não tem uma que esta conta possa usar, ou se o item já está nela, o Snout oferece excluir de vez, e excluir de vez sempre pergunta antes. Uma pasta que tem outro disco montado dentro não é excluída, porque o que está no disco iria junto.
+
+O nome é trocado na própria lista, com F2, e nunca passa por cima de um item que já existe. Enquanto alguém escreve a lista não se mexe.
+
 O que se copia no Linux continua com quem copiou, e não com o sistema. Se a janela for fechada depois de copiar, um pedaço do Snout de 0,8 MB fica no ar, sem janela, até outro programa copiar alguma coisa.
 
 ## Medidas
@@ -76,7 +80,7 @@ Com esse mesmo disco, a lista do Snout e a do `find` foram iguais, item por item
 
 ## Limites
 
-A janela já busca, filtra, ordena, abre, mostra na pasta, copia e recorta arquivos, guarda o histórico e os favoritos e muda de tema com o sistema. O que a do Windows tem e esta ainda não: miniaturas e prévia, lixeira e renomear, ícone perto do relógio e tecla global, abas, árvore de pastas, Opções, organizar os favoritos, arrastar arquivos e o retângulo de seleção.
+A janela já busca, filtra, ordena, abre, mostra na pasta, copia e recorta arquivos, exclui e troca o nome, guarda o histórico e os favoritos e muda de tema com o sistema. O que a do Windows tem e esta ainda não: miniaturas e prévia, renomear vários de uma vez, ícone perto do relógio e tecla global, abas, árvore de pastas, Opções, organizar os favoritos, arrastar arquivos e o retângulo de seleção.
 
 Também não escreve em línguas que montam a letra em várias teclas numa janelinha à parte, como o chinês e o japonês, e o texto da direita para a esquerda misturado com o nosso pode sair na ordem errada.
 
@@ -86,6 +90,7 @@ Fora da janela, valem os [do Windows](limites.md) e mais estes:
 
 - `conteúdo:`, as propriedades (como `largura:`), as listas do Everything e a lista de mudanças recentes ainda não existem aqui. O `snout-cli` avisa quando alguém pede.
 - Precisa do Linux 5.9 ou mais novo.
+- O que está na Lixeira continua aparecendo na busca, com a pasta dela no caminho, e junto vem o arquivo pequeno em que o sistema anota de onde ele saiu.
 - Um disco em exFAT não avisa o que muda. O serviço o compara de novo quando alguém busca, no máximo a cada 45 segundos. O mesmo vale para outros sistemas de arquivos que não dão avisos, e o registro do serviço diz quais são.
 - Um arquivo com dois nomes (hard link) aparece uma vez para cada um. Quando ele muda por um dos nomes, o outro continua com o tamanho e a data de antes até alguém mexer nele ou o serviço ligar de novo.
 - O tamanho de um arquivo que um programa mantém aberto, como um log, só se acerta quando ele é fechado. Receber um aviso por gravação resolveria, mas medi e cada gravação de qualquer programa do computador passaria de 0,6 para 1,3 microssegundo.
@@ -129,6 +134,8 @@ bash examples/medir-janela.sh target/release /tmp/fotos
 ```
 
 Com telas dessas, a janela foi conferida nos gerenciadores do GNOME (Mutter), no sway, no Weston e no X11 com o Openbox: abrir, buscar, menus e submenus, copiar e colar com outros programas, mover, puxar as bordas, maximizar, esconder, tela cheia, colunas, tema claro e escuro e tela a 150%. Falta o KDE, e falta um computador só com Linux, com monitor e mouse de verdade.
+
+A Lixeira foi conferida com o `gio`, a ferramenta do GNOME, que listou e devolveu o que o Snout excluiu, e com três discos à parte: um em ext4, um em FAT32 e um em que a conta não podia criar a Lixeira.
 
 O leitor de tela foi conferido com o Orca 50, lendo no registro dele o que cada tecla fez ele falar, e com a biblioteca que os programas de acessibilidade usam. Ninguém que dependa de um leitor usou o Snout ainda.
 
