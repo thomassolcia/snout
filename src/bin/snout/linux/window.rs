@@ -1,6 +1,7 @@
 //! O que a janela sabe e o que cada notícia muda nela. O que ela quer do sistema sai como uma lista de pedidos, e por isso tudo aqui funciona também sem tela nenhuma, que é como os testes a usam.
 
 mod combo;
+mod forms;
 mod grid;
 mod menus;
 mod mouse;
@@ -13,8 +14,9 @@ mod typing;
 
 use super::actions;
 use super::canvas::{Area, Canvas};
+use super::carry::{Job, Meter};
 use super::choice::{self, Choice, Held};
-use super::desk::{Desk, Told};
+use super::desk::{Desk, Errand, Told};
 use super::field::{Field, Typing};
 use super::keys::{Keys, Pressed};
 use super::letters::Letters;
@@ -32,6 +34,7 @@ use super::wait::Called;
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::history::{self, Trail};
 use crate::thumbs::Thumbs;
+use forms::Carrying;
 use grid::Tip;
 use naming::Naming;
 use pane::Pane;
@@ -49,6 +52,7 @@ use snout::text::{plain, text};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -82,6 +86,8 @@ pub enum Wish {
     Paste,
     /// Exclui, e o segundo diz se é de vez.
     Away(Vec<Row>, bool),
+    /// Copia ou move, contando quanto falta.
+    Carry(Job, Arc<Meter>),
     /// Põe a janela na frente das outras, com a senha do ambiente para isso.
     Rise(Option<String>),
     /// Troca o que há fora da janela: o ícone e a tecla.
@@ -240,6 +246,9 @@ pub struct Window {
     has_menu_keys: bool,
     linger: Option<(Instant, Layer)>,
     pub panel: Option<Panel>,
+    carrying: Option<Carrying>,
+    /// A última pasta que a pessoa escolheu, de onde a próxima escolha começa.
+    last_folder: Option<PathBuf>,
 }
 
 impl State for Window {
@@ -252,7 +261,13 @@ impl State for Window {
                 let can = self.one().is_none_or(actions::can_change);
                 (can && !self.choice.is_empty(), false)
             }
+            Command::Act(Action::MoveTo) => {
+                let can = self.one().is_none_or(actions::can_change);
+                (can && !self.choice.is_empty() && !self.is_carrying(), false)
+            }
+            Command::Act(Action::CopyTo) => (!self.choice.is_empty() && !self.is_carrying(), false),
             Command::Act(_) => (!self.choice.is_empty(), false),
+            Command::Halt => (self.is_carrying(), false),
             Command::SelectAll | Command::Invert => (self.view.total > 0, false),
             Command::Only(kind) => (true, self.kind == kind),
             Command::Limit(what, at) => {
@@ -368,6 +383,8 @@ impl Window {
             has_menu_keys: false,
             linger: None,
             panel: None,
+            carrying: None,
+            last_folder: None,
             settings,
             home,
         };
@@ -437,7 +454,9 @@ impl Window {
         self.typed = Instant::now();
         self.slide_field();
         self.is_dirty = true;
-        if self.naming.is_none() && self.field.text != self.asked {
+        if self.is_in_form() {
+            self.check_form();
+        } else if self.naming.is_none() && self.field.text != self.asked {
             self.search();
         }
     }
@@ -571,6 +590,9 @@ impl Window {
         if let Some((line, _)) = &self.said {
             return line.clone();
         }
+        if let Some(line) = self.progress() {
+            return line;
+        }
         let view = &self.view;
         let many = self.choice.now.items.len();
         match view.status {
@@ -596,6 +618,8 @@ impl Window {
         self.panel = Some(panel);
         self.hover = Spot::Nothing;
         self.is_dirty = true;
+        // Uma tecla ou o leitor de tela podem chegar antes do primeiro desenho.
+        self.place();
     }
 
     // A escolha.
@@ -692,9 +716,7 @@ impl Window {
         if action == Action::Rename {
             return self.start_naming();
         }
-        if matches!(action, Action::Cut | Action::Delete | Action::Erase)
-            && !self.state(Command::Act(action)).0
-        {
+        if !self.state(Command::Act(action)).0 {
             return;
         }
         let Some(rows) = self.chosen_rows() else {
@@ -724,6 +746,21 @@ impl Window {
                 self.wishes
                     .push_back(Wish::Away(rows, action == Action::Erase));
             }
+            Action::CopyTo | Action::MoveTo => self.ask_folder(Errand::Carry {
+                rows,
+                is_move: action == Action::MoveTo,
+            }),
+            Action::Link => match actions::link(&rows) {
+                Ok(()) => {
+                    self.client.hurry();
+                    let t = text();
+                    self.say(match rows.len() {
+                        1 => t.linked.to_owned(),
+                        many => t.linked_many.replace('*', &line::number(many as u64)),
+                    });
+                }
+                Err([title, body]) => self.tell(&title, &body),
+            },
             Action::Reveal => {
                 let left = match &mut self.desk {
                     Some(desk) => desk.reveal(rows),
@@ -763,6 +800,8 @@ impl Window {
             }
             Told::Called(Called::Quit) => self.take(News::Close),
             Told::Alone => self.wishes.push_back(Wish::Wake),
+            Told::Folder(errand, folder) => self.found_folder(errand, folder),
+            Told::Unasked(errand) => self.type_folder(errand),
             // Sem quem mostre o item, abrir a pasta dele é o mais perto disso.
             Told::Unrevealed(rows) => {
                 for folder in actions::folders(&rows) {
@@ -842,6 +881,7 @@ impl Window {
         let t = text();
         match command {
             Command::Act(action) => self.act(action),
+            Command::Halt => self.halt(),
             Command::SelectAll | Command::Invert => {
                 // Com uma busca a caminho, o que está na tela ainda é da anterior.
                 if self.view.total > 0 && self.view.serial == self.serial {
@@ -928,14 +968,15 @@ impl Window {
     }
 
     fn edit(&mut self, typing: Typing) {
-        if self.read_page().is_some() {
+        let is_in_form = self.is_in_form();
+        if self.read_page().is_some() && !is_in_form {
             return match (typing, &mut self.pane.page) {
                 (Typing::Copy, _) => self.copy_page(),
                 (Typing::All, Some(page)) => page.field.mark_all(),
                 _ => {}
             };
         }
-        if self.naming.is_none() {
+        if self.naming.is_none() && !is_in_form {
             self.focus = Focus::Field;
         }
         let pen = self.pen_mut();
@@ -1057,6 +1098,8 @@ impl Window {
             News::Pasted(text) => self.pasted(&text),
             News::Pictured => self.pictured(),
             News::Away(done) => self.went(done),
+            News::Carrying => self.is_dirty = true,
+            News::Carried(reply) => self.carried(reply),
             News::Unopened(name) => self.say(text().unopened.replace('*', &name)),
         }
     }
@@ -1066,7 +1109,7 @@ impl Window {
         let now = Instant::now();
         let quiet = now - self.typed;
         let has_caret = self.has_focus(Focus::Field) || self.has_focus(Focus::Pane);
-        let is_writing = has_caret || self.naming.is_some();
+        let is_writing = has_caret || self.naming.is_some() || self.is_in_form();
         let blinks = is_writing && self.menus.is_empty() && quiet < BLINKS;
         let blink = blinks.then(|| {
             let passed = quiet.as_millis() % BLINK.as_millis();

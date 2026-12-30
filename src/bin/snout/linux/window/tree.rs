@@ -1,11 +1,13 @@
 //! A janela como uma lista de coisas com nome, para quem a ouve em vez de ver. Os pontos da tela não dizem nada a um leitor de tela, e é daqui que ele tira o que falar.
 
+use super::super::panel::Place;
 use super::*;
 
 /// O que cada coisa é, com o número que o AT-SPI dá a ela.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(u32)]
 pub enum Role {
+    Check = 7,
     CheckItem = 8,
     Dialog = 16,
     Window = 23,
@@ -35,6 +37,7 @@ impl Role {
     /// O nome que os programas de leitura usam entre si. O que a pessoa ouve é a tradução deles.
     pub fn name(self) -> &'static str {
         match self {
+            Self::Check => "check box",
             Self::CheckItem => "check menu item",
             Self::Dialog => "dialog",
             Self::Window => "frame",
@@ -202,7 +205,8 @@ fn on(is_on: bool, state: u64) -> u64 {
 
 impl Window {
     pub fn tree(&self) -> Tree {
-        let pen = self.read_page().map_or(self.pen().0, |page| &page.field);
+        let page = self.read_page().filter(|_| !self.is_in_form());
+        let pen = page.map_or(self.pen().0, |page| &page.field);
         let mut tree = Tree {
             text: pen.text.clone(),
             caret: pen.caret,
@@ -454,12 +458,58 @@ impl Window {
         if let Some((shown, area)) = panel.combo() {
             tree.put(at, "panel/combo", Role::Label, shown, self.real(area));
         }
-        for (spot, (label, meaning, area)) in panel.buttons().enumerate() {
+        for (spot, shown) in panel.buttons().enumerate() {
+            let (id, area) = (format!("panel/{spot}"), self.real(shown.area));
+            let role = match shown.kind {
+                Place::Example | Place::Button => Role::Button,
+                Place::Input(_) => Role::Field,
+                Place::Check(_) => Role::Check,
+                Place::List => Role::List,
+            };
+            let node = tree.put(at, &id, role, shown.label, area);
+            shown.meaning.clone_into(&mut node.about);
+            node.states |= is::FOCUSABLE;
+            if shown.is_off {
+                node.states &= !(is::ENABLED | is::SENSITIVE);
+            } else {
+                node.touch = Some(Touch::Press(super::Spot::Panel(spot)));
+            }
+            let form = panel.as_form();
+            match shown.kind {
+                Place::Input(_) => {
+                    node.states |= is::EDITABLE | is::SINGLE_LINE;
+                    if spot == panel.pointed() {
+                        tree.typed = tree.nodes.len() - 1;
+                    }
+                }
+                Place::Check(at) => {
+                    let is_on = form.is_some_and(|form| form.checks[at].is_on);
+                    node.states |= is::CHECKABLE | on(is_on, is::CHECKED);
+                }
+                Place::List => {
+                    let (list, id) = (tree.nodes.len() - 1, format!("{id}/"));
+                    self.tree_of_lines(tree, list, &id);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// As linhas que aparecem na lista de uma tela.
+    fn tree_of_lines(&self, tree: &mut Tree, list: usize, id: &str) {
+        let Some(panel) = &self.panel else { return };
+        let Some(form) = panel.as_form() else { return };
+        if form.list.items.is_empty() {
+            form.list.empty.clone_into(&mut tree.nodes[list].about);
+        }
+        let count = form.list.items.len() as u32;
+        for (at, area) in panel.list_lines() {
+            let item = &form.list.items[at];
             let area = self.real(area);
-            let button = tree.put(at, &format!("panel/{spot}"), Role::Button, label, area);
-            meaning.clone_into(&mut button.about);
-            button.states |= is::FOCUSABLE;
-            button.touch = Some(Touch::Press(super::Spot::Panel(spot)));
+            let node = tree.put(list, &format!("{id}{at}"), Role::Row, &item.name, area);
+            item.more.clone_into(&mut node.about);
+            node.states |= is::SELECTABLE | on(form.list.at == Some(at), is::SELECTED);
+            node.place = Some((at as u32 + 1, count));
         }
     }
 
@@ -468,7 +518,13 @@ impl Window {
             return;
         }
         let id = if let Some(panel) = &self.panel {
-            format!("panel/{}", panel.pointed())
+            let spot = panel.pointed();
+            let line = panel.as_form().and_then(|form| form.list.at);
+            // Quem ouve a lista ouve a linha em que está, e não a lista.
+            match line.filter(|_| panel.kind(spot) == Some(Place::List)) {
+                Some(at) => format!("panel/{spot}/{at}"),
+                None => format!("panel/{spot}"),
+            }
         } else if let Some(popup) = self.menus.last() {
             match popup.at {
                 Some(at) => format!("menu/{}/{at}", popup.born),
@@ -547,8 +603,11 @@ impl Window {
                 }
             }
             Touch::Press(super::Spot::Panel(at)) => {
-                if let Some(answer) = self.panel.as_ref().map(|panel| panel.answer(at)) {
+                let panel = self.panel.as_mut();
+                if let Some(answer) = panel.and_then(|panel| panel.take(at)) {
                     self.answer(answer);
+                } else {
+                    self.point_at(touch);
                 }
             }
             // O que está atrás de um aviso espera a resposta dele.
@@ -572,7 +631,11 @@ impl Window {
 
     /// Leva o teclado até lá, sem acionar.
     pub fn point_at(&mut self, touch: Touch) {
-        if self.panel.is_some() {
+        if let Some(panel) = &mut self.panel {
+            if let Touch::Press(super::Spot::Panel(at)) = touch {
+                panel.point(at);
+                (self.typed, self.is_dirty) = (Instant::now(), true);
+            }
             return;
         }
         self.end_naming(true);
@@ -608,7 +671,7 @@ impl Window {
 
     /// Onde está um trecho do campo, a 100%.
     pub fn text_area(&self, range: std::ops::Range<usize>) -> Area {
-        if self.read_page().is_some() {
+        if self.read_page().is_some() && !self.is_in_form() {
             return self.real(self.page_area(range));
         }
         let typed = self.pen().1;
@@ -619,10 +682,10 @@ impl Window {
     /// Escreve no campo no lugar de um trecho, contando em bytes.
     pub fn put_text(&mut self, range: std::ops::Range<usize>, text: &str) {
         // O do painel só se lê.
-        if self.read_page().is_some() {
+        if self.read_page().is_some() && !self.is_in_form() {
             return;
         }
-        if self.naming.is_none() {
+        if self.naming.is_none() && !self.is_in_form() {
             self.focus = Focus::Field;
         }
         let pen = self.pen_mut();
@@ -634,7 +697,7 @@ impl Window {
 
     /// Marca um trecho do campo, ou só leva o cursor.
     pub fn mark_text(&mut self, range: std::ops::Range<usize>) {
-        if self.read_page().is_some() {
+        if self.read_page().is_some() && !self.is_in_form() {
             return self.mark_page(range);
         }
         let pen = self.pen_mut();

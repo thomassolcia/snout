@@ -1,5 +1,6 @@
 //! O que se faz com os itens escolhidos.
 
+use super::carry::{self, Outcome, Why};
 use super::line::{self, COLUMNS};
 use super::menu::Action;
 use super::screen::{Clip, News, Post};
@@ -18,6 +19,8 @@ use std::process::{Command, Stdio};
 /// Até quantos programas e pastas se abrem sem perguntar.
 pub const OPEN_FREELY: usize = 15;
 pub const REVEAL_FREELY: usize = 10;
+/// E quantos atalhos a área de trabalho ganha.
+pub const LINK_FREELY: usize = 15;
 
 /// O que perguntar antes de mexer em muita coisa de uma vez: título, explicação e botão.
 pub fn doubt(action: Action, rows: &[Row]) -> Option<[String; 3]> {
@@ -31,6 +34,10 @@ pub fn doubt(action: Action, rows: &[Row]) -> Option<[String; 3]> {
         Action::Open if rows.len() > OPEN_FREELY => ask(t.open_many, rows.len(), t.open_many_body),
         Action::Reveal if folders > REVEAL_FREELY => {
             ask(t.reveal_many, folders, t.reveal_many_body)
+        }
+        Action::Link if rows.len() > LINK_FREELY => {
+            let title = t.link_many.replace('*', &line::number(rows.len() as u64));
+            Some([title, t.link_many_body.to_owned(), t.link_go.to_owned()])
         }
         // Um só vai direto, como no Explorer. Com vários, parte deles pode nem estar na tela.
         Action::Delete if rows.len() > 1 => {
@@ -154,6 +161,119 @@ pub fn homeless(left: &[(Row, Fault)]) -> Option<[String; 3]> {
     Some([title.to_owned(), body, plain(t.erase)])
 }
 
+/// Como uma pasta se chama numa frase.
+pub fn folder_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    line::shown(name.as_bytes())
+}
+
+/// O título e a explicação de uma pergunta sobre nomes que já existem no destino.
+pub fn clash(names: &[Vec<u8>], to: &Path) -> [String; 2] {
+    let t = text();
+    let row = |name: &Vec<u8>| Row {
+        name: name.clone(),
+        ..Row::default()
+    };
+    let rows: Vec<Row> = names.iter().map(row).collect();
+    let title = match &rows[..] {
+        [row] => t.clash_one.replace('*', &short_name(row)),
+        rows => t.clash_many.replace('*', &line::number(rows.len() as u64)),
+    };
+    let body = match rows.len() {
+        1 => t.clash_note.to_owned(),
+        _ => format!("{}\n\n{}", self::names(&rows), t.clash_note),
+    };
+    [title.replace('#', &folder_name(to)), body]
+}
+
+/// O título e a explicação para o que não foi copiado ou movido, se houve algum.
+pub fn uncarried(out: &Outcome) -> Option<[String; 2]> {
+    let (t, at) = (text(), usize::from(out.is_move));
+    let is_only = out.done == 0 && out.missed == 1;
+    let title = if is_only {
+        t.uncarried[at]
+    } else {
+        t.uncarried_many[at]
+    };
+    let line = |(path, why): &(Vec<u8>, Why)| {
+        let name = folder_name(Path::new(OsStr::from_bytes(path)));
+        let row = Row {
+            name: name.into_bytes(),
+            ..Row::default()
+        };
+        let name = short_name(&row);
+        let why = match why {
+            Why::Inside => t.why_inside.to_owned(),
+            Why::Unread => t.why_unread.to_owned(),
+            Why::Special => t.why_special.to_owned(),
+            Why::NoTrash => t.why_no_trash.to_owned(),
+            Why::HasDisk => t.has_disk.to_owned(),
+            Why::Full => t.why_full.to_owned(),
+            Why::Other(number) => reason(*number, &name),
+        };
+        format!("{name}: {why}")
+    };
+    let mut lines: Vec<String> = out.left.iter().map(line).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    if let Some(more) = out.missed.checked_sub(lines.len()).filter(|more| *more > 0) {
+        lines.push(t.and_more.replace('*', &line::number(more as u64)));
+    }
+    let mut body = lines.join("\n");
+    if out.is_move {
+        body = format!("{body}\n\n{}", t.unmoved_note);
+    }
+    Some([title.to_owned(), body])
+}
+
+/// A pasta da área de trabalho, que muda de nome com o idioma e fica escrita no arquivo que diz onde estão as pastas da pessoa.
+fn desktop(home: &Path, list: &str) -> PathBuf {
+    let found = list.lines().find_map(|line| {
+        let place = line.trim().strip_prefix("XDG_DESKTOP_DIR=\"")?;
+        let place = place.strip_suffix('"')?.replace('\\', "");
+        match place.strip_prefix("$HOME") {
+            Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
+            None => Some(PathBuf::from(place)).filter(|place| place.is_absolute()),
+        }
+    });
+    found.unwrap_or_else(|| home.join("Desktop"))
+}
+
+fn my_desktop() -> Option<PathBuf> {
+    let place = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    let home = PathBuf::from(place("HOME")?);
+    let settings = place("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
+    let list = std::fs::read_to_string(settings.join("user-dirs.dirs")).unwrap_or_default();
+    Some(desktop(&home, &list)).filter(|place| place.is_dir())
+}
+
+/// Põe um atalho para cada item na área de trabalho. Devolve o título e a explicação quando algum não dá.
+pub fn link(rows: &[Row]) -> Result<(), [String; 2]> {
+    let t = text();
+    let Some(folder) = my_desktop() else {
+        return Err([t.unlinked, t.no_desktop].map(str::to_owned));
+    };
+    link_in(&folder, rows)
+}
+
+fn link_in(folder: &Path, rows: &[Row]) -> Result<(), [String; 2]> {
+    for row in rows {
+        let (path, name) = match row.name.is_empty() {
+            true => (PathBuf::from("/"), text().root.as_bytes()),
+            false => (path_of(row), &row.name[..]),
+        };
+        let is_taken = |error: &io::Error| error.kind() == io::ErrorKind::AlreadyExists;
+        let make = |to: &Path| std::os::unix::fs::symlink(&path, to);
+        carry::beside(folder, (name, row.is_dir), is_taken, make).map_err(|error| {
+            let why = reason(trash::number(&error), &short_name(row));
+            [text().unlinked.to_owned(), why]
+        })?;
+    }
+    Ok(())
+}
+
+/// Troca o nome, sem passar por cima de outro item.
 /// Troca o nome, sem passar por cima de outro item. Devolve o título e a explicação quando não dá.
 pub fn rename(row: &Row, name: &str) -> Result<(), [String; 2]> {
     let old = path_of(row);
@@ -380,6 +500,73 @@ mod tests {
         let lines: Vec<Vec<&str>> = table.lines().map(|l| l.split('\t').collect()).collect();
         assert_eq!(lines[0], [line::title(0), line::title(3)]);
         assert_eq!(lines[1], ["x y.txt", &line::size(1536)]);
+    }
+
+    #[test]
+    fn area_de_trabalho_vem_do_arquivo_das_pastas() {
+        let home = Path::new("/home/ana");
+        let of = |list: &str| desktop(home, list);
+        let list = "# comentário\nXDG_DESKTOP_DIR=\"$HOME/Área de trabalho\"\nXDG_X=\"y\"\n";
+        assert_eq!(of(list), home.join("Área de trabalho"));
+        assert_eq!(
+            of("XDG_DESKTOP_DIR=\"/dados/mesa\"\n"),
+            Path::new("/dados/mesa")
+        );
+        // Quem não quer uma pasta para ela aponta a própria pasta pessoal.
+        assert_eq!(of("XDG_DESKTOP_DIR=\"$HOME/\""), home.join(""));
+        for empty in ["", "XDG_DESKTOP_DIR=\"mesa\"", "XDG_DESKTOP_DIR=mesa"] {
+            assert_eq!(of(empty), home.join("Desktop"));
+        }
+    }
+
+    #[test]
+    fn atalho_aponta_para_o_item_e_nao_apaga_outro() {
+        let place = std::env::temp_dir().join(format!("snout-atalho-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(&place).unwrap();
+        let rows = [
+            file("/a", "foto.jpg"),
+            file("/b", "foto.jpg"),
+            Row::default(),
+        ];
+        link_in(&place, &rows).unwrap();
+        let to = |name: &str| std::fs::read_link(place.join(name)).unwrap();
+        assert_eq!(to("foto.jpg"), Path::new("/a/foto.jpg"));
+        assert_eq!(to("foto (2).jpg"), Path::new("/b/foto.jpg"));
+        assert_eq!(to(text().root), Path::new("/"));
+        let [title, _] = link_in(&place.join("nada"), &rows).unwrap_err();
+        assert_eq!(title, text().unlinked);
+        std::fs::remove_dir_all(&place).unwrap();
+    }
+
+    #[test]
+    fn o_que_nao_foi_copiado_e_dito_pelo_nome() {
+        let left = |path: &str, why| (path.as_bytes().to_vec(), why);
+        let mut out = Outcome {
+            left: vec![left("/a/foto.jpg", Why::Full)],
+            missed: 1,
+            ..Outcome::default()
+        };
+        let t = text();
+        let [title, body] = uncarried(&out).unwrap();
+        assert_eq!(title, t.uncarried[0]);
+        assert_eq!(body, format!("foto.jpg: {}", t.why_full));
+        (out.is_move, out.missed, out.done) = (true, 9, 3);
+        let [title, body] = uncarried(&out).unwrap();
+        assert_eq!(title, t.uncarried_many[1]);
+        assert!(body.contains(&t.and_more.replace('*', "8")), "{body}");
+        assert!(body.ends_with(t.unmoved_note));
+        assert_eq!(uncarried(&Outcome::default()), None);
+    }
+
+    #[test]
+    fn pergunta_dos_nomes_repetidos_diz_quais_sao() {
+        let names = [b"a.txt".to_vec(), b"b.txt".to_vec()];
+        let [title, _] = clash(&names[..1], Path::new("/x/Fotos"));
+        assert!(title.contains("a.txt") && title.contains("Fotos"));
+        let [title, body] = clash(&names, Path::new("/"));
+        assert!(title.contains('2') && title.contains('/'), "{title}");
+        assert!(body.starts_with("a.txt\nb.txt\n"), "{body}");
     }
 
     fn folder(place: &str, name: &str) -> Row {

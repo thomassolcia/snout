@@ -6,6 +6,7 @@ use super::field::Field;
 use super::letters::{Style, letter};
 use super::line::{self, COLUMNS, FOLDER, NAME, SIZE};
 use super::menu::{self, ORDER_OF, kind_symbol};
+use super::panel::Panel;
 use super::popup::{px, shown};
 use super::roll::Flow;
 use super::signs;
@@ -101,6 +102,39 @@ pub fn caption(search: &str) -> String {
     match search.trim() {
         "" => "Snout".to_owned(),
         search => format!("{search} - Snout"),
+    }
+}
+
+/// O texto de um campo e, se `caret` diz se o cursor está aceso, também ele e o trecho marcado.
+pub fn draw_typed(b: &mut Brush, field: &Field, area: Area, size: (i32, i32), caret: Option<bool>) {
+    let p = b.p;
+    let size = letter(b.zoom, size);
+    let base = b.letters.base(area, size);
+    let (up, down) = b.letters.heights(size);
+    let left = area.x as f32 - field.slid;
+    let run = b.letters.measure(&field.text, size);
+    let marked = if caret.is_some() {
+        field.marked()
+    } else {
+        0..0
+    };
+    if !marked.is_empty() {
+        let (from, to) = (left + run.at(marked.start), left + run.at(marked.end));
+        let mark = Area::new(from as i32, base - up, (to - from).ceil() as i32, up + down);
+        b.canvas.fill(mark, p.select);
+    }
+    let ink = |at: usize| {
+        if marked.contains(&at) {
+            p.on_select
+        } else {
+            p.text
+        }
+    };
+    b.letters.draw(&mut b.canvas, &run, size, (left, base), ink);
+    if caret == Some(true) && marked.is_empty() {
+        let x = (left + run.at(field.caret)).round() as i32;
+        b.canvas
+            .fill(Area::new(x, base - up, b.hair(), up + down), p.text);
     }
 }
 
@@ -330,7 +364,7 @@ impl Window {
                 Spot::Panel(at) => Some(at),
                 _ => None,
             };
-            panel.draw(b, at(self.hover), at(self.pressed));
+            panel.draw(b, at(self.hover), at(self.pressed), self.is_lit());
         }
         if !self.is_framed && !self.is_full && !self.is_wide {
             let hair = b.hair() as f32;
@@ -400,6 +434,9 @@ impl Window {
 
     /// Onde se escreve agora: o nome que está sendo trocado ou, sem nenhum, a busca. Com o texto vêm o lugar dele e o tamanho das letras.
     pub fn pen(&self) -> (&Field, Area, (i32, i32)) {
+        if let Some((field, typed)) = self.panel.as_ref().and_then(Panel::pen) {
+            return (field, typed, SCREEN_TEXT);
+        }
         let area = self.places.name;
         match &self.naming {
             Some(naming) => {
@@ -464,42 +501,6 @@ impl Window {
         self.pen_mut().slid = slid.min((end - room).max(0.0)).max(0.0).floor();
     }
 
-    /// O texto, o trecho marcado e o cursor de um campo.
-    fn draw_typed(
-        &self,
-        b: &mut Brush,
-        field: &Field,
-        area: Area,
-        size: (i32, i32),
-        has_pen: bool,
-    ) {
-        let p = b.p;
-        let size = letter(self.zoom, size);
-        let base = b.letters.base(area, size);
-        let (up, down) = b.letters.heights(size);
-        let left = area.x as f32 - field.slid;
-        let run = b.letters.measure(&field.text, size);
-        let marked = field.marked();
-        if !marked.is_empty() {
-            let (from, to) = (left + run.at(marked.start), left + run.at(marked.end));
-            let mark = Area::new(from as i32, base - up, (to - from).ceil() as i32, up + down);
-            b.canvas.fill(mark, p.select);
-        }
-        let ink = |at: usize| {
-            if marked.contains(&at) {
-                p.on_select
-            } else {
-                p.text
-            }
-        };
-        b.letters.draw(&mut b.canvas, &run, size, (left, base), ink);
-        if has_pen && self.is_lit() && marked.is_empty() {
-            let x = (left + run.at(field.caret)).round() as i32;
-            b.canvas
-                .fill(Area::new(x, base - up, b.hair(), up + down), p.text);
-        }
-    }
-
     fn draw_name_box(&self, b: &mut Brush) {
         if self.naming.is_none() {
             return;
@@ -511,7 +512,7 @@ impl Window {
         let hair = b.hair();
         b.canvas.clip =
             Area::new(typed.x - hair, typed.y, typed.w + hair * 2, typed.h).within(clip);
-        self.draw_typed(b, field, typed, size, true);
+        draw_typed(b, field, typed, size, Some(self.is_lit()));
         b.canvas.clip = clip;
     }
 
@@ -538,7 +539,9 @@ impl Window {
             b.letters
                 .draw(&mut b.canvas, &run, size, (left, base), |_| p.muted);
         }
-        self.draw_typed(b, &self.field, places.typed, FIELD_TEXT, has_focus);
+        // O trecho marcado continua à vista com o teclado em outro lugar.
+        let is_lit = has_focus && self.is_lit();
+        draw_typed(b, &self.field, places.typed, FIELD_TEXT, Some(is_lit));
         b.canvas.clip = clip;
 
         let star = if self.is_starred { STAR_FULL } else { STAR };

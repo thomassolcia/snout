@@ -2,13 +2,17 @@
 //!
 //! Sem ninguém do outro lado, a janela continua funcionando, e cada pedido tem um jeito mais simples de ser atendido.
 
-use super::bus::{Bus, Kind, Message, Value};
-use super::screen::link;
+use super::bus::{Bus, Kind, Message, Value, options};
+use super::line;
+use super::screen::{link, path_in};
 use super::wait::{Called, read_call};
 use super::{APP, APP_FACE, QUIT, WAITER};
 use snout::protocol::Row;
+use snout::text::text;
 use std::collections::HashMap;
 use std::os::fd::RawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 const PORTAL: (&str, &str, &str) = (
     "org.freedesktop.portal.Desktop",
@@ -26,13 +30,43 @@ const READER: (&str, &str, &str) = (
     "org.freedesktop.DBus.Properties",
 );
 const STATUS: &str = "org.a11y.Status";
+/// Quem mostra a tela de escolher uma pasta. A resposta chega depois, de um lugar que acaba com o nome que demos ao pedido.
+const CHOOSER: &str = "org.freedesktop.portal.FileChooser";
+const REQUEST: &str = "org.freedesktop.portal.Request";
 const LOOKS: &str = "org.freedesktop.appearance";
 const SCHEME: &str = "color-scheme";
 const DARK: u32 = 1;
 
+/// Para que é a pasta que se pergunta.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Errand {
+    Carry { rows: Vec<Row>, is_move: bool },
+}
+
+impl Errand {
+    /// O título de quem pergunta e o que o botão dele diz.
+    pub fn words(&self) -> (String, &'static str) {
+        let t = text();
+        match self {
+            Self::Carry { rows, is_move } => {
+                let word = if rows.len() == 1 { t.item } else { t.items };
+                let many = format!("{} {word}", line::number(rows.len() as u64));
+                let (title, label) = if *is_move {
+                    (t.move_into, t.move_here)
+                } else {
+                    (t.copy_into, t.copy_here)
+                };
+                (title.replace('*', &many), label)
+            }
+        }
+    }
+}
+
 /// O que ainda espera resposta.
 enum Wait {
     Scheme,
+    /// Se há quem pergunte a pasta. O número diz de qual pedido é.
+    Chooser(u32),
     Reveal(Vec<Row>),
     About(Vec<Row>),
     /// Se há quem leia a tela, e onde.
@@ -56,6 +90,9 @@ pub enum Told {
     Unrevealed(Vec<Row>),
     /// Ninguém disse as propriedades destes.
     Unexplained(Vec<Row>),
+    /// A pasta que a pessoa escolheu, ou ninguém para perguntar a ela.
+    Folder(Errand, PathBuf),
+    Unasked(Errand),
 }
 
 pub struct Desk {
@@ -63,6 +100,9 @@ pub struct Desk {
     waits: HashMap<u32, Wait>,
     /// Se o sistema pede para falar com ele, e se há um leitor de tela. Basta um dos dois.
     ears: [bool; 2],
+    /// As pastas que estão sendo escolhidas, e quantas já foram pedidas.
+    errands: HashMap<u32, Errand>,
+    asked: u32,
 }
 
 impl Desk {
@@ -101,6 +141,8 @@ impl Desk {
             bus,
             waits,
             ears: [false; 2],
+            errands: HashMap::new(),
+            asked: 0,
         };
         this.ask_status();
         Some(this)
@@ -173,6 +215,56 @@ impl Desk {
         self.files("ShowItemProperties", rows, Wait::About)
     }
 
+    /// Pede a pasta na tela que o sistema tem para isso, a mesma dos outros programas. Devolve o pedido se não há quem o ouça.
+    pub fn seek_folder(
+        &mut self,
+        [title, label]: [&str; 2],
+        start: &Path,
+        errand: Errand,
+    ) -> Option<Told> {
+        self.asked += 1;
+        let number = self.asked;
+        if number == 1 {
+            let rule = format!("type='signal',interface='{REQUEST}',member='Response'");
+            _ = self.bus.follow(&rule);
+        }
+        // Um caminho não precisa ser texto, e vai em bytes, com um zero no fim.
+        let start = start.as_os_str().as_bytes().iter().chain(&[0]);
+        let start = start.map(|byte| Value::Byte(*byte)).collect();
+        let how = options([
+            ("handle_token", folder_token(number).as_str().into()),
+            ("accept_label", label.into()),
+            ("directory", Value::Bool(true)),
+            ("current_folder", Value::List("y".to_owned(), start)),
+        ]);
+        let place = (PORTAL.0, PORTAL.1, CHOOSER);
+        let body = vec!["".into(), title.into(), how];
+        match self.bus.call(place, "OpenFile", body) {
+            Ok(serial) => {
+                self.waits.insert(serial, Wait::Chooser(number));
+                self.errands.insert(number, errand);
+                None
+            }
+            Err(_) => Some(Told::Unasked(errand)),
+        }
+    }
+
+    /// A pessoa escolheu a pasta, ou desistiu.
+    fn hear_folder(&mut self, message: &Message) -> Option<Told> {
+        let is_it = |number: &&u32| message.path.ends_with(&folder_token(**number));
+        let number = *self.errands.keys().find(is_it)?;
+        let errand = self.errands.remove(&number)?;
+        match message.body.first()?.uint()? {
+            0 => {
+                let found = message.body.get(1)?.get("uris")?.list().first()?;
+                Some(Told::Folder(errand, path_in(found.text()?)?))
+            }
+            // Fechou sem escolher.
+            1 => None,
+            _ => Some(Told::Unasked(errand)),
+        }
+    }
+
     /// Lê o que chegou. Um erro quer dizer que não há mais ninguém do outro lado.
     pub fn read(&mut self) -> std::io::Result<Vec<Told>> {
         let all = self.bus.read()?;
@@ -205,7 +297,11 @@ impl Desk {
                     .then(|| Told::Reader(Some(message.text(0).to_owned()))),
                 _ => None,
             },
-            Kind::Error => refused(self.waits.remove(&message.to)?),
+            Kind::Error => match self.waits.remove(&message.to)? {
+                Wait::Chooser(number) => self.errands.remove(&number).map(Told::Unasked),
+                wait => refused(wait),
+            },
+            Kind::Signal if message.member == "Response" => self.hear_folder(message),
             Kind::Signal if message.member == "SettingChanged" => {
                 let is_ours = message.text(0) == LOOKS && message.text(1) == SCHEME;
                 is_ours.then(|| dark(message.body.get(2)?)).flatten()
@@ -229,8 +325,15 @@ impl Desk {
     /// Todos os pedidos que ficaram sem resposta, para quando a conversa cai.
     pub fn leftovers(&mut self) -> Vec<Told> {
         let waits = std::mem::take(&mut self.waits);
-        waits.into_values().filter_map(refused).collect()
+        let errands = std::mem::take(&mut self.errands);
+        let errands = errands.into_values().map(Told::Unasked);
+        let waits = waits.into_values().filter_map(refused);
+        waits.chain(errands).collect()
     }
+}
+
+fn folder_token(number: u32) -> String {
+    format!("snout_folder_{number}")
 }
 
 /// Quem não escolheu nenhum fica com o claro, que é o que esses sistemas mostram.
@@ -240,7 +343,7 @@ fn dark(value: &Value) -> Option<Told> {
 
 fn refused(wait: Wait) -> Option<Told> {
     match wait {
-        Wait::Scheme | Wait::Status | Wait::Address | Wait::Waiter => None,
+        Wait::Scheme | Wait::Status | Wait::Address | Wait::Waiter | Wait::Chooser(_) => None,
         Wait::Reveal(rows) => Some(Told::Unrevealed(rows)),
         Wait::About(rows) => Some(Told::Unexplained(rows)),
     }
@@ -276,6 +379,69 @@ mod tests {
         assert_eq!(told, [rise, Told::Called(Called::Quit)]);
         let kinds: Vec<_> = system.read().unwrap().iter().map(|one| one.kind).collect();
         assert_eq!(kinds, [Kind::Reply, Kind::Error]);
+    }
+
+    #[test]
+    fn pasta_e_pedida_ao_sistema_e_volta_como_caminho() {
+        let (bus, other) = Bus::pipe();
+        let mut desk = Desk::over(bus).unwrap();
+        let mut system = Bus::over(other);
+        system.read().unwrap();
+        let errand = |is_move| Errand::Carry {
+            rows: vec![Row::default()],
+            is_move,
+        };
+        let mut ask = |desk: &mut Desk, is_move| {
+            let start = Path::new("/casa/é");
+            let told = desk.seek_folder(["Título", "Botão"], start, errand(is_move));
+            assert_eq!(told, None);
+            let mut asked = system.read().unwrap();
+            asked.pop().unwrap()
+        };
+        let first = ask(&mut desk, false);
+        assert_eq!(first.member, "OpenFile");
+        assert_eq!((first.text(0), first.text(1)), ("", "Título"));
+        let how = &first.body[2];
+        assert_eq!(how.get("directory").and_then(Value::uint), Some(1));
+        assert_eq!(how.get("accept_label").and_then(Value::text), Some("Botão"));
+        assert_eq!(how.get("current_folder").unwrap().list().len(), 9);
+        let second = ask(&mut desk, true);
+        let token = |asked: &Message| {
+            let token = asked.body[2].get("handle_token").and_then(Value::text);
+            token.unwrap().to_owned()
+        };
+        assert_ne!(token(&first), token(&second));
+        let response = |asked: &Message, code: u32, found: &[&str]| {
+            let found = found.iter().map(|one| (*one).into()).collect();
+            Message {
+                kind: Kind::Signal,
+                path: format!("{}/request/1_2/{}", PORTAL.1, token(asked)),
+                member: "Response".to_owned(),
+                body: vec![
+                    Value::Uint(code),
+                    options([("uris", Value::List("s".to_owned(), found))]),
+                ],
+                ..Message::default()
+            }
+        };
+        // As respostas podem vir fora de ordem.
+        let told = desk.hear(&response(&second, 0, &["file:///a%20b/%C3%A7"]));
+        assert_eq!(told, Some(Told::Folder(errand(true), "/a b/ç".into())));
+        assert_eq!(desk.hear(&response(&first, 1, &[])), None);
+        assert_eq!(desk.hear(&response(&first, 0, &["file:///x"])), None);
+        // Um sistema sem essa tela responde com um erro, ou aceita o pedido e depois diz que não deu.
+        let asked = ask(&mut desk, false);
+        let told = desk.hear(&response(&asked, 2, &[]));
+        assert_eq!(told, Some(Told::Unasked(errand(false))));
+        let asked = ask(&mut desk, true);
+        let refused = Message {
+            kind: Kind::Error,
+            to: asked.serial,
+            ..Message::default()
+        };
+        assert_eq!(desk.hear(&refused), Some(Told::Unasked(errand(true))));
+        ask(&mut desk, true);
+        assert!(desk.leftovers().contains(&Told::Unasked(errand(true))));
     }
 
     fn status(is_on: bool) -> Value {

@@ -2,15 +2,21 @@
 
 use super::brush::{Brush, Ink, Lean, Touch};
 use super::canvas::Area;
+use super::carry::{Clash, Job};
+use super::field::Field;
+use super::form::{Form, List, Part};
 use super::letters::{Letters, Style, letter};
 use super::menu::Action;
 use super::popup::px;
 use super::signs;
+use super::view::draw_typed;
 use snout::design::*;
 use snout::palette::Palette;
 use snout::protocol::Row;
 use snout::text::{Lesson, Text, text};
 
+/// O que fica sempre embaixo: os botões e o espaço em volta deles.
+const FOOT: i32 = BUTTON + LARGE + EDGE;
 /// O que sobra da ajuda para as duas colunas.
 const HELP_ROOM: i32 = HELP_WIDE - EDGE * 2;
 
@@ -23,7 +29,18 @@ pub enum Answer {
     Go(Action, Vec<Row>),
     /// Fica sem tecla para abrir o Snout.
     Unbind,
+    /// Copia ou move, com o que fazer com os nomes repetidos já decidido.
+    Carry(Job),
+    /// O botão principal de uma tela em que se escreve, uma caixa dela e os botões da lista.
+    Give,
+    Toggle(usize),
+    Add,
+    Drop,
 }
+
+/// Quantas linhas uma lista mostra, e com quantas ela ainda serve numa janela baixa.
+const LISTED: i32 = 8;
+const LISTED_LEAST: i32 = 3;
 
 enum What {
     /// Um aviso, com os botões da direita para a esquerda a partir do principal.
@@ -39,6 +56,7 @@ enum What {
         notes: String,
         has_one: bool,
     },
+    Form(Box<Form>),
 }
 
 /// Um texto já no lugar dele, contando do canto do painel.
@@ -50,8 +68,19 @@ struct Line {
     is_muted: bool,
 }
 
+/// O que há num lugar em que o teclado para.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    Example,
+    Button,
+    Input(usize),
+    Check(usize),
+    List,
+}
+
 /// O que se pode apertar.
 struct Spot {
+    kind: Place,
     label: String,
     area: Area,
     answer: Answer,
@@ -59,6 +88,16 @@ struct Spot {
     meaning: Option<(String, Area)>,
     /// Fica sempre embaixo, mesmo com o resto rolando.
     is_foot: bool,
+    is_off: bool,
+}
+
+/// O mesmo, para quem ouve a janela.
+pub struct Shown<'a> {
+    pub kind: Place,
+    pub label: &'a str,
+    pub meaning: &'a str,
+    pub area: Area,
+    pub is_off: bool,
 }
 
 pub struct Panel {
@@ -70,6 +109,8 @@ pub struct Panel {
     badge: Option<Area>,
     /// O campo que mostra a combinação.
     field: Option<Area>,
+    /// Onde se diz o que há de errado com o que está escrito.
+    news: Option<Area>,
     /// O que o teclado está apontando, e se foi ele que apontou.
     at: usize,
     has_keys: bool,
@@ -77,6 +118,7 @@ pub struct Panel {
     /// A altura do que rola e o lugar que há para isso.
     whole: i32,
     room: i32,
+    zoom: u32,
 }
 
 /// Uma linha de exemplo que serve aqui, com a barra daqui. O que depende de letra de disco ou de abrir os arquivos fica de fora.
@@ -108,11 +150,13 @@ impl Panel {
             spots: Vec::new(),
             badge: None,
             field: None,
+            news: None,
             at: 0,
             has_keys: false,
             top: 0,
             whole: 0,
             room: 0,
+            zoom: 120,
         }
     }
 
@@ -141,6 +185,59 @@ impl Panel {
         matches!(self.what, What::Key { .. })
     }
 
+    pub fn form(form: Form) -> Self {
+        Self::new(What::Form(Box::new(form)))
+    }
+
+    pub fn as_form(&self) -> Option<&Form> {
+        match &self.what {
+            What::Form(form) => Some(form),
+            _ => None,
+        }
+    }
+
+    pub fn into_form(self) -> Option<Form> {
+        match self.what {
+            What::Form(form) => Some(*form),
+            _ => None,
+        }
+    }
+
+    /// Leva o teclado ao primeiro campo ou, sem nenhum, à lista.
+    pub fn point_first(&mut self) {
+        let find = |is_it: fn(&Place) -> bool| self.spots.iter().position(|spot| is_it(&spot.kind));
+        let first = find(|kind| matches!(kind, Place::Input(_)));
+        let first = first.or_else(|| find(|kind| *kind == Place::List));
+        self.at = first.unwrap_or(self.at);
+    }
+
+    pub fn as_form_mut(&mut self) -> Option<&mut Form> {
+        match &mut self.what {
+            What::Form(form) => Some(form),
+            _ => None,
+        }
+    }
+
+    /// O que fazer com os que já existem no destino. O que não perde nada é o principal.
+    pub fn clash([title, body]: [String; 2], job: &Job) -> Self {
+        let t = text();
+        let with = |clash| {
+            Answer::Carry(Job {
+                clash,
+                ..job.clone()
+            })
+        };
+        Self::new(What::Words {
+            title,
+            body,
+            buttons: vec![
+                (t.clash_both.to_owned(), with(Clash::Both)),
+                (t.clash_replace.to_owned(), with(Clash::Replace)),
+                (t.cancel.to_owned(), Answer::Close),
+            ],
+        })
+    }
+
     pub fn about() -> Self {
         let body = text().about_body.replace('*', env!("CARGO_PKG_VERSION"));
         Self::tell("Snout", &body)
@@ -160,11 +257,12 @@ impl Panel {
     /// Põe cada coisa no lugar, para uma janela deste tamanho em pontos.
     pub fn lay(&mut self, (wide, high): (i32, i32), letters: &mut Letters, zoom: u32) {
         (self.lines, self.spots) = Default::default();
-        (self.badge, self.field) = (None, None);
+        (self.badge, self.field, self.news) = (None, None, None);
         let s = |value: i32| px(zoom, value);
         let most = wide - s(MARGIN) * 2;
-        let wide_wanted = match self.what {
+        let wide_wanted = match &self.what {
             What::Help => HELP_WIDE,
+            What::Form(form) => form.wide,
             What::Words { .. } | What::Key { .. } => PANEL_SIZE.0,
         };
         self.area.w = s(wide_wanted).min(most);
@@ -172,8 +270,9 @@ impl Panel {
             What::Help => self.lay_help(letters, zoom),
             What::Words { .. } => self.lay_words(letters, zoom),
             What::Key { .. } => self.lay_key(letters, zoom),
+            What::Form(_) => self.lay_form(high - s(MARGIN) * 2, letters, zoom),
         };
-        let foot = s(BUTTON) + s(LARGE) + s(EDGE);
+        let foot = s(FOOT);
         self.whole = tall;
         self.area.h = (tall + foot).min(high - s(MARGIN) * 2);
         self.room = self.area.h - foot;
@@ -183,6 +282,7 @@ impl Panel {
             spot.area.y = self.area.h - s(EDGE) - s(BUTTON);
         }
         self.roll(0);
+        self.zoom = zoom;
         self.at = self.at.min(self.spots.len().saturating_sub(1));
     }
 
@@ -204,12 +304,15 @@ impl Panel {
             let run = letters.measure(&label, letter(zoom, SCREEN_TEXT));
             let wide = s(BUTTON_WIDTH).max(run.wide().ceil() as i32 + s(MARGIN) * 2);
             right -= wide;
+            let is_off = self.as_form().is_some_and(|form| form.is_off(&answer));
             self.spots.push(Spot {
+                kind: Place::Button,
                 label,
                 area: Area::new(right, 0, wide, s(BUTTON)),
                 answer,
                 meaning: None,
                 is_foot: true,
+                is_off,
             });
             right -= s(SMALL);
         }
@@ -279,6 +382,121 @@ impl Panel {
         buttons.extend(has_one.then(|| (t.key_none.to_owned(), Answer::Unbind)));
         self.put_buttons(buttons, letters, zoom);
         y + s(SMALL)
+    }
+
+    /// Uma parte que não é um botão de baixo.
+    fn put_spot(&mut self, kind: Place, label: &str, area: Area, answer: Answer) {
+        self.spots.push(Spot {
+            kind,
+            label: label.to_owned(),
+            area,
+            answer,
+            meaning: None,
+            is_foot: false,
+            is_off: false,
+        });
+    }
+
+    fn lay_form(&mut self, most: i32, letters: &mut Letters, zoom: u32) -> i32 {
+        let s = |value: i32| px(zoom, value);
+        let What::Form(mut form) = std::mem::replace(&mut self.what, What::Help) else {
+            return 0;
+        };
+        let (left, wide) = (s(EDGE), self.area.w - s(EDGE) * 2);
+        let mut y = s(EDGE);
+        let head = Area::new(left, y, wide, s(HEAD));
+        self.put(form.title.clone(), head, HEAD_TEXT, Style::Strong, false);
+        y += s(HEAD + SMALL);
+        let size = letter(zoom, SCREEN_TEXT);
+        // A lista fica com o que sobra da janela, e só abaixo do mínimo dela a tela inteira passa a rolar.
+        let mut listed = None;
+        for part in &form.parts {
+            match part {
+                Part::Line(line) | Part::Note(line) => {
+                    for line in letters.wrap(line, size, wide as f32) {
+                        let area = Area::new(left, y, wide, s(LINE));
+                        let is_muted = matches!(part, Part::Note(_));
+                        self.put(line, area, SCREEN_TEXT, Style::Plain, is_muted);
+                        y += s(LINE);
+                    }
+                    y += s(SMALL);
+                }
+                Part::Input(at) => {
+                    self.lay_input(&form, *at, Area::new(left, y, wide, 0), letters, zoom);
+                    y += s(TITLE + BUTTON + SMALL);
+                }
+                Part::Pair(one, two) => {
+                    let half = (wide - s(MARGIN)) / 2;
+                    let beside = left + wide - half;
+                    self.lay_input(&form, *one, Area::new(left, y, half, 0), letters, zoom);
+                    self.lay_input(&form, *two, Area::new(beside, y, half, 0), letters, zoom);
+                    y += s(TITLE + BUTTON + SMALL);
+                }
+                Part::Check(at) => {
+                    let label = form.checks[*at].label;
+                    let run = letters.measure(label, size);
+                    let mine = s(BOX + SMALL) + run.wide().ceil() as i32 + s(TIGHT);
+                    let area = Area::new(left, y, mine.min(wide), s(ROW));
+                    self.put_spot(Place::Check(*at), label, area, Answer::Toggle(*at));
+                    y += s(ROW);
+                }
+                Part::List => {
+                    y += s(TIGHT);
+                    listed = Some((self.spots.len(), y));
+                    let area = Area::new(left, y, wide, 0);
+                    self.put_spot(Place::List, "", area, Answer::Give);
+                    y += s(SMALL);
+                }
+                Part::News => {
+                    self.news = Some(Area::new(left, y, wide, s(LINE)));
+                    y += s(LINE);
+                }
+            }
+        }
+        if let Some((at, below)) = listed {
+            let spare = (most - s(FOOT) - y - s(SMALL)) / s(ROW);
+            let rows = spare.clamp(LISTED_LEAST, LISTED);
+            let high = rows * s(ROW) + s(TIGHT) * 2;
+            self.spots[at].area.h = high;
+            form.list.room = rows as usize;
+            form.list.roll(0);
+            for area in self.lines.iter_mut().map(|line| &mut line.area) {
+                area.y += if area.y > below { high } else { 0 };
+            }
+            for area in self.spots[at + 1..].iter_mut().map(|spot| &mut spot.area) {
+                area.y += high;
+            }
+            if let Some(news) = self.news.as_mut().filter(|news| news.y > below) {
+                news.y += high;
+            }
+            y += high;
+        }
+        let buttons = form.buttons.clone();
+        self.what = What::Form(form);
+        self.put_buttons(buttons, letters, zoom);
+        y + s(SMALL)
+    }
+
+    fn lay_input(&mut self, form: &Form, at: usize, place: Area, letters: &mut Letters, zoom: u32) {
+        let s = |value: i32| px(zoom, value);
+        let input = &form.inputs[at];
+        let title = Area::new(place.x, place.y, place.w, s(TITLE));
+        let label = input.title.to_owned();
+        self.put(label, title, SCREEN_TEXT, Style::Strong, false);
+        let y = place.y + s(TITLE);
+        let mut wide = place.w;
+        let side = input.side.as_ref().map(|(label, answer)| {
+            let run = letters.measure(label, letter(zoom, SCREEN_TEXT));
+            let mine = run.wide().ceil() as i32 + s(MARGIN) * 2;
+            wide -= mine + s(SMALL);
+            (label, answer, mine)
+        });
+        let area = Area::new(place.x, y, wide, s(BUTTON));
+        self.put_spot(Place::Input(at), input.title, area, Answer::Give);
+        if let Some((label, answer, mine)) = side {
+            let area = Area::new(place.x + place.w - mine, y, mine, s(BUTTON));
+            self.put_spot(Place::Button, label, area, answer.clone());
+        }
     }
 
     fn lay_help(&mut self, letters: &mut Letters, zoom: u32) -> i32 {
@@ -365,11 +583,13 @@ impl Panel {
 
     fn put_example(&mut self, line: String, what: &str, area: Area, meaning: Area) {
         self.spots.push(Spot {
+            kind: Place::Example,
             answer: Answer::Search(line.clone()),
             label: line,
             area,
             meaning: Some((what.to_owned(), meaning)),
             is_foot: false,
+            is_off: false,
         });
     }
 
@@ -392,13 +612,99 @@ impl Panel {
         let is_in_room = y < (self.area.y + self.room) as f32;
         self.spots.iter().position(|spot| {
             let area = self.place(spot);
-            area.has(x, y) && (spot.is_foot || is_in_room)
+            area.has(x, y) && (spot.is_foot || is_in_room) && !spot.is_off
         })
     }
 
-    pub fn answer(&self, at: usize) -> Answer {
-        let spot = self.spots.get(at);
-        spot.map_or(Answer::Close, |spot| spot.answer.clone())
+    /// O que este lugar faz, ou nada se ele está apagado.
+    pub fn answer(&self, at: usize) -> Option<Answer> {
+        let spot = self.spots.get(at).filter(|spot| !spot.is_off)?;
+        Some(spot.answer.clone())
+    }
+
+    /// O mesmo, para o mouse, que num campo ou na lista só aponta.
+    pub fn take(&mut self, at: usize) -> Option<Answer> {
+        match self.kind(at)? {
+            Place::Input(_) | Place::List => None,
+            Place::Check(_) => {
+                self.at = at;
+                self.answer(at)
+            }
+            Place::Example | Place::Button => self.answer(at),
+        }
+    }
+
+    pub fn kind(&self, at: usize) -> Option<Place> {
+        self.spots.get(at).map(|spot| spot.kind)
+    }
+
+    /// Leva o teclado a este lugar.
+    pub fn point(&mut self, at: usize) {
+        self.at = at;
+    }
+
+    /// O campo em que o teclado está, com o lugar do texto dele na janela.
+    pub fn pen(&self) -> Option<(&Field, Area)> {
+        let spot = self.spots.get(self.at)?;
+        let Place::Input(input) = spot.kind else {
+            return None;
+        };
+        let field = &self.as_form()?.inputs.get(input)?.field;
+        Some((field, self.typed(spot)))
+    }
+
+    pub fn pen_mut(&mut self) -> Option<&mut Field> {
+        let Place::Input(input) = self.kind(self.at)? else {
+            return None;
+        };
+        Some(&mut self.as_form_mut()?.inputs.get_mut(input)?.field)
+    }
+
+    fn typed(&self, spot: &Spot) -> Area {
+        let (area, aside) = (self.place(spot), px(self.zoom, MARGIN));
+        Area::new(area.x + aside, area.y, area.w - aside * 2, area.h)
+    }
+
+    /// Onde está a lista, e a linha dela nesta altura da janela.
+    fn listed(&self) -> Option<Area> {
+        let spot = self.spots.iter().find(|spot| spot.kind == Place::List)?;
+        Some(self.place(spot))
+    }
+
+    pub fn line_at(&self, y: f32) -> Option<usize> {
+        let (area, list) = (self.listed()?, &self.as_form()?.list);
+        let y = y as i32 - area.y - px(self.zoom, TIGHT);
+        let at = usize::try_from(y.div_euclid(px(self.zoom, ROW))).ok()?;
+        Some(list.top + at).filter(|to| at < list.room && *to < list.items.len())
+    }
+
+    /// Onde cada linha da lista está na janela.
+    pub fn list_lines(&self) -> Vec<(usize, Area)> {
+        let (Some(area), Some(form)) = (self.listed(), self.as_form()) else {
+            return Vec::new();
+        };
+        let (list, high) = (&form.list, px(self.zoom, ROW));
+        let inside = area.inset(px(self.zoom, TIGHT));
+        let shown = list.top..(list.top + list.room).min(list.items.len());
+        let place = |at: usize| {
+            let y = inside.y + (at - list.top) as i32 * high;
+            (at, Area::new(inside.x, y, inside.w, high))
+        };
+        shown.map(place).collect()
+    }
+
+    /// A roda do mouse, que rola a lista se está em cima dela.
+    pub fn wheel(&mut self, (x, y): (f32, f32), by: i32) {
+        let is_on = self.listed().is_some_and(|area| area.has(x, y));
+        let row = px(self.zoom, ROW);
+        match self.as_form_mut().filter(|_| is_on) {
+            Some(form) => {
+                let lines = by / row;
+                form.list
+                    .roll(if lines == 0 { by.signum() } else { lines } as isize);
+            }
+            None => self.roll(by),
+        }
     }
 
     /// O título e o texto, para quem ouve a janela.
@@ -407,6 +713,7 @@ impl Panel {
             What::Words { title, body, .. } => (title, body),
             What::Help => (text().help_title, ""),
             What::Key { notes, .. } => (text().key_title, notes),
+            What::Form(form) => (&form.title, &form.news.0),
         }
     }
 
@@ -427,10 +734,13 @@ impl Panel {
     }
 
     /// O que se pode apertar, o que cada um acha e onde ele está.
-    pub fn buttons(&self) -> impl Iterator<Item = (&str, &str, Area)> {
-        self.spots.iter().map(|spot| {
-            let meaning = spot.meaning.as_ref().map_or("", |(what, _)| what);
-            (spot.label.as_str(), meaning, self.place(spot))
+    pub fn buttons(&self) -> impl Iterator<Item = Shown<'_>> {
+        self.spots.iter().map(|spot| Shown {
+            kind: spot.kind,
+            label: &spot.label,
+            meaning: spot.meaning.as_ref().map_or("", |(what, _)| what),
+            area: self.place(spot),
+            is_off: spot.is_off,
         })
     }
 
@@ -439,18 +749,27 @@ impl Panel {
     }
 
     /// O que o teclado está apontando.
-    pub fn chosen(&self) -> Answer {
+    pub fn chosen(&self) -> Option<Answer> {
         self.answer(self.at)
     }
 
     /// Passa para o próximo ou o anterior, dando a volta, e rola até ele aparecer.
     pub fn step(&mut self, is_down: bool) {
         let count = self.spots.len().max(1);
-        self.at = if is_down {
-            (self.at + 1) % count
-        } else {
-            (self.at + count - 1) % count
-        };
+        for _ in 0..count {
+            self.at = if is_down {
+                (self.at + 1) % count
+            } else {
+                (self.at + count - 1) % count
+            };
+            if self.spots.get(self.at).is_none_or(|spot| !spot.is_off) {
+                break;
+            }
+        }
+        // Quem chega a um campo pelo teclado o encontra marcado, pronto para ser trocado.
+        if let Some(field) = self.pen_mut() {
+            field.mark_all();
+        }
         self.has_keys = true;
         if let Some(spot) = self.spots.get(self.at).filter(|spot| !spot.is_foot) {
             let (above, below) = (spot.area.y - self.top, spot.area.below() - self.top);
@@ -460,7 +779,8 @@ impl Panel {
         }
     }
 
-    pub fn draw(&self, b: &mut Brush, over: Option<usize>, down: Option<usize>) {
+    /// `is_lit` diz se o cursor do texto está aceso agora.
+    pub fn draw(&self, b: &mut Brush, over: Option<usize>, down: Option<usize>, is_lit: bool) {
         let p = b.p;
         b.canvas.veil(p.back, VEIL);
         b.round(self.area, ROUND, p.back);
@@ -489,9 +809,39 @@ impl Panel {
             };
             b.line(&line.text, moved(line.area), ink);
         }
+        if let (Some(form), Some(area)) = (self.as_form(), self.news.map(moved)) {
+            self.draw_news(b, form, area);
+        }
         for (at, spot) in self.spots.iter().enumerate() {
             let has_focus = self.has_keys && at == self.at;
             let area = self.place(spot);
+            match spot.kind {
+                Place::Input(input) => {
+                    let caret = (at == self.at).then_some(is_lit);
+                    self.draw_input(b, input, self.typed(spot), area, caret);
+                    continue;
+                }
+                Place::Check(check) => {
+                    self.draw_check(b, check, area, over == Some(at), has_focus);
+                    continue;
+                }
+                Place::List => {
+                    self.draw_list(b, area, at == self.at);
+                    continue;
+                }
+                Place::Button if !spot.is_foot => {
+                    let touch = Touch {
+                        is_main: false,
+                        is_over: over == Some(at),
+                        is_down: down == Some(at),
+                        has_focus,
+                        is_off: spot.is_off,
+                    };
+                    b.button(&spot.label, area, touch);
+                    continue;
+                }
+                _ => {}
+            }
             if spot.is_foot {
                 b.canvas.clip = whole;
                 let touch = Touch {
@@ -499,6 +849,7 @@ impl Panel {
                     is_over: over == Some(at),
                     is_down: down == Some(at),
                     has_focus,
+                    is_off: spot.is_off,
                 };
                 b.button(&spot.label, area, touch);
                 b.canvas.clip = Area {
@@ -530,6 +881,121 @@ impl Panel {
             );
             b.round(thumb.meet(&inside), SCROLL / 2, p.line);
         }
+    }
+
+    fn draw_news(&self, b: &mut Brush, form: &Form, area: Area) {
+        let (line, is_wrong) = &form.news;
+        if line.is_empty() {
+            return;
+        }
+        let (mut area, p) = (area, b.p);
+        if *is_wrong {
+            let side = b.px(SYMBOL);
+            b.sign(Area { w: side, ..area }, SYMBOL, sign::WARNING, p.accent);
+            let used = side + b.px(SMALL);
+            area = Area::new(area.x + used, area.y, area.w - used, area.h);
+        }
+        b.line(line, area, Ink::new(SCREEN_TEXT, p.text));
+    }
+
+    /// `caret` é nada quando o teclado está em outro lugar, e aí o trecho marcado também não aparece.
+    fn draw_input(&self, b: &mut Brush, at: usize, typed: Area, area: Area, caret: Option<bool>) {
+        let Some(input) = self.as_form().and_then(|form| form.inputs.get(at)) else {
+            return;
+        };
+        b.field(area, caret.is_some());
+        let clip = b.canvas.clip;
+        let hair = b.hair();
+        let inside = Area::new(typed.x - hair, typed.y, typed.w + hair * 2, typed.h);
+        b.canvas.clip = inside.within(clip);
+        draw_typed(b, &input.field, typed, SCREEN_TEXT, caret);
+        b.canvas.clip = clip;
+    }
+
+    fn draw_check(&self, b: &mut Brush, at: usize, area: Area, is_over: bool, has_focus: bool) {
+        let Some(check) = self.as_form().and_then(|form| form.checks.get(at)) else {
+            return;
+        };
+        let (p, side) = (b.p, b.px(BOX));
+        let square = Area::new(area.x, area.y + (area.h - side) / 2, side, side);
+        let back = match (check.is_on, is_over) {
+            (true, _) => p.button,
+            (_, true) => p.hover,
+            _ => p.field,
+        };
+        b.round(square, ROUND_SMALL, back);
+        if check.is_on {
+            b.sign(square, SYMBOL_SMALL, CHECK, p.on_button);
+        } else {
+            b.outline(square, ROUND_SMALL, HAIR, p.line);
+        }
+        if has_focus {
+            b.outline(square.inset(-b.px(THICK)), ROUND_SMALL, THICK, p.accent);
+        }
+        let used = side + b.px(SMALL);
+        let label = Area::new(area.x + used, area.y, area.w - used, area.h);
+        b.line(check.label, label, Ink::new(SCREEN_TEXT, p.text));
+    }
+
+    fn draw_list(&self, b: &mut Brush, area: Area, has_pen: bool) {
+        let Some(form) = self.as_form() else { return };
+        let (p, list) = (b.p, &form.list);
+        b.round(area, ROUND, p.field);
+        let (thick, color) = if has_pen {
+            (THICK, p.accent)
+        } else {
+            (HAIR, p.line)
+        };
+        b.outline(area, ROUND, thick, color);
+        if list.items.is_empty() {
+            let ink = Ink::new(SCREEN_TEXT, p.muted).lean(Lean::Middle);
+            b.line(list.empty, area, ink);
+        }
+        let has_more = list.items.iter().any(|item| !item.more.is_empty());
+        for (at, line) in self.list_lines() {
+            let item = &list.items[at];
+            let is_chosen = list.at == Some(at);
+            if is_chosen {
+                b.round(line, ROUND_SMALL, p.chosen);
+            }
+            let (name, more) = if is_chosen {
+                (p.on_chosen, p.muted_on_chosen)
+            } else {
+                (p.text, p.muted)
+            };
+            let line = Area::new(line.x + b.px(SMALL), line.y, line.w - b.px(LARGE), line.h);
+            let mut left = line;
+            if has_more {
+                left.w = (line.w - b.px(MARGIN)) / 2;
+                let used = left.w + b.px(MARGIN);
+                let mut right = Area::new(line.x + used, line.y, line.w - used, line.h);
+                if item.is_wrong {
+                    let side = b.px(SYMBOL);
+                    let place = Area { w: side, ..right };
+                    b.sign(place, SYMBOL, sign::WARNING, p.accent);
+                    let used = side + b.px(SMALL);
+                    right = Area::new(right.x + used, right.y, right.w - used, right.h);
+                }
+                b.line(&item.more, right, Ink::new(LIST_TEXT, more));
+            }
+            b.line(&item.name, left, Ink::new(LIST_TEXT, name));
+        }
+        self.draw_list_thumb(b, area, list);
+    }
+
+    fn draw_list_thumb(&self, b: &mut Brush, area: Area, list: &List) {
+        let (count, room) = (list.items.len(), list.room);
+        if count <= room {
+            return;
+        }
+        let track = area.inset(b.px(TIGHT));
+        let high = (track.h as usize * room / count) as i32;
+        let high = high.max(b.px(MARGIN));
+        let spare = (track.h - high) as usize;
+        let y = track.y + (spare * list.top / (count - room)) as i32;
+        let wide = b.px(SCROLL);
+        let thumb = Area::new(track.right() - wide, y, wide, high);
+        b.round(thumb, SCROLL / 2, b.p.line);
     }
 
     fn main(&self) -> usize {
@@ -623,7 +1089,7 @@ mod tests {
         let mut letters = letters();
         let mut panel = Panel::help();
         panel.lay(LEAST_SIZE, &mut letters, 120);
-        assert_eq!(panel.chosen(), Answer::Close);
+        assert_eq!(panel.chosen(), Some(Answer::Close));
         assert!(panel.whole > panel.room);
         let mut seen = Vec::new();
         for _ in 0..panel.spots.len() {
@@ -637,6 +1103,6 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), panel.spots.len());
-        assert_eq!(panel.chosen(), Answer::Close);
+        assert_eq!(panel.chosen(), Some(Answer::Close));
     }
 }

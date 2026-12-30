@@ -98,6 +98,9 @@ impl Window {
         if self.panel.as_ref().is_some_and(Panel::is_key) && self.key_in_combo(key) {
             return;
         }
+        if self.key_in_form(key) {
+            return;
+        }
         let Some(panel) = &mut self.panel else { return };
         match key.sym {
             sym::ESC => self.panel = None,
@@ -107,10 +110,15 @@ impl Window {
             sym::PAGE_DOWN => panel.roll(self.places.list.h / 2),
             sym::PAGE_UP => panel.roll(-self.places.list.h / 2),
             sym::ENTER | sym::SPACE => {
-                let answer = panel.chosen();
-                self.answer(answer);
+                if let Some(answer) = panel.chosen() {
+                    self.answer(answer);
+                }
             }
             _ => {}
+        }
+        if self.is_in_form() {
+            self.typed = Instant::now();
+            self.slide_field();
         }
     }
 

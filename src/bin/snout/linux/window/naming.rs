@@ -21,6 +21,11 @@ fn stem(name: &str, is_dir: bool) -> usize {
 impl Window {
     /// O campo em que se escreve agora.
     pub fn pen_mut(&mut self) -> &mut Field {
+        if self.is_in_form()
+            && let Some(field) = self.panel.as_mut().and_then(Panel::pen_mut)
+        {
+            return field;
+        }
         match &mut self.naming {
             Some(naming) => &mut naming.field,
             None => &mut self.field,
@@ -83,7 +88,9 @@ impl Window {
 
     /// O texto que veio de outro programa. Um nome não pode ter barra, que é o que separa as pastas.
     pub(super) fn pasted(&mut self, text: &str) {
-        if self.naming.is_some() {
+        if self.is_in_form() {
+            self.pen_mut().put(text);
+        } else if self.naming.is_some() {
             self.pen_mut().put(&text.replace('/', ""));
         } else {
             self.focus = Focus::Field;

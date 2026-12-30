@@ -5,6 +5,7 @@ use super::*;
 use crate::lists::TestKey;
 
 mod combo;
+mod forms;
 mod grid;
 mod heard;
 mod naming;
