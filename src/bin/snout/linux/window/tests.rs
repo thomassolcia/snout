@@ -254,11 +254,11 @@ fn copiar_e_do_trecho_marcado_ou_do_item() {
     let mut stage = Stage::new("copiar", 10);
     let copied = |stage: &mut Stage| {
         stage.with(key::CTRL, key::C);
-        let all = stage.wishes().into_iter().filter_map(|wish| match wish {
+        let mut all = stage.wishes().into_iter().filter_map(|wish| match wish {
             Wish::Copy(clip) => Some(clip),
             _ => None,
         });
-        all.last()
+        all.next_back()
     };
     assert_eq!(copied(&mut stage), None);
     stage.key(key::DOWN);

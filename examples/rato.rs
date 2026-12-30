@@ -59,9 +59,11 @@ mod mouse {
             let mut number = || words.next().and_then(|w| w.parse().ok()).unwrap_or(0i32);
             if matches!(order, "vai" | "clica" | "direito" | "duplo") {
                 let (x, y) = (number() as u32, number() as u32);
-                // Onde, numa tela de 1280 por 800.
-                wire.send(mouse, 1, &[U(0), U(x), U(y), U(1280), U(800)]);
-                wire.send(mouse, 4, &[]);
+                // Onde, numa tela de 1280 por 800. Vai em dois passos, porque um mouse de verdade não chega num ponto e para.
+                for x in [x.saturating_sub(1), x] {
+                    wire.send(mouse, 1, &[U(0), U(x), U(y), U(1280), U(800)]);
+                    wire.send(mouse, 4, &[]);
+                }
             }
             let (button, moves): (u32, &[u32]) = match order {
                 "aperta" => (LEFT, &[1]),
