@@ -1,28 +1,28 @@
-# The whole suite on Windows. That machine counts double in the minutes of a private repository, so it runs once per pull request, when it leaves draft, and by hand whenever someone asks. The code itself is already checked on every push, in ci.yml.
+# The whole suite on Windows. Like ci.yml, it only runs by hand while the repository is private, where this machine counts double.
 name: Windows
 
 on:
+  workflow_dispatch:
   pull_request:
     types: [ready_for_review]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: windows-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   windows:
+    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: windows-latest
     timeout-minutes: 15
+    concurrency:
+      group: windows-${{ github.ref }}
+      cancel-in-progress: true
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
       - run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
-      - run: cargo test --locked
+      - run: powershell -ExecutionPolicy Bypass -File check.ps1 -WindowsOnly

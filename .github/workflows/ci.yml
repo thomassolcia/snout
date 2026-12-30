@@ -1,6 +1,8 @@
+# While the repository is private each run costs minutes, so this only runs by hand and check.ps1 does the same before every push. As soon as the repository is public the machines are free, and it starts running by itself.
 name: CI
 
 on:
+  workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     # The text of the pages is not on the list because a test checks it: the links, the images and the same content in both languages.
@@ -19,7 +21,7 @@ permissions:
 
 jobs:
   linux:
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    if: github.event_name == 'workflow_dispatch' || (!github.event.repository.private && !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 12
     # Kept in the job so that the run a draft skips does not cancel the one that tests it.
@@ -47,8 +49,6 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libfreetype-dev libharfbuzz-dev libfontconfig-dev libpng-dev libxkbcommon-dev fonts-dejavu-core
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: sh check.sh
       - name: The Windows code, without running it
         run: cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
-      - run: cargo test --locked
