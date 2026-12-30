@@ -703,10 +703,14 @@ impl Cell {
             Column::Accessed => Self::Date(row.accessed.into()),
             Column::Seen => Self::Date(row.seen.into()),
             Column::Attributes => Self::Text(attributes::letters(row.attributes, row.is_dir)),
-            Column::Field(_) => {
+            Column::Field(field) => {
                 let fact = fact();
                 match &fact.value {
                     Value::None => Self::Nothing,
+                    // O número das dimensões só serve para comparar e ordenar.
+                    Value::Number(_) if field == property::DIMENSIONS => {
+                        Self::Text(fact.shown.clone())
+                    }
                     Value::Number(number) => Self::Number(*number, fact.shown.clone()),
                     Value::Date(at) => Self::Date(*at),
                     Value::Text(text) => Self::Text(text.clone()),
@@ -1206,6 +1210,22 @@ mod tests {
         );
         assert!(json.contains("T") && json.contains("\"System.Music.Artist\":null}"));
         assert!(json.contains("a\\u00e7\\u00e3o"), "{json}");
+    }
+
+    /// Por dentro as dimensões são um número só, com um resto que ninguém pediu para ver.
+    #[test]
+    fn dimensoes_saem_como_se_escreve() {
+        let facts = [Fact {
+            value: Value::Number(property::area(48.0, 32.0)),
+            shown: "48 x 32".into(),
+        }];
+        for (format, wanted) in [
+            ("-csv", "\"ação, 1.JPG\",48 x 32"),
+            ("-json", "\"Snout.Dimensions\":\"48 x 32\"}"),
+        ] {
+            let all = written(&format!("-name -dimensions {format}"), &facts);
+            assert!(all.contains(wanted), "{all}");
+        }
     }
 
     #[test]
