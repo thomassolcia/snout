@@ -20,6 +20,7 @@ fn main() {
 
 #[cfg(windows)]
 mod window {
+    use snout::hotkey;
     use snout::panel::{Choice, Page, Panel};
     use snout::setup;
     use snout::text::text;
@@ -55,8 +56,11 @@ mod window {
             },
             doing,
             || {
-                setup::close_window();
-                setup::elevate(&std::env::current_exe()?, "--apply")
+                setup::close_all();
+                let applied = setup::elevate(&std::env::current_exe()?, "--apply");
+                // Também quando não deu certo: a versão que estava aqui continua servindo.
+                hotkey::start(&setup::installed_program()?);
+                applied
             },
             &Page {
                 title: text.ready,

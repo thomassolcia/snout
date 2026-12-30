@@ -15,8 +15,11 @@ pub const PIPE: &str = r"\\.\pipe\snout";
 pub const MAX_TEXT: usize = 4096;
 /// Linhas em uma resposta.
 pub const MAX_ROWS: u32 = 256;
+/// Pastas fora da busca, e quanto os caminhos delas podem somar em bytes.
+pub const MAX_WITHOUT: usize = 30;
+pub const MAX_WITHOUT_TEXT: usize = 32 << 10;
 pub const MAX_REQUEST: usize = 20 + 12 + MAX_RANGES * 8;
-const _: () = assert!(MAX_TEXT < MAX_RANGES * 8);
+const _: () = assert!(2 + MAX_WITHOUT * 4 + MAX_WITHOUT_TEXT + MAX_TEXT < MAX_RANGES * 8);
 /// Um caminho do Windows tem até 32 mil letras, e a resposta precisa caber mesmo que todas as linhas sejam assim.
 pub const MAX_REPLY: usize = 64 << 20;
 
@@ -29,6 +32,8 @@ pub struct Search {
     pub descending: bool,
     /// O serviço roda em outra conta, que não sabe como esta pessoa escreve as datas.
     pub habits: Habits,
+    /// Caminhos das pastas que esta pessoa não quer ver no resultado. O índice é um só para o computador inteiro, então quem as deixa de fora é cada busca.
+    pub without: Vec<String>,
 }
 
 impl Default for Search {
@@ -39,6 +44,7 @@ impl Default for Search {
             order: Order::Name,
             descending: false,
             habits: Habits::default(),
+            without: Vec::new(),
         }
     }
 }
@@ -142,6 +148,17 @@ impl<'a> Reader<'a> {
         self.bytes(len).map(<[u8]>::to_vec)
     }
 
+    fn without(&mut self) -> Option<Vec<String>> {
+        let count = self.u8()? as usize;
+        if count > MAX_WITHOUT {
+            return None;
+        }
+        let folder = |_| String::from_utf8(self.text()?).ok();
+        let folders: Vec<String> = (0..count).map(folder).collect::<Option<_>>()?;
+        let size: usize = folders.iter().map(String::len).sum();
+        (size <= MAX_WITHOUT_TEXT).then_some(folders)
+    }
+
     fn chosen(&mut self) -> Option<Chosen> {
         let count = self.u32()? as usize;
         if count > MAX_RANGES {
@@ -178,6 +195,11 @@ impl<'a> Reader<'a> {
     }
 }
 
+fn put_text(out: &mut Vec<u8>, text: &[u8]) {
+    out.extend((text.len() as u32).to_le_bytes());
+    out.extend(text);
+}
+
 fn put_chosen(out: &mut Vec<u8>, chosen: &Chosen) {
     out.extend((chosen.ranges().len() as u32).to_le_bytes());
     for range in chosen.ranges() {
@@ -200,8 +222,7 @@ fn put_rows(out: &mut Vec<u8>, rows: &[Row]) {
         out.extend(row.size.to_le_bytes());
         out.extend(row.modified.to_le_bytes());
         for text in [&row.name, &row.folder] {
-            out.extend((text.len() as u32).to_le_bytes());
-            out.extend(text);
+            put_text(out, text);
         }
     }
 }
@@ -224,6 +245,10 @@ impl Request {
         match &self.ask {
             Ask::Search(search) => {
                 out.push(search.habits.encode());
+                out.push(search.without.len() as u8);
+                for folder in &search.without {
+                    put_text(&mut out, folder.as_bytes());
+                }
                 out.extend(search.text.as_bytes());
             }
             Ask::Rows => {}
@@ -240,10 +265,13 @@ impl Request {
         let list = from.u64()?;
         let (first, count) = (from.u32()?, from.u32()?);
         let ask = match kind {
-            0 if from.0.len() > 1 + MAX_TEXT => return None,
             0 => Ask::Search(Search {
                 habits: Habits::decode(from.u8()?)?,
-                text: std::str::from_utf8(from.0).ok()?.to_owned(),
+                without: from.without()?,
+                text: match from.0 {
+                    text if text.len() > MAX_TEXT => return None,
+                    text => std::str::from_utf8(text).ok()?.to_owned(),
+                },
                 kind: match only {
                     0 => None,
                     n => Some(*Kind::ALL.get(n as usize - 1)?),
@@ -356,11 +384,22 @@ mod tests {
                     month_first: descending,
                     week_start: 6,
                 },
+                without: Vec::new(),
             })
         };
         let kinds = Kind::ALL.map(|kind| search("tipo", Some(kind), Order::Name, false));
         let items = Chosen::new(vec![0..1, 5..700_000]).unwrap();
+        let without = Ask::Search(Search {
+            text: "resto".into(),
+            without: vec![
+                r"C:\Windows".into(),
+                String::new(),
+                r"D:\São João 🎉".into(),
+            ],
+            ..Default::default()
+        });
         [
+            without,
             search("", None, Order::Name, false),
             search("relatório 日 \"x y\"", None, Order::Path, true),
             search("a", None, Order::Size, true),
@@ -430,6 +469,22 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(Request::decode(&long.encode()), None);
+        for (folders, is_fine) in [
+            (
+                vec!["a".repeat(MAX_WITHOUT_TEXT / MAX_WITHOUT); MAX_WITHOUT],
+                true,
+            ),
+            (vec!["a".repeat(MAX_WITHOUT_TEXT + 1)], false),
+            (vec!["a".into(); MAX_WITHOUT + 1], false),
+        ] {
+            long.ask = Ask::Search(Search {
+                text: "a".repeat(MAX_TEXT),
+                without: folders,
+                ..Default::default()
+            });
+            assert!(long.encode().len() <= MAX_REQUEST);
+            assert_eq!(Request::decode(&long.encode()).is_some(), is_fine);
+        }
         let apart = |count: u32| Chosen::new((0..count).map(|i| i * 2..i * 2 + 1).collect());
         long.ask = Ask::Refresh(Selection {
             items: apart(MAX_RANGES as u32).unwrap(),

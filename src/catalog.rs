@@ -5,6 +5,7 @@
 //! Uma mudança do diário nunca é aplicada pelo que ela diz, e sim consultando como o arquivo está agora. Isso dispensa simular renomeações e hard links passo a passo, e repetir uma mudança não faz mal. Se a consulta enxergar um estado mais novo que a mudança, as próximas linhas do diário acertam o que faltar.
 
 use crate::build::{Builder, EPOCH, Entry, NONE, short_time};
+use crate::fold::folded;
 use crate::index::{Index, View, VolumeInfo};
 use crate::journal::{Change, ENTRY_CHANGE};
 use crate::mft::{ROOT, Record, is_internal, seconds};
@@ -100,6 +101,16 @@ pub struct Catalog {
     /// Registros que ainda não têm onde ficar: a pasta deles não chegou, ou ainda está dentro deles.
     waiting: BTreeSet<(u8, u32)>,
     version: u64,
+}
+
+/// Um nome do disco e um escrito por alguém. O do disco pode nem ser um texto válido, e aí não é igual a nenhum.
+fn is_same_name(raw: &[u8], name: &str) -> bool {
+    let lower = |text: &str| {
+        text.chars()
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    raw == name.as_bytes() || std::str::from_utf8(raw).is_ok_and(|raw| lower(raw) == lower(name))
 }
 
 fn bit(words: &[u64], i: u32) -> bool {
@@ -285,6 +296,76 @@ impl Catalog {
         parts.join(&b'\\')
     }
 
+    /// As pastas que estão nestes caminhos, na numeração de [`Catalog::slot`]. Como no Windows, maiúsculas não importam e acentos sim. O que não existir é pulado.
+    pub(crate) fn folders_at(&self, paths: &[String]) -> Vec<usize> {
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let recent = self.recent.iter().enumerate();
+        let recent: Vec<usize> = recent
+            .filter(|(_, r)| r.alive && r.is_dir)
+            .map(|(at, _)| at)
+            .collect();
+        let find = |path: &String| {
+            let mut parts = path.trim_end_matches('\\').split('\\');
+            let root = self.root_named(parts.next()?)?;
+            parts.try_fold(root, |up, name| self.folder_in(up, name, &recent))
+        };
+        paths.iter().filter_map(find).collect()
+    }
+
+    fn root_named(&self, disk: &str) -> Option<usize> {
+        let v = self.view();
+        let mut roots = v.volumes.iter().map(|r| r.root as usize);
+        roots.find(|root| {
+            let mut name = Vec::new();
+            v.read_name(v.folder_item(*root), &mut name);
+            is_same_name(&name, disk)
+        })
+    }
+
+    /// A pasta com este nome dentro da `up`. `recent` são as que não estão no arquivo de índice.
+    fn folder_in(&self, up: usize, name: &str, recent: &[usize]) -> Option<usize> {
+        let v = self.view();
+        let among_recent = |is_it: &dyn Fn(&[u8]) -> bool| {
+            let at = recent.iter().find(|at| {
+                let r = &self.recent[**at];
+                is_it(&r.name) && self.slot(r.parent) == up
+            })?;
+            Some(v.folders + at)
+        };
+        let indexed = |id: usize| {
+            let item = v.items_named(id).find(|item| {
+                let (at, item) = (*item, *item as u32);
+                v.folder.get(at)
+                    && self.is_alive(item)
+                    && self.parent_slot(item) == up
+                    && v.folder.rank(at) != up
+            })?;
+            Some(v.folder.rank(item))
+        };
+        // Numa pasta usada pelo Linux podem estar duas que só diferem nas maiúsculas, e aí vale a que foi escrita igual.
+        let exact = among_recent(&|raw| raw == name.as_bytes())
+            .or_else(|| v.names.find(name.as_bytes()).and_then(indexed));
+        if exact.is_some() {
+            return exact;
+        }
+        let is_alike = |raw: &[u8]| is_same_name(raw, name);
+        among_recent(&is_alike).or_else(|| {
+            // As grafias de um nome são vizinhas na tabela, dos dois lados desta.
+            let (here, fold) = (v.names.upper(name.as_bytes()), folded(name.as_bytes()));
+            let read = |id: usize| {
+                let mut raw = Vec::new();
+                v.names.read(id, &mut raw);
+                (id, raw)
+            };
+            let is_near = |(_, raw): &(usize, Vec<u8>)| folded(raw) == fold;
+            let before = (0..here).rev().map(read).take_while(is_near);
+            let after = (here..v.names.len).map(read).take_while(is_near);
+            let mut near = before.chain(after).filter(|(_, raw)| is_alike(raw));
+            near.find_map(|(id, _)| indexed(id))
+        })
+    }
     /// Percorre os nomes do arquivo de índice em ordem, com os itens que têm cada um.
     pub(crate) fn each_raw_name(
         &self,

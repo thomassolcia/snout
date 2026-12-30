@@ -10,7 +10,7 @@ O nome é focinho em inglês: ele fareja o arquivo e aponta onde está.
 
 ## Como funciona
 
-São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não fica escondida na bandeja. A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar encerra o processo.
+São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: pergunta tudo ao serviço e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não fica escondida na bandeja. Quem quiser pode escolher uma [combinação de teclas](#opções) para abri-la de qualquer lugar. A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar encerra o processo.
 
 ### O índice
 
@@ -84,6 +84,18 @@ Nada sai dessa lista sozinho. São até 30, e com ela cheia o Snout avisa em vez
 
 Eles ficam no mesmo lugar do histórico e também são apagados ao desinstalar.
 
+### Opções
+
+![A tela de opções, com Ctrl + Alt + S para abrir o Snout e duas pastas fora da busca](docs/janela-opcoes.png)
+
+Ctrl+P ou o menu Arquivo abrem as opções. Não há botão de salvar: cada mudança vale na hora, e a busca atrás da tela já mostra o efeito.
+
+Uma combinação de teclas abre o Snout de qualquer lugar. O Windows já oferece isso nos atalhos do menu Iniciar, sem gastar memória, mas quem atende a tecla é o Explorer, e nas seis vezes em que medi ele levou três segundos para abrir o programa. Por isso quem escolhe uma combinação fica com um processo de cerca de 1,5 MB esperando por ela, que começa junto com o Windows, e a janela aparece em cerca de 60 ms. Quem não escolhe não fica com processo nenhum. O Snout recusa uma combinação que já tem dono e as que o teclado usa para escrever: no brasileiro, Ctrl+Alt+Q é a barra.
+
+As pastas fora da busca somem dos resultados com tudo o que há dentro, só para quem as escolheu. O índice é de todos os usuários do computador e continua inteiro, então isto serve para limpar a lista e não para economizar memória: cada busca leva cerca de 1 ms a mais. O rodapé diz quantas pastas estão de fora, porque sem esse aviso um arquivo dentro delas pareceria não existir.
+
+O seletor de pastas é o do Windows, aberto num processo só para ele. Dentro da janela, ele deixava 5 MB para trás até ela fechar.
+
 ### Vários itens de uma vez
 
 ![Três arquivos selecionados na lista, com a soma deles no rodapé](docs/janela-selecao.png)
@@ -123,6 +135,7 @@ Medido em 28/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ry
 | Privada, com a janela aberta | 6,4 a 8,1 MB | 90,4 MB |
 | Privada, com a grade cheia de imagens | 10,7 MB | não medi |
 | Privada, com a janela fechada | 1,7 a 3,3 MB | não medi |
+| Privada, a mais com uma combinação de teclas | 1,3 a 1,5 MB | não medi |
 | Conjunto de trabalho, com a janela aberta | 36 a 52 MB | 132,2 MB |
 
 O conjunto de trabalho varia porque inclui as páginas do índice que o Windows deixou na memória, e ele as retira quando precisa.
@@ -131,7 +144,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar. O histórico e os favoritos quase não pesam, porque são lidos do registro na hora: abrir mais de mil vezes o menu de um ou do outro, cheio, somou no máximo 0,2 MB à janela.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 535 KB, o serviço 867 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,7 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 589 KB, o serviço 903 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,8 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -160,6 +173,8 @@ Durante a leitura completa ou a gravação de um índice novo, a memória do ser
 - A busca por data olha só a data de modificação, e por dia. Não há hora, nem data de criação ou de acesso.
 - O histórico não sugere nada enquanto se digita, e só dá para limpar todo de uma vez.
 - Um favorito aparece com o texto da própria busca. Não dá para pôr um nome nele nem mudar a ordem, e a ordenação da lista não vai junto.
+- São até 30 pastas fora da busca, e elas são guardadas pelo caminho: uma que mude de nome ou de lugar volta a aparecer. O tamanho mostrado nas pastas que as contêm não muda.
+- Se outro programa ficar com a combinação de teclas antes do Snout, só a tela de opções avisa.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
 - Num volume sem diário, o serviço liga um de até 32 MB. Esse caso não foi testado, porque os dois discos daqui já tinham.
 
@@ -177,7 +192,7 @@ O `snout-setup.exe` que sai daí é um arquivo só. Ele copia os programas para 
 
 A janela do instalador roda como a pessoa que a abriu, e só a cópia pede administrador. Assim o Snout que abre no fim não herda o privilégio. Para instalar sem janela, `snout-setup.exe --apply` num terminal de administrador.
 
-Remover apaga o programa, o serviço, o índice, o histórico e os favoritos. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
+Remover apaga o programa, o serviço, o índice, o histórico, os favoritos e as opções. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
 
 ## Como usar
 
@@ -218,6 +233,7 @@ Em inglês são `size:`, `date:` ou `dm:`, `file:` e `folder:`, com `today`, `ye
 | Ctrl+F | volta para o campo de busca |
 | Alt+↓ | mostra as últimas buscas |
 | Ctrl+D | põe a busca atual nos favoritos, ou tira |
+| Ctrl+P | abre as opções |
 | Tab | passa pela busca, pelos filtros e pela lista |
 | F1 | mostra a ajuda |
 | Esc | limpa a busca, depois o filtro, e por fim fecha |
@@ -251,9 +267,9 @@ A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comp
 
 O começo dos dias é conferido no fuso deste computador, um a cada três de 1995 a 2038, contra a data que o Windows mostra, porque com horário de verão a meia-noite pode nem existir. E toda data que a lista mostra, em cinco regiões, tem de achar o próprio arquivo quando copiada para a busca.
 
-Os menus, os atalhos, as colunas, as preferências, o histórico, os favoritos e o menu do Explorer têm testes próprios. O do histórico escreve e apaga texto com um relógio falso, para conferir o que conta como busca. O dos favoritos enche a lista, estraga o registro e confere que nada se perdeu. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação.
+Os menus, os atalhos, as colunas, as preferências, o histórico, os favoritos e o menu do Explorer têm testes próprios. O do histórico escreve e apaga texto com um relógio falso, para conferir o que conta como busca. O dos favoritos enche a lista, estraga o registro e confere que nada se perdeu. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação. As pastas fora da busca entram na simulação do disco, contra uma conferência direta do caminho de cada item, e o processo que espera a combinação de teclas é aberto e fechado de verdade.
 
-Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho das janelas. Os menus, os filtros, as buscas por tamanho e data, o histórico, os favoritos, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
+Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, apertar a combinação de teclas, o seletor de pastas e o desenho das janelas. Os menus, os filtros, as buscas por tamanho e data, o histórico, os favoritos, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. As opções também, com o índice real, a combinação apertada com o Snout fechado e minimizado, e o instalador atualizando com ela em uso. Faltou reiniciar o computador para ver a espera começar com o Windows. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
 
 A instalação foi conferida à mão em 28/12/2026, pela janela e em silêncio: instalar, atualizar com o serviço no ar, remover com a busca aberta sem deixar pasta, atalho nem registro, e derrubar o serviço para ver o Windows religá-lo em 5 segundos. Não foi testado responder "Não" ao pedido de administrador, que o Windows daqui está configurado para não fazer, nem o alto contraste ou um monitor com outra escala. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
 

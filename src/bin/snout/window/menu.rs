@@ -50,6 +50,7 @@ pub enum Command {
     Search,
     Help,
     About,
+    Options,
     Exit,
 }
 
@@ -87,6 +88,7 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Erase)),
     Item(Act(Action::Properties)),
     Line,
+    Item(Options),
     Item(Exit),
 ];
 const EDIT: &[Entry] = &[
@@ -274,7 +276,7 @@ fn limit(t: &Text, what: What, at: usize) -> (&'static str, &'static str) {
     }
 }
 
-fn label(t: &Text, command: Command) -> &'static str {
+pub fn label(t: &Text, command: Command) -> &'static str {
     match command {
         Act(action) => match action {
             Action::Open => t.open,
@@ -309,6 +311,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Search => t.go_search,
         Help => t.help,
         About => t.about,
+        Options => t.options,
         Exit => t.exit,
     }
 }
@@ -340,6 +343,7 @@ fn shortcut(command: Command) -> &'static str {
         Search => "Ctrl+F",
         AddFavorite | RemoveFavorite => "Ctrl+D",
         Help => "F1",
+        Options => "Ctrl+P",
         Exit => "Alt+F4",
         _ => "",
     }
@@ -540,7 +544,7 @@ impl App {
     }
 
     /// Se o comando pode ser usado agora e se já está valendo.
-    fn state(&self, command: Command) -> (bool, bool) {
+    pub fn state(&self, command: Command) -> (bool, bool) {
         let (order, is_descending) = self.order.get();
         let is_on = match command {
             Only(kind) => self.kind.get() == kind,
@@ -695,6 +699,7 @@ impl App {
                 let version = env!("CARGO_PKG_VERSION");
                 self.tell("Snout", &text().about_body.replace('*', version));
             }
+            Options => self.options(),
             Exit => {
                 // SAFETY: a janela é nossa.
                 unsafe { PostMessageW(self.window, WM_CLOSE, 0, 0) };

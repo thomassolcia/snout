@@ -570,7 +570,9 @@ impl Session {
     fn run(&self, catalog: &Catalog, epoch: u64, number: u64) -> Found {
         let start = Instant::now();
         let calendar = Calendar::now(self.search.habits);
-        let query = Query::read(&self.search.text, &calendar).only(self.search.kind);
+        let query = Query::read(&self.search.text, &calendar)
+            .only(self.search.kind)
+            .without(&self.search.without);
         let hits = catalog.search(&query);
         let space = catalog.space(&hits);
         let list = match self.search.order {

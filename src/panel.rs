@@ -2,8 +2,7 @@
 //!
 //! Quem usa pergunta e espera a resposta, como numa caixa de mensagem. A janela é a mesma do começo ao fim e só troca de conteúdo.
 
-use crate::fold::to_utf16;
-use crate::paint::{self, ICON, Ink, load_icon};
+use crate::paint::{self, ICON, load_icon};
 use crate::pipe::wide;
 use crate::setup;
 use crate::text::text;
@@ -22,7 +21,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::SS_NOPREFIX;
-use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED};
+use windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT;
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi, SystemParametersInfoForDpi,
 };
@@ -92,7 +91,7 @@ fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
 }
 
 /// A mensagem do Windows sem o número no fim, que só interessa a quem programa.
-fn explain(error: &io::Error) -> String {
+pub fn explain(error: &io::Error) -> String {
     let full = error.to_string();
     let end = full.find(" (os error ").unwrap_or(full.len());
     full[..end].to_owned()
@@ -423,30 +422,10 @@ impl State {
         }
     }
 
-    /// Põe a janela no meio da tela, ou da janela de quem a abriu, do tamanho certo para o conteúdo.
     fn center(&self) {
-        let (mut area, mut outer) = (RECT::default(), RECT::default());
-        outer.right = self.scale(WIDTH);
-        outer.bottom = self.scale(self.tall.get());
-        // SAFETY: as estruturas só são preenchidas e a janela é nossa.
-        unsafe {
-            AdjustWindowRectExForDpi(&mut outer, STYLE, 0, 0, self.dpi.get());
-            if self.owner.is_null() || GetWindowRect(self.owner, &mut area) == 0 {
-                SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0);
-            }
-            let (wide, tall) = (outer.right - outer.left, outer.bottom - outer.top);
-            SetWindowPos(
-                self.window,
-                std::ptr::null_mut(),
-                area.left + (area.right - area.left - wide) / 2,
-                area.top + (area.bottom - area.top - tall) / 2,
-                wide,
-                tall,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-        }
+        let size = [WIDTH, self.tall.get()].map(|n| self.scale(n));
+        center(self.window, self.owner, STYLE, size, self.dpi.get());
     }
-
     fn arrange(&self) {
         let place = |window, left, top, wide, tall| {
             // SAFETY: a janela é nossa.
@@ -469,7 +448,7 @@ impl State {
         let mut right = s(WIDTH - EDGE);
         for button in self.buttons.into_iter().rev() {
             if Self::is_shown(button) {
-                let label = label(button);
+                let label = paint::label(button);
                 let mut wide = 0;
                 self.with_dc(button, |dc| wide = paint::width(dc, &label));
                 let wide = (wide + s(40)).max(s(BUTTON_WIDTH));
@@ -513,33 +492,9 @@ impl State {
     }
 
     fn draw_button(&self, item: &DRAWITEMSTRUCT) {
-        let (p, area) = (self.palette.get(), item.rcItem);
         let is_primary = item.hwndItem == self.buttons[0];
-        let is_pressed = item.itemState & ODS_SELECTED != 0;
-        let (back, front, line) = match (is_primary, is_pressed) {
-            (true, false) => (p.button, p.on_button, p.button),
-            (true, true) => (p.mark, p.on_mark, p.accent),
-            (false, false) => (p.field, p.text, p.line),
-            (false, true) => (p.chosen, p.on_chosen, p.line),
-        };
-        paint::fill(item.hDC, &area, line);
-        paint::fill(item.hDC, &inset(&area, 1), back);
-        if item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0 {
-            let thick = self.scale(2);
-            paint::fill(item.hDC, &inset(&area, thick), front);
-            paint::fill(item.hDC, &inset(&area, thick + 1), back);
-        }
-        paint::soften(item.hDC, &area, p.back);
-        let label = label(item.hwndItem);
-        let mut middle = area;
-        middle.left += (area.right - area.left - paint::width(item.hDC, &label)) / 2;
-        let ink = Ink {
-            text: front,
-            ..Ink::default()
-        };
-        paint::text(item.hDC, &middle, &label, &[], ink);
+        paint::button(item, &self.palette.get(), is_primary, self.scale(2));
     }
-
     fn paint(&self) {
         let mut info = PAINTSTRUCT::default();
         // SAFETY: a folha vale entre o começo e o fim do desenho.
@@ -623,6 +578,35 @@ impl State {
     }
 }
 
+/// Põe a janela no meio da tela, ou da janela de quem a abriu, com este tamanho por dentro.
+#[expect(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "HWND é só o número de uma janela, e o Windows recusa um que não exista"
+)]
+pub fn center(window: HWND, owner: HWND, style: WINDOW_STYLE, size: [i32; 2], dpi: u32) {
+    let (mut screen, mut outer) = (RECT::default(), RECT::default());
+    [outer.right, outer.bottom] = size;
+    // SAFETY: as estruturas só são preenchidas e a janela é nossa.
+    unsafe {
+        AdjustWindowRectExForDpi(&mut outer, style, 0, 0, dpi);
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut screen).cast(), 0);
+        let mut area = screen;
+        if !owner.is_null() {
+            GetWindowRect(owner, &mut area);
+        }
+        let (wide, tall) = (outer.right - outer.left, outer.bottom - outer.top);
+        SetWindowPos(
+            window,
+            std::ptr::null_mut(),
+            area.left + (area.right - area.left - wide) / 2,
+            area.top + (area.bottom - area.top - tall) / 2,
+            wide,
+            tall,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
 /// Altura do texto. Vazio ele não ocupa nada, senão cobriria a barra de andamento, que fica no mesmo lugar.
 fn body_height(is_empty: bool, tall: i32) -> i32 {
     if is_empty {
@@ -635,22 +619,6 @@ fn body_height(is_empty: bool, tall: i32) -> i32 {
 /// A altura da janela para um texto desta altura.
 fn tall_for(body: i32) -> i32 {
     (BODY_TOP + body + 8 + BUTTON + EDGE).max(HEIGHT)
-}
-
-fn inset(area: &RECT, by: i32) -> RECT {
-    RECT {
-        left: area.left + by,
-        top: area.top + by,
-        right: area.right - by,
-        bottom: area.bottom - by,
-    }
-}
-
-fn label(button: HWND) -> Vec<u16> {
-    let mut units = [0; 64];
-    // SAFETY: o buffer tem o tamanho informado.
-    let len = unsafe { GetWindowTextW(button, units.as_mut_ptr(), units.len() as i32) };
-    to_utf16(String::from_utf16_lossy(&units[..len as usize]).as_bytes())
 }
 
 /// Vai de 0 a `end` e volta, sem parar.

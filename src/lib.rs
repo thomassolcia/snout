@@ -10,6 +10,8 @@ pub mod client;
 #[cfg(windows)]
 pub mod com;
 pub mod fold;
+#[cfg(windows)]
+pub mod hotkey;
 pub mod index;
 pub mod journal;
 pub mod kind;
@@ -24,6 +26,8 @@ pub mod paint;
 pub mod panel;
 #[cfg(windows)]
 pub mod pipe;
+#[cfg(windows)]
+pub mod process;
 pub mod protocol;
 pub mod scan;
 pub mod search;

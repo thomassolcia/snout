@@ -2,18 +2,22 @@
 
 #![expect(
     clippy::not_unsafe_ptr_arg_deref,
-    reason = "HDC é só o número de uma folha de desenho, e o Windows recusa um que não exista"
+    reason = "HDC e HWND são só o número de uma folha ou de uma janela, e o Windows recusa um que não exista"
 )]
 
+use crate::fold::to_utf16;
+use crate::theme::Palette;
 use std::ops::Range;
-use windows_sys::Win32::Foundation::{COLORREF, RECT, SIZE};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     ETO_CLIPPED, ETO_OPAQUE, ExtTextOutW, GetTextExtentExPointW, GetTextMetricsW, HDC, SetBkColor,
     SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::LoadIconWithScaleDown;
-use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
+use windows_sys::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, LoadIconWithScaleDown, ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowTextW, HICON};
 
 /// Número do ícone nos recursos do programa.
 pub const ICON: windows_sys::core::PCWSTR = 1 as _;
@@ -239,6 +243,53 @@ pub fn field(
     soften(dc, area, around);
 }
 
+/// Um botão que a janela desenha. O principal vem na cor do Snout, e `thick` é a grossura do contorno do foco.
+pub fn button(item: &DRAWITEMSTRUCT, p: &Palette, is_primary: bool, thick: i32) {
+    let area = item.rcItem;
+    let is_pressed = item.itemState & ODS_SELECTED != 0;
+    let (back, mut front, line) = match (is_primary, is_pressed) {
+        (true, false) => (p.button, p.on_button, p.button),
+        (true, true) => (p.mark, p.on_mark, p.accent),
+        (false, false) => (p.field, p.text, p.line),
+        (false, true) => (p.chosen, p.on_chosen, p.line),
+    };
+    if item.itemState & ODS_DISABLED != 0 {
+        front = p.muted;
+    }
+    fill(item.hDC, &area, line);
+    fill(item.hDC, &inset(&area, 1), back);
+    if item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0 {
+        fill(item.hDC, &inset(&area, thick), front);
+        fill(item.hDC, &inset(&area, thick + 1), back);
+    }
+    soften(item.hDC, &area, p.back);
+    let label = label(item.hwndItem);
+    let mut middle = area;
+    middle.left += (area.right - area.left - width(item.hDC, &label)) / 2;
+    let ink = Ink {
+        text: front,
+        ..Ink::default()
+    };
+    text(item.hDC, &middle, &label, &[], ink);
+}
+
+pub fn inset(area: &RECT, by: i32) -> RECT {
+    RECT {
+        left: area.left + by,
+        top: area.top + by,
+        right: area.right - by,
+        bottom: area.bottom - by,
+    }
+}
+
+/// O que está escrito num botão.
+pub fn label(button: HWND) -> Vec<u16> {
+    let mut units = [0; 128];
+    // SAFETY: o buffer tem o tamanho informado.
+    let len = unsafe { GetWindowTextW(button, units.as_mut_ptr(), units.len() as i32) };
+    to_utf16(String::from_utf16_lossy(&units[..len as usize]).as_bytes())
+}
+
 /// Tira o pixel de cada canto, o bastante para um retângulo não parecer cortado a faca.
 pub fn soften(dc: HDC, area: &RECT, around: COLORREF) {
     for (x, y) in [
@@ -260,7 +311,6 @@ pub fn soften(dc: HDC, area: &RECT, around: COLORREF) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fold::to_utf16;
     use windows_sys::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
         ReleaseDC, SelectObject,

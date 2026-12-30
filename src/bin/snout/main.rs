@@ -5,6 +5,8 @@
 #[cfg(windows)]
 mod actions;
 #[cfg(windows)]
+mod excluded;
+#[cfg(windows)]
 mod favorites;
 #[cfg(windows)]
 mod format;
@@ -28,9 +30,18 @@ mod uninstall;
 mod window;
 
 #[cfg(windows)]
+use snout::hotkey;
+
+#[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    let result = match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    let result = match args.next().as_deref() {
         Some("--uninstall") => uninstall::run(),
+        Some(excluded::ARGUMENT) => {
+            // Um ExitCode só vai até 255.
+            std::process::exit(excluded::ask(&args.next().unwrap_or_default()) as i32)
+        }
+        Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
         _ => window::run(),
     };
     match result {

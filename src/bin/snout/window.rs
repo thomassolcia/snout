@@ -10,9 +10,11 @@ mod columns;
 mod filters;
 mod grid;
 mod menu;
+mod options;
 mod rename;
 
 use crate::actions::{self, Action};
+use crate::excluded;
 use crate::favorites::{self, Change, Favorite};
 use crate::format::Local;
 use crate::history::{self, Trail};
@@ -26,12 +28,13 @@ use snout::calendar::Calendar;
 use snout::chosen::Selection;
 use snout::client::{Client, Status, View};
 use snout::fold::to_utf16;
+use snout::hotkey;
 use snout::kind::Kind;
 use snout::paint::{self, ICON, Ink, load_icon};
 use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
-use snout::setup::{SETTINGS, WINDOW};
+use snout::setup::{self, CALLED, SETTINGS, WINDOW};
 use snout::terms::{self, What};
 use snout::text::{plain, text};
 use snout::theme::{self, Palette};
@@ -68,8 +71,6 @@ use windows_sys::core::w;
 
 /// Chegou resultado novo da thread que fala com o serviço.
 const ARRIVED: u32 = WM_APP + 1;
-/// Alguém abriu o Snout com ele já aberto.
-const CALLED: u32 = WM_APP + 2;
 /// A escolha mudou, e todos os avisos dessa mudança já passaram.
 const SETTLE: u32 = WM_APP + 3;
 /// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
@@ -169,6 +170,8 @@ struct App {
     star: Cell<Option<bool>>,
     /// O menu dos favoritos, que também só é preenchido quando abre.
     stars: Cell<HMENU>,
+    /// As pastas que não aparecem nos resultados.
+    without: RefCell<Vec<String>>,
     palette: Cell<Palette>,
     /// A lista de ícones do sistema e a posição de cada extensão nela.
     images: Cell<HIMAGELIST>,
@@ -221,10 +224,7 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
 pub fn run() -> io::Result<()> {
     // SAFETY: chamadas comuns da interface do Windows, todas na thread principal. Os textos de `w!` são constantes.
     unsafe {
-        let old = FindWindowW(WINDOW, std::ptr::null());
-        if !old.is_null() {
-            SetForegroundWindow(old);
-            PostMessageW(old, CALLED, 0, 0);
+        if setup::show_window() {
             return Ok(());
         }
         theme::follow_in_menus();
@@ -350,6 +350,7 @@ pub fn run() -> io::Result<()> {
             past: Cell::new(std::ptr::null_mut()),
             star: Cell::new(None),
             stars: Cell::new(std::ptr::null_mut()),
+            without: RefCell::new(excluded::load(SETTINGS).unwrap_or_default()),
             palette: Cell::new(Palette::current()),
             images: Cell::new(0),
             icons: RefCell::default(),
@@ -366,12 +367,14 @@ pub fn run() -> io::Result<()> {
         if app.look.get().is_grid() {
             app.apply_look();
         }
-        if app.order.get() != (Order::Name, false) {
-            // A thread que fala com o serviço começa sozinha pela ordem dos nomes.
+        if app.order.get() != (Order::Name, false) || !app.without.borrow().is_empty() {
+            // A thread que fala com o serviço começa sozinha por tudo, na ordem dos nomes.
             app.search();
         }
         app.arrived();
         SetFocus(edit);
+        // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
+        std::thread::spawn(|| std::env::current_exe().map(|program| hotkey::start(&program)));
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
@@ -1150,6 +1153,11 @@ impl App {
             CALLED => {
                 // SAFETY: a janela é nossa.
                 unsafe {
+                    if IsWindowEnabled(self.window) == 0 {
+                        // Há outra aberta por cima, e é ela que espera uma resposta.
+                        SetForegroundWindow(GetLastActivePopup(self.window));
+                        return Some(0);
+                    }
                     if IsIconic(self.window) != 0 {
                         ShowWindow(self.window, SW_RESTORE);
                     }
@@ -1355,6 +1363,7 @@ impl App {
             order,
             descending,
             habits: Local::current().habits,
+            without: self.without.borrow().clone(),
         }));
     }
 
@@ -1416,7 +1425,10 @@ impl App {
             Status::Ready if many > 1 => {
                 summary_of_chosen(Local::current(), many, view.total, view.chosen_space)
             }
-            Status::Ready => summary(Local::current(), view.total, view.space),
+            Status::Ready => {
+                let out = self.without.borrow().len();
+                summary(Local::current(), view.total, view.space, out)
+            }
             _ => self.explanation(),
         };
         if *self.noted.borrow() != now {
@@ -1746,6 +1758,7 @@ impl App {
             }
             VK_F if ctrl => self.focus_search(),
             VK_D if ctrl && !shift => self.toggle_favorite(),
+            VK_P if ctrl && !shift => self.options(),
             VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if in_edit && !ctrl && !shift => {
                 self.walk(message.wParam as VIRTUAL_KEY);
             }
@@ -1784,18 +1797,23 @@ fn client_area(window: HWND) -> RECT {
     area
 }
 
-/// A linha de baixo: quantos itens a busca achou e quanto eles ocupam.
-fn summary(local: &Local, total: u32, space: u64) -> String {
+/// A linha de baixo: quantos itens a busca achou, quanto eles ocupam e quantas pastas ficaram de fora. Sem essa última parte, um arquivo que não aparece pareceria não existir.
+fn summary(local: &Local, total: u32, space: u64, out: usize) -> String {
     let items = if total == 1 {
         text().item
     } else {
         text().items
     };
-    let count = local.count(total as u64);
-    if total == 0 {
-        return format!("{count} {items}");
+    let mut line = format!("{} {items}", local.count(total as u64));
+    if total > 0 {
+        line += &format!(" · {}", local.size(space));
     }
-    format!("{count} {items} · {}", local.size(space))
+    match out {
+        0 => {}
+        1 => line += &format!(" · 1 {}", text().folder_out),
+        _ => line += &format!(" · {out} {}", text().folders_out),
+    }
+    line
 }
 
 /// A linha de baixo com vários itens escolhidos.
@@ -1926,9 +1944,14 @@ mod tests {
     fn rodape_conta_os_itens_e_o_espaco() {
         let local = Local::current();
         let (one, many) = (text().item, text().items);
-        assert_eq!(summary(local, 0, 0), format!("0 {many}"));
-        assert_eq!(summary(local, 1, 512), format!("1 {one} · 512 B"));
-        assert_eq!(summary(local, 20, 0), format!("20 {many} · 0 B"));
+        assert_eq!(summary(local, 0, 0, 0), format!("0 {many}"));
+        assert_eq!(summary(local, 1, 512, 0), format!("1 {one} · 512 B"));
+        assert_eq!(summary(local, 20, 0, 0), format!("20 {many} · 0 B"));
+        // As pastas de fora aparecem até quando nada foi achado, que é quando mais interessa.
+        let (folder, folders) = (text().folder_out, text().folders_out);
+        assert_eq!(summary(local, 0, 0, 1), format!("0 {many} · 1 {folder}"));
+        let line = format!("1 {one} · 512 B · 2 {folders}");
+        assert_eq!(summary(local, 1, 512, 2), line);
         let line = summary_of_chosen(local, 3, 61, 512);
         assert!(
             line.starts_with('3') && line.ends_with(" · 512 B"),
