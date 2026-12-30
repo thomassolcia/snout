@@ -82,6 +82,10 @@ pub struct Text {
     pub cli_failed: &'static str,
     /// A busca depende de abrir os arquivos num sistema em que isso ainda não existe.
     pub cli_inside: &'static str,
+    /// O mesmo na janela, e o que mais só acontece no Linux.
+    pub no_inside: &'static str,
+    pub no_terminal: &'static str,
+    pub unopened: &'static str,
 
     /// Arquivo, Editar, Exibir, Pesquisar, Favoritos e Ajuda.
     pub bar: [&'static str; 6],
@@ -610,6 +614,9 @@ serviço do Snout não está rodando.
     cli_unclear: "Não entendi “*”.",
     cli_failed: "Não deu certo: *",
     cli_inside: "No Linux o Snout ainda não procura pelo que há dentro dos arquivos, nem pelas propriedades deles.",
+    no_inside: "No Linux o Snout ainda não procura pelo que há dentro dos arquivos, nem pelas propriedades deles.",
+    no_terminal: "Nenhum programa de terminal foi encontrado.",
+    unopened: "Nenhum programa abriu *.",
 
     bar: [
         "&Arquivo",
@@ -973,7 +980,15 @@ serviço do Snout não está rodando.
     parts_list: "Partes",
     window_title: "Janela",
     theme: "&Tema",
-    themes: ["O do &Windows", "&Claro", "&Escuro"],
+    themes: [
+        if IS_UNIX {
+            "O do &sistema"
+        } else {
+            "O do &Windows"
+        },
+        "&Claro",
+        "&Escuro",
+    ],
     text_size: "Tamanho do te&xto",
     zooms: ["&Aumentar", "&Diminuir", "&Normal"],
     new_window: "Nova &janela",
@@ -1063,7 +1078,7 @@ serviço do Snout não está rodando.
             ],
         },
         Lesson {
-            title: "Pasta e disco",
+            title: if IS_UNIX { "Pasta" } else { "Pasta e disco" },
             examples: &[
                 (r"fotos\", "tudo o que há dentro da pasta fotos"),
                 (r"fotos\ praia", "praia, dentro da pasta fotos"),
@@ -1106,7 +1121,11 @@ serviço do Snout não está rodando.
     ],
     help_keys: "Alt+↓ mostra as últimas buscas, e * guarda a atual nos favoritos.",
     help_keys_bare: "Alt+↓ mostra as últimas buscas.",
-    about_body: "Procura arquivos e pastas enquanto você digita: pelo nome, pela data, pelo tamanho ou pelo texto que há dentro deles.\n\nFeito em Rust para gastar pouca memória. Nada do que você procura vai para a internet.\n\nVersão *\nFeito por Thomas Solcia",
+    about_body: if IS_UNIX {
+        "Procura arquivos e pastas enquanto você digita: pelo nome, pela data ou pelo tamanho.\n\nFeito em Rust para gastar pouca memória. Nada do que você procura vai para a internet.\n\nVersão *\nFeito por Thomas Solcia"
+    } else {
+        "Procura arquivos e pastas enquanto você digita: pelo nome, pela data, pelo tamanho ou pelo texto que há dentro deles.\n\nFeito em Rust para gastar pouca memória. Nada do que você procura vai para a internet.\n\nVersão *\nFeito por Thomas Solcia"
+    },
 
     item: "item",
     items: "itens",
@@ -1295,6 +1314,9 @@ request and 8 if the Snout service is not running.
     cli_unclear: "I don't understand “*”.",
     cli_failed: "It didn't work: *",
     cli_inside: "On Linux, Snout doesn't look inside files or at their properties yet.",
+    no_inside: "On Linux, Snout doesn't look inside files or at their properties yet.",
+    no_terminal: "No terminal program was found.",
+    unopened: "No program opened *.",
 
     bar: ["&File", "&Edit", "&View", "&Search", "F&avorites", "&Help"],
     open: "&Open",
@@ -1639,7 +1661,15 @@ request and 8 if the Snout service is not running.
     parts_list: "Sections",
     window_title: "Window",
     theme: "&Theme",
-    themes: ["Same as &Windows", "&Light", "&Dark"],
+    themes: [
+        if IS_UNIX {
+            "Same as the &system"
+        } else {
+            "Same as &Windows"
+        },
+        "&Light",
+        "&Dark",
+    ],
     text_size: "Te&xt size",
     zooms: ["&Larger", "&Smaller", "&Normal"],
     new_window: "New &window",
@@ -1729,7 +1759,7 @@ request and 8 if the Snout service is not running.
             ],
         },
         Lesson {
-            title: "Folder and disk",
+            title: if IS_UNIX { "Folder" } else { "Folder and disk" },
             examples: &[
                 (r"photos\", "everything inside the photos folder"),
                 (r"photos\ beach", "beach, inside the photos folder"),
@@ -1772,7 +1802,11 @@ request and 8 if the Snout service is not running.
     ],
     help_keys: "Alt+↓ shows your latest searches, and * adds this one to favorites.",
     help_keys_bare: "Alt+↓ shows your latest searches.",
-    about_body: "Finds files and folders as you type: by name, date, size or the text inside them.\n\nBuilt in Rust to use very little memory. Nothing you search for goes to the internet.\n\nVersion *\nMade by Thomas Solcia",
+    about_body: if IS_UNIX {
+        "Finds files and folders as you type: by name, date or size.\n\nBuilt in Rust to use very little memory. Nothing you search for goes to the internet.\n\nVersion *\nMade by Thomas Solcia"
+    } else {
+        "Finds files and folders as you type: by name, date, size or the text inside them.\n\nBuilt in Rust to use very little memory. Nothing you search for goes to the internet.\n\nVersion *\nMade by Thomas Solcia"
+    },
 
     item: "item",
     items: "items",

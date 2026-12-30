@@ -20,14 +20,28 @@ mod excluded;
 mod export;
 #[cfg(windows)]
 mod extras;
-#[cfg(windows)]
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "a tela que arruma os favoritos só existe no Windows"
+    )
+)]
 mod favorites;
-#[cfg(windows)]
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "as sugestões enquanto se digita só existem no Windows"
+    )
+)]
 mod history;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]
 mod image;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod network;
 #[cfg(windows)]
@@ -57,8 +71,9 @@ mod window;
 #[cfg(windows)]
 mod within;
 
+use snout::lists;
 #[cfg(windows)]
-use snout::{command, format, hotkey, lists, process, setup, sieve, web};
+use snout::{command, format, hotkey, process, setup, sieve, web};
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -95,7 +110,18 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn main() -> std::process::ExitCode {
+    match linux::run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("snout: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
-    eprintln!("o Snout só funciona no Windows");
+    eprintln!("o Snout só funciona no Windows e no Linux");
 }

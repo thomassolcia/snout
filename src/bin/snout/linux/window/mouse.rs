@@ -1,0 +1,488 @@
+//! O que o mouse faz em cada parte da janela.
+
+use super::super::view::gives;
+use super::*;
+
+impl Window {
+    /// A coluna que está sendo puxada.
+    pub fn held_column(&self) -> Option<usize> {
+        match self.pressed {
+            Spot::Split(at) => Some(at),
+            _ => None,
+        }
+    }
+
+    pub fn has_focus(&self, focus: Focus) -> bool {
+        self.is_active && self.focus == focus && self.panel.is_none() && self.title_at.is_none()
+    }
+
+    pub(super) fn spot(&self) -> Spot {
+        let ((x, y), p) = (self.mouse, &self.places);
+        let is_ours = !self.is_framed && !self.is_full;
+        if is_ours && !self.is_wide {
+            let ((w, h), side) = (self.dots(), self.px(GRIP) as f32);
+            let mut edges = 0;
+            for (is_near, bit) in [
+                (y < side, edge::TOP),
+                (y >= h as f32 - side, edge::BELOW),
+                (x < side, edge::LEFT),
+                (x >= w as f32 - side, edge::RIGHT),
+            ] {
+                edges |= if is_near { bit } else { 0 };
+            }
+            if edges != 0 {
+                return Spot::Edge(edges);
+            }
+        }
+        let find = |all: &[Area]| all.iter().position(|area| area.has(x, y));
+        if is_ours && let Some(at) = find(&self.frame_buttons()) {
+            return [Spot::Close, Spot::Most, Spot::Least][at];
+        }
+        if let Some(panel) = &self.panel {
+            return match panel.hit(x, y) {
+                Some(at) => Spot::Panel(at),
+                None if panel.area.has(x, y) => Spot::Sheet,
+                None if p.frame.has(x, y) => Spot::Frame,
+                None => Spot::Behind,
+            };
+        }
+        if let Some(at) = find(&p.bar) {
+            return Spot::Bar(at);
+        }
+        if let Some(at) = find(&p.filters) {
+            return Spot::Filter(at);
+        }
+        for (area, spot) in [
+            (p.frame, Spot::Frame),
+            (p.star, Spot::Star),
+            (p.past, Spot::Past),
+            (p.field, Spot::Field),
+            (p.more, Spot::More),
+            (p.track, Spot::Track),
+            (p.slide, Spot::Slide),
+        ] {
+            if area.has(x, y) {
+                return spot;
+            }
+        }
+        if p.head.has(x, y) {
+            let near = self.px(SPLIT) as f32;
+            let split = |area: &Area| (x - area.right() as f32).abs() <= near;
+            let split = p.columns.iter().rev().find(|(_, area)| split(area));
+            let over = p.columns.iter().find(|(_, area)| area.has(x, y));
+            return match (split, over) {
+                (Some((at, _)), _) => Spot::Split(*at),
+                (_, Some((at, _))) => Spot::Column(*at),
+                _ => Spot::Nothing,
+            };
+        }
+        if p.list.has(x, y) {
+            let at = (f64::from(y) - f64::from(p.list.y) + self.top) / f64::from(self.row());
+            return if at < f64::from(self.view.total) {
+                Spot::Row(at as u32)
+            } else {
+                Spot::Blank
+            };
+        }
+        Spot::Nothing
+    }
+
+    pub(super) fn moved(&mut self, layer: Layer, x: f32, y: f32) {
+        let zoom = self.zoom as f32 / 120.0;
+        self.over = Some(layer);
+        if layer > 0 {
+            return self.moved_in_menu(layer, y * zoom);
+        }
+        self.mouse = (x * zoom, y * zoom);
+        match self.pressed {
+            Spot::Track => self.drag_track(),
+            Spot::Slide => self.drag_slide(),
+            Spot::Split(column) => self.drag_split(column),
+            Spot::Field => {
+                let at = self.letter_at(self.mouse.0);
+                if at != self.field.caret && self.click.as_ref().is_none_or(|c| c.count == 1) {
+                    self.field.go(at, true);
+                    self.wrote();
+                }
+            }
+            _ => {}
+        }
+        self.look();
+    }
+
+    /// Acerta o que está aceso e o cursor, depois de o mouse ou a lista andar.
+    pub(super) fn look(&mut self) {
+        let is_held = matches!(
+            self.pressed,
+            Spot::Track | Spot::Slide | Spot::Split(_) | Spot::Field
+        );
+        let spot = if is_held { self.pressed } else { self.spot() };
+        self.is_dirty |= std::mem::replace(&mut self.hover, spot) != spot;
+        // Com um menu da barra aberto, passar por outro título troca de menu.
+        if let (Source::Bar(open), Spot::Bar(at)) = (self.source, spot)
+            && !self.menus.is_empty()
+            && open != at
+        {
+            self.has_menu_keys = false;
+            self.open_bar(at);
+        }
+        let cursor = match spot {
+            Spot::Field => Cursor::Text,
+            Spot::Split(_) => Cursor::Column,
+            Spot::Edge(edges) => Cursor::Edge(edges),
+            _ => Cursor::Arrow,
+        };
+        self.point_with(cursor);
+    }
+
+    pub(super) fn point_with(&mut self, cursor: Cursor) {
+        if self.cursor.replace(cursor) != Some(cursor) {
+            self.wishes.push_back(Wish::Cursor(cursor));
+        }
+    }
+
+    pub(super) fn moved_in_menu(&mut self, layer: Layer, y: f32) {
+        self.point_with(Cursor::Arrow);
+        self.is_dirty |= std::mem::take(&mut self.hover) != Spot::Nothing;
+        // Quem chegou ao submenu passou por outras linhas no caminho. A que o abriu volta a ficar acesa.
+        for (at, popup) in self.menus.iter_mut().enumerate().take(layer - 1) {
+            if popup.at != popup.inside {
+                (popup.at, self.stale[at], self.linger) = (popup.inside, true, None);
+            }
+        }
+        let Some(popup) = self.menus.get_mut(layer - 1) else {
+            return;
+        };
+        let at = popup.hit(y, self.zoom);
+        if at.is_none() || at == popup.at {
+            return;
+        }
+        popup.at = at;
+        self.stale[layer - 1] = true;
+        self.has_menu_keys = false;
+        // Voltar para a linha que abriu o submenu não o fecha.
+        self.linger = (at != popup.inside).then(|| (Instant::now() + LINGER, layer));
+    }
+
+    /// O mouse parou numa linha: o submenu que estava aberto sai, e o dela entra.
+    pub(super) fn lingered(&mut self, layer: Layer) {
+        self.linger = None;
+        if self.menus.len() < layer {
+            return;
+        }
+        self.leave_menus(layer);
+        if self.menus[layer - 1].at.is_some() {
+            self.open_inside();
+        }
+    }
+
+    pub(super) fn left(&mut self) {
+        self.over = None;
+        if self.pressed == Spot::Nothing {
+            self.is_dirty |= std::mem::take(&mut self.hover) != Spot::Nothing;
+            self.cursor = None;
+        }
+    }
+
+    pub(super) fn press(&mut self, button: Button) {
+        let layer = self.over.unwrap_or(0);
+        if layer > 0 {
+            return;
+        }
+        (self.is_alt_alone, self.title_at) = (false, None);
+        let spot = self.spot();
+        self.is_dirty = true;
+        if !self.menus.is_empty() {
+            let source = self.source;
+            self.close_menus();
+            // Clicar de novo em quem abriu o menu só o fecha.
+            let is_same = match spot {
+                Spot::Bar(at) => source == Source::Bar(at),
+                Spot::Past => source == Source::Past,
+                _ => false,
+            };
+            if is_same || button == Button::Left && !matches!(spot, Spot::Bar(_) | Spot::Past) {
+                return;
+            }
+        }
+        self.has_menu_keys = false;
+        match button {
+            Button::Left => self.press_left(spot),
+            Button::Right => self.press_right(spot),
+            Button::Middle => {}
+        }
+    }
+
+    pub(super) fn press_left(&mut self, spot: Spot) {
+        let now = Instant::now();
+        let is_again = |click: &&Click| click.spot == spot && now - click.at < DOUBLE;
+        let count = self
+            .click
+            .as_ref()
+            .filter(is_again)
+            .map_or(1, |click| click.count + 1);
+        self.click = Some(Click {
+            at: now,
+            spot,
+            count,
+        });
+        self.pressed = spot;
+        match spot {
+            Spot::Edge(edges) => self.give_mouse(Deed::Edge(edges)),
+            Spot::Frame if count == 2 => {
+                self.pressed = Spot::Nothing;
+                self.toggle_wide();
+            }
+            Spot::Frame => self.give_mouse(Deed::Move),
+            Spot::Bar(at) => self.open_bar(at),
+            Spot::Past => self.open_past(),
+            Spot::Field => {
+                self.focus = Focus::Field;
+                let at = self.letter_at(self.mouse.0);
+                match count {
+                    1 => self.field.go(at, self.held.shift),
+                    2 => self.field.mark_word(at),
+                    _ => self.field.mark_all(),
+                }
+                self.wrote();
+            }
+            Spot::Filter(at) => {
+                let kind = at.checked_sub(1).map(|at| Kind::ALL[at]);
+                self.only_kind(kind);
+            }
+            Spot::More => {
+                let pieces = menu::pieces(self, menu::filters());
+                self.open_menu(pieces, self.places.more, Side::BelowRight, Source::Other);
+            }
+            Spot::Column(at) => {
+                let order = ORDER_OF[at];
+                let is_down = if self.settings.order == order {
+                    !self.settings.is_descending
+                } else {
+                    order.starts_descending()
+                };
+                self.sort_by(order, is_down);
+            }
+            Spot::Split(column) => self.take_split(column, count),
+            Spot::Row(at) => {
+                self.focus = Focus::List;
+                // O segundo clique abre o que o primeiro escolheu.
+                if count == 2 && self.held == Held::default() {
+                    self.pressed = Spot::Nothing;
+                    return self.act(Action::Open);
+                }
+                self.choice.click(at, self.held);
+                self.settle();
+            }
+            Spot::Blank => {
+                self.focus = Focus::List;
+                self.choice.none();
+                self.settle();
+            }
+            Spot::Track => {
+                if let Some(thumb) = self.thumb() {
+                    let (y, top) = (self.mouse.1, thumb.y as f32);
+                    let is_on = y >= top && y < thumb.below() as f32;
+                    self.grab = if is_on { y - top } else { thumb.h as f32 / 2.0 };
+                    self.drag_track();
+                }
+            }
+            Spot::Slide => {
+                if let Some(thumb) = self.slider() {
+                    let (x, left) = (self.mouse.0, thumb.x as f32);
+                    let is_on = x >= left && x < thumb.right() as f32;
+                    self.grab = if is_on {
+                        x - left
+                    } else {
+                        thumb.w as f32 / 2.0
+                    };
+                    self.drag_slide();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Daqui em diante quem segue o mouse é o sistema, e ele não avisa quando o botão sobe.
+    pub(super) fn give_mouse(&mut self, deed: Deed) {
+        self.pressed = Spot::Nothing;
+        self.wishes.push_back(Wish::Act(deed));
+    }
+
+    pub(super) fn toggle_wide(&mut self) {
+        let deed = if self.is_wide { Deed::Back } else { Deed::Most };
+        self.wishes.push_back(Wish::Act(deed));
+    }
+
+    pub(super) fn press_right(&mut self, spot: Spot) {
+        match spot {
+            Spot::Row(at) => {
+                self.focus = Focus::List;
+                self.choice.point(at);
+                self.settle();
+                self.open_beside(menu::ITEM, None);
+            }
+            Spot::Blank => {
+                self.focus = Focus::List;
+                self.open_beside(menu::BACKGROUND, None);
+            }
+            Spot::Column(_) | Spot::Split(_) => self.open_beside(menu::SHOWN, None),
+            Spot::Field => {
+                self.focus = Focus::Field;
+                self.open_beside(menu::WRITING, None);
+            }
+            Spot::Frame => {
+                let at = self.real(Area::new(self.mouse.0 as i32, self.mouse.1 as i32, 1, 1));
+                self.wishes.push_back(Wish::Act(Deed::Menu(at.x, at.y)));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn release(&mut self, button: Button) {
+        if button != Button::Left {
+            return;
+        }
+        if self.held_column().is_some() {
+            self.freeze();
+        }
+        let pressed = std::mem::take(&mut self.pressed);
+        self.is_dirty = true;
+        if let Some(layer) = self.over.filter(|layer| *layer > 0) {
+            // Soltar numa linha vale tanto depois de um clique quanto depois de arrastar desde o título.
+            if self
+                .menus
+                .get(layer - 1)
+                .is_some_and(|popup| popup.at.is_some())
+            {
+                self.leave_menus(layer);
+                self.take_piece();
+            }
+            return;
+        }
+        // Um botão só vale se o mouse ainda estiver nele ao soltar.
+        let spot = self.spot();
+        if pressed == spot {
+            match pressed {
+                Spot::Close => self.is_over = true,
+                Spot::Most => self.toggle_wide(),
+                Spot::Least => self.wishes.push_back(Wish::Act(Deed::Least)),
+                Spot::Star => self.star(),
+                Spot::Behind => self.panel = None,
+                Spot::Panel(at) => {
+                    if let Some(answer) = self.panel.as_ref().map(|panel| panel.answer(at)) {
+                        self.answer(answer);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.look();
+    }
+
+    pub(super) fn answer(&mut self, answer: Answer) {
+        self.panel = None;
+        self.is_dirty = true;
+        match answer {
+            Answer::Close => {}
+            Answer::Search(line) => self.write(&line),
+            Answer::Go(action, rows) => self.go(action, rows),
+        }
+    }
+
+    pub(super) fn drag_track(&mut self) {
+        let Some(thumb) = self.thumb() else { return };
+        let track = self.places.track;
+        let room = f64::from(track.h - thumb.h).max(1.0);
+        let at = f64::from(self.mouse.1 - self.grab) - f64::from(track.y);
+        let whole = f64::from(self.view.total) * f64::from(self.row()) - f64::from(track.h);
+        self.top = (at / room).clamp(0.0, 1.0) * whole;
+        self.is_dirty = true;
+    }
+
+    pub(super) fn drag_slide(&mut self) {
+        let track = self.places.slide;
+        let at = f64::from(self.mouse.0 - self.grab) - f64::from(track.x);
+        self.left = (at * f64::from(self.whole) / f64::from(track.w.max(1))) as i32;
+        self.is_dirty = true;
+    }
+
+    /// As larguras passam a ser as que estão na tela, senão a coluna daria um pulo ao ser pega e outro ao ser solta.
+    fn freeze(&mut self) {
+        let zoom = self.zoom as i32;
+        for (at, area) in &self.places.columns {
+            self.settings.widths[*at] = (area.w * 120 + zoom / 2) / zoom;
+        }
+    }
+
+    /// Dá esta largura a uma coluna, até onde ela pode ir. O nome e a pasta trocam espaço entre si, e a que cede para no mínimo dela.
+    fn widen(&mut self, column: usize, wide: i32) {
+        let (mut least, mut most) = (NAME_LEAST, MOST_WIDE as i32);
+        if gives(column) {
+            let others = self.places.columns.iter().filter(|(at, _)| *at != column);
+            let taken = others.map(|(at, area)| {
+                if gives(*at) {
+                    self.px(COLUMN_LEAST)
+                } else {
+                    area.w
+                }
+            });
+            least = COLUMN_LEAST;
+            most = (self.places.slide.w - taken.sum::<i32>()) * 120 / self.zoom as i32;
+        }
+        self.settings.widths[column] = wide.clamp(least, most.max(least));
+    }
+
+    pub(super) fn take_split(&mut self, column: usize, count: u32) {
+        self.freeze();
+        if count == 2 {
+            self.widen(column, self.snug(column));
+        }
+        let place = self.places.columns.iter().find(|(at, _)| *at == column);
+        let right = place.map_or(0, |(_, area)| area.right());
+        self.grab = self.mouse.0 - right as f32;
+        self.is_dirty = true;
+    }
+
+    pub(super) fn drag_split(&mut self, column: usize) {
+        let place = self.places.columns.iter().find(|(at, _)| *at == column);
+        let Some((_, area)) = place else { return };
+        let wide = (self.mouse.0 - self.grab) as i32 - area.x;
+        self.widen(column, wide * 120 / self.zoom as i32);
+        self.is_dirty = true;
+    }
+
+    pub(super) fn wheel(&mut self, lines: f32) {
+        let row = self.row();
+        if let Some(layer) = self.over.filter(|layer| *layer > 0) {
+            let by = (lines * self.px(ROW) as f32) as i32;
+            if let Some(popup) = self.menus.get_mut(layer - 1) {
+                popup.roll(by);
+                self.stale[layer - 1] = true;
+            }
+            return;
+        }
+        if let Some(panel) = &mut self.panel {
+            panel.roll((lines * row as f32) as i32);
+        } else if self.held.ctrl {
+            let how = if lines < 0.0 {
+                Zoom::Larger
+            } else {
+                Zoom::Smaller
+            };
+            self.zoom_text(how);
+        } else if self.held.shift {
+            return self.slide(lines);
+        } else {
+            self.top += f64::from(lines * row as f32);
+            self.hold();
+        }
+        self.is_dirty = true;
+        self.look();
+    }
+
+    pub(super) fn slide(&mut self, lines: f32) {
+        self.left += (lines * self.px(ROW) as f32) as i32;
+        self.is_dirty = true;
+    }
+}

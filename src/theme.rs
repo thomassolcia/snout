@@ -1,6 +1,7 @@
 //! As cores do Snout, na versão escura e na clara, conforme o tema do Windows ou o que a pessoa escolheu em Opções.
 
-use crate::prefs;
+use crate::palette::rgb;
+pub use crate::palette::{DARK, LIGHT, Palette, Theme};
 use crate::setup::SETTINGS;
 use std::io;
 use windows_sys::Win32::Foundation::{COLORREF, HWND};
@@ -22,127 +23,13 @@ use windows_sys::Win32::UI::Controls::SetWindowTheme;
 use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
 use windows_sys::core::w;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Palette {
-    pub is_dark: bool,
-    /// Alto contraste: quem escolhe as cores é a pessoa, e o Snout só obedece.
-    pub is_system: bool,
-    pub back: COLORREF,
-    pub field: COLORREF,
-    pub text: COLORREF,
-    pub muted: COLORREF,
-    /// O texto do que está apagado.
-    pub off: COLORREF,
-    pub line: COLORREF,
-    pub accent: COLORREF,
-    /// Botão principal e o texto dele.
-    pub button: COLORREF,
-    pub on_button: COLORREF,
-    pub pressed: COLORREF,
-    /// Grifo do trecho buscado. É mais fraco que o destaque porque aparece em todas as linhas.
-    pub mark: COLORREF,
-    pub on_mark: COLORREF,
-    /// Texto marcado num campo.
-    pub select: COLORREF,
-    pub on_select: COLORREF,
-    /// O fundo de uma linha sim, outra não, para quem escolheu assim.
-    pub stripe: COLORREF,
-    pub hover: COLORREF,
-    pub chosen: COLORREF,
-    pub on_chosen: COLORREF,
-    pub muted_on_chosen: COLORREF,
-}
-
-/// De `0xRRGGBB` para a ordem que o Windows usa, com o azul na frente.
-const fn rgb(hex: u32) -> COLORREF {
-    (hex & 0xFF) << 16 | hex & 0xFF00 | hex >> 16
-}
-
-pub const DARK: Palette = Palette {
-    is_dark: true,
-    is_system: false,
-    back: rgb(0x1B1A18),
-    field: rgb(0x282622),
-    text: rgb(0xECE9E3),
-    muted: rgb(0xA59F94),
-    off: rgb(0xA59F94),
-    line: rgb(0x38352F),
-    accent: rgb(0xF2B33D),
-    button: rgb(0xF2B33D),
-    on_button: rgb(0x1B1A18),
-    pressed: rgb(0xD6991F),
-    mark: rgb(0x4D3D1E),
-    on_mark: rgb(0xFFD98C),
-    select: rgb(0x5A4722),
-    on_select: rgb(0xFFFFFF),
-    stripe: rgb(0x22201D),
-    hover: rgb(0x282622),
-    chosen: rgb(0x35322C),
-    on_chosen: rgb(0xECE9E3),
-    muted_on_chosen: rgb(0xB5AFA4),
-};
-
-pub const LIGHT: Palette = Palette {
-    is_dark: false,
-    is_system: false,
-    back: rgb(0xFBF9F5),
-    field: rgb(0xFFFFFF),
-    text: rgb(0x26231E),
-    muted: rgb(0x6B6458),
-    off: rgb(0x6B6458),
-    line: rgb(0xE2DCCF),
-    accent: rgb(0xB57808),
-    button: rgb(0xF2B33D),
-    on_button: rgb(0x1B1A18),
-    pressed: rgb(0xD6991F),
-    mark: rgb(0xFFE7B8),
-    on_mark: rgb(0x5E3D00),
-    select: rgb(0xFFE1A6),
-    on_select: rgb(0x26231E),
-    stripe: rgb(0xF7F4EC),
-    hover: rgb(0xF5F0E6),
-    chosen: rgb(0xEEE5D3),
-    on_chosen: rgb(0x26231E),
-    muted_on_chosen: rgb(0x655E52),
-};
-
-/// De onde vêm as cores. O alto contraste do Windows passa na frente de qualquer escolha.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Theme {
-    /// O que o Windows estiver usando, mesmo que mude com o Snout aberto.
-    Windows,
-    Light,
-    Dark,
-}
-
 impl Theme {
-    pub const ALL: [Self; 3] = [Self::Windows, Self::Light, Self::Dark];
-    const NAME: &str = "Theme";
-
     pub fn load() -> Self {
         Self::read(SETTINGS)
     }
 
     pub fn save(self) -> io::Result<()> {
         self.write(SETTINGS)
-    }
-
-    fn read(key: &str) -> Self {
-        let place = prefs::number(key, Self::NAME).unwrap_or(0) as usize;
-        *Self::ALL.get(place).unwrap_or(&Self::Windows)
-    }
-
-    fn write(self, key: &str) -> io::Result<()> {
-        let value = (self != Self::Windows).then_some(self as u32);
-        prefs::keep(key, Self::NAME, value)
-    }
-
-    fn is_dark(self, windows: bool) -> bool {
-        match self {
-            Self::Windows => windows,
-            Self::Light => false,
-            Self::Dark => true,
-        }
     }
 }
 
@@ -417,7 +304,7 @@ pub mod tests {
             assert_eq!(Theme::read(&key), theme);
         }
         // O que uma versão mais nova possa ter escrito.
-        prefs::keep(&key, Theme::NAME, Some(9)).unwrap();
+        crate::prefs::keep(&key, Theme::NAME, Some(9)).unwrap();
         assert_eq!(Theme::read(&key), Theme::Windows);
         // SAFETY: o nome termina em zero e a chave é só deste teste.
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&key).as_ptr()) };

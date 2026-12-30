@@ -16,6 +16,7 @@ pub enum Arg<'a> {
 }
 
 /// Uma mensagem que chegou: de qual objeto, qual delas e o que veio junto.
+#[derive(Clone)]
 pub struct Event {
     pub object: u32,
     pub code: u16,
@@ -90,8 +91,11 @@ impl Wire {
     pub fn open() -> io::Result<Self> {
         let name = std::env::var_os("WAYLAND_DISPLAY").unwrap_or("wayland-0".into());
         let folder = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
-        let socket = UnixStream::connect(PathBuf::from(folder).join(name))?;
-        Ok(Self {
+        UnixStream::connect(PathBuf::from(folder).join(name)).map(Self::over)
+    }
+
+    fn over(socket: UnixStream) -> Self {
+        Self {
             socket,
             out: Vec::new(),
             out_files: Vec::new(),
@@ -99,7 +103,14 @@ impl Wire {
             files: VecDeque::new(),
             last: DISPLAY,
             free: Vec::new(),
-        })
+        }
+    }
+
+    /// As duas pontas de uma conversa sem gerenciador nenhum.
+    #[cfg(test)]
+    pub fn pair() -> (Self, Self) {
+        let (one, other) = UnixStream::pair().unwrap();
+        (Self::over(one), Self::over(other))
     }
 
     pub fn fd(&self) -> RawFd {
@@ -244,25 +255,9 @@ impl Wire {
 mod tests {
     use super::*;
 
-    fn pair() -> (Wire, UnixStream) {
-        let (socket, other) = UnixStream::pair().unwrap();
-        let wire = Wire {
-            socket,
-            out: Vec::new(),
-            out_files: Vec::new(),
-            input: Vec::new(),
-            files: VecDeque::new(),
-            last: DISPLAY,
-            free: Vec::new(),
-        };
-        (wire, other)
-    }
-
     #[test]
     fn mensagem_vai_e_volta_com_o_arquivo() {
-        let (mut from, socket) = pair();
-        let (mut to, _) = pair();
-        to.socket = socket;
+        let (mut from, mut to) = Wire::pair();
         let file = std::fs::File::open("/dev/null").unwrap();
         for text in ["", "abc", "abcd", "violão"] {
             let args = [
@@ -284,7 +279,7 @@ mod tests {
 
     #[test]
     fn mensagem_pela_metade_espera_o_resto() {
-        let (mut wire, _other) = pair();
+        let (mut wire, _other) = Wire::pair();
         wire.send(3, 1, &[Arg::S("resposta")]);
         wire.send(5, 2, &[]);
         let whole = wire.out.clone();
@@ -310,7 +305,7 @@ mod tests {
 
     #[test]
     fn numero_devolvido_e_usado_de_novo() {
-        let (mut wire, _other) = pair();
+        let (mut wire, _other) = Wire::pair();
         assert_eq!((wire.new_id(), wire.new_id()), (2, 3));
         wire.give_back(2);
         assert_eq!((wire.new_id(), wire.new_id()), (2, 4));

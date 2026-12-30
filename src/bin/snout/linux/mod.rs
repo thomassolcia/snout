@@ -1,0 +1,179 @@
+//! A janela do Linux, com desenho próprio: fala direto com o gerenciador de janelas e pinta cada ponto, como o Snout faz no Windows. As contas que levaram a isso estão em `docs/linux.md`.
+
+mod actions;
+mod arrow;
+mod brush;
+#[expect(dead_code, reason = "o leitor de tela e o ícone vão usar o resto")]
+mod bus;
+mod canvas;
+mod choice;
+mod desk;
+mod field;
+mod keys;
+mod letters;
+mod line;
+mod menu;
+mod panel;
+mod popup;
+mod roll;
+mod screen;
+mod settings;
+mod sheet;
+mod signs;
+mod view;
+mod watch;
+mod wayland;
+mod window;
+mod wire;
+mod x11;
+
+use desk::Desk;
+use screen::{News, Post, Screen};
+use settings::Settings;
+use snout::client::Client;
+use snout::protocol::PIPE;
+use snout::shelf;
+use std::io;
+use std::os::fd::RawFd;
+use watch::Watch;
+use window::{Window, Wish};
+
+/// O Wayland, se a sessão for dele, ou o X. O `SNOUT_TELA=x11` escolhe à mão, para comparar os dois na mesma sessão.
+fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
+    let (size, is_wide) = (settings.size, settings.is_wide);
+    let is_x11 = std::env::var("SNOUT_TELA").is_ok_and(|name| name == "x11");
+    let has_wayland = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some());
+    if has_wayland && !is_x11 {
+        match wayland::open(post.clone(), size, is_wide) {
+            Ok(screen) => return Ok(Box::new(screen)),
+            Err(error) if std::env::var_os("DISPLAY").is_none() => return Err(error),
+            Err(_) => {}
+        }
+    }
+    Ok(Box::new(x11::open(post.clone(), size, is_wide)?))
+}
+
+fn grant(wish: Wish, screen: &mut dyn Screen) {
+    match wish {
+        Wish::Title(title) => screen.title(&title),
+        Wish::Cursor(cursor) => screen.cursor(cursor),
+        Wish::Act(deed) => screen.act(deed),
+        Wish::Open(from, side, size) => screen.open(from, side, size),
+        Wish::Close(left) => screen.close(left),
+        Wish::Copy(clip) => screen.copy(clip),
+        Wish::Paste => screen.paste(),
+    }
+}
+
+/// Desenha o que mudou. O que o sistema ainda não deixa desenhar fica para a próxima volta.
+fn paint(window: &mut Window, screen: &mut dyn Screen, watch: &mut Watch) -> io::Result<()> {
+    if window.is_dirty && window.is_ready {
+        window.place();
+        window.hold();
+        window.need();
+        if let Some(dots) = screen.sheet(0, window.dots(), &mut false)? {
+            window.draw(dots);
+            screen.show(0)?;
+            window.is_dirty = false;
+            watch.drawn(window.is_answered());
+        }
+    }
+    for at in 0..window.menus.len() {
+        if window.stale[at] {
+            let mut is_clear = true;
+            let room = window.menus[at].room;
+            if let Some(dots) = screen.sheet(at + 1, room, &mut is_clear)? {
+                window.draw_menu(at, dots, is_clear);
+                screen.show(at + 1)?;
+                window.stale[at] = false;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Dorme até alguém mandar alguma coisa ou o tempo passar. Diz quem acordou.
+fn sleep(fds: &[RawFd], rest: Option<std::time::Duration>) -> Vec<bool> {
+    let watch = |fd: &RawFd| libc::pollfd {
+        fd: *fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let mut all: Vec<_> = fds.iter().map(watch).collect();
+    let rest = rest.map_or(-1, |rest| rest.as_millis() as i32 + 1);
+    // SAFETY: a lista tem o tamanho informado.
+    unsafe { libc::poll(all.as_mut_ptr(), all.len() as libc::nfds_t, rest) };
+    all.iter().map(|one| one.revents != 0).collect()
+}
+
+pub fn run() -> io::Result<()> {
+    snout::memory::share_one_heap();
+    let (post, letters) = Post::new()?;
+    let home = shelf::home();
+    let settings = Settings::load(&home);
+    let mut screen = connect(&post, &settings)?;
+    let screen = &mut *screen;
+    let bell = post.clone();
+    // Uma versão de teste conversa com um serviço só dela.
+    let pipe = std::env::var("SNOUT_CANAL").unwrap_or_else(|_| PIPE.to_owned());
+    let client = Client::start(pipe, move || bell.ring());
+    let mut window = Window::new(client, post.clone(), home, settings)?;
+    let mut watch = Watch::default();
+    window.desk = Desk::open();
+    let mut news = Vec::new();
+    while !window.is_over {
+        while let Some(wish) = window.wishes.pop_front() {
+            grant(wish, screen);
+        }
+        paint(&mut window, screen, &mut watch)?;
+        screen.flush()?;
+        let rest = if screen.is_waiting() {
+            Some(std::time::Duration::ZERO)
+        } else {
+            window.rest()
+        };
+        let desk = window.desk.as_ref().map(Desk::fd);
+        let mut fds = vec![screen.fd(), post.bell()];
+        fds.extend(desk);
+        let woken = sleep(&fds, rest);
+        if woken[0] || screen.is_waiting() {
+            screen.read(&mut news)?;
+        }
+        if woken[1] {
+            post.hush();
+            news.extend(letters.try_iter());
+            window.arrived();
+        }
+        if woken.get(2) == Some(&true) {
+            window.listen();
+        }
+        for one in news.drain(..) {
+            watch.heard(&one);
+            window.take(one);
+        }
+        window.tick(!woken.contains(&true));
+    }
+    window.finish();
+    drop(window);
+    stay(screen, &post, &mut news)
+}
+
+/// Quem copiou aqui e fechou a janela ainda espera colar. No Linux o que se copia mora em quem copiou, e por isso o programa fica, sem janela nenhuma, até alguém copiar outra coisa.
+fn stay(screen: &mut dyn Screen, post: &Post, news: &mut Vec<News>) -> io::Result<()> {
+    if !screen.is_owner() {
+        return Ok(());
+    }
+    screen.vanish();
+    snout::memory::give_back();
+    while screen.is_owner() {
+        screen.flush()?;
+        let rest = screen.is_waiting().then_some(std::time::Duration::ZERO);
+        sleep(&[screen.fd(), post.bell()], rest);
+        post.hush();
+        screen.read(news)?;
+        news.clear();
+    }
+    Ok(())
+}

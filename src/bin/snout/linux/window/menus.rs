@@ -1,0 +1,150 @@
+//! Os menus abertos e o que faz cada linha deles.
+
+use super::*;
+
+impl Window {
+    /// O título aceso na barra, seja pelo menu aberto ou pelo teclado.
+    pub fn open_title(&self) -> Option<usize> {
+        match self.source {
+            Source::Bar(at) if !self.menus.is_empty() => Some(at),
+            _ => self.title_at,
+        }
+    }
+
+    pub fn is_past_open(&self) -> bool {
+        self.source == Source::Past && !self.menus.is_empty()
+    }
+
+    /// Se as letras sublinhadas aparecem na barra.
+    pub fn shows_letters(&self) -> bool {
+        self.title_at.is_some() || (self.has_menu_keys && matches!(self.source, Source::Bar(_)))
+    }
+
+    pub(super) fn open_menu(&mut self, pieces: Vec<Piece>, from: Area, side: Side, source: Source) {
+        self.close_menus();
+        (self.source, self.title_at) = (source, None);
+        self.push_menu(pieces, self.real(from), side);
+    }
+
+    pub(super) fn push_menu(&mut self, pieces: Vec<Piece>, from: Area, side: Side) {
+        let mut popup = Popup::new(pieces, &mut self.letters.borrow_mut(), self.zoom);
+        if self.has_menu_keys {
+            popup.step(true);
+        }
+        self.wishes.push_back(Wish::Open(from, side, popup.size));
+        self.menus.push(popup);
+        self.stale.push(true);
+        self.is_dirty = true;
+    }
+
+    pub(super) fn close_menus(&mut self) {
+        self.leave_menus(0);
+        self.source = Source::Other;
+    }
+
+    /// Fecha os menus até sobrarem `left`.
+    pub(super) fn leave_menus(&mut self, left: usize) {
+        if self.menus.len() > left {
+            self.menus.truncate(left);
+            self.stale.truncate(left);
+            if let Some(popup) = self.menus.last_mut() {
+                popup.inside = None;
+            }
+            self.wishes.push_back(Wish::Close(left));
+            (self.linger, self.is_dirty) = (None, true);
+        }
+    }
+
+    pub(super) fn open_bar(&mut self, at: usize) {
+        let pieces = if at == menu::FAVORITES_IN_BAR {
+            menu::starred(self, self.is_starred, favorites::load(&self.home).ok())
+        } else {
+            menu::pieces(self, menu::BAR[at])
+        };
+        let from = self
+            .places
+            .bar
+            .get(at)
+            .copied()
+            .unwrap_or(self.places.field);
+        self.open_menu(pieces, from, Side::Below, Source::Bar(at));
+    }
+
+    pub(super) fn open_past(&mut self) {
+        let pieces = menu::past(self);
+        // Sai da seta, no lado direito, que foi onde se clicou.
+        self.open_menu(pieces, self.places.past, Side::BelowRight, Source::Past);
+    }
+
+    /// O menu do botão direito. Pelo teclado ele sai do item, e não do mouse.
+    pub(super) fn open_beside(&mut self, entries: &[menu::Entry], from: Option<Area>) {
+        let here = Area::new(self.mouse.0 as i32, self.mouse.1 as i32, 1, 1);
+        let pieces = menu::pieces(self, entries);
+        self.open_menu(pieces, from.unwrap_or(here), Side::Below, Source::Other);
+    }
+
+    /// Onde está na tela o item em que o teclado está.
+    pub(super) fn row_area(&self) -> Area {
+        let list = self.places.list;
+        let at = self.choice.now.focus.unwrap_or(0);
+        let y = list.y + roll::place(at, self.top, self.row());
+        let y = y.clamp(list.y, list.below().max(list.y));
+        Area::new(self.px(MARGIN), y, self.px(SYMBOL), self.row())
+    }
+
+    /// Abre o submenu da linha apontada no menu de cima, se ela tiver um.
+    pub(super) fn open_inside(&mut self) -> bool {
+        let Some(popup) = self.menus.last() else {
+            return false;
+        };
+        let Some(at) = popup.at else { return false };
+        let Then::Open(inside) = &popup.pieces[at].then else {
+            return false;
+        };
+        let (inside, area) = (inside.clone(), popup.area(at, self.zoom));
+        if let Some(popup) = self.menus.last_mut() {
+            popup.inside = Some(at);
+        }
+        self.push_menu(inside, self.real(area), Side::Beside);
+        true
+    }
+
+    /// Faz o que diz a linha apontada no menu de cima.
+    pub(super) fn take_piece(&mut self) {
+        let Some(popup) = self.menus.last() else {
+            return;
+        };
+        let Some(piece) = popup.at.map(|at| &popup.pieces[at]) else {
+            return;
+        };
+        if !piece.is_open() {
+            return;
+        }
+        match piece.then {
+            Then::Do(command) => {
+                self.close_menus();
+                self.run(command);
+            }
+            _ => _ = self.open_inside(),
+        }
+    }
+
+    /// Desenha um dos menus abertos.
+    pub fn draw_menu(&self, at: usize, dots: &mut [u32], is_clear: bool) {
+        let popup = &self.menus[at];
+        let (w, h) = popup.room;
+        let mut canvas = Canvas::new(dots, w, h);
+        let has_keys = self.has_menu_keys;
+        let mut letters = self.letters.borrow_mut();
+        popup.draw(
+            &mut canvas,
+            &mut letters,
+            self.palette(),
+            self.zoom,
+            has_keys,
+        );
+        if is_clear {
+            canvas.cut(Area::new(0, 0, w, h), self.px(ROUND) as f32, true);
+        }
+    }
+}

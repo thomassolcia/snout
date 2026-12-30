@@ -1,0 +1,987 @@
+//! O que a janela sabe e o que cada notícia muda nela. O que ela quer do sistema sai como uma lista de pedidos, e por isso tudo aqui funciona também sem tela nenhuma, que é como os testes a usam.
+
+mod menus;
+mod mouse;
+#[cfg(test)]
+mod tests;
+mod typing;
+
+use super::actions;
+use super::canvas::{Area, Canvas};
+use super::choice::{self, Choice, Held};
+use super::desk::{Desk, Told};
+use super::field::{Field, Typing};
+use super::keys::{Keys, Pressed};
+use super::letters::Letters;
+use super::line::{self, COLUMNS};
+use super::menu::{self, Action, Command, ORDER_OF, State, Zoom};
+use super::panel::{Answer, Panel};
+use super::popup::{Piece, Popup, Then, shown};
+use super::roll;
+use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, edge};
+use super::settings::{NORMAL, Settings, next_size};
+use super::view::{Places, caption};
+use crate::favorites::{self, Change, Favorite, Lost};
+use crate::history::{self, Trail};
+use snout::calendar::{Calendar, Habits};
+use snout::client::{Client, Status, View};
+use snout::design::*;
+use snout::kind::Kind;
+use snout::lists;
+use snout::local::{Parts, divide};
+use snout::palette::Theme;
+use snout::protocol::{Row, Search};
+use snout::search::{Order, Query};
+use snout::terms::{self, What};
+use snout::text::{plain, text};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::io;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Quanto esperar pelas linhas que vão aparecer, para a rolagem não piscar em branco.
+const PATIENCE: Duration = Duration::from_millis(15);
+/// Quanto esperar pelos itens escolhidos.
+const WAIT: Duration = Duration::from_secs(5);
+/// Mais itens que isto de uma vez só não é trabalho para uma janela de busca, e os nomes deles encheriam a memória.
+const MOST: u32 = 50_000;
+const BLINK: Duration = Duration::from_millis(530);
+/// Depois deste tempo sem ninguém escrever o cursor fica parado, e o programa dorme de verdade.
+const BLINKS: Duration = Duration::from_secs(10);
+/// Quanto tempo um aviso fica no rodapé.
+const SAID_FOR: Duration = Duration::from_secs(6);
+/// Quanto o mouse precisa parar numa linha para o submenu dela abrir. Sem isso não daria para ir até ele na diagonal.
+const LINGER: Duration = Duration::from_millis(220);
+const DOUBLE: Duration = Duration::from_millis(400);
+
+/// O que a janela pede ao sistema.
+#[derive(Debug, PartialEq)]
+pub enum Wish {
+    Title(String),
+    Cursor(Cursor),
+    Act(Deed),
+    /// Abre um menu, em medidas de uma tela a 100%.
+    Open(Area, Side, (i32, i32)),
+    Close(usize),
+    Copy(Clip),
+    Paste,
+}
+
+/// Quem recebe as teclas.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Focus {
+    Field,
+    Filters,
+    List,
+}
+
+/// O que há debaixo do mouse.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Spot {
+    #[default]
+    Nothing,
+    Edge(u32),
+    /// A moldura, que leva a janela junto quando é arrastada.
+    Frame,
+    Least,
+    Most,
+    Close,
+    Bar(usize),
+    Field,
+    Star,
+    Past,
+    Filter(usize),
+    More,
+    Column(usize),
+    /// A divisa à direita de uma coluna.
+    Split(usize),
+    Row(u32),
+    /// A parte da lista sem nenhum item.
+    Blank,
+    Track,
+    Slide,
+    Panel(usize),
+    /// O painel, fora dos botões dele.
+    Sheet,
+    /// O que está atrás de um painel.
+    Behind,
+}
+
+/// De onde os menus abertos saíram.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    Bar(usize),
+    Past,
+    Other,
+}
+
+/// Um clique, para saber se o próximo é o segundo ou o terceiro.
+struct Click {
+    at: Instant,
+    spot: Spot,
+    count: u32,
+}
+
+pub struct Window {
+    pub post: Post,
+    client: Client,
+    /// Onde ficam as preferências.
+    home: String,
+    pub letters: RefCell<Letters>,
+    keys: Keys,
+    pub settings: Settings,
+    pub theme: Theme,
+    pub desk: Option<Desk>,
+    /// Quanto a tela amplia, em 120 avos.
+    pub zoom: u32,
+    /// Sem contar a ampliação.
+    pub size: (i32, i32),
+    /// Se já se sabe o tamanho que o sistema deu à janela.
+    pub is_ready: bool,
+    pub is_active: bool,
+    pub is_wide: bool,
+    pub is_full: bool,
+    pub is_framed: bool,
+    pub is_over: bool,
+    pub is_dirty: bool,
+    pub wishes: VecDeque<Wish>,
+
+    pub field: Field,
+    /// Quanto o texto do campo já andou para caber.
+    pub slid: f32,
+    typed: Instant,
+    /// O que estava escrito na última busca.
+    asked: String,
+    pub kind: Option<Kind>,
+    parts: Parts,
+    pub query: Query,
+    without: Vec<String>,
+    trail: Trail,
+    lost: Option<Lost>,
+    pub is_starred: bool,
+
+    pub view: Arc<View>,
+    serial: u64,
+    /// Quanto a lista já rolou, em pontos, para baixo e para o lado.
+    pub top: f64,
+    pub left: i32,
+    /// A largura de todas as colunas juntas.
+    pub whole: i32,
+    pub choice: Choice,
+    said: Option<(String, Instant)>,
+
+    pub places: Places,
+    focus: Focus,
+    pub hover: Spot,
+    pub pressed: Spot,
+    mouse: (f32, f32),
+    over: Option<Layer>,
+    cursor: Option<Cursor>,
+    /// Onde, dentro do que se arrasta, o mouse o pegou.
+    grab: f32,
+    click: Option<Click>,
+    held: Held,
+    repeat: Option<(u32, Instant)>,
+    pace: (u32, u32),
+    /// O Alt foi apertado e nada mais, o que leva aos menus quando ele é solto.
+    is_alt_alone: bool,
+    /// O título em que o teclado está, sem nenhum menu aberto.
+    title_at: Option<usize>,
+
+    pub menus: Vec<Popup>,
+    /// Os menus que precisam ser desenhados.
+    pub stale: Vec<bool>,
+    source: Source,
+    has_menu_keys: bool,
+    linger: Option<(Instant, Layer)>,
+    pub panel: Option<Panel>,
+}
+
+impl State for Window {
+    fn state(&self, command: Command) -> (bool, bool) {
+        let settings = &self.settings;
+        match command {
+            Command::Act(_) => (!self.choice.is_empty(), false),
+            Command::SelectAll | Command::Invert => (self.view.total > 0, false),
+            Command::Only(kind) => (true, self.kind == kind),
+            Command::Limit(what, at) => {
+                let term = menu::limit(text(), what, at).1;
+                (true, terms::says(&self.asked, what, term))
+            }
+            Command::Repeated => (
+                true,
+                terms::says(&self.asked, What::Repeated, text().repeated.1),
+            ),
+            Command::Compare(manner) => (true, settings.manners.has(manner)),
+            Command::KeepHistory => (true, settings.keeps_history),
+            Command::ClearHistory => (!history::load(&self.home).is_empty(), false),
+            Command::AddFavorite => (self.favorite().is_some(), false),
+            Command::Favorite(at) => {
+                let all = favorites::load(&self.home).unwrap_or_default();
+                let now = self.favorite();
+                let is_now = |this: &Favorite| now.as_ref().is_some_and(|now| now.is_same(this));
+                (true, all.get(at).is_some_and(is_now))
+            }
+            Command::Sort(order) => (true, settings.order == order),
+            Command::Descending(is_down) => (true, settings.is_descending == is_down),
+            Command::Show(column) => (true, self.is_shown(column)),
+            Command::FilterBar => (true, settings.has_filters),
+            Command::FullScreen => (true, self.is_full),
+            Command::Type(typing) => (self.field.suits(typing), false),
+            Command::Colors(theme) => (true, self.theme == theme),
+            Command::Text(Zoom::Larger) => (next_size(settings.text, true).is_some(), false),
+            Command::Text(Zoom::Smaller) => (next_size(settings.text, false).is_some(), false),
+            Command::Text(Zoom::Normal) => (settings.text != NORMAL, false),
+            _ => (true, false),
+        }
+    }
+
+    fn history(&self) -> Vec<String> {
+        history::load(&self.home)
+    }
+}
+
+impl Window {
+    /// Já sai com a primeira busca pedida, para a resposta chegar enquanto a janela abre.
+    pub fn new(client: Client, post: Post, home: String, settings: Settings) -> io::Result<Self> {
+        let mut this = Self {
+            post,
+            client,
+            letters: RefCell::new(Letters::open(FONTS)?),
+            keys: Keys::new(),
+            theme: Theme::read(&home),
+            desk: None,
+            zoom: 120,
+            size: settings.size,
+            is_ready: false,
+            is_active: true,
+            is_wide: false,
+            is_full: false,
+            is_framed: false,
+            is_over: false,
+            is_dirty: true,
+            wishes: VecDeque::new(),
+            field: Field::default(),
+            slid: 0.0,
+            typed: Instant::now(),
+            asked: String::new(),
+            kind: None,
+            parts: Parts::default(),
+            query: Query::read("", &Calendar::now(Habits::current())),
+            without: lists::excluded(&home).unwrap_or_default(),
+            trail: Trail::default(),
+            lost: None,
+            is_starred: false,
+            view: Arc::default(),
+            serial: 0,
+            top: 0.0,
+            left: 0,
+            whole: 0,
+            choice: Choice::default(),
+            said: None,
+            places: Places::default(),
+            focus: Focus::Field,
+            hover: Spot::Nothing,
+            pressed: Spot::Nothing,
+            mouse: (0.0, 0.0),
+            over: None,
+            cursor: None,
+            grab: 0.0,
+            click: None,
+            held: Held::default(),
+            repeat: None,
+            pace: (25, 600),
+            is_alt_alone: false,
+            title_at: None,
+            menus: Vec::new(),
+            stale: Vec::new(),
+            source: Source::Other,
+            has_menu_keys: false,
+            linger: None,
+            panel: None,
+            settings,
+            home,
+        };
+        this.search();
+        Ok(this)
+    }
+
+    // A busca.
+
+    fn search(&mut self) {
+        self.said = None;
+        let text = self.field.text.clone();
+        if self.asked != text {
+            // O resultado que está na tela ainda é o do texto anterior.
+            let left = self.trail.typed(&text, self.has_results(), Instant::now());
+            self.remember(left);
+            self.asked.clone_from(&text);
+            self.wishes.push_back(Wish::Title(caption(&text)));
+        }
+        self.check_star();
+        let manners = self.settings.manners;
+        let habits = Habits::current();
+        self.parts = divide(&text, manners, &Calendar::now(habits));
+        let search = Search {
+            text: self.parts.rest.clone(),
+            kind: self.kind,
+            order: self.settings.order,
+            descending: self.settings.is_descending,
+            manners,
+            habits,
+            without: self.without.clone(),
+            ..Search::default()
+        };
+        // O que pede para abrir os arquivos ainda não tem resposta aqui, e mostrar o resto como se fosse ela enganaria.
+        let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some();
+        self.serial = self.client.search_part(search, is_partial);
+        self.is_dirty = true;
+    }
+
+    pub fn caption(&self) -> String {
+        caption(&self.asked)
+    }
+
+    fn remember(&mut self, search: Option<String>) {
+        if let Some(search) = search
+            && self.settings.keeps_history
+        {
+            history::add(&self.home, &search);
+        }
+    }
+
+    /// Se o que está na tela é o resultado do que está no campo, e não está vazio.
+    fn has_results(&self) -> bool {
+        let view = &self.view;
+        view.status == Status::Ready && view.serial == self.serial && view.total > 0
+    }
+
+    /// Troca o texto do campo, com o cursor no fim, e busca.
+    fn write(&mut self, text: &str) {
+        self.field.write(text);
+        self.focus = Focus::Field;
+        self.wrote();
+    }
+
+    /// O campo mudou, ou o cursor dele andou.
+    fn wrote(&mut self) {
+        self.typed = Instant::now();
+        self.slide_field();
+        self.is_dirty = true;
+        if self.field.text != self.asked {
+            self.search();
+        }
+    }
+
+    fn favorite(&self) -> Option<Favorite> {
+        Favorite::new(&self.asked, self.kind)
+    }
+
+    fn check_star(&mut self) {
+        let now = self.favorite();
+        self.is_starred = now.is_some_and(|now| {
+            let all = favorites::load(&self.home).unwrap_or_default();
+            all.iter().any(|old| old.is_same(&now))
+        });
+    }
+
+    fn star(&mut self) {
+        let Some(now) = self.favorite() else {
+            return;
+        };
+        let t = text();
+        match favorites::toggle(&self.home, &now, &mut self.lost) {
+            Ok(Change::Full) => {
+                let most = line::number(favorites::MOST as u64);
+                let body = t.full_favorites_body.replace('*', &most);
+                self.tell(t.full_favorites, &body);
+            }
+            Ok(_) => {}
+            Err(_) => self.say(t.failed.to_owned()),
+        }
+        self.check_star();
+        self.is_dirty = true;
+    }
+
+    /// Chegou resposta do serviço.
+    pub fn arrived(&mut self) {
+        let view = self.client.view();
+        let old = self.view.clone();
+        let is_new = old.serial != view.serial;
+        if self.choice.is_early(&old, &view) {
+            return;
+        }
+        // Uma busca pela metade não mostra nada: o rodapé diria um número que não responde ao que se pediu.
+        let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some();
+        self.view = if is_partial {
+            Arc::new(view.emptied())
+        } else {
+            view
+        };
+        if is_new {
+            if self.view.serial == self.serial {
+                let calendar = Calendar::now(Habits::current());
+                let manners = self.settings.manners;
+                self.query = Query::read_as(&self.parts.rest, manners, &calendar);
+            }
+            self.choice.forget();
+            self.top = 0.0;
+        } else if old.list != self.view.list {
+            let view = self.view.clone();
+            if self.choice.follow(&view) {
+                self.settle();
+            } else if view.status == Status::Ready {
+                self.choice.only = self.only();
+                self.client.moved(view.list, self.choice.now.clone());
+            }
+        }
+        self.hold();
+        self.is_dirty = true;
+    }
+
+    /// Segura a rolagem dentro da lista.
+    pub fn hold(&mut self) {
+        let whole = f64::from(self.view.total) * f64::from(self.row());
+        let most = (whole - f64::from(self.places.list.h)).max(0.0);
+        self.top = self.top.clamp(0.0, most);
+    }
+
+    /// Pede as linhas que vão aparecer, se ainda não estão aqui.
+    pub fn need(&mut self) {
+        let seen = roll::visible(self.top, self.places.list.h, self.row());
+        self.fetch(seen);
+    }
+
+    fn fetch(&mut self, range: std::ops::Range<u32>) {
+        let end = range.end.min(self.view.total);
+        let has = |at: u32| self.view.row(at).is_some();
+        if range.start >= end || (has(range.start) && has(end - 1)) {
+            return;
+        }
+        let view = self.client.rows(range, PATIENCE);
+        // Outra lista entra pela porta de sempre, que cuida da escolha.
+        if view.serial == self.view.serial && view.list == self.view.list {
+            self.view = view;
+        }
+    }
+
+    /// Por que a lista está vazia.
+    pub fn explanation(&self) -> String {
+        let t = text();
+        let not_understood = |term: &str| t.unclear.replace('#', "F1").replace('*', term);
+        match self.view.status {
+            Status::Starting => String::new(),
+            Status::Offline => t.offline.to_owned(),
+            Status::Busy => t.busy.to_owned(),
+            Status::Ready if self.view.serial != self.serial => String::new(),
+            Status::Ready if let Some(term) = self.query.unclear() => not_understood(term),
+            Status::Ready if let Some(term) = &self.parts.unclear => {
+                if self.parts.is_mixed {
+                    t.mixed.replace('*', term)
+                } else {
+                    not_understood(term)
+                }
+            }
+            Status::Ready if self.parts.wants.is_some() => t.no_inside.to_owned(),
+            Status::Ready if self.kind.is_some() => {
+                t.nothing_in.replace('*', &menu::filter_name(t, self.kind))
+            }
+            Status::Ready => t.nothing.to_owned(),
+        }
+    }
+
+    /// O que o rodapé diz.
+    pub fn note(&self) -> String {
+        if let Some((line, _)) = &self.said {
+            return line.clone();
+        }
+        let view = &self.view;
+        let many = self.choice.now.items.len();
+        match view.status {
+            Status::Ready if many > 1 && view.revision == self.choice.revision => {
+                line::summary_of_chosen(many, view.total, view.chosen_space)
+            }
+            Status::Ready => line::summary(view.total, view.space),
+            _ => String::new(),
+        }
+    }
+
+    fn say(&mut self, line: String) {
+        self.said = Some((line, Instant::now()));
+        self.is_dirty = true;
+    }
+
+    fn tell(&mut self, title: &str, body: &str) {
+        self.show_panel(Panel::tell(title, body));
+    }
+
+    fn show_panel(&mut self, panel: Panel) {
+        self.close_menus();
+        self.panel = Some(panel);
+        self.hover = Spot::Nothing;
+        self.is_dirty = true;
+    }
+
+    // A escolha.
+
+    /// Conta ao serviço o que a pessoa acabou de escolher.
+    fn settle(&mut self) {
+        if !std::mem::take(&mut self.choice.is_new) {
+            return;
+        }
+        self.said = None;
+        self.is_dirty = true;
+        if self.choice.is_broken_up() {
+            self.choice.forget();
+        }
+        self.choice.only = self.only();
+        if self.choice.is_empty() && self.choice.revision == 0 {
+            return;
+        }
+        let (serial, list) = (self.view.serial, self.view.list);
+        self.choice.revision = self.client.choose(serial, list, self.choice.now.clone());
+    }
+
+    /// O item escolhido, se for um só, mesmo que esteja longe do pedaço da lista que a tela mostra.
+    fn only(&mut self) -> Option<(u32, Row)> {
+        let at = self.choice.now.items.only()?;
+        self.fetch(at..at + 1);
+        Some((at, self.view.row(at)?.clone()))
+    }
+
+    /// Os itens escolhidos, inteiros. Os que sumiram do disco ficam de fora. Sem nenhum, diz por quê.
+    fn chosen_rows(&mut self) -> Option<Vec<Row>> {
+        let items = &self.choice.now.items;
+        if let Some((at, row)) = &self.choice.only
+            && items.only() == Some(*at)
+        {
+            return Some(vec![row.clone()]);
+        }
+        let t = text();
+        if items.is_empty() {
+            return None;
+        }
+        if items.len() > MOST {
+            let body = t.too_many_body.replace('*', &line::number(MOST.into()));
+            self.tell(t.too_many, &body);
+            return None;
+        }
+        let rows = self.client.take(self.view.list, items, WAIT);
+        let rows = rows.filter(|rows| !rows.is_empty());
+        if rows.is_none() {
+            self.say(t.gone.to_owned());
+        }
+        rows
+    }
+
+    /// Rola o necessário para um item aparecer inteiro.
+    fn reveal(&mut self, at: u32) {
+        let (row, high) = (f64::from(self.row()), f64::from(self.places.list.h));
+        let y = f64::from(at) * row;
+        self.top = self.top.clamp((y + row - high).max(0.0), y.max(0.0));
+        self.hold();
+    }
+
+    fn walk(&mut self, by: i64) {
+        let Some(to) = choice::next(self.choice.now.focus, by, self.view.total) else {
+            return;
+        };
+        self.choice.walk(to, self.held);
+        self.reveal(to);
+        self.settle();
+    }
+
+    // Os comandos.
+
+    fn act(&mut self, action: Action) {
+        let Some(rows) = self.chosen_rows() else {
+            return;
+        };
+        match actions::doubt(action, &rows) {
+            Some(question) => self.show_panel(Panel::ask(question, action, rows)),
+            None => self.go(action, rows),
+        }
+    }
+
+    /// Faz, já sem perguntar.
+    fn go(&mut self, action: Action, rows: Vec<Row>) {
+        let search = self.trail.used();
+        self.remember(search);
+        if let Some(clip) = actions::clip(action, &rows, self.settings.shown) {
+            return self.wishes.push_back(Wish::Copy(clip));
+        }
+        match action {
+            Action::Open => {
+                for row in &rows {
+                    actions::open(row.path(), &self.post);
+                }
+            }
+            Action::Reveal => {
+                let left = match &mut self.desk {
+                    Some(desk) => desk.reveal(rows),
+                    None => Some(Told::Unrevealed(rows)),
+                };
+                left.into_iter().for_each(|told| self.hear(told));
+            }
+            Action::Properties => {
+                let left = match &mut self.desk {
+                    Some(desk) => desk.explain(rows),
+                    None => Some(Told::Unexplained(rows)),
+                };
+                left.into_iter().for_each(|told| self.hear(told));
+            }
+            Action::Terminal if !actions::terminal(&rows[0], &self.post) => {
+                self.say(text().no_terminal.to_owned());
+            }
+            _ => {}
+        }
+    }
+
+    /// O que veio do resto da área de trabalho.
+    fn hear(&mut self, told: Told) {
+        match told {
+            Told::Dark(is_dark) => {
+                self.is_dirty |= self.settings.is_dark != is_dark;
+                self.settings.is_dark = is_dark;
+                self.stale.fill(true);
+            }
+            // Sem quem mostre o item, abrir a pasta dele é o mais perto disso.
+            Told::Unrevealed(rows) => {
+                for folder in actions::folders(&rows) {
+                    let folder = if folder.is_empty() { b"/" } else { folder };
+                    actions::open(folder.to_vec(), &self.post);
+                }
+            }
+            Told::Unexplained(rows) => match &rows[..] {
+                [row] => self.tell(&line::shown(&row.name), &actions::about(row)),
+                rows => {
+                    let space = rows.iter().map(|row| row.size).sum();
+                    let line = line::summary(rows.len() as u32, space);
+                    self.tell(&plain(text().properties), &line);
+                }
+            },
+        }
+    }
+
+    /// Lê o que o resto da área de trabalho mandou.
+    pub fn listen(&mut self) {
+        let Some(desk) = &mut self.desk else {
+            return;
+        };
+        let all = match desk.read() {
+            Ok(all) => all,
+            Err(_) => {
+                let left = desk.leftovers();
+                self.desk = None;
+                left
+            }
+        };
+        all.into_iter().for_each(|told| self.hear(told));
+    }
+
+    fn only_kind(&mut self, kind: Option<Kind>) {
+        if self.kind != kind {
+            self.kind = kind;
+            self.search();
+        }
+    }
+
+    fn sort_by(&mut self, order: Order, is_descending: bool) {
+        (self.settings.order, self.settings.is_descending) = (order, is_descending);
+        self.search();
+    }
+
+    /// Troca o que o campo diz sobre o tamanho ou a data, e deixa o cursor pronto para continuar a busca.
+    fn limit(&mut self, what: What, term: &str) {
+        let mut text = terms::replaced(&self.asked, what, term);
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        self.write(&text);
+    }
+
+    fn zoom_text(&mut self, how: Zoom) {
+        let old = self.settings.text;
+        let new = match how {
+            Zoom::Larger => next_size(old, true),
+            Zoom::Smaller => next_size(old, false),
+            Zoom::Normal => Some(NORMAL),
+        };
+        let Some(new) = new.filter(|new| *new != old) else {
+            return;
+        };
+        // Um tamanho ou uma data que coube na coluna continua cabendo. O nome e a pasta dividem o que sobra.
+        for (at, wide) in self.settings.widths.iter_mut().enumerate().skip(2) {
+            debug_assert!(at < COLUMNS);
+            *wide = (*wide * new as i32 + old as i32 / 2) / old as i32;
+        }
+        let first = self.top / f64::from(self.row());
+        self.settings.text = new;
+        self.top = first * f64::from(self.row());
+        self.is_dirty = true;
+    }
+
+    pub fn run(&mut self, command: Command) {
+        self.is_dirty = true;
+        let t = text();
+        match command {
+            Command::Act(action) => self.act(action),
+            Command::SelectAll | Command::Invert => {
+                // Com uma busca a caminho, o que está na tela ainda é da anterior.
+                if self.view.total > 0 && self.view.serial == self.serial {
+                    match command {
+                        Command::SelectAll => self.choice.all(self.view.total),
+                        _ => self.choice.invert(self.view.total),
+                    }
+                    self.focus = Focus::List;
+                    self.settle();
+                }
+            }
+            Command::Only(kind) => self.only_kind(kind),
+            Command::Limit(what, at) => self.limit(what, menu::limit(t, what, at).1),
+            Command::Repeated => {
+                let (what, term) = (What::Repeated, t.repeated.1);
+                let is_on = terms::says(&self.asked, what, term);
+                self.limit(what, if is_on { "" } else { term });
+            }
+            Command::Compare(manner) => {
+                self.settings.manners = self.settings.manners.toggled(manner);
+                self.search();
+                let word = t.manners_on[manner as usize];
+                if self.settings.manners.has(manner) {
+                    self.say(word.to_owned());
+                }
+            }
+            Command::Again(at) => {
+                if let Some(search) = history::load(&self.home).get(at) {
+                    self.write(search);
+                }
+            }
+            Command::KeepHistory => self.settings.keeps_history = !self.settings.keeps_history,
+            Command::ClearHistory => history::clear(&self.home),
+            Command::AddFavorite | Command::RemoveFavorite => self.star(),
+            Command::Favorite(at) => {
+                let all = favorites::load(&self.home).unwrap_or_default();
+                if let Some(this) = all.into_iter().nth(at) {
+                    self.kind = this.kind;
+                    self.field.write(&this.search);
+                    self.focus = Focus::Field;
+                    self.slide_field();
+                    self.search();
+                }
+            }
+            Command::Sort(order) => self.sort_by(order, order.starts_descending()),
+            Command::Descending(is_down) => self.sort_by(self.settings.order, is_down),
+            Command::Show(column) => self.settings.shown ^= 1 << column,
+            Command::FilterBar => self.settings.has_filters = !self.settings.has_filters,
+            Command::FullScreen => {
+                let deed = if self.is_full {
+                    Deed::Unfill
+                } else {
+                    Deed::Fill
+                };
+                self.wishes.push_back(Wish::Act(deed));
+            }
+            Command::Search => self.go_to_field(),
+            Command::Help => self.show_panel(Panel::help()),
+            Command::About => self.show_panel(Panel::about()),
+            Command::NewWindow => actions::another(&self.post),
+            Command::Exit => self.is_over = true,
+            Command::Type(typing) => self.edit(typing),
+            Command::Colors(theme) => {
+                self.theme = theme;
+                if theme.write(&self.home).is_err() {
+                    self.say(t.failed.to_owned());
+                }
+            }
+            Command::Text(how) => self.zoom_text(how),
+        }
+    }
+
+    fn go_to_field(&mut self) {
+        self.focus = Focus::Field;
+        self.field.mark_all();
+        self.wrote();
+    }
+
+    fn edit(&mut self, typing: Typing) {
+        self.focus = Focus::Field;
+        let copied = self.field.chosen().to_owned();
+        match typing {
+            Typing::Undo => self.field.undo(),
+            Typing::Cut | Typing::Copy if copied.is_empty() => return,
+            Typing::Cut | Typing::Copy => {
+                self.wishes.push_back(Wish::Copy(Clip {
+                    text: copied,
+                    ..Clip::default()
+                }));
+                if typing == Typing::Cut {
+                    self.field.put("");
+                }
+            }
+            Typing::Paste => return self.wishes.push_back(Wish::Paste),
+            Typing::Clear => self.field.put(""),
+            Typing::All => self.field.mark_all(),
+        }
+        self.wrote();
+    }
+
+    // O laço.
+
+    pub fn is_lit(&self) -> bool {
+        let quiet = self.typed.elapsed();
+        quiet > BLINKS || (quiet.as_millis() / BLINK.as_millis()).is_multiple_of(2)
+    }
+
+    pub fn take(&mut self, news: News) {
+        match news {
+            News::Size(0, w, h) => {
+                self.size = (w.max(1), h.max(1));
+                (self.is_ready, self.is_dirty) = (true, true);
+                if !self.is_wide && !self.is_full {
+                    self.settings.size = self.size;
+                }
+            }
+            News::Size(layer, w, h) => {
+                let room = (self.px(w), self.px(h));
+                if let Some(popup) = self.menus.get_mut(layer - 1) {
+                    popup.room = room;
+                    popup.follow(self.zoom);
+                    self.stale[layer - 1] = true;
+                }
+            }
+            News::Zoom(zoom) => {
+                self.zoom = zoom;
+                self.close_menus();
+                self.is_dirty = true;
+            }
+            News::Framed(is_framed) => {
+                self.is_framed = is_framed;
+                self.is_dirty = true;
+            }
+            News::State {
+                is_active,
+                is_wide,
+                is_full,
+            } => {
+                (self.is_active, self.is_wide, self.is_full) = (is_active, is_wide, is_full);
+                self.settings.is_wide = is_wide;
+                self.typed = Instant::now();
+                self.is_dirty = true;
+            }
+            News::Close => self.is_over = true,
+            News::Lost(0) => self.is_dirty = true,
+            News::Lost(layer) => {
+                if let Some(stale) = self.stale.get_mut(layer - 1) {
+                    *stale = true;
+                }
+            }
+            News::Point(layer, x, y) => self.moved(layer, x, y),
+            News::Leave => self.left(),
+            News::Press(button) => self.press(button),
+            News::Release(button) => self.release(button),
+            News::Wheel(lines) => self.wheel(lines),
+            News::Slide(lines) => self.slide(lines),
+            News::Board(board) => self.keys.learn(board),
+            News::Hold(held) => {
+                self.keys.hold(held);
+                let (ctrl, shift) = self.keys.held();
+                self.held = Held { ctrl, shift };
+            }
+            News::Pace(rate, delay) => self.pace = (rate, delay),
+            News::Key { key, is_down: true } => {
+                self.repeat = None;
+                if self.pace.0 > 0 && self.keys.repeats(key) {
+                    let wait = Duration::from_millis(self.pace.1.into());
+                    self.repeat = Some((key, Instant::now() + wait));
+                }
+                self.key(key);
+            }
+            News::Key { key, .. } => {
+                if self.repeat.is_some_and(|(held, _)| held == key) {
+                    self.repeat = None;
+                }
+                if std::mem::take(&mut self.is_alt_alone)
+                    && self.menus.is_empty()
+                    && self.panel.is_none()
+                    && !self.places.bar.is_empty()
+                {
+                    self.title_at = Some(0);
+                    self.is_dirty = true;
+                }
+            }
+            News::Unheard => (self.repeat, self.is_alt_alone) = (None, false),
+            News::Dismissed => self.close_menus(),
+            News::Pasted(text) => {
+                self.focus = Focus::Field;
+                self.field.put(&text);
+                self.wrote();
+            }
+            News::Unopened(name) => self.say(text().unopened.replace('*', &name)),
+        }
+    }
+
+    /// Quanto dá para dormir até a próxima coisa que acontece sozinha.
+    pub fn rest(&self) -> Option<Duration> {
+        let now = Instant::now();
+        let quiet = now - self.typed;
+        let blinks = self.has_focus(Focus::Field) && self.menus.is_empty() && quiet < BLINKS;
+        let blink = blinks.then(|| {
+            let passed = quiet.as_millis() % BLINK.as_millis();
+            BLINK - Duration::from_millis(passed as u64)
+        });
+        let until = |at: Instant| at.saturating_duration_since(now);
+        [
+            blink,
+            self.repeat.map(|(_, at)| until(at)),
+            self.linger.map(|(at, _)| until(at)),
+            self.said.as_ref().map(|(_, at)| until(*at + SAID_FOR)),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// O que já passou da hora. `is_idle` diz que nada mais acordou a janela, e então foi o cursor piscando.
+    pub fn tick(&mut self, is_idle: bool) {
+        let now = Instant::now();
+        self.is_dirty |= is_idle;
+        if let Some((key, at)) = self.repeat
+            && at <= now
+        {
+            let pace = Duration::from_millis(u64::from(1000 / self.pace.0.max(1)));
+            self.repeat = Some((key, now + pace));
+            self.key(key);
+        }
+        if let Some((at, layer)) = self.linger
+            && at <= now
+        {
+            self.lingered(layer);
+        }
+        if self
+            .said
+            .as_ref()
+            .is_some_and(|(_, at)| *at + SAID_FOR <= now)
+        {
+            self.said = None;
+            self.is_dirty = true;
+        }
+    }
+
+    /// Guarda o que vale para a próxima vez.
+    pub fn finish(&mut self) {
+        let has_results = self.has_results();
+        let left = self.trail.closed(has_results, Instant::now());
+        self.remember(left);
+        self.settings.save(&self.home);
+    }
+
+    /// Se o que está na tela já é a resposta da última busca.
+    pub fn is_answered(&self) -> bool {
+        self.view.status == Status::Ready && self.view.serial == self.serial
+    }
+}
+
+/// A letra de quem não escolheu outra é a do sistema, e o Fontconfig sabe qual é.
+const FONTS: &str = "system-ui";

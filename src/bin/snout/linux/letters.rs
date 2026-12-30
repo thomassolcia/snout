@@ -1,11 +1,13 @@
 //! As letras: o fontconfig diz em que arquivo está a fonte, o HarfBuzz escolhe e posiciona os desenhos e o FreeType os pinta. São as mesmas três bibliotecas que o GTK usa, chamadas sem nada no meio.
 
-use crate::canvas::Canvas;
+use super::canvas::{Area, Canvas};
+use super::popup::px;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
 use std::io;
 use std::ops::Range;
 use std::ptr::{null, null_mut};
+use std::sync::Mutex;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -153,9 +155,13 @@ const LIGHT: i32 = 1 << 16;
 const RENDER: i32 = 1 << 2;
 const GRAY: u8 = 2;
 
+/// Soltar a lista de fontes enquanto outra thread procura nela derruba o programa. A janela tem uma thread só para isto, mas os testes têm várias.
+static LIST: Mutex<()> = Mutex::new(());
+
 /// O arquivo da fonte `family` que tem `letter`, e qual das que estão dentro dele.
 fn find(family: &str, letter: Option<char>) -> Option<(CString, c_long)> {
     let family = CString::new(family).ok()?;
+    let _list = LIST.lock();
     // SAFETY: os objetos são criados e soltos aqui, e o caminho é copiado antes de soltar quem o guarda.
     unsafe {
         let pattern = FcNameParse(family.as_ptr());
@@ -233,11 +239,30 @@ impl Run {
     }
 }
 
+/// O peso da letra.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Style {
+    #[default]
+    Plain,
+    Strong,
+}
+
+/// A letra comum numa tela a 100%, em pixels. As outras são uma fração dela, em `design`.
+const LETTER: i32 = 13;
+/// Os desenhos prontos ocupam no máximo isto. Uma lista com muitos alfabetos, vista em vários tamanhos, passaria do que o resto do programa inteiro gasta.
+const MOST_INK: usize = 512 << 10;
+
+pub fn letter(zoom: u32, (up, down): (i32, i32)) -> i32 {
+    px(zoom, LETTER * up) / down
+}
+
 pub struct Letters {
     library: *mut c_void,
     buffer: *mut c_void,
     family: String,
     fonts: Vec<Font>,
+    /// A forte, que só é aberta quando alguém a usa.
+    strong: Option<usize>,
     /// A fonte que tem cada letra que falta na principal. Procurar custa caro e o resultado não muda.
     others: HashMap<char, usize>,
     glyphs: HashMap<(usize, i32, u32, u8), Glyph>,
@@ -257,14 +282,17 @@ impl Letters {
             buffer: unsafe { hb_buffer_create() },
             family: family.to_owned(),
             fonts: Vec::new(),
+            strong: None,
             others: HashMap::new(),
             glyphs: HashMap::new(),
             ink: Vec::new(),
         };
         let first = find(family, None).and_then(|path| letters.load(path));
         // A lista de todas as fontes do computador só volta para a memória se faltar uma letra.
-        // SAFETY: nada do fontconfig ficou guardado.
+        let list = LIST.lock();
+        // SAFETY: nada do fontconfig ficou guardado, e ninguém mais está nele.
         unsafe { FcFini() };
+        drop(list);
         first.map(|_| letters).ok_or(io::ErrorKind::NotFound.into())
     }
 
@@ -303,11 +331,11 @@ impl Letters {
         }
     }
 
-    fn font_of(&mut self, letter: char) -> usize {
-        // SAFETY: a primeira fonte está sempre aberta.
-        if unsafe { FT_Get_Char_Index(self.fonts[0].face, letter as _) } != 0 || letter.is_control()
-        {
-            return 0;
+    fn font_of(&mut self, letter: char, main: usize) -> usize {
+        // SAFETY: a fonte está aberta.
+        let has = unsafe { FT_Get_Char_Index(self.fonts[main].face, letter as _) } != 0;
+        if has || letter.is_control() {
+            return main;
         }
         if let Some(font) = self.others.get(&letter) {
             return *font;
@@ -327,14 +355,37 @@ impl Letters {
         (whole(sizes.ascender), whole(-sizes.descender))
     }
 
+    /// A linha de base de um texto no meio da altura de `area`.
+    pub fn base(&mut self, area: Area, size: i32) -> i32 {
+        let (up, down) = self.heights(size);
+        area.y + (area.h - up - down) / 2 + up
+    }
+
+    fn strong(&mut self) -> usize {
+        if let Some(font) = self.strong {
+            return font;
+        }
+        let found = find(&format!("{}:semibold", self.family), None);
+        let font = found.and_then(|path| self.load(path)).unwrap_or(0);
+        *self.strong.insert(font)
+    }
+
     pub fn measure(&mut self, text: &str, size: i32) -> Run {
+        self.measure_as(text, size, Style::Plain)
+    }
+
+    pub fn measure_as(&mut self, text: &str, size: i32, style: Style) -> Run {
+        let main = match style {
+            Style::Plain => 0,
+            Style::Strong => self.strong(),
+        };
         let mut run = Run::default();
         let mut start = 0;
         while start < text.len() {
             let mut letters = text[start..].char_indices();
-            let font = self.font_of(letters.next().unwrap().1);
+            let font = self.font_of(letters.next().unwrap().1, main);
             // Um espaço ou um acento solto não troca de fonte no meio da palavra.
-            let end = letters.find(|(_, c)| !c.is_whitespace() && self.font_of(*c) != font);
+            let end = letters.find(|(_, c)| !c.is_whitespace() && self.font_of(*c, main) != font);
             let end = end.map_or(text.len(), |(at, _)| start + at);
             self.shape(text, start..end, font, size, &mut run);
             start = end;
@@ -377,6 +428,10 @@ impl Letters {
         (x, y): (f32, i32),
         color: impl Fn(usize) -> u32,
     ) {
+        if self.ink.len() > MOST_INK {
+            self.ink.clear();
+            self.glyphs.clear();
+        }
         for piece in &run.pieces {
             let pen = (x * 64.0) as i32 + piece.x;
             // Quatro posições dentro do ponto bastam para o espaço entre as letras parecer igual.
@@ -437,17 +492,41 @@ impl Letters {
 
     /// O maior começo de `text` que cabe em `wide`, com as reticências, e quanto dele sobrou.
     pub fn fit(&mut self, text: &str, size: i32, wide: f32) -> (Run, usize) {
-        let run = self.measure(text, size);
+        self.fit_as(text, size, wide, Style::Plain)
+    }
+
+    pub fn fit_as(&mut self, text: &str, size: i32, wide: f32, style: Style) -> (Run, usize) {
+        let run = self.measure_as(text, size, style);
         if run.wide() <= wide {
             return (run, text.len());
         }
-        let room = wide - self.measure("…", size).wide();
+        let room = wide - self.measure_as("…", size, style).wide();
         let ends = text.char_indices().map(|(at, _)| at);
         let end = ends
             .take_while(|at| run.at(*at) <= room)
             .last()
             .unwrap_or(0);
-        (self.measure(&format!("{}…", &text[..end]), size), end)
+        let shown = format!("{}…", &text[..end]);
+        (self.measure_as(&shown, size, style), end)
+    }
+
+    /// O texto em linhas que cabem em `wide`, quebrado entre as palavras. As quebras que ele já tem ficam.
+    pub fn wrap(&mut self, text: &str, size: i32, wide: f32) -> Vec<String> {
+        let mut out = Vec::new();
+        for whole in text.lines() {
+            let mut line = String::new();
+            for word in whole.split_inclusive(' ') {
+                let longer = format!("{line}{word}");
+                if !line.is_empty() && self.measure(longer.trim_end(), size).wide() > wide {
+                    out.push(line.trim_end().to_owned());
+                    line = word.to_owned();
+                } else {
+                    line = longer;
+                }
+            }
+            out.push(line.trim_end().to_owned());
+        }
+        out
     }
 }
 
