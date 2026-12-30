@@ -5,6 +5,8 @@
 mod door;
 mod http;
 mod page;
+#[cfg(any(unix, test))]
+mod stretch;
 mod system;
 
 use crate::calendar::Calendar;

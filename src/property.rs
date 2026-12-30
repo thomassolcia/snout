@@ -3,7 +3,7 @@
 //! No Windows quem lê é o sistema de propriedades dele, o mesmo das colunas do Explorer. Ele chama os leitores que cada programa instalou, então isto só roda num processo preso, que pode cair. No Linux quem lê é [`crate::media`], no mesmo processo à parte. Uma propriedade é pedida pelo nome que ela tem no Windows, como `System.Image.HorizontalSize`, e as que são daqui começam por `Snout.`.
 
 #[cfg(any(unix, test))]
-mod hash;
+pub(crate) mod hash;
 mod sums;
 #[cfg(windows)]
 mod system;

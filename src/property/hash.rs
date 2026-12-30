@@ -3,7 +3,12 @@
 use super::*;
 use std::io;
 
-const BLOCK: usize = 64;
+pub const BLOCK: usize = 64;
+
+/// De onde o SHA-256 parte.
+pub const START: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
 
 /// As constantes do SHA-256, e as do MD5, que são a parte inteira do seno de cada número.
 const K: [u32; 64] = [
@@ -59,10 +64,7 @@ impl Hash {
             _ => Kind::Sha256,
         };
         let state = if kind == Kind::Sha256 {
-            [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-                0x5be0cd19,
-            ]
+            START
         } else {
             [
                 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0, 0, 0, 0,
@@ -180,7 +182,8 @@ fn sha1(state: &mut [u32; 8], block: &[u8; BLOCK]) {
     }
 }
 
-fn sha256(state: &mut [u32; 8], block: &[u8; BLOCK]) {
+/// Soma um bloco ao que já entrou na conta.
+pub fn sha256(state: &mut [u32; 8], block: &[u8; BLOCK]) {
     let mut words = [0u32; 64];
     for (word, raw) in words.iter_mut().zip(block.as_chunks::<4>().0) {
         *word = u32::from_be_bytes(*raw);
