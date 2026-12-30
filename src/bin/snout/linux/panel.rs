@@ -21,6 +21,8 @@ pub enum Answer {
     /// Escreve isto no campo de busca.
     Search(String),
     Go(Action, Vec<Row>),
+    /// Fica sem tecla para abrir o Snout.
+    Unbind,
 }
 
 enum What {
@@ -31,6 +33,12 @@ enum What {
         buttons: Vec<(String, Answer)>,
     },
     Help,
+    /// A combinação que abre o Snout, e o que se sabe dela.
+    Key {
+        shown: String,
+        notes: String,
+        has_one: bool,
+    },
 }
 
 /// Um texto já no lugar dele, contando do canto do painel.
@@ -60,6 +68,8 @@ pub struct Panel {
     lines: Vec<Line>,
     spots: Vec<Spot>,
     badge: Option<Area>,
+    /// O campo que mostra a combinação.
+    field: Option<Area>,
     /// O que o teclado está apontando, e se foi ele que apontou.
     at: usize,
     has_keys: bool,
@@ -97,6 +107,7 @@ impl Panel {
             lines: Vec::new(),
             spots: Vec::new(),
             badge: None,
+            field: None,
             at: 0,
             has_keys: false,
             top: 0,
@@ -115,6 +126,19 @@ impl Panel {
             body: body.to_owned(),
             buttons: vec![(text().close.to_owned(), Answer::Close)],
         })
+    }
+
+    /// `shown` é a combinação, ou nada se não houver nenhuma.
+    pub fn key(shown: Option<String>, notes: String) -> Self {
+        Self::new(What::Key {
+            has_one: shown.is_some(),
+            shown: shown.unwrap_or_else(|| text().key_none.to_owned()),
+            notes,
+        })
+    }
+
+    pub fn is_key(&self) -> bool {
+        matches!(self.what, What::Key { .. })
     }
 
     pub fn about() -> Self {
@@ -136,17 +160,18 @@ impl Panel {
     /// Põe cada coisa no lugar, para uma janela deste tamanho em pontos.
     pub fn lay(&mut self, (wide, high): (i32, i32), letters: &mut Letters, zoom: u32) {
         (self.lines, self.spots) = Default::default();
-        self.badge = None;
+        (self.badge, self.field) = (None, None);
         let s = |value: i32| px(zoom, value);
         let most = wide - s(MARGIN) * 2;
         let wide_wanted = match self.what {
             What::Help => HELP_WIDE,
-            What::Words { .. } => PANEL_SIZE.0,
+            What::Words { .. } | What::Key { .. } => PANEL_SIZE.0,
         };
         self.area.w = s(wide_wanted).min(most);
         let tall = match self.what {
             What::Help => self.lay_help(letters, zoom),
             What::Words { .. } => self.lay_words(letters, zoom),
+            What::Key { .. } => self.lay_key(letters, zoom),
         };
         let foot = s(BUTTON) + s(LARGE) + s(EDGE);
         self.whole = tall;
@@ -215,6 +240,45 @@ impl Panel {
         }
         self.put_buttons(buttons, letters, zoom);
         y.max(s(EDGE + BADGE)) + s(SMALL)
+    }
+
+    fn lay_key(&mut self, letters: &mut Letters, zoom: u32) -> i32 {
+        let t = text();
+        let s = |value: i32| px(zoom, value);
+        let What::Key {
+            shown,
+            notes,
+            has_one,
+        } = &self.what
+        else {
+            return 0;
+        };
+        let (shown, notes, has_one) = (shown.clone(), notes.clone(), *has_one);
+        let (left, wide) = (s(EDGE), self.area.w - s(EDGE) * 2);
+        let mut y = s(EDGE);
+        let title = Area::new(left, y, wide, s(HEAD));
+        self.put(
+            t.key_title.to_owned(),
+            title,
+            HEAD_TEXT,
+            Style::Strong,
+            false,
+        );
+        y += s(HEAD + SMALL);
+        let field = Area::new(left, y, wide, s(FIELD));
+        self.field = Some(field);
+        let inside = Area::new(left + s(MARGIN), y, wide - s(MARGIN) * 2, s(FIELD));
+        self.put(shown, inside, SCREEN_TEXT, Style::Plain, !has_one);
+        y += s(FIELD + SMALL);
+        for line in letters.wrap(&notes, letter(zoom, SCREEN_TEXT), wide as f32) {
+            let area = Area::new(left, y, wide, s(LINE));
+            self.put(line, area, SCREEN_TEXT, Style::Plain, true);
+            y += s(LINE);
+        }
+        let mut buttons = vec![(t.close.to_owned(), Answer::Close)];
+        buttons.extend(has_one.then(|| (t.key_none.to_owned(), Answer::Unbind)));
+        self.put_buttons(buttons, letters, zoom);
+        y + s(SMALL)
     }
 
     fn lay_help(&mut self, letters: &mut Letters, zoom: u32) -> i32 {
@@ -342,6 +406,23 @@ impl Panel {
         match &self.what {
             What::Words { title, body, .. } => (title, body),
             What::Help => (text().help_title, ""),
+            What::Key { notes, .. } => (text().key_title, notes),
+        }
+    }
+
+    /// A combinação que está no campo.
+    pub fn combo(&self) -> Option<(&str, Area)> {
+        match (&self.what, self.field) {
+            (What::Key { shown, .. }, Some(field)) => Some((shown, self.moved(field))),
+            _ => None,
+        }
+    }
+
+    fn moved(&self, area: Area) -> Area {
+        Area {
+            x: self.area.x + area.x,
+            y: self.area.y + area.y - self.top,
+            ..area
         }
     }
 
@@ -390,11 +471,11 @@ impl Panel {
             h: self.room - b.hair(),
             ..inside
         };
-        let moved = |area: Area| Area {
-            x: self.area.x + area.x,
-            y: self.area.y + area.y - self.top,
-            ..area
-        };
+        let moved = |area: Area| self.moved(area);
+        if let Some(field) = self.field.map(moved) {
+            // Ele ouve o teclado o tempo todo, e o traço diz isso.
+            b.field(field, true);
+        }
         if let Some(badge) = self.badge.map(moved) {
             signs::icon(&mut b.canvas, (badge.x, badge.y), badge.w, None);
         }

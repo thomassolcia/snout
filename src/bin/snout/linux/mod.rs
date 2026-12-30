@@ -3,30 +3,35 @@
 mod actions;
 mod arrow;
 mod brush;
-#[expect(dead_code, reason = "o ícone vai usar o resto")]
 mod bus;
 mod canvas;
 mod choice;
+mod combo;
 mod desk;
 mod field;
 mod glance;
+mod gnome;
 mod keys;
 mod letters;
 mod line;
 mod makers;
 mod menu;
+mod outside;
 mod panel;
 mod pictures;
 mod png;
 mod popup;
+mod portal;
 mod roll;
 mod screen;
 mod settings;
 mod sheet;
 mod signs;
 mod trash;
+mod tray;
 mod view;
 mod voice;
+mod wait;
 mod watch;
 mod wayland;
 mod window;
@@ -34,6 +39,7 @@ mod wire;
 mod x11;
 
 use desk::Desk;
+use outside::Outside;
 use screen::{News, Post, Screen};
 use settings::Settings;
 use snout::client::Client;
@@ -44,6 +50,19 @@ use std::os::fd::RawFd;
 use voice::Voice;
 use watch::Watch;
 use window::{Window, Wish};
+
+/// O nome do Snout para o resto da área de trabalho. É também o do arquivo que o põe no menu de programas, e é por ele que a janela ganha o ícone.
+const APP: &str = "io.github.thomassolcia.Snout";
+const APP_PATH: &str = "/io/github/thomassolcia/Snout";
+/// O que é só entre um Snout e outro.
+const APP_FACE: &str = "io.github.thomassolcia.Snout";
+/// O nome de quem espera a tecla e mostra o ícone.
+const WAITER: &str = "io.github.thomassolcia.Snout.Wait";
+/// O aviso para todas as janelas fecharem.
+const QUIT: &str = "Quit";
+/// Traz a janela que já está aberta, ou abre uma.
+const CALL: &str = "--call";
+const WAIT: &str = "--wait";
 
 /// O Wayland, se a sessão for dele, ou o X. O `SNOUT_TELA=x11` escolhe à mão, para comparar os dois na mesma sessão.
 fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
@@ -62,7 +81,7 @@ fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
     Ok(Box::new(x11::open(post.clone(), size, is_wide)?))
 }
 
-fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) {
+fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
     match wish {
         Wish::Title(title) => screen.title(&title),
         Wish::Cursor(cursor) => screen.cursor(cursor),
@@ -72,7 +91,11 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) {
         Wish::Copy(clip) => screen.copy(clip),
         Wish::Paste => screen.paste(),
         Wish::Away(rows, is_forever) => trash::away(rows, is_forever, post),
+        Wish::Rise(token) => return screen.rise(token),
+        Wish::Outside(swap) => outside::change(shelf::home(), swap, post),
+        Wish::Wake => outside::wake(),
     }
+    Ok(())
 }
 
 /// Desenha o que mudou. O que o sistema ainda não deixa desenhar fica para a próxima volta.
@@ -131,9 +154,15 @@ fn speak(voice: &mut Option<Voice>, window: &mut Window) {
 }
 
 pub fn run() -> io::Result<()> {
+    match std::env::args().nth(1).as_deref() {
+        Some(WAIT) => return wait::run(),
+        Some(CALL) if wait::call() => return Ok(()),
+        _ => {}
+    }
     snout::memory::share_one_heap();
     let (post, letters) = Post::new()?;
     let home = shelf::home();
+    let needs_waiter = Outside::load(&home).needs_waiter();
     let settings = Settings::load(&home);
     let mut screen = connect(&post, &settings)?;
     let screen = &mut *screen;
@@ -144,11 +173,14 @@ pub fn run() -> io::Result<()> {
     let mut window = Window::new(client, post.clone(), home, settings)?;
     let mut watch = Watch::default();
     window.desk = Desk::open();
+    if needs_waiter && let Some(desk) = &mut window.desk {
+        desk.seek_waiter();
+    }
     let mut voice: Option<Voice> = None;
     let mut news = Vec::new();
     while !window.is_over {
         while let Some(wish) = window.wishes.pop_front() {
-            grant(wish, screen, &post);
+            grant(wish, screen, &post)?;
         }
         paint(&mut window, screen, &mut watch)?;
         screen.flush()?;

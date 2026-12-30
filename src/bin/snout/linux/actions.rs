@@ -253,6 +253,8 @@ fn table(rows: &[Row], shown: u32) -> String {
 fn launch(mut command: Command, post: &Post, name: String) -> io::Result<()> {
     command.stdin(Stdio::null()).stdout(Stdio::null());
     command.stderr(Stdio::null()).process_group(0);
+    // A senha que nos pôs na frente era só nossa.
+    command.env_remove("XDG_ACTIVATION_TOKEN");
     let mut child = command.spawn()?;
     let post = post.clone();
     // Alguém precisa esperar por ele, senão o processo morto fica na lista do sistema.

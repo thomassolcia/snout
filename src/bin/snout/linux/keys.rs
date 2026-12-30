@@ -76,6 +76,8 @@ pub struct Pressed {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
+    /// A tecla do Windows, que no Linux se chama Super.
+    pub logo: bool,
 }
 
 /// O desenho do teclado que veio num arquivo dividido com outros programas. A posição de leitura dele pode estar em qualquer lugar.
@@ -158,6 +160,7 @@ impl Keys {
         unsafe {
             let sym = xkb_state_key_get_one_sym(self.state, key + 8);
             let ((ctrl, shift), alt) = (self.held(), self.is_on(c"Mod1"));
+            let logo = self.is_on(c"Mod4");
             if self.accents.is_null() && (DEAD.contains(&sym) || sym == COMPOSE) {
                 let names = ["LC_ALL", "LC_CTYPE", "LANG"];
                 let locale = names.iter().find_map(|n| std::env::var(n).ok());
@@ -189,9 +192,9 @@ impl Keys {
             }
             let raw = &out[..(len.max(0) as usize).min(63)];
             let text = String::from_utf8_lossy(raw).into_owned();
-            let is_text = !ctrl && !alt && !text.chars().any(char::is_control);
+            let is_text = !ctrl && !alt && !logo && !text.chars().any(char::is_control);
             Some(Pressed {
-                sym: if ctrl || alt {
+                sym: if ctrl || alt || logo {
                     self.latin(key + 8, sym)
                 } else {
                     sym
@@ -200,6 +203,7 @@ impl Keys {
                 ctrl,
                 shift,
                 alt,
+                logo,
             })
         }
     }

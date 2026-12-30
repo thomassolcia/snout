@@ -1,5 +1,6 @@
 //! A janela no Wayland. Os números dos pedidos e dos avisos são os da ordem em que eles aparecem na descrição de cada protocolo.
 
+use super::APP;
 use super::arrow;
 use super::canvas::Area;
 use super::screen::{Board, Button, Clip, Cursor, Deed, Layer, News, Post, Screen, Side, form};
@@ -23,6 +24,7 @@ struct Offers {
     viewporter: u32,
     fractions: u32,
     clips: u32,
+    activation: u32,
 }
 
 struct Page {
@@ -83,6 +85,9 @@ pub struct Wayland {
     steps: Option<f32>,
     /// Se a janela nasce maximizada.
     is_wide: bool,
+    title: String,
+    /// A senha que quem abriu o programa deixou, para a janela já nascer na frente das outras.
+    token: Option<String>,
 }
 
 /// Da primeira resposta até a janela existir passam só alguns avisos. Quem não tem o básico é recusado aqui, para a pessoa poder ser atendida pelo X11.
@@ -129,6 +134,8 @@ impl Wayland {
             clip: Clip::default(),
             steps: None,
             is_wide,
+            title: "Snout".to_owned(),
+            token: std::env::var("XDG_ACTIVATION_TOKEN").ok(),
         }
     }
 
@@ -144,8 +151,8 @@ impl Wayland {
         };
         let (wire, offers, main) = (&mut self.wire, &self.offers, &mut self.layers[0]);
         main.role = wire.make(main.shell, 1, &[]);
-        wire.send(main.role, 2, &[S("Snout")]);
-        wire.send(main.role, 3, &[S("snout")]);
+        wire.send(main.role, 2, &[S(&self.title)]);
+        wire.send(main.role, 3, &[S(APP)]);
         wire.send(main.role, 8, &[I(LEAST_SIZE.0), I(LEAST_SIZE.1)]);
         if self.is_wide {
             wire.send(main.role, 9, &[]);
@@ -158,9 +165,6 @@ impl Wayland {
             wire.send(self.decoration, 1, &[U(2)]);
         }
         wire.send(main.id, 6, &[]);
-        if offers.clips != 0 && offers.seat != 0 {
-            self.clips = wire.make(offers.clips, 1, &[U(offers.seat)]);
-        }
         Ok(())
     }
 
@@ -219,6 +223,7 @@ impl Wayland {
             "wp_viewporter" => (&mut offers.viewporter, 1),
             "wp_fractional_scale_manager_v1" => (&mut offers.fractions, 1),
             "wl_data_device_manager" => (&mut offers.clips, 3),
+            "xdg_activation_v1" => (&mut offers.activation, 1),
             _ => return,
         };
         if *place == 0 {
@@ -244,6 +249,10 @@ impl Wayland {
             (id, 0) if id == self.end => {
                 self.end = 0;
                 self.build()?;
+                let offers = &self.offers;
+                if offers.clips != 0 && offers.seat != 0 {
+                    self.clips = self.wire.make(offers.clips, 1, &[U(offers.seat)]);
+                }
             }
             (id, 0) if id == self.offers.base => {
                 let serial = event.u();
@@ -314,6 +323,7 @@ impl Wayland {
                     }
                     let states = states.as_chunks::<4>().0.iter().map(|s| s[0]);
                     let has = |wanted: u8| states.clone().any(|state| state == wanted);
+                    self.is_wide = has(1);
                     news.push(News::State {
                         is_active: has(4),
                         is_wide: has(1),
@@ -561,10 +571,18 @@ impl Screen for Wayland {
         wire.send(surface.id, 9, &[I(0), I(0), I(w), I(h)]);
         surface.frame = wire.make(surface.id, 3, &[]);
         wire.send(surface.id, 6, &[]);
+        // Antes de a janela aparecer não haveria o que pôr na frente.
+        if let Some(token) = self
+            .token
+            .take_if(|_| layer == 0 && self.offers.activation != 0)
+        {
+            wire.send(self.offers.activation, 2, &[S(&token), U(surface.id)]);
+        }
         wire.flush()
     }
 
     fn title(&mut self, title: &str) {
+        title.clone_into(&mut self.title);
         self.wire.send(self.layers[0].role, 2, &[S(title)]);
     }
 
@@ -732,6 +750,21 @@ impl Screen for Wayland {
             }
         }
         self.drop_surface(surface);
+    }
+
+    /// Sem a senha, o Wayland não deixa um programa se pôr na frente. Uma janela nova, sim, então a nossa sai e entra de novo, no espaço de trabalho em que a pessoa está.
+    fn rise(&mut self, token: Option<String>) -> io::Result<()> {
+        if let Some(token) = token.filter(|_| self.offers.activation != 0) {
+            let id = self.layers[0].id;
+            self.wire
+                .send(self.offers.activation, 2, &[S(&token), U(id)]);
+            return Ok(());
+        }
+        let size = self.layers[0].size;
+        self.vanish();
+        self.layers[0].next = size;
+        (self.over, self.cursor) = (None, None);
+        self.build()
     }
 }
 

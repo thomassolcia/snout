@@ -4,6 +4,7 @@ use super::super::screen::Board;
 use super::*;
 use crate::lists::TestKey;
 
+mod combo;
 mod grid;
 mod heard;
 mod naming;

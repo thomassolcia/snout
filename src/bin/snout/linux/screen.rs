@@ -1,6 +1,7 @@
 //! O que a janela pede ao sistema e o que ela ouve dele, igual no Wayland e no X11. Quem cuida de cada um está em `wayland.rs` e em `x11.rs`.
 
 use super::canvas::Area;
+use super::outside::{Report, Swap};
 use super::trash::Outcome;
 use std::io;
 use std::os::fd::{OwnedFd, RawFd};
@@ -114,6 +115,8 @@ pub enum News {
     Unopened(String),
     /// Os itens que a pessoa mandou excluir já foram, ou não deu.
     Away(Outcome),
+    /// O que deu a troca do ícone ou da tecla que abre o Snout.
+    Outside(Swap, Report),
     /// Ficaram prontas miniaturas da grade, ou o arquivo do painel.
     Pictured,
     /// Quantas linhas a roda ou o touchpad andou para o lado.
@@ -190,6 +193,8 @@ pub trait Screen {
     fn is_owner(&self) -> bool;
     /// Tira a janela da tela sem sair do programa.
     fn vanish(&mut self);
+    /// Põe a janela na frente das outras. O `token` é a senha do ambiente para isso, que nem todos dão.
+    fn rise(&mut self, token: Option<String>) -> io::Result<()>;
     /// Se já há notícias lidas esperando, e então não é hora de dormir.
     fn is_waiting(&self) -> bool {
         false

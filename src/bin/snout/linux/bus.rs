@@ -415,6 +415,8 @@ pub struct Bus {
     last: u32,
     is_in: bool,
     is_gentle: bool,
+    /// O endereço que o barramento deu a esta conexão, como `:1.20`. Vazio até ele contar.
+    pub address: String,
 }
 
 const DBUS: (&str, &str, &str) = (
@@ -450,6 +452,7 @@ impl Bus {
             last: 0,
             is_in: false,
             is_gentle: false,
+            address: String::new(),
         };
         bus.call(DBUS, "Hello", vec![])?;
         Ok(bus)
@@ -470,6 +473,7 @@ impl Bus {
             last: 0,
             is_in: true,
             is_gentle: false,
+            address: String::new(),
         }
     }
 
@@ -581,10 +585,14 @@ impl Bus {
         Ok(())
     }
 
-    /// Tenta ficar com um nome, para os outros nos acharem por ele.
-    pub fn own(&mut self, name: &str) -> io::Result<u32> {
-        const NO_QUEUE: u32 = 4;
-        self.call(DBUS, "RequestName", vec![name.into(), Uint(NO_QUEUE)])
+    /// Pede um nome, para os outros nos acharem por ele. `how` diz se dá para tomá-lo de outro, e zero é entrar na fila.
+    pub fn own(&mut self, name: &str, how: u32) -> io::Result<u32> {
+        self.call(DBUS, "RequestName", vec![name.into(), Uint(how)])
+    }
+
+    /// Devolve um nome.
+    pub fn disown(&mut self, name: &str) -> io::Result<u32> {
+        self.call(DBUS, "ReleaseName", vec![name.into()])
     }
 
     /// Lê o que já chegou. Só espera se não houver nada.
@@ -619,7 +627,14 @@ impl Bus {
                 break;
             }
             // Uma mensagem que não se entende é de outro, e as seguintes continuam valendo.
-            out.extend(Message::read(&self.input[..len]));
+            let message = Message::read(&self.input[..len]);
+            if let Some(one) = &message
+                && one.member == "NameAcquired"
+                && one.text(0).starts_with(':')
+            {
+                self.address = one.text(0).to_owned();
+            }
+            out.extend(message);
             self.input.drain(..len);
         }
         Ok(out)

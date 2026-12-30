@@ -520,16 +520,7 @@ impl Window {
         let places = &self.places;
         let area = places.field;
         let has_focus = self.has_focus(Focus::Field);
-        b.round(area, ROUND, p.field);
-        b.outline(area, ROUND, HAIR, p.line);
-        if has_focus {
-            // O traço de baixo acompanha os cantos do campo.
-            let thick = b.px(THICK);
-            let line = Area::new(area.x, area.below() - thick, area.w, thick);
-            let clip = std::mem::replace(&mut b.canvas.clip, line);
-            b.round(area, ROUND, p.accent);
-            b.canvas.clip = clip;
-        }
+        b.field(area, has_focus);
         let lens = Area::new(area.x + b.px(MARGIN), area.y, b.px(SYMBOL), area.h);
         b.sign(lens, SYMBOL, SEARCH, p.muted);
 

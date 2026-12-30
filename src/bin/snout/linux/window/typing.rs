@@ -3,7 +3,7 @@
 use super::*;
 
 /// Os números das teclas que não são letras, os mesmos em todo teclado.
-pub(super) mod sym {
+pub(in super::super) mod sym {
     pub const BACK: u32 = 0xFF08;
     pub const TAB: u32 = 0xFF09;
     pub const ENTER: u32 = 0xFF0D;
@@ -95,6 +95,9 @@ impl Window {
     }
 
     pub(super) fn key_in_panel(&mut self, key: &Pressed) {
+        if self.panel.as_ref().is_some_and(Panel::is_key) && self.key_in_combo(key) {
+            return;
+        }
         let Some(panel) = &mut self.panel else { return };
         match key.sym {
             sym::ESC => self.panel = None,

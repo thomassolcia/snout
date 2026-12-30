@@ -1,5 +1,6 @@
 //! O que a janela sabe e o que cada notícia muda nela. O que ela quer do sistema sai como uma lista de pedidos, e por isso tudo aqui funciona também sem tela nenhuma, que é como os testes a usam.
 
+mod combo;
 mod grid;
 mod menus;
 mod mouse;
@@ -19,6 +20,7 @@ use super::keys::{Keys, Pressed};
 use super::letters::Letters;
 use super::line::{self, COLUMNS};
 use super::menu::{self, Action, Command, ORDER_OF, State, Zoom};
+use super::outside::{Outside, Swap};
 use super::panel::{Answer, Panel};
 use super::pictures::Pictures;
 use super::png::Picture;
@@ -26,6 +28,7 @@ use super::popup::{Mark, Piece, Popup, Then, shown};
 use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, edge};
 use super::settings::{NORMAL, Settings, next_size};
 use super::view::{Places, caption};
+use super::wait::Called;
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::history::{self, Trail};
 use crate::thumbs::Thumbs;
@@ -62,6 +65,8 @@ const BLINKS: Duration = Duration::from_secs(10);
 const SAID_FOR: Duration = Duration::from_secs(6);
 /// Quanto o mouse precisa parar numa linha para o submenu dela abrir. Sem isso não daria para ir até ele na diagonal.
 const LINGER: Duration = Duration::from_millis(220);
+/// O tempo para o ambiente pôr a janela na frente depois de receber a senha.
+const RISE: Duration = Duration::from_millis(250);
 const DOUBLE: Duration = Duration::from_millis(400);
 
 /// O que a janela pede ao sistema.
@@ -77,6 +82,12 @@ pub enum Wish {
     Paste,
     /// Exclui, e o segundo diz se é de vez.
     Away(Vec<Row>, bool),
+    /// Põe a janela na frente das outras, com a senha do ambiente para isso.
+    Rise(Option<String>),
+    /// Troca o que há fora da janela: o ícone e a tecla.
+    Outside(Swap),
+    /// Abre quem espera a tecla e mostra o ícone.
+    Wake,
 }
 
 /// Quem recebe as teclas.
@@ -212,6 +223,8 @@ pub struct Window {
     click: Option<Click>,
     held: Held,
     repeat: Option<(u32, Instant)>,
+    /// Até quando esperar que o ambiente ponha a janela na frente.
+    rising: Option<Instant>,
     pace: (u32, u32),
     /// O Alt foi apertado e nada mais, o que leva aos menus quando ele é solto.
     is_alt_alone: bool,
@@ -279,6 +292,7 @@ impl State for Window {
             Command::Text(Zoom::Larger) => (next_size(settings.text, true).is_some(), false),
             Command::Text(Zoom::Smaller) => (next_size(settings.text, false).is_some(), false),
             Command::Text(Zoom::Normal) => (settings.text != NORMAL, false),
+            Command::Icon => (true, Outside::load(&self.home).has_icon),
             _ => (true, false),
         }
     }
@@ -343,6 +357,7 @@ impl Window {
             click: None,
             held: Held::default(),
             repeat: None,
+            rising: None,
             pace: (25, 600),
             is_alt_alone: false,
             title_at: None,
@@ -739,6 +754,15 @@ impl Window {
                 self.stale.fill(true);
             }
             Told::Reader(address) => self.reader = address,
+            Told::Called(Called::Rise(token)) => {
+                self.close_menus();
+                // Há ambiente que recebe a senha e só marca a janela como urgente.
+                let may_fail = token.is_some() && !self.is_active;
+                self.rising = may_fail.then(|| Instant::now() + RISE);
+                self.wishes.push_back(Wish::Rise(token));
+            }
+            Told::Called(Called::Quit) => self.take(News::Close),
+            Told::Alone => self.wishes.push_back(Wish::Wake),
             // Sem quem mostre o item, abrir a pasta dele é o mais perto disso.
             Told::Unrevealed(rows) => {
                 for folder in actions::folders(&rows) {
@@ -889,6 +913,11 @@ impl Window {
                 }
             }
             Command::Text(how) => self.zoom_text(how),
+            Command::Icon => {
+                let has_icon = Outside::load(&self.home).has_icon;
+                self.wishes.push_back(Wish::Outside(Swap::Icon(!has_icon)));
+            }
+            Command::HotKey => self.open_combo(),
         }
     }
 
@@ -970,6 +999,7 @@ impl Window {
             } => {
                 (self.is_active, self.is_wide, self.is_full) = (is_active, is_wide, is_full);
                 self.settings.is_wide = is_wide;
+                self.rising = self.rising.filter(|_| !is_active);
                 self.typed = Instant::now();
                 self.is_dirty = true;
                 if !is_active && self.menus.is_empty() {
@@ -980,6 +1010,7 @@ impl Window {
                 self.end_naming(true);
                 self.is_over = true;
             }
+            News::Outside(swap, report) => self.swapped(swap, report),
             News::Lost(0) => self.is_dirty = true,
             News::Lost(layer) => {
                 if let Some(stale) = self.stale.get_mut(layer - 1) {
@@ -1045,6 +1076,7 @@ impl Window {
         [
             blink,
             self.repeat.map(|(_, at)| until(at)),
+            self.rising.map(until),
             self.linger.map(|(at, _)| until(at)),
             self.said.as_ref().map(|(_, at)| until(*at + SAID_FOR)),
             self.tip.and_then(|tip| tip.due()).map(until),
@@ -1065,6 +1097,10 @@ impl Window {
             let pace = Duration::from_millis(u64::from(1000 / self.pace.0.max(1)));
             self.repeat = Some((key, now + pace));
             self.key(key);
+        }
+        if self.rising.is_some_and(|at| at <= now) {
+            self.rising = None;
+            self.wishes.push_back(Wish::Rise(None));
         }
         if let Some((at, layer)) = self.linger
             && at <= now

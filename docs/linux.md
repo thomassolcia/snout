@@ -66,6 +66,23 @@ O que se copia no Linux continua com quem copiou, e não com o sistema. Se a jan
 
 Com as miniaturas na tela a memória só dela vai de 0,9 para 1,3 MB nas médias e até 2,3 nas enormes. Trocando de arquivo com o painel aberto ela ficou em 1,9, com picos de 4,9 enquanto uma imagem é lida, e volta a 0,9 na lista.
 
+### A tecla e o ícone
+
+Em Exibir > Janela dá para escolher uma combinação que abre o Snout de qualquer lugar, mesmo fechado, e ligar o ícone perto do relógio. Se já houver uma janela aberta, ela vem para a frente em vez de abrir outra.
+
+No Linux cada ambiente trata uma tecla dessas de um jeito, e o Snout segue o de cada um:
+
+| | Quem guarda a tecla | Espera por ela |
+|---|---|---|
+| GNOME | o próprio GNOME, e ela aparece nas Configurações | ninguém |
+| KDE no Wayland | o KDE, depois de perguntar numa tela dele | um processo do Snout |
+| X11, em qualquer ambiente | o Snout | um processo do Snout |
+| sway e outros sem essa parte | a pessoa, num atalho para `snout --call` | ninguém |
+
+No sway, a linha do arquivo de configuração é `bindsym Ctrl+Alt+s exec snout --call`.
+
+O processo que espera não tem janela e ocupa 0,4 MB só dele, ou de 1,1 a 2,3 MB com a parte dele nas bibliotecas. Ele também é quem mostra o ícone, e só existe para quem ligou uma das duas coisas. Quem não usa nenhuma continua sem nada rodando com a janela fechada.
+
 ## Medidas
 
 Em 30/12/2026, num Ubuntu 26.04 dentro do Windows (WSL 2, num Ryzen 7 9800X3D), com 1.038.182 itens. Quase todos são arquivos vazios com os nomes, os tamanhos e as datas de um Windows em uso, para a conta ser parecida com a de [lá](medidas.md). Num computador só com Linux os tempos de disco vão ser outros.
@@ -88,11 +105,13 @@ Com esse mesmo disco, a lista do Snout e a do `find` foram iguais, item por item
 
 ## Limites
 
-A janela já busca, filtra, ordena, abre, mostra na pasta, mostra miniaturas e a prévia, copia e recorta arquivos, exclui e troca o nome, guarda o histórico e os favoritos e muda de tema com o sistema. O que a do Windows tem e esta ainda não: renomear vários de uma vez, ícone perto do relógio e tecla global, abas, árvore de pastas, Opções, organizar os favoritos, arrastar arquivos e o retângulo de seleção.
+A janela já busca, filtra, ordena, abre, mostra na pasta, mostra miniaturas e a prévia, copia e recorta arquivos, exclui e troca o nome, guarda o histórico e os favoritos e muda de tema com o sistema. O que a do Windows tem e esta ainda não: renomear vários de uma vez, abas, árvore de pastas, Opções, organizar os favoritos, arrastar arquivos e o retângulo de seleção.
 
 Também não escreve em línguas que montam a letra em várias teclas numa janelinha à parte, como o chinês e o japonês, e o texto da direita para a esquerda misturado com o nosso pode sair na ordem errada.
 
 A miniatura depende dos programas que o sistema tem. Um tipo que nenhum deles conhece fica com o símbolo, e sem o bubblewrap só aparecem as que já estavam prontas. No painel, um PDF mostra só a primeira página, e um vídeo não diz quanto dura.
+
+O ícone precisa de uma barra que mostre ícones. A do KDE e a do Ubuntu mostram; o GNOME puro só com a extensão AppIndicator. Na barra do sway o clique funciona, mas o menu do botão direito não aparece, porque ela não desenha o menu de nenhum programa. Fechar a janela sempre fecha o Snout: guardá-la no ícone, como no Windows, ainda não existe aqui.
 
 Com o leitor de tela, passar o mouse sobre a janela não faz ele ler o que está embaixo, porque no Wayland um programa não sabe em que ponto da tela está. Pelo teclado, tudo é lido.
 
@@ -143,7 +162,9 @@ cargo build --release --bin snout --example rato
 bash examples/medir-janela.sh target/release /tmp/fotos
 ```
 
-Com telas dessas, a janela foi conferida nos gerenciadores do GNOME (Mutter), no sway, no Weston e no X11 com o Openbox: abrir, buscar, menus e submenus, copiar e colar com outros programas, mover, puxar as bordas, maximizar, esconder, tela cheia, colunas, tema claro e escuro e tela a 150%. Falta o KDE, e falta um computador só com Linux, com monitor e mouse de verdade.
+Com telas dessas, a janela foi conferida nos gerenciadores do GNOME (Mutter) e do KDE (KWin), no sway, no Weston e no X11 com o Openbox: abrir, buscar, menus e submenus, copiar e colar com outros programas, mover, puxar as bordas, maximizar, esconder, tela cheia, colunas, tema claro e escuro e tela a 150%. Falta um computador só com Linux, com monitor e mouse de verdade.
+
+A tecla foi conferida no GNOME Shell 50, no KWin 6.6 com o portal do KDE, no sway e no X11: escolher, trocar, desistir, ficar sem nenhuma, abrir com tudo fechado e trazer a janela de trás de outra. O ícone foi conferido na barra do GNOME, com a extensão do Ubuntu, e na do sway. Faltou vê-lo na barra do KDE, que não rodou aqui.
 
 A Lixeira foi conferida com o `gio`, a ferramenta do GNOME, que listou e devolveu o que o Snout excluiu, e com três discos à parte: um em ext4, um em FAT32 e um em que a conta não podia criar a Lixeira.
 
