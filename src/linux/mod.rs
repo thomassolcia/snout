@@ -3,6 +3,8 @@
 #[cfg(unix)]
 pub mod account;
 #[cfg(unix)]
+pub mod cage;
+#[cfg(unix)]
 pub mod files;
 pub mod mounts;
 pub mod notify;

@@ -1,7 +1,8 @@
 //! Quem faz as miniaturas: os programas que o sistema já tem para isso, os mesmos que o gerenciador de arquivos chama. Cada um diz, num arquivo em `share/thumbnailers`, que tipos conhece e como chamá-lo.
 //!
-//! Abrir um arquivo qualquer é o que há de mais arriscado numa janela que mostra o disco inteiro: um vídeo baixado e nunca aberto pode ter sido feito para atacar quem o lê. Por isso o programa roda numa caixa do bubblewrap em que só existem os programas do sistema, este arquivo e a pasta da resposta, sem rede. Sem o bubblewrap, nenhum é chamado.
+//! Ele roda na [caixa](snout::linux::cage), em que só há o arquivo e a pasta da resposta.
 
+use snout::linux::cage;
 use std::collections::HashMap;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs;
@@ -12,28 +13,16 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-const BOX: &str = "/usr/bin/bwrap";
 /// Um arquivo que demora mais que isto não vale a espera.
 const PATIENCE: i32 = 10_000;
 /// Uma miniatura não chega perto disto.
 const MOST: u64 = 16 << 20;
-
-/// O que há numa pasta do sistema além da `/usr`, e que alguns programas só acham assim.
-const ROOTS: [&str; 5] = ["/bin", "/lib", "/lib32", "/lib64", "/sbin"];
-const EXTRAS: [&str; 4] = [
-    "/etc/ld.so.cache",
-    "/etc/alternatives",
-    "/etc/fonts",
-    "/var/cache/fontconfig",
-];
 
 pub struct Makers {
     /// As palavras de cada comando.
     all: Vec<Vec<String>>,
     /// Quem cuida de cada extensão.
     of: HashMap<Vec<u8>, usize>,
-    /// O que se diz ao bubblewrap antes do arquivo.
-    walls: Vec<OsString>,
 }
 
 /// Uma linha do arquivo de quem faz miniaturas.
@@ -70,21 +59,6 @@ fn words(line: &str) -> Vec<String> {
     out
 }
 
-/// Onde está um programa do sistema. Os de fora da `/usr` não existem dentro da caixa.
-fn program(name: &str) -> Option<String> {
-    let is_ours = |path: &str| {
-        let is_in = path.starts_with("/usr/") || ROOTS.iter().any(|root| path.starts_with(root));
-        is_in && Path::new(path).is_file()
-    };
-    if name.contains('/') {
-        return is_ours(name).then(|| name.to_owned());
-    }
-    let folders = ["/usr/local/bin", "/usr/bin"].into_iter();
-    folders
-        .map(|folder| format!("{folder}/{name}"))
-        .find(|path| is_ours(path))
-}
-
 /// Onde os programas deixam o que é de todos, da pasta que mais vale para a que menos vale. A primeira é da pessoa.
 pub fn data_folders() -> Vec<PathBuf> {
     let of = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
@@ -116,13 +90,10 @@ impl Makers {
             );
             globs += &fs::read_to_string(folder.join("mime/globs2")).unwrap_or_default();
         }
-        if !Path::new(BOX).is_file() {
+        if !cage::is_here() {
             entries.clear();
         }
-        Self {
-            walls: walls(),
-            ..Self::read(&entries, &globs, program)
-        }
+        Self::read(&entries, &globs, cage::program)
     }
 
     /// `globs` diz de que tipo é cada extensão, da que mais vale para a que menos vale.
@@ -159,11 +130,7 @@ impl Makers {
                 of.entry(ending).or_insert(*maker);
             }
         }
-        Self {
-            all,
-            of,
-            walls: Vec::new(),
-        }
+        Self { all, of }
     }
 
     /// Faz uma de até `side` pontos e devolve o arquivo dela.
@@ -172,23 +139,20 @@ impl Makers {
         let line = &self.all[*self.of.get(ending)?];
         // Fora da extensão, o nome de verdade não interessa a quem está na caixa.
         let inside = format!("/tmp/in.{}", String::from_utf8_lossy(ending));
-        let mut call = Command::new(BOX);
-        call.args(&self.walls)
-            .args([
-                OsStr::new("--ro-bind"),
-                OsStr::from_bytes(path),
-                inside.as_ref(),
-            ])
-            .args([
-                OsStr::new("--bind"),
-                bench.0.as_os_str(),
-                "/tmp/out".as_ref(),
-            ])
-            .arg("--")
-            .args(line.iter().map(|word| filled(word, &inside, side)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        let mut call = walls();
+        call.args([
+            OsStr::new("--ro-bind"),
+            OsStr::from_bytes(path),
+            inside.as_ref(),
+        ])
+        .args([
+            OsStr::new("--bind"),
+            bench.0.as_os_str(),
+            "/tmp/out".as_ref(),
+        ])
+        .arg("--")
+        .args(line.iter().map(|word| filled(word, &inside, side)))
+        .stdout(Stdio::null());
         let is_done = run(call).unwrap_or(false);
         is_done.then(|| read(&bench.0.join(OUT)).ok()).flatten()
     }
@@ -236,48 +200,20 @@ fn filled(word: &str, inside: &str, side: i32) -> String {
     out
 }
 
-/// A caixa: os programas do sistema só para leitura, uma pasta temporária vazia e mais nada.
-fn walls() -> Vec<OsString> {
-    let mut out: Vec<OsString> = Vec::new();
-    let mut put = |words: &[&OsStr]| out.extend(words.iter().map(|word| (*word).to_owned()));
-    let word = OsStr::new;
-    for flag in [
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--clearenv",
-    ] {
-        put(&[word(flag)]);
-    }
-    put(&[word("--ro-bind"), word("/usr"), word("/usr")]);
-    for root in ROOTS {
-        match fs::read_link(root) {
-            Ok(to) => put(&[word("--symlink"), to.as_os_str(), word(root)]),
-            Err(_) => put(&[word("--ro-bind-try"), word(root), word(root)]),
-        }
-    }
-    for extra in EXTRAS {
-        put(&[word("--ro-bind-try"), word(extra), word(extra)]);
-    }
-    put(&["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"].map(word));
+/// A caixa, com o que só interessa a quem faz miniaturas.
+fn walls() -> Command {
+    let mut call = cage::new();
     // A lista dos formatos de vídeo, que o GStreamer levaria segundos para refazer a cada arquivo.
     if let Some(home) = std::env::home_dir() {
         let list = home.join(".cache/gstreamer-1.0");
-        put(&[
-            word("--ro-bind-try"),
+        call.args([
+            OsStr::new("--ro-bind-try"),
             list.as_os_str(),
-            word("/tmp/.cache/gstreamer-1.0"),
+            "/tmp/.cache/gstreamer-1.0".as_ref(),
         ]);
     }
-    for (name, value) in [
-        ("PATH", "/usr/local/bin:/usr/bin:/bin"),
-        ("HOME", "/tmp"),
-        ("GIO_USE_VFS", "local"),
-    ] {
-        put(&["--setenv", name, value].map(word));
-    }
-    put(&["--chdir", "/"].map(word));
-    out
+    call.args(["--setenv", "GIO_USE_VFS", "local"]);
+    call
 }
 
 /// Chama e espera, até o limite. Diz se deu certo.
@@ -368,20 +304,11 @@ pub mod tests {
         assert_eq!(line.join("|"), wanted);
     }
 
-    #[test]
-    fn programa_de_fora_do_sistema_nao_serve() {
-        assert_eq!(program("sh").as_deref(), Some("/usr/bin/sh"));
-        assert_eq!(program("/usr/bin/sh").as_deref(), Some("/usr/bin/sh"));
-        assert_eq!(program("/tmp/sh"), None);
-        assert_eq!(program("nao-existe-mesmo"), None);
-    }
-
     /// Quem chama um programa pelo caminho dele, para os testes não dependerem do que está instalado.
     pub fn only(ending: &str, line: &str) -> Makers {
         Makers {
             all: vec![words(line)],
             of: HashMap::from([(ending.as_bytes().to_vec(), 0)]),
-            walls: walls(),
         }
     }
 
@@ -395,10 +322,7 @@ pub mod tests {
 
     /// Só com a caixa de verdade dá para saber se ela isola.
     fn has_box() -> bool {
-        let can = Command::new(BOX)
-            .args(walls())
-            .args(["--", "/usr/bin/true"])
-            .status();
+        let can = walls().args(["--", "/usr/bin/true"]).status();
         let can = can.is_ok_and(|status| status.success());
         if !can {
             eprintln!("sem bubblewrap neste computador, e o teste não disse nada");

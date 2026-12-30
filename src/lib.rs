@@ -11,7 +11,6 @@ pub mod client;
 #[cfg(windows)]
 pub mod com;
 pub mod command;
-#[cfg(windows)]
 pub mod content;
 pub mod dates;
 pub mod design;
