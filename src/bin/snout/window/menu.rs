@@ -4,14 +4,15 @@
 
 use super::choice::Trouble;
 use super::grid::Look;
+use super::popup::{self, Mark, Piece};
 use super::{App, Column, send};
 use crate::actions::Action;
 use crate::favorites::{self, Favorite};
 use crate::history;
 use crate::shell::{self, ShellMenu};
+use snout::design::{SEARCH as LENS, STAR, sign};
 use snout::kind::Kind;
 use snout::panel::{Page, Panel};
-use snout::pipe::wide;
 use snout::protocol::Row;
 use snout::search::Order;
 use snout::setup::SETTINGS;
@@ -19,7 +20,7 @@ use snout::terms::{What, says};
 use snout::text::{Text, plain, text};
 use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush, DeleteObject};
 use windows_sys::Win32::System::Com::CoFreeUnusedLibrariesEx;
 use windows_sys::Win32::UI::Controls::{LVIR_LABEL, LVM_GETITEMRECT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_SHIFT};
@@ -362,12 +363,75 @@ fn shortcut(command: Command) -> &'static str {
     }
 }
 
-/// Os comandos que valem um por vez, e por isso ganham uma bolinha em vez de um visto.
-fn is_choice(command: Command) -> bool {
-    matches!(
-        command,
-        Only(_) | Limit(..) | Sort(_) | Descending(_) | As(_)
-    )
+/// Os comandos que valem um por vez ganham uma bolinha, e os que se liga e desliga, um visto.
+fn mark(command: Command) -> Mark {
+    match command {
+        Only(_) | Limit(..) | Sort(_) | Descending(_) | As(_) | Command::Favorite(_) => Mark::Dot,
+        Show(_) | FilterBar | OnTop | KeepHistory => Mark::Check,
+        _ => Mark::Never,
+    }
+}
+
+fn kind_symbol(kind: Option<Kind>) -> u16 {
+    match kind {
+        None => sign::EVERYTHING,
+        Some(Kind::Folder) => sign::FOLDER,
+        Some(Kind::Document) => sign::DOCUMENT,
+        Some(Kind::Picture) => sign::PICTURE,
+        Some(Kind::Video) => sign::VIDEO,
+        Some(Kind::Audio) => sign::AUDIO,
+        Some(Kind::Archive) => sign::ARCHIVE,
+        Some(Kind::Program) => sign::PROGRAM,
+        Some(Kind::Code) => sign::CODE,
+        Some(Kind::Other) => 0,
+    }
+}
+
+/// O símbolo de um comando, ou zero para os que ficam melhor só com o texto.
+fn symbol(command: Command) -> u16 {
+    match command {
+        Act(action) => match action {
+            Action::Open => sign::OPEN,
+            Action::OpenWith => sign::OPEN_WITH,
+            Action::Reveal => sign::REVEAL,
+            Action::Cut => sign::CUT,
+            Action::Copy => sign::COPY,
+            Action::CopyTo => sign::COPY_TO,
+            Action::MoveTo => sign::MOVE_TO,
+            Action::CopyName | Action::CopyPath => 0,
+            Action::Link => sign::LINK,
+            Action::Rename => sign::RENAME,
+            Action::Delete => sign::DELETE,
+            Action::Erase => sign::ERASE,
+            Action::Properties => sign::PROPERTIES,
+        },
+        SelectAll => sign::SELECT_ALL,
+        Only(kind) => kind_symbol(kind),
+        AddFavorite => STAR,
+        RemoveFavorite => sign::STAR_OFF,
+        Organize => sign::ORGANIZE,
+        As(Look::Details) => sign::DETAILS,
+        As(Look::Medium) => sign::MEDIUM,
+        As(Look::Large) => sign::LARGE,
+        As(Look::Huge) => sign::HUGE,
+        FilterBar => sign::FILTER,
+        OnTop => sign::PIN,
+        Search => LENS,
+        Help => sign::HELP,
+        About => sign::ABOUT,
+        Options => sign::OPTIONS,
+        Exit => sign::EXIT,
+        // O do favorito depende do filtro que ele guarda.
+        Invert
+        | Limit(..)
+        | Again(_)
+        | KeepHistory
+        | ClearHistory
+        | Command::Favorite(_)
+        | Sort(_)
+        | Descending(_)
+        | Show(_) => 0,
+    }
 }
 
 /// Uma busca como linha de menu, onde o `&` marcaria uma letra e uma linha comprida demais sairia da tela.
@@ -410,118 +474,144 @@ fn favorite_line(t: &Text, this: &Favorite) -> String {
         _ => title,
     }
 }
+
 fn clear(menu: HMENU) {
     // SAFETY: a chamada recusa um menu que não existe.
     unsafe { while RemoveMenu(menu, 0, MF_BYPOSITION) != 0 {} }
 }
-
-/// Uma linha apagada, no lugar das que o menu teria.
-fn insert_note(menu: HMENU, note: &str) {
-    insert(menu, MFT_STRING, 0, std::ptr::null_mut(), note);
-    // SAFETY: a linha é a que acabou de entrar.
-    unsafe {
-        let last = GetMenuItemCount(menu) - 1;
-        EnableMenuItem(menu, last as u32, MF_BYPOSITION | MF_GRAYED);
-    }
-}
-
-fn insert(menu: HMENU, kind: MENU_ITEM_TYPE, id: u32, sub: HMENU, label: &str) {
-    let mut label = wide(label);
-    let mut item = MENUITEMINFOW {
-        cbSize: size_of::<MENUITEMINFOW>() as u32,
-        fMask: MIIM_FTYPE | MIIM_ID | MIIM_STRING,
-        fType: kind,
-        wID: id,
-        dwTypeData: label.as_mut_ptr(),
-        ..Default::default()
-    };
-    if !sub.is_null() {
-        item.fMask |= MIIM_SUBMENU;
-        item.hSubMenu = sub;
-    }
-    if kind == MFT_SEPARATOR {
-        item.fMask = MIIM_FTYPE;
-    }
-    // SAFETY: o menu é nosso e o texto vive durante a chamada. O submenu passa a ser dele.
-    unsafe { InsertMenuItemW(menu, u32::MAX, 1, &item) };
-}
-
 impl App {
-    /// Monta a barra de cima, que fica na janela até o fim.
+    /// Monta a barra de cima. As linhas guardam o tamanho e o jeito de se desenhar, então ela é refeita quando muda o tema ou a escala do monitor.
     pub fn set_bar(&self) {
-        // SAFETY: os menus passam a ser da janela, que os destrói junto com ela.
+        // SAFETY: os menus passam a ser da janela, que os destrói junto com ela. A barra e o fundo antigos só saem depois de trocados.
         unsafe {
+            EndMenu();
+            popup::dress_frames(self.brush());
+            let back = CreateSolidBrush(self.palette.get().back);
+            let old_back = self.menu_back.replace(back);
             let bar = CreateMenu();
             for (title, entries) in text().bar.into_iter().zip(BAR) {
-                insert(bar, MFT_STRING, 0, self.popup(entries), title);
+                let title = Piece {
+                    label: title,
+                    sub: Some(self.popup(entries)),
+                    ..Piece::default()
+                };
+                title.add(bar, false);
             }
             self.stars.set(GetSubMenu(bar, FAVORITES_IN_BAR));
-            SetMenu(self.window, bar);
+            swap_bar(self.window, bar);
+            DeleteObject(old_back);
         }
     }
 
     fn popup(&self, entries: &[Entry]) -> HMENU {
+        let menu = self.bare(entries);
+        self.paper(menu);
+        menu
+    }
+
+    fn bare(&self, entries: &[Entry]) -> HMENU {
         // SAFETY: quem recebe o menu fica dono dele.
         let menu = unsafe { CreatePopupMenu() };
         self.fill_menu(menu, entries);
         menu
     }
 
+    /// Põe o nosso fundo atrás das linhas.
+    fn paper(&self, menu: HMENU) {
+        if self.palette.get().is_system {
+            return;
+        }
+        let info = MENUINFO {
+            cbSize: size_of::<MENUINFO>() as u32,
+            fMask: MIM_BACKGROUND,
+            hbrBack: self.menu_back.get(),
+            ..Default::default()
+        };
+        // SAFETY: a estrutura vive durante a chamada, e o fundo, até a barra ser refeita.
+        unsafe { SetMenuInfo(menu, &info) };
+    }
+
+    fn put(&self, menu: HMENU, piece: Piece) {
+        piece.add(menu, !self.palette.get().is_system);
+    }
+
+    /// Uma linha apagada, no lugar das que o menu teria.
+    fn put_note(&self, menu: HMENU, note: &str) {
+        let note = Piece {
+            label: note,
+            is_off: true,
+            ..Piece::default()
+        };
+        self.put(menu, note);
+    }
+
     fn fill_menu(&self, menu: HMENU, entries: &[Entry]) {
-        let none = std::ptr::null_mut();
+        let t = text();
         for entry in entries {
             match entry {
-                Line => insert(menu, MFT_SEPARATOR, 0, none, ""),
+                Line => self.put(menu, Piece::default()),
                 Item(command) => {
-                    let keys = shortcut(*command);
-                    let line = if keys.is_empty() {
-                        label(text(), *command).to_owned()
-                    } else {
-                        format!("{}\t{keys}", label(text(), *command))
+                    let (mut line, keys) = (label(t, *command).to_owned(), shortcut(*command));
+                    if !keys.is_empty() {
+                        line = format!("{line}\t{keys}");
+                    }
+                    let piece = Piece {
+                        label: &line,
+                        id: number(*command),
+                        symbol: symbol(*command),
+                        mark: mark(*command),
+                        ..Piece::default()
                     };
-                    let kind = if is_choice(*command) {
-                        MFT_RADIOCHECK
-                    } else {
-                        MFT_STRING
-                    };
-                    insert(menu, kind, number(*command), none, &line);
+                    self.put(menu, piece);
                 }
                 Sub(sub) => {
-                    let (title, inside) = match sub {
-                        Sub::Sort => (text().sort, self.popup(SORT)),
-                        Sub::Filter => (text().filter, self.popup(filters())),
-                        Sub::Size => (text().by_size, self.popup(SIZES)),
-                        Sub::Date => (text().by_date, self.popup(DATES)),
-                        Sub::History => {
-                            // Um submenu sem nada dentro o Windows nem abre.
-                            let inside = self.popup(&[Line]);
-                            self.past.set(inside);
-                            (text().history, inside)
-                        }
-                        Sub::Columns => (text().show_columns, self.popup(COLUMNS)),
-                        Sub::Looks => (text().show_as, self.popup(looks())),
-                        Sub::Windows => {
-                            let inside = self.popup(&[Line]);
-                            self.more.set(inside);
-                            (text().more, inside)
-                        }
+                    let (title, symbol, inside) = match sub {
+                        Sub::Sort => (t.sort, sign::SORT, SORT),
+                        Sub::Filter => (t.filter, sign::FILTER, filters()),
+                        Sub::Size => (t.by_size, sign::SIZE, SIZES),
+                        Sub::Date => (t.by_date, sign::DATE, DATES),
+                        // Um submenu sem nada dentro o Windows nem abre.
+                        Sub::History => (t.history, sign::HISTORY, &[Line][..]),
+                        Sub::Columns => (t.show_columns, 0, COLUMNS),
+                        Sub::Looks => (t.show_as, sign::VIEW, looks()),
+                        Sub::Windows => (t.more, sign::MORE, &[Line][..]),
                     };
-                    insert(menu, MFT_STRING, 0, inside, title);
+                    let inside = if *sub == Sub::Windows {
+                        // O que entra aqui é de outros programas, e continua com o desenho do Windows.
+                        self.bare(inside)
+                    } else {
+                        self.popup(inside)
+                    };
+                    match sub {
+                        Sub::History => self.past.set(inside),
+                        Sub::Windows => self.more.set(inside),
+                        _ => {}
+                    }
+                    let piece = Piece {
+                        label: title,
+                        sub: Some(inside),
+                        symbol,
+                        ..Piece::default()
+                    };
+                    self.put(menu, piece);
                 }
             }
         }
     }
-
     /// Põe no menu as buscas guardadas até agora, da mais nova para a mais velha.
     fn fill_past(&self, menu: HMENU) {
         clear(menu);
-        let none = std::ptr::null_mut();
         let searches = history::load(SETTINGS);
         for (at, search) in searches.iter().enumerate() {
-            insert(menu, MFT_STRING, number(Again(at)), none, &as_line(search));
+            let piece = Piece {
+                label: &as_line(search),
+                id: number(Again(at)),
+                ..Piece::default()
+            };
+            self.put(menu, piece);
         }
         if searches.is_empty() {
-            insert_note(menu, text().no_history);
+            self.put_note(menu, text().no_history);
         }
         self.fill_menu(menu, &HISTORY[history::MOST..]);
     }
@@ -535,13 +625,20 @@ impl App {
         };
         self.fill_menu(menu, &[Item(change), Item(Organize), Line]);
         let all = match favorites::load(SETTINGS) {
-            Ok(all) if all.is_empty() => return insert_note(menu, text().no_favorites),
+            Ok(all) if all.is_empty() => return self.put_note(menu, text().no_favorites),
             Ok(all) => all,
-            Err(_) => return insert_note(menu, text().failed),
+            Err(_) => return self.put_note(menu, text().failed),
         };
         for (at, this) in all.iter().take(favorites::MOST).enumerate() {
-            let (id, line) = (number(Command::Favorite(at)), favorite_line(text(), this));
-            insert(menu, MFT_RADIOCHECK, id, std::ptr::null_mut(), &line);
+            let command = Command::Favorite(at);
+            let piece = Piece {
+                label: &favorite_line(text(), this),
+                id: number(command),
+                symbol: this.kind.map_or(LENS, |kind| kind_symbol(Some(kind))),
+                mark: mark(command),
+                ..Piece::default()
+            };
+            self.put(menu, piece);
         }
     }
 
@@ -551,7 +648,7 @@ impl App {
         // SAFETY: o menu é criado e destruído aqui, e as mensagens são para a nossa janela.
         let picked = unsafe {
             ClientToScreen(self.window, &mut at);
-            let menu = CreatePopupMenu();
+            let menu = self.popup(&[]);
             self.fill_past(menu);
             if by_key {
                 // Quem abriu pelo teclado espera já estar na primeira linha.
@@ -621,6 +718,7 @@ impl App {
 
     /// Acerta os vistos e o que está apagado logo antes de um menu aparecer.
     pub fn menu_opening(&self, menu: HMENU) {
+        self.opening.set(menu);
         if menu == self.more.get() {
             self.add_shell(menu);
             return;
@@ -675,7 +773,8 @@ impl App {
                 Err(why) => {
                     // O motivo, em uma linha apagada, no lugar dos comandos.
                     clear(menu);
-                    insert_note(menu, why);
+                    self.paper(menu);
+                    self.put_note(menu, why);
                 }
             }
             SetCursor(arrow);
@@ -858,6 +957,16 @@ impl App {
     }
 }
 
+/// Uma janela só destrói a barra que está nela, então a antiga é por nossa conta.
+fn swap_bar(window: HWND, bar: HMENU) {
+    // SAFETY: a janela é nossa e a barra passa a ser dela. Destruir uma que não existe não faz nada.
+    unsafe {
+        let old = GetMenu(window);
+        SetMenu(window, bar);
+        DestroyMenu(old);
+    }
+}
+
 /// Onde abre o menu de um botão que fica na ponta direita: embaixo dele, com as duas pontas alinhadas, e não na outra ponta da janela.
 fn under(button: &RECT) -> (POINT, u32) {
     let corner = POINT {
@@ -901,6 +1010,7 @@ impl Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snout::design::SYMBOLS;
     use std::collections::HashSet;
 
     fn titles(t: &Text, entries: &[Entry]) -> Vec<&'static str> {
@@ -973,6 +1083,63 @@ mod tests {
         }
     }
 
+    /// Dois comandos com o mesmo desenho, um perto do outro, atrapalham mais do que ajudam.
+    #[test]
+    fn simbolos_de_um_menu_nao_se_repetem() {
+        for menu in ALL.iter().copied().chain([ITEM, filters(), looks()]) {
+            let mut seen = HashSet::new();
+            for entry in menu {
+                if let Item(command) = entry
+                    && symbol(*command) != 0
+                {
+                    assert!(
+                        seen.insert(symbol(*command)),
+                        "{command:?} repete o símbolo"
+                    );
+                }
+            }
+        }
+    }
+
+    /// O Windows 10 só tem a letra mais antiga, e um símbolo que falte nela aparece como um quadrado vazio.
+    #[test]
+    fn simbolos_existem_nas_duas_letras_do_windows() {
+        let subs = [
+            sign::SORT,
+            sign::FILTER,
+            sign::SIZE,
+            sign::DATE,
+            sign::HISTORY,
+            sign::VIEW,
+            sign::MORE,
+        ];
+        let units: Vec<u16> = commands()
+            .map(symbol)
+            .chain(subs)
+            .filter(|s| *s != 0)
+            .collect();
+        for name in SYMBOLS {
+            let missing = snout::design::missing(name, &units);
+            assert!(missing.is_empty(), "{name}: {missing:X?}");
+        }
+    }
+
+    #[test]
+    fn so_tem_marca_o_que_pode_estar_valendo() {
+        assert_eq!(mark(Sort(Order::Name)), Mark::Dot);
+        assert_eq!(mark(Show(Column::Size)), Mark::Check);
+        assert_eq!(mark(Act(Action::Open)), Mark::Never);
+        // Uma lista de escolhas não mistura as duas marcas.
+        for list in [SORT, COLUMNS, SIZES, DATES, filters(), looks()] {
+            let marks = list.iter().filter_map(|entry| match entry {
+                Item(command) => Some(mark(*command)),
+                _ => None,
+            });
+            let marks: Vec<Mark> = marks.collect();
+            assert!(marks.iter().all(|mark| *mark == marks[0]) && marks[0] != Mark::Never);
+        }
+    }
+
     #[test]
     fn busca_vira_linha_de_menu() {
         assert_eq!(as_line("foto praia"), "foto praia");
@@ -980,6 +1147,36 @@ mod tests {
         let long = as_line(&"é".repeat(61));
         assert_eq!(long, format!("{}…", "é".repeat(60)));
         assert_eq!(as_line(&"é".repeat(60)), "é".repeat(60));
+    }
+
+    #[test]
+    fn barra_nova_entra_no_lugar_da_antiga() {
+        // SAFETY: a janela nunca aparece, e é destruída aqui com a barra que estiver nela.
+        unsafe {
+            let none = std::ptr::null_mut();
+            let window = CreateWindowExW(
+                0,
+                windows_sys::core::w!("STATIC"),
+                std::ptr::null(),
+                WS_OVERLAPPED,
+                0,
+                0,
+                0,
+                0,
+                none,
+                none,
+                none,
+                std::ptr::null(),
+            );
+            let bars = [CreateMenu(), CreateMenu(), CreateMenu()];
+            for bar in bars {
+                swap_bar(window, bar);
+                assert_eq!(GetMenu(window), bar);
+            }
+            assert_eq!(bars.map(|bar| IsMenu(bar)), [0, 0, 1]);
+            DestroyWindow(window);
+            assert_eq!(IsMenu(bars[2]), 0);
+        }
     }
 
     #[test]

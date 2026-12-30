@@ -15,6 +15,7 @@ mod grid;
 mod menu;
 mod options;
 mod organize;
+mod popup;
 mod rename;
 
 use crate::actions::{self, Action};
@@ -55,7 +56,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, DC_BRUSH, DeleteObject, EndPaint, GetDC, GetStockObject, HDC, HFONT,
+    BeginPaint, DC_BRUSH, DeleteObject, EndPaint, GetDC, GetStockObject, HBRUSH, HDC, HFONT,
     InvalidateRect, MapWindowPoints, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
     RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetDCBrushColor,
     SetTextColor,
@@ -130,6 +131,9 @@ struct App {
     /// Enquanto o menu do botão direito está aberto: os itens dele, o submenu do Windows e o que o Explorer pôs lá.
     menu_rows: RefCell<Option<Rc<[Row]>>>,
     more: Cell<HMENU>,
+    /// O menu que acabou de abrir, e o fundo de todos eles.
+    opening: Cell<HMENU>,
+    menu_back: Cell<HBRUSH>,
     shell: RefCell<Option<Rc<ShellMenu>>>,
     /// O que está escolhido, nas posições da lista que está na tela.
     selection: RefCell<Selection>,
@@ -325,6 +329,8 @@ pub fn run() -> io::Result<()> {
             renamed: Cell::new(false),
             menu_rows: RefCell::new(None),
             more: Cell::new(std::ptr::null_mut()),
+            opening: Cell::new(std::ptr::null_mut()),
+            menu_back: Cell::new(std::ptr::null_mut()),
             shell: RefCell::new(None),
             selection: RefCell::default(),
             revision: Cell::new(0),
@@ -367,6 +373,7 @@ pub fn run() -> io::Result<()> {
         }));
         app.prepare();
         SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *app) as isize);
+        popup::follow_frames();
         app.set_bar();
         app.appear(&saved);
         app.arrange();
@@ -1269,7 +1276,17 @@ impl App {
                 self.shell_message(message, w, l);
             }
             WM_DRAWITEM | WM_MEASUREITEM => {
-                self.shell_message(message, w, l)?;
+                // SAFETY: em cada um destes avisos `l` aponta para a estrutura que o método espera.
+                let is_ours = unsafe {
+                    if message == WM_DRAWITEM {
+                        self.draw_line(&*(l as *const DRAWITEMSTRUCT))
+                    } else {
+                        self.measure_line(&mut *(l as *mut MEASUREITEMSTRUCT))
+                    }
+                };
+                if !is_ours {
+                    self.shell_message(message, w, l)?;
+                }
                 return Some(1);
             }
             WM_MENUCHAR => return self.shell_message(message, w, l),
@@ -1325,6 +1342,7 @@ impl App {
                 if self.palette.get() != Palette::current() {
                     theme::follow_in_menus();
                     self.dress();
+                    self.set_bar();
                 }
                 return None;
             }
@@ -1336,6 +1354,7 @@ impl App {
                     send(self.list, LVM_SETCOLUMNWIDTH, at, width as isize);
                 }
                 self.fit_dpi();
+                self.set_bar();
                 // SAFETY: nesta mensagem `l` aponta para o retângulo sugerido pelo Windows.
                 unsafe {
                     let to = *(l as *const RECT);

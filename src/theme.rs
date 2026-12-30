@@ -2,7 +2,8 @@
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND};
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TEXT_COLOR,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
@@ -187,6 +188,19 @@ impl Palette {
             (DWMWA_TEXT_COLOR, text),
         ] {
             // SAFETY: os três atributos são valores de 32 bits.
+            unsafe {
+                DwmSetWindowAttribute(window, what as u32, (&raw const value).cast(), 4);
+            }
+        }
+    }
+
+    /// Arredonda a janela de um menu e pinta o contorno dela. O Windows 10 não conhece estes pedidos, e lá ela continua quadrada.
+    pub fn popup(&self, window: HWND) {
+        for (what, value) in [
+            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND as u32),
+            (DWMWA_BORDER_COLOR, self.line),
+        ] {
+            // SAFETY: os dois atributos são valores de 32 bits.
             unsafe {
                 DwmSetWindowAttribute(window, what as u32, (&raw const value).cast(), 4);
             }

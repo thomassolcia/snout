@@ -5,8 +5,8 @@
 use crate::pipe::wide;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, DEFAULT_CHARSET, DeleteObject, GetDC, GetTextFaceW, HFONT, LOGFONTW,
-    ReleaseDC, SelectObject,
+    CreateFontIndirectW, DEFAULT_CHARSET, DeleteObject, GGI_MARK_NONEXISTING_GLYPHS, GetDC,
+    GetGlyphIndicesW, GetTextFaceW, HFONT, LOGFONTW, ReleaseDC, SelectObject,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::WindowsAndMessaging::{NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS};
@@ -74,6 +74,57 @@ pub const STAR_FULL: u16 = 0xE735;
 pub const DOWN: u16 = 0xE70D;
 pub const UP: u16 = 0xE70E;
 pub const CHECK: u16 = 0xE73E;
+pub const DOT: u16 = 0xE915;
+/// A seta de uma linha que abre outro menu.
+pub const NEXT: u16 = 0xE76C;
+
+/// Os símbolos dos comandos. Um comando sem um que o diga com clareza fica sem.
+pub mod sign {
+    pub const OPEN: u16 = 0xE8E5;
+    pub const OPEN_WITH: u16 = 0xE7AC;
+    pub const REVEAL: u16 = 0xE838;
+    pub const LINK: u16 = 0xE71B;
+    pub const RENAME: u16 = 0xE8AC;
+    pub const DELETE: u16 = 0xE74D;
+    /// Do que apaga sem volta.
+    pub const ERASE: u16 = 0xE75C;
+    pub const PROPERTIES: u16 = 0xE90F;
+    pub const CUT: u16 = 0xE8C6;
+    pub const COPY: u16 = 0xE8C8;
+    pub const COPY_TO: u16 = 0xF413;
+    pub const MOVE_TO: u16 = 0xE8DE;
+    pub const SELECT_ALL: u16 = 0xE8B3;
+    pub const OPTIONS: u16 = 0xE713;
+    pub const EXIT: u16 = 0xF3B1;
+    pub const HELP: u16 = 0xE897;
+    pub const ABOUT: u16 = 0xE946;
+    pub const MORE: u16 = 0xE712;
+
+    pub const VIEW: u16 = 0xE890;
+    pub const DETAILS: u16 = 0xE8FD;
+    pub const MEDIUM: u16 = 0xE80A;
+    pub const LARGE: u16 = 0xF0E2;
+    pub const HUGE: u16 = 0xE91B;
+    pub const FILTER: u16 = 0xE71C;
+    pub const SORT: u16 = 0xE8CB;
+    pub const PIN: u16 = 0xE718;
+
+    pub const EVERYTHING: u16 = 0xE71D;
+    pub const FOLDER: u16 = 0xE8B7;
+    pub const DOCUMENT: u16 = 0xE8A5;
+    pub const PICTURE: u16 = 0xE8B9;
+    pub const VIDEO: u16 = 0xE714;
+    pub const AUDIO: u16 = 0xE8D6;
+    pub const ARCHIVE: u16 = 0xF012;
+    pub const PROGRAM: u16 = 0xECAA;
+    pub const CODE: u16 = 0xE943;
+
+    pub const SIZE: u16 = 0xED5E;
+    pub const DATE: u16 = 0xE787;
+    pub const HISTORY: u16 = 0xE81C;
+    pub const STAR_OFF: u16 = 0xE8D9;
+    pub const ORGANIZE: u16 = 0xE70F;
+}
 
 /// Quanto cada texto é maior que a letra do Windows, como fração: o da lista, o das telas, o do campo de busca e o título de um aviso.
 pub const LIST_TEXT: (i32, i32) = (1, 1);
@@ -120,21 +171,23 @@ pub fn dpi_of(window: HWND) -> u32 {
 }
 
 /// A do Windows 11, de traço mais fino, e a do 10.
-const SYMBOLS: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+pub const SYMBOLS: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+
+fn symbols_named(name: &str, side: i32) -> HFONT {
+    let mut font = LOGFONTW {
+        lfHeight: -side,
+        lfCharSet: DEFAULT_CHARSET,
+        ..Default::default()
+    };
+    let name = wide(name);
+    font.lfFaceName[..name.len()].copy_from_slice(&name);
+    // SAFETY: a estrutura vive durante a chamada.
+    unsafe { CreateFontIndirectW(&font) }
+}
 
 /// A letra dos símbolos, já no tamanho deste monitor. Quem pede apaga depois.
 pub fn symbols(side: i32) -> HFONT {
-    let make = |name: &str| {
-        let mut font = LOGFONTW {
-            lfHeight: -side,
-            lfCharSet: DEFAULT_CHARSET,
-            ..Default::default()
-        };
-        let name = wide(name);
-        font.lfFaceName[..name.len()].copy_from_slice(&name);
-        // SAFETY: a estrutura vive durante a chamada.
-        unsafe { CreateFontIndirectW(&font) }
-    };
+    let make = |name: &str| symbols_named(name, side);
     let fine = make(SYMBOLS[0]);
     if face(fine) == SYMBOLS[0] {
         return fine;
@@ -143,6 +196,36 @@ pub fn symbols(side: i32) -> HFONT {
     unsafe { DeleteObject(fine) };
     make(SYMBOLS[1])
 }
+
+/// Os símbolos que faltam na letra com este nome. Todos, se o Windows não tiver a própria letra. Só os testes perguntam.
+pub fn missing(name: &str, symbols: &[u16]) -> Vec<u16> {
+    let font = symbols_named(name, SYMBOL);
+    let mut places = vec![0; symbols.len()];
+    let is_there = face(font) == name;
+    // SAFETY: a folha e a letra são devolvidas aqui, e as duas listas têm o mesmo tamanho.
+    unsafe {
+        let screen: HWND = std::ptr::null_mut();
+        let dc = GetDC(screen);
+        let old = SelectObject(dc, font);
+        let (count, out) = (symbols.len() as i32, places.as_mut_ptr());
+        GetGlyphIndicesW(
+            dc,
+            symbols.as_ptr(),
+            count,
+            out,
+            GGI_MARK_NONEXISTING_GLYPHS,
+        );
+        SelectObject(dc, old);
+        ReleaseDC(screen, dc);
+        DeleteObject(font);
+    }
+    let pairs = symbols.iter().zip(places);
+    pairs
+        .filter(|(_, place)| !is_there || *place == u16::MAX)
+        .map(|(symbol, _)| *symbol)
+        .collect()
+}
+
 /// O nome da letra que o Windows pôs no lugar da pedida. Sem a que se pediu, ele escolhe outra sem avisar.
 fn face(font: HFONT) -> String {
     let mut name = [0; 32];
@@ -164,7 +247,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 14] = [
+    const FOLLOWERS: [&str; 15] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -178,6 +261,7 @@ mod tests {
         "bin/snout/window/grid.rs",
         "bin/snout/window/options.rs",
         "bin/snout/window/organize.rs",
+        "bin/snout/window/popup.rs",
         "bin/snout/window/rename.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.
@@ -302,5 +386,11 @@ mod tests {
         assert!(SYMBOLS.contains(&got.as_str()), "{got}");
         // SAFETY: a letra foi criada aqui.
         unsafe { DeleteObject(font) };
+        for name in SYMBOLS {
+            let all = [SEARCH, STAR, STAR_FULL, DOWN, UP, CHECK, DOT, NEXT];
+            assert_eq!(missing(name, &all), [], "{name}");
+            // Um número que nenhuma das duas usa.
+            assert_eq!(missing(name, &[CHECK, 0xE000]), [0xE000], "{name}");
+        }
     }
 }
