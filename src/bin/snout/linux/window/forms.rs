@@ -129,6 +129,7 @@ impl Window {
             Purpose::Without(_) => {}
             Purpose::Shortcuts(_) => self.find_shortcuts(),
             Purpose::Columns(_) => self.find_columns(),
+            Purpose::Organize(_) => self.name_favorite(),
             Purpose::Options(_) => self.fill_options(),
             Purpose::Dates { before, .. } => {
                 let now = [form.text(0), form.text(1)];
@@ -160,7 +161,10 @@ impl Window {
             }
             Answer::Pick => self.pick_piece(),
             Answer::Add => self.ask_folder(Errand::LeaveOut),
+            Answer::Drop if matches!(form.purpose, Purpose::Organize(_)) => self.take_favorite(),
             Answer::Drop => self.take_back(),
+            Answer::Shift(is_up) => self.shift_favorite(is_up),
+            Answer::File => self.ask_home(),
             Answer::Unset => self.unset_shortcut(),
             Answer::Restore => self.restore_shortcut(),
             Answer::Give => {
@@ -174,6 +178,9 @@ impl Window {
                 }
                 if self.is_shortcuts() {
                     return self.go_to_catch();
+                }
+                if self.is_organizing() {
+                    return self.go_to_name();
                 }
                 if self.is_choosing_columns() {
                     return self.toggle_column();
@@ -213,6 +220,7 @@ impl Window {
             | Purpose::Latest { .. }
             | Purpose::Shortcuts(_)
             | Purpose::Columns(_)
+            | Purpose::Organize(_)
             | Purpose::Options(_) => {}
             Purpose::Many { rows, .. } => {
                 let names = form.list.items.into_iter().map(|item| item.more);
@@ -230,6 +238,9 @@ impl Window {
     pub(super) fn key_in_form(&mut self, key: &Pressed) -> bool {
         let is_latest = self.is_latest();
         if is_latest && self.key_in_latest(key) {
+            return true;
+        }
+        if self.key_in_organizer(key) {
             return true;
         }
         if self.panel.as_ref().is_some_and(Panel::is_options) {
@@ -329,9 +340,10 @@ impl Window {
                     // Só onde escolher uma linha é a resposta. Uma com caixa muda no primeiro clique.
                     let is_answer = match form.purpose {
                         Purpose::Columns(_) => true,
-                        Purpose::With { .. } | Purpose::Latest { .. } | Purpose::Shortcuts(_) => {
-                            count == 2
-                        }
+                        Purpose::With { .. }
+                        | Purpose::Latest { .. }
+                        | Purpose::Shortcuts(_)
+                        | Purpose::Organize(_) => count == 2,
                         _ => false,
                     };
                     if is_answer {
@@ -351,6 +363,9 @@ impl Window {
     fn pick_line(&mut self) {
         if self.is_shortcuts() {
             return self.pick_shortcut();
+        }
+        if self.is_organizing() {
+            return self.pick_favorite();
         }
         if let Some(form) = self.panel.as_mut().and_then(Panel::as_form_mut)
             && matches!(form.purpose, Purpose::Many { is_read: true, .. })

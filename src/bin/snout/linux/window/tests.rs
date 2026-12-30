@@ -19,6 +19,7 @@ mod latest;
 mod more;
 mod naming;
 mod options;
+mod organize;
 mod pane;
 mod pull;
 mod shortcuts;

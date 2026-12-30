@@ -15,6 +15,7 @@ mod more;
 mod mouse;
 mod naming;
 mod options;
+mod organize;
 pub mod pane;
 mod pull;
 mod shortcuts;
@@ -62,6 +63,7 @@ use latest::Question;
 pub use more::Chooser;
 use more::Extras;
 use naming::Naming;
+pub use organize::Shown;
 use pane::Pane;
 use pull::Pull;
 pub use shortcuts::Board;
@@ -365,6 +367,10 @@ impl State for Window {
             Command::KeepRuns => (true, runs::is_on(&self.home)),
             Command::ClearRuns => (!runs::is_empty(&self.home), false),
             Command::AddFavorite => (self.favorite().is_some(), false),
+            Command::Organize => {
+                let all = favorites::load(&self.home);
+                (all.map_or(true, |all| !all.is_empty()), false)
+            }
             Command::Favorite(at) => {
                 let all = favorites::load(&self.home).unwrap_or_default();
                 let now = self.favorite();
@@ -1124,6 +1130,8 @@ impl Window {
                 self.follow_runs();
             }
             Command::AddFavorite | Command::RemoveFavorite => self.star(),
+            Command::Organize => self.organize(),
+            Command::File(at) => self.file_favorite(at),
             Command::Favorite(at) => {
                 let all = favorites::load(&self.home).unwrap_or_default();
                 if let Some(this) = all.into_iter().nth(at) {

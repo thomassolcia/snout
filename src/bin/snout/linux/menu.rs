@@ -6,6 +6,8 @@ use super::field::Typing;
 pub use super::line::ORDERS as ORDER_OF;
 use super::popup::{Mark, Piece, Then};
 use super::signs::WITHOUT;
+use crate::arrange;
+pub use crate::arrange::{filter_name, filter_place};
 use crate::cells::Look;
 use crate::favorites::{self, Favorite};
 use crate::keymap::Place;
@@ -81,6 +83,9 @@ pub enum Command {
     ClearRuns,
     AddFavorite,
     RemoveFavorite,
+    /// A tela que dá nome e ordem aos favoritos, e a pasta de um deles, pela linha do menu que ela abre.
+    Organize,
+    File(usize),
     /// Abre um favorito, contando do primeiro guardado.
     Favorite(usize),
     Sort(Order),
@@ -404,15 +409,6 @@ const fn limits(what: What) -> [Entry; 8] {
     out
 }
 
-/// A posição de cada filtro nos textos e na barra: primeiro "Tudo", depois os tipos.
-pub fn filter_place(kind: Option<Kind>) -> usize {
-    kind.map_or(0, |kind| kind as usize + 1)
-}
-
-pub fn filter_name(t: &Text, kind: Option<Kind>) -> String {
-    plain(t.filters[filter_place(kind)])
-}
-
 /// A linha do menu e o que ela escreve no campo de busca.
 pub fn limit(t: &Text, what: What, at: usize) -> (&'static str, &'static str) {
     match what {
@@ -457,7 +453,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Inside => t.inside.0,
         Compare(manner) => t.manners[manner as usize],
         // O texto destas é a própria busca.
-        Again(_) | Command::Favorite(_) => "",
+        Again(_) | Command::Favorite(_) | Command::File(_) => "",
         Insert(at) => t.rename_pieces[at].0,
         KeepHistory => t.keep_history,
         ClearHistory => t.clear_history,
@@ -465,6 +461,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         ClearRuns => t.clear_runs,
         AddFavorite => t.add_favorite,
         RemoveFavorite => t.remove_favorite,
+        Organize => t.organize,
         Sort(order) => t.orders[order as usize],
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
@@ -525,7 +522,7 @@ pub fn places(t: &Text) -> Vec<Place<Command>> {
     for (at, (title, entries)) in t.bar.into_iter().zip(BAR).enumerate() {
         // O resto deste menu são os favoritos da pessoa.
         let entries = if at == FAVORITES_IN_BAR {
-            &[Item(AddFavorite)]
+            &[Item(AddFavorite), Item(Organize)]
         } else {
             entries
         };
@@ -568,6 +565,29 @@ pub fn name_pieces() -> Vec<Piece> {
         ..Piece::default()
     };
     (0..count).map(piece).collect()
+}
+
+/// As pastas em que um favorito pode ficar: fora de todas, em cada uma das que existem e numa nova.
+pub fn homes(folders: &[String], now: &str) -> Vec<Piece> {
+    let t = text();
+    let count = folders.len();
+    let piece = |at: usize, label: String, mark| Piece {
+        label,
+        mark,
+        then: Then::Do(Command::File(at)),
+        ..Piece::default()
+    };
+    let mut out = vec![Piece {
+        is_on: now.is_empty(),
+        ..piece(0, t.no_folder.to_owned(), Mark::Dot)
+    }];
+    out.extend(folders.iter().enumerate().map(|(at, folder)| Piece {
+        is_on: folder == now,
+        ..piece(at + 1, as_line(folder), Mark::Dot)
+    }));
+    out.push(Piece::default());
+    out.push(piece(count + 1, t.new_folder.to_owned(), Mark::Never));
+    out
 }
 
 pub fn kind_symbol(kind: Option<Kind>) -> u16 {
@@ -615,6 +635,7 @@ fn symbol(command: Command) -> u16 {
         Only(kind) => kind_symbol(kind),
         AddFavorite => STAR,
         RemoveFavorite => sign::STAR_OFF,
+        Organize => sign::ORGANIZE,
         Repeated => sign::REPEATED,
         Inside => sign::INSIDE,
         Latest => sign::LATEST,
@@ -669,6 +690,7 @@ fn symbol(command: Command) -> u16 {
         | Command::Taste(_)
         | Command::Units(_)
         | Insert(_)
+        | Command::File(_)
         | HotKey => 0,
     }
 }
@@ -796,14 +818,6 @@ pub fn past(state: &dyn State) -> Vec<Piece> {
     out
 }
 
-/// Como o favorito se chama: o nome que a pessoa deu ou a própria busca. Um que é só o filtro tem o nome dele.
-fn favorite_title(t: &Text, this: &Favorite) -> String {
-    let title = [&this.name, &this.search]
-        .into_iter()
-        .find(|s| !s.is_empty());
-    title.map_or_else(|| filter_name(t, this.kind), String::clone)
-}
-
 /// Os favoritos, com os de uma pasta num submenu.
 pub fn starred(state: &dyn State, is_starred: bool, all: Option<Vec<Favorite>>) -> Vec<Piece> {
     let t = text();
@@ -812,7 +826,8 @@ pub fn starred(state: &dyn State, is_starred: bool, all: Option<Vec<Favorite>>) 
     } else {
         AddFavorite
     };
-    let mut out = vec![item(state, change), Piece::default()];
+    let organize = item(state, Organize);
+    let mut out = vec![item(state, change), organize, Piece::default()];
     let all = match all {
         Some(all) if !all.is_empty() => all,
         Some(_) => {
@@ -829,11 +844,9 @@ pub fn starred(state: &dyn State, is_starred: bool, all: Option<Vec<Favorite>>) 
         let lines = group.iter().map(|this| {
             let command = Command::Favorite(at);
             at += 1;
-            let is_filter_only = this.name.is_empty() && this.search.is_empty();
-            let filter = this.kind.filter(|_| !is_filter_only);
             Piece {
-                label: as_line(&favorite_title(t, this)),
-                keys: filter.map_or_else(String::new, |kind| filter_name(t, Some(kind))),
+                label: as_line(&arrange::title(t, this)),
+                keys: arrange::filter(t, this).unwrap_or_default(),
                 symbol: this.kind.map_or(LENS, |kind| kind_symbol(Some(kind))),
                 ..item(state, command)
             }

@@ -612,7 +612,10 @@ impl Window {
                     None => {
                         let key = item.key.as_ref().map(|key| format!(", {key}"));
                         let about = item.more.clone() + &key.unwrap_or_default();
-                        (item.name.clone(), about)
+                        match &item.spoken {
+                            Some(line) => (line.clone(), String::new()),
+                            None => (item.name.clone(), about),
+                        }
                     }
                 },
                 state => {

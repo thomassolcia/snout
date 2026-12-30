@@ -27,6 +27,8 @@ pub struct Field {
     pub anchor: usize,
     /// Quanto o texto já andou para o cursor caber.
     pub slid: f32,
+    /// Quantas letras cabem nele, se há um limite.
+    pub most: Option<usize>,
     /// Como o texto era antes de cada mudança.
     past: Vec<Moment>,
     /// Se a última coisa feita foi escrever uma letra. Várias seguidas se desfazem juntas.
@@ -145,12 +147,17 @@ impl Field {
 
     /// Troca o trecho marcado por `text`. O que vem de fora pode ter linhas e tabulações, e aqui só há uma linha.
     pub fn put(&mut self, text: &str) {
+        let marked = self.marked();
+        let stay = self.text.chars().count() - self.text[marked.clone()].chars().count();
+        let spare = self
+            .most
+            .map_or(usize::MAX, |most| most.saturating_sub(stay));
         let text: String = text
             .trim_end_matches(['\r', '\n'])
             .chars()
             .map(flat)
+            .take(spare)
             .collect();
-        let marked = self.marked();
         if text.is_empty() && marked.is_empty() {
             return;
         }
@@ -231,6 +238,20 @@ mod tests {
         assert_eq!((field.before(), field.after()), (0, 2));
         field.erase(field.after());
         assert_eq!((field.text.as_str(), field.after()), ("", 0));
+    }
+
+    #[test]
+    fn campo_com_limite_so_aceita_o_que_cabe() {
+        let mut field = Field {
+            most: Some(5),
+            ..Field::with("praia".into(), 5..5)
+        };
+        field.put("s");
+        assert_eq!(field.text, "praia");
+        // O que está marcado dá lugar ao que entra.
+        field.go(0, true);
+        field.put("férias de verão");
+        assert_eq!((field.text.as_str(), field.caret), ("féria", 6));
     }
 
     #[test]

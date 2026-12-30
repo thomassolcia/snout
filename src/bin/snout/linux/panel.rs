@@ -43,6 +43,9 @@ pub enum Answer {
     Unset,
     Restore,
     RestoreAll(bool),
+    /// Sobe ou desce a linha escolhida, e pergunta em que pasta pôr o favorito dela.
+    Shift(bool),
+    File,
     /// Mostra outra parte das Opções, ou abre a tela que faz isto por cima dela.
     Section(usize),
     Open(Command),
@@ -447,7 +450,7 @@ impl Panel {
         y += s(HEAD + SMALL);
         let size = letter(zoom, SCREEN_TEXT);
         // A lista fica com o que sobra da janela, e só abaixo do mínimo dela a tela inteira passa a rolar.
-        let mut listed = None;
+        let (mut listed, mut aside) = (None, 0);
         for part in &form.parts {
             match part {
                 Part::Line(line) | Part::Note(line) => {
@@ -505,6 +508,7 @@ impl Panel {
                     listed = Some((self.spots.len(), y));
                     let area = Area::new(left, y, wide, 0);
                     self.put_spot(Place::List, "", area, Answer::Give);
+                    aside = self.lay_beside(&form, Area::new(left, y, wide, 0), letters, zoom);
                     y += s(SMALL);
                 }
                 Part::Catch => {
@@ -521,7 +525,9 @@ impl Panel {
             let spare = (most - s(FOOT) - y - s(SMALL)) / s(ROW);
             let is_long = matches!(form.purpose, Purpose::Latest { .. } | Purpose::Columns(_));
             let most = if is_long { LISTED_LONG } else { LISTED };
-            let rows = spare.clamp(LISTED_LEAST, most);
+            // Os botões ao lado dela não passam dela.
+            let least = (aside - s(TIGHT) * 2 + s(ROW) - 1) / s(ROW);
+            let rows = spare.clamp(LISTED_LEAST.max(least), most);
             let high = rows * s(ROW) + s(TIGHT) * 2;
             self.spots[at].area.h = high;
             form.list.room = rows as usize;
@@ -529,7 +535,8 @@ impl Panel {
             for area in self.lines.iter_mut().map(|line| &mut line.area) {
                 area.y += if area.y > below { high } else { 0 };
             }
-            for area in self.spots[at + 1..].iter_mut().map(|spot| &mut spot.area) {
+            let next = at + 1 + form.list.beside.len();
+            for area in self.spots[next..].iter_mut().map(|spot| &mut spot.area) {
                 area.y += high;
             }
             if let Some(news) = self.news.as_mut().filter(|news| news.y > below) {
@@ -541,6 +548,33 @@ impl Panel {
         self.what = What::Form(form);
         self.put_buttons(buttons, letters, zoom);
         y + s(SMALL)
+    }
+
+    /// Os botões ao lado da lista, que cede a eles o lado direito. Devolve a altura de todos.
+    fn lay_beside(&mut self, form: &Form, place: Area, letters: &mut Letters, zoom: u32) -> i32 {
+        let s = |value: i32| px(zoom, value);
+        let all = &form.list.beside;
+        if all.is_empty() {
+            return 0;
+        }
+        let mine = |(label, _): &(&str, Answer)| {
+            let run = letters.measure(label, letter(zoom, SCREEN_TEXT));
+            run.wide().ceil() as i32 + s(LARGE)
+        };
+        let mine = all.iter().map(mine).fold(s(BUTTON_WIDTH), i32::max);
+        if let Some(list) = self.spots.last_mut() {
+            list.area.w -= mine + s(SMALL);
+        }
+        let mut y = place.y;
+        for (label, answer) in all {
+            let area = Area::new(place.right() - mine, y, mine, s(BUTTON));
+            self.put_spot(Place::Button, label, area, answer.clone());
+            if let Some(spot) = self.spots.last_mut() {
+                spot.is_off = form.is_off(answer);
+            }
+            y += s(BUTTON + SMALL);
+        }
+        y - s(SMALL) - place.y
     }
 
     /// Uma caixa só ocupa o texto dela, e não a linha inteira. Devolve quanto ele pede.
@@ -579,6 +613,9 @@ impl Panel {
         });
         let area = Area::new(place.x, y, wide, s(BUTTON));
         self.put_spot(Place::Input(at), input.title, area, Answer::Give);
+        if let (Purpose::Organize(shown), Some(spot)) = (&form.purpose, self.spots.last_mut()) {
+            spot.is_off = shown.is_empty();
+        }
         if let Some((label, answer, mine)) = side {
             let area = Area::new(place.x + place.w - mine, y, mine, s(BUTTON));
             self.put_spot(Place::Button, label, area, answer.clone());
@@ -768,6 +805,15 @@ impl Panel {
         self.spots.get(at).map(|spot| spot.kind)
     }
 
+    pub fn find(&self, kind: Place) -> Option<usize> {
+        self.spots.iter().position(|spot| spot.kind == kind)
+    }
+
+    /// Se o teclado ficou num lugar que se apagou.
+    pub fn is_lost(&self) -> bool {
+        self.spots.get(self.at).is_some_and(|spot| spot.is_off)
+    }
+
     /// Leva o teclado a este lugar.
     pub fn point(&mut self, at: usize) {
         self.at = at;
@@ -911,8 +957,7 @@ impl Panel {
 
     /// Leva o teclado à lista, ou a outro lugar de que só há um.
     pub fn point_to(&mut self, kind: Place) {
-        let found = self.spots.iter().position(|spot| spot.kind == kind);
-        self.at = found.unwrap_or(self.at);
+        self.at = self.find(kind).unwrap_or(self.at);
         self.follow();
     }
 
@@ -1176,6 +1221,14 @@ impl Panel {
                 let used = draw_box(b, left, is_on, false);
                 (left.x, left.w) = (left.x + used, left.w - used);
             }
+            if item.sign != 0 || item.is_inside {
+                let side = b.px(SYMBOL);
+                if item.sign != 0 {
+                    b.sign(Area { w: side, ..left }, SYMBOL, item.sign, back);
+                }
+                let used = side + b.px(SMALL);
+                (left.x, left.w) = (left.x + used, left.w - used);
+            }
             b.line(&item.name, left, Ink::new(LIST_TEXT, name));
         }
         self.draw_list_thumb(b, area, list);
@@ -1196,7 +1249,8 @@ impl Panel {
         b.round(thumb, SCROLL / 2, b.p.line);
     }
 
-    fn main(&self) -> usize {
+    /// O botão principal, embaixo.
+    pub fn main(&self) -> usize {
         self.spots.iter().position(|spot| spot.is_foot).unwrap_or(0)
     }
 }

@@ -5,7 +5,7 @@ use super::field::Field;
 use super::menu::Command;
 use super::panel::Answer;
 use super::programs::Program;
-use super::window::{Board, Chooser};
+use super::window::{Board, Chooser, Shown};
 use snout::changes::News;
 use snout::protocol::Row;
 use std::ops::Range;
@@ -60,6 +60,11 @@ pub struct Item {
     pub is_own: bool,
     /// Se está marcada, nas listas em que cada linha é uma caixa.
     pub check: Option<bool>,
+    /// O símbolo da frente, e se a linha é de uma que está acima dela.
+    pub sign: u16,
+    pub is_inside: bool,
+    /// O que um leitor de tela diz, onde o nome sozinho não basta.
+    pub spoken: Option<String>,
 }
 
 #[derive(Default)]
@@ -68,6 +73,8 @@ pub struct List {
     /// A escolhida, nas telas em que se escolhe uma.
     pub at: Option<usize>,
     pub can_choose: bool,
+    /// Os botões ao lado dela, de cima para baixo.
+    pub beside: Vec<(&'static str, Answer)>,
     /// O que aparece no lugar dela quando está vazia.
     pub empty: &'static str,
     /// A primeira que aparece e quantas cabem.
@@ -197,6 +204,8 @@ pub enum Purpose {
     Shortcuts(Board),
     /// As colunas com o que cada arquivo diz de si.
     Columns(Chooser),
+    /// Os favoritos, com o nome, a ordem e a pasta de cada um.
+    Organize(Shown),
     Options(Sheets),
 }
 
@@ -223,6 +232,7 @@ impl Form {
             Answer::Drop => self.list.at.is_none(),
             _ => match &self.purpose {
                 Purpose::Shortcuts(board) => board.is_off(answer),
+                Purpose::Organize(shown) => shown.is_off(answer),
                 _ => false,
             },
         }
