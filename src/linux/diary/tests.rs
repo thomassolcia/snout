@@ -257,6 +257,23 @@ fn programas_nao_tomam_o_lugar_da_pessoa() {
     assert_eq!(told(diary).last().unwrap(), "Created /casa/ana:4999");
 }
 
+/// Quando ninguém pergunta nada o serviço dorme alguns segundos, e lê os avisos todos juntos. A hora de quem nasceu vem do disco, e a de quem saiu é a da leitura.
+#[test]
+fn ordem_e_a_dos_avisos_mesmo_com_o_servico_atrasado() {
+    let mut story = Story::new();
+    let now = story.now;
+    story.diary.gone(item("/casa/velho", 0), now);
+    story.diary.born(item("/casa/novo", now - 4), now);
+    story
+        .diary
+        .moved(&way("/casa/x"), &way("/casa/y"), false, now);
+    story.is(&[
+        "Deleted /casa:velho",
+        "Created /casa:novo",
+        "Renamed /casa:y < /casa:x",
+    ]);
+}
+
 #[test]
 #[cfg(any(unix, snout_unix))]
 fn lixeira_tem_as_palavras_dela() {

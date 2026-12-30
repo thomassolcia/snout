@@ -317,7 +317,7 @@ pub struct Latest {
 }
 
 impl Latest {
-    /// O mesmo a partir de caminhos, da mudança mais antiga para a mais nova: quando foi, se era uma pasta, de onde saiu e aonde chegou.
+    /// O mesmo a partir de caminhos, na ordem em que as mudanças chegaram: quando foi, se era uma pasta, de onde saiu e aonde chegou.
     pub fn gather(told: impl IntoIterator<Item = (u32, bool, Option<Spot>, Option<Spot>)>) -> Self {
         let mut numbers: HashMap<Vec<u8>, u32> = HashMap::new();
         let mut number = |(folder, name): Spot| {
@@ -330,8 +330,7 @@ impl Latest {
             from: from.map(&mut number),
             to: to.map(&mut number),
         };
-        let mut steps: Vec<(u8, Step)> = told.into_iter().map(step).map(|s| (0, s)).collect();
-        steps.sort_by_key(|(_, step)| step.time);
+        let steps = told.into_iter().map(step).map(|step| (0, step)).collect();
         let folder = |(path, number): (Vec<u8>, u32)| {
             let folder = if is_trash(&path) {
                 Folder::Trash
@@ -706,9 +705,9 @@ mod tests {
     #[test]
     fn caminhos_viram_a_mesma_lista() {
         let latest = Latest::gather([
-            (30, false, spot(r"C:\a\velho"), None),
             (10, true, None, spot(r"C:\a\pasta")),
             (20, false, spot(r"C:\a\x"), spot(r"C:\a\pasta\x")),
+            (30, false, spot(r"C:\a\velho"), None),
             (40, false, spot(r"C:\fechada\y"), spot(r"C:\a\z")),
         ]);
         let all = [
