@@ -26,6 +26,8 @@ pub mod edge {
 pub enum Cursor {
     Arrow,
     Text,
+    /// Em cima do que abre com um clique só.
+    Hand,
     /// Entre duas colunas.
     Column,
     Edge(u32),

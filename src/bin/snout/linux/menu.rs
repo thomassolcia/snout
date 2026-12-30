@@ -8,6 +8,7 @@ use super::popup::{Mark, Piece, Then};
 use super::signs::WITHOUT;
 use crate::cells::Look;
 use crate::favorites::{self, Favorite};
+use crate::tastes::Taste;
 use snout::design::{SEARCH as LENS, STAR, sign};
 use snout::how::Manner;
 use snout::kind::Kind;
@@ -15,6 +16,7 @@ use snout::palette::Theme;
 use snout::search::Order;
 use snout::terms::What;
 use snout::text::{Text, plain, text};
+use snout::units::Units;
 
 /// O que se faz com os itens escolhidos.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,8 +97,9 @@ pub enum Command {
     Type(Typing),
     Colors(Theme),
     Text(Zoom),
-    /// O ícone perto do relógio.
-    Icon,
+    /// Um jeito da janela que se liga e desliga.
+    Taste(Taste),
+    Units(Units),
     /// A tecla que abre o Snout de qualquer lugar.
     HotKey,
     /// As pastas que ficam fora da busca.
@@ -134,7 +137,9 @@ pub enum Sub {
     CopyMore,
     Theme,
     Text,
+    List,
     Frame,
+    Units,
 }
 
 use Command::*;
@@ -184,9 +189,29 @@ const VIEW: &[Entry] = &[
     Item(FullScreen),
     Sub(Sub::Theme),
     Sub(Sub::Text),
+    Sub(Sub::List),
     Sub(Sub::Frame),
 ];
-const FRAME: &[Entry] = &[Item(Command::Icon), Item(HotKey)];
+const FRAME: &[Entry] = &[
+    Item(Command::Taste(Taste::MenuBar)),
+    Item(Command::Taste(Taste::Foot)),
+    Line,
+    Item(Command::Taste(Taste::Icon)),
+    Item(HotKey),
+];
+const LIST: &[Entry] = &[
+    Item(Command::Taste(Taste::Stripes)),
+    Item(Command::Taste(Taste::HideAll)),
+    Line,
+    Item(Command::Taste(Taste::OneClick)),
+    Item(Command::Taste(Taste::OpenFolder)),
+];
+const UNITS: &[Entry] = &[
+    Item(Command::Units(Units::Automatic)),
+    Item(Command::Units(Units::Bytes)),
+    Item(Command::Units(Units::Kilo)),
+    Item(Command::Units(Units::Mega)),
+];
 const SEARCH: &[Entry] = &[
     Item(Search),
     Line,
@@ -283,6 +308,8 @@ pub const SHOWN: &[Entry] = &[
     Item(Show(6)),
     Item(Show(7)),
     Item(Show(8)),
+    Line,
+    Sub(Sub::Units),
 ];
 const COPY_MORE: &[Entry] = &[
     Item(Act(Action::CopyFolder)),
@@ -413,7 +440,8 @@ fn label(t: &Text, command: Command) -> &'static str {
         },
         Colors(theme) => t.themes[theme as usize],
         Command::Text(zoom) => t.zooms[zoom as usize],
-        Command::Icon => t.tastes[1],
+        Command::Taste(taste) => t.tastes[taste as usize],
+        Command::Units(units) => t.units[units as usize],
         HotKey => t.key_menu,
         Without => t.without_open,
         Latest => t.latest,
@@ -497,6 +525,7 @@ fn mark(command: Command) -> Mark {
         | Sort(_)
         | Descending(_)
         | Command::Favorite(_)
+        | Command::Units(_)
         | Colors(_)
         | As(_) => Mark::Dot,
         Show(_)
@@ -506,7 +535,7 @@ fn mark(command: Command) -> Mark {
         | FilterBar
         | FullScreen
         | KeepHistory
-        | Command::Icon => Mark::Check,
+        | Command::Taste(_) => Mark::Check,
         _ => Mark::Never,
     }
 }
@@ -604,7 +633,8 @@ fn symbol(command: Command) -> u16 {
         | Descending(_)
         | Show(_)
         | Colors(_)
-        | Command::Icon
+        | Command::Taste(_)
+        | Command::Units(_)
         | Insert(_)
         | HotKey => 0,
     }
@@ -629,7 +659,10 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::CopyMore => (t.copy_more, sign::COPY_MORE, COPY_MORE),
         Sub::Theme => (t.theme, sign::THEME, THEMES),
         Sub::Text => (t.text_size, sign::TEXT_SIZE, TEXTS),
+        Sub::List => (t.list, sign::LIST, LIST),
         Sub::Frame => (t.frame, sign::FRAME, FRAME),
+        // Fica no menu das colunas, que não tem símbolos.
+        Sub::Units => (t.unit, 0, UNITS),
     }
 }
 

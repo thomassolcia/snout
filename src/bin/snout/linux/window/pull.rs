@@ -43,6 +43,10 @@ impl Pull {
         self.roll
     }
 
+    pub fn is_on(&self) -> bool {
+        self.is_on
+    }
+
     /// Se guarda posições, que mudam de dono quando a lista é outra.
     pub fn has_places(&self) -> bool {
         match &self.load {

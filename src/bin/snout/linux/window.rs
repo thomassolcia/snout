@@ -1,6 +1,7 @@
 //! O que a janela sabe e o que cada notícia muda nela. O que ela quer do sistema sai como uma lista de pedidos, e por isso tudo aqui funciona também sem tela nenhuma, que é como os testes a usam.
 
 mod combo;
+mod display;
 mod forms;
 mod grid;
 mod inside;
@@ -33,11 +34,12 @@ use super::pictures::Pictures;
 use super::png::Picture;
 use super::popup::{Mark, Piece, Popup, Then, shown};
 use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, Tag, edge};
-use super::settings::{NORMAL, Settings, next_size};
+use super::settings::Settings;
 use super::view::{Places, caption};
 use super::wait::Called;
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::history::{self, Trail};
+use crate::tastes::{NORMAL, Taste, Tastes, next_size};
 use crate::thumbs::Thumbs;
 use forms::Carrying;
 use grid::Tip;
@@ -57,6 +59,7 @@ use snout::protocol::{Row, Search};
 use snout::search::{Order, Query};
 use snout::terms::{self, What};
 use snout::text::{plain, text};
+use snout::units;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
@@ -180,6 +183,8 @@ pub struct Window {
     pub letters: RefCell<Letters>,
     keys: Keys,
     pub settings: Settings,
+    /// Estes valem para todas as janelas, e não só para a próxima.
+    pub tastes: Tastes,
     pub theme: Theme,
     pub desk: Option<Desk>,
     /// Onde está quem lê a tela para a pessoa, se há alguém.
@@ -217,6 +222,8 @@ pub struct Window {
 
     pub view: Arc<View>,
     serial: u64,
+    /// A última busca que não pediu nada, e que por isso não mostra nada para quem prefere assim.
+    unseen: u64,
     /// Quanto a lista já rolou, em pontos, para baixo e para o lado.
     pub top: f64,
     pub left: i32,
@@ -323,10 +330,12 @@ impl State for Window {
                 None => (self.pen().0.suits(typing), false),
             },
             Command::Colors(theme) => (true, self.theme == theme),
-            Command::Text(Zoom::Larger) => (next_size(settings.text, true).is_some(), false),
-            Command::Text(Zoom::Smaller) => (next_size(settings.text, false).is_some(), false),
-            Command::Text(Zoom::Normal) => (settings.text != NORMAL, false),
-            Command::Icon => (true, Outside::load(&self.home).has_icon),
+            Command::Text(Zoom::Larger) => (next_size(self.tastes.text, true).is_some(), false),
+            Command::Text(Zoom::Smaller) => (next_size(self.tastes.text, false).is_some(), false),
+            Command::Text(Zoom::Normal) => (self.tastes.text != NORMAL, false),
+            Command::Taste(Taste::Icon) => (true, Outside::load(&self.home).has_icon),
+            Command::Taste(taste) => (true, self.tastes.has(taste)),
+            Command::Units(units) => (true, self.tastes.units == units),
             _ => (true, false),
         }
     }
@@ -344,6 +353,7 @@ impl Window {
             client,
             letters: RefCell::new(Letters::open(FONTS)?),
             keys: Keys::new(),
+            tastes: Tastes::load(&home),
             theme: Theme::read(&home),
             desk: None,
             reader: None,
@@ -372,6 +382,7 @@ impl Window {
             is_starred: false,
             view: Arc::default(),
             serial: 0,
+            unseen: 0,
             top: 0.0,
             left: 0,
             whole: 0,
@@ -411,6 +422,7 @@ impl Window {
             settings,
             home,
         };
+        units::list_in(this.tastes.units);
         this.search();
         Ok(this)
     }
@@ -449,6 +461,10 @@ impl Window {
         };
         let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some();
         self.serial = self.client.search_part(search, is_partial);
+        let is_blank = text.trim().is_empty() && self.kind.is_none();
+        if is_blank && self.tastes.has(Taste::HideAll) {
+            self.unseen = self.serial;
+        }
         // A lista que está na tela já não é a resposta, e o que se arrasta nela não vale mais.
         self.pull = None;
         self.is_dirty = true;
@@ -537,7 +553,7 @@ impl Window {
             return;
         }
         // Uma busca que não deu para entender não mostra nada: o rodapé diria um número que não responde ao que se pediu.
-        self.view = if self.parts.unclear.is_some() {
+        self.view = if self.parts.unclear.is_some() || view.serial <= self.unseen {
             Arc::new(view.emptied())
         } else {
             view
@@ -601,6 +617,7 @@ impl Window {
             Status::Offline => t.offline.to_owned(),
             Status::Busy => t.busy.to_owned(),
             Status::Ready if self.view.serial != self.serial => String::new(),
+            Status::Ready if self.is_idle() => t.idle.to_owned(),
             Status::Ready if let Some(term) = self.query.unclear() => not_understood(term),
             Status::Ready if let Some(term) = &self.parts.unclear => {
                 if self.parts.is_mixed {
@@ -635,6 +652,7 @@ impl Window {
             Status::Ready if many > 1 && view.revision == self.choice.revision => {
                 line::summary_of_chosen(many, view.total, view.chosen_space)
             }
+            Status::Ready if self.is_idle() => self.explanation(),
             Status::Ready => {
                 let line = line::summary(view.total, view.space);
                 match self.reading() {
@@ -644,6 +662,11 @@ impl Window {
             }
             _ => String::new(),
         }
+    }
+
+    /// Se a lista está vazia só porque ninguém escreveu nada.
+    fn is_idle(&self) -> bool {
+        self.view.serial <= self.unseen
     }
 
     fn say(&mut self, line: String) {
@@ -909,22 +932,15 @@ impl Window {
     }
 
     fn zoom_text(&mut self, how: Zoom) {
-        let old = self.settings.text;
+        let old = self.tastes.text;
         let new = match how {
             Zoom::Larger => next_size(old, true),
             Zoom::Smaller => next_size(old, false),
             Zoom::Normal => Some(NORMAL),
         };
-        let Some(new) = new.filter(|new| *new != old) else {
-            return;
-        };
-        // Um tamanho ou uma data que coube na coluna continua cabendo. O nome e a pasta dividem o que sobra.
-        for (at, wide) in self.settings.widths.iter_mut().enumerate().skip(2) {
-            debug_assert!(at < COLUMNS);
-            *wide = (*wide * new as i32 + old as i32 / 2) / old as i32;
+        if let Some(new) = new.filter(|new| *new != old) {
+            self.kept(Tastes::keep_text(&self.home, new));
         }
-        self.settings.text = new;
-        self.is_dirty = true;
     }
 
     pub fn run(&mut self, command: Command) {
@@ -1006,10 +1022,15 @@ impl Window {
                 }
             }
             Command::Text(how) => self.zoom_text(how),
-            Command::Icon => {
+            Command::Taste(Taste::Icon) => {
                 let has_icon = Outside::load(&self.home).has_icon;
                 self.wishes.push_back(Wish::Outside(Swap::Icon(!has_icon)));
             }
+            Command::Taste(taste) => {
+                let is_on = self.tastes.has(taste);
+                self.kept(Tastes::keep(&self.home, taste, !is_on));
+            }
+            Command::Units(units) => self.kept(Tastes::keep_units(&self.home, units)),
             Command::HotKey => self.open_combo(),
             Command::Without => self.show_without(None, None),
             Command::Latest => self.show_latest(),
@@ -1096,6 +1117,10 @@ impl Window {
                 (self.is_active, self.is_wide, self.is_full) = (is_active, is_wide, is_full);
                 self.settings.is_wide = is_wide;
                 self.rising = self.rising.filter(|_| !is_active);
+                if is_active {
+                    // Outra janela pode ter mudado alguma coisa enquanto esta estava atrás.
+                    self.follow_tastes();
+                }
                 self.typed = Instant::now();
                 self.is_dirty = true;
                 if !is_active && self.menus.is_empty() {
@@ -1142,7 +1167,6 @@ impl Window {
                     && self.menus.is_empty()
                     && self.panel.is_none()
                     && self.naming.is_none()
-                    && !self.places.bar.is_empty()
                 {
                     self.title_at = Some(0);
                     self.is_dirty = true;

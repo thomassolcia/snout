@@ -61,6 +61,7 @@ fn names(cursor: Cursor) -> [&'static str; 2] {
     match cursor {
         Cursor::Arrow => ["default", "left_ptr"],
         Cursor::Text => ["text", "xterm"],
+        Cursor::Hand => ["pointer", "hand2"],
         Cursor::Column => ["col-resize", "sb_h_double_arrow"],
         Cursor::Edge(edges) => match edges {
             edge::TOP => ["n-resize", "top_side"],

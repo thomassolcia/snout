@@ -651,6 +651,7 @@ impl Screen for Wayland {
             let number = match cursor {
                 Cursor::Arrow => 1,
                 Cursor::Text => 9,
+                Cursor::Hand => 4,
                 Cursor::Column => 30,
                 Cursor::Edge(edges) => match edges {
                     1 => 19,

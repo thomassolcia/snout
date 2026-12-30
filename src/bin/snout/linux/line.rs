@@ -7,6 +7,7 @@ use snout::kind::{Kind, extension};
 use snout::protocol::Row;
 use snout::search::{Order, Query};
 use snout::text::{plain, text};
+use snout::units::{Units, listed};
 use std::ops::Range;
 
 pub const COLUMNS: usize = 9;
@@ -45,7 +46,7 @@ pub fn cell(row: &Row, column: usize) -> String {
         NAME => shown(&row.name),
         FOLDER => shown(&row.folder),
         2 => kind(row),
-        SIZE => size(row.size),
+        SIZE => size_in(row.size, listed()),
         4 => date(row.modified),
         5 => date(row.created),
         6 => date(row.accessed),
@@ -130,6 +131,22 @@ pub fn size(bytes: u64) -> String {
     out
 }
 
+/// O mesmo numa unidade só. Um arquivo que não está vazio nunca aparece com zero, por menor que seja perto dela.
+pub fn size_in(bytes: u64, units: Units) -> String {
+    match units {
+        Units::Automatic => size(bytes),
+        Units::Bytes => format!("{} bytes", number(bytes)),
+        // Para cima, como nos gerenciadores de arquivos.
+        Units::Kilo => format!("{} KB", number(bytes.div_ceil(1024))),
+        Units::Mega => {
+            let tenths = (bytes as f64 / 1024.0 / 1024.0 * 10.0).round() as u64;
+            let tenths = tenths.max(u64::from(bytes > 0));
+            let point = if is_portuguese() { ',' } else { '.' };
+            format!("{}{point}{} MB", number(tenths / 10), tenths % 10)
+        }
+    }
+}
+
 pub fn date(seconds: u32) -> String {
     if seconds == 0 {
         return String::new();
@@ -181,6 +198,35 @@ mod tests {
             name: name.to_vec(),
             size: 1536,
             ..Row::default()
+        }
+    }
+
+    #[test]
+    fn tamanho_numa_unidade_so_nunca_zera_o_que_nao_esta_vazio() {
+        let cases = [
+            (0, ["0 bytes", "0 KB", "0,0 MB"]),
+            (1, ["1 bytes", "1 KB", "0,1 MB"]),
+            (1025, ["1.025 bytes", "2 KB", "0,1 MB"]),
+            (
+                9_663_676_416,
+                ["9.663.676.416 bytes", "9.437.184 KB", "9.216,0 MB"],
+            ),
+        ];
+        for (bytes, texts) in cases {
+            let got = [Units::Bytes, Units::Kilo, Units::Mega].map(|u| size_in(bytes, u));
+            let texts = texts.map(|text| {
+                let swapped = |c| match c {
+                    '.' => ',',
+                    ',' => '.',
+                    c => c,
+                };
+                if is_portuguese() {
+                    text.to_owned()
+                } else {
+                    text.chars().map(swapped).collect()
+                }
+            });
+            assert_eq!(got, texts, "{bytes}");
         }
     }
 

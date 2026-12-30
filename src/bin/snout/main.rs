@@ -58,7 +58,6 @@ mod shell;
 mod sift;
 #[cfg(windows)]
 mod start;
-#[cfg(windows)]
 mod tastes;
 mod thumbs;
 #[cfg(windows)]

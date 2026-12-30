@@ -217,8 +217,7 @@ impl Window {
             own.and_then(|c| c.to_lowercase().next()) == letter
         };
         let found = text().bar.iter().position(|title| has(title));
-        let can = !self.places.bar.is_empty();
-        if let Some(at) = found.filter(|_| can && letter.is_some()) {
+        if let Some(at) = found.filter(|_| letter.is_some()) {
             self.has_menu_keys = true;
             self.open_bar(at);
         }
@@ -236,7 +235,7 @@ impl Window {
         match key.sym {
             sym::F10 if key.shift => return self.key_menu(),
             sym::MENU => return self.key_menu(),
-            sym::F10 => return self.title_at = (!self.places.bar.is_empty()).then_some(0),
+            sym::F10 => return self.title_at = Some(0),
             sym::DOWN if key.alt => {
                 self.has_menu_keys = true;
                 return self.open_past();

@@ -1109,6 +1109,7 @@ impl Screen for X11 {
         // Sem dizer nenhum vale o do sistema, que já é a seta do tema da pessoa.
         let id = match cursor {
             Cursor::Text => self.glyph(152),
+            Cursor::Hand => self.glyph(60),
             Cursor::Column => self.glyph(108),
             Cursor::Arrow | Cursor::Edge(_) => 0,
         };

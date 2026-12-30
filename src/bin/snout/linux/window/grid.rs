@@ -53,7 +53,7 @@ impl Window {
     /// Um passo da roda com o Ctrl. O texto cresce até o maior tamanho e, dali em diante, a lista vira miniaturas. O caminho de volta é o mesmo.
     pub(super) fn turn(&mut self, is_larger: bool) {
         let look = self.settings.look;
-        if !look.is_grid() && next_size(self.settings.text, is_larger).is_some() {
+        if !look.is_grid() && next_size(self.tastes.text, is_larger).is_some() {
             let how = if is_larger {
                 Zoom::Larger
             } else {

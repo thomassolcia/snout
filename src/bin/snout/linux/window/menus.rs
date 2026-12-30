@@ -68,6 +68,11 @@ impl Window {
         } else {
             menu::pieces(self, menu::BAR[at])
         };
+        if self.places.bar.is_empty() {
+            // A barra escondida aparece enquanto um menu dela estiver aberto.
+            self.title_at = Some(at);
+            self.place();
+        }
         let from = self
             .places
             .bar

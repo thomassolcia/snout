@@ -13,6 +13,7 @@ use super::signs;
 use super::window::{Focus, Spot, Window};
 use crate::cells::{Cells, Sides};
 use crate::reader;
+use crate::tastes::Taste;
 use snout::design::*;
 use snout::palette::{DARK, LIGHT, Palette};
 use snout::protocol::Row;
@@ -166,13 +167,13 @@ impl Window {
 
     /// A altura de uma linha da lista, que cresce com o texto dela e nunca fica menor que o ícone.
     pub fn row(&self) -> i32 {
-        let high = ROW * self.settings.text as i32 / 100;
+        let high = ROW * self.tastes.text as i32 / 100;
         self.px(high.max(SYMBOL + SMALL)).max(1)
     }
 
     /// O tamanho do texto da lista, na forma das frações de `design`.
     pub fn listed(&self) -> (i32, i32) {
-        (LIST_TEXT.0 * self.settings.text as i32, LIST_TEXT.1 * 100)
+        (LIST_TEXT.0 * self.tastes.text as i32, LIST_TEXT.1 * 100)
     }
 
     /// Põe tudo no lugar.
@@ -185,8 +186,8 @@ impl Window {
         let mut p = Places::default();
         let mut y = 0;
         let listed = letter(zoom, LIST_TEXT);
-        // Os menus ficam na nossa moldura ou, com a do sistema, numa linha só deles. Na tela cheia somem, como no Windows.
-        let has_bar = !self.is_full;
+        // Os menus ficam na nossa moldura ou, sem ela, numa linha só deles.
+        let has_bar = self.shows_bar();
         let mut x = s(TIGHT);
         if !self.is_framed && !self.is_full {
             p.frame = Area::new(0, 0, w, s(TITLE_BAR));
@@ -234,7 +235,8 @@ impl Window {
             }
             y += s(ROW + TIGHT);
         }
-        p.foot = Area::new(0, h - s(ROW), w, s(ROW));
+        let foot = if self.shows_foot() { s(ROW) } else { 0 };
+        p.foot = Area::new(0, h - foot, w, foot);
         let whole = w;
         let pane = if self.settings.has_pane {
             reader::fit(s(self.settings.pane), w, s(PANE_LEAST), s(LIST_LEAST))
@@ -681,6 +683,9 @@ impl Window {
             let body = Area::new(tight, y, self.places.track.x - tight, row - b.hair());
             let is_chosen = self.choice.now.items.has(at);
             let is_over = self.hover == Spot::Row(at);
+            if at % 2 == 1 && !is_chosen && !is_over && self.tastes.has(Taste::Stripes) {
+                b.canvas.fill(Area::new(0, y, list.w, row), p.stripe);
+            }
             if is_chosen || is_over {
                 b.round(body, ROUND, if is_chosen { p.chosen } else { p.hover });
             }
@@ -794,6 +799,9 @@ impl Window {
 
     fn draw_foot(&self, b: &mut Brush) {
         let foot = self.places.foot;
+        if foot.h == 0 {
+            return;
+        }
         b.canvas.fill(foot, b.p.back);
         b.canvas
             .fill(Area::new(0, foot.y, foot.w, b.hair()), b.p.line);

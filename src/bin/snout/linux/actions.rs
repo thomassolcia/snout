@@ -419,7 +419,9 @@ pub fn open(path: Vec<u8>, post: &Post) {
     let path = PathBuf::from(OsString::from_vec(path));
     let name = path.file_name().unwrap_or(path.as_os_str());
     let name = name.to_string_lossy().into_owned();
-    let mut command = Command::new("xdg-open");
+    // Um teste não abre nada na tela de quem o roda.
+    let program = if cfg!(test) { "snout-nada" } else { "xdg-open" };
+    let mut command = Command::new(program);
     command.arg(&path);
     if launch(command, post, name.clone()).is_err() {
         post.send(News::Unopened(name));

@@ -243,7 +243,9 @@ impl Window {
         self.tree_of_filters(&mut tree);
         self.tree_of_list(&mut tree);
         self.tree_of_pane(&mut tree);
-        tree.put(WINDOW, "foot", Role::Foot, &self.note(), self.real(p.foot));
+        if p.foot.h > 0 {
+            tree.put(WINDOW, "foot", Role::Foot, &self.note(), self.real(p.foot));
+        }
         self.tree_of_menus(&mut tree);
         self.tree_of_panel(&mut tree);
         self.tree_of_focus(&mut tree);

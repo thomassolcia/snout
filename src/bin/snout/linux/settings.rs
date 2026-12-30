@@ -12,9 +12,6 @@ use snout::search::Order;
 use snout::shelf;
 
 const NAME: &str = "Window";
-/// Os tamanhos do texto da lista, em porcentagem do normal, iguais aos do Windows.
-const SIZES: [u32; 8] = [80, 90, 100, 115, 130, 150, 175, 200];
-pub const NORMAL: u32 = 100;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -31,8 +28,6 @@ pub struct Settings {
     pub keeps_history: bool,
     /// O que está ligado no menu Comparar os nomes.
     pub manners: Manners,
-    /// O tamanho do texto da lista.
-    pub text: u32,
     pub look: Look,
     /// Se o painel de visualização está aberto, e a largura dele numa tela a 100%.
     pub has_pane: bool,
@@ -53,21 +48,11 @@ impl Default for Settings {
             has_filters: true,
             keeps_history: true,
             manners: Manners::NONE,
-            text: NORMAL,
             look: Look::Details,
             has_pane: false,
             pane: PANE,
             is_dark: true,
         }
-    }
-}
-
-/// O tamanho seguinte, para mais ou para menos, ou `None` no fim do caminho.
-pub fn next_size(size: u32, is_larger: bool) -> Option<u32> {
-    if is_larger {
-        SIZES.into_iter().find(|next| *next > size)
-    } else {
-        SIZES.into_iter().rev().find(|next| *next < size)
     }
 }
 
@@ -83,7 +68,6 @@ impl Settings {
             format!("Filters={}", u32::from(self.has_filters)),
             format!("History={}", u32::from(self.keeps_history)),
             format!("Manners={}", self.manners.bits()),
-            format!("Text={}", self.text),
             format!("Look={}", self.look as u32),
             format!("Pane={}", u32::from(self.has_pane)),
             format!("PaneWide={}", self.pane),
@@ -123,7 +107,6 @@ impl Settings {
                     let manners = u8::try_from(value).ok().and_then(Manners::new);
                     out.manners = manners.unwrap_or_default();
                 }
-                "Text" if SIZES.contains(&value) => out.text = value,
                 "Look" => {
                     let look = Look::ALL.into_iter().find(|look| *look as u32 == value);
                     out.look = look.unwrap_or_default();
@@ -169,7 +152,6 @@ mod tests {
             has_filters: false,
             keeps_history: false,
             manners: Manners::new(3).unwrap(),
-            text: 150,
             look: Look::Large,
             has_pane: true,
             pane: 444,
@@ -190,7 +172,6 @@ mod tests {
             "Shown=0",
             "Order=77",
             "Manners=999",
-            "Text=3",
             "Look=9",
             "PaneWide=1",
             "Column0=0",
@@ -203,22 +184,9 @@ mod tests {
         let settings = Settings::read(&lines.map(str::to_owned));
         assert_eq!(settings.size.0, LEAST_SIZE.0);
         assert_eq!((settings.shown, settings.order), (1, Order::Name));
-        assert_eq!((settings.manners, settings.text), (Manners::NONE, NORMAL));
+        assert_eq!(settings.manners, Manners::NONE);
         assert_eq!((settings.look, settings.pane), (Look::Details, PANE_LEAST));
         assert_eq!(settings.widths[0], COLUMN_LEAST);
         assert_eq!(settings.widths[4], MOST_WIDE as i32);
-    }
-
-    #[test]
-    fn tamanho_do_texto_vai_ate_as_pontas_e_volta() {
-        let mut size = NORMAL;
-        while let Some(next) = next_size(size, true) {
-            size = next;
-        }
-        assert_eq!(size, 200);
-        while let Some(next) = next_size(size, false) {
-            size = next;
-        }
-        assert_eq!(size, 80);
     }
 }

@@ -180,6 +180,7 @@ impl Window {
             Spot::Panel(at) if self.is_input(at) => Cursor::Text,
             Spot::Split(_) | Spot::Grip => Cursor::Column,
             Spot::Edge(edges) => Cursor::Edge(edges),
+            Spot::Row(_) if self.tastes.has(Taste::OneClick) => Cursor::Hand,
             _ => Cursor::Arrow,
         };
         self.point_with(cursor);
@@ -333,9 +334,9 @@ impl Window {
             Spot::Row(at) => {
                 self.focus = Focus::List;
                 // O segundo clique abre o que o primeiro escolheu.
-                if count == 2 && self.held == Held::default() {
+                if count == 2 && self.opens(true) {
                     self.pressed = Spot::Nothing;
-                    return self.act(Action::Open);
+                    return self.open_clicked();
                 }
                 self.take_row(at);
             }
@@ -436,6 +437,9 @@ impl Window {
         if self.held_column().is_some() {
             self.freeze();
         }
+        // Quem arrastou não clicou, e o segundo de dois cliques não abre de novo.
+        let is_click = self.pull.as_ref().is_some_and(|pull| !pull.is_on())
+            && self.click.as_ref().is_some_and(|click| click.count == 1);
         self.drop_pull();
         let pressed = std::mem::take(&mut self.pressed);
         self.is_dirty = true;
@@ -458,6 +462,7 @@ impl Window {
                 Spot::Close => self.is_over = true,
                 Spot::Most => self.toggle_wide(),
                 Spot::Least => self.wishes.push_back(Wish::Act(Deed::Least)),
+                Spot::Row(_) if is_click && self.opens(false) => self.open_clicked(),
                 Spot::Star => self.star(),
                 Spot::Behind => self.leave_panel(),
                 Spot::Panel(at) => {
