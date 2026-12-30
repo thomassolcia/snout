@@ -17,15 +17,15 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   linux:
     if: github.event_name == 'push' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    # Kept in the job so that the run a draft skips does not cancel the one that tests it.
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: true
     env:
       # What was compiled is kept from one run to the next, and without these two it takes a third of the space.
       CARGO_INCREMENTAL: 0
