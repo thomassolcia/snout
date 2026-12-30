@@ -6,6 +6,7 @@ use crate::build::Data;
 use crate::catalog::Fact;
 use crate::listing::{Item, Listing};
 use crate::slash::BYTE;
+use std::collections::HashSet;
 use std::ffi::{CStr, CString};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -121,6 +122,18 @@ pub fn stat(path: &[u8]) -> io::Result<Option<Fact>> {
     }
 }
 
+/// Abre uma pasta para ler o que há nela, e diz como ela está.
+fn folder(path: &[u8]) -> io::Result<(OwnedFd, Fact)> {
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY;
+    let folder = match open(path, flags | libc::O_NOATIME) {
+        // Só o dono e o administrador podem ler sem deixar rastro.
+        Err(e) if e.raw_os_error() == Some(libc::EPERM) => open(path, flags)?,
+        folder => folder?,
+    };
+    let own = fact(last(path), &ask(&folder, c"")?);
+    Ok((folder, own))
+}
+
 /// Lê pastas, uma de cada vez, sempre no mesmo espaço de memória.
 pub struct Reader {
     mounts: Arc<Mounts>,
@@ -141,13 +154,7 @@ impl Reader {
 
     /// Como está uma pasta e o que há nela. A leitura não muda a data de acesso.
     pub fn list(&mut self, path: &[u8]) -> io::Result<(Fact, Listing)> {
-        let flags = libc::O_RDONLY | libc::O_DIRECTORY;
-        let folder = match open(path, flags | libc::O_NOATIME) {
-            // Só o dono e o administrador podem ler sem deixar rastro.
-            Err(e) if e.raw_os_error() == Some(libc::EPERM) => open(path, flags)?,
-            folder => folder?,
-        };
-        let own = fact(last(path), &ask(&folder, c"")?);
+        let (folder, own) = folder(path)?;
         let mut out = Listing::default();
         if let Some(steps) = self.mounts.steps(path) {
             for name in steps {
@@ -155,19 +162,32 @@ impl Reader {
             }
             return Ok((own, out));
         }
+        self.each(&folder, |kind, name| {
+            add(&mut out, &folder, name, kind == libc::DT_DIR);
+        })?;
+        Ok((own, out))
+    }
+
+    /// Só os nomes, como estão escritos no disco.
+    pub fn names(&mut self, path: &[u8]) -> io::Result<(Fact, HashSet<Vec<u8>>)> {
+        let (folder, own) = folder(path)?;
+        let mut out = HashSet::new();
+        self.each(&folder, |_, name| _ = out.insert(name.to_bytes().to_vec()))?;
+        Ok((own, out))
+    }
+
+    fn each(&mut self, folder: &OwnedFd, mut see: impl FnMut(u8, &CStr)) -> io::Result<()> {
         loop {
             let (to, size) = (self.buffer.as_mut_ptr(), self.buffer.len() * 8);
             // SAFETY: o sistema escreve no máximo o tamanho do buffer.
             let len = unsafe { libc::syscall(libc::SYS_getdents64, folder.as_raw_fd(), to, size) };
             let len = check(len)? as usize;
             if len == 0 {
-                return Ok((own, out));
+                return Ok(());
             }
             // SAFETY: estes bytes acabaram de ser escritos, e qualquer valor serve para um byte.
             let raw = unsafe { std::slice::from_raw_parts(to.cast::<u8>(), len) };
-            for (kind, name) in entries(raw) {
-                add(&mut out, &folder, name, kind == libc::DT_DIR);
-            }
+            entries(raw).for_each(|(kind, name)| see(kind, name));
         }
     }
 }
@@ -251,6 +271,9 @@ mod tests {
 
         let mut reader = Reader::new(Arc::default());
         let (own, read) = reader.list(&temp.0).unwrap();
+        let (_, names) = reader.names(&temp.0).unwrap();
+        assert_eq!(names.len(), read.items().count());
+        assert!(read.items().all(|item| names.contains(item.name)));
         assert!(own.is_dir);
         let mut all: Vec<_> = read.items().collect();
         all.sort_by_key(|item| item.name);

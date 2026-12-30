@@ -72,6 +72,14 @@ impl Disk for Linux {
         self.reader.list(path)
     }
 
+    fn spelled(&mut self, path: &[u8]) -> io::Result<Option<(Fact, HashSet<Vec<u8>>)>> {
+        if self.mounts.is_loose(path) {
+            self.reader.names(path).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     fn is_left_out(&self, path: &[u8]) -> bool {
         self.mounts.is_left_out(path)
     }

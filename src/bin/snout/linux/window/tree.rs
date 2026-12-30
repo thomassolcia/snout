@@ -134,6 +134,8 @@ pub struct Tree {
     pub nodes: Vec<Node>,
     /// Quem recebe as teclas, se a janela as recebe.
     pub focus: Option<usize>,
+    /// O campo em que se escreve, e o que há nele.
+    pub typed: usize,
     pub text: String,
     pub caret: usize,
     pub marked: std::ops::Range<usize>,
@@ -195,10 +197,11 @@ fn on(is_on: bool, state: u64) -> u64 {
 
 impl Window {
     pub fn tree(&self) -> Tree {
+        let pen = self.pen().0;
         let mut tree = Tree {
-            text: self.field.text.clone(),
-            caret: self.field.caret,
-            marked: self.field.marked(),
+            text: pen.text.clone(),
+            caret: pen.caret,
+            marked: pen.marked(),
             said: self.last_said(),
             ..Tree::default()
         };
@@ -225,6 +228,7 @@ impl Window {
         let field = tree.put(WINDOW, FIELD, Role::Field, t.hint, area);
         field.states |= is::FOCUSABLE | is::EDITABLE | is::SINGLE_LINE;
         field.touch = Some(Touch::Press(super::Spot::Field));
+        tree.typed = tree.nodes.len() - 1;
         self.tree_of_buttons(&mut tree);
         self.tree_of_filters(&mut tree);
         self.tree_of_list(&mut tree);
@@ -335,6 +339,12 @@ impl Window {
             node.touch = Some(Touch::Press(super::Spot::Row(at)));
             node.place = Some((at + 1, total));
         }
+        if self.naming.is_some() {
+            let area = self.real(p.name);
+            let node = tree.put(list, "list/name", Role::Field, text().rename_name, area);
+            node.states |= is::FOCUSABLE | is::EDITABLE | is::SINGLE_LINE;
+            tree.typed = tree.nodes.len() - 1;
+        }
     }
 
     fn tree_of_menus(&self, tree: &mut Tree) {
@@ -422,6 +432,8 @@ impl Window {
             }
         } else if let Some(at) = self.title_at {
             format!("bar/{at}")
+        } else if self.naming.is_some() {
+            "list/name".to_owned()
         } else {
             match self.focus {
                 Focus::Field => FIELD.to_owned(),
@@ -476,6 +488,7 @@ impl Window {
     /// Faz o que o clique naquela coisa faria.
     pub fn touch(&mut self, touch: Touch) {
         self.is_dirty = true;
+        self.end_naming(true);
         match touch {
             Touch::Piece(layer, at) => {
                 self.leave_menus(layer);
@@ -517,6 +530,7 @@ impl Window {
         if self.panel.is_some() {
             return;
         }
+        self.end_naming(true);
         self.is_dirty = true;
         match touch {
             Touch::Press(super::Spot::Field) => {
@@ -544,24 +558,28 @@ impl Window {
 
     /// Onde está um trecho do campo, a 100%.
     pub fn text_area(&self, range: std::ops::Range<usize>) -> Area {
-        let typed = self.places.typed;
-        let [from, to] = [range.start, range.end].map(|at| (self.caret(at) - self.slid) as i32);
-        self.real(Area::new(typed.x + from, typed.y, to - from, typed.h))
+        let typed = self.pen().1;
+        let [from, to] = [range.start, range.end].map(|at| self.caret(at) as i32);
+        self.real(Area::new(from, typed.y, to - from, typed.h))
     }
 
     /// Escreve no campo no lugar de um trecho, contando em bytes.
     pub fn put_text(&mut self, range: std::ops::Range<usize>, text: &str) {
-        self.focus = Focus::Field;
-        self.field.go(range.start, false);
-        self.field.go(range.end, true);
-        self.field.put(text);
+        if self.naming.is_none() {
+            self.focus = Focus::Field;
+        }
+        let pen = self.pen_mut();
+        pen.go(range.start, false);
+        pen.go(range.end, true);
+        pen.put(text);
         self.wrote();
     }
 
     /// Marca um trecho do campo, ou só leva o cursor.
     pub fn mark_text(&mut self, range: std::ops::Range<usize>) {
-        self.field.go(range.start, false);
-        self.field.go(range.end, true);
+        let pen = self.pen_mut();
+        pen.go(range.start, false);
+        pen.go(range.end, true);
         self.wrote();
     }
 }

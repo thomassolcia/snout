@@ -4,7 +4,7 @@
 
 use super::bus::{Bus, Kind, Message, Value, any, options, pair};
 use super::window::Window;
-use super::window::tree::{FIELD, Node, ROOT, Role, Said, Touch, Tree, WINDOW, is};
+use super::window::tree::{Node, ROOT, Role, Said, Touch, Tree, WINDOW, is};
 use snout::text::text;
 use std::collections::HashMap;
 use std::io;
@@ -194,10 +194,10 @@ impl Voice {
                 }),
             "org.a11y.atspi.Action" => action(window, node, member, int(0)),
             "org.a11y.atspi.Selection" => self.selection(&tree, at, member, int(0)),
-            "org.a11y.atspi.Text" if node.role == Role::Field => {
+            "org.a11y.atspi.Text" if at == tree.typed => {
                 spoken(window, &tree, member, [int(0), int(1), int(2)])
             }
-            "org.a11y.atspi.EditableText" if node.role == Role::Field => {
+            "org.a11y.atspi.EditableText" if at == tree.typed => {
                 let text = &tree.text;
                 let (range, new) = match member {
                     "SetTextContents" => (0..text.len(), message.text(0)),
@@ -238,7 +238,7 @@ impl Voice {
             },
             ("org.a11y.atspi.Action", "NActions") => count(usize::from(node.touch.is_some())),
             ("org.a11y.atspi.Selection", "NSelectedChildren") => count(chosen(tree, at).count()),
-            ("org.a11y.atspi.Text", _) if node.role == Role::Field => match name {
+            ("org.a11y.atspi.Text", _) if at == tree.typed => match name {
                 "CharacterCount" => count(tree.text.chars().count()),
                 "CaretOffset" => Value::Int(letters(&tree.text, tree.caret)),
                 _ => return None,
@@ -291,7 +291,7 @@ impl Voice {
                     all.push("org.a11y.atspi.Action");
                 }
                 match node.role {
-                    Role::Field => {
+                    _ if at == tree.typed => {
                         all.extend(["org.a11y.atspi.Text", "org.a11y.atspi.EditableText"]);
                     }
                     Role::List | Role::Tabs => all.push("org.a11y.atspi.Selection"),
@@ -429,6 +429,12 @@ impl Voice {
     }
 
     fn tell_text(&mut self, old: &Tree, now: &Tree) -> io::Result<()> {
+        let id = |tree: &Tree| tree.nodes.get(tree.typed).map(|node| node.id.clone());
+        let field = id(now).unwrap_or_default();
+        // Quem chega a outro campo já ouve o que há nele.
+        if id(old).is_some_and(|old| old != field) {
+            return Ok(());
+        }
         let (was, is) = (&old.text, &now.text);
         if was != is {
             let pairs = || was.char_indices().zip(is.chars());
@@ -443,18 +449,18 @@ impl Voice {
                 let part = &text[start..text.len() - tail];
                 if !part.is_empty() {
                     let numbers = [letters(text, start), part.chars().count() as i32];
-                    self.event(FIELD, (OBJECT, "TextChanged"), how, numbers, part.into())?;
+                    self.event(&field, (OBJECT, "TextChanged"), how, numbers, part.into())?;
                 }
             }
         }
         let caret = letters(is, now.caret);
         if was != is || old.caret != now.caret {
             let event = (OBJECT, "TextCaretMoved");
-            self.event(FIELD, event, "", [caret, 0], Value::Int(0))?;
+            self.event(&field, event, "", [caret, 0], Value::Int(0))?;
         }
         if old.marked != now.marked && !(old.marked.is_empty() && now.marked.is_empty()) {
             let event = (OBJECT, "TextSelectionChanged");
-            self.event(FIELD, event, "", [0, 0], Value::Int(0))?;
+            self.event(&field, event, "", [0, 0], Value::Int(0))?;
         }
         Ok(())
     }
@@ -897,6 +903,43 @@ mod tests {
         let heard = room.heard();
         assert!(heard.iter().all(|one| one.member != "Announcement"));
         assert!(heard.iter().any(|one| one.text(0) == "focused"));
+    }
+
+    #[test]
+    fn nome_sendo_trocado_e_o_campo_que_o_leitor_escreve() {
+        let mut room = Room::new("voz-nome", 5);
+        room.told();
+        room.stage.key(key::TAB);
+        room.stage.key(key::TAB);
+        room.stage.key(key::DOWN);
+        room.told();
+        room.stage.key(key::F2);
+        let told = room.told();
+        let item = format!("list/{}/1", room.stage.window.view.serial);
+        assert_eq!(
+            told,
+            [
+                format!("StateChanged focused 0 {item}"),
+                "StateChanged focused 1 list/name".to_owned()
+            ]
+        );
+        let count = room.get("list/name", "Text", "CharacterCount");
+        assert_eq!(count, Value::Int("foto 1.jpg".len() as i32));
+        let marks = room.ask("list/name", "Text", "GetSelection", vec![Value::Int(0)]);
+        assert_eq!(marks.body, [Value::Int(0), Value::Int(6)]);
+        // O campo de busca não é onde se escreve agora.
+        let answer = room.ask("field", "Text", "GetText", vec![]);
+        assert_eq!(answer.kind, Kind::Error);
+        room.stage.key(key::Z);
+        let told = room.told();
+        assert_eq!(
+            told[..2],
+            [
+                "TextChanged delete 0 list/name",
+                "TextChanged insert 0 list/name"
+            ]
+        );
+        assert_eq!(room.stage.window.field.text, "");
     }
 
     #[test]

@@ -76,6 +76,9 @@ impl Window {
                 _ => Spot::Nothing,
             };
         }
+        if self.naming.is_some() && p.name.has(x, y) && p.list.has(x, y) {
+            return Spot::Name;
+        }
         if p.list.has(x, y) {
             let at = (f64::from(y) - f64::from(p.list.y) + self.top) / f64::from(self.row());
             return if at < f64::from(self.view.total) {
@@ -98,10 +101,10 @@ impl Window {
             Spot::Track => self.drag_track(),
             Spot::Slide => self.drag_slide(),
             Spot::Split(column) => self.drag_split(column),
-            Spot::Field => {
+            Spot::Field | Spot::Name => {
                 let at = self.letter_at(self.mouse.0);
-                if at != self.field.caret && self.click.as_ref().is_none_or(|c| c.count == 1) {
-                    self.field.go(at, true);
+                if at != self.pen().0.caret && self.click.as_ref().is_none_or(|c| c.count == 1) {
+                    self.pen_mut().go(at, true);
                     self.wrote();
                 }
             }
@@ -114,7 +117,7 @@ impl Window {
     pub(super) fn look(&mut self) {
         let is_held = matches!(
             self.pressed,
-            Spot::Track | Spot::Slide | Spot::Split(_) | Spot::Field
+            Spot::Track | Spot::Slide | Spot::Split(_) | Spot::Field | Spot::Name
         );
         let spot = if is_held { self.pressed } else { self.spot() };
         self.is_dirty |= std::mem::replace(&mut self.hover, spot) != spot;
@@ -127,7 +130,7 @@ impl Window {
             self.open_bar(at);
         }
         let cursor = match spot {
-            Spot::Field => Cursor::Text,
+            Spot::Field | Spot::Name => Cursor::Text,
             Spot::Split(_) => Cursor::Column,
             Spot::Edge(edges) => Cursor::Edge(edges),
             _ => Cursor::Arrow,
@@ -190,7 +193,16 @@ impl Window {
             return;
         }
         (self.is_alt_alone, self.title_at) = (false, None);
-        let spot = self.spot();
+        let mut spot = self.spot();
+        // Clicar em qualquer outro lugar vale como Enter. A lista pode mudar com isso, e o que está embaixo do mouse também.
+        if self.naming.is_some()
+            && spot != Spot::Name
+            && self.menus.is_empty()
+            && self.panel.is_none()
+        {
+            self.end_naming(true);
+            spot = self.spot();
+        }
         self.is_dirty = true;
         if !self.menus.is_empty() {
             let source = self.source;
@@ -236,13 +248,16 @@ impl Window {
             Spot::Frame => self.give_mouse(Deed::Move),
             Spot::Bar(at) => self.open_bar(at),
             Spot::Past => self.open_past(),
-            Spot::Field => {
-                self.focus = Focus::Field;
-                let at = self.letter_at(self.mouse.0);
+            Spot::Field | Spot::Name => {
+                if spot == Spot::Field {
+                    self.focus = Focus::Field;
+                }
+                let (at, shift) = (self.letter_at(self.mouse.0), self.held.shift);
+                let pen = self.pen_mut();
                 match count {
-                    1 => self.field.go(at, self.held.shift),
-                    2 => self.field.mark_word(at),
-                    _ => self.field.mark_all(),
+                    1 => pen.go(at, shift),
+                    2 => pen.mark_word(at),
+                    _ => pen.mark_all(),
                 }
                 self.wrote();
             }
@@ -331,6 +346,7 @@ impl Window {
                 self.focus = Focus::Field;
                 self.open_beside(menu::WRITING, None);
             }
+            Spot::Name => self.open_beside(menu::WRITING, None),
             Spot::Frame => {
                 let at = self.real(Area::new(self.mouse.0 as i32, self.mouse.1 as i32, 1, 1));
                 self.wishes.push_back(Wish::Act(Deed::Menu(at.x, at.y)));
@@ -464,6 +480,9 @@ impl Window {
         }
         if let Some(panel) = &mut self.panel {
             panel.roll((lines * row as f32) as i32);
+        } else if self.naming.is_some() {
+            // O nome sairia da vista no meio da edição.
+            return;
         } else if self.held.ctrl {
             let how = if lines < 0.0 {
                 Zoom::Larger
@@ -482,6 +501,9 @@ impl Window {
     }
 
     pub(super) fn slide(&mut self, lines: f32) {
+        if self.naming.is_some() {
+            return;
+        }
         self.left += (lines * self.px(ROW) as f32) as i32;
         self.is_dirty = true;
     }

@@ -10,7 +10,7 @@ use crate::catalog::{Catalog, Children, Fact};
 use crate::index::VolumeInfo;
 use crate::listing::Listing;
 use crate::slash::BYTE;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::time::Instant;
@@ -53,6 +53,9 @@ pub trait Disk {
 
     /// Como está uma pasta e o que há nela, as duas coisas da mesma pasta mesmo que o nome passe para outra no meio. Uma que ficou de fora da busca não tem nada.
     fn list(&mut self, path: &[u8]) -> io::Result<(Fact, Listing)>;
+
+    /// Uma pasta e os nomes que há nela, como estão escritos, se para o disco dela `foto` e `Foto` são o mesmo. `None` nos outros, em que [`Disk::stat`] já responde só por este nome.
+    fn spelled(&mut self, path: &[u8]) -> io::Result<Option<(Fact, HashSet<Vec<u8>>)>>;
 
     /// Se este caminho está dentro de um lugar que fica de fora da busca.
     fn is_left_out(&self, path: &[u8]) -> bool;
@@ -150,6 +153,23 @@ pub fn join(folder: &[u8], name: &[u8]) -> Vec<u8> {
     path
 }
 
+/// Se um disco que não separa maiúsculas de minúsculas vê estes dois como o mesmo nome.
+fn is_same(a: &[u8], b: &[u8]) -> bool {
+    let lower = |raw| {
+        let text = std::str::from_utf8(raw).ok()?;
+        Some(text.chars().flat_map(char::to_lowercase))
+    };
+    let (a, b) = (lower(a), lower(b));
+    a.zip(b).is_some_and(|(a, b)| a.eq(b))
+}
+
+/// Quem está com um nome numa pasta do disco.
+struct Found {
+    now: Option<Fact>,
+    /// O disco respondeu por outro, que só difere nas maiúsculas. É dele que o aviso fala.
+    twin: Option<(Vec<u8>, Fact)>,
+}
+
 /// O que dura só uma leva de avisos.
 struct Batch<'a, D> {
     catalog: &'a mut Catalog,
@@ -164,6 +184,8 @@ struct Batch<'a, D> {
     todo: &'a mut Todo,
     doubtful: &'a mut Vec<u32>,
     wanted: &'a mut Vec<u32>,
+    /// Os nomes que há em cada pasta, só para os discos que não separam maiúsculas de minúsculas. Vale para a leva inteira: o que mudar depois da leitura ainda vai dar aviso.
+    spelled: HashMap<u32, Option<HashSet<Vec<u8>>>>,
     is_auditing: bool,
 }
 
@@ -214,11 +236,15 @@ impl<D: Disk> Batch<'_, D> {
         Some(self.add(folder, name, fact))
     }
 
+    /// Se quem está no disco é este item. A data de criação vai junto com ele: se não é a mesma, quem está lá agora é outro.
+    fn is_same_item(&self, item: u32, fact: Fact) -> bool {
+        fact.is_dir == self.catalog.is_dir(item)
+            && self.catalog.facts(item).created == fact.data.created
+    }
+
     /// Se a pasta que está no disco é a mesma do catálogo. A data em que ela foi criada vai junto quando ela troca de nome, e duas que trocam de lugar entre si no mesmo instante em que nasceram são raras o bastante.
     fn is_it(&self, item: u32, fact: Fact) -> bool {
-        fact.is_dir == self.catalog.is_dir(item)
-            && (item == self.catalog.root()
-                || self.catalog.facts(item).created == fact.data.created)
+        self.is_same_item(item, fact) || fact.is_dir && item == self.catalog.root()
     }
 
     /// Como o disco está neste caminho. Para a busca, o que ficou de fora não existe.
@@ -230,17 +256,98 @@ impl<D: Disk> Batch<'_, D> {
         }
     }
 
+    /// Como os nomes desta pasta estão escritos. `None` se o disco responde só pelo nome exato, ou se não deu para ler. `there` é um nome que o disco acabou de dizer que existe: se não está na lista guardada, ela é de antes dele.
+    fn names(
+        &mut self,
+        folder: u32,
+        path: &[u8],
+        there: Option<&[u8]>,
+    ) -> Option<&HashSet<Vec<u8>>> {
+        let is_good = self.spelled.get(&folder).is_some_and(|names| {
+            let (Some(names), Some(there)) = (names, there) else {
+                return true;
+            };
+            names.contains(there)
+        });
+        if !is_good {
+            let names = match self.disk.spelled(path) {
+                Ok(None) => None,
+                Ok(Some((own, names))) if self.is_it(folder, own) => Some(names),
+                // Ela saiu do lugar no meio, e a resposta é sobre outra.
+                _ => {
+                    self.spelled.remove(&folder);
+                    self.doubtful.push(folder);
+                    return None;
+                }
+            };
+            self.spelled.insert(folder, names);
+        }
+        self.spelled[&folder].as_ref()
+    }
+
+    /// Procura um nome no disco, escrito exatamente assim. Num pendrive a pergunta por `Foto` também é respondida por `foto`, e acreditar nela deixaria os dois no catálogo.
+    fn find(&mut self, folder: u32, path: &[u8], name: &[u8]) -> io::Result<Found> {
+        let now = self.look(&join(path, name))?;
+        let names = self.names(folder, path, now.map(|_| name));
+        let Some(names) = names.filter(|names| !names.contains(name)) else {
+            return Ok(Found { now, twin: None });
+        };
+        let twin = now.and_then(|fact| {
+            let twin = names.iter().find(|other| is_same(other, name))?;
+            Some((twin.clone(), fact))
+        });
+        Ok(Found { now: None, twin })
+    }
+
+    /// Tira quem só difere deste nome nas maiúsculas e já não está no disco. Quem apagou `foto` pode ter digitado `FOTO`, e é esse o nome que vem no aviso.
+    fn drop_alike(&mut self, folder: u32, name: &[u8]) {
+        let Some(Some(names)) = self.spelled.get(&folder) else {
+            return;
+        };
+        let mut all = self.catalog.alike(folder, name);
+        all.retain(|(_, other)| other != name && is_same(other, name) && !names.contains(other));
+        for (item, _) in all {
+            self.changed.insert(folder);
+            self.drop_out(item);
+        }
+    }
+
+    /// O caminho com os nomes como estão no disco, até a primeira pasta que o catálogo não tem. O sistema guarda o de uma pasta como a primeira pessoa o digitou.
+    fn proper(&mut self, path: &[u8]) -> Vec<u8> {
+        if self.catalog.folder_of(path).is_some() {
+            return path.to_vec();
+        }
+        let mut folder = Some(self.catalog.root());
+        let mut here = Vec::new();
+        for name in path.split(|b| *b == BYTE).filter(|p| !p.is_empty()) {
+            let mut name = name.to_vec();
+            if let Some(above) = folder
+                && self.catalog.folder_named(above, &name).is_none()
+                && let Some(names) = self.names(above, &whole(here.clone()), Some(&name))
+                && !names.contains(&name)
+                && let Some(twin) = names.iter().find(|other| is_same(other, &name))
+            {
+                name.clone_from(twin);
+            }
+            folder = folder.and_then(|above| self.catalog.folder_named(above, &name));
+            here.push(BYTE);
+            here.extend_from_slice(&name);
+        }
+        whole(here)
+    }
+
     /// Acerta no catálogo a primeira pasta deste caminho que faltar nele, que for outra ou que não existir mais. O resto vem com a leitura dela. Com `is_other`, a do fim do caminho é outra mesmo que pareça a mesma.
     fn bring(&mut self, path: &[u8], is_other: bool) -> io::Result<()> {
+        let path = self.proper(path);
         let mut folder = self.catalog.root();
         let mut here = Vec::new();
         for name in path.split(|b| *b == BYTE).filter(|p| !p.is_empty()) {
-            here.push(BYTE);
-            here.extend_from_slice(name);
             if self.fresh.contains(&folder) {
                 return Ok(());
             }
-            let now = self.look(&here)?;
+            let now = self.find(folder, &whole(here.clone()), name)?.now;
+            here.push(BYTE);
+            here.extend_from_slice(name);
             let is_other = is_other && here.len() == path.len();
             let known = self.catalog.folder_named(folder, name);
             let known = known.filter(|known| now.is_some_and(|now| self.is_it(*known, now)));
@@ -259,7 +366,8 @@ impl<D: Disk> Batch<'_, D> {
         let Some(path) = self.disk.path(folder) else {
             return Ok(Place::Gone);
         };
-        let Some(known) = self.catalog.folder_of(&path) else {
+        let proper = self.proper(&path);
+        let Some(known) = self.catalog.folder_of(&proper) else {
             return Ok(Place::Elsewhere);
         };
         let fact = self.disk.stat(&path)?;
@@ -289,12 +397,27 @@ impl<D: Disk> Batch<'_, D> {
             if self.disk.is_left_out(&place) {
                 return Ok(true);
             }
-            let now = self.disk.stat(&place)?;
+            let found = match self.catalog.child(folder, &spot.name) {
+                Some(old) if !is_other => {
+                    let now = self.disk.stat(&place)?;
+                    // Quem só cresceu continua com o mesmo nome, e não é preciso ler a pasta para saber.
+                    if now.is_some_and(|now| self.is_same_item(old, now)) {
+                        Found { now, twin: None }
+                    } else {
+                        self.find(folder, &path, &spot.name)?
+                    }
+                }
+                _ => self.find(folder, &path, &spot.name)?,
+            };
             // A pasta pode ter trocado de nome depois de o caminho ter sido lido, e aí a resposta é sobre outra.
             if self.disk.path(spot.folder).as_ref() != Some(&path) {
                 continue;
             }
-            self.settle(folder, &spot.name, now, is_other);
+            self.settle(folder, &spot.name, found.now, is_other);
+            self.drop_alike(folder, &spot.name);
+            if let Some((twin, fact)) = found.twin {
+                self.settle(folder, &twin, Some(fact), is_other);
+            }
             if is_other {
                 // Quem entrou e já saiu também mudou a data dela.
                 self.changed.insert(folder);
@@ -320,15 +443,12 @@ impl<D: Disk> Batch<'_, D> {
         if !is_free || self.fresh.contains(&to_folder) || self.disk.is_left_out(&place) {
             return Ok(None);
         }
-        let old = self.disk.stat(&join(&from_path, &from.name))?;
-        let new = self.disk.stat(&place)?;
+        let old = self.find(from_folder, &from_path, &from.name)?.now;
+        let new = self.find(to_folder, &to_path, &to.name)?.now;
         let (None, Some(fact)) = (old, new) else {
             return Ok(None);
         };
-        // A data de criação vai junto com o arquivo. Se não é a mesma, quem está lá agora é outro.
-        let is_it = self.catalog.is_dir(item) == fact.is_dir
-            && self.catalog.facts(item).created == fact.data.created;
-        if !is_it {
+        if !self.is_same_item(item, fact) {
             return Ok(None);
         }
         let renamed = self
@@ -344,6 +464,9 @@ impl<D: Disk> Batch<'_, D> {
         if fact.is_dir {
             if self.fresh.remove(&item) {
                 self.fresh.insert(new);
+            }
+            if let Some(names) = self.spelled.remove(&item) {
+                self.spelled.insert(new, names);
             }
             if self.is_auditing {
                 // A leitura pode ter passado antes por um lado e depois pelo outro, sem ver a pasta em nenhum.
@@ -419,7 +542,7 @@ impl<D: Disk> Batch<'_, D> {
         let path = whole(self.catalog.path(folder));
         let mut now = Vec::with_capacity(found.names.len());
         for name in &found.names {
-            now.push(self.look(&join(&path, name)));
+            now.push(self.find(folder, &path, name).map(|found| found.now));
         }
         let here = self.disk.stat(&path)?;
         if !here.is_some_and(|here| self.is_it(folder, here)) {
@@ -537,6 +660,7 @@ impl Trail {
             doubtful: &mut self.doubtful,
             wanted: &mut self.wanted,
             is_auditing: self.audit.is_some(),
+            spelled: HashMap::new(),
         }
     }
 

@@ -2,6 +2,7 @@
 
 mod menus;
 mod mouse;
+mod naming;
 #[cfg(test)]
 pub mod tests;
 pub mod tree;
@@ -24,6 +25,7 @@ use super::settings::{NORMAL, Settings, next_size};
 use super::view::{Places, caption};
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::history::{self, Trail};
+use naming::Naming;
 use snout::calendar::{Calendar, Habits};
 use snout::client::{Client, Status, View};
 use snout::design::*;
@@ -67,6 +69,8 @@ pub enum Wish {
     Close(usize),
     Copy(Clip),
     Paste,
+    /// Exclui, e o segundo diz se é de vez.
+    Away(Vec<Row>, bool),
 }
 
 /// Quem recebe as teclas.
@@ -98,6 +102,8 @@ pub enum Spot {
     /// A divisa à direita de uma coluna.
     Split(usize),
     Row(u32),
+    /// A caixa em que um nome é trocado.
+    Name,
     /// A parte da lista sem nenhum item.
     Blank,
     Track,
@@ -153,8 +159,6 @@ pub struct Window {
     pub wishes: VecDeque<Wish>,
 
     pub field: Field,
-    /// Quanto o texto do campo já andou para caber.
-    pub slid: f32,
     typed: Instant,
     /// O que estava escrito na última busca.
     asked: String,
@@ -174,6 +178,7 @@ pub struct Window {
     /// A largura de todas as colunas juntas.
     pub whole: i32,
     pub choice: Choice,
+    pub naming: Option<Naming>,
     said: Option<(String, Instant)>,
 
     pub places: Places,
@@ -209,6 +214,12 @@ impl State for Window {
     fn state(&self, command: Command) -> (bool, bool) {
         let settings = &self.settings;
         match command {
+            // Trocar o nome é de um por vez, e da raiz não se muda nada.
+            Command::Act(Action::Rename) => (self.one().is_some_and(actions::can_change), false),
+            Command::Act(Action::Cut | Action::Delete | Action::Erase) => {
+                let can = self.one().is_none_or(actions::can_change);
+                (can && !self.choice.is_empty(), false)
+            }
             Command::Act(_) => (!self.choice.is_empty(), false),
             Command::SelectAll | Command::Invert => (self.view.total > 0, false),
             Command::Only(kind) => (true, self.kind == kind),
@@ -235,7 +246,7 @@ impl State for Window {
             Command::Show(column) => (true, self.is_shown(column)),
             Command::FilterBar => (true, settings.has_filters),
             Command::FullScreen => (true, self.is_full),
-            Command::Type(typing) => (self.field.suits(typing), false),
+            Command::Type(typing) => (self.pen().0.suits(typing), false),
             Command::Colors(theme) => (true, self.theme == theme),
             Command::Text(Zoom::Larger) => (next_size(settings.text, true).is_some(), false),
             Command::Text(Zoom::Smaller) => (next_size(settings.text, false).is_some(), false),
@@ -272,7 +283,6 @@ impl Window {
             is_dirty: true,
             wishes: VecDeque::new(),
             field: Field::default(),
-            slid: 0.0,
             typed: Instant::now(),
             asked: String::new(),
             kind: None,
@@ -288,6 +298,7 @@ impl Window {
             left: 0,
             whole: 0,
             choice: Choice::default(),
+            naming: None,
             said: None,
             places: Places::default(),
             focus: Focus::Field,
@@ -379,7 +390,7 @@ impl Window {
         self.typed = Instant::now();
         self.slide_field();
         self.is_dirty = true;
-        if self.field.text != self.asked {
+        if self.naming.is_none() && self.field.text != self.asked {
             self.search();
         }
     }
@@ -417,6 +428,9 @@ impl Window {
 
     /// Chegou resposta do serviço.
     pub fn arrived(&mut self) {
+        if self.naming.is_some() {
+            return;
+        }
         let view = self.client.view();
         let old = self.view.clone();
         let is_new = old.serial != view.serial;
@@ -456,6 +470,7 @@ impl Window {
         let whole = f64::from(self.view.total) * f64::from(self.row());
         let most = (whole - f64::from(self.places.list.h)).max(0.0);
         self.top = self.top.clamp(0.0, most);
+        self.place_name();
     }
 
     /// Pede as linhas que vão aparecer, se ainda não estão aqui.
@@ -561,6 +576,12 @@ impl Window {
         Some((at, self.view.row(at)?.clone()))
     }
 
+    /// O item escolhido, se for um só e já se souber qual é.
+    fn one(&self) -> Option<&Row> {
+        let (at, row) = self.choice.only.as_ref()?;
+        (self.choice.now.items.only() == Some(*at)).then_some(row)
+    }
+
     /// Os itens escolhidos, inteiros. Os que sumiram do disco ficam de fora. Sem nenhum, diz por quê.
     fn chosen_rows(&mut self) -> Option<Vec<Row>> {
         let items = &self.choice.now.items;
@@ -606,6 +627,14 @@ impl Window {
     // Os comandos.
 
     fn act(&mut self, action: Action) {
+        if action == Action::Rename {
+            return self.start_naming();
+        }
+        if matches!(action, Action::Cut | Action::Delete | Action::Erase)
+            && !self.state(Command::Act(action)).0
+        {
+            return;
+        }
         let Some(rows) = self.chosen_rows() else {
             return;
         };
@@ -627,6 +656,11 @@ impl Window {
                 for row in &rows {
                     actions::open(row.path(), &self.post);
                 }
+            }
+            Action::Delete | Action::Erase => {
+                let rows = actions::outermost(&rows).into_iter().cloned().collect();
+                self.wishes
+                    .push_back(Wish::Away(rows, action == Action::Erase));
             }
             Action::Reveal => {
                 let left = match &mut self.desk {
@@ -818,23 +852,26 @@ impl Window {
     }
 
     fn edit(&mut self, typing: Typing) {
-        self.focus = Focus::Field;
-        let copied = self.field.chosen().to_owned();
+        if self.naming.is_none() {
+            self.focus = Focus::Field;
+        }
+        let pen = self.pen_mut();
+        let copied = pen.chosen().to_owned();
         match typing {
-            Typing::Undo => self.field.undo(),
+            Typing::Undo => pen.undo(),
             Typing::Cut | Typing::Copy if copied.is_empty() => return,
             Typing::Cut | Typing::Copy => {
+                if typing == Typing::Cut {
+                    pen.put("");
+                }
                 self.wishes.push_back(Wish::Copy(Clip {
                     text: copied,
                     ..Clip::default()
                 }));
-                if typing == Typing::Cut {
-                    self.field.put("");
-                }
             }
             Typing::Paste => return self.wishes.push_back(Wish::Paste),
-            Typing::Clear => self.field.put(""),
-            Typing::All => self.field.mark_all(),
+            Typing::Clear => pen.put(""),
+            Typing::All => pen.mark_all(),
         }
         self.wrote();
     }
@@ -881,8 +918,14 @@ impl Window {
                 self.settings.is_wide = is_wide;
                 self.typed = Instant::now();
                 self.is_dirty = true;
+                if !is_active && self.menus.is_empty() {
+                    self.end_naming(true);
+                }
             }
-            News::Close => self.is_over = true,
+            News::Close => {
+                self.end_naming(true);
+                self.is_over = true;
+            }
             News::Lost(0) => self.is_dirty = true,
             News::Lost(layer) => {
                 if let Some(stale) = self.stale.get_mut(layer - 1) {
@@ -917,6 +960,7 @@ impl Window {
                 if std::mem::take(&mut self.is_alt_alone)
                     && self.menus.is_empty()
                     && self.panel.is_none()
+                    && self.naming.is_none()
                     && !self.places.bar.is_empty()
                 {
                     self.title_at = Some(0);
@@ -925,11 +969,8 @@ impl Window {
             }
             News::Unheard => (self.repeat, self.is_alt_alone) = (None, false),
             News::Dismissed => self.close_menus(),
-            News::Pasted(text) => {
-                self.focus = Focus::Field;
-                self.field.put(&text);
-                self.wrote();
-            }
+            News::Pasted(text) => self.pasted(&text),
+            News::Away(done) => self.went(done),
             News::Unopened(name) => self.say(text().unopened.replace('*', &name)),
         }
     }
@@ -938,7 +979,8 @@ impl Window {
     pub fn rest(&self) -> Option<Duration> {
         let now = Instant::now();
         let quiet = now - self.typed;
-        let blinks = self.has_focus(Focus::Field) && self.menus.is_empty() && quiet < BLINKS;
+        let is_writing = self.has_focus(Focus::Field) || self.naming.is_some();
+        let blinks = is_writing && self.menus.is_empty() && quiet < BLINKS;
         let blink = blinks.then(|| {
             let passed = quiet.as_millis() % BLINK.as_millis();
             BLINK - Duration::from_millis(passed as u64)

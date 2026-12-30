@@ -3,7 +3,7 @@
 use super::*;
 
 /// Os números das teclas que não são letras, os mesmos em todo teclado.
-mod sym {
+pub(super) mod sym {
     pub const BACK: u32 = 0xFF08;
     pub const TAB: u32 = 0xFF09;
     pub const ENTER: u32 = 0xFF0D;
@@ -44,7 +44,7 @@ fn common(sym: u32) -> u32 {
 }
 
 /// A combinação escrita como nos menus.
-fn spelled(key: &Pressed) -> String {
+pub(super) fn spelled(key: &Pressed) -> String {
     let sym = common(key.sym);
     let name = match sym {
         sym::ENTER => "Enter".to_owned(),
@@ -84,6 +84,8 @@ impl Window {
             self.key_in_panel(&pressed);
         } else if !self.menus.is_empty() {
             self.key_in_menu(&pressed);
+        } else if self.naming.is_some() {
+            self.key_in_name(&pressed);
         } else if self.title_at.is_some() {
             self.key_in_bar(&pressed);
         } else {
@@ -255,6 +257,11 @@ impl Window {
             return;
         }
         if let Some(command) = menu::command_of(&name) {
+            // Excluir só vale com o teclado na lista. Nos filtros, um Del distraído apagaria um arquivo.
+            let is_risky = matches!(command, Command::Act(Action::Delete | Action::Erase));
+            if is_risky && !is_in_list {
+                return;
+            }
             return self.run(command);
         }
         if key.alt && !key.ctrl {
@@ -270,11 +277,13 @@ impl Window {
             self.wrote();
             return true;
         }
-        if self.focus != Focus::Field {
-            return false;
-        }
-        let has_mark = !self.field.marked().is_empty();
-        let field = &mut self.field;
+        self.focus == Focus::Field && self.key_in_text(key)
+    }
+
+    /// As teclas que andam, apagam e copiam, no campo em que se escreve.
+    pub(super) fn key_in_text(&mut self, key: &Pressed) -> bool {
+        let field = self.pen_mut();
+        let has_mark = !field.marked().is_empty();
         match key.sym {
             sym::HOME => field.go(0, key.shift),
             sym::END => field.go(field.text.len(), key.shift),
@@ -310,7 +319,7 @@ impl Window {
             Focus::List => self.open_beside(menu::BACKGROUND, Some(self.row_area())),
             Focus::Filters => {}
             Focus::Field => {
-                let x = self.places.typed.x + (self.caret(self.field.caret) - self.slid) as i32;
+                let x = self.caret(self.field.caret) as i32;
                 let from = Area {
                     x,
                     w: 1,

@@ -12,6 +12,11 @@ const DISKS: [&str; 24] = [
     "iso9660", "ufs", "minix",
 ];
 
+/// Os que podem ter `foto` e `Foto` como o mesmo nome. Um disco do Windows quase sempre separa os dois aqui, mas isso depende de como ele foi montado.
+const LOOSE: [&str; 8] = [
+    "vfat", "msdos", "exfat", "ntfs3", "fuseblk", "hfs", "hfsplus", "apfs",
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mount {
     id: u32,
@@ -157,6 +162,18 @@ impl Mounts {
         !self.is_inside(path) && !self.points.contains_key(path) && !self.leads_to_used(path)
     }
 
+    /// Se para o disco em que este caminho está `foto` e `Foto` podem ser o mesmo nome.
+    pub fn is_loose(&self, path: &[u8]) -> bool {
+        let above = upwards(path).find_map(|path| self.points.get(path));
+        let mount = above.and_then(|(id, _)| self.used.iter().find(|mount| mount.id == *id));
+        mount.is_some_and(|mount| LOOSE.contains(&&*mount.kind))
+    }
+
+    /// Se há um disco montado nesta pasta ou em alguma dentro dela.
+    pub fn is_holding(&self, path: &[u8]) -> bool {
+        self.points.keys().any(|point| is_within(point, path))
+    }
+
     /// O que aparece numa pasta de fora: só os nomes que levam a um disco que entra. `None` se a pasta é de dentro, e aí aparece tudo.
     pub fn steps(&self, folder: &[u8]) -> Option<Vec<&[u8]>> {
         if self.is_inside(folder) {
@@ -213,6 +230,17 @@ mod tests {
         let points = mounts.used.iter();
         let points = points.map(|m| String::from_utf8_lossy(&m.point).into_owned());
         points.collect()
+    }
+
+    #[test]
+    fn sabe_em_que_disco_as_maiusculas_nao_separam() {
+        let text = b"1 0 8:1 / / rw - ext4 /dev/a rw\n2 1 8:2 / /media/pen rw - vfat /dev/b rw\n3 2 8:3 / /media/pen/x rw - ext4 /dev/c rw\n";
+        let mounts = Mounts::read(text);
+        assert!(mounts.is_loose(b"/media/pen") && mounts.is_loose(b"/media/pen/fotos"));
+        assert!(!mounts.is_loose(b"/media/penas") && !mounts.is_loose(b"/"));
+        assert!(!mounts.is_loose(b"/media/pen/x/y"));
+        assert!(mounts.is_holding(b"/media") && mounts.is_holding(b"/media/pen"));
+        assert!(!mounts.is_holding(b"/media/pen/fotos"));
     }
 
     #[test]

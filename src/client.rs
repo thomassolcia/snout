@@ -18,6 +18,9 @@ use std::time::Duration;
 /// Intervalo entre as perguntas "mudou alguma coisa?", e entre tentativas com o serviço fora do ar ou ainda lendo os discos.
 const REFRESH: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_millis(300);
+/// Quando a própria janela mudou um arquivo, o serviço leva alguns milissegundos para notar. Por um instante se pergunta mais vezes, para a lista não mostrar por um segundo o que já não existe.
+const SOON: Duration = Duration::from_millis(50);
+const LOOKS: u32 = 6;
 /// Quantas vezes quem quer a lista inteira pergunta de novo com o serviço ainda lendo os discos.
 const TRIES: u32 = 100;
 
@@ -118,6 +121,8 @@ struct Wish {
     /// Com a janela minimizada não há por que perguntar nada.
     paused: bool,
     closed: bool,
+    /// Quantas perguntas ainda são feitas com pressa.
+    hurry: u32,
     view: Arc<View>,
     /// O que está escolhido na tela, nas posições da lista `chosen_in`. Revisão zero quer dizer que ninguém escolheu nada nesta busca.
     selection: Selection,
@@ -170,28 +175,7 @@ pub struct Helper {
 impl Client {
     /// `notify` é chamado de outra thread sempre que há algo novo para mostrar.
     pub fn start(pipe: String, notify: impl Fn() + Send + 'static) -> Self {
-        let shared = Arc::new(Shared {
-            wish: Mutex::new(Wish {
-                search: Search::default(),
-                serial: 1,
-                is_partial: false,
-                range: 0..MAX_ROWS / 2,
-                paused: false,
-                closed: false,
-                view: Arc::default(),
-                selection: Selection::default(),
-                chosen_in: 0,
-                revision: 0,
-                last_revision: 0,
-                errand: None,
-                taken: None,
-                last_errand: 0,
-                chores: VecDeque::new(),
-                done: Vec::new(),
-            }),
-            changed: Condvar::new(),
-            arrived: Condvar::new(),
-        });
+        let shared = Arc::new(Shared::new());
         let worker = shared.clone();
         std::thread::spawn(move || worker.work(&pipe, notify));
         Self(shared)
@@ -297,6 +281,12 @@ impl Client {
         self.0.wish.lock().unwrap().paused = paused;
         self.0.changed.notify_all();
     }
+
+    /// Avisa que algo acabou de mudar no disco, e que vale olhar logo.
+    pub fn hurry(&self) {
+        self.0.wish.lock().unwrap().hurry = LOOKS;
+        self.0.changed.notify_all();
+    }
 }
 
 impl Drop for Client {
@@ -370,6 +360,32 @@ impl Helper {
 }
 
 impl Shared {
+    fn new() -> Self {
+        Self {
+            wish: Mutex::new(Wish {
+                search: Search::default(),
+                serial: 1,
+                is_partial: false,
+                range: 0..MAX_ROWS / 2,
+                paused: false,
+                closed: false,
+                hurry: 0,
+                view: Arc::default(),
+                selection: Selection::default(),
+                chosen_in: 0,
+                revision: 0,
+                last_revision: 0,
+                errand: None,
+                taken: None,
+                last_errand: 0,
+                chores: VecDeque::new(),
+                done: Vec::new(),
+            }),
+            changed: Condvar::new(),
+            arrived: Condvar::new(),
+        }
+    }
+
     fn work(&self, pipe: &str, notify: impl Fn()) {
         let mut stream: Option<Stream> = None;
         // A busca que o serviço já conhece nesta conexão.
@@ -484,10 +500,17 @@ impl Shared {
                 wish = self.changed.wait(wish).unwrap();
                 continue;
             }
-            let pause = if is_ready { REFRESH } else { RETRY };
+            let pause = match wish.hurry {
+                0 if is_ready => REFRESH,
+                0 => RETRY,
+                _ => SOON,
+            };
             let (next, result) = self.changed.wait_timeout(wish, pause).unwrap();
             wish = next;
             waited = result.timed_out();
+            if waited {
+                wish.hurry = wish.hurry.saturating_sub(1);
+            }
         };
         let is_about_choice = matches!(ask, Ask::Refresh(_)) && wish.revision > 0;
         let request = Request {
@@ -744,6 +767,7 @@ pub(crate) fn talk(stream: &mut Stream, request: &Request) -> io::Result<Reply> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn view(first: u32, names: &[&str], total: u32) -> View {
         let row = |name: &&str| Row {
@@ -758,6 +782,31 @@ mod tests {
             rows: names.iter().map(row).collect(),
             ..Default::default()
         }
+    }
+
+    /// Quem acabou de excluir um arquivo não pode continuar vendo ele na lista por um segundo.
+    #[test]
+    fn depois_de_mudar_algo_a_janela_pergunta_logo() {
+        let shared = Shared::new();
+        let ready = View {
+            status: Status::Ready,
+            ..View::default()
+        };
+        shared.wish.lock().unwrap().view = Arc::new(ready);
+        let client = Client(Arc::new(shared));
+        let (mut sent, began) = (client.0.wish.lock().unwrap().serial, Instant::now());
+        let mut look = || {
+            let task = client.0.next(&mut sent, true);
+            assert!(
+                matches!(task, Some(Task::Ask { request, .. }) if matches!(request.ask, Ask::Refresh(_)))
+            );
+        };
+        client.hurry();
+        (0..LOOKS).for_each(|_| look());
+        assert!(began.elapsed() < REFRESH, "{:?}", began.elapsed());
+        // E volta ao passo de sempre, para não gastar à toa.
+        look();
+        assert!(began.elapsed() > REFRESH);
     }
 
     #[test]

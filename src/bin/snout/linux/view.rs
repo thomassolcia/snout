@@ -2,6 +2,7 @@
 
 use super::brush::{Brush, Ink, Lean};
 use super::canvas::{Area, Canvas};
+use super::field::Field;
 use super::letters::{Style, letter};
 use super::line::{self, COLUMNS, FOLDER, NAME, SIZE};
 use super::menu::{self, ORDER_OF, kind_symbol};
@@ -31,6 +32,8 @@ pub struct Places {
     pub head: Area,
     pub columns: Vec<(usize, Area)>,
     pub list: Area,
+    /// A caixa em que um nome é trocado, em cima da lista.
+    pub name: Area,
     pub track: Area,
     /// Por onde a lista anda para os lados, quando as colunas não cabem.
     pub slide: Area,
@@ -131,8 +134,8 @@ impl Window {
 
     /// Põe tudo no lugar.
     pub fn place(&mut self) {
-        let mut letters = self.letters.borrow_mut();
-        let letters = &mut *letters;
+        let mut borrowed = self.letters.borrow_mut();
+        let letters = &mut *borrowed;
         let zoom = self.zoom;
         let s = |value: i32| px(zoom, value);
         let (w, h) = (s(self.size.0), s(self.size.1));
@@ -210,6 +213,8 @@ impl Window {
         if let Some(panel) = &mut self.panel {
             panel.lay((w, h), letters, zoom);
         }
+        drop(borrowed);
+        self.place_name();
     }
 
     pub fn is_shown(&self, column: usize) -> bool {
@@ -341,33 +346,117 @@ impl Window {
         }
     }
 
-    /// O texto do campo, medido no tamanho em que aparece.
+    /// Onde se escreve agora: o nome que está sendo trocado ou, sem nenhum, a busca. Com o texto vêm o lugar dele e o tamanho das letras.
+    pub fn pen(&self) -> (&Field, Area, (i32, i32)) {
+        let area = self.places.name;
+        match &self.naming {
+            Some(naming) => {
+                let aside = self.px(TIGHT) + self.px(HAIR);
+                let typed = Area::new(area.x + aside, area.y, area.w - aside * 2, area.h);
+                (&naming.field, typed, self.listed())
+            }
+            None => (&self.field, self.places.typed, FIELD_TEXT),
+        }
+    }
+
+    /// A caixa em que o nome é trocado, em cima do nome da lista e com as letras no mesmo lugar.
+    fn name_box(&self) -> Option<Area> {
+        let naming = self.naming.as_ref()?;
+        let (_, column) = self.places.columns.iter().find(|(at, _)| *at == NAME)?;
+        let (list, row) = (self.places.list, self.row());
+        let y = list.y + roll::place(naming.at, self.top, row);
+        let start = self.cell(NAME, *column).x + self.px(SYMBOL + SMALL);
+        let end = (column.right() - self.px(TIGHT)).max(start + self.px(NAME_LEAST));
+        let aside = self.px(TIGHT) + self.px(HAIR);
+        let size = letter(self.zoom, self.listed());
+        let (up, down) = self.letters.borrow_mut().heights(size);
+        let high = (up + down + self.px(THICK) * 2).min(row);
+        let left = start - aside;
+        Some(Area::new(left, y + (row - high) / 2, end - left, high))
+    }
+
+    pub fn place_name(&mut self) {
+        self.places.name = self.name_box().unwrap_or_default();
+    }
+
+    /// Onde fica esta letra do texto que se escreve, em pontos da janela.
     pub fn caret(&self, at: usize) -> f32 {
-        let size = letter(self.zoom, FIELD_TEXT);
+        let (field, area, size) = self.pen();
         let mut letters = self.letters.borrow_mut();
-        letters.measure(&self.field.text, size).at(at)
+        let run = letters.measure(&field.text, letter(self.zoom, size));
+        area.x as f32 + run.at(at) - field.slid
     }
 
     /// Que letra do campo está mais perto do mouse.
     pub fn letter_at(&self, x: f32) -> usize {
-        let size = letter(self.zoom, FIELD_TEXT);
+        let (field, area, size) = self.pen();
         let mut letters = self.letters.borrow_mut();
-        let run = letters.measure(&self.field.text, size);
-        run.near(
-            x - self.places.typed.x as f32 + self.slid,
-            self.field.text.len(),
-        )
+        let run = letters.measure(&field.text, letter(self.zoom, size));
+        run.near(x - area.x as f32 + field.slid, field.text.len())
     }
 
     /// Anda com o texto do campo até o cursor aparecer.
     pub fn slide_field(&mut self) {
-        let room = (self.places.typed.w - self.px(THICK)) as f32;
-        let (caret, end) = (
-            self.caret(self.field.caret),
-            self.caret(self.field.text.len()),
-        );
-        self.slid = self.slid.min(caret).max(caret - room);
-        self.slid = self.slid.min((end - room).max(0.0)).max(0.0).floor();
+        let (field, area, size) = self.pen();
+        let room = (area.w - self.px(THICK)) as f32;
+        let (caret, end) = {
+            let mut letters = self.letters.borrow_mut();
+            let run = letters.measure(&field.text, letter(self.zoom, size));
+            (run.at(field.caret), run.at(field.text.len()))
+        };
+        let slid = field.slid.min(caret).max(caret - room);
+        self.pen_mut().slid = slid.min((end - room).max(0.0)).max(0.0).floor();
+    }
+
+    /// O texto, o trecho marcado e o cursor de um campo.
+    fn draw_typed(
+        &self,
+        b: &mut Brush,
+        field: &Field,
+        area: Area,
+        size: (i32, i32),
+        has_pen: bool,
+    ) {
+        let p = b.p;
+        let size = letter(self.zoom, size);
+        let base = b.letters.base(area, size);
+        let (up, down) = b.letters.heights(size);
+        let left = area.x as f32 - field.slid;
+        let run = b.letters.measure(&field.text, size);
+        let marked = field.marked();
+        if !marked.is_empty() {
+            let (from, to) = (left + run.at(marked.start), left + run.at(marked.end));
+            let mark = Area::new(from as i32, base - up, (to - from).ceil() as i32, up + down);
+            b.canvas.fill(mark, p.select);
+        }
+        let ink = |at: usize| {
+            if marked.contains(&at) {
+                p.on_select
+            } else {
+                p.text
+            }
+        };
+        b.letters.draw(&mut b.canvas, &run, size, (left, base), ink);
+        if has_pen && self.is_lit() && marked.is_empty() {
+            let x = (left + run.at(field.caret)).round() as i32;
+            b.canvas
+                .fill(Area::new(x, base - up, b.hair(), up + down), p.text);
+        }
+    }
+
+    fn draw_name_box(&self, b: &mut Brush) {
+        if self.naming.is_none() {
+            return;
+        }
+        let (area, (field, typed, size)) = (self.places.name, self.pen());
+        b.round(area, ROUND_SMALL, b.p.field);
+        b.outline(area, ROUND_SMALL, HAIR, b.p.accent);
+        let clip = b.canvas.clip;
+        let hair = b.hair();
+        b.canvas.clip =
+            Area::new(typed.x - hair, typed.y, typed.w + hair * 2, typed.h).within(clip);
+        self.draw_typed(b, field, typed, size, true);
+        b.canvas.clip = clip;
     }
 
     fn draw_field(&self, b: &mut Brush) {
@@ -390,40 +479,19 @@ impl Window {
 
         let size = letter(self.zoom, FIELD_TEXT);
         let base = b.letters.base(area, size);
-        let (up, down) = b.letters.heights(size);
         let clip = b.canvas.clip;
         b.canvas.clip = Area {
             w: places.typed.w + b.px(TIGHT),
             ..places.typed
         };
-        let left = places.typed.x as f32 - self.slid;
         if self.field.text.is_empty() {
             // O cursor fica antes da dica, e não em cima da primeira letra dela.
-            let left = left + (b.hair() + b.px(THICK)) as f32;
+            let left = places.typed.x as f32 + (b.hair() + b.px(THICK)) as f32;
             let run = b.letters.measure(text().hint, size);
             b.letters
                 .draw(&mut b.canvas, &run, size, (left, base), |_| p.muted);
         }
-        let run = b.letters.measure(&self.field.text, size);
-        let marked = self.field.marked();
-        if !marked.is_empty() {
-            let (from, to) = (left + run.at(marked.start), left + run.at(marked.end));
-            let mark = Area::new(from as i32, base - up, (to - from).ceil() as i32, up + down);
-            b.canvas.fill(mark, p.select);
-        }
-        let ink = |at: usize| {
-            if marked.contains(&at) {
-                p.on_select
-            } else {
-                p.text
-            }
-        };
-        b.letters.draw(&mut b.canvas, &run, size, (left, base), ink);
-        if has_focus && self.is_lit() && marked.is_empty() {
-            let x = (left + run.at(self.field.caret)).round() as i32;
-            b.canvas
-                .fill(Area::new(x, base - up, b.hair(), up + down), p.text);
-        }
+        self.draw_typed(b, &self.field, places.typed, FIELD_TEXT, has_focus);
         b.canvas.clip = clip;
 
         let star = if self.is_starred { STAR_FULL } else { STAR };
@@ -576,6 +644,7 @@ impl Window {
         if self.view.total == 0 {
             self.draw_empty(b);
         }
+        self.draw_name_box(b);
         b.canvas.clip = whole;
         for (thumb, spot) in [(self.thumb(), Spot::Track), (self.slider(), Spot::Slide)] {
             if let Some(thumb) = thumb {

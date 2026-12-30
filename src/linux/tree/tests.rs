@@ -7,6 +7,7 @@ use crate::linux::trail::tests::{ROOT, World, rows};
 use crate::listing::Listing;
 use crate::server::Engine;
 use crate::simulation::temp_index;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -30,6 +31,10 @@ impl Disk for Fake {
 
     fn list(&mut self, path: &[u8]) -> io::Result<(Fact, Listing)> {
         self.world().list(path)
+    }
+
+    fn spelled(&mut self, path: &[u8]) -> io::Result<Option<(Fact, HashSet<Vec<u8>>)>> {
+        self.world().spelled(path)
     }
 
     fn is_left_out(&self, path: &[u8]) -> bool {

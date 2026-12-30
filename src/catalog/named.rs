@@ -4,6 +4,7 @@
 
 use super::{Before, Catalog, Recent};
 use crate::build::{Data, hash};
+use crate::fold::folded;
 use crate::listing::{Item, Listing};
 use crate::slash;
 use std::collections::HashSet;
@@ -56,9 +57,9 @@ pub struct Differences {
     pub folders: Vec<Option<u32>>,
 }
 
-/// Nos discos daqui o lugar do registro da MFT guarda um pedaço do nome, para achar um item recente sem passar por todos.
+/// Nos discos daqui o lugar do registro da MFT guarda um pedaço do nome, para achar um item recente sem passar por todos. As maiúsculas não contam, porque num pendrive é preciso achar também quem só difere nelas.
 fn code(name: &[u8]) -> u32 {
-    hash(name) as u32
+    hash(&folded(name)) as u32
 }
 
 impl Catalog {
@@ -91,6 +92,25 @@ impl Catalog {
             let item = self.view().child(self.first_number(folder)?, name)? as u32;
             self.is_alive(item).then_some(item)
         })
+    }
+
+    /// Quem está nesta pasta com um nome que só difere deste nas maiúsculas e nos acentos, e como o nome dele está escrito.
+    pub fn alike(&self, folder: u32, name: &[u8]) -> Vec<(u32, Vec<u8>)> {
+        let slot = self.slot(folder);
+        let recents = self.recents(0, code(name)).into_iter();
+        let recents =
+            recents.filter(|item| self.is_alive(*item) && self.parent_slot(*item) == slot);
+        let first = self.first_number(folder).into_iter();
+        let view = self.view();
+        let olds = first.flat_map(|folder| view.alike(folder, name));
+        let olds = olds.map(|item| item as u32);
+        let all = recents.chain(olds.filter(|item| self.is_alive(*item)));
+        let named = all.map(|item| {
+            let mut name = Vec::new();
+            self.read_name(item, &mut name);
+            (item, name)
+        });
+        named.collect()
     }
 
     /// A pasta com este nome dentro da outra.

@@ -16,7 +16,7 @@ use snout::pipe::{Listener, connect};
 use snout::protocol::{MAX_ROWS, Search};
 use snout::seek::seek;
 use snout::server::Engine;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -71,6 +71,10 @@ impl Disk for Quiet {
 
     fn list(&mut self, path: &[u8]) -> io::Result<(Fact, Listing)> {
         self.reader.list(path)
+    }
+
+    fn spelled(&mut self, _: &[u8]) -> io::Result<Option<(Fact, HashSet<Vec<u8>>)>> {
+        Ok(None)
     }
 
     fn is_left_out(&self, path: &[u8]) -> bool {

@@ -2,8 +2,9 @@
 //!
 //! Os nomes vão em blocos de 16. O primeiro de cada bloco fica inteiro e os outros guardam só quantos bytes repetem do anterior e o que muda. Assim dá para pular direto para qualquer bloco e ler no máximo 16 nomes para achar um.
 
-use crate::fold::cmp_names;
+use crate::fold::{cmp_names, folded};
 use std::cmp::Ordering;
+use std::ops::Range;
 
 pub const BLOCK: usize = 16;
 
@@ -105,6 +106,24 @@ impl<'a> Names<'a> {
         self.read(id, &mut raw);
         (raw == name).then_some(id)
     }
+
+    /// Os nomes que só diferem de `name` nas maiúsculas e nos acentos. Na ordem do índice eles são vizinhos.
+    pub fn alike(&self, name: &[u8]) -> Range<usize> {
+        let (wanted, mut raw) = (folded(name), Vec::new());
+        let mut is_alike = |id: usize| {
+            raw.clear();
+            self.read(id, &mut raw);
+            folded(&raw) == wanted
+        };
+        let (mut start, mut end) = (self.upper(name), self.upper(name));
+        while start > 0 && is_alike(start - 1) {
+            start -= 1;
+        }
+        while end < self.len && is_alike(end) {
+            end += 1;
+        }
+        start..end
+    }
 }
 
 #[derive(Default)]
@@ -168,6 +187,30 @@ mod tests {
         let mut buf = NamesBuf::default();
         names.iter().for_each(|n| buf.push(n));
         buf
+    }
+
+    #[test]
+    fn acha_os_que_so_diferem_nas_maiusculas() {
+        let mut names = sample();
+        // Perto do começo de um bloco, para a procura precisar passar de um para o outro.
+        names.extend(["b", "B", "foto", "Foto", "FOTO", "fotos", "á"].map(|name| name.into()));
+        names.sort_by(|a, b| cmp_names(a, b));
+        let buf = build(&names);
+        let view = buf.view();
+        let alike = |name: &str| -> Vec<String> {
+            let found = names[view.alike(name.as_bytes())].iter();
+            found
+                .map(|name| String::from_utf8(name.clone()).unwrap())
+                .collect()
+        };
+        assert_eq!(alike("fOTO"), ["FOTO", "Foto", "foto"]);
+        assert_eq!(alike("Foto"), ["FOTO", "Foto", "foto"]);
+        assert_eq!(alike("a"), ["A", "a", "á"]);
+        assert_eq!(alike("ARQUIVO NÚMERO 007 — CÓPIA.TXT").len(), 1);
+        assert!(alike("fot").is_empty() && alike("zzz").is_empty());
+        for name in &names {
+            assert!(names[view.alike(name)].contains(name));
+        }
     }
 
     #[test]
