@@ -17,10 +17,15 @@ pub const LESS: u16 = 3;
 pub const LEAST: u16 = 4;
 /// Uma pasta de fora. No Windows ela não aparece em menu nenhum.
 pub const WITHOUT: u16 = 5;
+/// A pasta da pessoa, na árvore.
+pub const HOME: u16 = 6;
 
 fn drawing(symbol: u16) -> &'static str {
     match symbol {
         SEARCH => "C 6.5 6.5 4.5 M 10 10 L 14 14",
+        HOME => {
+            "M 1.5 8.2 L 8 2.2 L 14.5 8.2 M 3.5 6.5 V 13.5 H 12.5 V 6.5 M 6.5 13.5 V 9.5 H 9.5 V 13.5"
+        }
         STAR => {
             "M 8 1.9 L 9.7 6.05 L 14.2 6.4 L 10.8 9.3 L 11.8 13.7 L 8 11.3 L 4.2 13.7 L 5.2 9.3 L 1.8 6.4 L 6.3 6.05 Z"
         }

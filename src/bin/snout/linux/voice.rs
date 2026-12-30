@@ -278,6 +278,9 @@ impl Voice {
                     all.push(pair("posinset", nth.to_string()));
                     all.push(pair("setsize", count.to_string()));
                 }
+                if let Some(level) = node.level {
+                    all.push(pair("level", level.to_string()));
+                }
                 Value::List("{ss}".to_owned(), all)
             }
             "GetInterfaces" => {

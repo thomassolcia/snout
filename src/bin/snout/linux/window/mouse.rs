@@ -58,6 +58,9 @@ impl Window {
         if let Some(spot) = self.strip_spot(x, y) {
             return spot;
         }
+        if let Some(spot) = self.folders_spot(x, y) {
+            return spot;
+        }
         if let Some(at) = find(&p.filters) {
             return Spot::Filter(at);
         }
@@ -124,6 +127,8 @@ impl Window {
             Spot::Slide => self.drag_slide(),
             Spot::Split(column) => self.drag_split(column),
             Spot::Grip => self.drag_grip(),
+            Spot::TreeGrip => self.drag_folders_grip(),
+            Spot::TreeTrack => self.drag_folders(),
             Spot::Rail => self.drag_rail(),
             Spot::Page if self.click.as_ref().is_none_or(|c| c.count == 1) => {
                 let (at, y) = (self.letter_in_page(), self.mouse.1 as i32);
@@ -166,6 +171,8 @@ impl Window {
                 | Spot::Field
                 | Spot::Name
                 | Spot::Grip
+                | Spot::TreeGrip
+                | Spot::TreeTrack
                 | Spot::Page
                 | Spot::Rail
         ) || self.is_pulling();
@@ -187,7 +194,7 @@ impl Window {
         let cursor = match spot {
             Spot::Field | Spot::Name | Spot::Page => Cursor::Text,
             Spot::Panel(at) if self.is_input(at) => Cursor::Text,
-            Spot::Split(_) | Spot::Grip => Cursor::Column,
+            Spot::Split(_) | Spot::Grip | Spot::TreeGrip => Cursor::Column,
             Spot::Edge(edges) => Cursor::Edge(edges),
             Spot::Row(_) if self.tastes.has(Taste::OneClick) => Cursor::Hand,
             _ => Cursor::Arrow,
@@ -362,6 +369,23 @@ impl Window {
                 }
             }
             Spot::Grip => self.grab = self.mouse.0 - self.places.pane.x as f32,
+            Spot::TreeGrip => self.grab = self.places.tree.right() as f32 - self.mouse.0,
+            Spot::Twig(at) => {
+                self.focus = Focus::Folders;
+                self.toggle_folder(at);
+            }
+            // O primeiro clique já escolheu a pasta.
+            Spot::Branch(at) if count == 2 => self.toggle_folder(at),
+            Spot::Branch(at) => self.click_folder(at),
+            Spot::Ground => self.focus = Focus::Folders,
+            Spot::TreeTrack => {
+                if let Some(thumb) = self.folders_thumb() {
+                    let (y, top) = (self.mouse.1, thumb.y as f32);
+                    let is_on = y >= top && y < thumb.below() as f32;
+                    self.grab = if is_on { y - top } else { thumb.h as f32 / 2.0 };
+                    self.drag_folders();
+                }
+            }
             Spot::Page => {
                 self.focus = Focus::Pane;
                 let (at, shift) = (self.letter_in_page(), self.held.shift);
@@ -618,6 +642,10 @@ impl Window {
             return;
         } else if matches!(self.hover, Spot::Page | Spot::Rail | Spot::Pane) {
             return self.roll_page(lines.into());
+        } else if self.is_on_folders() && self.held.shift {
+            return self.slide_folders(lines);
+        } else if self.is_on_folders() && !self.held.ctrl {
+            return self.roll_folders(lines);
         } else if self.held.ctrl {
             self.turn(lines < 0.0);
         } else if self.held.shift {
@@ -636,6 +664,9 @@ impl Window {
     pub(super) fn slide(&mut self, lines: f32) {
         if self.naming.is_some() {
             return;
+        }
+        if self.is_on_folders() && self.panel.is_none() {
+            return self.slide_folders(lines);
         }
         self.left += (lines * self.px(ROW) as f32) as i32;
         self.is_dirty = true;

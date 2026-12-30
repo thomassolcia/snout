@@ -9,6 +9,7 @@ mod combo;
 mod counts;
 mod display;
 mod export;
+mod folders;
 mod forms;
 mod grid;
 mod heard;

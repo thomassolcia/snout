@@ -3,6 +3,7 @@
 mod combo;
 mod display;
 mod export;
+mod folders;
 mod forms;
 mod grid;
 mod hints;
@@ -51,6 +52,8 @@ use crate::tastes::{NORMAL, Taste, Tastes, next_size};
 use crate::thumbs::Thumbs;
 use export::Leaving;
 pub use export::Parcel;
+pub use folders::Arrival;
+use folders::Folders;
 use forms::Carrying;
 use grid::Tip;
 use hints::Hints;
@@ -65,6 +68,7 @@ pub use shortcuts::Board;
 use snout::calendar::{Calendar, Habits};
 use snout::client::{Client, Status, View};
 use snout::design::*;
+use snout::how::Manner;
 use snout::kind::Kind;
 use snout::lists;
 use snout::local::{Parts, divide};
@@ -133,6 +137,8 @@ pub enum Focus {
     Tabs,
     Field,
     Filters,
+    /// A árvore de pastas.
+    Folders,
     List,
     /// O texto do painel de visualização.
     Pane,
@@ -163,6 +169,12 @@ pub enum Spot {
     /// A divisa à direita de uma coluna.
     Split(usize),
     Row(u32),
+    /// Uma pasta da árvore, a seta que a abre, a borda que muda a largura da árvore, por onde ela rola e o resto.
+    Branch(usize),
+    Twig(usize),
+    TreeGrip,
+    TreeTrack,
+    Ground,
     /// Uma busca sugerida.
     Hint(usize),
     /// A caixa em que um nome é trocado.
@@ -267,6 +279,8 @@ pub struct Window {
     thumbs: Option<Thumbs<Picture>>,
     pub tip: Option<Tip>,
     pub pane: Pane,
+    /// A árvore, só enquanto ela está aberta.
+    folders: Option<Folders>,
     said: Option<(String, Instant)>,
 
     pub places: Places,
@@ -465,6 +479,7 @@ impl Window {
             thumbs: None,
             tip: None,
             pane: Pane::default(),
+            folders: None,
             said: None,
             places: Places::default(),
             focus: Focus::Field,
@@ -501,6 +516,7 @@ impl Window {
         };
         units::list_in(this.tastes.units);
         this.search();
+        this.show_folders();
         Ok(this)
     }
 
@@ -552,6 +568,7 @@ impl Window {
         // A lista que está na tela já não é a resposta, e o que se arrasta nela não vale mais.
         self.pull = None;
         self.is_dirty = true;
+        self.follow_folders();
     }
 
     pub fn caption(&self) -> String {
@@ -1320,6 +1337,7 @@ impl Window {
             News::Dismissed => self.close_menus(),
             News::Pasted(text) => self.pasted(&text),
             News::Pictured => self.pictured(),
+            News::Folders(arrival) => self.grown(arrival),
             News::Away(done) => self.went(done),
             News::Carrying => self.is_dirty = true,
             News::Carried(reply) => self.carried(reply),

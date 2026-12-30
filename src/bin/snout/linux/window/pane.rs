@@ -434,6 +434,7 @@ impl Window {
     pub(super) fn drag_grip(&mut self) {
         let room = self.dots().0;
         let wanted = room - (self.mouse.0 - self.grab) as i32;
+        let room = room - self.places.tree.w;
         let wide = fit(wanted, room, self.px(PANE_LEAST), self.px(LIST_LEAST));
         self.settings.pane = wide * 120 / self.zoom as i32;
         self.is_dirty = true;

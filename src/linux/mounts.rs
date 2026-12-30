@@ -162,6 +162,11 @@ impl Mounts {
         !self.is_inside(path) && !self.points.contains_key(path) && !self.leads_to_used(path)
     }
 
+    /// Se nada do que há neste caminho entra na busca: ele é de fora, e não leva a nenhum disco de dentro.
+    pub fn is_shut(&self, path: &[u8]) -> bool {
+        !self.is_inside(path) && !self.leads_to_used(path)
+    }
+
     /// Se para o disco em que este caminho está `foto` e `Foto` podem ser o mesmo nome.
     pub fn is_loose(&self, path: &[u8]) -> bool {
         let above = upwards(path).find_map(|path| self.points.get(path));
@@ -230,6 +235,30 @@ mod tests {
         let points = mounts.used.iter();
         let points = points.map(|m| String::from_utf8_lossy(&m.point).into_owned());
         points.collect()
+    }
+
+    #[test]
+    fn so_se_fecha_o_que_nao_leva_a_nenhum_disco() {
+        let mounts = Mounts::read(UBUNTU.as_bytes());
+        for path in [
+            "/proc",
+            "/dev/pts",
+            "/run/lock",
+            "/run/user/1000",
+            "/mnt/servidor",
+        ] {
+            assert!(mounts.is_shut(path.as_bytes()), "{path}");
+        }
+        for path in [
+            "/",
+            "/usr",
+            "/run",
+            "/run/media/ana",
+            "/run/media/ana/PEN/fotos",
+            "/tmp",
+        ] {
+            assert!(!mounts.is_shut(path.as_bytes()), "{path}");
+        }
     }
 
     #[test]

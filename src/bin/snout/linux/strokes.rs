@@ -12,6 +12,7 @@ use super::menu::{
 use crate::cells::Look;
 use crate::keymap::{Keyed, Keymap, Refusal};
 use crate::shelf::Tabbing;
+use crate::tastes;
 use snout::how::Manner;
 use snout::kind::Kind;
 use snout::text::{Text, text};
@@ -283,6 +284,7 @@ impl Keyed for Command {
         (As(Look::Large), at(CTRL | SHIFT, '2')),
         (As(Look::Huge), at(CTRL | SHIFT, '1')),
         (Preview, at(CTRL | SHIFT, 'P')),
+        (Taste(tastes::Taste::Folders), at(CTRL, 'B')),
         (FullScreen, on(NONE, sym::F11)),
         // O segundo é para quem tem o + em cima do =.
         (Text(Zoom::Larger), at(CTRL, '+')),
@@ -363,7 +365,7 @@ mod tests {
         Units(Bytes); Units(Kilo); Units(Mega); MoreColumns; Sort(Name); Sort(Path); Sort(Kind); Sort(Extension); \
         Sort(Size); Sort(Modified); Sort(Created); Sort(Accessed); Sort(Seen); Sort(Attributes); \
         Descending(false); Descending(true); OnTop; FullScreen; Colors(Windows); Colors(Light); Colors(Dark); \
-        Text(Larger); Text(Smaller); Text(Normal); Taste(Stripes); Taste(HideAll); Taste(OneClick); \
+        Text(Larger); Text(Smaller); Text(Normal); Taste(Folders); Taste(Stripes); Taste(HideAll); Taste(OneClick); \
         Taste(OpenFolder); Taste(MenuBar); Taste(Foot); Taste(Icon); HotKey; Search; Only(None); \
         Only(Some(Folder)); Only(Some(Document)); Only(Some(Picture)); Only(Some(Video)); Only(Some(Audio)); \
         Only(Some(Archive)); Only(Some(Program)); Only(Some(Code)); Limit(Size, 0); Limit(Size, 6); \

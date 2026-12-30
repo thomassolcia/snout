@@ -5,7 +5,8 @@
 use super::line::{COLUMNS, FIRST_SHOWN, ORDERS, WIDTHS};
 use crate::cells::Look;
 use snout::design::{
-    COLUMN_LEAST, FIRST_SIZE, LEAST_SIZE, MOST_WIDE, NAME_LEAST, PANE, PANE_LEAST,
+    COLUMN_LEAST, FIRST_SIZE, LEAST_SIZE, MOST_WIDE, NAME_LEAST, PANE, PANE_LEAST, TREE_LEAST,
+    TREE_WIDE,
 };
 use snout::how::Manners;
 use snout::search::Order;
@@ -34,6 +35,8 @@ pub struct Settings {
     /// Se o painel de visualização está aberto, e a largura dele numa tela a 100%.
     pub has_pane: bool,
     pub pane: i32,
+    /// A largura da árvore de pastas. Se ela aparece é um gosto, que vale para todas as janelas.
+    pub tree: i32,
     /// Se da última vez o sistema estava no tema escuro. A janela já abre com ele, em vez de piscar enquanto pergunta de novo.
     pub is_dark: bool,
 }
@@ -54,6 +57,7 @@ impl Default for Settings {
             look: Look::Details,
             has_pane: false,
             pane: PANE,
+            tree: TREE_WIDE,
             is_dark: true,
         }
     }
@@ -75,6 +79,7 @@ impl Settings {
             format!("Look={}", self.look as u32),
             format!("Pane={}", u32::from(self.has_pane)),
             format!("PaneWide={}", self.pane),
+            format!("TreeWide={}", self.tree),
             format!("Dark={}", u32::from(self.is_dark)),
         ];
         let widths = self.widths.iter().enumerate();
@@ -118,6 +123,7 @@ impl Settings {
                 }
                 "Pane" => out.has_pane = value != 0,
                 "PaneWide" => out.pane = number.clamp(PANE_LEAST, MOST_WIDE as i32),
+                "TreeWide" => out.tree = number.clamp(TREE_LEAST, MOST_WIDE as i32),
                 "Dark" => out.is_dark = value != 0,
                 _ => {
                     let column = name.strip_prefix("Column").and_then(|n| n.parse().ok());
@@ -161,6 +167,7 @@ mod tests {
             look: Look::Large,
             has_pane: true,
             pane: 444,
+            tree: 333,
             is_dark: false,
             ..Settings::default()
         };

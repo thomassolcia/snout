@@ -451,6 +451,9 @@ pub struct Text {
     pub all_folders: &'static str,
     pub disk: &'static str,
     pub more_folders: &'static str,
+    /// Onde a árvore começa no Linux.
+    pub home_folder: &'static str,
+    pub file_system: &'static str,
     /// As pastas de favoritos. O asterisco é o lugar do nome da pasta, na frase que um leitor de tela diz.
     pub folder_button: &'static str,
     pub no_folder: &'static str,
@@ -1217,6 +1220,8 @@ serviço do Snout não está rodando.
     all_folders: "Todas as pastas",
     disk: "Disco local",
     more_folders: "e mais * pastas",
+    home_folder: "Pasta pessoal",
+    file_system: "Sistema de arquivos",
     folder_button: "Pasta…",
     no_folder: "&Fora de pastas",
     new_folder: "&Nova pasta",
@@ -2007,6 +2012,8 @@ request and 8 if the Snout service is not running.
     all_folders: "All folders",
     disk: "Local disk",
     more_folders: "and * more folders",
+    home_folder: "Home",
+    file_system: "File system",
     folder_button: "Folder…",
     no_folder: "N&ot in a folder",
     new_folder: "&New folder",

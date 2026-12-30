@@ -11,7 +11,7 @@ use snout::memory::give_back;
 /// Quanto o mouse precisa parar em cima de um item para a dica dele aparecer.
 const TIP_AFTER: Duration = Duration::from_millis(500);
 
-/// A dica de um item da grade ou de uma aba, esperando a hora ou já na tela.
+/// A dica de um item da grade, de uma aba ou de uma pasta da árvore, esperando a hora ou já na tela.
 #[derive(Clone, Copy, Debug)]
 pub struct Tip {
     spot: Spot,
@@ -221,6 +221,7 @@ impl Window {
         let has_tip = match spot {
             Spot::Row(_) => self.is_grid(),
             Spot::Tab(at) => self.is_cut(at),
+            Spot::Branch(at) => self.is_folder_cut(at),
             _ => false,
         };
         if !has_tip || !is_free {
@@ -268,6 +269,7 @@ impl Window {
                 None => return,
             },
             Spot::Tab(at) => vec![self.tab_name(at)],
+            Spot::Branch(at) => self.folder_tip(at),
             _ => return,
         };
         let p = b.p;

@@ -15,6 +15,7 @@ impl Window {
         self.theme = Theme::read(&self.home);
         self.fill_options();
         self.follow_runs();
+        self.reread_roots();
     }
 
     /// Relê os gostos e acerta a janela com os que mudaram.
@@ -36,6 +37,7 @@ impl Window {
             units::list_in(self.tastes.units);
             self.fit_units();
         }
+        self.show_folders();
         if self.tastes.has(Taste::HideAll) != old.has(Taste::HideAll) {
             self.search();
         }

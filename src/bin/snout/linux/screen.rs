@@ -148,6 +148,8 @@ pub enum News {
     Outside(Swap, Report),
     /// Ficaram prontas miniaturas da grade, ou o arquivo do painel.
     Pictured,
+    /// O que há num nível da árvore de pastas.
+    Folders(super::window::Arrival),
     /// Quantas linhas a roda ou o touchpad andou para o lado.
     Slide(f32),
     /// O sistema fechou os menus.

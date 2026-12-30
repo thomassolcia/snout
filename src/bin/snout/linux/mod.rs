@@ -2,6 +2,7 @@
 
 mod actions;
 mod arrow;
+mod branches;
 mod brush;
 mod bus;
 mod canvas;

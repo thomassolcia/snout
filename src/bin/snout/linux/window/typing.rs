@@ -182,6 +182,9 @@ impl Window {
         if self.read_page().is_some() && self.key_in_page(key) {
             return;
         }
+        if self.key_in_folders(key) {
+            return;
+        }
         match key.sym {
             sym::F10 if key.shift => return self.key_menu(),
             sym::MENU => return self.key_menu(),
@@ -243,6 +246,10 @@ impl Window {
         }
         // Excluir só vale com o teclado na lista. Nos filtros, uma tecla distraída apagaria um arquivo.
         let is_risky = matches!(command, Command::Act(Action::Delete | Action::Erase));
+        // Na árvore elas falariam do que está escolhido na lista, e não da pasta marcada ali.
+        if self.focus == Focus::Folders && matches!(command, Command::Act(_)) {
+            return None;
+        }
         // As ações dizem sozinhas por que não dá, e o resto apagado no menu também fica apagado aqui.
         let can = matches!(command, Command::Act(_)) || self.state(command).0;
         (can && self.has(command) && (is_in_list || !is_risky)).then_some(command)
@@ -303,7 +310,7 @@ impl Window {
                 let from = self.places.tabs.get(self.shelf.at).copied();
                 self.open_beside(menu::WINDOWS, from);
             }
-            Focus::Filters => {}
+            Focus::Filters | Focus::Folders => {}
             Focus::Pane => {
                 let from = self.page_menu_area();
                 self.open_beside(menu::READING, Some(from));
@@ -324,6 +331,9 @@ impl Window {
         let mut all = vec![Focus::Field, Focus::List];
         if self.settings.has_filters {
             all.insert(1, Focus::Filters);
+        }
+        if self.places.tree.w > 0 {
+            all.insert(all.len() - 1, Focus::Folders);
         }
         if self.shelf.count() > 1 {
             all.insert(0, Focus::Tabs);

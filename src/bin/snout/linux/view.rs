@@ -11,8 +11,8 @@ use super::popup::{px, shown};
 use super::roll::Flow;
 use super::signs;
 use super::window::{Focus, Spot, Window};
+use crate::branches::share;
 use crate::cells::{Cells, Sides};
-use crate::reader;
 use crate::tastes::Taste;
 use snout::design::*;
 use snout::palette::{DARK, LIGHT, Palette};
@@ -36,6 +36,8 @@ pub struct Places {
     /// Os filtros que couberam, e por último o botão que abre a lista inteira.
     pub filters: Vec<Area>,
     pub more: Area,
+    /// A árvore de pastas, à esquerda da lista.
+    pub tree: Area,
     pub head: Area,
     pub columns: Vec<(usize, Area)>,
     pub list: Area,
@@ -244,17 +246,17 @@ impl Window {
         }
         let foot = if self.shows_foot() { s(ROW) } else { 0 };
         p.foot = Area::new(0, h - foot, w, foot);
-        let whole = w;
-        let pane = if self.settings.has_pane {
-            reader::fit(s(self.settings.pane), w, s(PANE_LEAST), s(LIST_LEAST))
-        } else {
-            0
-        };
-        // Daqui para baixo a lista e o painel dividem a largura.
-        let w = whole - pane;
-        p.pane = Area::new(w, y, pane, (p.foot.y - y).max(0));
+        // Daqui para baixo a árvore, a lista e o painel dividem a largura.
+        let leasts = [TREE_LEAST, PANE_LEAST, LIST_LEAST].map(s);
+        let tree = self.has_folders().then(|| s(self.settings.tree));
+        let pane = self.settings.has_pane.then(|| s(self.settings.pane));
+        let [tree, pane] = share(w, tree, pane, leasts);
+        let below = (p.foot.y - y).max(0);
+        p.tree = Area::new(0, y, tree, below);
+        p.pane = Area::new(w - pane, y, pane, below);
+        let (start, w) = (tree, w - tree - pane);
         let is_grid = self.is_grid();
-        p.head = Area::new(0, y, w, if is_grid { 0 } else { s(ROW) });
+        p.head = Area::new(start, y, w, if is_grid { 0 } else { s(ROW) });
         y += p.head.h;
         let room = w - s(MARGIN);
         let widths: Vec<_> = self.widths().into_iter().map(s).collect();
@@ -262,12 +264,12 @@ impl Window {
         let columns = spread(&widths, is_shown, room, self.held_column());
         let whole: i32 = columns.iter().map(|(_, wide)| wide).sum();
         let slide = if whole > room { s(MARGIN) } else { 0 };
-        p.slide = Area::new(0, p.foot.y - slide, room, slide);
-        p.list = Area::new(0, y, w, (p.slide.y - y).max(0));
-        p.track = Area::new(room, p.list.y, s(MARGIN), p.list.h);
+        p.slide = Area::new(start, p.foot.y - slide, room, slide);
+        p.list = Area::new(start, y, w, (p.slide.y - y).max(0));
+        p.track = Area::new(start + room, p.list.y, s(MARGIN), p.list.h);
         self.left = self.left.clamp(0, (whole - room).max(0));
         self.whole = whole;
-        let mut x = -self.left;
+        let mut x = start - self.left;
         for (at, wide) in columns {
             p.columns.push((at, Area::new(x, p.head.y, wide, p.head.h)));
             x += wide;
@@ -306,6 +308,7 @@ impl Window {
         if old.cells.picture != new.cells.picture {
             self.drop_pictures();
         }
+        self.hold_folders();
         self.lay_pane(up + down);
         self.place_name();
     }
@@ -362,6 +365,7 @@ impl Window {
         self.draw_strip(b);
         self.draw_field(b);
         self.draw_filters(b);
+        self.draw_folders(b);
         self.draw_pane(b);
         self.draw_foot(b);
         self.draw_tip(b);
@@ -654,7 +658,7 @@ impl Window {
         }
         let hair = b.hair();
         b.canvas
-            .fill(Area::new(0, head.below() - hair, head.w, hair), p.line);
+            .fill(Area::new(head.x, head.below() - hair, head.w, hair), p.line);
         b.canvas.clip = clip;
     }
 
@@ -682,11 +686,12 @@ impl Window {
             }
             let y = self.corner(at).1;
             let tight = b.px(TIGHT);
-            let body = Area::new(tight, y, self.places.track.x - tight, row - b.hair());
+            let wide = self.places.track.x - list.x - tight;
+            let body = Area::new(list.x + tight, y, wide, row - b.hair());
             let is_chosen = self.choice.now.items.has(at);
             let is_over = self.hover == Spot::Row(at);
             if at % 2 == 1 && !is_chosen && !is_over && self.tastes.has(Taste::Stripes) {
-                b.canvas.fill(Area::new(0, y, list.w, row), p.stripe);
+                b.canvas.fill(Area::new(list.x, y, list.w, row), p.stripe);
             }
             if is_chosen || is_over {
                 b.round(body, ROUND, if is_chosen { p.chosen } else { p.hover });

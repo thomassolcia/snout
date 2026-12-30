@@ -32,8 +32,10 @@ pub enum Role {
     Column = 57,
     Text = 61,
     Toggle = 62,
+    Folders = 65,
     Program = 75,
     Field = 79,
+    Folder = 91,
 }
 
 impl Role {
@@ -62,6 +64,8 @@ impl Role {
             Self::Column => "table column header",
             Self::Text => "text",
             Self::Toggle => "toggle button",
+            Self::Folders => "tree",
+            Self::Folder => "tree item",
             Self::Program => "application",
             Self::Field => "entry",
         }
@@ -127,6 +131,8 @@ pub struct Node {
     pub touch: Option<Touch>,
     /// Qual ela é e quantas há, quando a lista é maior que o pedaço que aparece.
     pub place: Option<(u32, u32)>,
+    /// A profundidade numa árvore, a partir de 1.
+    pub level: Option<u32>,
 }
 
 /// O que o rodapé diz e o que fez dizer isso. O total de arquivos muda sozinho o tempo todo, e só interessa falar dele quando a pessoa fez alguma coisa.
@@ -245,6 +251,7 @@ impl Window {
         tree.typed = tree.nodes.len() - 1;
         self.tree_of_buttons(&mut tree);
         self.tree_of_filters(&mut tree);
+        self.tree_of_folders(&mut tree);
         self.tree_of_list(&mut tree);
         self.tree_of_pane(&mut tree);
         if p.foot.h > 0 {
@@ -341,6 +348,26 @@ impl Window {
                 more.about = plain(&menu::filter_name(t, self.kind));
             }
             more.touch = Some(Touch::Press(super::Spot::More));
+        }
+    }
+
+    fn tree_of_folders(&self, tree: &mut Tree) {
+        let Some(folders) = self.folders.as_ref().filter(|_| self.places.tree.w > 0) else {
+            return;
+        };
+        let (at, area) = (tree.nodes.len(), self.real(self.places.tree));
+        let all = tree.put(WINDOW, "folders", Role::Folders, text().tree_title, area);
+        all.states |= is::FOCUSABLE;
+        let (seen, chosen) = (self.seen_folders(), folders.chosen());
+        let far = chosen.filter(|at| !seen.contains(at));
+        for nth in seen.chain(far) {
+            let line = &folders.lines[nth];
+            let id = format!("folders/{}", line.id);
+            let node = tree.put(at, &id, Role::Folder, &line.name, self.folder_place(nth));
+            node.level = Some(u32::from(line.depth) + 1);
+            node.states |= is::FOCUSABLE | is::SELECTABLE | on(chosen == Some(nth), is::SELECTED);
+            node.states |= on(line.opens, is::EXPANDABLE) | on(line.is_open, is::EXPANDED);
+            node.touch = Some(Touch::Press(super::Spot::Branch(nth)));
         }
     }
 
@@ -631,6 +658,11 @@ impl Window {
         } else {
             match self.focus {
                 Focus::Tabs => format!("tabs/{}", self.shelf.at),
+                Focus::Folders => {
+                    let tree = self.folders.as_ref();
+                    let line = tree.and_then(|tree| tree.lines.get(tree.chosen()?));
+                    line.map_or("folders".to_owned(), |line| format!("folders/{}", line.id))
+                }
                 // O teclado não sai do campo, mas quem ouve precisa saber em qual linha as setas estão.
                 Focus::Field => match self.hints.at.filter(|_| self.hints.by_keys) {
                     Some(at) => format!("hints/{at}"),
