@@ -160,7 +160,6 @@ Fora da janela, valem os [do Windows](limites.md) e mais estes:
 - Precisa do Linux 5.9 ou mais novo.
 - O tamanho e a quantidade de itens de uma pasta contam tudo o que há nela, também o que está numa pasta fechada para quem pergunta. São só os números, nunca os nomes.
 - Uma lista que já está na tela mostra o que mostrava até se refazer, o que leva um instante depois que uma pasta se fecha.
-- Sem nenhuma janela aberta o serviço descansa entre uma olhada e outra. A primeira busca do `snout-cli` depois disso pode vir sem o que há numa pasta que acabou de ser criada, e a seguinte já traz.
 - Um disco em exFAT não avisa o que muda. O serviço o compara de novo quando alguém busca, no máximo a cada 45 segundos. O mesmo vale para outros sistemas de arquivos que não dão avisos, e o registro do serviço diz quais são.
 - Um arquivo com dois nomes (hard link) aparece uma vez para cada um. Quando ele muda por um dos nomes, o outro continua com o tamanho e a data de antes até alguém mexer nele ou o serviço ligar de novo.
 - O tamanho de um arquivo que um programa mantém aberto, como um log, só se acerta quando ele é fechado. Receber um aviso por gravação resolveria, mas medi e cada gravação de qualquer programa do computador passaria de 0,6 para 1,3 microssegundo.

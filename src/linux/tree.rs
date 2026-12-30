@@ -199,6 +199,10 @@ impl<S: System> Tree<S> {
         self.trail.read_new(catalog, &mut self.system, until, now);
         let mail = self.read_mail(catalog, until, now);
         self.is_behind = *mail.as_ref().unwrap_or(&false);
+        // Os avisos podem ter trazido pastas novas. Deixá-las para a próxima consulta faria a busca que pediu esta responder sem o que há nelas.
+        if !self.is_behind {
+            self.trail.read_new(catalog, &mut self.system, until, now);
+        }
         let audit = self.audit(catalog, until, now);
         self.is_behind |= self.is_stale
             || self.walk.is_some()
