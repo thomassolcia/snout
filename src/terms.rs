@@ -1168,7 +1168,9 @@ mod tests {
                 }
                 #[cfg(windows)]
                 let text = &*parts.rest;
-                Query::parse(text).unclear().is_some()
+                // Os exemplos com o caminho inteiro são do Windows. No Linux ele começa na raiz.
+                let text = crate::slash::test::ask(text).replace("d:/", "/");
+                Query::parse(&text).unclear().is_some()
             });
             assert_eq!(wrong, None);
         }

@@ -8,6 +8,7 @@ use crate::attributes::KEPT;
 use crate::build::{Builder, Data, Entry};
 use crate::fold::{to_utf16, utf16_into};
 use crate::index::VolumeInfo;
+use crate::slash::{self, SLASH};
 use std::io;
 use std::path::Path;
 
@@ -43,10 +44,10 @@ impl Item<'_> {
 
 /// As partes de um caminho. Num caminho de rede a primeira é o servidor, com as duas barras. Uma barra no fim deixa uma última parte vazia.
 pub fn parts(path: &str) -> impl Iterator<Item = &str> {
-    let start = if path.starts_with(r"\\") { 2 } else { 0 };
-    let rest = path[start..].find('\\');
+    let start = slash::far(path.as_bytes());
+    let rest = path[start..].find(SLASH);
     let (first, rest) = path.split_at(rest.map_or(path.len(), |at| start + at));
-    std::iter::once(first).chain(rest.split('\\').skip(1))
+    std::iter::once(first).chain(rest.split(SLASH).skip(1))
 }
 
 fn read_item(raw: &[u8]) -> Option<(Item<'_>, &[u8])> {
@@ -70,8 +71,11 @@ fn read_item(raw: &[u8]) -> Option<(Item<'_>, &[u8])> {
     Some((item, rest))
 }
 
-/// Se o Windows aceitaria este nome. O começo de um caminho de rede tem barras, e só ele pode ter.
+/// Se o sistema aceitaria este nome. No Windows, o começo de um caminho de rede tem barras, e só ele pode ter. No Linux qualquer sequência de bytes serve, e quem não tem nome é a raiz.
 fn is_name(name: &[u8], is_root: bool) -> bool {
+    if slash::IS_UNIX {
+        return name.is_empty() == is_root && !name.iter().any(|b| [0, slash::BYTE].contains(b));
+    }
     let mut again = Vec::with_capacity(name.len());
     utf16_into(&to_utf16(name), &mut again);
     let is_plain = |b: &u8| *b != 0 && (*b != b'\\' || is_root);
@@ -368,6 +372,9 @@ mod walk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slash::test::way;
+
+    const ROOT: &str = if slash::IS_UNIX { "" } else { r"\\nas" };
 
     fn folder(parent: u32, name: &str) -> Item<'_> {
         Item {
@@ -400,10 +407,17 @@ mod tests {
 
     #[test]
     fn caminho_vira_partes() {
-        let split = |path| parts(path).collect::<Vec<_>>();
+        let split = |path| {
+            let path = way(path);
+            parts(&path).map(str::to_owned).collect::<Vec<_>>()
+        };
         assert_eq!(split(r"C:\Users\Ana"), ["C:", "Users", "Ana"]);
         assert_eq!(split(r"E:\"), ["E:", ""]);
         assert_eq!(split(r"\src\a"), ["", "src", "a"]);
+        if slash::IS_UNIX {
+            assert_eq!(split(r"\"), ["", ""]);
+            return;
+        }
         assert_eq!(split(r"\\nas\fotos\praia"), [r"\\nas", "fotos", "praia"]);
         assert_eq!(split(r"\\nas"), [r"\\nas"]);
     }
@@ -411,7 +425,7 @@ mod tests {
     #[test]
     fn lista_vai_e_volta() {
         let list = listing(&[
-            folder(0, r"\\nas"),
+            folder(0, ROOT),
             folder(0, "ação 🎉"),
             file(1, "a.txt"),
             file(0, "b"),
@@ -429,7 +443,7 @@ mod tests {
             let raw = listing(items).raw;
             assert_eq!(Listing::from_bytes(raw), None, "{items:?}");
         };
-        let root = folder(0, "E:");
+        let root = folder(0, ROOT);
         refused(&[]);
         refused(&[file(0, "E:")]);
         refused(&[folder(1, "E:")]);
@@ -438,13 +452,20 @@ mod tests {
         refused(&[root, folder(1, "a")]);
         refused(&[root, folder(9, "a")]);
         refused(&[root, file(0, "")]);
-        refused(&[root, file(0, r"a\b")]);
+        refused(&[root, file(0, &way(r"a\b"))]);
         refused(&[root, file(0, "a\0b")]);
         let broken = Item {
             name: b"\xC3",
             ..file(0, "")
         };
-        refused(&[root, broken]);
+        if slash::IS_UNIX {
+            // Lá um nome é qualquer sequência de bytes, e só a raiz não tem um.
+            let raw = listing(&[root, broken, file(0, r"a\b")]).raw;
+            assert!(Listing::from_bytes(raw).is_some());
+            refused(&[folder(0, "tmp")]);
+        } else {
+            refused(&[root, broken]);
+        }
         let good = listing(&[root, file(0, "a")]).raw;
         for len in 1..good.len() {
             let is_whole = len == listing(&[root]).raw.len();
@@ -471,6 +492,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    #[cfg_attr(snout_unix, ignore = "lê pastas pelo Windows")]
     fn le_a_pasta_e_tudo_abaixo_dela() {
         let base = std::env::temp_dir().join(format!("snout-lista-{}", std::process::id()));
         // Mais comprido do que o Windows aceita sem o prefixo.

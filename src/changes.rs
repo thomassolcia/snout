@@ -8,6 +8,7 @@ use crate::catalog::Catalog;
 use crate::fold::folded;
 use crate::index::VolumeInfo;
 use crate::journal::{CLOSE, Change, FILE_CREATE, FILE_DELETE, RENAME_NEW_NAME, RENAME_OLD_NAME};
+use crate::slash;
 use std::collections::HashMap;
 use std::io;
 use std::rc::Rc;
@@ -218,9 +219,12 @@ pub enum Folder {
     Unseen,
 }
 
-/// Se este caminho está na Lixeira de algum disco.
+/// Se este caminho está na Lixeira de algum disco. No Linux o que vai para ela continua com o nome que tinha, e a lista mostra isso como uma mudança de pasta.
 pub fn is_trash(folder: &[u8]) -> bool {
-    let mut parts = folder.split(|b| *b == b'\\').skip(1);
+    if slash::IS_UNIX {
+        return false;
+    }
+    let mut parts = folder.split(|b| *b == slash::BYTE).skip(1);
     parts
         .next()
         .is_some_and(|name| name.eq_ignore_ascii_case(TRASH.as_bytes()))
@@ -361,8 +365,8 @@ impl Latest {
 
 /// Como começa o caminho do que está nesta pasta. As maiúsculas não importam.
 fn start(folder: &[u8]) -> Vec<u8> {
-    let mut start = folded(folder.strip_suffix(br"\").unwrap_or(folder));
-    start.push(b'\\');
+    let mut start = folded(folder.strip_suffix(&[slash::BYTE]).unwrap_or(folder));
+    start.push(slash::BYTE);
     start
 }
 
@@ -620,6 +624,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(any(unix, snout_unix), ignore = "a do Linux não troca os nomes")]
     fn lixeira_e_a_da_raiz_de_um_disco() {
         assert!(is_trash(br"C:\$Recycle.Bin\S-1-5-21"));
         assert!(is_trash(br"D:\$RECYCLE.BIN"));

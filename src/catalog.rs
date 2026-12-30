@@ -10,6 +10,7 @@ use crate::index::{Index, View, VolumeInfo};
 use crate::journal::{Change, ENTRY_CHANGE};
 use crate::listing::{self, Listing};
 use crate::mft::{ROOT, Record, is_internal};
+use crate::slash::{self, SLASH};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::ops::Range;
@@ -390,7 +391,7 @@ impl Catalog {
         self.slot_ref(self.parent_slot(item))
     }
 
-    /// Caminho completo, como `C:\Pasta\arquivo.txt`.
+    /// Caminho completo, como `C:\Pasta\arquivo.txt` ou `/pasta/arquivo.txt`. O da raiz do Linux fica vazio.
     pub fn path(&self, mut item: u32) -> Vec<u8> {
         let mut parts = Vec::new();
         loop {
@@ -404,7 +405,7 @@ impl Catalog {
             item = up;
         }
         parts.reverse();
-        parts.join(&b'\\')
+        parts.join(&slash::BYTE)
     }
 
     /// As pastas que estão nestes caminhos, na numeração de [`Catalog::slot`]. Como no Windows, maiúsculas não importam e acentos sim. O que não existir é pulado.
@@ -418,7 +419,7 @@ impl Catalog {
             .map(|(at, _)| at)
             .collect();
         let find = |path: &String| {
-            let mut parts = listing::parts(path.trim_end_matches('\\'));
+            let mut parts = listing::parts(path.trim_end_matches(SLASH));
             let disk = parts.next().unwrap_or_default();
             let names: Vec<&str> = parts.collect();
             let down = |root: usize| {

@@ -10,6 +10,7 @@ use crate::chosen::{Chosen, MAX_RANGES, Selection};
 use crate::how::Manners;
 use crate::kind::Kind;
 use crate::search::Order;
+use crate::slash;
 use std::io::{self, Read, Write};
 
 /// Uma versão de teste pode ser compilada com outro canal, para conversar com o próprio serviço e não com o instalado.
@@ -188,14 +189,19 @@ pub struct Row {
 }
 
 impl Row {
-    /// Caminho completo. A raiz de um disco leva a barra, porque `C:` sozinho quer dizer outra coisa no Windows.
+    /// Caminho completo. A raiz de um disco leva a barra, porque `C:` sozinho quer dizer outra coisa no Windows. No Linux quem não tem nome é a raiz, e o que está nela também tem a pasta vazia.
     pub fn path(&self) -> Vec<u8> {
         let mut out = self.folder.clone();
-        if self.folder.is_empty() {
-            out.extend(&self.name);
-            out.push(b'\\');
+        let is_root = if slash::IS_UNIX {
+            self.name.is_empty()
         } else {
-            out.push(b'\\');
+            self.folder.is_empty()
+        };
+        if is_root {
+            out.extend(&self.name);
+            out.push(slash::BYTE);
+        } else {
+            out.push(slash::BYTE);
             out.extend(&self.name);
         }
         out
@@ -692,6 +698,7 @@ pub fn read_message(from: &mut impl Read, max: usize) -> io::Result<Option<Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slash::test::back;
 
     fn requests() -> Vec<Request> {
         let search = |text: &str, kind, order, descending| {
@@ -1003,7 +1010,18 @@ mod tests {
         let Reply::Taken(rows) = replies().remove(4) else {
             unreachable!()
         };
-        assert_eq!(rows[0].path(), b"C:\\");
-        assert_eq!(rows[1].path(), r"C:\Meus dados\ação.txt".as_bytes());
+        assert_eq!(back(rows[1].path()), r"C:\Meus dados\ação.txt");
+        if slash::IS_UNIX {
+            let row = |name: &str, folder: &str| Row {
+                name: name.into(),
+                folder: folder.into(),
+                ..Row::default()
+            };
+            assert_eq!(row("", "").path(), b"/");
+            assert_eq!(row("home", "").path(), b"/home");
+            assert_eq!(row("ana", "/home").path(), b"/home/ana");
+        } else {
+            assert_eq!(rows[0].path(), b"C:\\");
+        }
     }
 }

@@ -14,6 +14,7 @@ use crate::listing::parts;
 use crate::pattern::Pattern;
 use crate::phrase::{self, Piece, Term};
 use crate::regex::{Edges, Look, Memory, Place, Regex, is_letter};
+use crate::slash::{self, SLASH};
 use crate::terms::{self, Kin, Limits, Same, What, Within};
 use crate::text::BOTH as BOTH_TEXTS;
 use crate::tree::{Needs, Tree};
@@ -620,10 +621,10 @@ fn filter(text: &str, form: Form, is_path: bool, edges: Edges) -> Option<Pattern
     let needed = if !is_path {
         format!("*{fold}*")
     } else if edges.end == Some(Look::End) {
-        let name = fold.rsplit('\\').next().unwrap_or_default();
+        let name = fold.rsplit(SLASH).next().unwrap_or_default();
         // Sem uma barra, só o começo de uma parte garante que nada vem antes no nome.
         let is_whole =
-            fold.contains('\\') || matches!(edges.start, Some(Look::Start | Look::PartStart));
+            fold.contains(SLASH) || matches!(edges.start, Some(Look::Start | Look::PartStart));
         match name.rsplit_once("**") {
             Some((_, end)) => format!("*{end}"),
             None if is_whole => name.to_owned(),
@@ -671,7 +672,7 @@ impl Trail {
             while let Some(slot) = climb.pop() {
                 buf.clear();
                 text.regex.form().write(names.get(slot), &mut buf);
-                buf.push(b'\\');
+                buf.push(slash::BYTE);
                 let place = &out.places[from as usize];
                 let place = text.regex.read(&buf, place, &mut memory);
                 from = match known.get(&place) {
@@ -723,6 +724,14 @@ impl Names {
     }
 }
 
+/// O que há dentro desta pasta, escrito como um termo. `None` se não veio pasta nenhuma.
+fn inside(folder: &str) -> Option<String> {
+    let bare = folder.trim_end_matches(SLASH);
+    // No Linux só a barra já é uma pasta.
+    let is_some = !bare.is_empty() || (slash::IS_UNIX && !folder.is_empty());
+    is_some.then(|| format!("{bare}{SLASH}*"))
+}
+
 /// O nome casa com a última parte do termo.
 const LAST: u64 = 1 << 63;
 /// O termo inteiro aparece no caminho desta pasta.
@@ -731,25 +740,25 @@ const KNOWN: u64 = 1 << 61;
 /// Bits livres para as outras partes. Um caminho com mais níveis que isso não é encontrado por termo tão longo.
 const MAX_PARTS: usize = 60;
 
-/// O termo começa por um servidor, como `\\nas\fotos`.
-fn is_far(term: &str) -> bool {
-    term.starts_with(r"\\")
-}
-
 impl PathTerm {
     fn new(term: &str) -> Self {
         let is_whole = Pattern::is_in(term);
         // `\src\*` é o mesmo que `src\*`, porque a primeira parte já precisa ser uma pasta inteira.
-        let term = if is_whole && !is_far(term) {
-            term.trim_start_matches('\\')
+        let term = if is_whole && !slash::is_rooted(term) {
+            term.trim_start_matches(SLASH)
         } else {
             term
         };
         let parts: Vec<&str> = parts(term).collect();
         let ends_open = parts.len() > 1 && parts.last().is_some_and(|last| last.is_empty());
         let whole = is_whole.then(|| {
-            let any = |part: &&str| Pattern::new(if part.is_empty() { "*" } else { part });
-            parts.iter().map(any).collect()
+            let is_rooted = slash::IS_UNIX && slash::is_rooted(term);
+            let any = |(at, part): (usize, &&str)| {
+                // A raiz do Linux não tem nome, e nenhuma outra pasta é assim.
+                let is_open = part.is_empty() && !(at == 0 && is_rooted);
+                Pattern::new(if is_open { "*" } else { part })
+            };
+            parts.iter().enumerate().map(any).collect()
         });
         Self {
             single: (parts.len() == 1 && !is_whole).then(|| Finder::new(term).into_owned()),
@@ -781,17 +790,17 @@ impl PathTerm {
     fn places(&self, path: &[u8]) -> Vec<Range<usize>> {
         let Some(whole) = &self.whole else {
             // Pelas regras do termo de caminho, casar é o mesmo que aparecer em algum lugar do caminho completo.
-            let term = self.parts.join(&b'\\');
+            let term = self.parts.join(&slash::BYTE);
             let hits = Finder::new(&term).find_iter(path).collect::<Vec<_>>();
             return hits.into_iter().map(|at| at..at + term.len()).collect();
         };
         // As duas barras de um servidor fazem parte do nome dele.
-        let far = if path.starts_with(br"\\") { 2 } else { 0 };
-        let first = path[far..].iter().position(|b| *b == b'\\');
+        let far = slash::far(path);
+        let first = path[far..].iter().position(|b| *b == slash::BYTE);
         let (first, rest) = path.split_at(first.map_or(path.len(), |at| far + at));
         let mut start = 0;
         let names: Vec<(usize, &[u8])> = std::iter::once(first)
-            .chain(rest.split(|b| *b == b'\\').skip(1))
+            .chain(rest.split(|b| *b == slash::BYTE).skip(1))
             .map(|name| {
                 let this = (start, name);
                 start += name.len() + 1;
@@ -998,20 +1007,14 @@ impl Query {
                 }
                 term.how.asks().then_some(Test::Any)
             }
-            Some(What::Inside) => {
-                let folder = value.trim_end_matches('\\');
-                (!folder.is_empty()).then(|| self.path(&format!(r"{folder}\*")))
-            }
-            Some(What::Under) => {
-                let folder = value.trim_end_matches('\\');
-                (!folder.is_empty()).then(|| {
-                    self.paths.push(PathTerm {
-                        goes_in: true,
-                        ..PathTerm::new(&format!(r"{folder}\*"))
-                    });
-                    Test::Path(self.paths.len() - 1)
-                })
-            }
+            Some(What::Inside) => inside(&value).map(|all| self.path(&all)),
+            Some(What::Under) => inside(&value).map(|all| {
+                self.paths.push(PathTerm {
+                    goes_in: true,
+                    ..PathTerm::new(&all)
+                });
+                Test::Path(self.paths.len() - 1)
+            }),
             Some(What::Type) => {
                 (!value.is_empty()).then(|| Test::Type(Box::new(TypeTerm::new(&value))))
             }
@@ -1052,7 +1055,7 @@ impl Query {
             Some(What::CopyIn) => {
                 // Os acentos fazem outra pasta, e o valor já vem sem eles.
                 let folder = term.raw();
-                let is_full = folder.contains(':') || is_far(folder);
+                let is_full = slash::is_rooted(folder) || (!slash::IS_UNIX && folder.contains(':'));
                 self.copies.places.push(is_full.then(|| folder.to_owned())?);
             }
             Some(What::PerGroup) => {
@@ -1093,7 +1096,7 @@ impl Query {
         let how = &term.how;
         let has_wildcard = Pattern::is_in(value);
         let is_deep = value.contains("**");
-        let is_path = how.path.unwrap_or(is_deep || value.contains([':', '\\']));
+        let is_path = how.path.unwrap_or(is_deep || value.contains(slash::SIGNS));
         let is_loose = how.form() == Form::Loose;
         let is_open = how.start.is_none() && how.end.is_none();
         if is_loose && is_open && !(is_deep && is_path) {
@@ -1123,10 +1126,10 @@ impl Query {
         let mut text = term.raw().to_owned();
         if has_wildcard && is_path {
             // Uma barra no começo não diz nada que o começo de uma parte já não diga, e no fim ela pede o que há dentro.
-            if !is_far(&text) {
-                text = text.trim_start_matches('\\').to_owned();
+            if !slash::is_rooted(&text) {
+                text = text.trim_start_matches(SLASH).to_owned();
             }
-            if text.ends_with('\\') {
+            if text.ends_with(SLASH) {
                 text += "**";
             }
         }
@@ -1174,12 +1177,18 @@ impl Query {
 
     /// O que um pedaço de nome ou de caminho pede.
     fn test(&mut self, value: &str) -> Test {
-        let is_path = value.contains(':') || value.trim_start_matches('\\').contains('\\');
+        // No Linux a primeira barra é a raiz. No Windows ela só diz que o que vem depois é o começo de um nome.
+        let inside = if slash::IS_UNIX {
+            value
+        } else {
+            value.trim_start_matches(SLASH)
+        };
+        let is_path = inside.contains(slash::SIGNS);
         if value.is_empty() {
             Test::Any
         } else if Pattern::is_in(value) && !is_path {
-            Test::Whole(Pattern::new(value.trim_start_matches('\\')))
-        } else if is_path || value.contains('\\') {
+            Test::Whole(Pattern::new(inside))
+        } else if is_path || value.contains(SLASH) {
             self.path(value)
         } else {
             Test::Piece(Box::new(Finder::new(value).into_owned()))
@@ -1321,7 +1330,7 @@ impl Query {
         if !paths.is_empty() || !texts.is_empty() {
             let mut path = folder.to_vec();
             if !path.is_empty() {
-                path.push(b'\\');
+                path.push(slash::BYTE);
             }
             let start = path.len();
             path.extend(name);
@@ -2484,15 +2493,18 @@ impl Catalog {
 mod tests {
     use super::*;
     use crate::how::Manner;
+    use crate::slash::test::{ask, back, way};
 
     /// Os trechos grifados, como texto: os da pasta, uma barra e os do nome.
     fn marked(query: &str, folder: &str, name: &str) -> String {
-        let marks = Query::parse(query).marks(folder.as_bytes(), name.as_bytes());
+        let folder = way(folder);
+        let marks = Query::parse(&ask(query)).marks(folder.as_bytes(), name.as_bytes());
         let show = |text: &str, marks: &[Range<usize>]| {
             let parts: Vec<&str> = marks.iter().map(|m| &text[m.clone()]).collect();
             parts.join("+")
         };
-        format!("{} | {}", show(folder, &marks[0]), show(name, &marks[1]))
+        let folder = back(show(&folder, &marks[0]).into());
+        format!("{folder} | {}", show(name, &marks[1]))
     }
 
     #[test]
@@ -2518,6 +2530,16 @@ mod tests {
         assert_eq!(marked("c: main", folder, name), "C: | main");
         assert_eq!(marked(r"snout\ rs", folder, name), r"Snout\ | rs");
         assert_eq!(marked("c:", "", "C:"), " | C:");
+        if slash::IS_UNIX {
+            // O primeiro asterisco é da pasta e o outro é do nome, e a barra do começo é a raiz.
+            let folder = r"\home\ana";
+            assert_eq!(marked(r"\home\an", folder, "a.jpg"), r"\home\an | ");
+            let marks = Query::parse("/home/*/*.jpg").marks(b"/home/ana", b"a.jpg");
+            assert_eq!(format!("{marks:?}"), "[[1..5], [1..5]]");
+            let marks = Query::parse("/ana/*.jpg").marks(b"/home/ana", b"a.jpg");
+            assert_eq!(marks, [vec![], vec![]]);
+            return;
+        }
         let folder = r"\\nas\Fotos\Praia";
         assert_eq!(marked(r"\\nas\fotos", folder, "a.jpg"), r"\\nas\Fotos | ");
         assert_eq!(
@@ -2596,17 +2618,18 @@ mod tests {
         for bits in 0..16_u8 {
             let on = all.into_iter().filter(|m| bits >> *m as u8 & 1 == 1);
             let manners = on.fold(Manners::NONE, Manners::toggled);
-            for folder in [r"C:\Ação (1)", r"\\nas\Fotos do Rio", r"D:\a"] {
-                let query = format!("\"{folder}\\\"");
+            for folder in [r"C:\Ação (1)", r"\\nas\Fotos do Rio", r"D:\a"].map(way) {
+                let query = format!("\"{folder}{SLASH}\"");
                 let query = Query::read_as(&query, manners, &Calendar::now(Habits::default()));
                 let has = |place: &str| {
                     let [folder, name] = query.marks(place.as_bytes(), b"x.jpg");
                     !folder.is_empty() || !name.is_empty()
                 };
-                assert!(has(folder), "{bits} {folder}");
-                assert!(has(&format!(r"{folder}\dentro")), "{bits} {folder}");
+                assert!(has(&folder), "{bits} {folder}");
+                let inside = format!("{folder}{SLASH}dentro");
+                assert!(has(&inside), "{bits} {folder}");
                 assert!(!has(&format!("{folder}2")), "{bits} {folder}");
-                assert!(!has(r"E:\outra"), "{bits} {folder}");
+                assert!(!has(&way(r"E:\outra")), "{bits} {folder}");
             }
         }
     }

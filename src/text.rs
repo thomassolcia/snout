@@ -1,6 +1,7 @@
 //! Os textos que a pessoa vê, em português quando o Windows está em português e em inglês nos demais.
 
 use std::sync::OnceLock;
+#[cfg(windows)]
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 
 /// Nos menus, o `&` vem antes da letra que escolhe a linha pelo teclado. O `*` guarda o lugar de um pedaço que muda, e o `#` o de um segundo.
@@ -1815,6 +1816,7 @@ pub fn plain(label: &str) -> String {
 /// Os dois idiomas, para os testes conferirem um e outro.
 pub const BOTH: [&Text; 2] = [&PORTUGUESE, &ENGLISH];
 
+#[cfg(windows)]
 fn pick(language: u16) -> &'static Text {
     /// Os dez primeiros bits são o idioma. O resto diz de que país.
     const PORTUGUESE_ID: u16 = 0x16;
@@ -1825,7 +1827,28 @@ fn pick(language: u16) -> &'static Text {
     }
 }
 
-/// Os textos no idioma em que o Windows aparece para esta pessoa.
+/// O idioma de um valor como `pt_BR.UTF-8`, que é como o Linux o guarda.
+#[cfg(any(unix, test))]
+fn pick_named(language: &str) -> &'static Text {
+    let is_portuguese = language.split(['_', '.', '@']).next() == Some("pt");
+    if is_portuguese { &PORTUGUESE } else { &ENGLISH }
+}
+
+#[cfg(windows)]
+fn chosen() -> &'static Text {
+    // SAFETY: a chamada não recebe nada.
+    pick(unsafe { GetUserDefaultUILanguage() })
+}
+
+/// A primeira destas variáveis que tiver um valor é a que vale para os textos, como em qualquer programa de lá.
+#[cfg(unix)]
+fn chosen() -> &'static Text {
+    let mut all = ["LC_ALL", "LC_MESSAGES", "LANG"].iter();
+    let value = all.find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()));
+    pick_named(&value.unwrap_or_default())
+}
+
+/// Os textos no idioma em que o sistema aparece para esta pessoa.
 pub fn text() -> &'static Text {
     static CHOSEN: OnceLock<&'static Text> = OnceLock::new();
     // Para ver o outro idioma sem mexer no Windows. Não existe na versão final.
@@ -1833,8 +1856,7 @@ pub fn text() -> &'static Text {
     if std::env::var("SNOUT_IDIOMA").is_ok_and(|v| v == "ingles") {
         return &ENGLISH;
     }
-    // SAFETY: a chamada não recebe nada.
-    CHOSEN.get_or_init(|| pick(unsafe { GetUserDefaultUILanguage() }))
+    CHOSEN.get_or_init(chosen)
 }
 
 #[cfg(test)]
@@ -1846,6 +1868,16 @@ mod tests {
     use crate::phrase::terms as split;
     use crate::search::Query;
     use crate::terms::{Same, What};
+
+    #[test]
+    fn idioma_do_linux_vem_pelo_nome() {
+        for name in ["pt_BR.UTF-8", "pt_PT", "pt", "pt@euro"] {
+            assert!(std::ptr::eq(pick_named(name), &PORTUGUESE), "{name}");
+        }
+        for name in ["en_US.UTF-8", "C.UTF-8", "POSIX", "", "pts_XX"] {
+            assert!(std::ptr::eq(pick_named(name), &ENGLISH), "{name}");
+        }
+    }
 
     /// Um exemplo que o próprio Snout não entendesse seria pior do que exemplo nenhum.
     #[test]

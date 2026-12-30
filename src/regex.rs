@@ -5,6 +5,7 @@
 //! O preço é não ter referência para trás (`\1`) nem olhar em volta (`(?=`, `(?<=`), que não cabem nesse jeito de procurar.
 
 use crate::fold::{Form, decode};
+use crate::slash;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -35,7 +36,7 @@ const WORD: u8 = LETTER | UNDER;
 fn kind_of(code: u32) -> u8 {
     match char::from_u32(code) {
         Some('_') => UNDER,
-        Some('\\') => SLASH,
+        Some(slash::SLASH) => SLASH,
         Some(c) if c.is_alphanumeric() => LETTER,
         Some(c) if c.is_whitespace() => SPACE,
         _ => OTHER,
@@ -394,7 +395,7 @@ impl Parser {
             } else {
                 first
             };
-            let has_slash = [':', '\\']
+            let has_slash = slash::SIGNS
                 .iter()
                 .any(|c| (first..=last).contains(&(*c as u32)));
             // Um `[^\\]` diz justamente que não quer passar de uma pasta para outra.
@@ -452,7 +453,7 @@ enum Escape {
 
 /// Só a parte de disco e a barra existem num caminho e não num nome.
 fn is_of_path(code: u32) -> bool {
-    code == '\\' as u32 || code == ':' as u32
+    slash::SIGNS.iter().any(|sign| code == *sign as u32)
 }
 
 fn letter(code: u32, form: Form) -> Node {
@@ -730,7 +731,7 @@ impl Regex {
     pub fn like(text: &str, edges: Edges, form: Form, is_path: bool) -> Option<Self> {
         let not_slash = || {
             Node::One(Set {
-                ranges: vec![('\\' as u32, '\\' as u32)],
+                ranges: vec![(slash::SLASH as u32, slash::SLASH as u32)],
                 kinds: 0,
                 is_not: true,
             })
@@ -1138,6 +1139,7 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slash::test::way;
 
     fn matches(regex: &str, text: &str) -> bool {
         let regex = Regex::new(regex, Form::Exact).unwrap_or_else(|| panic!("{regex}"));
@@ -1361,10 +1363,11 @@ mod tests {
             (r"^[^\\]+$", false),
             ("[!-~]", false),
             (r"fotos\\", true),
-            ("^c:", true),
+            ("^c:", !slash::IS_UNIX),
             (r"src[\\/]main", true),
         ] {
-            let regex = Regex::new(text, Form::Loose).unwrap();
+            let text = text.replace(r"\\", if slash::IS_UNIX { "/" } else { r"\\" });
+            let regex = Regex::new(&text, Form::Loose).unwrap();
             assert_eq!(regex.is_path(), is_path, "{text}");
         }
     }
@@ -1396,8 +1399,8 @@ mod tests {
             ("a*c", start, "abcd", true),
             ("a*c", start, "xabc", false),
         ] {
-            let regex = Regex::like(text, edges, Form::Loose, true).unwrap();
-            let found = regex.matches(name.as_bytes(), &mut Memory::default());
+            let regex = Regex::like(&way(text), edges, Form::Loose, true).unwrap();
+            let found = regex.matches(way(name).as_bytes(), &mut Memory::default());
             assert_eq!(found, wanted, "{text} em {name}");
         }
     }

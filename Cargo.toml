@@ -2,7 +2,7 @@
 name = "snout"
 version = "0.1.0"
 edition = "2024"
-description = "Busca instantânea de arquivos no Windows, com índice compacto"
+description = "Busca instantânea de arquivos, com índice compacto"
 publish = false
 default-run = "snout"
 
@@ -16,6 +16,9 @@ required-features = ["setup"]
 
 [dependencies]
 memchr = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -60,6 +63,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[lints.rust]
+# Põe a barra do Linux no motor compilado no Windows. Só os testes usam.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(snout_unix)"] }
 
 [profile.release]
 lto = "fat"
