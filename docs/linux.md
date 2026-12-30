@@ -50,7 +50,15 @@ Como no Windows, um aviso só diz para onde olhar, e o que vai para o índice é
 
 Entram os discos de verdade, os pendrives e a pasta temporária. Ficam de fora o que o sistema inventa, como `/proc`, as pastas de rede, os pacotes do snap e o que já aparece em outro lugar por estar montado duas vezes. `snout-service disks` mostra os que entraram.
 
-O serviço roda como administrador, com três privilégios: entrar em qualquer pasta, não mudar a data de acesso do que lê e receber os avisos do disco. A conversa passa por um soquete em `/run/snout`, que não existe para outra máquina. O índice só o administrador lê.
+O serviço roda como administrador, e do que um administrador pode ele só guarda quatro coisas: entrar em qualquer pasta, não mudar a data de acesso do que lê, receber os avisos do disco e olhar uma pasta como outra conta olharia. A conversa passa por um soquete em `/run/snout`, que não existe para outra máquina. O índice só o administrador lê.
+
+### O que cada conta vê
+
+A busca só mostra o que a pessoa acharia abrindo as pastas uma por uma. Se ela não pode listar uma pasta ou passar por ela, nada do que há lá dentro aparece, em nenhum tipo de busca: nem pelo nome, nem com `contém:`, nem entre os `repetidos:`. A pasta fechada continua na lista, porque quem abre a de cima já vê o nome dela. O administrador vê tudo.
+
+O índice só anota quais pastas não são abertas a todos, que costumam ser poucas. Quem decide se uma conta pode abrir cada uma é o próprio Linux: uma parte do serviço passa a agir como aquela conta, com os grupos dela, e tenta. Por isso valem também os grupos e as permissões dadas a uma pessoa só, e uma pasta que se fecha ou troca de dono some da lista de quem não pode mais abri-la. Perguntar isso custa cerca de 1 ms, uma vez a cada janela e de novo quando uma dessas pastas muda. Com 20 mil pastas fechadas foram 55 ms.
+
+O que está na Lixeira não aparece para ninguém, nem para o administrador. A pasta dela aparece, e o que há lá se vê no gerenciador de arquivos. Vale a Lixeira de cada pessoa e a dos outros discos e pendrives.
 
 ### A janela
 
@@ -133,26 +141,30 @@ Com esse mesmo disco, a lista do Snout e a do `find` foram iguais, item por item
 
 ## Limites
 
-A janela já busca, filtra, ordena, abre, mostra na pasta, mostra miniaturas e a prévia, copia e recorta arquivos, exclui e troca o nome, guarda o histórico e os favoritos e muda de tema com o sistema. O que a do Windows tem e esta ainda não: renomear vários de uma vez, abas, árvore de pastas, Opções, organizar os favoritos, arrastar arquivos e o retângulo de seleção.
+A janela já busca, filtra, ordena, abre, mostra na pasta, mostra miniaturas e a prévia, copia e recorta arquivos, exclui e troca o nome, guarda o histórico e os favoritos e muda de tema com o sistema. Ainda falta bastante do que o Snout do Windows tem:
+
+- Com os arquivos: abrir com outro programa, copiar para, mover para, renomear vários de uma vez, arrastar, criar atalho e mudar as datas.
+- Na janela: o retângulo de seleção, as abas, a árvore de pastas, as Opções, organizar os favoritos, as outras colunas, exportar a lista (pelo terminal o `snout-cli` exporta), trocar os atalhos do teclado, ficar sempre à frente, guardar a janela no ícone e a tela dos discos.
+- Na busca: `conteúdo:`, as propriedades (como `largura:`), deixar pastas de fora, as listas do Everything, as mudanças recentes, quantas vezes cada arquivo foi aberto e o acesso pelo navegador. O `snout-cli` avisa quando alguém pede algo que ainda não existe aqui.
 
 Também não escreve em línguas que montam a letra em várias teclas numa janelinha à parte, como o chinês e o japonês, e o texto da direita para a esquerda misturado com o nosso pode sair na ordem errada.
 
 A miniatura depende dos programas que o sistema tem. Um tipo que nenhum deles conhece fica com o símbolo, e sem o bubblewrap só aparecem as que já estavam prontas. No painel, um PDF mostra só a primeira página, e um vídeo não diz quanto dura.
 
-O ícone precisa de uma barra que mostre ícones. A do KDE e a do Ubuntu mostram; o GNOME puro só com a extensão AppIndicator. Na barra do sway o clique funciona, mas o menu do botão direito não aparece, porque ela não desenha o menu de nenhum programa. Fechar a janela sempre fecha o Snout: guardá-la no ícone, como no Windows, ainda não existe aqui.
+O ícone precisa de uma barra que mostre ícones. A do KDE e a do Ubuntu mostram; o GNOME puro só com a extensão AppIndicator. Na barra do sway o clique funciona, mas o menu do botão direito não aparece, porque ela não desenha o menu de nenhum programa.
 
 Com o leitor de tela, passar o mouse sobre a janela não faz ele ler o que está embaixo, porque no Wayland um programa não sabe em que ponto da tela está. Pelo teclado, tudo é lido.
 
 Fora da janela, valem os [do Windows](limites.md) e mais estes:
 
-- `conteúdo:`, as propriedades (como `largura:`), as listas do Everything e a lista de mudanças recentes ainda não existem aqui. O `snout-cli` avisa quando alguém pede.
 - Precisa do Linux 5.9 ou mais novo.
-- O que está na Lixeira continua aparecendo na busca, com a pasta dela no caminho, e junto vem o arquivo pequeno em que o sistema anota de onde ele saiu.
+- O tamanho e a quantidade de itens de uma pasta contam tudo o que há nela, também o que está numa pasta fechada para quem pergunta. São só os números, nunca os nomes.
+- Uma lista que já está na tela mostra o que mostrava até se refazer, o que leva um instante depois que uma pasta se fecha.
+- Sem nenhuma janela aberta o serviço descansa entre uma olhada e outra. A primeira busca do `snout-cli` depois disso pode vir sem o que há numa pasta que acabou de ser criada, e a seguinte já traz.
 - Um disco em exFAT não avisa o que muda. O serviço o compara de novo quando alguém busca, no máximo a cada 45 segundos. O mesmo vale para outros sistemas de arquivos que não dão avisos, e o registro do serviço diz quais são.
 - Um arquivo com dois nomes (hard link) aparece uma vez para cada um. Quando ele muda por um dos nomes, o outro continua com o tamanho e a data de antes até alguém mexer nele ou o serviço ligar de novo.
 - O tamanho de um arquivo que um programa mantém aberto, como um log, só se acerta quando ele é fechado. Receber um aviso por gravação resolveria, mas medi e cada gravação de qualquer programa do computador passaria de 0,6 para 1,3 microssegundo.
 - Muita coisa criada de uma vez demora a aparecer: com 941 mil arquivos criados em 67 segundos, o serviço levou mais meio minuto para alcançar.
-- Qualquer conta do computador vê, pela busca, os nomes dos arquivos das outras. O `plocate`, a busca que já vem em muitos Linux, esconde o que a pessoa não pode abrir.
 
 ## Para desenvolver
 
@@ -171,7 +183,7 @@ target/release/snout
 cargo test
 ```
 
-O principal continua sendo a simulação: um disco falso muda no meio da leitura e das comparações, e no fim o índice tem de ser igual a ele. `SEMENTES=1-5000 cargo test --release linux::` faz uma varredura longa. O `snout-cli` é testado de fora, sobre arquivos de verdade. O teste com os avisos do sistema precisa de administrador, e por isso roda à parte:
+O principal continua sendo a simulação: um disco falso muda no meio da leitura e das comparações, e no fim o índice tem de ser igual a ele. `SEMENTES=1-5000 cargo test --release linux::` faz uma varredura longa. O `snout-cli` é testado de fora, sobre arquivos de verdade. Os testes com os avisos do sistema e com várias contas precisam de administrador, e por isso rodam à parte:
 
 ```bash
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=sudo cargo test --test linux -- --ignored
@@ -189,6 +201,8 @@ Com telas dessas, a janela foi conferida nos gerenciadores do GNOME (Mutter) e d
 A tecla foi conferida no GNOME Shell 50, no KWin 6.6 com o portal do KDE, no sway e no X11: escolher, trocar, desistir, ficar sem nenhuma, abrir com tudo fechado e trazer a janela de trás de outra. O ícone foi conferido na barra do GNOME, com a extensão do Ubuntu, e na do sway. Faltou vê-lo na barra do KDE, que não rodou aqui.
 
 O pacote é gerado e aberto por um teste, que confere cada arquivo, a permissão e o dono, e instala, atualiza e remove o `.tar.gz` numa pasta à parte. À mão, um `.deb` gerado no Ubuntu 22.04 foi instalado nele e no 26.04, com o `apt`. No 26.04 foi também atualizado com a janela e o ícone abertos, atualizado com o serviço desligado de propósito, que continuou desligado, removido com o ícone no ar e limpo sem deixar arquivo. O 22.04 era só uma pasta com o sistema dentro, então lá a janela abriu e buscou, mas o serviço não foi ligado. O `.tar.gz` não foi experimentado fora do Ubuntu.
+
+O que cada conta vê foi conferido com o serviço ligado pelo systemd. Num computador com 136 mil itens, o administrador, uma pessoa e uma conta sem nada pediram a lista inteira, e ela foi igual, item por item, à do `find` feito por cada um.
 
 A Lixeira foi conferida com o `gio`, a ferramenta do GNOME, que listou e devolveu o que o Snout excluiu, e com três discos à parte: um em ext4, um em FAT32 e um em que a conta não podia criar a Lixeira.
 
