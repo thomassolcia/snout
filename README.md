@@ -231,7 +231,7 @@ Eles ficam no mesmo lugar do histórico e também são apagados ao desinstalar.
 
 ### Opções
 
-![A tela de opções, com Ctrl + Alt + S para abrir o Snout, duas pastas fora da busca e duas de rede](docs/janela-opcoes.png)
+![A tela de opções na parte das pastas, com duas fora da busca e duas de rede](docs/janela-opcoes.png)
 
 Ctrl+P ou o menu Arquivo abrem as opções, divididas em partes para a tela não virar uma parede de caixas. Não há botão de salvar: cada mudança vale na hora, e a busca atrás da tela já mostra o efeito. Cada opção também está em algum menu.
 
@@ -270,6 +270,8 @@ A lista muda sozinha quando o disco muda, e a seleção não pode escorregar par
 Mandar mais de um item para a Lixeira pergunta antes, com os nomes e o tamanho, e abrir muitos de uma vez também. Cada ação aceita até 50 mil itens, e o menu do Windows até mil, porque ele examina um por um.
 
 ### Renomear vários
+
+![A tela de renomear, com quatro fotos numeradas na ordem da lista](docs/janela-renomear.png)
 
 F2 com um item troca o nome ali mesmo, na lista. Com vários, abre uma tela com o antes e o depois de cada um, que se refaz enquanto se digita.
 
@@ -332,6 +334,8 @@ Nada disso muda para quem não escolher, e nada é carregado a mais.
 
 ### Abas e janelas
 
+![Três abas, cada uma com a sua busca e o seu filtro](docs/janela-abas.png)
+
 Ctrl+T abre uma aba, e cada uma tem a sua busca, o seu filtro, o seu [jeito de comparar](#como-um-termo-é-comparado), a sua ordem, a rolagem e o que estava selecionado. Ctrl+Tab passa para a próxima, o botão do meio do mouse ou Ctrl+W fecha, e Ctrl+Shift+T traz de volta a última fechada, até dez. Com uma aba só a tira não aparece, e ninguém perde uma linha da lista por causa dela.
 
 Só a aba da frente tem lista. As outras guardam o texto e pouco mais, e a busca é refeita na volta, em milissegundos: vinte abas somaram 0,5 MB. A seleção volta se os itens ainda forem os mesmos e não passarem de mil, ou se for a lista inteira.
@@ -350,16 +354,16 @@ A logo é um focinho de gato em quatro formas e três cores, sem degradê nem te
 
 ## Resultado
 
-Medido em 28/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela. Na tabela, os números do Snout são de 750 a 773 mil itens, e os do Everything são de algumas horas antes, com 725 mil.
+Medido em 28 e 29/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela. Os números do Snout são de 750 a 817 mil itens. Os do Everything são de duas horas diferentes: 90,4 MB pouco depois de instalado, com 725 mil itens, e 168,6 MB um dia depois, sem reiniciar, com 933 mil na lista dele.
 
 | Memória | Snout | Everything |
 |---|---|---|
-| Privada, com a janela aberta | 6,4 a 8,1 MB | 90,4 MB |
+| Privada, com a janela aberta | 6,3 a 8,1 MB | 90,4 a 168,6 MB |
 | Privada, com a grade cheia de imagens | 10,7 MB | não medi |
 | Privada, com a janela fechada | 1,7 a 3,3 MB | não medi |
 | Privada, a mais com uma combinação de teclas | 1,3 a 1,5 MB | não medi |
 | Privada, a mais com o ícone perto do relógio | 1,8 MB | não medi |
-| Conjunto de trabalho, com a janela aberta | 36 a 52 MB | 132,2 MB |
+| Conjunto de trabalho, com a janela aberta | 36 a 57 MB | 132,2 a 215,8 MB |
 
 O conjunto de trabalho varia porque inclui as páginas do índice que o Windows deixou na memória, e ele as retira quando precisa.
 
@@ -369,16 +373,17 @@ Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não se
 
 Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, por atributos 41 ms, e por pasta, tamanho ou data de 59 a 71 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 1,9 MB, o serviço 1,4, o `snout-cli` 1,5 e o índice cerca de 25, dos quais 7 são das datas de criação e de acesso, dos atributos e da última mudança. Ele é um arquivo mapeado, então o que não está sendo lido não precisa ficar na memória, e a privada do serviço não mudou. O instalador, com os três programas dentro, tem 5,1 MB.
 
-O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
+O motor sozinho, comparado com o Everything em 29/12:
 
 | | Snout | Everything |
 |---|---|---|
-| Itens | 709.942 | 712.949 |
-| Busca por nome | 2,1 a 2,6 ms | 1,4 a 2,4 ms |
-| Busca por caminho | 5,6 a 6,0 ms | 1,0 a 2,4 ms |
-| Ordenar todos os itens | 52 a 64 ms | listas prontas |
+| Itens | 817.218 | 933.197 |
+| Busca por nome | 2,5 a 2,8 ms | 1,7 a 3,1 ms |
+| Busca por caminho | 7,4 a 7,9 ms | 1,3 a 3,0 ms |
+| Expressão regular | 7,1 a 8,0 ms | 13 a 42 ms |
+| Ordenar todos os itens | 61 a 75 ms | listas prontas |
 
-Os 3.007 itens a mais do Everything não existem mais no disco. Na amostra que olhei, quase todos eram temporários de compilação do Rust já apagados. Fora eles, as duas listas são iguais. Nas datas de pasta em que os dois discordavam, o Windows confirmou o Snout em 118 de 120.
+Os itens a mais do Everything não existem mais no disco: em cada busca, o Windows não achou nenhum dos que só ele listava. São pastas de compilação que foram apagadas inteiras e que ele ainda mostra. Na primeira comparação, item por item e com 710 mil deles, a diferença era de 3.007, pelo mesmo motivo. Fora isso as duas listas eram iguais, e nas datas de pasta em que os dois discordavam o Windows confirmou o Snout em 118 de 120.
 
 Nas buscas por tamanho e data o Everything é mais rápido, de 0,4 a 2,6 ms, porque mantém listas prontas nessas ordens e o Snout não. Em 14 buscas desse tipo, as quantidades diferentes vinham de arquivos que já não existiam ou de tamanhos e datas que o Everything ainda não tinha atualizado. A única exceção foi um arquivo com data de 1601, que é como o Windows mostra um arquivo sem data. O Snout deixa esses fora de qualquer busca por data.
 
@@ -443,7 +448,7 @@ Remover apaga o programa, o serviço, o índice, o histórico, os favoritos e as
 
 F1 mostra os exemplos mais comuns, separados pelo que se quer fazer. Clicar num deles já faz a busca, e Ctrl+Z traz de volta o que estava escrito.
 
-![A ajuda, com os exemplos em grupos e o mouse em cima de um deles](docs/janela-ajuda.png)
+![A ajuda, com os exemplos em grupos](docs/janela-ajuda.png)
 
 O que mais se usa no campo de busca. A lista completa está em [docs/busca.md](docs/busca.md).
 
@@ -579,7 +584,7 @@ O começo dos dias é conferido no fuso deste computador, um a cada três de 199
 
 Os menus, os atalhos, as colunas, as preferências, o histórico, os favoritos e o menu do Explorer têm testes próprios. O do histórico escreve e apaga texto com um relógio falso, para conferir o que conta como busca. O dos favoritos enche a lista, muda nomes e ordem, estraga o registro e confere que nada se perdeu, nem uma linha gravada por outra versão. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação. As pastas fora da busca entram na simulação do disco, contra uma conferência direta do caminho de cada item, e o processo que espera a combinação de teclas é aberto e fechado de verdade. Os atalhos também passam pelo processo deles, com outra pasta no lugar da área de trabalho. A dica do campo de busca é conferida ponto a ponto num campo de verdade, que recebe cliques, teclas e o mouse, porque ele se redesenha sozinho e já a apagou uma vez. O texto marcado passa pela mesma conferência: o azul do Windows não pode aparecer nem por um instante durante o arraste, e as letras não podem andar. O retângulo que se arrasta na lista também não pode ser azul. Outro teste recusa medida ou cor escrita direto em qualquer arquivo que desenhe, fora das regras do visual, e os botões, os campos e as caixas de marcar têm os estados conferidos: com o teclado, com o mouse, apertado e apagado, conforme o caso. Nos menus, os testes conferem que o texto continua dentro de cada linha, que nenhum ícone se repete no mesmo menu e que todos existem no Windows 10 e no 11.
 
-As abas, os atalhos trocados, as pastas de favoritos, as sugestões e o limite de pasta têm a lógica testada à parte da janela, e a árvore de pastas também num controle de verdade. O uso de cada uma foi conferido por um roteiro que abre o Snout numa área de trabalho invisível, com o índice real: teclas, cliques, a borda puxada, a tela cheia, os menus chamados pelo Alt e o ícone numa barra de tarefas de mentira, com fotos no claro, no escuro e num tema de contraste. Faltou ver tudo isso com um leitor de tela e o ícone na barra de tarefas do Windows.
+As abas, os atalhos trocados, as pastas de favoritos, as sugestões e o limite de pasta têm a lógica testada à parte da janela, e a árvore de pastas também num controle de verdade. O uso de cada uma foi conferido por um roteiro que abre o Snout numa área de trabalho invisível, com o índice real: teclas, cliques, a borda puxada, a tela cheia, os menus chamados pelo Alt e o ícone numa barra de tarefas de mentira, com fotos no claro, no escuro e num tema de contraste. Na barra de verdade o ícone foi conferido com o mouse: a figura, o lugar dele, o menu, o clique que traz a janela e ele continuar lá com ela fechada. Na primeira vez a figura saiu em branco, como a de qualquer programa aberto naquele dia, porque o Explorer estava com 9.999 dos 10 mil objetos de desenho que o Windows permite. Com ele reiniciado ela apareceu. Para saber se era o Snout que os gastava, abri e fechei a janela 20 vezes, pus e tirei o ícone 15 e rodei a suíte inteira, e a conta do Explorer não subiu. Faltou ver tudo isso com um leitor de tela.
 
 Os discos de verdade têm um teste que precisa de administrador, e por isso fica fora do `cargo test` comum. Ele cria um disco virtual com um pedaço em exFAT, um em FAT32 e um em NTFS, mexe nos três ao mesmo tempo, tira cada um e confere que o serviço não releu os discos do computador nem deixou nenhum preso:
 
@@ -593,11 +598,11 @@ As pastas de rede foram conferidas à mão no programa instalado, com um caminho
 
 Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, apertar a combinação de teclas, o seletor de pastas e o desenho das janelas. Copiar e mover pelo Explorer têm testes com arquivos de verdade, e o que envolve o seletor foi conferido à mão. Guardar uma planilha e uma lista, abrir a lista de volta e desistir de cada pergunta também. Copiar e mover foram vistos com um item, vários e 3 mil de uma vez, a mesma pasta, nomes repetidos, uma pasta para dentro dela mesma e o Snout fechado no meio de uma cópia de 6 GB. Faltou ver o pedido de administrador ao levar algo para uma pasta protegida, e o Ctrl+Z depois de uma cópia ou de um atalho. Os atalhos foram conferidos com um, seis e 300 itens, com o Snout fechado logo depois de pedir e com uma pasta que não aceita gravação. Os menus, os filtros, as buscas por tamanho e data, o histórico, os favoritos, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. A estrela e a seta do campo, e os botões, a lista e as caixas de marcar das opções, que acendem com o mouse em cima, foram vistos com o mouse de verdade nos dois temas. As linhas dos menus também, e neles foram conferidos as letras, as setas, Enter e Esc, um menu mais alto que o monitor, a troca de tema e de escala com a janela aberta e o que o Windows entrega a um leitor de tela, que é igual ao de antes. As telas também foram vistas a 125% e a 150%, e as páginas do instalador, com o andamento e o erro, num programa à parte que só fingia instalar. A tela de organizar os favoritos foi usada só pelo teclado e pelos botões, até esvaziar a lista, e aberta 25 vezes seguidas sem deixar memória para trás. As opções também foram conferidas, com o índice real, a combinação apertada com o Snout fechado e minimizado, e o instalador atualizando com ela em uso. Faltou reiniciar o computador para ver a espera começar com o Windows. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
 
-A instalação foi conferida à mão em 28/12/2026, pela janela e em silêncio: instalar, atualizar com o serviço no ar, remover com a busca aberta sem deixar pasta, atalho nem registro, e derrubar o serviço para ver o Windows religá-lo em 5 segundos. Não foi testado responder "Não" ao pedido de administrador, que o Windows daqui está configurado para não fazer, nem um monitor com outra escala. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
+A versão com os três programas entrou por cima da anterior em 29/12/2026, em silêncio, e o que a pessoa tinha escolhido continuou lá. As outras partes da instalação foram conferidas à mão um dia antes, pela janela e em silêncio: instalar, atualizar com o serviço no ar, remover com a busca aberta sem deixar pasta, atalho nem registro, e derrubar o serviço para ver o Windows religá-lo em 5 segundos. Não foi testado responder "Não" ao pedido de administrador, que o Windows daqui está configurado para não fazer, nem um monitor com outra escala. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
 
 ```powershell
 cargo run --release --bin snout-service -- index C:\index.snout C D
 cargo run --release --example comparar -- tudo C:\index.snout
 ```
 
-Ele confere item por item, cria e apaga arquivos numa pasta de teste ao lado do índice e compara o índice acompanhado com uma leitura nova do disco. Quando os dois programas discordam, quem decide é o próprio Windows. Com `buscas` no lugar de `tudo` ele confere só as buscas. As 17 com curingas, `ext:`, `|` e `!` que estão na lista acharam os mesmos itens nos dois, fora os que o Everything ainda mostrava e já não existiam no disco. Das quatro de repetidos, três bateram e uma ficou 21 arquivos atrás em 350 mil: são esses mesmos fantasmas, e nomes como `GMT-0` e `GMT0`, que o Everything trata como iguais e o Snout não.
+Ele confere item por item, cria e apaga arquivos numa pasta de teste ao lado do índice e compara o índice acompanhado com uma leitura nova do disco. Quando os dois programas discordam, quem decide é o próprio Windows. Com `buscas` no lugar de `tudo` ele confere só as buscas. As 55 da lista e outras 43, com expressões, grupos, jeitos de comparar, `contém:`, `pai:`, profundidade e contagens, acharam os mesmos itens nos dois, com três exceções. A maior são os itens que o Everything ainda mostrava e já não existiam. Outra são tamanhos e datas que ele não tinha atualizado: uns cem arquivos que para ele estavam vazios têm no disco o tamanho que o Snout diz. A última são os tipos, porque as listas de extensões não são as mesmas, e para ele um `.ts` de código é vídeo. As buscas por atributo e por data de criação não foram comparadas, porque ele não respondeu em 10 segundos à primeira delas.

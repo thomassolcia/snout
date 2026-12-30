@@ -86,6 +86,25 @@ fn is_good(password: &str) -> bool {
     password.chars().count() >= SHORTEST && password.len() <= LONGEST
 }
 
+/// O que está errado com a escolha, na linha de baixo.
+fn missing(t: &Text, flaw: &Flaw, password: &str) -> &'static str {
+    match flaw {
+        Flaw::Port => t.web_bad_port,
+        Flaw::Password if password.is_empty() => t.web_need,
+        Flaw::Password if password.chars().count() < SHORTEST => t.web_short,
+        Flaw::Password => t.web_long,
+    }
+}
+
+/// A regra da senha, embaixo do campo dela.
+fn rule(t: &Text, config: &Config) -> &'static str {
+    if config.secret.is_some() {
+        t.web_keep
+    } else {
+        t.web_least
+    }
+}
+
 fn state(t: &Text, config: &Config) -> String {
     if config.is_on {
         t.web_where.replace('*', &config.address())
@@ -145,12 +164,7 @@ impl Site {
     /// O que vale agora, na linha de baixo e no botão que abre o navegador.
     fn tell_state(&self) {
         let (t, config) = (text(), self.config.borrow());
-        let keep = if config.secret.is_some() {
-            t.web_keep
-        } else {
-            t.web_least
-        };
-        self.form.tell(self.keep, keep, false);
+        self.form.tell(self.keep, rule(t, &config), false);
         self.form.tell(self.news, &state(t, &config), false);
         self.form.enable(self.go, config.is_on, self.close);
     }
@@ -172,12 +186,13 @@ impl Site {
         let mut config = match config {
             Ok(config) => config,
             Err(flaw) => {
-                let (line, field) = match flaw {
-                    Flaw::Port => (t.web_bad_port, self.port),
-                    Flaw::Password if password.is_empty() => (t.web_need, self.word),
-                    Flaw::Password => (t.web_least, self.word),
+                let field = if flaw == Flaw::Port {
+                    self.port
+                } else {
+                    self.word
                 };
-                self.form.tell(self.news, line, true);
+                self.form
+                    .tell(self.news, missing(t, &flaw, &password), true);
                 // SAFETY: o campo é nosso.
                 unsafe { SetFocus(field) };
                 return;
@@ -355,6 +370,8 @@ mod tests {
                 t.web_keep,
                 t.web_least,
                 t.web_need,
+                t.web_short,
+                t.web_long,
                 t.web_bad_port,
                 t.web_is_off,
             ];
@@ -384,5 +401,15 @@ mod tests {
         assert!(taken.contains("8080"));
         let other = trouble(t, 8080, &io::ErrorKind::TimedOut.into());
         assert!(!other.contains("8080") && !other.contains('*'));
+    }
+
+    #[test]
+    fn senha_recusada_diz_mais_do_que_a_regra_acima() {
+        for t in BOTH {
+            for password in ["", "curta", &"ã".repeat(LONGEST)] {
+                let line = missing(t, &Flaw::Password, password);
+                assert_ne!(line, rule(t, &Config::default()), "{password}");
+            }
+        }
     }
 }
