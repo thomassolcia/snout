@@ -7,6 +7,8 @@ mod actions;
 #[cfg(windows)]
 mod format;
 #[cfg(windows)]
+mod history;
+#[cfg(windows)]
 mod icons;
 #[cfg(windows)]
 mod image;
