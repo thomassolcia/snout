@@ -20,6 +20,7 @@ use crate::thumbs::Thumbs;
 use columns::Column;
 use grid::{Cells, Icons, Look, PICTURED};
 use menu::Command;
+use snout::calendar::Calendar;
 use snout::chosen::Selection;
 use snout::client::{Client, Status, View};
 use snout::fold::to_utf16;
@@ -29,6 +30,7 @@ use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
 use snout::setup::{SETTINGS, WINDOW};
+use snout::terms::{self, What};
 use snout::text::{plain, text};
 use snout::theme::{self, Palette};
 use std::cell::{Cell, RefCell};
@@ -1222,10 +1224,12 @@ impl App {
     /// Por que a lista está vazia.
     fn explanation(&self) -> String {
         let kind = self.kind.get();
+        let query = self.query.borrow();
         match self.view.borrow().status {
             Status::Starting => String::new(),
             Status::Offline => text().offline.to_owned(),
             Status::Busy => text().busy.to_owned(),
+            Status::Ready if let Some(term) = query.unclear() => text().unclear.replace('*', term),
             Status::Ready if kind.is_some() => {
                 let filter = text().filters[menu::filter_place(kind)];
                 text().nothing_in.replace('*', &plain(filter))
@@ -1252,6 +1256,7 @@ impl App {
             kind: self.kind.get(),
             order,
             descending,
+            habits: Local::current().habits,
         }));
     }
 
@@ -1267,7 +1272,9 @@ impl App {
         }
         let old = self.view.replace(view.clone());
         if is_new && view.serial == self.serial.get() {
-            self.query.replace(Query::parse(&self.asked.borrow()));
+            let calendar = Calendar::now(Local::current().habits);
+            let query = Query::read(&self.asked.borrow(), &calendar);
+            self.query.replace(query);
         }
         if is_new || old.total != view.total || old.status != view.status {
             let keep = if is_new {
@@ -1460,6 +1467,17 @@ impl App {
             self.mark_order();
             self.search();
         }
+    }
+
+    /// Troca o que o campo diz sobre o tamanho ou a data, e deixa o cursor pronto para continuar a busca.
+    fn limit(&self, what: What, term: &str) {
+        let mut text = terms::replaced(&self.asked.borrow(), what, term);
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        self.focus_search();
+        // Diferente de trocar o texto do controle, isto pode ser desfeito com Ctrl+Z.
+        send(self.edit, EM_REPLACESEL, 1, wide(&text).as_ptr() as isize);
     }
 
     fn focus_search(&self) {

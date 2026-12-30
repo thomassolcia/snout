@@ -4,20 +4,29 @@
 
 use crate::bits::BitVecBuf;
 use crate::build::{parallel_sort, threads};
+use crate::calendar::{Calendar, Habits};
 use crate::catalog::Catalog;
 use crate::fold::{cmp_names, fold_into, folded, folded_with_places};
 use crate::kind::{Kind, extension};
+use crate::terms::{self, What};
 use memchr::memmem::Finder;
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// Termos separados por espaço, todos obrigatórios. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome.
+/// Termos separados por espaço, todos obrigatórios. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome. Os que falam de tamanho, de data e de ser arquivo ou pasta estão em [`terms`].
 #[derive(Default)]
 pub struct Query {
     names: Vec<Finder<'static>>,
     paths: Vec<PathTerm>,
     /// Só os itens deste tipo.
     kind: Option<Kind>,
+    no_files: bool,
+    no_folders: bool,
+    /// Em bytes.
+    size: Option<Range<u64>>,
+    /// Em segundos desde 1970.
+    modified: Option<Range<u64>>,
+    unclear: Option<String>,
 }
 
 /// Termo de caminho dividido nas barras. Para casar, a última parte precisa ser o começo de um nome, as do meio são pastas inteiras e a primeira é o final de uma pasta. Assim dá para decidir olhando um nome de cada vez, sem montar caminho nenhum.
@@ -66,27 +75,55 @@ impl PathTerm {
 
 impl Query {
     pub fn parse(text: &str) -> Self {
+        Self::read(text, &Calendar::now(Habits::default()))
+    }
+
+    pub fn read(text: &str, calendar: &Calendar) -> Self {
         let mut query = Self::default();
-        for (i, piece) in text.split('"').enumerate() {
-            let quoted = i % 2 == 1;
-            let words: Vec<&str> = if quoted {
-                vec![piece]
-            } else {
-                piece.split_whitespace().collect()
-            };
-            for word in words.into_iter().filter(|w| !w.is_empty()) {
-                let term = folded(word.as_bytes());
-                if term.is_empty() {
+        for term in terms::split(text) {
+            let value = term.value();
+            let limits = match term.what {
+                None => {
+                    query.require(&value);
                     continue;
                 }
-                if term.contains(&b'\\') || term.contains(&b':') {
-                    query.paths.push(PathTerm::new(&term));
-                } else {
-                    query.names.push(Finder::new(&term).into_owned());
+                Some(What::Files) => {
+                    query.no_folders = true;
+                    query.require(&value);
+                    continue;
                 }
+                Some(What::Folders) => {
+                    query.no_files = true;
+                    query.require(&value);
+                    continue;
+                }
+                Some(What::Size) => terms::sizes(&value).map(|l| (&mut query.size, l)),
+                Some(What::Modified) => {
+                    terms::dates(&value, calendar).map(|l| (&mut query.modified, l))
+                }
+            };
+            match limits {
+                Some((old, Some(new))) => {
+                    *old = Some(match old.take() {
+                        Some(old) => old.start.max(new.start)..old.end.min(new.end),
+                        None => new,
+                    });
+                }
+                // Ainda sem o valor, o termo não muda nada.
+                Some((_, None)) => {}
+                None => _ = query.unclear.get_or_insert(term.text),
             }
         }
         query
+    }
+
+    fn require(&mut self, term: &str) {
+        let term = term.as_bytes();
+        if term.contains(&b'\\') || term.contains(&b':') {
+            self.paths.push(PathTerm::new(term));
+        } else if !term.is_empty() {
+            self.names.push(Finder::new(term).into_owned());
+        }
     }
 
     pub fn only(mut self, kind: Option<Kind>) -> Self {
@@ -94,15 +131,48 @@ impl Query {
         self
     }
 
+    /// O termo de tamanho ou de data que não deu para entender, como foi escrito. Com ele a busca não acha nada, em vez de fingir que ele não está ali.
+    pub fn unclear(&self) -> Option<&str> {
+        self.unclear.as_deref()
+    }
+
+    /// A resposta pode mudar com a virada do dia, mesmo que o disco fique parado.
+    pub fn has_date(&self) -> bool {
+        self.modified.is_some()
+    }
+
     fn is_empty(&self) -> bool {
-        self.names.is_empty() && self.paths.is_empty() && self.kind.is_none()
+        self.names.is_empty()
+            && self.paths.is_empty()
+            && self.kind.is_none()
+            && !self.no_files
+            && !self.no_folders
+            && self.size.is_none()
+            && self.modified.is_none()
+            && self.unclear.is_none()
     }
 
     fn wants(&self, is_dir: bool, name: &[u8]) -> bool {
-        self.kind
-            .is_none_or(|kind| kind == Kind::of(is_dir, extension(name)))
+        let is_out = if is_dir {
+            self.no_folders
+        } else {
+            self.no_files
+        };
+        let is_kind = |kind| kind == Kind::of(is_dir, extension(name));
+        !is_out && self.unclear.is_none() && self.kind.is_none_or(is_kind)
     }
 
+    /// Se o tamanho e a data do item estão nos limites pedidos.
+    fn fits(&self, data: impl FnOnce() -> (u64, u32)) -> bool {
+        if self.size.is_none() && self.modified.is_none() {
+            return true;
+        }
+        let (size, modified) = data();
+        let is_in = |limits: &Option<Range<u64>>, value| {
+            limits.as_ref().is_none_or(|limits| limits.contains(&value))
+        };
+        is_in(&self.size, size) && is_in(&self.modified, modified as u64)
+    }
     /// Os trechos que os termos acharam em um item, para a janela grifar: primeiro os da pasta, depois os do nome. São posições em bytes, em ordem e sem sobreposição.
     pub fn marks(&self, folder: &[u8], name: &[u8]) -> [Vec<Range<usize>>; 2] {
         let mut found = [Vec::new(), Vec::new()];
@@ -430,6 +500,9 @@ impl Catalog {
                         if as_folder != as_file && v.folder.get(item) != as_folder {
                             continue;
                         }
+                        if !query.fits(|| self.data(item as u32)) {
+                            continue;
+                        }
                         if masks.is_empty() || path_match(&masks, self.parent_slot(item as u32)) {
                             let word = item / 64 - first;
                             if found.len() <= word {
@@ -467,7 +540,10 @@ impl Catalog {
             .filter(|(i, r)| {
                 let name = folded(&r.name);
                 let is_named = query.names.iter().all(|f| f.find(&name).is_some());
-                r.alive && is_named && query.wants(r.is_dir, &name) && {
+                let is_wanted = is_named
+                    && query.wants(r.is_dir, &name)
+                    && query.fits(|| self.data(Self::recent_ref(*i)));
+                r.alive && is_wanted && {
                     let masks: Vec<u64> = query.paths.iter().map(|p| p.mask(&name)).collect();
                     masks.is_empty() || path_match(&masks, self.parent_slot(Self::recent_ref(*i)))
                 }
@@ -845,5 +921,33 @@ mod tests {
         assert_eq!(marked("c: main", folder, name), "C: | main");
         assert_eq!(marked(r"snout\ rs", folder, name), r"Snout\ | rs");
         assert_eq!(marked("c:", "", "C:"), " | C:");
+    }
+
+    #[test]
+    fn grifo_ignora_tamanho_e_data() {
+        let (folder, name) = (r"C:\Data", "tamanho 1gb hoje.mp4");
+        assert_eq!(marked("tamanho:>1gb data:hoje", folder, name), " | ");
+        assert_eq!(marked("arquivo:hoje", folder, name), " | hoje");
+        assert_eq!(marked("arquivo: data:hoje mp4", folder, name), " | mp4");
+    }
+
+    #[test]
+    fn termo_que_nao_deu_para_entender_e_lembrado() {
+        let unclear = |text: &str| Query::parse(text).unclear().map(str::to_owned);
+        assert_eq!(
+            unclear("a Data:Amanhã tamanho:x"),
+            Some("Data:Amanhã".into())
+        );
+        for text in [
+            "",
+            "a",
+            "tamanho:",
+            "data:>",
+            "c:",
+            "\"data:x\"",
+            "tamanho:>1gb",
+        ] {
+            assert_eq!(unclear(text), None, "{text}");
+        }
     }
 }

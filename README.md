@@ -52,6 +52,18 @@ O botão direito traz as ações do dia a dia. Renomear acontece na própria lis
 
 A janela lembra tamanho, posição, colunas, ordem e se estava em lista ou em grade. O filtro não: abrir já escondendo arquivos seria um jeito fácil de achar que alguma coisa sumiu.
 
+### Tamanho e data
+
+![A lista só com os arquivos de mais de 50 MB da pasta de demonstração](docs/janela-tamanho.png)
+
+`tamanho:>1gb` e `data:hoje` são termos como os outros: dá para juntar com pedaços do nome, com um disco ou com um filtro. O menu Pesquisar traz os mais comuns prontos e escreve o termo no campo, em vez de guardar um filtro escondido. O que está limitando a lista fica à vista, e apagar o texto desfaz.
+
+As palavras valem em português e em inglês, com o Windows em qualquer idioma, e são as mesmas do Everything onde ele já tem uma. O dia e o mês são lidos na ordem em que a pessoa os vê na lista. Como o serviço roda em outra conta e não sabe qual é, a janela manda isso junto com a busca. Quando o dia vira, uma lista que fala de datas é refeita, mesmo com o disco parado.
+
+Um valor sozinho vale o arredondado: `tamanho:10mb` acha de 9,5 a 10,5 MB. Se o termo não fizer sentido, a lista fica vazia e diz qual foi. Ignorar o erro mostraria arquivos que a pessoa pediu para não ver.
+
+O tamanho de uma pasta é a soma do que há nela, então `tamanho:>1gb` traz também as pastas grandes. `arquivo:` deixa só os arquivos.
+
 ### Vários itens de uma vez
 
 ![Três arquivos selecionados na lista, com a soma deles no rodapé](docs/janela-selecao.png)
@@ -84,13 +96,13 @@ A logo é um focinho de gato em quatro formas e três cores, sem degradê nem te
 
 ## Resultado
 
-Medido em 28/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela. Na tabela, os números do Snout são da versão atual, com 750 mil itens, e os do Everything são de algumas horas antes, com 725 mil.
+Medido em 28/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela. Na tabela, os números do Snout são de 750 a 767 mil itens, e os do Everything são de algumas horas antes, com 725 mil.
 
 | Memória | Snout | Everything |
 |---|---|---|
-| Privada, com a janela aberta | 6,5 MB | 90,4 MB |
+| Privada, com a janela aberta | 6,5 a 7,3 MB | 90,4 MB |
 | Privada, com a grade cheia de imagens | 10,7 MB | não medi |
-| Privada, com a janela fechada | 1,7 a 2,1 MB | não medi |
+| Privada, com a janela fechada | 1,7 a 3,3 MB | não medi |
 | Conjunto de trabalho, com a janela aberta | 36 a 52 MB | 132,2 MB |
 
 O conjunto de trabalho varia porque inclui as páginas do índice que o Windows deixou na memória, e ele as retira quando precisa.
@@ -99,7 +111,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, filtrar por tipo leva cerca de 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 479 KB, o serviço 842 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,6 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 506 KB, o serviço 865 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,7 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -112,6 +124,8 @@ O motor sozinho, comparado item por item com o Everything numa medição anterio
 
 Os 3.007 itens a mais do Everything não existem mais no disco. Na amostra que olhei, quase todos eram temporários de compilação do Rust já apagados. Fora eles, as duas listas são iguais. Nas datas de pasta em que os dois discordavam, o Windows confirmou o Snout em 118 de 120.
 
+Nas buscas por tamanho e data o Everything é mais rápido, de 0,4 a 2,6 ms, porque mantém listas prontas nessas ordens e o Snout não. Em 14 buscas desse tipo, as quantidades diferentes vinham de arquivos que já não existiam ou de tamanhos e datas que o Everything ainda não tinha atualizado. A única exceção foi um arquivo com data de 1601, que é como o Windows mostra um arquivo sem data. O Snout deixa esses fora de qualquer busca por data.
+
 Durante a leitura completa ou a gravação de um índice novo, a memória do serviço sobe para 75 a 90 MB por cerca de um segundo e volta.
 
 ## Limites conhecidos
@@ -119,11 +133,12 @@ Durante a leitura completa ou a gravação de um índice novo, a memória do ser
 - Só discos fixos em NTFS. exFAT, FAT, ReFS, pendrives e rede ficam de fora.
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
-- A busca aceita termos separados por espaço, aspas e caminhos com `\`. Ainda não há curingas, `|`, `!` nem filtros como `ext:`.
+- A busca aceita termos separados por espaço, aspas, caminhos com `\`, tamanho e data. Ainda não há curingas, `|`, `!` nem filtros como `ext:`.
 - Renomear e "Abrir com" valem para um item por vez.
 - Copiar ou mover para outra pasta é feito colando no Explorer. Ainda não há um "copiar para" na própria janela.
 - Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
-- Ainda não há histórico, favoritos nem busca por tamanho ou data.
+- A busca por data olha só a data de modificação, e por dia. Não há hora, nem data de criação ou de acesso.
+- Ainda não há histórico nem favoritos.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
 - Num volume sem diário, o serviço liga um de até 32 MB. Esse caso não foi testado, porque os dois discos daqui já tinham.
 
@@ -144,6 +159,21 @@ A janela do instalador roda como a pessoa que a abriu, e só a cópia pede admin
 Remover apaga o programa, o serviço e o índice. O Windows não deixa apagar um programa enquanto ele roda, então o próprio desinstalador vai para a pasta temporária do sistema e some quando o computador reiniciar. O registro do serviço fica em `data\service.log`, na pasta da instalação.
 
 ## Como usar
+
+No campo de busca:
+
+| Escrevendo | Acha |
+|---|---|
+| `foto praia` | nomes com os dois pedaços, em qualquer ordem |
+| `"nota fiscal"` | o trecho inteiro, com o espaço |
+| `fotos\praia` | olha também a pasta |
+| `d: contrato` | só nesse disco |
+| `tamanho:>1gb` | também `<`, `>=`, `<=`, faixas como `1mb..5mb`, e `b`, `kb`, `mb`, `gb` ou `tb` |
+| `data:hoje` | também `ontem`, `semana`, `mês`, `ano` e `7dias`, que conta com hoje |
+| `data:15/06/2024` | também `06/2024`, `2024`, `2024-06-15`, `15/06`, e com `>`, `<` ou `..` como no tamanho |
+| `arquivo:` e `pasta:` | só um dos dois, sozinhos ou grudados num nome: `pasta:fotos` |
+
+Em inglês são `size:`, `date:` ou `dm:`, `file:` e `folder:`, com `today`, `yesterday`, `week`, `month`, `year` e `7days`.
 
 | Tecla | O que faz |
 |---|---|
@@ -190,15 +220,17 @@ O motor também funciona pela linha de comando, com `index`, `search` e `watch`.
 cargo test
 ```
 
-O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, a soma do rodapé e as seis ordens têm de bater com uma conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
+O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, os limites de tamanho e data, a soma do rodapé e as seis ordens têm de bater com uma conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
 
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes, e quem só trocou de nome ou de pasta tem de continuar lá. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
 
 A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comparadas com as do controle, porque é por elas que a janela sabe quais miniaturas pedir. As miniaturas são testadas com arquivos de verdade, e um teste num processo à parte confere que os ícones de 240 programas não ficam na memória.
 
+O começo dos dias é conferido no fuso deste computador, um a cada três de 1995 a 2038, contra a data que o Windows mostra, porque com horário de verão a meia-noite pode nem existir. E toda data que a lista mostra, em cinco regiões, tem de achar o próprio arquivo quando copiada para a busca.
+
 Os menus, os atalhos, as colunas, as preferências e o menu do Explorer têm testes próprios. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação.
 
-Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho das janelas. Os menus, os filtros, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
+Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho das janelas. Os menus, os filtros, as buscas por tamanho e data, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
 
 A instalação foi conferida à mão em 28/12/2026, pela janela e em silêncio: instalar, atualizar com o serviço no ar, remover com a busca aberta sem deixar pasta, atalho nem registro, e derrubar o serviço para ver o Windows religá-lo em 5 segundos. Não foi testado responder "Não" ao pedido de administrador, que o Windows daqui está configurado para não fazer, nem o alto contraste ou um monitor com outra escala. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
 

@@ -2,6 +2,7 @@
 
 pub mod bits;
 pub mod build;
+pub mod calendar;
 pub mod catalog;
 pub mod chosen;
 #[cfg(windows)]
@@ -31,6 +32,7 @@ pub mod server;
 pub mod service;
 #[cfg(windows)]
 pub mod setup;
+pub mod terms;
 #[cfg(windows)]
 pub mod text;
 #[cfg(windows)]

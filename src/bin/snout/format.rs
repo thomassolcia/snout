@@ -1,22 +1,19 @@
 //! Números e datas no formato que a pessoa escolheu no Windows.
 
+use snout::calendar::{Habits, local_time};
 use snout::pipe::wide;
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows_sys::Win32::Globalization::{
-    DATE_SHORTDATE, GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx, LOCALE_SDECIMAL,
-    LOCALE_STHOUSAND, TIME_NOSECONDS,
+    DATE_SHORTDATE, GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx, LOCALE_IFIRSTDAYOFWEEK,
+    LOCALE_SDECIMAL, LOCALE_SSHORTDATE, LOCALE_STHOUSAND, TIME_NOSECONDS,
 };
-use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-
-/// Segundos entre 1601, onde o Windows começa a contar, e 1970.
-const EPOCH: u64 = 11_644_473_600;
 
 pub struct Local {
     /// Nulo quer dizer a região configurada, com os ajustes que a pessoa tiver feito nela.
     region: Option<Vec<u16>>,
     thousand: String,
     decimal: String,
+    pub habits: Habits,
 }
 
 fn read(call: impl FnOnce(*mut u16, i32) -> i32) -> String {
@@ -32,11 +29,19 @@ impl Local {
             region: region.map(wide),
             thousand: String::new(),
             decimal: String::new(),
+            habits: Habits::default(),
         };
         // SAFETY: a região é nula ou termina em zero, e `read` informa o tamanho do buffer.
         let ask =
             |what| read(|out, len| unsafe { GetLocaleInfoEx(local.region(), what, out, len) });
+        // O formato em que a data aparece na lista, como `dd/MM/yyyy`.
+        let date = ask(LOCALE_SSHORTDATE);
+        let habits = Habits {
+            month_first: date.find('M') < date.find('d'),
+            week_start: ask(LOCALE_IFIRSTDAYOFWEEK).parse().unwrap_or_default(),
+        };
         (local.thousand, local.decimal) = (ask(LOCALE_STHOUSAND), ask(LOCALE_SDECIMAL));
+        local.habits = habits;
         local
     }
 
@@ -90,20 +95,9 @@ impl Local {
         if seconds == 0 {
             return String::new();
         }
-        let ticks = (seconds as u64 + EPOCH) * 10_000_000;
-        let file = FILETIME {
-            dwLowDateTime: ticks as u32,
-            dwHighDateTime: (ticks >> 32) as u32,
-        };
-        let (mut utc, mut at) = (SYSTEMTIME::default(), SYSTEMTIME::default());
-        // SAFETY: as funções só leem uma estrutura e preenchem a outra. Fuso nulo quer dizer o deste computador, com o horário de verão da época.
-        let ok = unsafe {
-            FileTimeToSystemTime(&file, &mut utc) != 0
-                && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut at) != 0
-        };
-        if !ok {
+        let Some(at) = local_time(seconds as u64) else {
             return String::new();
-        }
+        };
         let (region, none) = (self.region(), std::ptr::null());
         // SAFETY: a região é nula ou termina em zero, a data é válida e `read` informa o tamanho do buffer.
         unsafe {
@@ -119,6 +113,8 @@ impl Local {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snout::calendar::Calendar;
+    use snout::terms::dates;
 
     #[test]
     fn separa_os_milhares() {
@@ -162,6 +158,31 @@ mod tests {
         let text = Local::new(Some("en-US")).date(1_718_452_800);
         assert!(text.starts_with("6/1") && text.contains("/2024 "), "{text}");
         assert!(!brazil.date(u32::MAX).is_empty());
+    }
+
+    #[test]
+    fn habitos_seguem_a_regiao() {
+        let habits = |region| {
+            let habits = Local::new(Some(region)).habits;
+            (habits.month_first, habits.week_start)
+        };
+        assert_eq!(habits("pt-BR"), (false, 6));
+        assert_eq!(habits("en-US"), (true, 6));
+        assert_eq!(habits("de-DE"), (false, 0));
+    }
+
+    /// A data que a lista mostra, copiada para o campo de busca, tem que achar o próprio arquivo.
+    #[test]
+    fn data_mostrada_e_entendida_na_busca() {
+        for region in ["pt-BR", "en-US", "de-DE", "en-GB", "sv-SE"] {
+            let local = Local::new(Some(region));
+            for seconds in [1_718_452_800, 1_704_164_400, 951_782_400] {
+                let shown = local.date(seconds);
+                let day = shown.split(' ').next().unwrap();
+                let limits = dates(day, &Calendar::now(local.habits)).flatten().unwrap();
+                assert!(limits.contains(&(seconds as u64)), "{region}: {shown}");
+            }
+        }
     }
 
     #[test]

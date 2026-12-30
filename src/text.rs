@@ -10,6 +10,8 @@ pub struct Text {
     pub busy: &'static str,
     pub nothing: &'static str,
     pub nothing_in: &'static str,
+    /// Um termo de tamanho ou de data escrito de um jeito que o Snout não conhece.
+    pub unclear: &'static str,
 
     /// Arquivo, Editar, Exibir, Pesquisar e Ajuda.
     pub bar: [&'static str; 5],
@@ -50,6 +52,11 @@ pub struct Text {
     /// Tudo, e depois os tipos na ordem de `Kind`, menos o último.
     pub filters: [&'static str; 9],
     pub other_filters: &'static str,
+    pub by_size: &'static str,
+    pub by_date: &'static str,
+    /// Os tamanhos e as datas prontos do menu: a linha e o que ela escreve no campo. O primeiro tira o que houver.
+    pub sizes: [(&'static str, &'static str); 7],
+    pub dates: [(&'static str, &'static str); 7],
     /// Os tipos na ordem de `Kind`, com o lugar da extensão.
     pub kinds: [&'static str; 9],
 
@@ -108,6 +115,7 @@ static PORTUGUESE: Text = Text {
     busy: "Lendo os discos…",
     nothing: "Nada encontrado.",
     nothing_in: "Nada encontrado em *.",
+    unclear: "Não entendi “*”. Aperte F1 para ver exemplos.",
 
     bar: ["&Arquivo", "&Editar", "E&xibir", "&Pesquisar", "Aj&uda"],
     open: "&Abrir",
@@ -165,6 +173,26 @@ static PORTUGUESE: Text = Text {
         "Códi&go",
     ],
     other_filters: "Mais",
+    by_size: "Ta&manho",
+    by_date: "Data de m&odificação",
+    sizes: [
+        ("&Qualquer tamanho", ""),
+        ("&Vazio", "tamanho:0"),
+        ("&Menos de 1 MB", "tamanho:<1mb"),
+        ("Mais de &10 MB", "tamanho:>10mb"),
+        ("Mais de 1&00 MB", "tamanho:>100mb"),
+        ("Mais de 1 &GB", "tamanho:>1gb"),
+        ("Mais de 10 G&B", "tamanho:>10gb"),
+    ],
+    dates: [
+        ("&Qualquer data", ""),
+        ("&Hoje", "data:hoje"),
+        ("&Ontem", "data:ontem"),
+        ("Últimos &7 dias", "data:7dias"),
+        ("Últimos &30 dias", "data:30dias"),
+        ("Este &mês", "data:mês"),
+        ("Este &ano", "data:ano"),
+    ],
     kinds: [
         "Pasta",
         "Documento *",
@@ -178,7 +206,7 @@ static PORTUGUESE: Text = Text {
     ],
 
     help_title: "Como buscar",
-    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco",
+    help_body: "Escreva pedaços do nome, em qualquer ordem. Maiúsculas e acentos não importam.\n\nfotos\\praia  –  olha também a pasta\n\"nota fiscal\"  –  o espaço conta\nd: contrato  –  só nesse disco\ntamanho:>1gb  –  ou <10mb, ou 1mb..5mb\ndata:hoje  –  ou 7dias, ou 06/2024, ou >=15/06/2024\narquivo:  –  deixa as pastas de fora",
     about_body: "Encontra qualquer arquivo enquanto você digita.\n\nVersão *\nFeito por Thomas Solcia",
 
     item: "item",
@@ -229,6 +257,7 @@ static ENGLISH: Text = Text {
     busy: "Reading your disks…",
     nothing: "Nothing found.",
     nothing_in: "Nothing found in *.",
+    unclear: "I don't understand “*”. Press F1 to see examples.",
 
     bar: ["&File", "&Edit", "&View", "&Search", "&Help"],
     open: "&Open",
@@ -286,6 +315,26 @@ static ENGLISH: Text = Text {
         "&Code",
     ],
     other_filters: "More",
+    by_size: "&Size",
+    by_date: "Date &modified",
+    sizes: [
+        ("&Any size", ""),
+        ("&Empty", "size:0"),
+        ("Less than 1 &MB", "size:<1mb"),
+        ("More than &10 MB", "size:>10mb"),
+        ("More than 1&00 MB", "size:>100mb"),
+        ("More than 1 &GB", "size:>1gb"),
+        ("More than 10 G&B", "size:>10gb"),
+    ],
+    dates: [
+        ("&Any date", ""),
+        ("&Today", "date:today"),
+        ("&Yesterday", "date:yesterday"),
+        ("Last &7 days", "date:7days"),
+        ("Last &30 days", "date:30days"),
+        ("This &month", "date:month"),
+        ("This y&ear", "date:year"),
+    ],
     kinds: [
         "Folder",
         "* document",
@@ -299,7 +348,7 @@ static ENGLISH: Text = Text {
     ],
 
     help_title: "How to search",
-    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk",
+    help_body: "Type pieces of the name, in any order. Capital letters and accents don't matter.\n\nphotos\\beach  –  looks at the folder too\n\"tax return\"  –  the space counts\nd: contract  –  only on that disk\nsize:>1gb  –  or <10mb, or 1mb..5mb\ndate:today  –  or 7days, or 2024, or >=2024-06-15\nfile:  –  leaves folders out",
     about_body: "Finds any file as you type.\n\nVersion *\nMade by Thomas Solcia",
 
     item: "item",
@@ -377,6 +426,40 @@ pub fn text() -> &'static Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::Query;
+    use crate::terms::{What, split};
+
+    /// Um exemplo que o próprio Snout não entendesse seria pior do que exemplo nenhum.
+    #[test]
+    fn exemplos_e_linhas_do_menu_sao_entendidos() {
+        for t in BOTH {
+            let mut terms: Vec<String> = Vec::new();
+            for line in t.help_body.lines() {
+                let Some((first, others)) = line.split_once("  –  ") else {
+                    continue;
+                };
+                terms.push(first.to_owned());
+                if let Some((name, _)) = first.split_once(':')
+                    && [", ou ", ", or "].iter().any(|or| others.contains(or))
+                {
+                    let others = others.split(", ").map(|o| &o[3..]);
+                    terms.extend(others.map(|value| format!("{name}:{value}")));
+                }
+            }
+            assert_eq!(terms.len(), 11, "{terms:?}");
+            let ready = t.sizes.iter().chain(&t.dates).map(|(_, term)| *term);
+            for term in terms.iter().map(String::as_str).chain(ready) {
+                assert_eq!(Query::parse(term).unclear(), None, "{term}");
+            }
+            for (list, what) in [(t.sizes, What::Size), (t.dates, What::Modified)] {
+                assert_eq!(list[0].1, "");
+                for (label, term) in &list[1..] {
+                    let read = split(term);
+                    assert!(read.len() == 1 && read[0].what == Some(what), "{label}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn portugues_de_qualquer_pais_e_ingles_para_o_resto() {

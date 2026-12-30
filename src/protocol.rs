@@ -4,6 +4,7 @@
 //!
 //! O disco muda sozinho, e com ele a posição dos itens. Por isso cada lista tem um número, e quem fala de posições diz também de que lista elas são.
 
+use crate::calendar::Habits;
 use crate::chosen::{Chosen, MAX_RANGES, Selection};
 use crate::kind::Kind;
 use crate::search::Order;
@@ -26,6 +27,8 @@ pub struct Search {
     pub kind: Option<Kind>,
     pub order: Order,
     pub descending: bool,
+    /// O serviço roda em outra conta, que não sabe como esta pessoa escreve as datas.
+    pub habits: Habits,
 }
 
 impl Default for Search {
@@ -35,6 +38,7 @@ impl Default for Search {
             kind: None,
             order: Order::Name,
             descending: false,
+            habits: Habits::default(),
         }
     }
 }
@@ -218,7 +222,10 @@ impl Request {
         out.extend(self.first.to_le_bytes());
         out.extend(self.count.to_le_bytes());
         match &self.ask {
-            Ask::Search(search) => out.extend(search.text.as_bytes()),
+            Ask::Search(search) => {
+                out.push(search.habits.encode());
+                out.extend(search.text.as_bytes());
+            }
             Ask::Rows => {}
             Ask::Refresh(selection) => put_selection(&mut out, selection),
             Ask::Take(chosen) => put_chosen(&mut out, chosen),
@@ -233,8 +240,9 @@ impl Request {
         let list = from.u64()?;
         let (first, count) = (from.u32()?, from.u32()?);
         let ask = match kind {
-            0 if from.0.len() > MAX_TEXT => return None,
+            0 if from.0.len() > 1 + MAX_TEXT => return None,
             0 => Ask::Search(Search {
+                habits: Habits::decode(from.u8()?)?,
                 text: std::str::from_utf8(from.0).ok()?.to_owned(),
                 kind: match only {
                     0 => None,
@@ -344,6 +352,10 @@ mod tests {
                 kind,
                 order,
                 descending,
+                habits: Habits {
+                    month_first: descending,
+                    week_start: 6,
+                },
             })
         };
         let kinds = Kind::ALL.map(|kind| search("tipo", Some(kind), Order::Name, false));

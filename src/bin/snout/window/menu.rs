@@ -12,6 +12,7 @@ use snout::panel::{Page, Panel};
 use snout::pipe::wide;
 use snout::protocol::Row;
 use snout::search::Order;
+use snout::terms::{What, says};
 use snout::text::{Text, text};
 use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -27,6 +28,8 @@ pub enum Command {
     SelectAll,
     Invert,
     Only(Option<Kind>),
+    /// Um dos tamanhos ou das datas prontos, pela posição na lista de textos.
+    Limit(What, usize),
     Sort(Order),
     Descending(bool),
     Show(Column),
@@ -50,6 +53,8 @@ pub enum Entry {
 pub enum Sub {
     Sort,
     Filter,
+    Size,
+    Date,
     Columns,
     Looks,
     /// O menu do Explorer, que só é montado se alguém o abrir: ele carrega na memória partes de outros programas.
@@ -105,6 +110,9 @@ const SEARCH: &[Entry] = &[
     Item(Only(Some(Kind::Archive))),
     Item(Only(Some(Kind::Program))),
     Item(Only(Some(Kind::Code))),
+    Line,
+    Sub(Sub::Size),
+    Sub(Sub::Date),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(About)];
 const BAR: [&[Entry]; 5] = [FILE, EDIT, VIEW, SEARCH, HELP];
@@ -157,9 +165,24 @@ const COLUMNS: &[Entry] = &[
     Item(Show(Column::Modified)),
 ];
 
-/// Os filtros, sem a primeira linha e o risco do menu Pesquisar.
+const SIZES: &[Entry] = &limits(What::Size);
+const DATES: &[Entry] = &limits(What::Modified);
+
+/// Um risco separa a linha que tira o limite das que põem um.
+const fn limits(what: What) -> [Entry; 8] {
+    let mut out = [Line; 8];
+    out[0] = Item(Limit(what, 0));
+    let mut at = 1;
+    while at < 7 {
+        out[at + 1] = Item(Limit(what, at));
+        at += 1;
+    }
+    out
+}
+
+/// Os filtros por tipo, sem o resto do menu Pesquisar.
 fn filters() -> &'static [Entry] {
-    &SEARCH[2..]
+    &SEARCH[2..][..9]
 }
 
 /// A lista e os três tamanhos de miniatura, sem o resto do menu Exibir.
@@ -168,7 +191,7 @@ fn looks() -> &'static [Entry] {
 }
 
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
-const ALL: &[&[Entry]] = &[FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS];
+const ALL: &[&[Entry]] = &[FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES];
 
 fn commands() -> impl Iterator<Item = Command> {
     ALL.iter()
@@ -194,6 +217,15 @@ pub fn filter_place(kind: Option<Kind>) -> usize {
     kind.map_or(0, |kind| kind as usize + 1)
 }
 
+/// A linha do menu e o que ela escreve no campo de busca.
+fn limit(t: &Text, what: What, at: usize) -> (&'static str, &'static str) {
+    if what == What::Size {
+        t.sizes[at]
+    } else {
+        t.dates[at]
+    }
+}
+
 fn label(t: &Text, command: Command) -> &'static str {
     match command {
         Act(action) => match action {
@@ -212,6 +244,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         SelectAll => t.select_all,
         Invert => t.invert,
         Only(kind) => t.filters[filter_place(kind)],
+        Limit(what, at) => limit(t, what, at).0,
         Sort(order) => t.orders[order as usize],
         Descending(false) => t.ascending,
         Descending(true) => t.descending,
@@ -259,7 +292,10 @@ fn shortcut(command: Command) -> &'static str {
 
 /// Os comandos que valem um por vez, e por isso ganham uma bolinha em vez de um visto.
 fn is_choice(command: Command) -> bool {
-    matches!(command, Only(_) | Sort(_) | Descending(_) | As(_))
+    matches!(
+        command,
+        Only(_) | Limit(..) | Sort(_) | Descending(_) | As(_)
+    )
 }
 
 fn insert(menu: HMENU, kind: MENU_ITEM_TYPE, id: u32, sub: HMENU, label: &str) {
@@ -321,6 +357,8 @@ impl App {
                     let (title, inside) = match sub {
                         Sub::Sort => (text().sort, self.popup(SORT)),
                         Sub::Filter => (text().filter, self.popup(filters())),
+                        Sub::Size => (text().by_size, self.popup(SIZES)),
+                        Sub::Date => (text().by_date, self.popup(DATES)),
                         Sub::Columns => (text().show_columns, self.popup(COLUMNS)),
                         Sub::Looks => (text().show_as, self.popup(looks())),
                         Sub::Windows => {
@@ -342,6 +380,7 @@ impl App {
         let (order, is_descending) = self.order.get();
         let is_on = match command {
             Only(kind) => self.kind.get() == kind,
+            Limit(what, at) => says(&self.asked.borrow(), what, limit(text(), what, at).1),
             Sort(this) => this == order,
             Descending(this) => this == is_descending,
             Show(column) => self.columns.borrow().contains(&column),
@@ -446,6 +485,7 @@ impl App {
             SelectAll => self.select_all(),
             Invert => self.invert_choice(),
             Only(kind) => self.filter(kind),
+            Limit(what, at) => self.limit(what, limit(text(), what, at).1),
             Sort(order) => {
                 if order != self.order.get().0 {
                     self.set_order(super::next_order(self.order.get(), order));
@@ -622,6 +662,8 @@ mod tests {
             Item(command) => Some(label(t, *command)),
             Sub(Sub::Sort) => Some(t.sort),
             Sub(Sub::Filter) => Some(t.filter),
+            Sub(Sub::Size) => Some(t.by_size),
+            Sub(Sub::Date) => Some(t.by_date),
             Sub(Sub::Columns) => Some(t.show_columns),
             Sub(Sub::Looks) => Some(t.show_as),
             Sub(Sub::Windows) => Some(t.more),
@@ -660,6 +702,8 @@ mod tests {
             BACKGROUND,
             SORT,
             COLUMNS,
+            SIZES,
+            DATES,
             looks(),
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
@@ -677,6 +721,13 @@ mod tests {
                 assert!(seen.insert(letter), "{title} repete a letra");
             }
         }
+    }
+
+    #[test]
+    fn filtros_sao_so_os_tipos() {
+        let all = std::iter::once(None).chain(Kind::ALL[..8].iter().copied().map(Some));
+        let all: Vec<Entry> = all.map(|kind| Item(Only(kind))).collect();
+        assert_eq!(filters(), all);
     }
 
     #[test]

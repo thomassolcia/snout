@@ -244,6 +244,21 @@ mod compare {
         "c:\\users\\",
         "d:",
         "microsoft dll",
+        // O Everything só sabe o tamanho das pastas se alguém ligar essa opção nele, então a comparação é entre arquivos.
+        "file: size:0",
+        "file: size:<1kb",
+        "file: size:>1gb",
+        "file: size:>=1mb",
+        "file: size:1mb..5mb",
+        "file: dll size:>10mb",
+        "file: dm:today",
+        "file: dm:yesterday",
+        "file: dm:2024",
+        "file: dm:2024-06",
+        "file: dm:<2020",
+        "file: dm:>=2025-06-15",
+        "file: dm:2024-02-01..2024-03-31",
+        "dm:>=2025-06-15 size:>100mb file:",
     ];
 
     fn median(mut times: Vec<Duration>) -> f64 {
