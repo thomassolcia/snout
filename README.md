@@ -93,7 +93,7 @@ O índice guarda cada nome uma vez só e fica num arquivo que o Windows pode tir
 
 ## Bom saber
 
-- Só foi testado no Windows 11. A versão para [Linux](docs/linux.md) está no começo: por enquanto só busca pelo terminal.
+- Só foi testado no Windows 11. A versão para [Linux](docs/linux.md) já tem a janela e a busca, mas ainda não tem instalador nem tudo o que a do Windows faz.
 - Em pendrives FAT32 ou exFAT e em pastas de rede não há diário para acompanhar. Uma mudança pode levar 15 segundos para aparecer no pendrive, e um minuto na rede.
 - Qualquer usuário do computador vê os nomes dos arquivos dos outros. O conteúdo continua protegido pelo Windows.
 - O instalador não tem assinatura digital. Se ele vier da internet, o Windows avisa antes de abrir.

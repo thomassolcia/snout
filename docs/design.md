@@ -4,7 +4,7 @@ O Snout desenha a própria janela, então nada impede que cada tela saia com uma
 
 O tema é o do Windows ou o que a pessoa escolher em Opções, e vale para o Snout inteiro, com os menus e as barras de rolagem que o Windows desenha. O alto contraste passa na frente da escolha.
 
-As regras valem para a janela principal, os menus, a ajuda, Opções, Organizar favoritos, Atalhos de teclado, Mudanças recentes, Discos na busca, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
+As regras valem para a janela principal, os menus, a ajuda, Opções, Organizar favoritos, Atalhos de teclado, Mudanças recentes, Discos na busca, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. No Linux quem desenha é outro `Brush`, o de [`src/bin/snout/linux/brush.rs`](../src/bin/snout/linux/brush.rs), com as mesmas medidas e cores e o mesmo teste. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
 
 ## Uma cor só chama atenção
 

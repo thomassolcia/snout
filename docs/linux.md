@@ -2,6 +2,8 @@
 
 São três programas: o serviço, que mantém o índice em dia, a janela e o `snout-cli`, que busca pelo terminal. O pacote para instalar ainda não foi feito.
 
+![A janela do Snout no Linux, com o menu de um arquivo aberto](janela-linux.png)
+
 ```
 $ snout-cli -path /usr ext:service ssh
 /usr/lib/systemd/user/ssh-agent.service
@@ -38,7 +40,17 @@ Isso foi decidido com dois protótipos, um com desenho próprio e outro com o GT
 | Da tecla até o resultado desenhado | 9 ms | 25 a 28 ms |
 | Processador para rolar, buscar, filtrar e ordenar | 120 ms | 1.170 ms |
 
-O preço é ter de fazer aqui o que o GTK já traz: menus, copiar e colar, leitor de tela e X11.
+O preço é ter de fazer aqui o que o GTK já traz: menus, copiar e colar, leitor de tela e X11. A janela pronta, com os menus e o resto, gasta o mesmo que o protótipo:
+
+| | Wayland | X11 |
+|---|---|---|
+| Memória só dela | 0,9 MB | 1,0 MB |
+| O desenho da janela, que o sistema também usa | 1,4 a 2,8 MB | 1,4 MB |
+| Tudo o que ela ocupa, com a parte dela nas bibliotecas | 4,4 a 6,2 MB | 5,7 MB |
+| Do comando até a janela aparecer cheia | 12 ms | 15 ms |
+| Da tecla até o resultado desenhado | 10 ms | 10 ms |
+
+O que se copia no Linux continua com quem copiou, e não com o sistema. Se a janela for fechada depois de copiar, um pedaço do Snout de 0,8 MB fica no ar, sem janela, até outro programa copiar alguma coisa.
 
 ## Medidas
 
@@ -62,7 +74,11 @@ Com esse mesmo disco, a lista do Snout e a do `find` foram iguais, item por item
 
 ## Limites
 
-Valem os [do Windows](limites.md) que não falam da janela, e mais estes:
+A janela já busca, filtra, ordena, abre, mostra na pasta, copia e recorta arquivos, guarda o histórico e os favoritos e muda de tema com o sistema. O que a do Windows tem e esta ainda não: leitor de tela, miniaturas e prévia, lixeira e renomear, ícone perto do relógio e tecla global, abas, árvore de pastas, Opções, organizar os favoritos, arrastar arquivos e o retângulo de seleção.
+
+Também não escreve em línguas que montam a letra em várias teclas numa janelinha à parte, como o chinês e o japonês, e o texto da direita para a esquerda misturado com o nosso pode sair na ordem errada.
+
+Fora da janela, valem os [do Windows](limites.md) e mais estes:
 
 - `conteúdo:`, as propriedades (como `largura:`), as listas do Everything e a lista de mudanças recentes ainda não existem aqui. O `snout-cli` avisa quando alguém pede.
 - Precisa do Linux 5.9 ou mais novo.
@@ -74,12 +90,19 @@ Valem os [do Windows](limites.md) que não falam da janela, e mais estes:
 
 ## Para desenvolver
 
+A janela precisa das bibliotecas de desenvolvimento do FreeType, do HarfBuzz, do fontconfig e do xkbcommon. No Ubuntu:
+
+```bash
+sudo apt install libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev
+```
+
 O serviço precisa de administrador, e o resto não:
 
 ```bash
-cargo build --release --bin snout-service --bin snout-cli
+cargo build --release
 sudo target/release/snout-service serve /var/lib/snout
 target/release/snout-cli foto
+target/release/snout
 ```
 
 `assets/linux/snout.service` é o arquivo com que o systemd liga o serviço junto com o computador. Ele espera o programa em `/usr/lib/snout`.
@@ -94,4 +117,13 @@ O principal continua sendo a simulação: um disco falso muda no meio da leitura
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=sudo cargo test --test linux -- --ignored
 ```
 
-Foram conferidos à mão os discos em ext4, btrfs (com um subvolume), xfs, FAT32 e exFAT, ligados e ejetados com o serviço no ar, e o serviço ligado pelo systemd. Os discos eram arquivos montados como disco. Faltou testar num computador só com Linux, com um pendrive de verdade, em outra distribuição e com um núcleo mais antigo que o 6.18.
+A janela é testada inteira sem tela nenhuma: os testes mandam teclas e cliques e olham o que ela fez, em `src/bin/snout/linux/window/tests.rs`. Para ver de verdade sem abrir nada na frente de quem está trabalhando, `examples/medir-janela.sh` abre uma tela que só existe na memória, usa o Snout com um mouse e um teclado de mentira, tira fotos e mede:
+
+```bash
+cargo build --release --bin snout --example rato
+bash examples/medir-janela.sh target/release /tmp/fotos
+```
+
+Com telas dessas, a janela foi conferida nos gerenciadores do GNOME (Mutter), no sway, no Weston e no X11 com o Openbox: abrir, buscar, menus e submenus, copiar e colar com outros programas, mover, puxar as bordas, maximizar, esconder, tela cheia, colunas, tema claro e escuro e tela a 150%. Falta o KDE, e falta um computador só com Linux, com monitor e mouse de verdade.
+
+Foram conferidos à mão os discos em ext4, btrfs (com um subvolume), xfs, FAT32 e exFAT, ligados e ejetados com o serviço no ar, e o serviço ligado pelo systemd. Os discos eram arquivos montados como disco. Faltou testar o serviço num computador só com Linux, com um pendrive de verdade, em outra distribuição e com um núcleo mais antigo que o 6.18.
