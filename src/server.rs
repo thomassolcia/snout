@@ -857,7 +857,7 @@ impl Shut {
         if self.at == now {
             return false;
         }
-        let mut out = Vec::new();
+        let mut out = catalog.trashes();
         if let Some(gate) = gate {
             for some in catalog.shut_folders().chunks(ASKED) {
                 let paths: Vec<Vec<u8>> = some.iter().map(|folder| catalog.path(*folder)).collect();

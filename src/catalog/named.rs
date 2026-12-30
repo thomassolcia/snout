@@ -58,7 +58,7 @@ pub struct Differences {
 }
 
 /// Nos discos daqui o lugar do registro da MFT guarda um pedaço do nome, para achar um item recente sem passar por todos. As maiúsculas não contam, porque num pendrive é preciso achar também quem só difere nelas.
-fn code(name: &[u8]) -> u32 {
+pub(super) fn code(name: &[u8]) -> u32 {
     hash(&folded(name)) as u32
 }
 

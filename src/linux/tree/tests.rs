@@ -538,3 +538,71 @@ fn conta_deixa_de_ver_a_pasta_assim_que_ela_se_fecha() {
         assert!(service.engine.epoch() > 0, "o índice não foi gravado");
     });
 }
+
+/// O que foi para a Lixeira some das buscas de todos, e a pasta dela continua à vista.
+#[test]
+#[cfg(any(unix, snout_unix))]
+fn o_que_esta_na_lixeira_nao_aparece() {
+    let mut world = World::new(9);
+    let path = |world: &mut World, at: Key, names: &[&str]| {
+        names.iter().fold(at, |at, name| world.make(at, name, true))
+    };
+    let mut trashes = Vec::new();
+    for names in [
+        &["ana", ".local", "share", "Trash"][..],
+        &["pen", ".Trash-1000"],
+        &["disco", ".Trash", "1000"],
+    ] {
+        let trash = path(&mut world, ROOT, names);
+        world.make(trash, "info", true);
+        trashes.push(world.make(trash, "files", true));
+    }
+    // Estas só têm o nome parecido.
+    let games = world.make(ROOT, "jogos", true);
+    let fake = world.make(games, "Trash", true);
+    world.make(fake, "foto.jpg", false);
+    let other = world.make(games, "Trash-1", true);
+    for name in ["info", "files"] {
+        world.make(other, name, true);
+    }
+    world.make(other, "foto.jpg", false);
+    let photo = world.make(ROOT, "foto.jpg", false);
+    let service = Service::new(world);
+    service.settle();
+    for who in [None, Some(1)] {
+        service.open(who, |window| {
+            let kept = ["/jogos/Trash-1/foto.jpg", "/jogos/Trash/foto.jpg"];
+            let all = ["/foto.jpg", kept[0], kept[1]];
+            assert_eq!(window.find("foto"), all);
+            for trash in &trashes {
+                let mut move_to = |folder: Key| {
+                    service.fake.world().rename(photo, folder, "foto.jpg", None);
+                    service.settle();
+                    window.find("foto")
+                };
+                assert_eq!(move_to(*trash), kept, "apagada");
+                assert_eq!(move_to(ROOT), all, "devolvida ao lugar");
+            }
+            assert_eq!(window.find("files"), ["/jogos/Trash-1/files"]);
+            let folders = [
+                "/ana/.local/share/Trash",
+                "/jogos/Trash",
+                "/jogos/Trash-1",
+                "/pen/.Trash-1000",
+            ];
+            assert_eq!(window.find("pasta:trash !exato:.trash"), folders);
+        });
+    }
+    // Uma que acabou de nascer, com alguém olhando.
+    service.open(None, |window| {
+        let mut world = service.fake.world();
+        let trash = path(&mut world, ROOT, &["bia", "Trash"]);
+        world.make(trash, "info", true);
+        let files = world.make(trash, "files", true);
+        world.rename(photo, files, "foto.jpg", None);
+        drop(world);
+        service.settle();
+        let kept = ["/jogos/Trash-1/foto.jpg", "/jogos/Trash/foto.jpg"];
+        assert_eq!(window.find("foto"), kept);
+    });
+}
