@@ -457,6 +457,7 @@ impl Window {
             Answer::Close => {}
             Answer::Search(line) => self.write(&line),
             Answer::Go(action, rows) => self.go(action, rows),
+            Answer::Unbind => self.bind(None),
         }
     }
 

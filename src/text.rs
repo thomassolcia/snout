@@ -347,6 +347,15 @@ pub struct Text {
     pub key_few: &'static str,
     pub key_types: &'static str,
     pub key_taken: &'static str,
+    /// A linha do menu que leva à tela da combinação.
+    pub key_menu: &'static str,
+    /// O ambiente ainda não respondeu. O `*` é a combinação, como nas outras.
+    pub key_asking: &'static str,
+    /// Quando é o ambiente que guarda a tecla.
+    pub key_system: &'static str,
+    /// Quando o ambiente aceita o pedido e deixa a tecla para as preferências dele.
+    pub key_unset: &'static str,
+    pub key_lost: &'static str,
     pub space_bar: &'static str,
     pub without_title: &'static str,
     pub without_note: &'static str,
@@ -407,6 +416,8 @@ pub struct Text {
     /// No lugar da lista, quando ela só aparece depois de se escrever alguma coisa.
     pub idle: &'static str,
     pub icon_title: &'static str,
+    /// Quando não há onde o ícone aparecer.
+    pub icon_lost: &'static str,
     /// O que o Snout põe em outros programas.
     pub outside_title: &'static str,
     pub icon_open: &'static str,
@@ -994,14 +1005,31 @@ serviço do Snout não está rodando.
     options: "&Opções…",
     options_title: "Opções do Snout",
     key_title: "Abrir o Snout de qualquer lugar",
-    key_note: "Com uma combinação, um processo de cerca de 1,5 MB espera por ela.",
+    key_note: if IS_UNIX {
+        "Com uma combinação, um processo de menos de 1 MB espera por ela."
+    } else {
+        "Com uma combinação, um processo de cerca de 1,5 MB espera por ela."
+    },
     key_none: "Nenhuma combinação",
-    key_hint: "Clique no campo e aperte as teclas juntas, como Ctrl + Alt + S.",
+    key_hint: if IS_UNIX {
+        "Aperte as teclas juntas, como Ctrl + Alt + S."
+    } else {
+        "Clique no campo e aperte as teclas juntas, como Ctrl + Alt + S."
+    },
     key_ready: "* abre o Snout, mesmo com ele fechado.",
     key_wrong: "Use uma letra, um número, uma tecla de F1 a F24 ou o espaço.",
-    key_few: "* é pouco: aperte duas das teclas Ctrl, Alt e Shift.",
+    key_few: if IS_UNIX {
+        "* é pouco: aperte duas das teclas Ctrl, Alt e Shift, ou a Super."
+    } else {
+        "* é pouco: aperte duas das teclas Ctrl, Alt e Shift."
+    },
     key_types: "Neste teclado, * escreve “#”.",
     key_taken: "* já está com outro programa.",
+    key_menu: "Abrir de &qualquer lugar…",
+    key_asking: "Esperando o ambiente aceitar *.",
+    key_system: "O GNOME guarda este atalho, e nenhum processo espera por ele. Ele aparece também nas Configurações, em Teclado.",
+    key_unset: "O ambiente aceitou o pedido, mas é nas preferências dele que se escolhe a tecla. Procure por Snout nos atalhos.",
+    key_lost: "Este ambiente não deixa um programa ficar com uma tecla. Nas preferências dele, crie um atalho para o comando snout --call.",
     space_bar: "Espaço",
     without_title: "Pastas fora da busca",
     without_note: "Somem dos resultados, mas continuam no disco como estão.",
@@ -1084,6 +1112,7 @@ serviço do Snout não está rodando.
     mouse_title: "Mouse",
     idle: "Escreva para buscar.",
     icon_title: "Perto do relógio",
+    icon_lost: "Este ambiente não mostra o ícone de outros programas. No GNOME, isso depende da extensão AppIndicator.",
     outside_title: "Em outros programas",
     icon_open: "&Abrir o Snout",
     icon_new: "&Nova janela",
@@ -1705,14 +1734,31 @@ request and 8 if the Snout service is not running.
     options: "Op&tions…",
     options_title: "Snout options",
     key_title: "Open Snout from anywhere",
-    key_note: "With a shortcut, a process of about 1.5 MB waits for it.",
+    key_note: if IS_UNIX {
+        "With a shortcut, a process of less than 1 MB waits for it."
+    } else {
+        "With a shortcut, a process of about 1.5 MB waits for it."
+    },
     key_none: "No shortcut",
-    key_hint: "Click the box and press the keys together, like Ctrl + Alt + S.",
+    key_hint: if IS_UNIX {
+        "Press the keys together, like Ctrl + Alt + S."
+    } else {
+        "Click the box and press the keys together, like Ctrl + Alt + S."
+    },
     key_ready: "* opens Snout, even when it is closed.",
     key_wrong: "Use a letter, a number, a key from F1 to F24 or the space bar.",
-    key_few: "* is not enough: hold two of Ctrl, Alt and Shift.",
+    key_few: if IS_UNIX {
+        "* is not enough: hold two of Ctrl, Alt and Shift, or Super."
+    } else {
+        "* is not enough: hold two of Ctrl, Alt and Shift."
+    },
     key_types: "On this keyboard, * types “#”.",
     key_taken: "* is already used by another program.",
+    key_menu: "Open from &anywhere…",
+    key_asking: "Waiting for the desktop to accept *.",
+    key_system: "GNOME keeps this shortcut, and no process waits for it. It also shows up in Settings, under Keyboard.",
+    key_unset: "The desktop accepted the request, but the key is chosen in its own settings. Look for Snout among the shortcuts.",
+    key_lost: "This desktop does not let a program own a key. In its settings, create a shortcut for the command snout --call.",
     space_bar: "Space",
     without_title: "Folders left out of searches",
     without_note: "They leave the results but stay on the disk as they are.",
@@ -1788,6 +1834,7 @@ request and 8 if the Snout service is not running.
     mouse_title: "Mouse",
     idle: "Type to search.",
     icon_title: "Near the clock",
+    icon_lost: "This desktop does not show icons of other programs. On GNOME, that needs the AppIndicator extension.",
     outside_title: "In other programs",
     icon_open: "&Open Snout",
     icon_new: "&New window",

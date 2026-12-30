@@ -84,6 +84,10 @@ pub enum Command {
     Type(Typing),
     Colors(Theme),
     Text(Zoom),
+    /// O ícone perto do relógio.
+    Icon,
+    /// A tecla que abre o Snout de qualquer lugar.
+    HotKey,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,6 +117,7 @@ pub enum Sub {
     CopyMore,
     Theme,
     Text,
+    Frame,
 }
 
 use Command::*;
@@ -156,7 +161,9 @@ const VIEW: &[Entry] = &[
     Item(FullScreen),
     Sub(Sub::Theme),
     Sub(Sub::Text),
+    Sub(Sub::Frame),
 ];
+const FRAME: &[Entry] = &[Item(Command::Icon), Item(HotKey)];
 const SEARCH: &[Entry] = &[
     Item(Search),
     Line,
@@ -368,6 +375,8 @@ fn label(t: &Text, command: Command) -> &'static str {
         },
         Colors(theme) => t.themes[theme as usize],
         Command::Text(zoom) => t.zooms[zoom as usize],
+        Command::Icon => t.tastes[1],
+        HotKey => t.key_menu,
     }
 }
 
@@ -449,9 +458,14 @@ fn mark(command: Command) -> Mark {
         | Command::Favorite(_)
         | Colors(_)
         | As(_) => Mark::Dot,
-        Show(_) | Repeated | Compare(_) | Preview | FilterBar | FullScreen | KeepHistory => {
-            Mark::Check
-        }
+        Show(_)
+        | Repeated
+        | Compare(_)
+        | Preview
+        | FilterBar
+        | FullScreen
+        | KeepHistory
+        | Command::Icon => Mark::Check,
         _ => Mark::Never,
     }
 }
@@ -528,7 +542,9 @@ fn symbol(command: Command) -> u16 {
         | Sort(_)
         | Descending(_)
         | Show(_)
-        | Colors(_) => 0,
+        | Colors(_)
+        | Command::Icon
+        | HotKey => 0,
     }
 }
 
@@ -551,6 +567,7 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::CopyMore => (t.copy_more, sign::COPY_MORE, COPY_MORE),
         Sub::Theme => (t.theme, sign::THEME, THEMES),
         Sub::Text => (t.text_size, sign::TEXT_SIZE, TEXTS),
+        Sub::Frame => (t.frame, sign::FRAME, FRAME),
     }
 }
 

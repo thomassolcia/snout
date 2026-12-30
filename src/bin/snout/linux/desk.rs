@@ -4,6 +4,8 @@
 
 use super::bus::{Bus, Kind, Message, Value};
 use super::screen::link;
+use super::wait::{Called, read_call};
+use super::{APP, APP_FACE, QUIT, WAITER};
 use snout::protocol::Row;
 use std::collections::HashMap;
 use std::os::fd::RawFd;
@@ -36,6 +38,8 @@ enum Wait {
     /// Se há quem leia a tela, e onde.
     Status,
     Address,
+    /// Se há alguém esperando a tecla ou mostrando o ícone.
+    Waiter,
 }
 
 #[derive(Debug, PartialEq)]
@@ -44,6 +48,10 @@ pub enum Told {
     Dark(bool),
     /// Onde encontrar o leitor de tela, ou que ele foi desligado.
     Reader(Option<String>),
+    /// Alguém pediu esta janela, ou o fim de todas.
+    Called(Called),
+    /// Ninguém espera a tecla nem mostra o ícone.
+    Alone,
     /// Ninguém mostrou estes itens.
     Unrevealed(Vec<Row>),
     /// Ninguém disse as propriedades destes.
@@ -83,6 +91,12 @@ impl Desk {
             READER.0
         );
         bus.follow(&rule).ok()?;
+        // Quem pede uma janela fala com a mais antiga. Quando ela fecha, a seguinte da fila herda o nome.
+        bus.own(APP, 0).ok()?;
+        bus.follow(&format!(
+            "type='signal',interface='{APP_FACE}',member='{QUIT}'"
+        ))
+        .ok()?;
         let mut this = Self {
             bus,
             waits,
@@ -90,6 +104,18 @@ impl Desk {
         };
         this.ask_status();
         Some(this)
+    }
+
+    /// Pergunta se há alguém esperando. Só vem resposta se não houver.
+    pub fn seek_waiter(&mut self) {
+        const BUS: (&str, &str, &str) = (
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+        );
+        let asked = self.bus.call(BUS, "NameHasOwner", vec![WAITER.into()]);
+        self.waits
+            .extend(asked.ok().map(|serial| (serial, Wait::Waiter)));
     }
 
     fn ask_status(&mut self) {
@@ -157,10 +183,21 @@ impl Desk {
     }
 
     fn hear(&mut self, message: &Message) -> Option<Told> {
+        let called = read_call(message);
+        if message.kind == Kind::Call {
+            _ = match called {
+                Some(_) => self.bus.reply(message, vec![]),
+                None => self.bus.refuse(message),
+            };
+        }
+        if let Some(called) = called {
+            return Some(Told::Called(called));
+        }
         match message.kind {
             Kind::Reply => match self.waits.remove(&message.to)? {
                 Wait::Scheme => dark(message.body.first()?),
                 Wait::Status => self.listen(message.body.first()?),
+                Wait::Waiter => (message.body.first()?.uint() == Some(0)).then_some(Told::Alone),
                 // Podem ter desligado o leitor enquanto a resposta vinha.
                 Wait::Address => self
                     .ears
@@ -203,7 +240,7 @@ fn dark(value: &Value) -> Option<Told> {
 
 fn refused(wait: Wait) -> Option<Told> {
     match wait {
-        Wait::Scheme | Wait::Status | Wait::Address => None,
+        Wait::Scheme | Wait::Status | Wait::Address | Wait::Waiter => None,
         Wait::Reveal(rows) => Some(Told::Unrevealed(rows)),
         Wait::About(rows) => Some(Told::Unexplained(rows)),
     }
@@ -221,6 +258,24 @@ mod tests {
         assert_eq!(dark(&any(one(2))), Some(Told::Dark(false)));
         assert_eq!(dark(&one(0)), Some(Told::Dark(false)));
         assert_eq!(dark(&any("x")), None);
+    }
+
+    #[test]
+    fn janela_atende_quem_a_chama_e_recusa_o_resto() {
+        let (bus, other) = Bus::pipe();
+        let mut desk = Desk::over(bus).unwrap();
+        let mut system = Bus::over(other);
+        system.read().unwrap();
+        let place = (APP, super::super::APP_PATH, "org.freedesktop.Application");
+        let data = || vec![options([("activation-token", "abc".into())])];
+        system.call(place, "Activate", data()).unwrap();
+        system.call(place, "Open", vec![]).unwrap();
+        system.signal("/x", APP_FACE, QUIT, vec![]).unwrap();
+        let told = desk.read().unwrap();
+        let rise = Told::Called(Called::Rise(Some("abc".to_owned())));
+        assert_eq!(told, [rise, Told::Called(Called::Quit)]);
+        let kinds: Vec<_> = system.read().unwrap().iter().map(|one| one.kind).collect();
+        assert_eq!(kinds, [Kind::Reply, Kind::Error]);
     }
 
     fn status(is_on: bool) -> Value {

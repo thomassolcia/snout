@@ -1,6 +1,8 @@
 //! A janela no X11, para quem ainda não usa o Wayland. A conversa também é direta pelo soquete: cada pedido é montado aqui, com o número que ele tem no protocolo.
 
+use super::APP;
 use super::canvas::{Area, Canvas};
+use super::combo::Combo;
 use super::screen::{Board, Button, Clip, Cursor, Deed, Layer, News, Post, Screen, Side, form};
 use super::sheet::Sheet;
 use super::signs;
@@ -127,6 +129,8 @@ struct Pipe {
     /// Avisos que chegaram enquanto alguém esperava uma resposta.
     queue: VecDeque<Vec<u8>>,
     count: u64,
+    /// Se algum pedido sem resposta foi recusado.
+    is_refused: bool,
     /// O maior pedido, em palavras de quatro bytes.
     most: usize,
 }
@@ -238,7 +242,7 @@ impl Pipe {
                 match message[0] {
                     1 if is_own => return Ok(Some(message)),
                     0 if is_own => return Ok(None),
-                    0 => {}
+                    0 => self.is_refused = true,
                     _ => self.queue.push_back(message),
                 }
             }
@@ -369,7 +373,8 @@ fn visual(screen: &[u8]) -> Option<u32> {
     found
 }
 
-pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<X11> {
+/// Entra no servidor. Devolve a conversa e o que ele conta de si.
+fn enter() -> io::Result<(Pipe, Vec<u8>)> {
     let display = std::env::var("DISPLAY").map_err(|_| io::ErrorKind::NotFound)?;
     let (socket, number) = connect(&display)?;
     let mut pipe = Pipe {
@@ -379,6 +384,7 @@ pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<X11> {
         input: Vec::new(),
         queue: VecDeque::new(),
         count: 0,
+        is_refused: false,
         most: usize::from(u16::MAX),
     };
     let cookie = cookie(&number);
@@ -410,9 +416,19 @@ pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<X11> {
     if setup[0] != 1 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let vendor = usize::from(half(&setup, 24)).next_multiple_of(4);
+    Ok((pipe, setup))
+}
+
+/// O que o servidor conta da primeira tela dele.
+fn first_screen(setup: &[u8]) -> io::Result<&[u8]> {
+    let vendor = usize::from(half(setup, 24)).next_multiple_of(4);
     let start = 40 + vendor + usize::from(setup[29]) * 8;
-    let screen = setup.get(start..).ok_or(io::ErrorKind::InvalidData)?;
+    Ok(setup.get(start..).ok_or(io::ErrorKind::InvalidData)?)
+}
+
+pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<X11> {
+    let (pipe, setup) = enter()?;
+    let screen = first_screen(&setup)?;
     let visual = visual(screen).ok_or(io::ErrorKind::Unsupported)?;
     let mut this = X11 {
         pipe,
@@ -583,7 +599,13 @@ impl X11 {
     fn describe(&mut self, id: u32) {
         let own = [self.atom("WM_DELETE_WINDOW"), self.atom("_NET_WM_PING")];
         self.write_words(id, self.atom("WM_PROTOCOLS"), ATOM, &own);
-        self.write(id, WM_CLASS, STRING, 8, b"snout\0Snout\0");
+        self.write(
+            id,
+            WM_CLASS,
+            STRING,
+            8,
+            format!("snout\0{APP}\0").as_bytes(),
+        );
         self.write_words(
             id,
             self.atom("_NET_WM_PID"),
@@ -1160,6 +1182,106 @@ impl Screen for X11 {
         self.layers[0].is_shown = false;
         self.pipe.send(Ask::new(10, 0).u32(self.layers[0].id));
     }
+
+    /// O gerenciador de janelas só atende na hora quem diz que foi a pessoa que pediu, que é o que o 2 quer dizer.
+    fn rise(&mut self, _token: Option<String>) -> io::Result<()> {
+        let id = self.layers[0].id;
+        self.pipe.send(Ask::new(8, 0).u32(id));
+        let ask = Ask::new(25, 0).all(&[self.root, 0x18_0000]);
+        let ask = ask.bytes(&[33, 32, 0, 0]);
+        let ask = ask.all(&[id, self.atom("_NET_ACTIVE_WINDOW")]);
+        self.pipe.send(ask.all(&[2, self.time, 0, 0, 0]));
+        self.pipe.flush()
+    }
+}
+
+/// Uma tecla que chega aqui com qualquer programa na frente.
+pub struct Grab {
+    pipe: Pipe,
+    root: u32,
+    /// O primeiro número de tecla e quantos há.
+    range: (u8, u8),
+    combo: Combo,
+}
+
+/// O número da tecla em que está escrito `sym`. O que ela escreve sozinha vale mais do que o que ela escreve com o Shift.
+fn key_with(raw: &[u8], per_key: usize, first: u8, sym: u32) -> Option<u8> {
+    let count = raw.len() / 4 / per_key.max(1);
+    let found = (0..per_key)
+        .find_map(|level| (0..count).find(|key| word(raw, (key * per_key + level) * 4) == sym))?;
+    first.checked_add(found as u8)
+}
+
+impl Grab {
+    /// `None` se a combinação já é de outro programa.
+    pub fn open(combo: Combo) -> io::Result<Option<Self>> {
+        let (pipe, setup) = enter()?;
+        let mut this = Self {
+            pipe,
+            root: word(first_screen(&setup)?, 0),
+            range: (
+                setup[34],
+                setup[35].saturating_sub(setup[34]).saturating_add(1),
+            ),
+            combo,
+        };
+        Ok(this.take()?.then_some(this))
+    }
+
+    fn take(&mut self) -> io::Result<bool> {
+        let (first, count) = self.range;
+        let ask = Ask::new(101, 0).bytes(&[first, count, 0, 0]);
+        let reply = self.pipe.ask(ask)?.unwrap_or_default();
+        let per_key = usize::from(reply.get(1).copied().unwrap_or_default());
+        let raw = reply.get(32..).unwrap_or_default();
+        let key = key_with(raw, per_key, first, self.combo.key).ok_or(io::ErrorKind::NotFound)?;
+        let marks = [
+            (self.combo.shift, 1),
+            (self.combo.ctrl, 4),
+            (self.combo.alt, 8),
+            (self.combo.logo, 0x40),
+        ];
+        let marks: u16 = marks.iter().filter(|mark| mark.0).map(|mark| mark.1).sum();
+        self.pipe.is_refused = false;
+        // Com o Caps Lock ou o Num Lock ligado a combinação é outra para o servidor.
+        for lock in [0, 2, 0x10, 0x12] {
+            let ask = Ask::new(33, 0).u32(self.root).u16(marks | lock);
+            self.pipe.send(ask.bytes(&[key, 1, 1, 0, 0, 0]));
+        }
+        // A recusa vem sem ninguém perguntar. Quando esta resposta chega, a recusa já chegou.
+        self.pipe.ask(Ask::new(43, 0))?;
+        Ok(!self.pipe.is_refused)
+    }
+
+    /// Solta a tecla, e só volta quando o servidor já soltou.
+    pub fn leave(&mut self) -> io::Result<()> {
+        // Zero é qualquer tecla, e 0x8000, qualquer combinação.
+        let ask = Ask::new(34, 0).u32(self.root).u16(0x8000).u16(0);
+        self.pipe.send(ask);
+        self.pipe.ask(Ask::new(43, 0)).map(drop)
+    }
+
+    pub fn fd(&self) -> RawFd {
+        self.pipe.socket.as_raw_fd()
+    }
+
+    /// Se a tecla foi apertada. Uma troca de teclado muda o número dela, e é preciso pedir de novo.
+    pub fn read(&mut self) -> io::Result<bool> {
+        self.pipe.receive()?;
+        let (mut is_pressed, mut is_new) = (false, false);
+        while let Some(message) = self.pipe.queue.pop_front().or_else(|| self.pipe.next()) {
+            match message[0] & 0x7F {
+                2 => is_pressed = true,
+                34 => is_new = true,
+                _ => {}
+            }
+        }
+        if is_new {
+            self.leave()?;
+            self.take()?;
+        }
+        Ok(is_pressed)
+    }
 }
 
 /// Onde um menu fica na tela: do lado pedido, do outro se não couber e, sem lugar nenhum, encostado na borda e mais baixo.
@@ -1256,6 +1378,7 @@ mod tests {
             input: Vec::new(),
             queue: VecDeque::new(),
             count: 0,
+            is_refused: false,
             most: 65535,
         };
         // Uma resposta com oito bytes a mais e um aviso comum.
@@ -1284,6 +1407,7 @@ mod tests {
             input: Vec::new(),
             queue: VecDeque::new(),
             count: 0,
+            is_refused: false,
             most: 1 << 22,
         };
         pipe.send(Ask::new(16, 0).name("abc"));

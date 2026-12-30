@@ -451,6 +451,9 @@ impl Window {
         if !body.is_empty() {
             tree.put(at, "panel/body", Role::Label, body, area);
         }
+        if let Some((shown, area)) = panel.combo() {
+            tree.put(at, "panel/combo", Role::Label, shown, self.real(area));
+        }
         for (spot, (label, meaning, area)) in panel.buttons().enumerate() {
             let area = self.real(area);
             let button = tree.put(at, &format!("panel/{spot}"), Role::Button, label, area);

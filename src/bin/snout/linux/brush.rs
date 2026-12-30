@@ -99,6 +99,21 @@ impl Brush<'_> {
         (x, run.wide())
     }
 
+    /// A moldura de um campo, com o traço embaixo quando é ele que recebe as teclas.
+    pub fn field(&mut self, area: Area, has_focus: bool) {
+        let p = self.p;
+        self.round(area, ROUND, p.field);
+        self.outline(area, ROUND, HAIR, p.line);
+        if has_focus {
+            // O traço acompanha os cantos do campo.
+            let thick = self.px(THICK);
+            let line = Area::new(area.x, area.below() - thick, area.w, thick);
+            let clip = std::mem::replace(&mut self.canvas.clip, line);
+            self.round(area, ROUND, p.accent);
+            self.canvas.clip = clip;
+        }
+    }
+
     pub fn button(&mut self, label: &str, area: Area, touch: Touch) {
         let p = self.p;
         let ink = if touch.is_main { p.on_button } else { p.text };
