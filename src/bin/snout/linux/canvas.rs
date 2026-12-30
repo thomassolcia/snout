@@ -23,6 +23,14 @@ impl Area {
         Self::new(self.x + by, self.y + by, self.w - by * 2, self.h - by * 2)
     }
 
+    /// Só o pedaço que também está em `other`.
+    pub fn within(&self, other: Self) -> Self {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let right = self.right().min(other.right());
+        let below = self.below().min(other.below());
+        Self::new(x, y, (right - x).max(0), (below - y).max(0))
+    }
+
     pub fn right(&self) -> i32 {
         self.x + self.w
     }

@@ -20,6 +20,7 @@ mod screen;
 mod settings;
 mod sheet;
 mod signs;
+mod trash;
 mod view;
 mod voice;
 mod watch;
@@ -57,7 +58,7 @@ fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
     Ok(Box::new(x11::open(post.clone(), size, is_wide)?))
 }
 
-fn grant(wish: Wish, screen: &mut dyn Screen) {
+fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) {
     match wish {
         Wish::Title(title) => screen.title(&title),
         Wish::Cursor(cursor) => screen.cursor(cursor),
@@ -66,6 +67,7 @@ fn grant(wish: Wish, screen: &mut dyn Screen) {
         Wish::Close(left) => screen.close(left),
         Wish::Copy(clip) => screen.copy(clip),
         Wish::Paste => screen.paste(),
+        Wish::Away(rows, is_forever) => trash::away(rows, is_forever, post),
     }
 }
 
@@ -142,7 +144,7 @@ pub fn run() -> io::Result<()> {
     let mut news = Vec::new();
     while !window.is_over {
         while let Some(wish) = window.wishes.pop_front() {
-            grant(wish, screen);
+            grant(wish, screen, &post);
         }
         paint(&mut window, screen, &mut watch)?;
         screen.flush()?;

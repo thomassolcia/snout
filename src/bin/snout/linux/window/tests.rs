@@ -5,6 +5,7 @@ use super::*;
 use crate::lists::TestKey;
 
 mod heard;
+mod naming;
 
 /// As teclas de um teclado comum, pelo número que o Linux dá a cada uma.
 pub mod key {
@@ -21,8 +22,10 @@ pub mod key {
     pub const X: u32 = 45;
     pub const C: u32 = 46;
     pub const V: u32 = 47;
+    pub const SLASH: u32 = 53;
     pub const ALT: u32 = 56;
     pub const F1: u32 = 59;
+    pub const F2: u32 = 60;
     pub const F10: u32 = 68;
     pub const HOME: u32 = 102;
     pub const UP: u32 = 103;
@@ -30,6 +33,7 @@ pub mod key {
     pub const RIGHT: u32 = 106;
     pub const END: u32 = 107;
     pub const DOWN: u32 = 108;
+    pub const DEL: u32 = 111;
     /// Uma que não faz nada em lugar nenhum.
     pub const PAUSE: u32 = 119;
 }

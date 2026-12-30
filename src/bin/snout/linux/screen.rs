@@ -1,6 +1,7 @@
 //! O que a janela pede ao sistema e o que ela ouve dele, igual no Wayland e no X11. Quem cuida de cada um está em `wayland.rs` e em `x11.rs`.
 
 use super::canvas::Area;
+use super::trash::Outcome;
 use std::io;
 use std::os::fd::{OwnedFd, RawFd};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -111,6 +112,8 @@ pub enum News {
     Unheard,
     /// O programa chamado para abrir isto disse que não deu.
     Unopened(String),
+    /// Os itens que a pessoa mandou excluir já foram, ou não deu.
+    Away(Outcome),
     /// Quantas linhas a roda ou o touchpad andou para o lado.
     Slide(f32),
     /// O sistema fechou os menus.
@@ -236,9 +239,14 @@ impl Clip {
     }
 }
 
-/// O endereço de um arquivo, com o que não é letra, número ou sinal simples escrito em hexadecimal.
+/// O endereço de um arquivo.
 pub fn link(path: &[u8]) -> String {
-    let mut out = "file://".to_owned();
+    format!("file://{}", escaped(path))
+}
+
+/// Um caminho com o que não é letra, número ou sinal simples escrito em hexadecimal.
+pub fn escaped(path: &[u8]) -> String {
+    let mut out = String::with_capacity(path.len());
     for byte in path {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {

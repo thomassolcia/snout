@@ -3,11 +3,14 @@
 use super::line::{self, COLUMNS};
 use super::menu::Action;
 use super::screen::{Clip, News, Post};
+use super::trash::{self, Fault};
 use snout::protocol::Row;
 use snout::text::{plain, text};
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -29,8 +32,162 @@ pub fn doubt(action: Action, rows: &[Row]) -> Option<[String; 3]> {
         Action::Reveal if folders > REVEAL_FREELY => {
             ask(t.reveal_many, folders, t.reveal_many_body)
         }
+        // Um só vai direto, como no Explorer. Com vários, parte deles pode nem estar na tela.
+        Action::Delete if rows.len() > 1 => {
+            let space = outermost(rows).iter().map(|row| row.size).sum();
+            let body = t.trash_many_body.replace('*', &line::size(space));
+            let body = body.replace('#', &names(rows));
+            let title = t.delete_many.replace('*', &line::number(rows.len() as u64));
+            Some([title, body, plain(t.delete)])
+        }
+        Action::Erase => {
+            let title = match rows.len() {
+                1 => t.erase_one.to_owned(),
+                many => t.erase_many.replace('*', &line::number(many as u64)),
+            };
+            let body = format!("{}\n\n{}", t.erase_body, names(rows));
+            Some([title, body, plain(t.erase)])
+        }
         _ => None,
     }
+}
+
+/// Quantos nomes uma pergunta mostra.
+const NAMES: usize = 5;
+
+fn short_name(row: &Row) -> String {
+    const LONG: usize = 48;
+    let name = line::shown(&row.name);
+    if name.chars().count() <= LONG {
+        return name;
+    }
+    let start: String = name.chars().take(LONG - 1).collect();
+    format!("{start}…")
+}
+
+/// Um nome por linha, e quantos mais há.
+fn names(rows: &[Row]) -> String {
+    let mut names: Vec<String> = rows.iter().take(NAMES).map(short_name).collect();
+    if let Some(more) = rows.len().checked_sub(NAMES).filter(|more| *more > 0) {
+        names.push(text().and_more.replace('*', &line::number(more as u64)));
+    }
+    names.join("\n")
+}
+
+/// Os itens sem os que estão dentro de uma pasta também escolhida, que vão junto com ela.
+pub fn outermost(rows: &[Row]) -> Vec<&Row> {
+    let folders: HashSet<Vec<u8>> = rows.iter().filter(|r| r.is_dir).map(Row::path).collect();
+    let is_inside = |row: &Row| {
+        let ends = row.folder.iter().enumerate().filter(|(_, b)| **b == b'/');
+        let ends = ends.map(|(at, _)| at).chain([row.folder.len()]);
+        ends.into_iter()
+            .any(|end| folders.contains(&row.folder[..end]))
+    };
+    rows.iter().filter(|row| !is_inside(row)).collect()
+}
+
+pub fn path_of(row: &Row) -> PathBuf {
+    PathBuf::from(OsString::from_vec(row.path()))
+}
+
+/// Se dá para mudar o nome ou o lugar dele. A raiz é o próprio disco.
+pub fn can_change(row: &Row) -> bool {
+    !row.name.is_empty()
+}
+
+/// Por que o sistema não fez o que se pediu, pelo número do erro.
+fn reason(number: i32, name: &str) -> String {
+    let t = text();
+    match number {
+        libc::EEXIST | libc::ENOTEMPTY => t.name_taken.replace('*', name),
+        libc::EACCES | libc::EPERM => t.denied.to_owned(),
+        libc::EROFS => t.read_only.to_owned(),
+        libc::ENOENT => format!("{}.", t.gone),
+        libc::ENAMETOOLONG => t.name_long.to_owned(),
+        libc::EINVAL | libc::EILSEQ => t.name_wrong.to_owned(),
+        _ => told(number),
+    }
+}
+
+fn told(number: i32) -> String {
+    let error = io::Error::from_raw_os_error(number).to_string();
+    text().system_said.replace('*', &error)
+}
+
+/// O título e a explicação para os itens que ficaram no lugar.
+pub fn kept(left: &[(Row, Fault)]) -> Option<[String; 2]> {
+    let t = text();
+    let (row, fault) = left.first()?;
+    let title = match left.len() {
+        1 => t.undeleted[0].to_owned(),
+        many => t.undeleted[1].replace('*', &line::number(many as u64)),
+    };
+    let why = match fault {
+        Fault::InTrash => t.in_trash.to_owned(),
+        Fault::NoTrash => t.no_trash.to_owned(),
+        Fault::HasDisk => t.has_disk.to_owned(),
+        // Aqui não há um nome novo para o disco recusar.
+        Fault::Other(libc::EINVAL) => told(libc::EINVAL),
+        Fault::Other(number) => reason(*number, ""),
+    };
+    let body = match left.len() {
+        1 => format!("{why}\n\n{}", short_name(row)),
+        _ => format!("{}: {why}", short_name(row)),
+    };
+    Some([title, body])
+}
+
+/// A pergunta para o que não tem para onde ir: a Lixeira não existe ou é onde ele já está. `None` se o que impede é outra coisa, que primeiro precisa ser entendida.
+pub fn homeless(left: &[(Row, Fault)]) -> Option<[String; 3]> {
+    let t = text();
+    let fault = &left.first()?.1;
+    let (title, body) = match fault {
+        Fault::NoTrash => (t.no_trash, t.no_trash_body),
+        Fault::InTrash => (t.in_trash, t.in_trash_body),
+        _ => return None,
+    };
+    if left.iter().any(|(_, other)| other != fault) {
+        return None;
+    }
+    let rows: Vec<Row> = left.iter().map(|(row, _)| row.clone()).collect();
+    let body = body.replace('#', &names(&rows));
+    Some([title.to_owned(), body, plain(t.erase)])
+}
+
+/// Troca o nome, sem passar por cima de outro item. Devolve o título e a explicação quando não dá.
+pub fn rename(row: &Row, name: &str) -> Result<(), [String; 2]> {
+    let old = path_of(row);
+    let new = old.with_file_name(name);
+    let done = match name {
+        "." | ".." => Err(libc::EINVAL),
+        name if name.contains(['/', '\0']) => Err(libc::EINVAL),
+        _ => trash::shift(&old, &new).map_err(|error| trash::number(&error)),
+    };
+    let done = match done {
+        // Num pendrive, `Foto` e `foto` são o mesmo arquivo, e trocar só a letra não é passar por cima de ninguém.
+        Err(libc::EEXIST) if is_same(&old, &new) => {
+            in_two_steps(&old, &new).map_err(|error| trash::number(&error))
+        }
+        done => done,
+    };
+    done.map_err(|number| {
+        let title = text().unrenamed.to_owned();
+        [title, reason(number, name)]
+    })
+}
+
+/// Passa por um nome do meio. Para o sistema os dois são o mesmo item, e ir direto de um para o outro não faz nada e ainda diz que fez.
+fn in_two_steps(old: &Path, new: &Path) -> io::Result<()> {
+    let middle = old.with_file_name(format!(".snout-{}", std::process::id()));
+    trash::shift(old, &middle)?;
+    trash::shift(&middle, new).inspect_err(|_| _ = trash::shift(&middle, old))
+}
+
+fn is_same(a: &Path, b: &Path) -> bool {
+    let of = |path: &Path| std::fs::symlink_metadata(path).map(|now| (now.dev(), now.ino()));
+    let is_one = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|now| now.nlink() == 1);
+    // Dois nomes do mesmo arquivo na mesma pasta também têm o mesmo número, e aí são dois mesmo.
+    matches!((of(a), of(b)), (Ok(a), Ok(b)) if a == b) && (is_one(a) || a.is_dir())
 }
 
 /// As pastas em que os itens estão, sem repetir.
@@ -221,6 +378,102 @@ mod tests {
         let lines: Vec<Vec<&str>> = table.lines().map(|l| l.split('\t').collect()).collect();
         assert_eq!(lines[0], [line::title(0), line::title(3)]);
         assert_eq!(lines[1], ["x y.txt", &line::size(1536)]);
+    }
+
+    fn folder(place: &str, name: &str) -> Row {
+        Row {
+            is_dir: true,
+            ..file(place, name)
+        }
+    }
+
+    #[test]
+    fn o_que_esta_numa_pasta_escolhida_vai_com_ela() {
+        let rows = [
+            folder("/casa", "fotos"),
+            file("/casa/fotos/praia", "a.jpg"),
+            file("/casa/fotos", "b.jpg"),
+            file("/casa/fotos 2", "c.jpg"),
+            file("/casa", "fotos.txt"),
+            file("", "etc"),
+        ];
+        let left: Vec<_> = outermost(&rows).iter().map(|row| row.path()).collect();
+        let wanted: [&[u8]; 4] = [
+            b"/casa/fotos",
+            b"/casa/fotos 2/c.jpg",
+            b"/casa/fotos.txt",
+            b"/etc",
+        ];
+        assert_eq!(left, wanted);
+    }
+
+    /// O que vai para a lixeira volta. O que é excluído de vez não, e por isso sempre se pergunta.
+    #[test]
+    fn excluir_de_vez_sempre_pergunta() {
+        let rows: Vec<Row> = (0..7).map(|at| file("/a", &format!("{at}.txt"))).collect();
+        assert_eq!(doubt(Action::Delete, &rows[..1]), None);
+        let [title, body, _] = doubt(Action::Delete, &rows[..2]).unwrap();
+        assert!(
+            title.contains('2') && body.contains("0.txt\n1.txt"),
+            "{body}"
+        );
+        let [_, body, _] = doubt(Action::Erase, &rows[..1]).unwrap();
+        assert!(body.ends_with("\n\n0.txt"), "{body}");
+        let [title, body, _] = doubt(Action::Erase, &rows).unwrap();
+        assert!(title.contains('7') && body.contains("4.txt"), "{body}");
+        assert!(!body.contains("5.txt") && body.ends_with(&text().and_more.replace('*', "2")));
+    }
+
+    #[test]
+    fn trocar_o_nome_nunca_passa_por_cima_de_outro() {
+        let place = std::env::temp_dir().join(format!("snout-nome-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(&place).unwrap();
+        for name in ["a.txt", "b.txt"] {
+            std::fs::write(place.join(name), name).unwrap();
+        }
+        std::fs::hard_link(place.join("a.txt"), place.join("c.txt")).unwrap();
+        let here = place.to_string_lossy().into_owned();
+        let row = |name: &str| file(&here, name);
+        // Nem quando os dois nomes são do mesmo arquivo.
+        for taken in ["b.txt", "c.txt"] {
+            let [_, body] = rename(&row("a.txt"), taken).unwrap_err();
+            assert!(body.contains(taken), "{body}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(place.join("b.txt")).unwrap(),
+            "b.txt"
+        );
+        for wrong in ["..", ".", "x/y", "../y", &"x".repeat(256)] {
+            assert!(rename(&row("a.txt"), wrong).is_err(), "{wrong}");
+        }
+        rename(&row("a.txt"), "praia é.txt").unwrap();
+        assert!(place.join("praia é.txt").exists() && !place.join("a.txt").exists());
+        assert!(rename(&row("a.txt"), "z").unwrap_err()[1].contains(text().gone));
+        std::fs::remove_dir_all(&place).unwrap();
+    }
+
+    /// Num pendrive em FAT, trocar `foto` por `Foto` direto não muda nada e o sistema diz que mudou.
+    #[test]
+    fn trocar_so_as_maiusculas_passa_por_outro_nome() {
+        let place = std::env::temp_dir().join(format!("snout-passos-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(&place).unwrap();
+        let names = || {
+            let all = std::fs::read_dir(&place).unwrap();
+            let mut all: Vec<_> = all.map(|entry| entry.unwrap().file_name()).collect();
+            all.sort();
+            all
+        };
+        std::fs::write(place.join("foto"), "x").unwrap();
+        in_two_steps(&place.join("foto"), &place.join("Foto")).unwrap();
+        assert_eq!(names(), ["Foto"]);
+        // Se o segundo passo não dá, o item volta ao nome que tinha.
+        std::fs::write(place.join("foto"), "y").unwrap();
+        assert!(in_two_steps(&place.join("Foto"), &place.join("foto")).is_err());
+        assert_eq!(names(), ["Foto", "foto"]);
+        assert_eq!(std::fs::read_to_string(place.join("Foto")).unwrap(), "x");
+        std::fs::remove_dir_all(&place).unwrap();
     }
 
     #[test]

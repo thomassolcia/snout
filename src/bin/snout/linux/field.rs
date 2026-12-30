@@ -25,6 +25,8 @@ pub struct Field {
     pub caret: usize,
     /// Onde começou o trecho marcado, que vai até o cursor.
     pub anchor: usize,
+    /// Quanto o texto já andou para o cursor caber.
+    pub slid: f32,
     /// Como o texto era antes de cada mudança.
     past: Vec<Moment>,
     /// Se a última coisa feita foi escrever uma letra. Várias seguidas se desfazem juntas.
@@ -39,6 +41,16 @@ fn is_word(letter: char) -> bool {
 }
 
 impl Field {
+    /// Um campo que já nasce com texto, com um pedaço dele marcado.
+    pub fn with(text: String, marked: Range<usize>) -> Self {
+        Self {
+            text,
+            caret: marked.end,
+            anchor: marked.start,
+            ..Self::default()
+        }
+    }
+
     pub fn marked(&self) -> Range<usize> {
         self.caret.min(self.anchor)..self.caret.max(self.anchor)
     }
