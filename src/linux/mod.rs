@@ -2,4 +2,5 @@
 //!
 //! O que não chama o sistema é compilado em todos, para ser testado também fora de lá.
 
+pub mod mounts;
 pub mod trail;
