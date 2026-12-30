@@ -183,8 +183,10 @@ fn quem_desiste_ou_nao_pode_fica_sabendo() {
         ask(Ended::Unasked(line.clone())),
         ((t.drives_by_hand.to_owned(), true), Some(line))
     );
-    let (news, _) = ask(Ended::Failed(libc::EACCES));
-    assert_eq!(news, (t.denied.to_owned(), true));
+    for (number, line) in [(libc::EACCES, t.denied), (libc::ENOENT, t.offline)] {
+        let (news, _) = ask(Ended::Failed(number));
+        assert_eq!(news, (line.to_owned(), true));
+    }
 }
 
 /// O pedido continua valendo com a tela fechada, e a resposta não pode mexer na que estiver aberta agora.

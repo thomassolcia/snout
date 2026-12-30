@@ -85,7 +85,9 @@ fn main() -> std::process::ExitCode {
         ErrorKind::AddrInUse => eprintln!("another Snout service is already answering"),
         _ => {}
     }
-    ExitCode::FAILURE
+    // A janela lê este número para dizer por que não deu. De 126 em diante quem fala é o `pkexec`, que está entre ela e nós.
+    let number = e.raw_os_error().filter(|number| (1..126).contains(number));
+    ExitCode::from(number.unwrap_or(libc::EIO) as u8)
 }
 
 #[cfg(unix)]
@@ -102,7 +104,15 @@ fn disk(point: &std::ffi::OsStr) -> u32 {
 
 #[cfg(unix)]
 fn alter(what: snout::protocol::Alter) -> std::io::Result<()> {
-    snout::client::alter(snout::protocol::PIPE, what)
+    snout::client::alter(&pipe(), what)
+}
+
+/// O canal do serviço. Um teste conversa com o serviço dele, e não com o deste computador.
+#[cfg(unix)]
+fn pipe() -> String {
+    let other = std::env::var("SNOUT_CANAL_DO_TESTE").ok();
+    let other = other.filter(|_| cfg!(debug_assertions));
+    other.unwrap_or_else(|| snout::protocol::PIPE.to_owned())
 }
 
 #[cfg(unix)]
@@ -111,7 +121,7 @@ fn disks() -> std::io::Result<()> {
     use std::io::Write;
     let mounts = Mounts::read(&std::fs::read("/proc/self/mountinfo")?);
     // Sem o serviço ainda dá para dizer quais são.
-    let known = snout::client::disks(snout::protocol::PIPE).unwrap_or_default();
+    let known = snout::client::disks(&pipe()).unwrap_or_default();
     let mut out = std::io::stdout().lock();
     for mount in mounts.used {
         let mut known = known.iter();

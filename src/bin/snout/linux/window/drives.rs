@@ -201,7 +201,14 @@ impl Window {
                 }));
                 self.tell_drives(t.drives_by_hand.to_owned(), true);
             }
-            Ended::Failed(number) => self.tell_drives(actions::reason(number, ""), true),
+            Ended::Failed(number) => {
+                let line = match number {
+                    // Não há ninguém no canal do serviço.
+                    libc::ENOENT | libc::ECONNREFUSED => t.offline.to_owned(),
+                    number => actions::reason(number, ""),
+                };
+                self.tell_drives(line, true);
+            }
         }
         self.check_drives();
         self.recheck = Some(Instant::now());

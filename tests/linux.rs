@@ -403,6 +403,28 @@ fn terminal_responde_com_o_que_ha_na_pasta() {
     assert_eq!(place.ask(&["não existe", "-no-result-error"]).0, 9);
 }
 
+/// A janela só sabe por que um disco não saiu pelo número com que este programa termina.
+#[test]
+fn pedido_que_nao_deu_certo_diz_o_motivo_no_numero() {
+    let place = Place::new("motivo");
+    let ask = |words: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_snout-service"));
+        command
+            .args(words)
+            .env("SNOUT_CANAL_DO_TESTE", place.socket());
+        command.output().unwrap().status.code().unwrap()
+    };
+    let wrong = ["leave-out", "/pasta que não existe"];
+    assert_eq!(ask(&wrong), libc::ENOENT, "não há serviço");
+    place.serve();
+    place.agree("primeira leitura");
+    // SAFETY: a chamada não recebe nada.
+    let is_admin = unsafe { libc::geteuid() } == 0;
+    let denied = if is_admin { libc::ENODEV } else { libc::EACCES };
+    assert_eq!(ask(&wrong), denied);
+    assert_eq!(ask(&["disks"]), 0);
+}
+
 /// Uma lista feita aqui volta igual, sem o serviço e sem os arquivos.
 #[test]
 fn lista_guardada_abre_no_terminal_e_para_a_janela() {
