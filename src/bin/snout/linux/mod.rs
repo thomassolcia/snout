@@ -47,6 +47,7 @@ mod wire;
 mod work;
 mod x11;
 
+use crate::asked;
 use desk::Desk;
 use outside::Outside;
 use screen::{News, Post, Screen};
@@ -54,12 +55,12 @@ use settings::Settings;
 use snout::client::Client;
 use snout::process::myself;
 use snout::protocol::PIPE;
-use snout::{shelf, sieve, web};
+use snout::{command, shelf, sieve, web};
 use std::io;
 use std::os::fd::RawFd;
 use voice::Voice;
 use watch::Watch;
-use window::{Window, Wish};
+use window::{Listed, Window, Wish};
 
 /// O nome do Snout para o resto da área de trabalho. É também o do arquivo que o põe no menu de programas, e é por ele que a janela ganha o ícone.
 const APP: &str = "io.github.thomassolcia.Snout";
@@ -119,6 +120,7 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
             let post = post.clone();
             std::thread::spawn(move || post.send(News::Altered(drives::alter(what))));
         }
+        Wish::List(path) => actions::show_list(&path, post),
         Wish::Latest(ask) => {
             let post = post.clone();
             std::thread::spawn(move || {
@@ -213,12 +215,30 @@ pub fn run() -> io::Result<()> {
     let settings = Settings::load(&home);
     let mut screen = connect(&post, &settings)?;
     let screen = &mut *screen;
+    // Uma opção que ele não conhece não pode impedir a janela de abrir.
+    let words = std::env::args_os().skip(1);
+    let words = words.map(|word| word.to_string_lossy().into_owned());
+    let mut asked = command::read_args(words).unwrap_or_default();
+    let path = asked::list(&mut asked);
+    let list = path.as_deref().map(Listed::open);
+    let (list, trouble) = match list.transpose() {
+        Ok(list) => (list, None),
+        Err(error) => (None, Some(error)),
+    };
     let bell = post.clone();
-    let client = Client::start(pipe(), move || bell.ring());
+    let at = list.as_ref().map_or_else(pipe, |list| list.pipe.clone());
+    let client = Client::start(at, move || bell.ring());
     let mut window = Window::new(client, post.clone(), home, settings)?;
-    let mut watch = Watch::default();
     window.pipe = pipe();
-    window.desk = Desk::open();
+    window.desk = Desk::open(list.is_none());
+    if let Some(list) = list {
+        window = window.of_list(list);
+    }
+    window.begin(asked);
+    if let (Some(path), Some(error)) = (&path, &trouble) {
+        window.tell_unlisted(path, error);
+    }
+    let mut watch = Watch::default();
     if needs_waiter && let Some(desk) = &mut window.desk {
         desk.seek_waiter();
     }

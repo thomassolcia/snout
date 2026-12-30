@@ -5,7 +5,6 @@
 #[cfg(windows)]
 mod actions;
 mod arrange;
-#[cfg(windows)]
 mod asked;
 mod batch;
 mod branches;

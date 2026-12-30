@@ -50,6 +50,8 @@ pub enum Errand {
     LeaveOut,
     /// Onde salvar a lista. Aqui o que se escolhe é um arquivo.
     Save(Box<Parcel>),
+    /// Qual lista guardada abrir.
+    List,
 }
 
 impl Errand {
@@ -75,6 +77,7 @@ impl Errand {
                 let many = items(parcel.count.into());
                 (t.export_title.replace('*', &many), t.export_go)
             }
+            Self::List => (t.open_list_title.to_owned(), t.web_go),
         }
     }
 }
@@ -124,11 +127,12 @@ pub struct Desk {
 
 impl Desk {
     /// Pergunta o tema já na entrada, e fica ouvindo as mudanças dele.
-    pub fn open() -> Option<Self> {
-        Self::over(Bus::session().ok()?)
+    /// Só a janela da busca no computador atende quem chama o Snout de fora.
+    pub fn open(is_called: bool) -> Option<Self> {
+        Self::over(Bus::session().ok()?, is_called)
     }
 
-    fn over(mut bus: Bus) -> Option<Self> {
+    fn over(mut bus: Bus, is_called: bool) -> Option<Self> {
         let mut waits = HashMap::new();
         let ask = vec![LOOKS.into(), SCHEME.into()];
         waits.insert(bus.call(PORTAL, "Read", ask).ok()?, Wait::Scheme);
@@ -149,7 +153,9 @@ impl Desk {
         );
         bus.follow(&rule).ok()?;
         // Quem pede uma janela fala com a mais antiga. Quando ela fecha, a seguinte da fila herda o nome.
-        bus.own(APP, 0).ok()?;
+        if is_called {
+            bus.own(APP, 0).ok()?;
+        }
         bus.follow(&format!(
             "type='signal',interface='{APP_FACE}',member='{QUIT}'"
         ))
@@ -264,8 +270,18 @@ impl Desk {
                     options([token, accept, folder, name, ("filters", all)]),
                 )
             }
+            Errand::List => {
+                // Quem compara o nome liga para as maiúsculas, e uma lista do Windows pode vir com elas.
+                let lists = named(text().list_types, "*.[eE][fF][uU]");
+                let only = Value::List(lists.kind(), vec![lists]);
+                (
+                    "OpenFile",
+                    options([token, accept, folder, ("filters", only)]),
+                )
+            }
             _ => {
                 let only = ("directory", Value::Bool(true));
+
                 ("OpenFile", options([token, accept, folder, only]))
             }
         };
@@ -377,7 +393,11 @@ pub fn file_name() -> String {
 /// Um tipo de arquivo, como a tela de salvar o espera: o nome e os jeitos de reconhecer, em que zero é pelo nome do arquivo.
 fn filter(format: Format) -> Value {
     let (extension, label) = format.words(text());
-    let by_name = Value::Group(vec![Value::Uint(0), format!("*.{extension}").into()]);
+    named(label, &format!("*.{extension}"))
+}
+
+fn named(label: &str, names: &str) -> Value {
+    let by_name = Value::Group(vec![Value::Uint(0), names.into()]);
     Value::Group(vec![
         label.into(),
         Value::List("(us)".to_owned(), vec![by_name]),
@@ -424,7 +444,7 @@ mod tests {
     #[test]
     fn janela_atende_quem_a_chama_e_recusa_o_resto() {
         let (bus, other) = Bus::pipe();
-        let mut desk = Desk::over(bus).unwrap();
+        let mut desk = Desk::over(bus, true).unwrap();
         let mut system = Bus::over(other);
         system.read().unwrap();
         let place = (APP, super::super::APP_PATH, "org.freedesktop.Application");
@@ -442,7 +462,7 @@ mod tests {
     #[test]
     fn pasta_e_pedida_ao_sistema_e_volta_como_caminho() {
         let (bus, other) = Bus::pipe();
-        let mut desk = Desk::over(bus).unwrap();
+        let mut desk = Desk::over(bus, true).unwrap();
         let mut system = Bus::over(other);
         system.read().unwrap();
         let errand = |is_move| Errand::Carry {
@@ -503,9 +523,30 @@ mod tests {
     }
 
     #[test]
+    fn lista_e_um_arquivo_que_ja_existe() {
+        let (bus, other) = Bus::pipe();
+        let mut desk = Desk::over(bus, false).unwrap();
+        let mut system = Bus::over(other);
+        // A janela de uma lista não é a que aparece quando alguém chama o Snout de fora.
+        let asked = system.read().unwrap();
+        assert!(!asked.iter().any(|one| one.member == "RequestName"));
+        let (title, label) = Errand::List.words();
+        let told = desk.seek([&title, label], Path::new("/casa"), Errand::List);
+        assert_eq!(told, None);
+        let asked = system.read().unwrap().pop().unwrap();
+        assert_eq!((&*asked.member, asked.text(1)), ("OpenFile", &*title));
+        let how = &asked.body[2];
+        assert_eq!(how.get("directory"), None);
+        let filters = how.get("filters").unwrap().list();
+        assert_eq!(filters.len(), 1);
+        let pattern = &filters[0].list()[1].list()[0].list()[1];
+        assert_eq!(pattern.text(), Some("*.[eE][fF][uU]"));
+    }
+
+    #[test]
     fn arquivo_e_pedido_com_o_nome_e_os_tipos() {
         let (bus, other) = Bus::pipe();
-        let mut desk = Desk::over(bus).unwrap();
+        let mut desk = Desk::over(bus, true).unwrap();
         let mut system = Bus::over(other);
         system.read().unwrap();
         let parcel = |format| {
@@ -562,7 +603,7 @@ mod tests {
     #[test]
     fn leitor_de_tela_pode_chegar_e_ir_embora_a_qualquer_hora() {
         let (bus, other) = Bus::pipe();
-        let mut desk = Desk::over(bus).unwrap();
+        let mut desk = Desk::over(bus, true).unwrap();
         let mut system = Bus::over(other);
         let asked = system.read().unwrap();
         let find = |all: &[Message], member: &str| {

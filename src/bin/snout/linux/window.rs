@@ -19,6 +19,7 @@ mod options;
 mod organize;
 pub mod pane;
 mod pull;
+mod saved;
 mod shortcuts;
 mod tabs;
 #[cfg(test)]
@@ -68,6 +69,7 @@ use naming::Naming;
 pub use organize::Shown;
 use pane::Pane;
 use pull::Pull;
+pub use saved::Listed;
 pub use shortcuts::Board;
 use snout::calendar::{Calendar, Habits};
 use snout::client::{Client, Status, View};
@@ -135,6 +137,8 @@ pub enum Wish {
     /// Pergunta ao serviço como os discos estão, e pede ao administrador que mude isso.
     Drives,
     Alter(Alter),
+    /// Abrir esta lista guardada noutra janela.
+    List(PathBuf),
 }
 
 /// Quem recebe as teclas.
@@ -222,6 +226,8 @@ pub struct Window {
     client: Client,
     /// Por onde quem trabalha fora da janela fala com o serviço.
     pub pipe: String,
+    /// A lista guardada que esta janela mostra, se ela não for a da busca no computador.
+    saved: Option<Listed>,
     /// Onde ficam as preferências.
     home: String,
     pub letters: RefCell<Letters>,
@@ -337,6 +343,7 @@ impl State for Window {
     fn state(&self, command: Command) -> (bool, bool) {
         let settings = &self.settings;
         match command {
+            _ if !self.suits(command) => (false, false),
             // Da raiz não se muda nada.
             Command::Act(Action::Rename | Action::Cut | Action::Delete | Action::Erase) => {
                 let can = self.one().is_none_or(actions::can_change);
@@ -445,6 +452,7 @@ impl Window {
             post,
             client,
             pipe: PIPE.to_owned(),
+            saved: None,
             letters: RefCell::new(Letters::open(FONTS)?),
             keys: Keys::new(),
             tastes: Tastes::load(&home),
@@ -541,11 +549,14 @@ impl Window {
             let left = self.trail.typed(&text, self.has_results(), Instant::now());
             self.remember(left);
             self.asked.clone_from(&text);
-            self.wishes.push_back(Wish::Title(caption(&text)));
+            self.wishes.push_back(Wish::Title(self.caption()));
         }
         self.check_star();
         // Outra janela pode ter mudado a lista. A que não deu para ler não solta as pastas que já estavam de fora.
-        if let Ok(without) = lists::excluded(&self.home) {
+        // Uma lista guardada mostra tudo o que há nela.
+        if self.saved.is_some() {
+            self.without.clear();
+        } else if let Ok(without) = lists::excluded(&self.home) {
             self.without = without;
         }
         // Quem estava lendo os arquivos da busca anterior para aqui.
@@ -580,10 +591,6 @@ impl Window {
         self.pull = None;
         self.is_dirty = true;
         self.follow_folders();
-    }
-
-    pub fn caption(&self) -> String {
-        caption(&self.asked)
     }
 
     fn remember(&mut self, search: Option<String>) {
@@ -730,6 +737,7 @@ impl Window {
         match self.view.status {
             Status::Starting => String::new(),
             Status::Offline => t.offline.to_owned(),
+            Status::Busy if self.saved.is_some() => t.list_busy.to_owned(),
             Status::Busy => t.busy.to_owned(),
             Status::Ready if self.view.serial != self.serial => String::new(),
             Status::Ready if self.is_idle() => t.idle.to_owned(),
@@ -769,10 +777,10 @@ impl Window {
             Status::Ready if self.is_idle() => self.explanation(),
             Status::Ready => {
                 let line = line::summary(view.total, view.space);
-                match self.reading() {
+                self.about_list(match self.reading() {
                     Some(now) => format!("{now} · {line}"),
                     None => line + &self.left_unread().unwrap_or_default(),
-                }
+                })
             }
             _ => String::new(),
         }
@@ -1093,6 +1101,7 @@ impl Window {
             Command::Halt => self.halt(),
             Command::Export => self.export(),
             Command::StopExport => self.stop_exporting(),
+            Command::OpenList => self.ask_folder(Errand::List),
             Command::SelectAll | Command::Invert => {
                 // Com uma busca a caminho, o que está na tela ainda é da anterior.
                 if self.view.total > 0 && self.view.serial == self.serial {

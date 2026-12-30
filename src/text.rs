@@ -266,6 +266,7 @@ pub struct Text {
     pub list_types: &'static str,
     pub list_failed: &'static str,
     pub list_wrong: &'static str,
+    pub list_missing: &'static str,
     /// O que uma lista guardada diz no lugar do que se diz do computador: na dica do campo, enquanto é lida e no rodapé, com a data dela.
     pub list_hint: &'static str,
     pub list_busy: &'static str,
@@ -904,6 +905,7 @@ serviço do Snout não está rodando.
     list_types: "Lista de arquivos",
     list_failed: "A lista não foi aberta",
     list_wrong: "“*” não é uma lista de arquivos do Snout nem do Everything.",
+    list_missing: "Este arquivo não existe.",
     list_hint: "Buscar em *",
     list_busy: "Lendo a lista…",
     list_of: "Lista guardada em *",
@@ -1712,6 +1714,7 @@ request and 8 if the Snout service is not running.
     list_types: "File list",
     list_failed: "The list was not opened",
     list_wrong: "“*” is not a file list from Snout or Everything.",
+    list_missing: "This file doesn't exist.",
     list_hint: "Search in *",
     list_busy: "Reading the list…",
     list_of: "List saved on *",

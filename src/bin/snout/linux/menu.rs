@@ -115,6 +115,8 @@ pub enum Command {
     /// Guarda a lista num arquivo, e larga no meio a que está lendo colunas.
     Export,
     StopExport,
+    /// Mostra uma lista guardada.
+    OpenList,
     Exit,
     /// O que se faz com o texto do campo.
     Type(Typing),
@@ -187,6 +189,7 @@ const FILE: &[Entry] = &[
     Sub(Sub::Windows),
     Item(Export),
     Item(StopExport),
+    Item(OpenList),
     Line,
     Item(Options),
     Item(Drives),
@@ -485,6 +488,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Tab(how) => t.tabs[how as usize],
         Export => t.export,
         StopExport => t.stop_export,
+        OpenList => t.open_list,
         Exit => t.exit,
         Type(typing) => match typing {
             Typing::Undo => t.undo,
@@ -666,6 +670,7 @@ fn symbol(command: Command) -> u16 {
         Tab(Tabbing::Previous) => sign::BACK,
         Export => sign::EXPORT,
         StopExport => sign::STOP,
+        OpenList => sign::SAVED,
         Exit => sign::EXIT,
         Type(typing) => match typing {
             Typing::Undo => sign::UNDO,

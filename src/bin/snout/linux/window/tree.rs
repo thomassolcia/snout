@@ -245,7 +245,7 @@ impl Window {
         }
         self.tree_of_tabs(&mut tree);
         let area = self.real(p.field);
-        let field = tree.put(WINDOW, FIELD, Role::Field, t.hint, area);
+        let field = tree.put(WINDOW, FIELD, Role::Field, &self.hint(), area);
         field.states |= is::FOCUSABLE | is::EDITABLE | is::SINGLE_LINE;
         field.touch = Some(Touch::Press(super::Spot::Field));
         tree.typed = tree.nodes.len() - 1;

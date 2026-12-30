@@ -546,7 +546,7 @@ impl Window {
         if self.field.text.is_empty() {
             // O cursor fica antes da dica, e não em cima da primeira letra dela.
             let left = places.typed.x as f32 + (b.hair() + b.px(THICK)) as f32;
-            let run = b.letters.measure(text().hint, size);
+            let run = b.letters.measure(&self.hint(), size);
             b.letters
                 .draw(&mut b.canvas, &run, size, (left, base), |_| p.muted);
         }

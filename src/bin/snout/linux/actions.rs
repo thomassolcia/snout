@@ -504,6 +504,20 @@ pub fn another(post: &Post) {
     }
 }
 
+/// Abre outra janela com esta lista guardada.
+pub fn show_list(path: &Path, post: &Post) {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy().into_owned();
+    let is_open = super::myself().is_some_and(|program| {
+        let mut command = Command::new(program);
+        command.arg("-filelist").arg(path);
+        launch(command, post, name.clone()).is_ok()
+    });
+    if !is_open {
+        post.send(News::Unopened(name));
+    }
+}
+
 /// O que se sabe de um item, para quem não tem um gerenciador de arquivos que mostre isso.
 pub fn about(row: &Row) -> String {
     let columns = (1..COLUMNS).map(|at| (line::title(at), line::cell(row, at)));

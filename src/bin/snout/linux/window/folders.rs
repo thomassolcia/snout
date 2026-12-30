@@ -245,7 +245,7 @@ impl Folders {
 impl Window {
     /// Abre ou fecha o painel, conforme o que a pessoa escolheu.
     pub(super) fn show_folders(&mut self) {
-        let is_on = self.tastes.has(Taste::Folders);
+        let is_on = self.tastes.has(Taste::Folders) && self.suits(Command::Taste(Taste::Folders));
         if is_on == self.folders.is_some() {
             return;
         }

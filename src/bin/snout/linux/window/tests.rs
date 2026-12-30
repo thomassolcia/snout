@@ -23,6 +23,7 @@ mod options;
 mod organize;
 mod pane;
 mod pull;
+mod saved;
 mod shortcuts;
 mod tabs;
 mod without;

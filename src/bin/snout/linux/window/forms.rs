@@ -46,6 +46,15 @@ fn typed_file(text: &str) -> Option<PathBuf> {
     Some(typed_path(text)).filter(|path| export::suits(path))
 }
 
+/// O que serve de resposta a este pedido.
+fn typed_for(errand: &Errand, text: &str) -> Option<PathBuf> {
+    match errand {
+        Errand::Save(_) => typed_file(text),
+        Errand::List => Some(typed_path(text)).filter(|path| path.is_absolute() && path.is_file()),
+        Errand::Carry { .. } | Errand::LeaveOut => typed_folder(text),
+    }
+}
+
 /// Quais programas têm o que se escreveu no nome, sem ligar para maiúsculas nem acentos.
 fn matching(all: &[Program], text: &str) -> Vec<usize> {
     let wanted = folded(text.trim().as_bytes());
@@ -95,11 +104,17 @@ impl Window {
                 };
                 form.news = (line.to_owned(), !line.is_empty());
             }
-            Purpose::Into(_) => {
-                let is_empty = form.text(0).trim().is_empty();
-                form.can = typed_folder(form.text(0)).is_some();
-                let is_wrong = !form.can && !is_empty;
-                let line = if is_wrong { text().folder_wrong } else { "" };
+            Purpose::Into(errand) => {
+                let (t, written) = (text(), form.text(0));
+                let can = typed_for(errand, written).is_some();
+                let (is_ended, line) = match errand {
+                    // Quem ainda está numa pasta só não acabou de escrever.
+                    Errand::List => (!typed_path(written).is_dir(), t.list_missing),
+                    _ => (true, t.folder_wrong),
+                };
+                let is_wrong = !can && !written.trim().is_empty() && is_ended;
+                let line = if is_wrong { line } else { "" };
+                form.can = can;
                 form.news = (line.to_owned(), is_wrong);
             }
             Purpose::With { all, .. } => {
@@ -208,11 +223,7 @@ impl Window {
         let [written, second] = [0, 1].map(|at| form.text(at).to_owned());
         match form.purpose {
             Purpose::Into(errand) => {
-                let found = match errand {
-                    Errand::Save(_) => typed_file(&written),
-                    _ => typed_folder(&written),
-                };
-                if let Some(folder) = found {
+                if let Some(folder) = typed_for(&errand, &written) {
                     self.found_folder(errand, folder);
                 }
             }
@@ -486,7 +497,7 @@ impl Window {
     /// Onde a escolha começa: na pasta da vez anterior, se ela ainda existir.
     fn first_folder(&self, errand: &Errand) -> PathBuf {
         let last = match errand {
-            Errand::Save(_) => &self.list_folder,
+            Errand::Save(_) | Errand::List => &self.list_folder,
             _ => &self.last_folder,
         };
         let last = last.clone().filter(|folder| folder.is_dir());
@@ -501,6 +512,8 @@ impl Window {
         let mut name = t.folder;
         if let Errand::Save(_) = errand {
             start.push(desk::file_name());
+        }
+        if let Errand::Save(_) | Errand::List = errand {
             name = t.export_file;
         }
         let start = line::shown(std::os::unix::ffi::OsStrExt::as_bytes(start.as_os_str()));
@@ -525,6 +538,7 @@ impl Window {
         match errand {
             Errand::LeaveOut => self.leave_out(&folder),
             Errand::Save(parcel) => self.save_list(*parcel, folder),
+            Errand::List => self.open_list(folder),
             Errand::Carry { rows, is_move } => {
                 self.last_folder = Some(folder.clone());
                 let rows = actions::outermost(&rows).into_iter().cloned().collect();
