@@ -46,7 +46,7 @@ impl System for Fake {
     }
 
     fn silent(&self) -> Vec<Vec<u8>> {
-        self.world().silent.iter().cloned().collect()
+        self.world().silent.to_vec()
     }
 
     fn mail(&mut self, notes: &mut Vec<Note>) -> io::Result<Mail> {

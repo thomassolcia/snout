@@ -4,7 +4,7 @@
 
 use super::mounts::is_within;
 use super::trail::{Disk, Note, Trail, build};
-use super::walk::Walk;
+use super::walk::{Over, Walk};
 use crate::calendar;
 use crate::catalog::Catalog;
 use crate::index::VolumeInfo;
@@ -145,7 +145,7 @@ impl<S: System> Tree<S> {
                     result = result.and(it);
                 }
                 Ok(None) => break,
-                Err(()) => {
+                Err(Over) => {
                     let (path, cost) = (path.clone(), walk.started().elapsed());
                     if path == [BYTE] {
                         (self.log)(&format!("index compared with the disks in {cost:.1?}"));

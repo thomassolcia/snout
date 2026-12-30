@@ -870,6 +870,8 @@ impl Session {
 
     fn answer<S: Source>(&mut self, engine: &Engine<S>, request: Request) -> Reply {
         match (request.ask, self.owner) {
+            // No Linux o índice é uma árvore só, e uma pasta de rede de alguém não caberia nela.
+            (Ask::Shared { .. } | Ask::Share { .. }, _) if cfg!(unix) => Reply::Gone,
             (Ask::Shared { .. } | Ask::Share { .. }, None) => Reply::Gone,
             (
                 Ask::Shared {

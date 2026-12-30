@@ -6,7 +6,6 @@ use crate::build::{Builder, Data, EPOCH, Entry, Moment};
 use crate::calendar::{self, Calendar, Day, Habits};
 use crate::catalog::{Catalog, Fresh, State};
 use crate::changes::News;
-#[cfg(windows)]
 use crate::chosen::{Chosen, Selection};
 use crate::fold::{cmp_names, folded};
 use crate::how::{Manner, Manners};
@@ -34,7 +33,6 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as Atomic};
 use std::sync::{Arc, Mutex};
-#[cfg(windows)]
 use std::time::{Duration, Instant};
 
 /// A busca de verdade, com o texto dela passado para o sistema em que o teste roda.
@@ -3288,20 +3286,17 @@ const LOOKING_AROUND: [(&str, bool); 22] = [
 ];
 
 /// Uma janela ligada ao serviço por um canal de verdade.
-#[cfg(windows)]
 struct Window {
-    stream: std::fs::File,
+    stream: crate::pipe::Stream,
     /// A lista da última resposta.
     list: u64,
 }
 
-#[cfg(windows)]
 fn refresh() -> Ask {
     Ask::Refresh(Selection::default())
 }
 
 /// O caminho e o resto, no formato da listagem direta do disco.
-#[cfg(windows)]
 fn plain(r: &crate::protocol::Row) -> Row {
     let path = back(r.path());
     // Estes discos têm um nome, e a raiz do Linux não.
@@ -3321,7 +3316,6 @@ fn plain(r: &crate::protocol::Row) -> Row {
     (path, r.is_dir, r.size, r.modified, rest)
 }
 
-#[cfg(windows)]
 impl Window {
     fn ask(&mut self, ask: Ask, first: u32, count: u32) -> Reply {
         let reply = self.ask_in(self.list, ask, first, count);
@@ -3399,11 +3393,20 @@ impl Window {
     }
 }
 
-#[cfg(windows)]
+/// O nome de um canal só deste teste.
+fn channel(index: &Path) -> String {
+    let name = index.file_name().unwrap().to_str().unwrap();
+    if cfg!(windows) {
+        format!(r"\\.\pipe\{name}")
+    } else {
+        index.with_extension("sock").to_str().unwrap().to_owned()
+    }
+}
+
 fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -> Window)) {
     let disks = Disks::new(seed);
     let path = temp_index();
-    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let name = channel(&path);
     let engine: &'static Engine<Disks> =
         Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
@@ -3421,7 +3424,6 @@ fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -
     std::fs::remove_file(path).ok();
 }
 
-#[cfg(windows)]
 #[test]
 fn janela_ve_o_disco_pelo_servico() {
     with_service(77, |engine, disks, open| {
@@ -3516,7 +3518,6 @@ fn janela_ve_o_disco_pelo_servico() {
 }
 
 /// Quem exporta passa pela lista inteira, na ordem da tela, sem repetir nem pular ninguém.
-#[cfg(windows)]
 #[test]
 fn lista_inteira_sai_em_pedacos() {
     use crate::client::each_piece;
@@ -3557,7 +3558,6 @@ fn lista_inteira_sai_em_pedacos() {
 }
 
 /// Com a numeração trocada no meio do caminho, continuar poria no arquivo itens que não são os da lista.
-#[cfg(windows)]
 #[test]
 fn lista_que_deixa_de_existir_no_meio_e_um_erro() {
     use crate::client::each_piece;
@@ -3578,7 +3578,6 @@ fn lista_que_deixa_de_existir_no_meio_e_um_erro() {
     });
 }
 
-#[cfg(windows)]
 #[test]
 fn mudanca_no_disco_chega_a_janela_parada() {
     with_service(78, |engine, disks, open| {
@@ -3599,7 +3598,6 @@ fn mudanca_no_disco_chega_a_janela_parada() {
 }
 
 /// O pior defeito possível aqui seria a escolha passar para outro arquivo sem ninguém ver, e o "Excluir" apagar o errado.
-#[cfg(windows)]
 #[test]
 fn escolha_segue_os_itens_com_o_disco_mudando() {
     let count = std::env::var("SNOUT_SEMENTES").map_or(6, |n| n.parse().unwrap());
@@ -3614,7 +3612,6 @@ fn escolha_segue_os_itens_com_o_disco_mudando() {
     assert!(renamed > 100, "só {renamed} escolhidos trocaram de nome");
 }
 
-#[cfg(windows)]
 fn follow_choice(seed: u64, renamed: &AtomicU32) {
     with_service(seed, |engine, disks, open| {
         engine.tick();
@@ -3769,7 +3766,6 @@ fn follow_choice(seed: u64, renamed: &AtomicU32) {
 }
 
 /// Renomear pelo F2 tirava o item da escolha, porque para o serviço o nome novo era outro item.
-#[cfg(windows)]
 #[test]
 fn renomear_mantem_a_escolha() {
     with_service(85, |engine, disks, open| {
@@ -3836,7 +3832,6 @@ fn renomear_mantem_a_escolha() {
 }
 
 /// O NTFS dá à pasta nova o registro da que acabou de ser apagada. Um arquivo de mesmo nome dentro dela tomava o lugar do escolhido, e o "Excluir" apagaria o errado.
-#[cfg(windows)]
 #[test]
 fn escolha_nao_passa_para_a_pasta_que_herdou_o_registro() {
     with_service(89, |engine, disks, open| {
@@ -3892,7 +3887,6 @@ fn escolha_nao_passa_para_a_pasta_que_herdou_o_registro() {
 }
 
 /// Gravar o índice troca a numeração dos itens, então espera um pouco por quem está escolhendo.
-#[cfg(windows)]
 #[test]
 fn gravacao_do_indice_espera_a_escolha() {
     with_service(83, |engine, disks, open| {
@@ -3967,7 +3961,6 @@ fn pasta_de_rede_vai_da_janela_para_o_servico() {
 }
 
 /// Quem escolhe os arquivos e só então encaixa o pendrive não pode perder a escolha.
-#[cfg(windows)]
 #[test]
 fn disco_que_chega_espera_a_escolha() {
     with_service(87, |engine, disks, open| {
@@ -4015,7 +4008,6 @@ fn disco_que_chega_espera_a_escolha() {
     });
 }
 
-#[cfg(windows)]
 #[test]
 fn servico_se_recupera_sozinho() {
     with_service(79, |engine, disks, open| {
@@ -4106,7 +4098,6 @@ fn ler_de_novo_nao_espera_o_descanso_da_falha() {
 }
 
 /// Espera a tela chegar ao estado pedido, contando com os avisos da thread do cliente.
-#[cfg(windows)]
 fn wait(
     client: &crate::client::Client,
     what: &str,
@@ -4123,14 +4114,13 @@ fn wait(
     }
 }
 
-#[cfg(windows)]
 #[test]
 fn escolha_da_tela_vai_e_volta_do_servico() {
     use crate::client::{Client, Status};
 
     let disks = Disks::new(84);
     let path = temp_index();
-    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let name = channel(&path);
     let engine = Engine::new(path.clone(), disks.clone(), |_| {});
     engine.tick();
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
@@ -4185,7 +4175,6 @@ fn escolha_da_tela_vai_e_volta_do_servico() {
     std::fs::remove_file(path).ok();
 }
 
-#[cfg(windows)]
 #[test]
 fn janela_aguenta_o_servico_cair_e_voltar() {
     use crate::client::{Client, Status};
@@ -4193,7 +4182,7 @@ fn janela_aguenta_o_servico_cair_e_voltar() {
 
     let disks = Disks::new(82);
     let path = temp_index();
-    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let name = channel(&path);
     let engine = Engine::new(path.clone(), disks.clone(), |_| {});
     let notices = Arc::new(AtomicU32::new(0));
     let count = notices.clone();
@@ -4257,18 +4246,15 @@ fn janela_aguenta_o_servico_cair_e_voltar() {
 }
 
 /// O que a janela diria de um arquivo depois de olhar dentro dele.
-#[cfg(windows)]
 fn is_wanted(path: &str) -> bool {
     path.bytes().map(u32::from).sum::<u32>() % 3 != 0
 }
 
-#[cfg(windows)]
 fn places_of(rows: &[Row], from: impl IntoIterator<Item = u32>) -> Vec<u32> {
     let is_in = |at: &u32| is_wanted(&rows[*at as usize].0);
     from.into_iter().filter(is_in).collect()
 }
 
-#[cfg(windows)]
 impl Window {
     /// Dita uma lista em pedaços de cinco posições.
     fn keep(&mut self, list: u64, places: &[u32], how: &Keep) -> Reply {
@@ -4309,7 +4295,6 @@ impl Window {
     }
 }
 
-#[cfg(windows)]
 #[test]
 fn lista_ditada_e_uma_lista_como_as_outras() {
     with_service(91, |engine, disks, open| {
@@ -4393,7 +4378,6 @@ fn lista_ditada_e_uma_lista_como_as_outras() {
 }
 
 /// Qualquer programa pode falar com o serviço, e o serviço é de todos.
-#[cfg(windows)]
 #[test]
 fn posicoes_sem_sentido_nao_mudam_a_lista() {
     with_service(92, |engine, _, open| {
@@ -4437,7 +4421,6 @@ fn posicoes_sem_sentido_nao_mudam_a_lista() {
 }
 
 /// Depois de cada mudança no disco, olhar só o que o serviço manda precisa dar no mesmo que olhar tudo de novo.
-#[cfg(windows)]
 #[test]
 fn lista_ditada_acompanha_o_disco() {
     with_service(93, |engine, disks, open| {
@@ -4510,7 +4493,6 @@ fn lista_ditada_acompanha_o_disco() {
 }
 
 /// Numa lista só ordenada pela janela, quem chega depois aparece no fim, sem ninguém precisar olhar.
-#[cfg(windows)]
 #[test]
 fn lista_ordenada_pela_janela_acompanha_o_disco() {
     with_service(95, |engine, disks, open| {
@@ -4563,7 +4545,7 @@ fn ajudante_filtra_a_lista_da_janela() {
 
     let disks = Disks::new(94);
     let path = temp_index();
-    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let name = channel(&path);
     let engine: &'static Engine<Disks> =
         Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
     engine.tick();

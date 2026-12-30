@@ -95,6 +95,10 @@ impl Shared {
     }
 }
 
+/// Não há mais nenhuma pasta para ler.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Over;
+
 pub struct Walk {
     shared: Arc<Shared>,
     chunks: Option<Receiver<Chunk>>,
@@ -131,13 +135,13 @@ impl Walk {
         Ok(walk)
     }
 
-    /// A próxima pasta que já foi lida. `None` se ainda não há nenhuma, e um erro se acabou.
-    pub fn try_next(&self) -> Result<Option<Chunk>, ()> {
-        let chunks = self.chunks.as_ref().ok_or(())?;
+    /// A próxima pasta que já foi lida. `None` se ainda não há nenhuma.
+    pub fn try_next(&self) -> Result<Option<Chunk>, Over> {
+        let chunks = self.chunks.as_ref().ok_or(Over)?;
         match chunks.try_recv() {
             Ok(chunk) => Ok(Some(chunk)),
             Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(()),
+            Err(TryRecvError::Disconnected) => Err(Over),
         }
     }
 
@@ -235,6 +239,6 @@ mod tests {
         // E quem espera até o fim sabe que acabou.
         let mut walk = Walk::start(vec![BYTE], 2, || read).unwrap();
         while walk.next().is_some() {}
-        assert_eq!(walk.try_next(), Err(()));
+        assert_eq!(walk.try_next(), Err(Over));
     }
 }

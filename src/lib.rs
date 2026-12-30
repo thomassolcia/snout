@@ -7,11 +7,9 @@ pub mod calendar;
 pub mod catalog;
 pub mod changes;
 pub mod chosen;
-#[cfg(windows)]
 pub mod client;
 #[cfg(windows)]
 pub mod com;
-#[cfg(windows)]
 pub mod command;
 #[cfg(windows)]
 pub mod content;
@@ -20,7 +18,6 @@ pub mod dates;
 pub mod design;
 #[cfg(windows)]
 pub mod disks;
-#[cfg(windows)]
 pub mod efu;
 #[cfg(windows)]
 pub mod explorer;
@@ -37,14 +34,14 @@ pub mod linux;
 pub mod listing;
 #[cfg(windows)]
 pub mod lists;
-#[cfg(windows)]
+#[cfg_attr(not(windows), allow(dead_code, reason = "a peneira é só do Windows"))]
 pub mod local;
 pub mod map;
-#[cfg(windows)]
 pub mod measure;
 pub mod memory;
 pub mod mft;
 pub mod names;
+#[cfg_attr(not(windows), allow(dead_code, reason = "a peneira é só do Windows"))]
 pub mod needle;
 #[cfg(windows)]
 pub mod paint;
@@ -54,11 +51,14 @@ pub mod pattern;
 pub mod phrase;
 #[cfg(windows)]
 pub mod pipe;
+#[cfg(unix)]
+#[path = "linux/pipe.rs"]
+pub mod pipe;
 #[cfg(windows)]
 pub mod prefs;
 #[cfg(windows)]
 pub mod process;
-#[cfg(windows)]
+#[cfg_attr(not(windows), allow(dead_code, reason = "a peneira é só do Windows"))]
 pub mod property;
 pub mod protocol;
 pub mod regex;
@@ -68,7 +68,6 @@ pub mod runs;
 pub mod saved;
 pub mod scan;
 pub mod search;
-#[cfg(windows)]
 pub mod seek;
 pub mod server;
 #[cfg(windows)]
