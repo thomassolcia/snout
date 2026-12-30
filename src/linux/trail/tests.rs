@@ -1,0 +1,583 @@
+//! Um disco de mentira que muda sem parar, com os avisos que o Linux daria, e o catálogo correndo atrás.
+
+use super::*;
+use crate::search::Query;
+use crate::simulation::temp_index;
+use crate::slash::SLASH;
+use std::collections::{BTreeMap, VecDeque};
+
+/// Uma pasta da raiz que faz o papel de um lugar que fica de fora, como `/proc`. Ela aparece, e o que há nela não.
+const OUTSIDE: &str = "fora";
+const ROOT: Key = 0;
+
+#[derive(Clone, Debug)]
+struct Node {
+    parent: Key,
+    name: String,
+    fact: Fact,
+}
+
+struct World {
+    nodes: BTreeMap<Key, Node>,
+    next: Key,
+    clock: u32,
+    seed: u64,
+    notes: Vec<Note>,
+    /// Quantas vezes em mil o disco muda enquanto alguém olha para ele.
+    restless: usize,
+    /// Quantas pastas foram lidas.
+    listed: usize,
+}
+
+impl World {
+    fn new(seed: u64) -> Self {
+        let mut world = Self {
+            nodes: BTreeMap::new(),
+            next: ROOT,
+            clock: 1_000,
+            seed: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+            notes: Vec::new(),
+            restless: 0,
+            listed: 0,
+        };
+        world.make(ROOT, "", true);
+        world.make(ROOT, OUTSIDE, true);
+        world
+    }
+
+    fn random(&mut self, below: usize) -> usize {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        (self.seed >> 11) as usize % below
+    }
+
+    /// O relógio anda devagar, para várias coisas acontecerem no mesmo segundo.
+    fn tick(&mut self) -> u32 {
+        self.clock += (self.random(3) == 0) as u32;
+        self.clock
+    }
+
+    fn note(&mut self, note: Note) {
+        // O sistema junta um aviso com o que já está na fila sobre o mesmo nome, no lugar do primeiro.
+        if let Note::Touched { spot, is_other } = &note {
+            for old in &mut self.notes {
+                if let Note::Touched {
+                    spot: before,
+                    is_other: was_other,
+                } = old
+                    && before == spot
+                {
+                    *was_other |= is_other;
+                    return;
+                }
+            }
+        }
+        self.notes.push(note);
+    }
+
+    fn touch(&mut self, folder: Key, name: &str, is_other: bool) {
+        let name = name.as_bytes().to_vec();
+        let spot = Spot { folder, name };
+        self.note(Note::Touched { spot, is_other });
+    }
+
+    fn make(&mut self, parent: Key, name: &str, is_dir: bool) -> Key {
+        let (at, now) = (self.next, self.tick());
+        self.next += 1;
+        let size = if is_dir { 0 } else { self.random(50) as u64 };
+        let data = Data {
+            size,
+            modified: now,
+            created: at as u32 + 1,
+            ..Data::default()
+        };
+        let node = Node {
+            parent,
+            name: name.to_owned(),
+            fact: Fact { is_dir, data },
+        };
+        self.nodes.insert(at, node);
+        self.stamp(parent);
+        if at != ROOT {
+            self.touch(parent, name, true);
+        }
+        at
+    }
+
+    fn stamp(&mut self, folder: Key) {
+        let now = self.clock;
+        if let Some(node) = self.nodes.get_mut(&folder) {
+            node.fact.data.modified = now;
+        }
+    }
+
+    fn child(&self, folder: Key, name: &[u8]) -> Option<Key> {
+        let is_it = |(at, node): &(&Key, &Node)| {
+            **at != ROOT && node.parent == folder && node.name.as_bytes() == name
+        };
+        self.nodes.iter().find(is_it).map(|(at, _)| *at)
+    }
+
+    fn children(&self, folder: Key) -> Vec<Key> {
+        let all = self.nodes.iter();
+        let all = all.filter(|(at, node)| **at != ROOT && node.parent == folder);
+        all.map(|(at, _)| *at).collect()
+    }
+
+    fn at(&self, path: &[u8]) -> Option<Key> {
+        let mut parts = path.split(|b| *b == BYTE).filter(|p| !p.is_empty());
+        parts.try_fold(ROOT, |folder, name| self.child(folder, name))
+    }
+
+    fn path_of(&self, mut at: Key) -> Option<String> {
+        let mut parts = Vec::new();
+        while at != ROOT {
+            let node = self.nodes.get(&at)?;
+            parts.push(node.name.as_str());
+            at = node.parent;
+        }
+        parts.push("");
+        parts.reverse();
+        Some(parts.join(&SLASH.to_string()))
+    }
+
+    fn is_within(&self, mut at: Key, of: Key) -> bool {
+        while at != of && at != ROOT {
+            at = self.nodes[&at].parent;
+        }
+        at == of
+    }
+
+    fn delete(&mut self, at: Key) {
+        for child in self.children(at) {
+            self.delete(child);
+        }
+        let node = self.nodes.remove(&at).unwrap();
+        self.stamp(node.parent);
+        self.touch(node.parent, &node.name, true);
+    }
+
+    fn pick(&mut self, is_dir: bool) -> Option<Key> {
+        let all = self.nodes.iter().filter(|(_, n)| n.fact.is_dir == is_dir);
+        let all: Vec<Key> = all.map(|(at, _)| *at).collect();
+        (!all.is_empty()).then(|| all[self.random(all.len())])
+    }
+
+    fn change(&mut self) {
+        self.tick();
+        let names = ["a", "b", "c", "d:1", "é"];
+        let name = names[self.random(names.len())];
+        let folder = self.pick(true).unwrap();
+        let taken = self.child(folder, name.as_bytes());
+        let kind = self.random(4) != 0;
+        match self.random(10) {
+            0..3 if taken.is_none() => {
+                let is_dir = self.random(5) < 3;
+                self.make(folder, name, is_dir);
+            }
+            3 | 4 => {
+                let Some(at) = self.pick(false) else { return };
+                let (size, now) = (self.random(90) as u64, self.clock);
+                let node = self.nodes.get_mut(&at).unwrap();
+                (node.fact.data.size, node.fact.data.modified) = (size, now);
+                let (parent, name) = (node.parent, node.name.clone());
+                self.touch(parent, &name, false);
+            }
+            5 => {
+                let Some(at) = self.pick(kind).filter(|at| *at > 1) else {
+                    return;
+                };
+                self.delete(at);
+            }
+            6 => {
+                let attributes = self.random(3) as u32;
+                let node = self.nodes.get_mut(&folder).unwrap();
+                node.fact.data.attributes = attributes;
+                self.touch(folder, ".", false);
+            }
+            _ => {
+                let Some(at) = self.pick(kind).filter(|at| *at > 1) else {
+                    return;
+                };
+                self.rename(at, folder, name, taken);
+            }
+        }
+    }
+
+    fn rename(&mut self, at: Key, folder: Key, name: &str, taken: Option<Key>) {
+        if taken == Some(at) || self.is_within(folder, at) {
+            return;
+        }
+        if let Some(taken) = taken {
+            // Só um arquivo passa por cima de um arquivo, e uma pasta por cima de uma vazia.
+            let is_same = self.nodes[&taken].fact.is_dir == self.nodes[&at].fact.is_dir;
+            if taken <= 1 || !is_same || !self.children(taken).is_empty() {
+                return;
+            }
+            self.nodes.remove(&taken);
+        }
+        let node = self.nodes.get_mut(&at).unwrap();
+        let from = Spot {
+            folder: std::mem::replace(&mut node.parent, folder),
+            name: std::mem::replace(&mut node.name, name.to_owned()).into_bytes(),
+        };
+        let to = Spot {
+            folder,
+            name: name.as_bytes().to_vec(),
+        };
+        self.stamp(from.folder);
+        self.stamp(folder);
+        self.note(Note::Renamed { from, to });
+    }
+
+    fn stir(&mut self) {
+        if self.random(1000) < self.restless {
+            self.change();
+        }
+    }
+
+    fn is_shown(&self, at: Key) -> bool {
+        at == 1 || !self.is_within(at, 1)
+    }
+
+    fn size(&self, at: Key) -> u64 {
+        let own = self.nodes[&at].fact.data.size;
+        let inside = self.children(at).into_iter();
+        let inside = inside.filter(|at| self.is_shown(*at));
+        own + inside.map(|at| self.size(at)).sum::<u64>()
+    }
+
+    /// O que uma busca vazia precisa mostrar.
+    fn rows(&self) -> Vec<(String, bool, Data)> {
+        let shown = self.nodes.iter().filter(|(at, _)| self.is_shown(**at));
+        let row = |(at, node): (&Key, &Node)| {
+            let mut data = node.fact.data;
+            data.size = self.size(*at);
+            if *at == 1 {
+                // Do que está de fora não vem aviso, e esta data muda com o que há lá dentro.
+                data.modified = 0;
+            }
+            (self.path_of(*at).unwrap(), node.fact.is_dir, data)
+        };
+        let mut rows: Vec<_> = shown.map(row).collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows
+    }
+}
+
+impl Disk for World {
+    fn path(&mut self, folder: Key) -> Option<Vec<u8>> {
+        self.stir();
+        let path = self.path_of(folder)?;
+        Some(if path.is_empty() {
+            vec![BYTE]
+        } else {
+            path.into_bytes()
+        })
+    }
+
+    fn stat(&mut self, path: &[u8]) -> io::Result<Option<Fact>> {
+        self.stir();
+        Ok(self.at(path).map(|at| self.nodes[&at].fact))
+    }
+
+    fn list(&mut self, path: &[u8]) -> io::Result<(Fact, Listing)> {
+        self.stir();
+        self.listed += 1;
+        let folder = self.at(path).filter(|at| self.nodes[at].fact.is_dir);
+        let folder = folder.ok_or(io::ErrorKind::NotFound)?;
+        let mut out = Listing::default();
+        if self.is_shown(folder) && folder != 1 {
+            for at in self.children(folder) {
+                let node = &self.nodes[&at];
+                out.push(crate::listing::Item {
+                    parent: 0,
+                    is_dir: node.fact.is_dir,
+                    data: node.fact.data,
+                    name: node.name.as_bytes(),
+                });
+            }
+        }
+        Ok((self.nodes[&folder].fact, out))
+    }
+
+    fn is_left_out(&self, path: &[u8]) -> bool {
+        path.starts_with(format!("{SLASH}{OUTSIDE}{SLASH}").as_bytes())
+    }
+}
+
+/// Quem percorre o disco por fora, com as leituras chegando depois de feitas.
+struct Walk {
+    work: Vec<(u32, Vec<u8>)>,
+    next: u32,
+    chunks: VecDeque<Chunk>,
+}
+
+impl Walk {
+    fn new(path: Vec<u8>) -> Self {
+        Self {
+            work: vec![(0, path)],
+            next: 1,
+            chunks: VecDeque::new(),
+        }
+    }
+
+    fn step(&mut self, world: &mut World) -> bool {
+        if self.work.is_empty() {
+            return false;
+        }
+        let at = world.random(self.work.len());
+        let (number, path) = self.work.swap_remove(at);
+        let first = self.next;
+        let read = world.list(&path).ok();
+        let items = read.iter().flat_map(|read| read.1.items());
+        for item in items.filter(|item| item.is_dir) {
+            self.work.push((self.next, join(&path, item.name)));
+            self.next += 1;
+        }
+        let chunk = Chunk {
+            number,
+            first,
+            read,
+        };
+        self.chunks.push_back(chunk);
+        true
+    }
+}
+
+fn all(world: &mut World) -> Vec<Chunk> {
+    let mut walk = Walk::new(vec![BYTE]);
+    while walk.step(world) {}
+    walk.chunks.into()
+}
+
+fn rows(catalog: &Catalog) -> Vec<(String, bool, Data)> {
+    let row = |item: u32| {
+        let path = String::from_utf8(catalog.path(item)).unwrap();
+        let is_outside = path == format!("{SLASH}{OUTSIDE}");
+        let facts = catalog.facts(item);
+        let data = Data {
+            seen: 0,
+            modified: if is_outside { 0 } else { facts.modified },
+            ..facts
+        };
+        (path, catalog.is_dir(item), data)
+    };
+    let hits = catalog.search(&Query::parse(""));
+    let mut rows: Vec<_> = hits.page(0..usize::MAX).into_iter().map(row).collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
+}
+
+/// O que faz o papel do serviço: o catálogo, a fila e a leitura em andamento.
+struct Service {
+    catalog: Option<Catalog>,
+    trail: Trail,
+    walk: Option<Walk>,
+    index: std::path::PathBuf,
+}
+
+impl Service {
+    fn new(world: &mut World) -> Self {
+        let index = temp_index();
+        world.notes.clear();
+        let chunks = all(world);
+        let root = world.nodes[&ROOT].fact;
+        build(root, chunks, VolumeInfo::default(), &index).unwrap();
+        Self {
+            catalog: Some(Catalog::open(&index).unwrap()),
+            trail: Trail::default(),
+            walk: None,
+            index,
+        }
+    }
+
+    fn catalog(&mut self) -> &mut Catalog {
+        self.catalog.as_mut().unwrap()
+    }
+
+    fn take(&mut self, world: &mut World, count: usize) {
+        let count = count.min(world.notes.len());
+        let notes: Vec<Note> = world.notes.drain(..count).collect();
+        let catalog = self.catalog.as_mut().unwrap();
+        self.trail.take(catalog, world, &notes, 5).unwrap();
+    }
+
+    fn read_new(&mut self, world: &mut World) {
+        let (catalog, now) = (self.catalog.as_mut().unwrap(), Instant::now());
+        self.trail.read_new(catalog, world, now, 5);
+    }
+
+    fn start_over(&mut self) {
+        self.trail.forget();
+        self.walk = None;
+        self.trail.want(self.catalog.as_ref().unwrap(), &[BYTE]);
+    }
+
+    /// Um passo da comparação. `false` se não há nenhuma nem precisa haver.
+    fn audit(&mut self, world: &mut World) -> bool {
+        let catalog = self.catalog.as_mut().unwrap();
+        let Some(walk) = &mut self.walk else {
+            let Some(path) = self.trail.start_audit(catalog, world, 5) else {
+                return false;
+            };
+            self.walk = Some(Walk::new(path));
+            return true;
+        };
+        if world.random(2) == 0 {
+            walk.step(world);
+        } else if let Some(chunk) = walk.chunks.pop_front() {
+            self.trail.check(catalog, world, &chunk, 5).unwrap();
+        } else if walk.work.is_empty() {
+            self.walk = None;
+            self.trail.end_audit();
+        }
+        true
+    }
+
+    /// Deixa tudo em dia com o disco parado e confere.
+    fn finish(&mut self, world: &mut World, context: &str) {
+        let restless = std::mem::take(&mut world.restless);
+        while !world.notes.is_empty() || self.trail.is_behind() {
+            self.read_new(world);
+            self.take(world, usize::MAX);
+        }
+        while self.audit(world) {}
+        assert!(!self.trail.is_behind());
+        assert_eq!(rows(self.catalog()), world.rows(), "{context}");
+        world.restless = restless;
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.catalog = None;
+        _ = std::fs::remove_file(&self.index);
+    }
+}
+
+#[test]
+fn catalogo_acompanha_os_avisos() {
+    // Para passar a noite com outras, `SEMENTES=1000-90000`.
+    let seeds = std::env::var("SEMENTES").map_or(1..401, |all| {
+        let (from, to) = all.split_once('-').unwrap();
+        from.parse().unwrap()..to.parse().unwrap()
+    });
+    for seed in seeds {
+        let mut world = World::new(seed);
+        for _ in 0..30 {
+            world.change();
+        }
+        let mut service = Service::new(&mut world);
+        service.finish(&mut world, &format!("{seed}, recém-lido"));
+        world.restless = [0, 20, 200][seed as usize % 3];
+        for round in 0..12 {
+            for _ in 0..world.random(12) {
+                world.change();
+                match world.random(12) {
+                    0..3 => {
+                        let count = world.random(6);
+                        service.take(&mut world, count);
+                    }
+                    3..5 => service.read_new(&mut world),
+                    5..9 => _ = service.audit(&mut world),
+                    9 if world.random(3) == 0 => {
+                        let catalog = service.catalog.as_ref().unwrap();
+                        service.trail.want(catalog, &[BYTE]);
+                    }
+                    // A fila se perdeu, e só uma leitura inteira diz o que havia nela.
+                    10 if world.random(4) == 0 => {
+                        world.notes.clear();
+                        service.start_over();
+                    }
+                    11 if world.random(4) == 0 => {
+                        let catalog = service.catalog.take().unwrap();
+                        service.catalog = Some(catalog.merge(&service.index).unwrap());
+                        service.start_over();
+                    }
+                    _ => {}
+                }
+            }
+            if round % 3 == 2 {
+                service.finish(&mut world, &format!("{seed}, rodada {round}"));
+            }
+        }
+    }
+}
+
+fn found(catalog: &Catalog, path: &str) -> Option<u32> {
+    let path = path.replace('/', &SLASH.to_string());
+    let hits = catalog.search(&Query::parse(""));
+    let mut items = hits.page(0..usize::MAX).into_iter();
+    items.find(|item| catalog.path(*item) == path.as_bytes())
+}
+
+/// Ler de novo uma pasta enorme a cada troca de nome pesaria no disco e perderia o que está escolhido na janela.
+#[test]
+fn pasta_que_troca_de_nome_nao_e_lida_de_novo() {
+    let mut world = World::new(1);
+    let old = world.make(ROOT, "antes", true);
+    let inside = world.make(old, "dentro", true);
+    world.make(inside, "x", false);
+    let other = world.make(ROOT, "outra", true);
+    let mut service = Service::new(&mut world);
+    let version = service.catalog().version();
+    let item = found(service.catalog(), "/antes").unwrap();
+    let file = found(service.catalog(), "/antes/dentro/x").unwrap();
+    world.listed = 0;
+    world.touch(inside, "x", false);
+    world.rename(old, other, "depois", None);
+    world.touch(old, "nada", true);
+    service.finish(&mut world, "trocou de nome");
+    assert_eq!(world.listed, 0);
+    let catalog = service.catalog();
+    let new = found(catalog, "/outra/depois").unwrap();
+    let renamed: Vec<_> = catalog.renamed_since(version).collect();
+    assert_eq!(renamed, [(item, new)]);
+    assert_eq!(found(catalog, "/outra/depois/dentro/x"), Some(file));
+    // De volta para onde estava, e agora ela já está entre os recentes.
+    world.rename(old, ROOT, "antes", None);
+    service.finish(&mut world, "voltou");
+    assert_eq!(world.listed, 0);
+    assert_eq!(found(service.catalog(), "/antes"), Some(new));
+}
+
+/// Muitos editores gravam noutro arquivo e o põem no lugar do antigo. Para quem o tem escolhido na janela, continua o mesmo.
+#[test]
+fn arquivo_salvo_por_cima_continua_o_mesmo() {
+    let mut world = World::new(1);
+    let old = world.make(ROOT, "carta.txt", false);
+    let mut service = Service::new(&mut world);
+    let version = service.catalog().version();
+    let item = found(service.catalog(), "/carta.txt").unwrap();
+    for _ in 0..3 {
+        let new = world.make(ROOT, "carta.tmp", false);
+        let taken = world.child(ROOT, b"carta.txt");
+        world.rename(new, ROOT, "carta.txt", taken);
+        service.finish(&mut world, "salvou");
+    }
+    assert!(!world.nodes.contains_key(&old));
+    let catalog = service.catalog();
+    assert_eq!(found(catalog, "/carta.txt"), Some(item));
+    assert!(catalog.is_same(item, version));
+}
+
+/// Uma pasta apagada de uma vez pode chegar como um aviso só, e o que havia nela não fica na busca.
+#[test]
+fn apagar_uma_pasta_leva_o_que_havia_nela() {
+    let mut world = World::new(1);
+    let top = world.make(ROOT, "obra", true);
+    let mut service = Service::new(&mut world);
+    let deep = world.make(top, "nova", true);
+    world.make(deep, "a", false);
+    service.finish(&mut world, "criou");
+    world.make(deep, "b", true);
+    world.delete(top);
+    world.notes.retain(|note| match note {
+        Note::Touched { spot, .. } => spot.folder == ROOT,
+        Note::Renamed { .. } => true,
+    });
+    service.finish(&mut world, "apagou");
+    assert_eq!(rows(service.catalog()).len(), 2);
+}

@@ -1,0 +1,652 @@
+//! O caminho dos avisos do Linux até o catálogo.
+//!
+//! O sistema conta em que pasta e com que nome algo mudou, e a resposta chega atrasada: quando ela é lida, a pasta pode já ter outro nome ou nem existir. Por isso um aviso só diz para onde olhar, e o que vai para o catálogo é o que o disco responde na hora. Uma pasta que acabou de aparecer é lida inteira, porque o que foi posto nela antes disso não deu aviso nenhum.
+
+#[cfg(test)]
+mod tests;
+
+use crate::build::{Builder, Data, Entry, Moment};
+use crate::catalog::{Catalog, Children, Fact};
+use crate::index::VolumeInfo;
+use crate::listing::Listing;
+use crate::slash::BYTE;
+use std::collections::HashSet;
+use std::io;
+use std::path::Path;
+use std::time::Instant;
+
+/// O nome com que o sistema fala da própria pasta.
+const ITSELF: &[u8] = b".";
+/// Quantas vezes procurar de novo uma pasta que muda de lugar enquanto se olha para ela.
+const TRIES: usize = 4;
+
+/// A pasta de um aviso, como o sistema a conhece. Ela continua a mesma depois de trocar de nome.
+pub type Key = usize;
+
+/// Um nome numa pasta.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot {
+    pub folder: Key,
+    pub name: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Note {
+    /// Algo mudou. Com `is_other`, quem está ali pode ser outro com o mesmo nome.
+    Touched {
+        spot: Spot,
+        is_other: bool,
+    },
+    Renamed {
+        from: Spot,
+        to: Spot,
+    },
+}
+
+/// O disco, como ele está agora.
+pub trait Disk {
+    /// Onde está a pasta de um aviso. `None` se ela não existe mais.
+    fn path(&mut self, folder: Key) -> Option<Vec<u8>>;
+
+    /// `None` se não há ninguém com este caminho. Um erro quer dizer que não deu para saber.
+    fn stat(&mut self, path: &[u8]) -> io::Result<Option<Fact>>;
+
+    /// Como está uma pasta e o que há nela, as duas coisas da mesma pasta mesmo que o nome passe para outra no meio. Uma que ficou de fora da busca não tem nada.
+    fn list(&mut self, path: &[u8]) -> io::Result<(Fact, Listing)>;
+
+    /// Se este caminho está dentro de um lugar que fica de fora da busca.
+    fn is_left_out(&self, path: &[u8]) -> bool;
+}
+
+/// Uma pasta lida por quem percorre o disco. As pastas que há nela ganham números seguidos, a partir de `first`, e cada uma chega depois daquela em que está.
+#[derive(Debug, PartialEq)]
+pub struct Chunk {
+    pub number: u32,
+    pub first: u32,
+    /// `None` se não deu para ler.
+    pub read: Option<(Fact, Listing)>,
+}
+
+impl Chunk {
+    fn folders(&self) -> usize {
+        let items = self.read.iter().flat_map(|read| read.1.items());
+        items.filter(|item| item.is_dir).count()
+    }
+}
+
+/// Onde está a pasta de um aviso.
+enum Place {
+    /// Não existe mais.
+    Gone,
+    /// O disco diz que ela está onde o catálogo tem outra, ou não tem nenhuma. Outro aviso vai explicar isso.
+    Elsewhere,
+    Here(Vec<u8>, u32),
+}
+
+/// O caminho como o sistema o entende. No catálogo o da raiz é vazio.
+fn whole(path: Vec<u8>) -> Vec<u8> {
+    if path.is_empty() { vec![BYTE] } else { path }
+}
+
+/// Uma leitura do disco sendo comparada com o índice.
+struct Audit {
+    known: Children,
+    /// O número que cada pasta tem na leitura → qual é a do catálogo.
+    places: Vec<Option<u32>>,
+}
+
+/// As pastas novas que ainda não foram lidas, na ordem em que chegaram.
+#[derive(Default)]
+struct Todo {
+    stack: Vec<u32>,
+    all: HashSet<u32>,
+}
+
+impl Todo {
+    fn push(&mut self, folder: u32) {
+        if self.all.insert(folder) {
+            self.stack.push(folder);
+        }
+    }
+
+    fn pop(&mut self) -> Option<u32> {
+        let folder = self.stack.pop()?;
+        self.all.remove(&folder);
+        Some(folder)
+    }
+
+    fn contains(&self, folder: u32) -> bool {
+        self.all.contains(&folder)
+    }
+
+    /// Fica só com as `first` primeiras e com as outras que passarem.
+    fn keep(&mut self, first: usize, is_kept: impl Fn(u32) -> bool) {
+        for folder in self.stack.split_off(first) {
+            if is_kept(folder) {
+                self.stack.push(folder);
+            } else {
+                self.all.remove(&folder);
+            }
+        }
+    }
+}
+
+/// O que ainda falta fazer entre uma consulta e outra.
+#[derive(Default)]
+pub struct Trail {
+    todo: Todo,
+    audit: Option<Audit>,
+    /// Pastas que não deu para ler ou comparar. Quase sempre é porque já trocaram de nome e o aviso disso ainda não chegou.
+    doubtful: Vec<u32>,
+    /// As que precisam ser comparadas com o disco, com tudo o que há nelas.
+    wanted: Vec<u32>,
+}
+
+pub fn join(folder: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut path = folder.strip_suffix(&[BYTE]).unwrap_or(folder).to_vec();
+    path.push(BYTE);
+    path.extend_from_slice(name);
+    path
+}
+
+/// O que dura só uma leva de avisos.
+struct Batch<'a, D> {
+    catalog: &'a mut Catalog,
+    disk: &'a mut D,
+    now: u32,
+    /// Pastas lidas, ou que ainda vão ser, depois de a leva ter chegado. O que ela disser sobre elas já foi visto.
+    fresh: HashSet<u32>,
+    /// Pastas que saíram.
+    gone: Vec<u32>,
+    /// Aquelas em que alguém entrou ou saiu, o que muda a data delas.
+    changed: HashSet<u32>,
+    todo: &'a mut Todo,
+    doubtful: &'a mut Vec<u32>,
+    wanted: &'a mut Vec<u32>,
+    is_auditing: bool,
+}
+
+impl<D: Disk> Batch<'_, D> {
+    fn drop_out(&mut self, item: u32) {
+        if self.catalog.is_dir(item) {
+            self.gone.push(item);
+        }
+        self.catalog.drop_out(item);
+    }
+
+    fn add(&mut self, folder: u32, name: &[u8], fact: Fact) -> u32 {
+        let item = self.catalog.add(folder, name, fact, self.now);
+        if fact.is_dir {
+            self.todo.push(item);
+            self.fresh.insert(item);
+        }
+        item
+    }
+
+    /// Deixa um nome como o disco diz que ele está. Devolve quem ficou com ele.
+    fn settle(
+        &mut self,
+        folder: u32,
+        name: &[u8],
+        now: Option<Fact>,
+        is_other: bool,
+    ) -> Option<u32> {
+        let old = self.catalog.child(folder, name);
+        let Some(fact) = now else {
+            let old = old?;
+            self.changed.insert(folder);
+            self.drop_out(old);
+            return None;
+        };
+        if let Some(old) = old {
+            // Um arquivo que ocupou o nome de outro só muda de tamanho e data. Numa pasta, o que havia dentro da outra não está nesta.
+            let is_it = self.catalog.is_dir(old) == fact.is_dir
+                && (!fact.is_dir
+                    || self.is_it(old, fact) && (!is_other || self.fresh.contains(&old)));
+            if is_it {
+                self.catalog.update(old, fact, self.now);
+                return Some(old);
+            }
+            self.drop_out(old);
+        }
+        self.changed.insert(folder);
+        Some(self.add(folder, name, fact))
+    }
+
+    /// Se a pasta que está no disco é a mesma do catálogo. A data em que ela foi criada vai junto quando ela troca de nome, e duas que trocam de lugar entre si no mesmo instante em que nasceram são raras o bastante.
+    fn is_it(&self, item: u32, fact: Fact) -> bool {
+        fact.is_dir == self.catalog.is_dir(item)
+            && (item == self.catalog.root()
+                || self.catalog.facts(item).created == fact.data.created)
+    }
+
+    /// Põe no catálogo a primeira pasta deste caminho que faltar nele ou que for outra. O resto vem com a leitura dela.
+    fn bring(&mut self, path: &[u8]) -> io::Result<()> {
+        let mut folder = self.catalog.root();
+        let mut here = Vec::new();
+        for name in path.split(|b| *b == BYTE).filter(|p| !p.is_empty()) {
+            here.push(BYTE);
+            here.extend_from_slice(name);
+            if self.fresh.contains(&folder) || self.disk.is_left_out(&here) {
+                return Ok(());
+            }
+            let Some(fact) = self.disk.stat(&here)? else {
+                return Ok(());
+            };
+            let known = self.catalog.folder_named(folder, name);
+            match known.filter(|known| self.is_it(*known, fact)) {
+                Some(known) => folder = known,
+                None => {
+                    self.settle(folder, name, Some(fact), false);
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn locate(&mut self, folder: Key) -> io::Result<Place> {
+        let Some(path) = self.disk.path(folder) else {
+            return Ok(Place::Gone);
+        };
+        let Some(known) = self.catalog.folder_of(&path) else {
+            return Ok(Place::Elsewhere);
+        };
+        let fact = self.disk.stat(&path)?;
+        Ok(match fact.filter(|fact| self.is_it(known, *fact)) {
+            Some(_) => Place::Here(path, known),
+            None => Place::Elsewhere,
+        })
+    }
+
+    /// Olha um nome no disco e acerta o catálogo. Devolve `false` se a pasta não está no catálogo onde o disco diz que ela está.
+    fn touch(&mut self, spot: &Spot, is_other: bool) -> io::Result<bool> {
+        for _ in 0..TRIES {
+            let (path, folder) = match self.locate(spot.folder)? {
+                // Quem apagou a pasta deu um aviso sobre ela também.
+                Place::Gone => return Ok(true),
+                Place::Elsewhere => return Ok(false),
+                Place::Here(path, folder) => (path, folder),
+            };
+            if self.fresh.contains(&folder) {
+                return Ok(true);
+            }
+            if spot.name == ITSELF {
+                self.changed.insert(folder);
+                return Ok(true);
+            }
+            let place = join(&path, &spot.name);
+            if self.disk.is_left_out(&place) {
+                return Ok(true);
+            }
+            let now = self.disk.stat(&place)?;
+            // A pasta pode ter trocado de nome depois de o caminho ter sido lido, e aí a resposta é sobre outra.
+            if self.disk.path(spot.folder).as_ref() != Some(&path) {
+                continue;
+            }
+            self.settle(folder, &spot.name, now, is_other);
+            if is_other {
+                // Quem entrou e já saiu também mudou a data dela.
+                self.changed.insert(folder);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Passa um item para o nome novo sem reler o que há nele. `None` se o disco já não está como o aviso diz.
+    fn carry(&mut self, from: &Spot, to: &Spot) -> io::Result<Option<bool>> {
+        let places = (self.locate(from.folder)?, self.locate(to.folder)?);
+        let ((from_path, from_folder), (to_path, to_folder)) = match places {
+            (Place::Here(a, b), Place::Here(c, d)) => ((a, b), (c, d)),
+            (Place::Gone, _) | (_, Place::Gone) => return Ok(None),
+            _ => return Ok(Some(false)),
+        };
+        let Some(item) = self.catalog.child(from_folder, &from.name) else {
+            return Ok(None);
+        };
+        let place = join(&to_path, &to.name);
+        let is_free = self.catalog.child(to_folder, &to.name).is_none();
+        if !is_free || self.fresh.contains(&to_folder) || self.disk.is_left_out(&place) {
+            return Ok(None);
+        }
+        let old = self.disk.stat(&join(&from_path, &from.name))?;
+        let new = self.disk.stat(&place)?;
+        let (None, Some(fact)) = (old, new) else {
+            return Ok(None);
+        };
+        // A data de criação vai junto com o arquivo. Se não é a mesma, quem está lá agora é outro.
+        let is_it = self.catalog.is_dir(item) == fact.is_dir
+            && self.catalog.facts(item).created == fact.data.created;
+        if !is_it {
+            return Ok(None);
+        }
+        let renamed = self
+            .catalog
+            .rename(item, to_folder, &to.name, fact, self.now);
+        let Some(new) = renamed else {
+            return Ok(None);
+        };
+        self.changed.extend([from_folder, to_folder]);
+        if self.changed.remove(&item) {
+            self.changed.insert(new);
+        }
+        if fact.is_dir {
+            if self.fresh.remove(&item) {
+                self.fresh.insert(new);
+            }
+            if self.is_auditing {
+                // A leitura pode ter passado antes por um lado e depois pelo outro, sem ver a pasta em nenhum.
+                self.wanted.push(new);
+            }
+            // O que faltava saber para achar as pastas em dúvida pode ter sido isto.
+            self.wanted.append(self.doubtful);
+            for folder in self.wanted.iter_mut().filter(|folder| **folder == item) {
+                *folder = new;
+            }
+        }
+        Ok(Some(true))
+    }
+
+    /// Devolve `false` se a pasta de algum dos lados ainda não está onde o disco diz.
+    fn follow(&mut self, note: &Note) -> io::Result<bool> {
+        match note {
+            Note::Touched { spot, is_other } => self.touch(spot, *is_other),
+            Note::Renamed { from, to } => match self.carry(from, to)? {
+                Some(is_done) => Ok(is_done),
+                None => {
+                    let is_done = self.touch(from, true)?;
+                    Ok(self.touch(to, true)? && is_done)
+                }
+            },
+        }
+    }
+
+    fn follow_late(&mut self, note: &Note) -> io::Result<()> {
+        let spots = match note {
+            Note::Touched { spot, is_other } => vec![(spot, *is_other)],
+            Note::Renamed { from, to } => vec![(from, true), (to, true)],
+        };
+        for (spot, is_other) in spots {
+            if !self.touch(spot, is_other)?
+                && let Some(path) = self.disk.path(spot.folder)
+            {
+                self.bring(&path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Compara uma pasta lida com a do índice. `places` recebe quem é cada pasta que há nela.
+    fn check(
+        mut self,
+        folder: Option<u32>,
+        known: &Children,
+        chunk: &Chunk,
+        places: &mut [Option<u32>],
+    ) -> io::Result<()> {
+        let Some(folder) = folder.filter(|folder| self.catalog.is_here(*folder)) else {
+            return Ok(());
+        };
+        if self.todo.contains(folder) {
+            // Os avisos sobre ela estão sendo deixados de lado, e esta leitura pode ser mais antiga do que eles.
+            return Ok(());
+        }
+        let read = chunk.read.as_ref();
+        let Some((fact, read)) = read.filter(|read| self.is_it(folder, read.0)) else {
+            self.doubtful.push(folder);
+            return Ok(());
+        };
+        if self.catalog.moment(folder, Moment::Modified) != fact.data.modified {
+            self.changed.insert(folder);
+        }
+        let found = self.catalog.compare(folder, known, read);
+        places.copy_from_slice(&found.folders);
+        if found.names.is_empty() {
+            return self.end();
+        }
+        // A leitura pode ser de antes de uma mudança que o catálogo já tem.
+        let path = whole(self.catalog.path(folder));
+        let mut now = Vec::with_capacity(found.names.len());
+        for name in &found.names {
+            now.push(self.disk.stat(&join(&path, name))?);
+        }
+        let here = self.disk.stat(&path)?;
+        if !here.is_some_and(|here| self.is_it(folder, here)) {
+            self.doubtful.push(folder);
+            return Ok(());
+        }
+        for (name, now) in found.names.iter().zip(now) {
+            self.settle(folder, name, now, false);
+        }
+        let folders = read.items().filter(|item| item.is_dir);
+        for (place, item) in places.iter_mut().zip(folders) {
+            if !place.is_some_and(|place| self.catalog.is_here(place)) {
+                *place = self.catalog.folder_named(folder, item.name);
+            }
+        }
+        self.end()
+    }
+
+    /// O que só vale a pena fazer uma vez para a leva inteira.
+    fn end(mut self) -> io::Result<()> {
+        if !self.gone.is_empty() {
+            self.catalog.sweep(&self.gone);
+        }
+        for folder in std::mem::take(&mut self.changed) {
+            if !self.catalog.is_here(folder) {
+                continue;
+            }
+            let path = whole(self.catalog.path(folder));
+            let now = self.disk.stat(&path).ok().flatten();
+            match now.filter(|now| self.is_it(folder, *now)) {
+                Some(now) => self.catalog.update(folder, now, self.now),
+                None => self.doubtful.push(folder),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Um índice novo com tudo o que foi lido a partir da raiz.
+pub fn build(
+    root: Fact,
+    chunks: impl IntoIterator<Item = Chunk>,
+    info: VolumeInfo,
+    index: &Path,
+) -> io::Result<()> {
+    let entry = |parent: u32, fact: Fact| Entry {
+        parent,
+        is_dir: fact.is_dir,
+        data: Data {
+            size: if fact.is_dir { 0 } else { fact.data.size },
+            ..fact.data
+        },
+        volume: 0,
+        record: 0,
+    };
+    let mut builder = Builder::default();
+    builder.push(b"", entry(0, root));
+    let mut places = vec![Some(0)];
+    for chunk in chunks {
+        let folder = places.get(chunk.number as usize).copied().flatten();
+        let (Some(folder), Some((_, read))) = (folder, chunk.read) else {
+            continue;
+        };
+        let mut next = chunk.first as usize;
+        for item in read.items() {
+            let at = builder.push(item.name, entry(folder, item.into()));
+            if item.is_dir {
+                places.resize(places.len().max(next + 1), None);
+                places[next] = Some(at);
+                next += 1;
+            }
+        }
+    }
+    builder.volume(VolumeInfo { root: 0, ..info });
+    builder.finish(index)
+}
+
+impl Trail {
+    fn batch<'a, D: Disk>(
+        &'a mut self,
+        catalog: &'a mut Catalog,
+        disk: &'a mut D,
+        now: u32,
+    ) -> Batch<'a, D> {
+        Batch {
+            catalog,
+            disk,
+            now,
+            fresh: HashSet::new(),
+            gone: Vec::new(),
+            changed: HashSet::new(),
+            todo: &mut self.todo,
+            doubtful: &mut self.doubtful,
+            wanted: &mut self.wanted,
+            is_auditing: self.audit.is_some(),
+        }
+    }
+
+    /// Ainda há pastas novas para ler.
+    pub fn is_behind(&self) -> bool {
+        !self.todo.stack.is_empty()
+    }
+
+    /// Aplica uma leva de avisos, na ordem em que o sistema os deu.
+    pub fn take<D: Disk>(
+        &mut self,
+        catalog: &mut Catalog,
+        disk: &mut D,
+        notes: &[Note],
+        now: u32,
+    ) -> io::Result<()> {
+        let waiting = self.todo.all.clone();
+        let mut batch = self.batch(catalog, disk, now);
+        batch.fresh = waiting;
+        let mut result = Ok(());
+        // Um disco com defeito não pode segurar os avisos dos outros.
+        let mut keep = |it: io::Result<()>| {
+            if result.is_ok() {
+                result = it;
+            }
+        };
+        // A pasta que ainda não está onde o disco diz pode ter trocado de nome num aviso mais adiante.
+        let mut late = Vec::new();
+        for note in notes {
+            match batch.follow(note) {
+                Ok(true) => {}
+                Ok(false) => late.push(note),
+                Err(e) => keep(Err(e)),
+            }
+        }
+        for note in late {
+            keep(batch.follow_late(note));
+        }
+        keep(batch.end());
+        result
+    }
+
+    /// Lê as pastas novas até acabarem ou chegar a hora de parar.
+    pub fn read_new<D: Disk>(
+        &mut self,
+        catalog: &mut Catalog,
+        disk: &mut D,
+        until: Instant,
+        now: u32,
+    ) {
+        while let Some(folder) = self.todo.pop() {
+            if !catalog.is_here(folder) {
+                continue;
+            }
+            let read = disk.list(&whole(catalog.path(folder)));
+            let mut batch = self.batch(catalog, disk, now);
+            let Some((_, read)) = read.ok().filter(|read| batch.is_it(folder, read.0)) else {
+                batch.doubtful.push(folder);
+                continue;
+            };
+            for item in read.items() {
+                batch.settle(folder, item.name, Some(item.into()), false);
+            }
+            // Os avisos sobre uma pasta que esperava a vez foram deixados de lado, e a data dela pode ser outra.
+            batch.changed = HashSet::from([folder]);
+            _ = batch.end();
+            if Instant::now() >= until {
+                break;
+            }
+        }
+    }
+
+    /// Pede que uma pasta do catálogo seja comparada com o disco, com tudo o que há nela. `false` se ela não estiver no catálogo.
+    pub fn want(&mut self, catalog: &Catalog, path: &[u8]) -> bool {
+        let folder = catalog.folder_of(path);
+        self.wanted.extend(folder);
+        folder.is_some()
+    }
+
+    /// Começa a próxima comparação que foi pedida, se não houver outra em andamento. Devolve de onde o disco precisa ser lido.
+    pub fn start_audit<D: Disk>(
+        &mut self,
+        catalog: &mut Catalog,
+        disk: &mut D,
+        now: u32,
+    ) -> Option<Vec<u8>> {
+        if self.audit.is_some() {
+            return None;
+        }
+        self.wanted.retain(|folder| catalog.is_here(*folder));
+        let folder = self.wanted.pop()?;
+        self.wanted.retain(|other| *other != folder);
+        let mut batch = self.batch(catalog, disk, now);
+        // As outras são comparadas com a pasta em que estão.
+        batch.changed.insert(folder);
+        _ = batch.end();
+        self.audit = Some(Audit {
+            known: catalog.children(),
+            places: vec![Some(folder)],
+        });
+        Some(whole(catalog.path(folder)))
+    }
+
+    pub fn is_auditing(&self) -> bool {
+        self.audit.is_some()
+    }
+
+    /// Acabou a leitura.
+    pub fn end_audit(&mut self) {
+        self.audit = None;
+    }
+
+    /// A numeração do catálogo mudou, e com ela se perdeu o que estava pela metade.
+    pub fn forget(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Compara mais uma pasta lida com a do índice.
+    pub fn check<D: Disk>(
+        &mut self,
+        catalog: &mut Catalog,
+        disk: &mut D,
+        chunk: &Chunk,
+        now: u32,
+    ) -> io::Result<()> {
+        let Some(mut audit) = self.audit.take() else {
+            return Ok(());
+        };
+        let folder = audit.places.get(chunk.number as usize).copied().flatten();
+        let all = chunk.first as usize..chunk.first as usize + chunk.folders();
+        if audit.places.len() < all.end {
+            audit.places.resize(all.end, None);
+        }
+        let places = &mut audit.places[all];
+        let waiting = self.todo.stack.len();
+        let mut batch = self.batch(catalog, disk, now);
+        batch.is_auditing = true;
+        let result = batch.check(folder, &audit.known, chunk, places);
+        // Quem percorre o disco também passa pelas pastas que entraram agora. As que já esperavam a vez continuam esperando: ele pode ter passado por elas antes dos avisos que foram deixados de lado.
+        let places: HashSet<u32> = places.iter().flatten().copied().collect();
+        self.todo.keep(waiting, |item| !places.contains(&item));
+        self.audit = Some(audit);
+        result
+    }
+}

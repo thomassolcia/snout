@@ -619,7 +619,7 @@ fn about(size: u64, modified: u32) -> Data {
     }
 }
 
-fn temp_index() -> PathBuf {
+pub(crate) fn temp_index() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Atomic::Relaxed);
     let path = std::env::temp_dir().join(format!("snout-teste-{}-{n}.snout", std::process::id()));

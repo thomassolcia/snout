@@ -33,6 +33,7 @@ pub mod how;
 pub mod index;
 pub mod journal;
 pub mod kind;
+pub mod linux;
 pub mod listing;
 #[cfg(windows)]
 pub mod lists;
