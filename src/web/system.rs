@@ -180,3 +180,8 @@ pub fn stretch(password: &str, salt: &[u8], rounds: u32) -> io::Result<[u8; 32]>
     })?;
     Ok(out)
 }
+
+/// Se quem pediu não pode ver o que esta pessoa vê. O serviço daqui mostra o mesmo a todas as contas, menos as pastas de rede, e sem senha elas já não saem.
+pub fn is_stranger(_: &TcpStream) -> bool {
+    false
+}

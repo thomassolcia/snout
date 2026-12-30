@@ -1,6 +1,6 @@
 //! Um serviço de faz de conta sobre uma pasta comum, para quem quer a janela ou o terminal funcionando sem ler os discos de ninguém. Ele lê a pasta uma vez só e não acompanha mudanças.
 
-use snout::build::{Builder, Entry};
+use snout::build::{Builder, Data, Entry};
 use snout::catalog::Catalog;
 use snout::index::VolumeInfo;
 use snout::journal::{CLOSE, Change, FILE_CREATE, FILE_DELETE, RENAME_NEW_NAME, RENAME_OLD_NAME};
@@ -30,6 +30,22 @@ fn invented() -> Vec<DiskInfo> {
     letters.map(about).collect()
 }
 
+#[cfg(windows)]
+fn about(data: &Metadata) -> Data {
+    data.into()
+}
+
+#[cfg(unix)]
+fn about(data: &Metadata) -> Data {
+    use std::os::unix::fs::MetadataExt;
+    Data {
+        size: if data.is_dir() { 0 } else { data.len() },
+        modified: data.mtime() as u32,
+        accessed: data.atime() as u32,
+        ..Data::default()
+    }
+}
+
 struct Walk {
     builder: Builder,
     next: u32,
@@ -44,7 +60,7 @@ impl Walk {
         let entry = Entry {
             parent: parent.unwrap_or(at),
             is_dir: data.is_dir(),
-            data: data.into(),
+            data: about(data),
             volume: 0,
             record: self.next,
         };
@@ -107,6 +123,10 @@ impl Source for Folder {
         for part in self.path.components() {
             path.push(part);
             match part {
+                // No Linux tudo começa numa raiz só, sem nome. No Windows esta parte vem depois da do disco, que já é a raiz.
+                Component::RootDir if cfg!(unix) => {
+                    at = Some(walk.push("", None, &std::fs::metadata("/")?));
+                }
                 Component::Prefix(disk) => {
                     let disk = disk.as_os_str().to_string_lossy();
                     let data = std::fs::metadata(format!("{disk}\\"))?;
@@ -155,10 +175,15 @@ impl Source for Folder {
     }
 }
 
+/// Onde fica o índice de quem atende neste canal.
+pub fn index(pipe: &str) -> PathBuf {
+    let name = pipe.rsplit(['\\', '/']).next().unwrap_or_default();
+    std::env::temp_dir().join(format!("{name}-{}.snout", std::process::id()))
+}
+
 /// Atende neste canal até o processo acabar.
 pub fn serve(folder: PathBuf, pipe: &str, log: fn(&str)) -> io::Result<()> {
-    let name = pipe.rsplit('\\').next().unwrap_or_default();
-    let index = std::env::temp_dir().join(format!("{name}-{}.snout", std::process::id()));
+    let index = index(pipe);
     let mut listener = Listener::new(pipe)?;
     let source = Folder {
         path: folder,

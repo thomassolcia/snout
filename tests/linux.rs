@@ -20,12 +20,13 @@ use snout::server::Engine;
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, chown, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -191,22 +192,9 @@ impl Place {
     fn news_as(&self, who: Option<(u32, &[u32])>, words: &str) -> Vec<(Event, String)> {
         let (socket, words) = (self.socket(), words.to_owned());
         let who = who.map(|(user, groups)| (user, groups.to_vec()));
-        let ask = move || {
-            if let Some((user, groups)) = who {
-                // SAFETY: as chamadas vão direto ao sistema, e assim só esta thread, que acaba aqui, troca de conta.
-                let done = unsafe {
-                    let list = groups.as_ptr();
-                    [
-                        libc::syscall(libc::SYS_setgroups, groups.len(), list),
-                        libc::syscall(libc::SYS_setresgid, user, user, user),
-                        libc::syscall(libc::SYS_setresuid, user, user, user),
-                    ]
-                };
-                assert_eq!(done, [0; 3], "{}", io::Error::last_os_error());
-            }
+        let news = acting_as(who, move || {
             snout::client::news(&socket, &words, &[]).unwrap()
-        };
-        let news = std::thread::spawn(ask).join().unwrap();
+        });
         let here =
             |news: &News| Path::new(OsStr::from_bytes(&news.folder)).starts_with(&self.folder);
         let line = |news: News| (news.event, String::from_utf8(news.name).unwrap());
@@ -527,6 +515,29 @@ fn servico_de_verdade_acompanha_o_disco() {
     place.agree("pasta apagada");
 }
 
+/// Faz isto como uma conta com os grupos dela.
+fn acting_as<T: Send + 'static>(
+    who: Option<(u32, Vec<u32>)>,
+    act: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let run = move || {
+        if let Some((user, groups)) = who {
+            // SAFETY: as chamadas vão direto ao sistema, e assim só esta thread, que acaba aqui, troca de conta.
+            let done = unsafe {
+                let list = groups.as_ptr();
+                [
+                    libc::syscall(libc::SYS_setgroups, groups.len(), list),
+                    libc::syscall(libc::SYS_setresgid, user, user, user),
+                    libc::syscall(libc::SYS_setresuid, user, user, user),
+                ]
+            };
+            assert_eq!(done, [0; 3], "{}", io::Error::last_os_error());
+        }
+        act()
+    };
+    std::thread::spawn(run).join().unwrap()
+}
+
 /// Permissões dadas ou negadas a uma conta só, no formato em que o sistema as guarda.
 fn allow(folder: &Path, user: u32, can: u16, group: u16, others: u16) {
     let mut rules = 2u32.to_le_bytes().to_vec();
@@ -658,4 +669,102 @@ fn cada_conta_so_acha_o_que_pode_abrir() {
     )
     .unwrap();
     expect("saiu da pasta fechada", "1345", "145", "1245");
+}
+
+/// Um processo que o teste abriu, e que não fica quando ele acaba.
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        _ = self.0.kill();
+        _ = self.0.wait();
+    }
+}
+
+/// O serviço sabe quem é a dona da busca, e não quem está do outro lado da conexão. Sem senha, só ela mesma pode estar lá.
+#[test]
+#[ignore = "precisa de administrador"]
+fn navegador_so_mostra_as_pastas_fechadas_a_dona_delas() {
+    const ANA: u32 = 61_001;
+    const BIA: u32 = 61_002;
+    let place = Place::new("navegador");
+    let shut = |path: &Path, owner: u32| {
+        fs::create_dir_all(path).unwrap();
+        chown(path, Some(owner), Some(owner)).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    for (name, owner) in [("da ana", ANA), ("da bia", BIA)] {
+        shut(&place.at(name), owner);
+        fs::write(place.at(name).join(format!("segredo {name}")), "").unwrap();
+    }
+    for path in [&place.folder, &place.own] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (own, socket) = (place.own.clone(), place.socket());
+    std::thread::spawn(move || service::attend(&own, &socket).unwrap());
+    wait_for(&place.socket());
+    place.agree("primeira leitura");
+
+    let port = {
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        free.local_addr().unwrap().port()
+    };
+    let home = place.own.join("casa da ana");
+    shut(&home, ANA);
+    let stored = home.join("snout");
+    // Uma senha que ninguém sabe, porque aqui só importa que ela exista.
+    let secret = [&[7; 16][..], &1000u32.to_le_bytes(), &[7; 32]].concat();
+    let serve = |marks: u8, secret: &[u8]| {
+        let [low, high] = port.to_le_bytes();
+        let raw = [&[1, marks, low, high], secret].concat();
+        let line: String = raw.iter().map(|byte| format!("{byte:02x}")).collect();
+        shut(&stored, ANA);
+        fs::write(stored.join("web"), line + "\n").unwrap();
+        chown(stored.join("web"), Some(ANA), Some(ANA)).unwrap();
+        let server = Command::new(env!("CARGO_BIN_EXE_snout"))
+            .arg(snout::web::ARGUMENT)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("XDG_RUNTIME_DIR", &home)
+            .env("SNOUT_CANAL", place.socket())
+            .env("LC_ALL", "pt_BR.UTF-8")
+            .uid(ANA)
+            .gid(ANA)
+            .spawn();
+        let server = Server(server.unwrap());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err() {
+            assert!(Instant::now() < deadline, "ninguém atendeu");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        server
+    };
+    let get = |who: Option<u32>| {
+        acting_as(who.map(|user| (user, vec![user])), move || {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            let host = format!("Host: localhost:{port}\r\n\r\n");
+            write!(stream, "GET /?q=segredo&j=1 HTTP/1.1\r\n{host}").unwrap();
+            let mut out = String::new();
+            stream.read_to_string(&mut out).unwrap();
+            out
+        })
+    };
+
+    let server = serve(1, &[]);
+    let hers = get(Some(ANA));
+    assert!(hers.starts_with("HTTP/1.1 200 "), "{hers}");
+    assert!(hers.contains("segredo da ana") && !hers.contains("segredo da bia"));
+    for who in [Some(BIA), None] {
+        let theirs = get(who);
+        assert!(theirs.starts_with("HTTP/1.1 403 "), "{theirs}");
+        assert!(!theirs.contains("segredo da"), "{theirs}");
+    }
+    drop(server);
+
+    // Aberta à rede ela tem senha, que é quem decide, e a pergunta chega a qualquer um.
+    let _server = serve(3, &secret);
+    for who in [Some(ANA), Some(BIA), None] {
+        let answer = get(who);
+        assert!(answer.starts_with("HTTP/1.1 401 "), "{answer}");
+        assert!(!answer.contains("segredo da"), "{answer}");
+    }
 }

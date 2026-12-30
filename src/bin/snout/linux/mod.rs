@@ -52,7 +52,7 @@ use settings::Settings;
 use snout::client::Client;
 use snout::process::myself;
 use snout::protocol::PIPE;
-use snout::{shelf, sieve};
+use snout::{shelf, sieve, web};
 use std::io;
 use std::os::fd::RawFd;
 use voice::Voice;
@@ -175,11 +175,24 @@ fn speak(voice: &mut Option<Voice>, window: &mut Window) {
     }
 }
 
+/// Atende o navegador. Quem o abriu fica sabendo pelo número com que ele termina por que não deu, e quase sempre é a porta.
+fn attend() -> ! {
+    let code = web::run().map_or_else(
+        |error| {
+            eprintln!("snout: {error}");
+            web::code(&error)
+        },
+        |()| 0,
+    );
+    std::process::exit(code)
+}
+
 pub fn run() -> io::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some(sieve::SIEVE) => return sieve::sieve(),
         Some(sieve::HAND) => return sieve::hand(),
         Some(WAIT) => return wait::run(),
+        Some(web::ARGUMENT) => attend(),
         Some(CALL) if wait::call() => return Ok(()),
         _ => {}
     }

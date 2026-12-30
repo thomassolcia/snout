@@ -1,6 +1,6 @@
 //! A senha da busca pelo navegador, e quem já entrou com ela.
 //!
-//! No registro fica só uma conta demorada feita com a senha e um número sorteado, de onde ela não volta. Quem acerta recebe um código sorteado que vale até o Snout parar de atender ou o prazo acabar.
+//! Só fica guardada uma conta demorada feita com a senha e um número sorteado, de onde ela não volta. Quem acerta recebe um código sorteado que vale até o Snout parar de atender ou o prazo acabar.
 
 use super::system::{random, stretch};
 use std::collections::HashMap;
@@ -32,11 +32,21 @@ impl Secret {
     pub const SIZE: usize = 52;
 
     pub fn new(password: &str) -> io::Result<Self> {
+        Self::with(password, ROUNDS)
+    }
+
+    /// Com poucas voltas, para os testes que não são sobre a conta. Sem otimização, a inteira leva segundos no Linux.
+    #[cfg(test)]
+    pub fn quick(password: &str) -> Self {
+        Self::with(password, *SANE.start()).unwrap()
+    }
+
+    fn with(password: &str, rounds: u32) -> io::Result<Self> {
         let salt = random()?;
         Ok(Self {
             salt,
-            rounds: ROUNDS,
-            hash: stretch(password, &salt, ROUNDS)?,
+            rounds,
+            hash: stretch(password, &salt, rounds)?,
         })
     }
 
@@ -160,13 +170,14 @@ mod tests {
     fn senha_abre_e_nao_fica_guardada() {
         let secret = Secret::new("praia-2024").unwrap();
         assert!(secret.opens("praia-2024"));
-        assert!(!secret.opens("praia-2025") && !secret.opens(""));
         let raw = secret.encode();
         assert_eq!(raw.len(), Secret::SIZE);
         assert!(memchr::memmem::find(&raw, b"praia").is_none());
         assert_eq!(Secret::decode(&raw), Some(secret.clone()));
+        let quick = Secret::quick("praia-2024");
+        assert!(!quick.opens("praia-2025") && !quick.opens(""));
         // A mesma senha dá outra conta, senão quem visse duas iguais saberia que são.
-        assert_ne!(Secret::new("praia-2024").unwrap(), secret);
+        assert_ne!(Secret::quick("praia-2024"), quick);
         assert_eq!(Secret::decode(&raw[1..]), None);
         let mut endless = raw;
         endless[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -186,7 +197,7 @@ mod tests {
 
     #[test]
     fn so_entra_quem_tem_o_codigo() {
-        let door = Door::new(Some(Secret::new("praia-2024").unwrap()));
+        let door = Door::new(Some(Secret::quick("praia-2024")));
         assert!(door.has_lock() && !door.knows("") && !door.knows("snout="));
         assert_eq!(door.enter("errada"), Entry::Wrong);
         let Entry::Open(cookie) = door.enter("praia-2024") else {
@@ -203,7 +214,7 @@ mod tests {
 
     #[test]
     fn uma_senha_por_vez() {
-        let door = Door::new(Some(Secret::new("praia-2024").unwrap()));
+        let door = Door::new(Some(Secret::quick("praia-2024")));
         let _turn = door.trying.lock().unwrap();
         assert_eq!(door.enter("praia-2024"), Entry::Busy);
     }

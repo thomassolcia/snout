@@ -1,12 +1,16 @@
 //! A busca pelo navegador, para quem quer procurar de outro aparelho ou de outro programa.
 //!
-//! Quem atende é um processo da pessoa, que só existe se ela ligar isto. O serviço roda como SYSTEM e não chega perto da rede. De fábrica só este computador é atendido; para atender os outros é preciso uma senha. Daqui saem nomes, pastas, tamanhos e datas, e nunca o conteúdo de um arquivo.
+//! Quem atende é um processo da pessoa, que só existe se ela ligar isto. O serviço, que pode ler tudo, não chega perto da rede. De fábrica só este computador é atendido; para atender os outros é preciso uma senha. Daqui saem nomes, pastas, tamanhos e datas, e nunca o conteúdo de um arquivo.
 
 mod door;
 mod http;
 mod page;
 #[cfg(any(unix, test))]
 mod stretch;
+#[cfg(windows)]
+mod system;
+#[cfg(unix)]
+#[path = "linux/web.rs"]
 mod system;
 
 use crate::calendar::Calendar;
@@ -28,6 +32,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+#[cfg(unix)]
+pub use system::code;
 
 /// O que faz o programa atender o navegador em vez de abrir a janela.
 pub const ARGUMENT: &str = "--web";
@@ -78,7 +84,7 @@ impl Config {
         let secret = Secret::decode(secret);
         Some(Self {
             is_on: marks & 1 != 0,
-            // Sem senha não há como atender a rede, diga o registro o que disser.
+            // Sem senha não há como atender a rede, diga o que disser o que foi guardado.
             is_open: marks & 2 != 0 && secret.is_some(),
             port: Some(u16::from_le_bytes([*low, *high])).filter(|port| *port > 0)?,
             secret,
@@ -115,19 +121,24 @@ fn save(key: &str, config: &Config) -> io::Result<()> {
 
 /// Passa a valer esta escolha. Se ela não der certo, continua valendo a de antes.
 pub fn change(config: &Config) -> io::Result<()> {
-    let program = system::program()?;
+    change_with(&system::program()?, config)
+}
+
+/// O mesmo com outro programa no lugar deste. Os testes precisam, porque eles não sabem atender.
+pub fn change_with(program: &Path, config: &Config) -> io::Result<()> {
     let key = system::key();
     let before = load(&key);
     let put = |config: &Config| {
         save(&key, config)?;
         stop();
-        start(&program)?;
-        system::save_start(config.is_on.then_some(&program))
+        start(program)?;
+        system::save_start(config.is_on.then_some(program))
     };
     put(config).inspect_err(|_| _ = put(&before))
 }
 
 /// Esquece tudo na desinstalação.
+#[cfg(windows)]
 pub(crate) fn forget() {
     _ = system::save_start(None);
 }
@@ -167,7 +178,7 @@ pub fn run() -> io::Result<()> {
     system::stay(move || site.serve(&listener))
 }
 
-/// Lê de uma conexão até um prazo que vale para o pedido inteiro. Só com o do Windows, que recomeça a cada pedaço, um pedido mandado letra por letra não acabaria nunca.
+/// Lê de uma conexão até um prazo que vale para o pedido inteiro. Só com o do sistema, que recomeça a cada pedaço, um pedido mandado letra por letra não acabaria nunca.
 struct Timed<'a>(&'a TcpStream, Instant);
 
 impl Read for Timed<'_> {
@@ -231,17 +242,20 @@ impl Site {
     }
 
     fn attend(&self, mut stream: &TcpStream) -> io::Result<()> {
+        let t = text();
         stream.set_write_timeout(Some(PATIENCE))?;
-        let asked = http::read(&mut Timed(stream, Instant::now() + PATIENCE));
+        let asked = if !self.door.has_lock() && system::is_stranger(stream) {
+            Err((403, t.web_other))
+        } else {
+            let asked = http::read(&mut Timed(stream, Instant::now() + PATIENCE));
+            asked.map_err(|code| (code, t.web_odd))
+        };
         let (answer, is_head) = match asked {
             Ok(asked) => (self.answer(&asked), asked.is_head),
-            Err(code) => (
-                Answer::html(code, page::note(text(), text().web_odd)),
-                false,
-            ),
+            Err((code, line)) => (Answer::html(code, page::note(t, line)), false),
         };
         answer.write(&mut stream, is_head)?;
-        // Fechar com alguma coisa por ler faria o Windows jogar fora a resposta no caminho.
+        // Fechar com alguma coisa por ler faria o sistema jogar fora a resposta no caminho.
         stream.shutdown(std::net::Shutdown::Write)?;
         let mut rest = Timed(stream, Instant::now() + Duration::from_millis(500));
         let mut left = 64;
@@ -389,11 +403,11 @@ mod tests {
     use crate::lists::TestKey;
 
     fn secret() -> Secret {
-        Secret::new("praia-2024").unwrap()
+        Secret::quick("praia-2024")
     }
 
     #[test]
-    fn escolha_vai_e_volta_do_registro() {
+    fn escolha_guardada_vai_e_volta() {
         let key = TestKey::new("web");
         assert_eq!(load(&key.0), Config::default());
         let config = Config {
