@@ -1,4 +1,4 @@
-//! Tudo o que na janela precisa de uma pasta escolhida pela pessoa. Quem pergunta é o processo de `picker`.
+//! O que a janela deixa para o processo de `picker`: tudo o que precisa de uma pasta escolhida pela pessoa, e os atalhos na área de trabalho.
 
 use super::App;
 use crate::actions;
@@ -89,6 +89,25 @@ impl App {
         unsafe { AllowSetForegroundWindow(self.asking.get()) };
         self.answer.replace(folder);
         is_good
+    }
+
+    /// Cria um atalho para cada item na área de trabalho. O aviso de que ficaram prontos chega depois, em `LINKED`.
+    pub fn link(&self, rows: &[Row]) {
+        let request = Request {
+            purpose: Purpose::Link,
+            count: rows.len(),
+            reply: self.window,
+            owner: self.window,
+        };
+        let paths = picker::pack(&actions::paths(rows));
+        let child = std::env::current_exe()
+            .and_then(|program| Process::feed(&program, &request.arguments(), &paths));
+        match child {
+            // Se a área de trabalho não aceitar, quem explica é o Explorer, e sem isto a explicação ficaria atrás desta janela.
+            // SAFETY: a chamada só recebe o número do processo.
+            Ok(child) => _ = unsafe { AllowSetForegroundWindow(child.id) },
+            Err(error) => self.tell(text().failed, &explain(&error)),
+        }
     }
 
     /// Copia ou move os itens para uma pasta que a pessoa escolhe.

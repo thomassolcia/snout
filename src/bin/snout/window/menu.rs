@@ -84,6 +84,7 @@ const FILE: &[Entry] = &[
     Item(Act(Action::OpenWith)),
     Item(Act(Action::Reveal)),
     Line,
+    Item(Act(Action::Link)),
     Item(Act(Action::Rename)),
     Item(Act(Action::Delete)),
     Item(Act(Action::Erase)),
@@ -152,6 +153,7 @@ const ITEM: &[Entry] = &[
     Item(Act(Action::CopyName)),
     Item(Act(Action::CopyPath)),
     Line,
+    Item(Act(Action::Link)),
     Item(Act(Action::Rename)),
     Item(Act(Action::Delete)),
     Item(Act(Action::Properties)),
@@ -294,6 +296,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
             Action::MoveTo => t.move_to,
             Action::CopyName => t.copy_name,
             Action::CopyPath => t.copy_path,
+            Action::Link => t.link,
             Action::Rename => t.rename,
             Action::Delete => t.delete,
             Action::Erase => t.erase,
@@ -1057,7 +1060,7 @@ mod tests {
             // Um disco no meio dos outros vale para todos.
             assert!(!suits(action, &[&file, &root]), "{action:?}");
         }
-        assert!(suits(Action::Properties, &[&root]));
+        assert!(suits(Action::Properties, &[&root]) && suits(Action::Link, &[&root, &file]));
         assert!(suits(Action::OpenWith, &[&file]) && !suits(Action::OpenWith, &[&root]));
 
         for action in [Action::OpenWith, Action::Rename] {
@@ -1066,7 +1069,8 @@ mod tests {
                 "{action:?} é de um por vez"
             );
         }
-        for action in [Action::Open, Action::Copy, Action::MoveTo, Action::Delete] {
+        let several = [Action::Open, Action::Copy, Action::Link, Action::Delete];
+        for action in several.into_iter().chain([Action::MoveTo]) {
             assert!(suits(action, &[&file, &file]), "{action:?}");
             assert!(!suits(action, &[]), "{action:?}");
             assert!(!suits(action, &[&file, &Row::default()]), "{action:?}");

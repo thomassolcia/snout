@@ -4,7 +4,11 @@
 
 use snout::hotkey::{self, Flaw, HotKey};
 use snout::pipe::wide;
+#[cfg(debug_assertions)]
+use std::io::Write;
 use std::process::Command;
+#[cfg(debug_assertions)]
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -12,6 +16,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_F23;
 use windows_sys::Win32::UI::Shell::ExtractIconExW;
+#[cfg(debug_assertions)]
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, MSG, PM_REMOVE, PeekMessageW, WM_APP,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetWindowThreadProcessId, HWND_MESSAGE, PostMessageW, WM_CLOSE,
 };
@@ -95,6 +103,73 @@ fn quem_espera_a_tecla_fica_com_ela_ate_ser_fechado() {
     unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
     assert!(first.wait().unwrap().success());
     assert_eq!(key.check(), Ok(()));
+}
+
+/// O pedido da janela, o processo à parte e o aviso de volta. Só na versão de desenvolvimento dá para trocar a área de trabalho por outra pasta, e a de quem roda os testes não pode encher de atalhos.
+#[cfg(debug_assertions)]
+#[test]
+fn atalhos_saem_do_processo_a_parte_e_a_janela_fica_sabendo() {
+    const LINK: &str = "3";
+    const LINKED: u32 = WM_APP + 5;
+    let folder = std::env::temp_dir().join(format!("snout-mesa-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    let desktop = folder.join("mesa");
+    std::fs::create_dir_all(&desktop).unwrap();
+    let mut data = Vec::new();
+    for name in ["ação.txt", "sumiu.txt", "outro.txt"] {
+        let path = folder.join(name);
+        if name != "sumiu.txt" {
+            std::fs::write(&path, b"").unwrap();
+        }
+        let units = wide(path.to_str().unwrap());
+        data.extend(units.iter().flat_map(|u| u.to_le_bytes()));
+    }
+    let none = std::ptr::null_mut();
+    // SAFETY: uma janela que só recebe mensagens, criada e destruída nesta thread.
+    let window = unsafe {
+        let (class, name) = (wide("STATIC"), std::ptr::null());
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            name,
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            none,
+            none,
+            std::ptr::null(),
+        )
+    };
+    let reply = (window as isize).to_string();
+    let ask = |data: &[u8]| {
+        let mut child = Command::new(PROGRAMS[0].0)
+            .args(["--folder", LINK, "3", &reply, &reply])
+            .env("SNOUT_MESA", &desktop)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(data).unwrap();
+        let is_good = child.wait().unwrap().success();
+        let mut message = MSG::default();
+        // SAFETY: a estrutura só é preenchida.
+        let came = unsafe { PeekMessageW(&mut message, window, LINKED, LINKED, PM_REMOVE) };
+        (is_good, (came != 0).then_some(message.wParam))
+    };
+    assert_eq!(ask(&data), (true, Some(2)));
+    let made = std::fs::read_dir(&desktop).unwrap();
+    let made: Vec<_> = made.map(|entry| entry.unwrap().path()).collect();
+    assert_eq!(made.len(), 2, "{made:?}");
+    assert!(made.iter().all(|p| p.extension().unwrap() == "lnk"));
+    // Sem ninguém para receber um atalho, a janela não pode dizer que ele foi criado.
+    let gone = wide(folder.join("sumiu.txt").to_str().unwrap());
+    let gone: Vec<u8> = gone.iter().flat_map(|u| u.to_le_bytes()).collect();
+    assert_eq!(ask(&gone), (false, None));
+    // SAFETY: a janela é deste teste.
+    unsafe { DestroyWindow(window) };
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]

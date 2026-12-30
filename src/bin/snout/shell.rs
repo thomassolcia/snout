@@ -1,4 +1,4 @@
-//! O que o Snout pede ao Explorer: o menu completo de um arquivo, renomear, copiar, mover e excluir.
+//! O que o Snout pede ao Explorer: o menu completo de um arquivo, renomear, copiar, mover, excluir e criar atalhos.
 //!
 //! Fazer isso pelo Explorer, e não com as funções de arquivo, traz junto a Lixeira, o Ctrl+Z, o pedido de administrador quando a pasta exige e as mensagens que todo mundo já conhece.
 
@@ -6,23 +6,25 @@ use crate::actions::paths;
 use snout::com::{Object, This, check};
 use snout::pipe::wide;
 use snout::protocol::Row;
+use snout::setup::known_folder;
 use std::ffi::OsString;
 use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, POINTL, WPARAM};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
-use windows_sys::Win32::System::Ole::{OleFlushClipboard, OleInitialize};
+use windows_sys::Win32::System::Ole::{DROPEFFECT_LINK, OleFlushClipboard, OleInitialize};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegCloseKey, RegOpenKeyExW,
 };
+use windows_sys::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT};
 use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows_sys::Win32::UI::Shell::{
     BHID_DataObject, BHID_SFUIObject, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE,
     CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DEFCONTEXTMENU, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
     FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_ADDUNDORECORD,
-    FOFX_RECYCLEONDELETE, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PICKFOLDERS, ILClone,
-    ILFindLastID, ILFree, ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu,
+    FOFX_RECYCLEONDELETE, FOLDERID_Desktop, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PICKFOLDERS,
+    ILClone, ILFindLastID, ILFree, ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu,
     SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHGetDesktopFolder,
     SHMultiFileProperties, SHOpenFolderAndSelectItems, SHParseDisplayName, SIGDN_FILESYSPATH,
 };
@@ -36,6 +38,7 @@ const CONTEXT_MENU: GUID = GUID::from_u128(0x000214e4_0000_0000_c000_00000000004
 const CONTEXT_MENU_2: GUID = GUID::from_u128(0x000214f4_0000_0000_c000_000000000046);
 const CONTEXT_MENU_3: GUID = GUID::from_u128(0xbcfce0a0_ec17_11d0_8d10_00a0c90f2719);
 const DATA_OBJECT: GUID = GUID::from_u128(0x0000010e_0000_0000_c000_000000000046);
+const DROP_TARGET: GUID = GUID::from_u128(0x00000122_0000_0000_c000_000000000046);
 const FILE_OPERATION: GUID = GUID::from_u128(0x3ad05575_8857_4850_9277_11b85bdb8e09);
 const IFILE_OPERATION: GUID = GUID::from_u128(0x947aab5f_0a5c_4c13_b4d6_4bf7836fc9f8);
 /// A pessoa desistiu numa das perguntas do Explorer.
@@ -148,7 +151,10 @@ fn places(paths: &[Vec<u16>]) -> io::Result<Vec<Place>> {
 
 /// Vários itens num objeto só, mesmo que cada um esteja numa pasta.
 fn together(paths: &[Vec<u16>]) -> io::Result<Object> {
-    let places = places(paths)?;
+    gather(&places(paths)?)
+}
+
+fn gather(places: &[Place]) -> io::Result<Object> {
     let raw: Vec<_> = places.iter().map(|p| p.0.cast_const()).collect();
     // SAFETY: os endereços vivem durante a chamada, que guarda uma cópia deles.
     unsafe {
@@ -434,6 +440,41 @@ pub fn transfer(window: HWND, paths: &[Vec<u16>], folder: &[u16], how: Transfer)
     })
 }
 
+/// A área de trabalho de quem está usando o Snout, que pode estar no OneDrive ou em outro disco.
+pub fn desktop() -> io::Result<PathBuf> {
+    // Para experimentar sem encher a área de trabalho de verdade.
+    #[cfg(debug_assertions)]
+    if let Some(folder) = std::env::var_os("SNOUT_MESA") {
+        return Ok(folder.into());
+    }
+    known_folder(&FOLDERID_Desktop)
+}
+
+/// Cria na pasta um atalho para cada item, como quem os arrasta para lá com Ctrl e Shift. O nome, e copiar quem já é um atalho em vez de apontar para ele, ficam por conta do Explorer. Devolve quantos foram, sem os que já não existem, ou zero se a pessoa desistiu.
+pub fn link(paths: &[Vec<u16>], folder: &[u16]) -> io::Result<usize> {
+    type Enter = unsafe extern "system" fn(This, This, u32, POINTL, *mut u32) -> HRESULT;
+    type Leave = unsafe extern "system" fn(This) -> HRESULT;
+    let places = places(paths)?;
+    let data = bind(&gather(&places)?, &BHID_DataObject, &DATA_OBJECT)?;
+    let target = bind(&item(folder)?, &BHID_SFUIObject, &DROP_TARGET)?;
+    let (keys, at) = (MK_LBUTTON | MK_CONTROL | MK_SHIFT, POINTL::default());
+    let mut effect = DROPEFFECT_LINK;
+    // SAFETY: as posições são as de IDropTarget no oleidl.h: DragEnter 3, DragLeave 5 e Drop 6. O primeiro e o último têm os mesmos parâmetros.
+    unsafe {
+        let enter: Enter = target.method(3);
+        check(enter(target.raw(), data.raw(), keys, at, &mut effect))?;
+        if effect & DROPEFFECT_LINK == 0 {
+            let leave: Leave = target.method(5);
+            leave(target.raw());
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        effect = DROPEFFECT_LINK;
+        let drop: Enter = target.method(6);
+        let result = drop(target.raw(), data.raw(), keys, at, &mut effect);
+        finish(result)?;
+        Ok(if result < 0 { 0 } else { places.len() })
+    }
+}
 /// `name` é só o nome novo, sem a pasta, e termina em zero como `path`.
 pub fn rename(window: HWND, path: &[u16], name: &[u16]) -> io::Result<()> {
     type Rename = unsafe extern "system" fn(This, This, PCWSTR, This) -> HRESULT;
@@ -569,10 +610,86 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// Para onde o atalho aponta.
+    fn target_of(link: &Path) -> PathBuf {
+        type Load = unsafe extern "system" fn(This, PCWSTR, u32) -> HRESULT;
+        type GetPath = unsafe extern "system" fn(This, *mut u16, i32, This, u32) -> HRESULT;
+        const SHELL_LINK: GUID = GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
+        const ISHELL_LINK: GUID = GUID::from_u128(0x000214f9_0000_0000_c000_000000000046);
+        const PERSIST_FILE: GUID = GUID::from_u128(0x0000010b_0000_0000_c000_000000000046);
+        let mut out = [0; 1024];
+        // SAFETY: Load é o 5 de IPersistFile e GetPath o 3 de IShellLinkW. O caminho termina em zero, e a saída tem o tamanho informado.
+        unsafe {
+            let shell = Object::create(&SHELL_LINK, &ISHELL_LINK).unwrap();
+            let file = shell.query(&PERSIST_FILE).unwrap();
+            let load: Load = file.method(5);
+            check(load(file.raw(), units(link).as_ptr(), 0)).unwrap();
+            let get: GetPath = shell.method(3);
+            let none = std::ptr::null_mut();
+            check(get(shell.raw(), out.as_mut_ptr(), 1024, none, 0)).unwrap();
+        }
+        let len = out.iter().position(|u| *u == 0).unwrap();
+        OsString::from_wide(&out[..len]).into()
+    }
+
+    fn targets(folder: &Path) -> Vec<PathBuf> {
+        let links = list(folder);
+        assert!(links.iter().all(|name| name.ends_with(".lnk")), "{links:?}");
+        let mut out: Vec<_> = links.iter().map(|n| target_of(&folder.join(n))).collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn atalhos_apontam_para_cada_item_e_nao_mexem_neles() {
+        let folder = scratch("cria-atalhos");
+        let to = folder.join("mesa");
+        std::fs::create_dir(&to).unwrap();
+        // O Windows devolve os caminhos inteiros, e a pasta temporária pode vir com um nome abreviado.
+        let folder =
+            PathBuf::from(folder.canonicalize().unwrap().to_str().unwrap()[4..].to_owned());
+        let real = spread(&folder);
+        let mut chosen = real.clone();
+        // Um que alguém apagou nesse meio tempo não pode impedir os outros.
+        chosen.insert(1, folder.join(r"a\sumiu.txt"));
+        let paths: Vec<_> = chosen.iter().map(|p| units(p)).collect();
+        assert_eq!(link(&paths, &units(&to)).unwrap(), 3);
+        let mut wanted = real.clone();
+        wanted.sort();
+        assert_eq!(targets(&to), wanted);
+        // De novo, os que já estavam lá continuam e os novos ganham outro nome.
+        assert_eq!(link(&paths, &units(&to)).unwrap(), 3);
+        assert_eq!(targets(&to).len(), 6);
+        assert_eq!(std::fs::read(&real[0]).unwrap(), br"a\um.txt");
+        assert!(real.iter().all(|p| p.exists()));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Um atalho para outro atalho mostraria o ícone e o nome dele, e deixaria de abrir quando o primeiro fosse apagado.
+    #[test]
+    fn atalho_de_um_atalho_leva_ao_mesmo_lugar() {
+        let folder = scratch("atalho-de-atalho");
+        let folder =
+            PathBuf::from(folder.canonicalize().unwrap().to_str().unwrap()[4..].to_owned());
+        let file = folder.join("um.txt");
+        std::fs::write(&file, b"").unwrap();
+        let (first, second) = (folder.join("1"), folder.join("2"));
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        link(&[units(&file)], &units(&first)).unwrap();
+        let made = first.join(&list(&first)[0]);
+        assert_eq!(link(&[units(&made)], &units(&second)).unwrap(), 1);
+        assert_eq!(targets(&second), [file]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn area_de_trabalho_existe() {
+        assert!(desktop().unwrap().is_dir());
+    }
     /// O "Copiar" e o "Recortar" do menu do Explorer não faziam nada, sem erro nenhum, porque a área de transferência dele depende do OLE. Arrastar e soltar depende da mesma coisa, e testar por aí não apaga o que a pessoa tinha copiado.
     #[test]
     fn a_thread_da_janela_serve_para_a_area_de_transferencia_do_explorer() {
-        const DROP_TARGET: GUID = GUID::from_u128(0x00000122_0000_0000_c000_000000000046);
         let folder = scratch("ole");
         let target = bind(
             &item(&units(&folder)).unwrap(),
@@ -623,6 +740,7 @@ mod tests {
         assert!(ShellMenu::of(std::slice::from_ref(&gone)).is_err());
         assert!(ShellMenu::of(&[gone.clone(), gone]).is_err());
         assert!(reveal(&paths).is_err() && properties(&paths).is_err());
+        assert!(link(&paths, &units(&folder)).is_err());
         std::fs::remove_dir(&folder).unwrap();
     }
 

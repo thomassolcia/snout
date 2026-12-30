@@ -21,7 +21,7 @@ use crate::excluded;
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::format::Local;
 use crate::history::{self, Trail};
-use crate::picker::Purpose;
+use crate::picker::{LINKED, Purpose};
 use crate::settings::{self, Settings};
 use crate::shell::{self, ShellMenu};
 use crate::thumbs::Thumbs;
@@ -40,7 +40,7 @@ use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
 use snout::setup::{self, CALLED, SETTINGS, WINDOW};
 use snout::terms::{self, What};
-use snout::text::{plain, text};
+use snout::text::{Text, plain, text};
 use snout::theme::{self, Palette};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -80,6 +80,9 @@ const ARRIVED: u32 = WM_APP + 1;
 const SETTLE: u32 = WM_APP + 3;
 /// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
 const PATIENCE: Duration = Duration::from_millis(50);
+/// O relógio que devolve o rodapé à contagem dos itens, e quanto um aviso fica nele, em milissegundos.
+const QUIET: usize = 1;
+const SAID_FOR: u32 = 5000;
 
 /// Como a janela aparece para quem nunca a abriu.
 const FIRST: Settings = Settings {
@@ -161,6 +164,8 @@ struct App {
     picked: Cell<bool>,
     /// O que está escrito no rodapé.
     noted: RefCell<String>,
+    /// O rodapé está com um aviso no lugar da contagem.
+    is_saying: Cell<bool>,
     /// Alguma linha foi desenhada em branco porque ainda não tinha chegado.
     has_blank: Cell<bool>,
     /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
@@ -352,6 +357,7 @@ pub fn run() -> io::Result<()> {
             only: RefCell::new(None),
             picked: Cell::new(false),
             noted: RefCell::default(),
+            is_saying: Cell::default(),
             has_blank: Cell::new(false),
             asked: RefCell::default(),
             query: RefCell::default(),
@@ -1163,6 +1169,11 @@ impl App {
             ARRIVED => self.arrived(),
             SETTLE => self.settle(),
             PICTURED => self.pictured(),
+            LINKED if w > 0 => self.say(linked(text(), Local::current(), w)),
+            WM_TIMER if w == QUIET => {
+                self.stop_saying();
+                self.note();
+            }
             CALLED => {
                 // SAFETY: a janela é nossa.
                 unsafe {
@@ -1348,6 +1359,7 @@ impl App {
     }
 
     fn search(&self) {
+        self.stop_saying();
         // SAFETY: o buffer tem o tamanho informado, contando o zero do fim.
         let text = unsafe {
             let mut units = vec![0; GetWindowTextLengthW(self.edit) as usize + 1];
@@ -1429,9 +1441,28 @@ impl App {
         self.note();
     }
 
+    /// Põe um aviso no rodapé por alguns segundos, ou até a pessoa buscar ou escolher outra coisa.
+    fn say(&self, line: String) {
+        self.write_foot(line);
+        self.is_saying.set(true);
+        // SAFETY: a janela é nossa. Com um aviso ainda na tela, a contagem recomeça.
+        unsafe { SetTimer(self.window, QUIET, SAID_FOR, None) };
+    }
+
+    fn stop_saying(&self) {
+        if self.is_saying.replace(false) {
+            // SAFETY: a janela é nossa.
+            unsafe { KillTimer(self.window, QUIET) };
+        }
+    }
+
     /// Acerta o rodapé.
     fn note(&self) {
         let view = self.view.borrow();
+        // Os atalhos novos mudam o disco, e a lista que vem com eles apagaria o aviso na mesma hora.
+        if self.is_saying.get() && view.status == Status::Ready {
+            return;
+        }
         let many = self.selection.borrow().items.len();
         let now = match view.status {
             // O espaço dos escolhidos vem do serviço, logo depois do clique.
@@ -1445,10 +1476,14 @@ impl App {
             }
             _ => self.explanation(),
         };
-        if *self.noted.borrow() != now {
+        self.write_foot(now);
+    }
+
+    fn write_foot(&self, line: String) {
+        if *self.noted.borrow() != line {
             // SAFETY: a janela é nossa e o texto termina em zero.
-            unsafe { SetWindowTextW(self.foot, wide(&now).as_ptr()) };
-            self.noted.replace(now);
+            unsafe { SetWindowTextW(self.foot, wide(&line).as_ptr()) };
+            self.noted.replace(line);
         }
     }
 
@@ -1693,7 +1728,11 @@ impl App {
         } else if action == Action::MoveTo {
             self.transfer(Purpose::Move, rows);
         } else if self.is_sure(action, rows) {
-            warn_if(actions::run(action, rows, self.window).is_err());
+            if action == Action::Link {
+                self.link(rows);
+            } else {
+                warn_if(actions::run(action, rows, self.window).is_err());
+            }
         }
     }
 
@@ -1851,6 +1890,15 @@ fn summary_of_chosen(local: &Local, many: u32, total: u32, space: u64) -> String
     format!("{line} · {}", local.size(space))
 }
 
+/// O que o rodapé diz quando os atalhos ficam prontos.
+fn linked(t: &Text, local: &Local, count: usize) -> String {
+    if count == 1 {
+        t.linked.to_owned()
+    } else {
+        t.linked_many.replace('*', &local.count(count as u64))
+    }
+}
+
 /// Passa os trechos de bytes do nome para as posições em UTF-16, que é como o texto é desenhado.
 fn in_units(name: &[u8], marks: &[Range<usize>]) -> Vec<Range<usize>> {
     let place = |at: usize| to_utf16(&name[..at]).len();
@@ -1984,6 +2032,15 @@ mod tests {
             "{line}"
         );
         assert!(line.contains("61") && !line.contains(['*', '#']), "{line}");
+    }
+
+    #[test]
+    fn rodape_conta_os_atalhos_criados() {
+        for t in snout::text::BOTH {
+            assert_eq!(linked(t, Local::current(), 1), t.linked);
+            let many = linked(t, Local::current(), 12);
+            assert!(many.starts_with("12 ") && !many.contains('*'), "{many}");
+        }
     }
 
     #[test]
