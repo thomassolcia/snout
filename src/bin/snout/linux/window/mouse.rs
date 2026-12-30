@@ -144,21 +144,24 @@ impl Window {
     pub(super) fn moved_in_menu(&mut self, layer: Layer, y: f32) {
         self.point_with(Cursor::Arrow);
         self.is_dirty |= std::mem::take(&mut self.hover) != Spot::Nothing;
+        // Quem chegou ao submenu passou por outras linhas no caminho. A que o abriu volta a ficar acesa.
+        for (at, popup) in self.menus.iter_mut().enumerate().take(layer - 1) {
+            if popup.at != popup.inside {
+                (popup.at, self.stale[at], self.linger) = (popup.inside, true, None);
+            }
+        }
         let Some(popup) = self.menus.get_mut(layer - 1) else {
             return;
         };
         let at = popup.hit(y, self.zoom);
         if at.is_none() || at == popup.at {
-            // Voltar para a linha que abriu o submenu não o fecha.
-            if at.is_some() {
-                self.linger = None;
-            }
             return;
         }
         popup.at = at;
         self.stale[layer - 1] = true;
         self.has_menu_keys = false;
-        self.linger = Some((Instant::now() + LINGER, layer));
+        // Voltar para a linha que abriu o submenu não o fecha.
+        self.linger = (at != popup.inside).then(|| (Instant::now() + LINGER, layer));
     }
 
     /// O mouse parou numa linha: o submenu que estava aberto sai, e o dela entra.

@@ -389,6 +389,56 @@ fn submenu_abre_quando_o_mouse_para_e_nao_antes() {
     assert_eq!(stage.window.menus.len(), 2);
 }
 
+/// Um mouse de verdade não para num ponto só: ele treme, atravessa outras linhas no caminho e volta.
+#[test]
+fn submenu_aguenta_o_mouse_andando() {
+    let mut stage = Stage::new("andando", 10);
+    stage.click(stage.window.places.bar[2]);
+    let popup = &stage.window.menus[0];
+    let has_more = |piece: &Piece| matches!(piece.then, Then::Open(_));
+    let mut rows = (0..popup.pieces.len()).filter(|at| has_more(&popup.pieces[*at]));
+    let (one, other) = (rows.next().unwrap(), rows.next().unwrap());
+    let zoom = stage.window.zoom;
+    let middle = |at| {
+        let area = popup.area(at, zoom);
+        (area.y + area.h / 2) as f32
+    };
+    let (one_y, other_y) = (middle(one), middle(other));
+    let wait = |stage: &mut Stage| {
+        if let Some((at, _)) = &mut stage.window.linger {
+            *at = Instant::now();
+        }
+        stage.window.tick(false);
+    };
+    for by in [0.0, 1.0, -1.0] {
+        stage.hear(News::Point(1, 40.0 + by, one_y + by));
+    }
+    wait(&mut stage);
+    assert_eq!(stage.window.menus.len(), 2);
+    let kept = stage.window.menus[1].pieces.len();
+    // Passou por outra linha e voltou: o que estava aberto continua.
+    stage.hear(News::Point(1, 60.0, other_y));
+    stage.hear(News::Point(1, 60.0, one_y));
+    wait(&mut stage);
+    assert_eq!(stage.window.menus.len(), 2);
+    // Passou por outra linha a caminho do submenu: ele continua, e a linha dele volta a ficar acesa.
+    stage.hear(News::Point(1, 90.0, other_y));
+    stage.hear(News::Point(2, 5.0, 20.0));
+    wait(&mut stage);
+    assert_eq!(stage.window.menus.len(), 2);
+    assert_eq!(stage.window.menus[1].pieces.len(), kept);
+    assert_eq!(stage.window.menus[0].at, Some(one));
+    // Parou na outra: o submenu dela entra no lugar.
+    for by in [0.0, 1.0] {
+        stage.hear(News::Point(1, 60.0 + by, other_y));
+    }
+    wait(&mut stage);
+    assert_eq!(stage.window.menus.len(), 2);
+    assert_eq!(stage.window.menus[0].inside, Some(other));
+    stage.window.leave_menus(1);
+    assert_eq!(stage.window.menus[0].inside, None);
+}
+
 #[test]
 fn escolha_pelo_teclado_e_pelo_mouse() {
     let mut stage = Stage::new("escolha", 1000);

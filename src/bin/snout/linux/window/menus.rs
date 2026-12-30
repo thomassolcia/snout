@@ -47,6 +47,9 @@ impl Window {
         if self.menus.len() > left {
             self.menus.truncate(left);
             self.stale.truncate(left);
+            if let Some(popup) = self.menus.last_mut() {
+                popup.inside = None;
+            }
             self.wishes.push_back(Wish::Close(left));
             (self.linger, self.is_dirty) = (None, true);
         }
@@ -91,7 +94,6 @@ impl Window {
 
     /// Abre o submenu da linha apontada no menu de cima, se ela tiver um.
     pub(super) fn open_inside(&mut self) -> bool {
-        let layer = self.menus.len();
         let Some(popup) = self.menus.last() else {
             return false;
         };
@@ -100,7 +102,9 @@ impl Window {
             return false;
         };
         let (inside, area) = (inside.clone(), popup.area(at, self.zoom));
-        debug_assert_eq!(layer, self.menus.len());
+        if let Some(popup) = self.menus.last_mut() {
+            popup.inside = Some(at);
+        }
         self.push_menu(inside, self.real(area), Side::Beside);
         true
     }

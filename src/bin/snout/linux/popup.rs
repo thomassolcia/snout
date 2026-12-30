@@ -98,6 +98,8 @@ pub struct Popup {
     pub pieces: Vec<Piece>,
     /// A linha apontada.
     pub at: Option<usize>,
+    /// A linha do submenu que está aberto.
+    pub inside: Option<usize>,
     /// O tamanho que ele quer ter, sem contar a ampliação da tela.
     pub size: (i32, i32),
     /// O que ele conseguiu, em pontos da tela, e quanto já rolou.
@@ -139,6 +141,7 @@ impl Popup {
         Self {
             pieces,
             at: None,
+            inside: None,
             size,
             room: (px(zoom, size.0), px(zoom, size.1)),
             top: 0,
