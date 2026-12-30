@@ -4673,6 +4673,22 @@ fn raiz_do_linux_e_uma_pasta_como_as_outras() {
     assert_eq!(of("/*.txt"), ["/solto.txt"]);
     assert_eq!(of("/**.txt").len(), 7);
     assert_eq!(of("regex:^/home/[^/]*$").len(), 5);
+    // Uma pasta escrita inteira, da primeira à última barra, é só ela. É assim que o painel de pastas e o `-path` limitam a busca.
+    let all = [Manner::Case, Manner::Accents, Manner::Words, Manner::Path];
+    for bits in 0..16_u8 {
+        let on = all.into_iter().filter(|m| bits >> *m as u8 & 1 == 1);
+        let manners = on.fold(Manners::NONE, Manners::toggled);
+        let within = |text: &str| {
+            let calendar = Calendar::now(Habits::default());
+            find(Query::read_as(text, manners, &calendar)).len()
+        };
+        assert_eq!(within("\"/home/\""), 5, "{bits}");
+        assert_eq!(within("\"/bk/home/\""), 1, "{bits}");
+        assert_eq!(within("\"/bk/\" carta.txt"), 1, "{bits}");
+        assert_eq!(within("!/home/"), 6, "{bits}");
+        assert_eq!(within("home/"), 6, "{bits}");
+        assert_eq!(within("\"/\""), 10, "{bits}");
+    }
     assert_eq!(of("dentro:/"), ["/bk", "/home", "/solto.txt"]);
     assert_eq!(of("dentro:/home").len(), 5);
     assert_eq!(of("dentro:/home/ carta").len(), 2);
