@@ -3,7 +3,9 @@
 use super::APP;
 use super::arrow;
 use super::canvas::Area;
-use super::screen::{Board, Button, Clip, Cursor, Deed, Layer, News, Post, Screen, Side, form};
+use super::screen::{
+    ASIDE, Board, Button, Clip, Cursor, Deed, Layer, News, Post, Screen, Side, Tag, form,
+};
 use super::sheet::Sheet;
 use super::wire::{Arg::*, DISPLAY, Event, Wire};
 use snout::design::LEAST_SIZE;
@@ -52,6 +54,16 @@ struct Surface {
     is_ready: bool,
 }
 
+/// O que está sendo levado com o mouse para outro programa.
+#[derive(Default)]
+struct Load {
+    source: u32,
+    clip: Clip,
+    /// O desenho que acompanha a seta, e quem diz o tamanho dele sem contar a ampliação.
+    icon: arrow::Pointer,
+    viewport: u32,
+}
+
 pub struct Wayland {
     wire: Wire,
     post: Post,
@@ -78,9 +90,16 @@ pub struct Wayland {
     /// As formas de cada oferta que chegou, e a que está na área de transferência.
     offered: HashMap<u32, Vec<String>>,
     holding: u32,
+    /// A do que está sendo arrastado por cima da janela.
+    passing: u32,
     /// O que nós copiamos.
     source: u32,
     clip: Clip,
+    load: Load,
+    /// O número de quando o botão do mouse desceu, que é o que vale para levar algo com ele.
+    grip: u32,
+    /// Se quem leva pode dizer que é só para copiar. Os gerenciadores antigos não sabiam disso.
+    has_actions: bool,
     /// A roda manda primeiro quantos passos deu, quando sabe.
     steps: Option<f32>,
     /// Se a janela nasce maximizada.
@@ -130,8 +149,12 @@ impl Wayland {
             clips: 0,
             offered: HashMap::new(),
             holding: 0,
+            passing: 0,
             source: 0,
             clip: Clip::default(),
+            load: Load::default(),
+            grip: 0,
+            has_actions: false,
             steps: None,
             is_wide,
             title: "Snout".to_owned(),
@@ -227,6 +250,7 @@ impl Wayland {
             _ => return,
         };
         if *place == 0 {
+            self.has_actions |= interface == "wl_data_device_manager" && version >= 3;
             *place = self.wire.new_id();
             let args = [U(name), S(&interface), U(version.min(most)), U(*place)];
             self.wire.send(self.registry, 0, &args);
@@ -267,7 +291,9 @@ impl Wayland {
             (id, code) if id == self.pointer => self.point(code, event, news),
             (id, code) if id == self.keyboard => self.type_in(code, event, news),
             (id, code) if id == self.clips => self.hear_clips(code, event),
-            (id, code) if id == self.source => self.give(code, event),
+            (id, code) if id != 0 && (id == self.source || id == self.load.source) => {
+                self.give(id, code, event);
+            }
             (id, 0) if self.offered.contains_key(&id) => {
                 let form = event.text();
                 self.offered.entry(id).or_default().push(form);
@@ -390,6 +416,9 @@ impl Wayland {
                 };
                 let is_down = event.u() == 1;
                 self.push_down(is_down);
+                if is_down {
+                    self.grip = self.serial;
+                }
                 news.push(if is_down {
                     News::Press(button)
                 } else {
@@ -446,12 +475,15 @@ impl Wayland {
     fn hear_clips(&mut self, code: u16, mut event: Event) {
         match code {
             0 => _ = self.offered.insert(event.u(), Vec::new()),
-            // Algo arrastado por cima da janela. Não aceitamos nada, e a oferta é jogada fora quando sair.
+            // Algo arrastado por cima da janela, que pode ser nosso. Não aceitamos nada, mas jogar a oferta fora antes de ela sair desmancharia o arraste.
             1 => {
                 for _ in 0..4 {
                     event.u();
                 }
-                let id = event.u();
+                self.passing = event.u();
+            }
+            2 | 4 => {
+                let id = std::mem::take(&mut self.passing);
                 self.forget(id);
             }
             5 => {
@@ -468,24 +500,48 @@ impl Wayland {
         }
     }
 
-    /// Alguém está colando o que copiamos, ou copiou outra coisa.
-    fn give(&mut self, code: u16, mut event: Event) {
+    /// Oferece um conteúdo em todas as formas dele.
+    fn present(&mut self, clip: &Clip) -> u32 {
+        let source = self.wire.make(self.offers.clips, 0, &[]);
+        for form in clip.forms() {
+            self.wire.send(source, 0, &[S(form)]);
+        }
+        source
+    }
+
+    /// Alguém está colando o que copiamos ou recebendo o que levamos, ou isso acabou.
+    fn give(&mut self, id: u32, code: u16, mut event: Event) {
+        let is_load = id == self.load.source;
         match code {
             1 => {
                 let form = event.text();
                 let Some(file) = self.wire.files.pop_front() else {
                     return;
                 };
-                let data = self.clip.data(&form).unwrap_or_default();
+                let clip = if is_load { &self.load.clip } else { &self.clip };
+                let data = clip.data(&form).unwrap_or_default();
                 // Quem cola pode demorar a ler, e a janela não espera por ele.
                 std::thread::spawn(move || _ = File::from(file).write_all(&data));
             }
+            // Ninguém quis, ou quem recebeu já terminou de ler.
+            2 | 4 if is_load => self.unload(),
             2 => {
                 self.wire.send(std::mem::take(&mut self.source), 1, &[]);
                 self.clip = Clip::default();
             }
             _ => {}
         }
+    }
+
+    fn unload(&mut self) {
+        let mut load = std::mem::take(&mut self.load);
+        if load.source != 0 {
+            self.wire.send(load.source, 1, &[]);
+        }
+        if load.viewport != 0 {
+            self.wire.send(load.viewport, 0, &[]);
+        }
+        load.icon.leave(&mut self.wire);
     }
 
     fn pages(&mut self, layer: Layer, is_clear: bool) -> io::Result<Option<usize>> {
@@ -685,10 +741,7 @@ impl Screen for Wayland {
         if self.clips == 0 {
             return;
         }
-        let source = self.wire.make(self.offers.clips, 0, &[]);
-        for form in clip.forms() {
-            self.wire.send(source, 0, &[S(form)]);
-        }
+        let source = self.present(&clip);
         self.wire.send(self.clips, 1, &[U(source), U(self.serial)]);
         // O de antes recebe o aviso de que perdeu o lugar quando já não é o nosso, e por isso sai aqui.
         let old = std::mem::replace(&mut self.source, source);
@@ -696,6 +749,50 @@ impl Screen for Wayland {
             self.wire.send(old, 1, &[]);
         }
         self.clip = clip;
+    }
+
+    fn drag(&mut self, clip: Clip, tag: Tag) {
+        self.unload();
+        if self.clips == 0 {
+            return;
+        }
+        let source = self.present(&clip);
+        if self.has_actions {
+            const COPY: u32 = 1;
+            self.wire.send(source, 2, &[U(COPY)]);
+        }
+        let mut icon = arrow::Pointer::default();
+        icon.surface = self.wire.make(self.offers.compositor, 0, &[]);
+        let args = [source, self.layers[0].id, icon.surface, self.grip];
+        self.wire.send(self.clips, 0, &args.map(U));
+        // O canto da figura fica na ponta da seta, e a folga transparente é o que a põe ao lado.
+        let aside = ASIDE * self.zoom as i32 / 120;
+        let size = (tag.size.0 + aside, tag.size.1 + aside);
+        let mut dots = vec![0; (size.0 * size.1) as usize];
+        let rows = dots.chunks_mut(size.0 as usize).skip(aside as usize);
+        for (row, own) in rows.zip(tag.dots.chunks(tag.size.0 as usize)) {
+            row[aside as usize..].copy_from_slice(own);
+        }
+        let mut viewport = 0;
+        if self.offers.viewporter != 0 {
+            let args = [U(icon.surface)];
+            viewport = self.wire.make(self.offers.viewporter, 1, &args);
+            let real = |dots: i32| I((dots * 120 / self.zoom as i32).max(1));
+            self.wire.send(viewport, 2, &[real(size.0), real(size.1)]);
+        }
+        let image = arrow::Image {
+            size,
+            spot: (0, 0),
+            dots,
+        };
+        let offers = &self.offers;
+        icon.show(&mut self.wire, offers.compositor, offers.shm, &image, 1);
+        self.load = Load {
+            source,
+            clip,
+            icon,
+            viewport,
+        };
     }
 
     fn paste(&mut self) {
@@ -778,6 +875,98 @@ mod tests {
         let words = words.iter().chain(args);
         let mut raw: Vec<u8> = words.flat_map(|word| word.to_ne_bytes()).collect();
         super::super::wire::split(&mut raw).remove(0)
+    }
+
+    /// O botão desce, uma tecla é apertada no meio, e o que vale para levar os arquivos ainda é o número do botão.
+    #[test]
+    fn arquivos_vao_com_o_mouse_ate_quem_os_recebe() {
+        let (wire, mut other) = Wire::pair();
+        let (post, _news) = Post::new().unwrap();
+        let mut screen = Wayland::new(wire, post, (800, 600), false);
+        (screen.offers.clips, screen.clips, screen.has_actions) = (70, 71, true);
+        (screen.offers.compositor, screen.offers.shm) = (72, 73);
+        let mut news = Vec::new();
+        screen.point(3, event(9, 3, &[5, 0, 0x110, 1]), &mut news);
+        screen.type_in(3, event(9, 3, &[6, 0, 29, 1]), &mut news);
+        let clip = Clip {
+            text: "/a b".to_owned(),
+            files: vec![b"/a b".to_vec()],
+            is_cut: false,
+        };
+        let tag = Tag {
+            dots: vec![0xFF00_00FF; 6],
+            size: (3, 2),
+        };
+        screen.drag(clip.clone(), tag.clone());
+        screen.wire.flush().unwrap();
+        // A figura vai num pedido à parte, e o resto pode chegar antes dela.
+        let (icon, mut asked) = (screen.load.icon.surface, Vec::new());
+        while !asked
+            .iter()
+            .any(|e: &Event| (e.object, e.code) == (icon, 6))
+        {
+            asked.extend(other.read().unwrap());
+        }
+        let find = |object: u32, code: u16| {
+            let is_it = |event: &&Event| event.object == object && event.code == code;
+            asked.iter().find(is_it).unwrap().clone()
+        };
+        let mut start = find(71, 0);
+        let (source, _, icon, serial) = (start.u(), start.u(), start.u(), start.u());
+        assert_eq!(serial, 5);
+        assert_eq!(
+            (source, icon),
+            (screen.load.source, screen.load.icon.surface)
+        );
+        let forms = asked.iter().filter(|e| e.object == source && e.code == 0);
+        let forms: Vec<_> = forms.map(|event| event.clone().text()).collect();
+        assert_eq!(forms, clip.forms());
+        assert_eq!(find(source, 2).u(), 1, "só para copiar");
+        // A figura tem a folga que a põe ao lado da seta.
+        let mut damage = find(icon, 9);
+        damage.u();
+        damage.u();
+        assert_eq!((damage.i(), damage.i()), (3 + ASIDE, 2 + ASIDE));
+        // O que foi copiado antes não tem nada a ver com isto.
+        assert!(!screen.is_owner());
+        screen.give(source, 4, event(source, 4, &[]));
+        assert_eq!((screen.load.source, screen.load.icon.surface), (0, 0));
+        screen.wire.flush().unwrap();
+        let left = other.read().unwrap();
+        assert!(left.iter().any(|e| (e.object, e.code) == (source, 1)));
+        assert!(left.iter().any(|e| (e.object, e.code) == (icon, 0)));
+        // Um gerenciador antigo derrubaria quem dissesse o que ele não conhece.
+        screen.has_actions = false;
+        screen.drag(clip, tag);
+        let source = screen.load.source;
+        screen.wire.flush().unwrap();
+        let asked = other.read().unwrap();
+        assert!(!asked.iter().any(|e| (e.object, e.code) == (source, 2)));
+    }
+
+    /// O que levamos passa primeiro por cima da nossa janela. Jogar a oferta fora ali seria desistir dela em nome de todos.
+    #[test]
+    fn oferta_que_passa_por_cima_so_sai_quando_o_mouse_sai() {
+        let (wire, mut other) = Wire::pair();
+        let (post, _news) = Post::new().unwrap();
+        let mut screen = Wayland::new(wire, post, (800, 600), false);
+        const OFFER: u32 = 0xFF00_0000;
+        let mut gone = |screen: &mut Wayland| {
+            // Um pedido qualquer no fim, para a leitura não ficar esperando.
+            screen.wire.send(1, 0, &[U(2)]);
+            screen.wire.flush().unwrap();
+            let asked = other.read().unwrap();
+            asked.iter().any(|e| (e.object, e.code) == (OFFER, 2))
+        };
+        for left in [2, 4] {
+            screen.hear_clips(0, event(9, 0, &[OFFER]));
+            screen.hear_clips(1, event(9, 1, &[5, 1, 0, 0, OFFER]));
+            screen.hear_clips(3, event(9, 3, &[0, 0, 0]));
+            assert!(!gone(&mut screen));
+            screen.hear_clips(left, event(9, left, &[]));
+            assert!(gone(&mut screen));
+            assert!(screen.offered.is_empty());
+        }
     }
 
     #[test]

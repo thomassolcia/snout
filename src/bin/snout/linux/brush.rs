@@ -47,6 +47,8 @@ pub struct Touch {
     pub is_over: bool,
     pub is_down: bool,
     pub has_focus: bool,
+    /// Ainda não dá para apertar.
+    pub is_off: bool,
 }
 
 pub struct Brush<'a> {
@@ -116,6 +118,12 @@ impl Brush<'_> {
 
     pub fn button(&mut self, label: &str, area: Area, touch: Touch) {
         let p = self.p;
+        if touch.is_off {
+            self.outline(area, ROUND, HAIR, p.line);
+            let ink = Ink::new(SCREEN_TEXT, p.off).lean(Lean::Middle);
+            self.line(label, area.inset(self.px(TIGHT)), ink);
+            return;
+        }
         let ink = if touch.is_main { p.on_button } else { p.text };
         if touch.is_main {
             let back = match touch {

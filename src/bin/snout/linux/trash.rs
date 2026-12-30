@@ -2,6 +2,7 @@
 
 use super::actions::path_of;
 use super::screen::{News, Post, escaped};
+use super::work;
 use snout::linux::mounts::Mounts;
 use snout::protocol::Row;
 use std::ffi::{CString, OsStr};
@@ -217,8 +218,13 @@ fn numbered(name: &[u8], count: u32) -> Vec<u8> {
     };
     let dot = name.iter().rposition(|b| *b == b'.').filter(|at| *at > 0);
     let (stem, end) = name.split_at(dot.unwrap_or(name.len()));
-    let room = LONGEST - TICKET.len() - number.len();
     // O bilhete tem o nome do arquivo e mais o fim dele, e juntos podem não caber.
+    fitted(stem, &number, end, LONGEST - TICKET.len())
+}
+
+/// Um nome com um número no meio, cortado para caber em `longest` bytes sem partir nenhuma letra.
+pub fn fitted(stem: &[u8], number: &str, end: &[u8], longest: usize) -> Vec<u8> {
+    let room = longest - number.len();
     let end = if end.len() < room { end } else { &[] };
     let mut stem = &stem[..stem.len().min(room - end.len())];
     if let Err(error) = std::str::from_utf8(stem)
@@ -242,7 +248,7 @@ fn now() -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}")
 }
 
-fn erase(path: &Path) -> io::Result<()> {
+pub fn erase(path: &Path) -> io::Result<()> {
     // Um atalho para uma pasta é só o atalho, e o que está do outro lado fica.
     if fs::symlink_metadata(path)?.is_dir() {
         fs::remove_dir_all(path)?;
@@ -294,27 +300,47 @@ fn away_from(owner: Option<&Owner>, rows: Vec<Row>, is_forever: bool, mounts: &M
     out
 }
 
+/// Os discos montados agora.
+pub fn mounts() -> Mounts {
+    Mounts::read(&fs::read(MOUNTS).unwrap_or_default())
+}
+
+/// Manda um só para a Lixeira.
+pub fn toss(path: &Path, mounts: &Mounts) -> Result<(), Fault> {
+    if mounts.is_holding(path.as_os_str().as_bytes()) {
+        return Err(Fault::HasDisk);
+    }
+    let owner = Owner::current().ok_or(Fault::NoTrash)?;
+    owner.put(path, &now())
+}
+
 /// Faz numa thread à parte, porque excluir de vez uma pasta cheia demora, e conta pelo `post` como foi.
 pub fn away(rows: Vec<Row>, is_forever: bool, post: &Post) {
     let post = post.clone();
-    std::thread::spawn(move || {
-        let mounts = Mounts::read(&fs::read(MOUNTS).unwrap_or_default());
-        let done = away_from(Owner::current().as_ref(), rows, is_forever, &mounts);
+    work::begin(move || {
+        let done = away_from(Owner::current().as_ref(), rows, is_forever, &mounts());
         post.send(News::Away(done));
     });
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     /// Uma pasta que some no fim do teste.
-    struct Room(PathBuf);
+    pub struct Room(pub PathBuf);
 
     impl Room {
-        fn new(name: &str) -> Self {
-            let place = std::env::temp_dir().join(format!("snout-{name}-{}", std::process::id()));
+        pub fn new(name: &str) -> Self {
+            Self::on(std::env::temp_dir(), name)
+        }
+
+        /// A mesma, em outro lugar.
+        pub fn on(place: impl Into<PathBuf>, name: &str) -> Self {
+            let place = place
+                .into()
+                .join(format!("snout-{name}-{}", std::process::id()));
             _ = fs::remove_dir_all(&place);
             fs::create_dir_all(place.join("casa")).unwrap();
             Self(place)
@@ -328,7 +354,7 @@ mod tests {
             }
         }
 
-        fn put(&self, name: &str, text: &str) -> PathBuf {
+        pub fn put(&self, name: &str, text: &str) -> PathBuf {
             let path = self.0.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, text).unwrap();
@@ -347,10 +373,11 @@ mod tests {
         }
     }
 
-    fn row(path: &Path) -> Row {
+    pub fn row(path: &Path) -> Row {
         Row {
             folder: path.parent().unwrap().as_os_str().as_bytes().to_vec(),
             name: path.file_name().unwrap().as_bytes().to_vec(),
+            is_dir: fs::symlink_metadata(path).is_ok_and(|now| now.is_dir()),
             ..Row::default()
         }
     }

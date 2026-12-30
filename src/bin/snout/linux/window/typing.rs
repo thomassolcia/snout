@@ -81,10 +81,11 @@ impl Window {
         };
         self.is_dirty = true;
         self.tip = None;
-        if self.panel.is_some() {
-            self.key_in_panel(&pressed);
-        } else if !self.menus.is_empty() {
+        // Um menu pode ter saído de uma tela, e fica por cima dela.
+        if !self.menus.is_empty() {
             self.key_in_menu(&pressed);
+        } else if self.panel.is_some() {
+            self.key_in_panel(&pressed);
         } else if self.naming.is_some() {
             self.key_in_name(&pressed);
         } else if self.title_at.is_some() {
@@ -98,19 +99,27 @@ impl Window {
         if self.panel.as_ref().is_some_and(Panel::is_key) && self.key_in_combo(key) {
             return;
         }
+        if self.key_in_form(key) {
+            return;
+        }
         let Some(panel) = &mut self.panel else { return };
         match key.sym {
-            sym::ESC => self.panel = None,
+            sym::ESC => self.leave_panel(),
             sym::TAB if !key.shift => panel.step(true),
             sym::DOWN | sym::RIGHT => panel.step(true),
             sym::TAB | sym::BACK_TAB | sym::UP | sym::LEFT => panel.step(false),
             sym::PAGE_DOWN => panel.roll(self.places.list.h / 2),
             sym::PAGE_UP => panel.roll(-self.places.list.h / 2),
             sym::ENTER | sym::SPACE => {
-                let answer = panel.chosen();
-                self.answer(answer);
+                if let Some(answer) = panel.chosen() {
+                    self.answer(answer);
+                }
             }
             _ => {}
+        }
+        if self.is_in_form() {
+            self.typed = Instant::now();
+            self.slide_field();
         }
     }
 

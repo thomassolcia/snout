@@ -1,5 +1,6 @@
 //! O que o mouse faz em cada parte da janela.
 
+use super::super::panel::Place;
 use super::super::view::gives;
 use super::*;
 
@@ -120,16 +121,30 @@ impl Window {
                 let (at, y) = (self.letter_in_page(), self.mouse.1 as i32);
                 self.pull_page(at, y);
             }
-            Spot::Field | Spot::Name => {
+            Spot::Field | Spot::Name | Spot::Panel(_) if self.is_pulling() => {
                 let at = self.letter_at(self.mouse.0);
                 if at != self.pen().0.caret && self.click.as_ref().is_none_or(|c| c.count == 1) {
                     self.pen_mut().go(at, true);
                     self.wrote();
                 }
             }
+            Spot::Row(_) | Spot::Blank => self.pull(),
             _ => {}
         }
         self.look();
+    }
+
+    /// Se o mouse está marcando o texto de um campo.
+    fn is_pulling(&self) -> bool {
+        match self.pressed {
+            Spot::Panel(at) => self.is_input(at),
+            spot => matches!(spot, Spot::Field | Spot::Name),
+        }
+    }
+
+    fn is_input(&self, at: usize) -> bool {
+        let kind = self.panel.as_ref().and_then(|panel| panel.kind(at));
+        matches!(kind, Some(Place::Input(_)))
     }
 
     /// Acerta o que está aceso e o cursor, depois de o mouse ou a lista andar.
@@ -144,8 +159,13 @@ impl Window {
                 | Spot::Grip
                 | Spot::Page
                 | Spot::Rail
-        );
-        let spot = if is_held { self.pressed } else { self.spot() };
+        ) || self.is_pulling();
+        // Embaixo do retângulo nada se acende.
+        let spot = match self.is_framing() {
+            true => Spot::Blank,
+            false if is_held => self.pressed,
+            false => self.spot(),
+        };
         self.is_dirty |= std::mem::replace(&mut self.hover, spot) != spot;
         // Com um menu da barra aberto, passar por outro título troca de menu.
         if let (Source::Bar(open), Spot::Bar(at)) = (self.source, spot)
@@ -157,6 +177,7 @@ impl Window {
         }
         let cursor = match spot {
             Spot::Field | Spot::Name | Spot::Page => Cursor::Text,
+            Spot::Panel(at) if self.is_input(at) => Cursor::Text,
             Spot::Split(_) | Spot::Grip => Cursor::Column,
             Spot::Edge(edges) => Cursor::Edge(edges),
             _ => Cursor::Arrow,
@@ -308,6 +329,7 @@ impl Window {
                 self.sort_by(order, is_down);
             }
             Spot::Split(column) => self.take_split(column, count),
+            Spot::Panel(at) => self.press_in_form(at, count),
             Spot::Row(at) => {
                 self.focus = Focus::List;
                 // O segundo clique abre o que o primeiro escolheu.
@@ -315,13 +337,11 @@ impl Window {
                     self.pressed = Spot::Nothing;
                     return self.act(Action::Open);
                 }
-                self.choice.click(at, self.held);
-                self.settle();
+                self.take_row(at);
             }
             Spot::Blank => {
                 self.focus = Focus::List;
-                self.choice.none();
-                self.settle();
+                self.take_blank();
             }
             Spot::Track => {
                 if let Some(thumb) = self.thumb() {
@@ -416,6 +436,7 @@ impl Window {
         if self.held_column().is_some() {
             self.freeze();
         }
+        self.drop_pull();
         let pressed = std::mem::take(&mut self.pressed);
         self.is_dirty = true;
         if let Some(layer) = self.over.filter(|layer| *layer > 0) {
@@ -438,9 +459,10 @@ impl Window {
                 Spot::Most => self.toggle_wide(),
                 Spot::Least => self.wishes.push_back(Wish::Act(Deed::Least)),
                 Spot::Star => self.star(),
-                Spot::Behind => self.panel = None,
+                Spot::Behind => self.leave_panel(),
                 Spot::Panel(at) => {
-                    if let Some(answer) = self.panel.as_ref().map(|panel| panel.answer(at)) {
+                    let panel = self.panel.as_mut();
+                    if let Some(answer) = panel.and_then(|panel| panel.take(at)) {
                         self.answer(answer);
                     }
                 }
@@ -451,10 +473,26 @@ impl Window {
     }
 
     pub(super) fn answer(&mut self, answer: Answer) {
-        self.panel = None;
         self.is_dirty = true;
+        // Estas são de uma tela que pode continuar aberta.
+        if matches!(
+            answer,
+            Answer::Give | Answer::Toggle(_) | Answer::Pick | Answer::Add | Answer::Drop
+        ) {
+            return self.answer_form(answer);
+        }
+        if answer == Answer::Close {
+            return self.leave_panel();
+        }
+        self.panel = None;
         match answer {
-            Answer::Close => {}
+            Answer::Give
+            | Answer::Toggle(_)
+            | Answer::Pick
+            | Answer::Add
+            | Answer::Drop
+            | Answer::Close => {}
+            Answer::Carry(job) => self.carry(job),
             Answer::Search(line) => self.write(&line),
             Answer::Go(action, rows) => self.go(action, rows),
             Answer::Unbind => self.bind(None),
@@ -534,7 +572,7 @@ impl Window {
             return;
         }
         if let Some(panel) = &mut self.panel {
-            panel.roll((lines * row as f32) as i32);
+            panel.wheel(self.mouse, (lines * row as f32) as i32);
         } else if self.naming.is_some() {
             // O nome sairia da vista no meio da edição.
             return;
@@ -549,6 +587,7 @@ impl Window {
             let step = row.max(self.places.flow.high / 3);
             self.top += f64::from(lines * step as f32);
             self.hold();
+            self.stretch();
         }
         self.is_dirty = true;
         self.look();

@@ -49,6 +49,9 @@ pub const EMPTY: i32 = 64;
 pub const BADGE: i32 = 80;
 /// O que cobre a janela atrás de um aviso desenhado nela, de 0 a 255.
 pub const VEIL: u32 = 150;
+/// O recheio do retângulo que se arrasta na lista, de 0 a 255, e quanto o mouse anda antes de um clique virar arraste.
+pub const GLASS: u32 = 48;
+pub const SLACK: i32 = 5;
 /// Quando a moldura da janela é nossa: a altura dela, a largura de cada botão e a borda que se puxa.
 pub const TITLE_BAR: i32 = 36;
 pub const TITLE_BUTTON: i32 = 46;
@@ -79,6 +82,8 @@ pub const ORGANIZE_WIDE: i32 = 620;
 pub const MORE_WIDE: i32 = 620;
 pub const RENAME_WIDE: i32 = 720;
 pub const DATES_WIDE: i32 = 460;
+/// No Linux as duas datas ficam lado a lado, e o nome da segunda precisa de mais lugar.
+pub const DATES_PAIR: i32 = 560;
 pub const WEB_WIDE: i32 = 560;
 pub const HELP_WIDE: i32 = 880;
 pub const LATEST_WIDE: i32 = 880;

@@ -1,20 +1,25 @@
 //! O que a janela sabe e o que cada notícia muda nela. O que ela quer do sistema sai como uma lista de pedidos, e por isso tudo aqui funciona também sem tela nenhuma, que é como os testes a usam.
 
 mod combo;
+mod forms;
 mod grid;
+mod many;
 mod menus;
 mod mouse;
 mod naming;
 pub mod pane;
+mod pull;
 #[cfg(test)]
 pub mod tests;
 pub mod tree;
 mod typing;
+mod without;
 
 use super::actions;
 use super::canvas::{Area, Canvas};
+use super::carry::{Job, Meter};
 use super::choice::{self, Choice, Held};
-use super::desk::{Desk, Told};
+use super::desk::{Desk, Errand, Told};
 use super::field::{Field, Typing};
 use super::keys::{Keys, Pressed};
 use super::letters::Letters;
@@ -25,16 +30,18 @@ use super::panel::{Answer, Panel};
 use super::pictures::Pictures;
 use super::png::Picture;
 use super::popup::{Mark, Piece, Popup, Then, shown};
-use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, edge};
+use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, Tag, edge};
 use super::settings::{NORMAL, Settings, next_size};
 use super::view::{Places, caption};
 use super::wait::Called;
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::history::{self, Trail};
 use crate::thumbs::Thumbs;
+use forms::Carrying;
 use grid::Tip;
 use naming::Naming;
 use pane::Pane;
+use pull::Pull;
 use snout::calendar::{Calendar, Habits};
 use snout::client::{Client, Status, View};
 use snout::design::*;
@@ -49,6 +56,7 @@ use snout::text::{plain, text};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -79,9 +87,13 @@ pub enum Wish {
     Open(Area, Side, (i32, i32)),
     Close(usize),
     Copy(Clip),
+    /// Leva os arquivos com o mouse, e o desenho que vai junto.
+    Drag(Clip, Tag),
     Paste,
     /// Exclui, e o segundo diz se é de vez.
     Away(Vec<Row>, bool),
+    /// Copia ou move, contando quanto falta.
+    Carry(Job, Arc<Meter>),
     /// Põe a janela na frente das outras, com a senha do ambiente para isso.
     Rise(Option<String>),
     /// Troca o que há fora da janela: o ícone e a tecla.
@@ -221,6 +233,8 @@ pub struct Window {
     /// Onde, dentro do que se arrasta, o mouse o pegou.
     grab: f32,
     click: Option<Click>,
+    /// O que se arrasta na lista, desde que o botão desceu.
+    pull: Option<Pull>,
     held: Held,
     repeat: Option<(u32, Instant)>,
     /// Até quando esperar que o ambiente ponha a janela na frente.
@@ -239,20 +253,31 @@ pub struct Window {
     source: Source,
     has_menu_keys: bool,
     linger: Option<(Instant, Layer)>,
+    /// Quando refazer uma lista grande, depois da última letra.
+    recheck: Option<Instant>,
     pub panel: Option<Panel>,
+    carrying: Option<Carrying>,
+    /// A última pasta que a pessoa escolheu, de onde a próxima escolha começa.
+    last_folder: Option<PathBuf>,
 }
 
 impl State for Window {
     fn state(&self, command: Command) -> (bool, bool) {
         let settings = &self.settings;
         match command {
-            // Trocar o nome é de um por vez, e da raiz não se muda nada.
-            Command::Act(Action::Rename) => (self.one().is_some_and(actions::can_change), false),
-            Command::Act(Action::Cut | Action::Delete | Action::Erase) => {
+            // Da raiz não se muda nada.
+            Command::Act(Action::Rename | Action::Cut | Action::Delete | Action::Erase) => {
                 let can = self.one().is_none_or(actions::can_change);
                 (can && !self.choice.is_empty(), false)
             }
+            Command::Act(Action::OpenWith) => (self.one().is_some_and(|row| !row.is_dir), false),
+            Command::Act(Action::MoveTo) => {
+                let can = self.one().is_none_or(actions::can_change);
+                (can && !self.choice.is_empty() && !self.is_carrying(), false)
+            }
+            Command::Act(Action::CopyTo) => (!self.choice.is_empty() && !self.is_carrying(), false),
             Command::Act(_) => (!self.choice.is_empty(), false),
+            Command::Halt => (self.is_carrying(), false),
             Command::SelectAll | Command::Invert => (self.view.total > 0, false),
             Command::Only(kind) => (true, self.kind == kind),
             Command::Limit(what, at) => {
@@ -355,6 +380,7 @@ impl Window {
             cursor: None,
             grab: 0.0,
             click: None,
+            pull: None,
             held: Held::default(),
             repeat: None,
             rising: None,
@@ -367,7 +393,10 @@ impl Window {
             source: Source::Other,
             has_menu_keys: false,
             linger: None,
+            recheck: None,
             panel: None,
+            carrying: None,
+            last_folder: None,
             settings,
             home,
         };
@@ -388,6 +417,10 @@ impl Window {
             self.wishes.push_back(Wish::Title(caption(&text)));
         }
         self.check_star();
+        // Outra janela pode ter mudado a lista. A que não deu para ler não solta as pastas que já estavam de fora.
+        if let Ok(without) = lists::excluded(&self.home) {
+            self.without = without;
+        }
         let manners = self.settings.manners;
         let habits = Habits::current();
         self.parts = divide(&text, manners, &Calendar::now(habits));
@@ -404,6 +437,8 @@ impl Window {
         // O que pede para abrir os arquivos ainda não tem resposta aqui, e mostrar o resto como se fosse ela enganaria.
         let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some();
         self.serial = self.client.search_part(search, is_partial);
+        // A lista que está na tela já não é a resposta, e o que se arrasta nela não vale mais.
+        self.pull = None;
         self.is_dirty = true;
     }
 
@@ -437,7 +472,9 @@ impl Window {
         self.typed = Instant::now();
         self.slide_field();
         self.is_dirty = true;
-        if self.naming.is_none() && self.field.text != self.asked {
+        if self.is_in_form() {
+            self.check_form_soon();
+        } else if self.naming.is_none() && self.field.text != self.asked {
             self.search();
         }
     }
@@ -500,6 +537,7 @@ impl Window {
             self.choice.forget();
             self.top = 0.0;
         } else if old.list != self.view.list {
+            self.pull.take_if(|pull| pull.has_places());
             let view = self.view.clone();
             if self.choice.follow(&view) {
                 self.settle();
@@ -571,6 +609,9 @@ impl Window {
         if let Some((line, _)) = &self.said {
             return line.clone();
         }
+        if let Some(line) = self.progress() {
+            return line;
+        }
         let view = &self.view;
         let many = self.choice.now.items.len();
         match view.status {
@@ -596,6 +637,8 @@ impl Window {
         self.panel = Some(panel);
         self.hover = Spot::Nothing;
         self.is_dirty = true;
+        // Uma tecla ou o leitor de tela podem chegar antes do primeiro desenho.
+        self.place();
     }
 
     // A escolha.
@@ -689,12 +732,11 @@ impl Window {
     // Os comandos.
 
     fn act(&mut self, action: Action) {
-        if action == Action::Rename {
+        // Um só é renomeado na própria lista.
+        if action == Action::Rename && self.choice.now.items.len() < 2 {
             return self.start_naming();
         }
-        if matches!(action, Action::Cut | Action::Delete | Action::Erase)
-            && !self.state(Command::Act(action)).0
-        {
+        if !self.state(Command::Act(action)).0 {
             return;
         }
         let Some(rows) = self.chosen_rows() else {
@@ -724,6 +766,24 @@ impl Window {
                 self.wishes
                     .push_back(Wish::Away(rows, action == Action::Erase));
             }
+            Action::CopyTo | Action::MoveTo => self.ask_folder(Errand::Carry {
+                rows,
+                is_move: action == Action::MoveTo,
+            }),
+            Action::OpenWith => self.ask_program(&rows[0]),
+            Action::Dates => self.ask_dates(rows),
+            Action::Rename => self.ask_names(rows),
+            Action::Link => match actions::link(&rows) {
+                Ok(()) => {
+                    self.client.hurry();
+                    let t = text();
+                    self.say(match rows.len() {
+                        1 => t.linked.to_owned(),
+                        many => t.linked_many.replace('*', &line::number(many as u64)),
+                    });
+                }
+                Err([title, body]) => self.tell(&title, &body),
+            },
             Action::Reveal => {
                 let left = match &mut self.desk {
                     Some(desk) => desk.reveal(rows),
@@ -763,6 +823,8 @@ impl Window {
             }
             Told::Called(Called::Quit) => self.take(News::Close),
             Told::Alone => self.wishes.push_back(Wish::Wake),
+            Told::Folder(errand, folder) => self.found_folder(errand, folder),
+            Told::Unasked(errand) => self.type_folder(errand),
             // Sem quem mostre o item, abrir a pasta dele é o mais perto disso.
             Told::Unrevealed(rows) => {
                 for folder in actions::folders(&rows) {
@@ -842,6 +904,7 @@ impl Window {
         let t = text();
         match command {
             Command::Act(action) => self.act(action),
+            Command::Halt => self.halt(),
             Command::SelectAll | Command::Invert => {
                 // Com uma busca a caminho, o que está na tela ainda é da anterior.
                 if self.view.total > 0 && self.view.serial == self.serial {
@@ -901,6 +964,7 @@ impl Window {
                 self.wishes.push_back(Wish::Act(deed));
             }
             Command::Search => self.go_to_field(),
+            Command::Insert(at) => self.put_piece(at),
             Command::Help => self.show_panel(Panel::help()),
             Command::About => self.show_panel(Panel::about()),
             Command::NewWindow => actions::another(&self.post),
@@ -918,6 +982,7 @@ impl Window {
                 self.wishes.push_back(Wish::Outside(Swap::Icon(!has_icon)));
             }
             Command::HotKey => self.open_combo(),
+            Command::Without => self.show_without(None, None),
         }
     }
 
@@ -928,14 +993,15 @@ impl Window {
     }
 
     fn edit(&mut self, typing: Typing) {
-        if self.read_page().is_some() {
+        let is_in_form = self.is_in_form();
+        if self.read_page().is_some() && !is_in_form {
             return match (typing, &mut self.pane.page) {
                 (Typing::Copy, _) => self.copy_page(),
                 (Typing::All, Some(page)) => page.field.mark_all(),
                 _ => {}
             };
         }
-        if self.naming.is_none() {
+        if self.naming.is_none() && !is_in_form {
             self.focus = Focus::Field;
         }
         let pen = self.pen_mut();
@@ -1057,6 +1123,9 @@ impl Window {
             News::Pasted(text) => self.pasted(&text),
             News::Pictured => self.pictured(),
             News::Away(done) => self.went(done),
+            News::Carrying => self.is_dirty = true,
+            News::Carried(reply) => self.carried(reply),
+            News::Renamed(reply) => self.renamed(reply),
             News::Unopened(name) => self.say(text().unopened.replace('*', &name)),
         }
     }
@@ -1066,7 +1135,7 @@ impl Window {
         let now = Instant::now();
         let quiet = now - self.typed;
         let has_caret = self.has_focus(Focus::Field) || self.has_focus(Focus::Pane);
-        let is_writing = has_caret || self.naming.is_some();
+        let is_writing = has_caret || self.naming.is_some() || self.is_in_form();
         let blinks = is_writing && self.menus.is_empty() && quiet < BLINKS;
         let blink = blinks.then(|| {
             let passed = quiet.as_millis() % BLINK.as_millis();
@@ -1078,9 +1147,11 @@ impl Window {
             self.repeat.map(|(_, at)| until(at)),
             self.rising.map(until),
             self.linger.map(|(at, _)| until(at)),
+            self.recheck.map(until),
             self.said.as_ref().map(|(_, at)| until(*at + SAID_FOR)),
             self.tip.and_then(|tip| tip.due()).map(until),
             self.pane.due().map(until),
+            self.pull.as_ref().and_then(Pull::due).map(until),
         ]
         .into_iter()
         .flatten()
@@ -1098,6 +1169,9 @@ impl Window {
             self.repeat = Some((key, now + pace));
             self.key(key);
         }
+        if self.recheck.is_some_and(|at| at <= now) {
+            self.check_form();
+        }
         if self.rising.is_some_and(|at| at <= now) {
             self.rising = None;
             self.wishes.push_back(Wish::Rise(None));
@@ -1114,6 +1188,10 @@ impl Window {
         }
         if self.pane.due().is_some_and(|at| at <= now) {
             self.pane_is_late();
+        }
+        let roll = self.pull.as_ref().and_then(Pull::due);
+        if roll.is_some_and(|at| at <= now) {
+            self.roll_on();
         }
         if self
             .said

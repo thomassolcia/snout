@@ -21,7 +21,7 @@ sudo apt install build-essential pkg-config dpkg-dev libfreetype-dev libharfbuzz
 sh empacotar.sh
 ```
 
-Saem dois arquivos, com menos de 2 MB cada um. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
+Saem dois arquivos, um de pouco mais de 1 MB e outro de 2. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
 
 ```bash
 sudo apt install ./snout_0.1.0_amd64.deb
@@ -90,7 +90,15 @@ Quem não vê a tela usa a janela pelo leitor de tela do sistema, como o Orca. E
 
 Excluir manda para a Lixeira que os outros programas do Linux também usam, então o gerenciador de arquivos mostra o que foi e devolve ao lugar. Num pendrive ela fica no próprio pendrive. Se o disco não tem uma que esta conta possa usar, ou se o item já está nela, o Snout oferece excluir de vez, e excluir de vez sempre pergunta antes. Uma pasta que tem outro disco montado dentro não é excluída, porque o que está no disco iria junto.
 
-O nome é trocado na própria lista, com F2, e nunca passa por cima de um item que já existe. Enquanto alguém escreve a lista não se mexe.
+O nome é trocado na própria lista, com F2, e nunca passa por cima de um item que já existe. Enquanto alguém escreve a lista não se mexe. Com vários itens, F2 abre a mesma tela do Windows, com o antes e o depois de cada um e as mesmas partes no modelo ([Renomear vários](recursos.md#renomear-vários)). Como lá, ou todos trocam de nome ou nenhum troca.
+
+"Copiar para" e "Mover para" perguntam a pasta na janela do próprio ambiente, a do GNOME ou a do KDE. Num ambiente que não tem nenhuma, o Snout pede para escrever o caminho. Quando já existe um item com o mesmo nome no destino, ele pergunta se guarda os dois ou se troca, e o que é trocado vai para a Lixeira. Entre dois discos, mover é copiar e só depois apagar, e o original só sai quando a cópia ficou inteira. O andamento aparece no rodapé. Fechar a janela no meio não deixa nada pela metade: ela some, e o programa termina o que começou.
+
+"Abrir com" mostra primeiro os programas que conhecem aquele tipo de arquivo, com o de sempre na frente, e depois os outros. "Mudar as datas" troca a de modificação e a de abertura. A de criação aparece na lista, mas no Linux nenhum programa pode mudá-la.
+
+Arrastar um item pelo nome, ou qualquer parte de uma linha que já estava escolhida, leva os arquivos para outro programa. Arrastar a partir de qualquer outro lugar desenha o retângulo, que escolhe o que toca. Com Shift ele soma ao que já estava escolhido, e com Ctrl inverte. O arraste sempre oferece uma cópia. Para mover existem o "Mover para" e o recortar, em que não há como errar por soltar o mouse no lugar errado.
+
+Em Pesquisar > Pastas fora da busca ficam as pastas que a pessoa não quer ver nos resultados. Elas continuam no disco e no índice, então tirar uma da lista a traz de volta na hora. O `snout-cli` segue a mesma lista, e com `-all` mostra tudo. Aqui as maiúsculas contam, e um atalho para uma pasta vale pela pasta de verdade.
 
 A lista também vira uma grade de miniaturas, em três tamanhos, e o painel ao lado mostra a imagem, a primeira página do PDF, um quadro do vídeo ou o começo do texto do arquivo escolhido.
 
@@ -141,11 +149,12 @@ Com esse mesmo disco, a lista do Snout e a do `find` foram iguais, item por item
 
 ## Limites
 
-A janela já busca, filtra, ordena, abre, mostra na pasta, mostra miniaturas e a prévia, copia e recorta arquivos, exclui e troca o nome, guarda o histórico e os favoritos e muda de tema com o sistema. Ainda falta bastante do que o Snout do Windows tem:
+A janela já busca, filtra, ordena, mostra miniaturas e a prévia, guarda o histórico e os favoritos, muda de tema com o sistema e faz com os arquivos quase tudo o que faz no Windows. Do que o Snout do Windows tem, ainda faltam:
 
-- Com os arquivos: abrir com outro programa, copiar para, mover para, renomear vários de uma vez, arrastar, criar atalho e mudar as datas.
-- Na janela: o retângulo de seleção, as abas, a árvore de pastas, as Opções, organizar os favoritos, as outras colunas, exportar a lista (pelo terminal o `snout-cli` exporta), trocar os atalhos do teclado, ficar sempre à frente, guardar a janela no ícone e a tela dos discos.
-- Na busca: `conteúdo:`, as propriedades (como `largura:`), deixar pastas de fora, as listas do Everything, as mudanças recentes, quantas vezes cada arquivo foi aberto e o acesso pelo navegador. O `snout-cli` avisa quando alguém pede algo que ainda não existe aqui.
+- Na janela: as abas, a árvore de pastas, as Opções, organizar os favoritos, as outras colunas, exportar a lista (pelo terminal o `snout-cli` exporta), trocar os atalhos do teclado, ficar sempre à frente, guardar a janela no ícone e a tela dos discos.
+- Na busca: `conteúdo:`, as propriedades (como `largura:`), as listas do Everything, as mudanças recentes, quantas vezes cada arquivo foi aberto e o acesso pelo navegador. O `snout-cli` avisa quando alguém pede algo que ainda não existe aqui.
+
+Na tela de renomear vários, `<` e `>` marcam as partes do modelo, e por isso não dá para pôr um deles num nome, embora o Linux aceite. Trocando um nome só, dá. E uma pasta cujo nome não é texto, como os que vêm de sistemas antigos, não pode ficar fora da busca.
 
 Também não escreve em línguas que montam a letra em várias teclas numa janelinha à parte, como o chinês e o japonês, e o texto da direita para a esquerda misturado com o nosso pode sair na ordem errada.
 
@@ -160,7 +169,6 @@ Fora da janela, valem os [do Windows](limites.md) e mais estes:
 - Precisa do Linux 5.9 ou mais novo.
 - O tamanho e a quantidade de itens de uma pasta contam tudo o que há nela, também o que está numa pasta fechada para quem pergunta. São só os números, nunca os nomes.
 - Uma lista que já está na tela mostra o que mostrava até se refazer, o que leva um instante depois que uma pasta se fecha.
-- Sem nenhuma janela aberta o serviço descansa entre uma olhada e outra. A primeira busca do `snout-cli` depois disso pode vir sem o que há numa pasta que acabou de ser criada, e a seguinte já traz.
 - Um disco em exFAT não avisa o que muda. O serviço o compara de novo quando alguém busca, no máximo a cada 45 segundos. O mesmo vale para outros sistemas de arquivos que não dão avisos, e o registro do serviço diz quais são.
 - Um arquivo com dois nomes (hard link) aparece uma vez para cada um. Quando ele muda por um dos nomes, o outro continua com o tamanho e a data de antes até alguém mexer nele ou o serviço ligar de novo.
 - O tamanho de um arquivo que um programa mantém aberto, como um log, só se acerta quando ele é fechado. Receber um aviso por gravação resolveria, mas medi e cada gravação de qualquer programa do computador passaria de 0,6 para 1,3 microssegundo.
@@ -203,6 +211,8 @@ A tecla foi conferida no GNOME Shell 50, no KWin 6.6 com o portal do KDE, no swa
 O pacote é gerado e aberto por um teste, que confere cada arquivo, a permissão e o dono, e instala, atualiza e remove o `.tar.gz` numa pasta à parte. À mão, um `.deb` gerado no Ubuntu 22.04 foi instalado nele e no 26.04, com o `apt`. No 26.04 foi também atualizado com a janela e o ícone abertos, atualizado com o serviço desligado de propósito, que continuou desligado, removido com o ícone no ar e limpo sem deixar arquivo. O 22.04 era só uma pasta com o sistema dentro, então lá a janela abriu e buscou, mas o serviço não foi ligado. O `.tar.gz` não foi experimentado fora do Ubuntu.
 
 O que cada conta vê foi conferido com o serviço ligado pelo systemd. Num computador com 136 mil itens, o administrador, uma pessoa e uma conta sem nada pediram a lista inteira, e ela foi igual, item por item, à do `find` feito por cada um.
+
+As funções com os arquivos foram conferidas em telas dessas. No sway, um arquivo e depois três foram arrastados para janelas feitas em GTK, que receberam os caminhos certos. No X11 foi um. A pergunta da pasta foi conferida com a janela do KDE, para copiar e para deixar uma pasta de fora. Faltaram a do GNOME e arrastar para dentro do gerenciador de arquivos de cada ambiente.
 
 A Lixeira foi conferida com o `gio`, a ferramenta do GNOME, que listou e devolveu o que o Snout excluiu, e com três discos à parte: um em ext4, um em FAT32 e um em que a conta não podia criar a Lixeira.
 

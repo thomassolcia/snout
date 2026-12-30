@@ -1,7 +1,7 @@
 //! Os textos da lista e do rodapé, no jeito do idioma da pessoa. No Windows quem sabe isso é o próprio sistema, em `format.rs`.
 
 use snout::attributes;
-use snout::calendar::clock_of;
+use snout::calendar::{Clock, clock_of};
 use snout::fold::folded;
 use snout::kind::{Kind, extension};
 use snout::protocol::Row;
@@ -136,13 +136,19 @@ pub fn date(seconds: u32) -> String {
     }
     // O motor guarda as datas como o Windows, em décimos de microssegundo desde 1601.
     let ticks = (u64::from(seconds) + 11_644_473_600) * 10_000_000;
-    let Some([year, month, day, hour, minute, _]) = clock_of(ticks) else {
-        return String::new();
-    };
+    let mut out = clock_of(ticks).map_or_else(String::new, exact);
+    // A lista não mostra os segundos.
+    out.truncate(out.rfind(':').unwrap_or(0));
+    out
+}
+
+/// Uma data com os segundos, que é como ela se escreve para mudar.
+pub fn exact([year, month, day, hour, minute, second]: Clock) -> String {
+    let hour = format!("{hour:02}:{minute:02}:{second:02}");
     if is_portuguese() {
-        format!("{day:02}/{month:02}/{year} {hour:02}:{minute:02}")
+        format!("{day:02}/{month:02}/{year} {hour}")
     } else {
-        format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}")
+        format!("{year}-{month:02}-{day:02} {hour}")
     }
 }
 

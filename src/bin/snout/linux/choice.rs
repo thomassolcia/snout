@@ -103,6 +103,17 @@ impl Choice {
         }
     }
 
+    /// O retângulo passou a valer isto. `ends` são o item perto do mouse e o do outro lado, e sem nenhum o teclado continua onde estava.
+    pub fn frame(&mut self, items: Chosen, ends: Option<(u32, u32)>) {
+        if self.now.items == items {
+            return;
+        }
+        match ends {
+            Some((focus, anchor)) => self.put(items, focus, anchor),
+            None => (self.now.items, self.is_new) = (items, true),
+        }
+    }
+
     pub fn all(&mut self, total: u32) {
         self.swap(Chosen::from(0..total));
     }

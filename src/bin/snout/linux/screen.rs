@@ -1,10 +1,14 @@
 //! O que a janela pede ao sistema e o que ela ouve dele, igual no Wayland e no X11. Quem cuida de cada um está em `wayland.rs` e em `x11.rs`.
 
 use super::canvas::Area;
+use super::carry::Reply;
 use super::outside::{Report, Swap};
 use super::trash::Outcome;
+use std::ffi::OsString;
 use std::io;
 use std::os::fd::{OwnedFd, RawFd};
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// Uma das nossas janelas: a principal é a zero, e os menus abertos vêm depois, na ordem em que um abriu o outro.
@@ -78,6 +82,16 @@ pub struct Clip {
     pub is_cut: bool,
 }
 
+/// Quanto o que se leva com o mouse fica longe da ponta da seta, sem contar a ampliação.
+pub const ASIDE: i32 = 14;
+
+/// O desenho que acompanha a seta do mouse enquanto se leva um arquivo, já na ampliação da tela.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tag {
+    pub dots: Vec<u32>,
+    pub size: (i32, i32),
+}
+
 #[derive(Debug)]
 pub enum News {
     /// Uma janela passou a ter este tamanho, sem contar a ampliação da tela.
@@ -115,6 +129,11 @@ pub enum News {
     Unopened(String),
     /// Os itens que a pessoa mandou excluir já foram, ou não deu.
     Away(Outcome),
+    /// O que se copia ou move andou mais um pouco, e no fim como foi.
+    Carrying,
+    Carried(Reply),
+    /// Os nomes de vários itens mudaram, ou não.
+    Renamed(super::names::Reply),
     /// O que deu a troca do ícone ou da tecla que abre o Snout.
     Outside(Swap, Report),
     /// Ficaram prontas miniaturas da grade, ou o arquivo do painel.
@@ -187,6 +206,8 @@ pub trait Screen {
     /// Fecha os menus até sobrarem `left`.
     fn close(&mut self, left: usize);
     fn copy(&mut self, clip: Clip);
+    /// Leva isto junto com o mouse, que está com o botão apertado, até o programa em que ele for solto.
+    fn drag(&mut self, clip: Clip, tag: Tag);
     /// Pede o texto da área de transferência, que chega depois como notícia.
     fn paste(&mut self);
     /// Se o que copiamos ainda está valendo. Sem o programa aberto ele se perde.
@@ -251,6 +272,25 @@ pub fn link(path: &[u8]) -> String {
     format!("file://{}", escaped(path))
 }
 
+/// O caminho de um endereço `file://`, de volta aos bytes que ele tem no disco.
+pub fn path_in(link: &str) -> Option<PathBuf> {
+    let link = link.strip_prefix("file://")?;
+    // Entre as barras pode vir o nome do próprio computador.
+    let mut rest = link.as_bytes().get(link.find('/')?..)?;
+    let mut path = Vec::with_capacity(rest.len());
+    while let [byte, tail @ ..] = rest {
+        rest = tail;
+        if *byte != b'%' {
+            path.push(*byte);
+            continue;
+        }
+        let (code, tail) = rest.split_at_checked(2)?;
+        path.push(u8::from_str_radix(std::str::from_utf8(code).ok()?, 16).ok()?);
+        rest = tail;
+    }
+    Some(PathBuf::from(OsString::from_vec(path)))
+}
+
 /// Um caminho com o que não é letra, número ou sinal simples escrito em hexadecimal.
 pub fn escaped(path: &[u8]) -> String {
     let mut out = String::with_capacity(path.len());
@@ -312,5 +352,13 @@ mod tests {
     #[test]
     fn endereco_guarda_todos_os_bytes() {
         assert_eq!(link(b"/a%\xFF#?"), "file:///a%25%FF%23%3F");
+        for path in [&b"/a%\xFF#?"[..], "/ç é/x".as_bytes()] {
+            let back = path_in(&link(path)).unwrap();
+            assert_eq!(back.into_os_string().into_vec(), path);
+        }
+        assert_eq!(path_in("file://ana/x"), Some("/x".into()));
+        for wrong in ["/x", "http://a/x", "file://", "file:///%", "file:///%G0"] {
+            assert_eq!(path_in(wrong), None, "{wrong}");
+        }
     }
 }

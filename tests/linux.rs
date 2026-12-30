@@ -163,6 +163,7 @@ impl Place {
         command
             .args(words)
             .env("SNOUT_CANAL_DO_TESTE", self.socket())
+            .env("XDG_CONFIG_HOME", &self.own)
             .env("LC_ALL", "pt_BR.UTF-8");
         if let Some((user, groups)) = who {
             let groups = groups.to_vec();
@@ -348,6 +349,20 @@ fn terminal_responde_com_o_que_ha_na_pasta() {
     let sheet = sheet.to_str().unwrap();
     assert_eq!(ask(&["-export-csv", sheet, "-name", "nota"]), [""; 0]);
     assert_eq!(fs::read_to_string(sheet).unwrap(), "name\nnota.txt\n");
+
+    // As pastas que a pessoa tirou da busca na janela também não aparecem aqui, a não ser que ela peça tudo.
+    let config = place.own.join("snout");
+    fs::create_dir(&config).unwrap();
+    let inside = place.at("sub pasta/mais fundo");
+    assert_eq!(ask(&["-path", folder, "fundo"]).len(), 1);
+    fs::write(
+        config.join("excluded"),
+        place.at("sub pasta").as_os_str().as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(ask(&["-path", folder, "fundo"]), [""; 0]);
+    let whole = ask(&["-all", "-path", folder, "fundo"]);
+    assert_eq!(whole, [inside.to_str().unwrap()]);
 
     // O que ainda não existe aqui é dito, e não respondido pela metade.
     for words in [

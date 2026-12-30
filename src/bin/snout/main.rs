@@ -6,16 +6,13 @@
 mod actions;
 #[cfg(windows)]
 mod asked;
-#[cfg(windows)]
 mod batch;
 #[cfg(windows)]
 mod branches;
-#[cfg(windows)]
 mod captures;
 mod cells;
 #[cfg(windows)]
 mod dates;
-#[cfg(windows)]
 mod excluded;
 #[cfg(windows)]
 mod explorer;

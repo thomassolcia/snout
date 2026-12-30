@@ -85,18 +85,22 @@ fn program(name: &str) -> Option<String> {
         .find(|path| is_ours(path))
 }
 
+/// Onde os programas deixam o que é de todos, da pasta que mais vale para a que menos vale. A primeira é da pessoa.
+pub fn data_folders() -> Vec<PathBuf> {
+    let of = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let own = of("XDG_DATA_HOME").map(PathBuf::from);
+    let own = own.or_else(|| Some(std::env::home_dir()?.join(".local/share")));
+    let shared = of("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
+    own.into_iter()
+        .chain(shared.split(':').map(PathBuf::from))
+        .collect()
+}
+
 impl Makers {
     /// Procura os que há no sistema.
     pub fn find() -> Self {
-        let named = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-        let folders = if named.is_empty() {
-            "/usr/local/share:/usr/share"
-        } else {
-            &named
-        };
         let (mut entries, mut globs) = (Vec::new(), String::new());
-        let own = std::env::home_dir().map(|home| home.join(".local/share"));
-        for folder in own.into_iter().chain(folders.split(':').map(PathBuf::from)) {
+        for folder in data_folders() {
             let found = fs::read_dir(folder.join("thumbnailers"));
             let mut paths: Vec<PathBuf> = found
                 .into_iter()

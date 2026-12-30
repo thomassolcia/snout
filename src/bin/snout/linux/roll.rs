@@ -1,5 +1,7 @@
 //! A conta da rolagem: quais itens aparecem e onde cada um fica, num embaixo do outro ou em fileiras.
 
+use super::canvas::Area;
+use snout::chosen::Chosen;
 use std::ops::Range;
 
 /// Como os itens se arrumam na lista. Nos detalhes há um por fileira.
@@ -39,6 +41,32 @@ impl Flow {
         let column = (x / f64::from(self.wide.max(1))) as u32;
         let row = (y / f64::from(self.high.max(1))) as u32;
         (column < self.columns).then(|| row.saturating_mul(self.columns).saturating_add(column))
+    }
+
+    /// Os itens que um retângulo toca. `item` é o que se vê do primeiro deles, que na grade é menor que o lugar que ele ocupa.
+    pub fn inside(&self, from: (f64, f64), to: (f64, f64), item: Area, total: u32) -> Chosen {
+        // O primeiro que ainda não acabou antes do começo, e o último que já começou antes do fim.
+        let touched = |from: f64, to: f64, step: i32, gap: i32, size: i32| {
+            let (step, gap) = (f64::from(step.max(1)), f64::from(gap));
+            let first = ((from - gap - f64::from(size)) / step).floor() + 1.0;
+            let end = ((to - gap) / step).ceil();
+            (first.max(0.0) as u32, end.max(0.0) as u32)
+        };
+        let columns = self.columns.max(1);
+        let (left, right) = touched(from.0, to.0, self.wide, item.x, item.w);
+        let (top, below) = touched(from.1, to.1, self.high, item.y, item.h);
+        let (right, below) = (right.min(columns), below.min(total.div_ceil(columns)));
+        if left >= right || top >= below {
+            return Chosen::default();
+        }
+        if right - left == columns {
+            return Chosen::from(top * columns..(below * columns).min(total));
+        }
+        let rows = (top..below).map(|row| {
+            let start = row * columns;
+            start + left..(start + right).min(total)
+        });
+        Chosen::new(rows.filter(|row| !row.is_empty()).collect()).unwrap_or_default()
     }
 
     /// Para onde vai quem anda `by` fileiras. Na primeira e na última não há para onde ir, e pular para a ponta trocaria de coluna.
@@ -84,6 +112,32 @@ mod tests {
         wide: 200,
         high: 170,
     };
+
+    /// O mesmo que olhar item por item, na lista e na grade, com fileira incompleta no fim.
+    #[test]
+    fn retangulo_toca_nos_itens_que_estao_nele() {
+        for (flow, item) in [
+            (rows(28), Area::new(0, 0, 900, 28)),
+            (GRID, Area::new(6, 6, 188, 150)),
+        ] {
+            let total = 23;
+            let ends = [
+                -3.0f64, 0.0, 5.0, 6.5, 28.0, 156.0, 170.0, 199.0, 412.0, 987.0,
+            ];
+            for (x0, x1) in ends.iter().flat_map(|a| ends.map(|b| (a.min(b), a.max(b)))) {
+                for (y0, y1) in ends.iter().flat_map(|a| ends.map(|b| (a.min(b), a.max(b)))) {
+                    let inside = flow.inside((x0, y0), (x1, y1), item, total);
+                    for at in 0..total + 2 {
+                        let (x, y) = flow.place(at, 0.0);
+                        let (x, y) = (f64::from(x + item.x), f64::from(y + item.y));
+                        let (w, h) = (f64::from(item.w), f64::from(item.h));
+                        let is_in = at < total && x < x1 && x + w > x0 && y < y1 && y + h > y0;
+                        assert_eq!(inside.has(at), is_in, "{at} em {x0} {y0} {x1} {y1}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn linhas_ficam_sempre_na_mesma_distancia() {

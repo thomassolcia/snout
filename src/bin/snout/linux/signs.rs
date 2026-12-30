@@ -15,6 +15,8 @@ pub const FILE: u16 = 1;
 pub const MOST: u16 = 2;
 pub const LESS: u16 = 3;
 pub const LEAST: u16 = 4;
+/// Uma pasta de fora. No Windows ela não aparece em menu nenhum.
+pub const WITHOUT: u16 = 5;
 
 fn drawing(symbol: u16) -> &'static str {
     match symbol {
@@ -33,6 +35,7 @@ fn drawing(symbol: u16) -> &'static str {
         NEXT => "M 5 2 L 11 8 L 5 14",
         CHECK => "M 2.5 8.5 L 6.3 12.2 L 13.5 4.2",
         DOT => "D 8 8 3",
+        WITHOUT => "M 1.5 13 V 3 H 6.2 L 7.7 5 H 14.5 V 13 Z M 5.2 9.2 H 10.8",
         FILE => "M 3 1.5 H 9.5 L 13 5 V 14.5 H 3 Z M 9.5 1.5 V 5 H 13",
 
         OPEN => {
@@ -58,6 +61,13 @@ fn drawing(symbol: u16) -> &'static str {
         }
         CUT => "C 4 12.2 2 C 12 12.2 2 M 5.1 10.5 L 11.5 1.8 M 10.9 10.5 L 4.5 1.8",
         COPY => "M 5.5 4.5 H 13.5 V 14.5 H 5.5 Z M 3 11.5 H 2.5 V 1.5 H 10.5 V 2",
+        COPY_TO => {
+            "M 5.5 7 V 4.5 H 13.5 V 14.5 H 5.5 V 13.5 M 3 11.5 H 2.5 V 1.5 H 10.5 V 2 M 3.5 10.3 H 10.5 M 8.3 8.1 L 10.5 10.3 L 8.3 12.5"
+        }
+        MOVE_TO => {
+            "M 1.5 7 V 3 H 6.2 L 7.7 5 H 14.5 V 13 H 1.5 V 12 M 1.5 9.5 H 9.5 M 7 7 L 9.5 9.5 L 7 12"
+        }
+        STOP => "M 3.5 3.5 H 12.5 V 12.5 H 3.5 Z",
         PASTE => "M 5.5 2.5 H 3 V 14.5 H 13 V 2.5 H 10.5 M 5.5 1.5 H 10.5 V 4.2 H 5.5 Z",
         UNDO => "M 5.5 2.3 L 2.3 5.5 L 5.5 8.7 M 2.3 5.5 H 9.7 A 9.7 9.3 3.8 -90 90 M 9.7 13.1 H 6",
         COPY_NAME => "M 2 8.5 V 2 H 8.5 L 14.3 7.8 L 7.8 14.3 Z D 5 5 0.9",
@@ -145,6 +155,9 @@ fn drawing(symbol: u16) -> &'static str {
 
         SIZE => {
             "M 1.5 5.2 H 14.5 V 10.8 H 1.5 Z M 4.5 5.2 V 8 M 7 5.2 V 7 M 9.5 5.2 V 8 M 12 5.2 V 7"
+        }
+        DATES => {
+            "M 7 14 H 2 V 3 H 14 V 6.5 M 2 6.3 H 9 M 5 1.5 V 4.3 M 11 1.5 V 4.3 C 11.2 11.2 3.4 M 11.2 9.3 V 11.4 L 12.6 12.2"
         }
         DATE => "M 2 3 H 14 V 14 H 2 Z M 2 6.3 H 14 M 5 1.5 V 4.3 M 11 1.5 V 4.3",
         REPEATED => {

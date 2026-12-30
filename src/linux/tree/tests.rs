@@ -388,6 +388,26 @@ fn disco_sem_avisos_e_comparado_de_tempos_em_tempos() {
     assert!(follow(true));
 }
 
+/// Sem ninguém olhando o serviço cochila, e a primeira pergunta depois disso já precisa trazer o que há numa pasta que acabou de nascer.
+#[test]
+fn primeira_busca_ja_acha_o_que_ha_na_pasta_nova() {
+    let mut world = World::new(10);
+    let home = world.make(ROOT, "casa", true);
+    let service = Service::new(world);
+    service.settle();
+    let mut world = service.fake.world();
+    let trip = world.make(home, "viagem", true);
+    let beach = world.make(trip, "praia", true);
+    // O sistema só avisa do que muda nas pastas que ele já conhece.
+    world.notes.truncate(1);
+    world.make(beach, "foto.jpg", false);
+    world.notes.truncate(1);
+    drop(world);
+    service.open(None, |window| {
+        assert_eq!(window.find("foto"), paths(&["/casa/viagem/praia/foto.jpg"]));
+    });
+}
+
 /// Sem lugar para gravar, o que estava só na memória se perde junto com a numeração, e os avisos não voltam.
 #[test]
 fn indice_que_nao_pode_ser_gravado() {

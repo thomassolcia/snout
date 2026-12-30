@@ -5,6 +5,7 @@
 use super::field::Typing;
 pub use super::line::ORDERS as ORDER_OF;
 use super::popup::{Mark, Piece, Then};
+use super::signs::WITHOUT;
 use crate::cells::Look;
 use crate::favorites::{self, Favorite};
 use snout::design::{SEARCH as LENS, STAR, sign};
@@ -19,18 +20,24 @@ use snout::text::{Text, plain, text};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Open,
+    OpenWith,
     Reveal,
     /// O terminal, na pasta do item ou dentro dele, se for uma.
     Terminal,
     Cut,
     Copy,
+    CopyTo,
+    MoveTo,
     CopyName,
     CopyPath,
     CopyFolder,
     CopyStem,
     /// As colunas da lista, com o título de cada uma, para colar numa planilha.
     CopyTable,
+    /// Na área de trabalho.
+    Link,
     Rename,
+    Dates,
     /// Para a lixeira, e sem passar por ela.
     Delete,
     Erase,
@@ -48,6 +55,8 @@ pub enum Zoom {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     Act(Action),
+    /// Para o que está sendo copiado ou movido.
+    Halt,
     SelectAll,
     Invert,
     Only(Option<Kind>),
@@ -88,6 +97,10 @@ pub enum Command {
     Icon,
     /// A tecla que abre o Snout de qualquer lugar.
     HotKey,
+    /// As pastas que ficam fora da busca.
+    Without,
+    /// Uma parte do modelo dos nomes, pela posição na lista de textos.
+    Insert(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -125,20 +138,26 @@ use Entry::*;
 
 const FILE: &[Entry] = &[
     Item(Act(Action::Open)),
+    Item(Act(Action::OpenWith)),
     Item(Act(Action::Reveal)),
     Item(Act(Action::Terminal)),
     Line,
+    Item(Act(Action::Link)),
     Item(Act(Action::Rename)),
+    Item(Act(Action::Dates)),
     Item(Act(Action::Delete)),
     Item(Act(Action::Erase)),
     Item(Act(Action::Properties)),
     Line,
+    Item(Halt),
     Item(NewWindow),
     Item(Exit),
 ];
 const EDIT: &[Entry] = &[
     Item(Act(Action::Cut)),
     Item(Act(Action::Copy)),
+    Item(Act(Action::CopyTo)),
+    Item(Act(Action::MoveTo)),
     Line,
     Item(Act(Action::CopyName)),
     Item(Act(Action::CopyPath)),
@@ -184,6 +203,7 @@ const SEARCH: &[Entry] = &[
     Line,
     Sub(Sub::Comparing),
     Sub(Sub::History),
+    Item(Without),
 ];
 const HELP: &[Entry] = &[Item(Help), Item(About)];
 /// Os favoritos mudam, e o menu deles é montado na hora de abrir.
@@ -194,14 +214,18 @@ pub const FAVORITES_IN_BAR: usize = 4;
 pub const ITEM: &[Entry] = &[
     Item(Act(Action::Open)),
     Item(Act(Action::Reveal)),
+    Item(Act(Action::OpenWith)),
     Item(Act(Action::Terminal)),
     Line,
     Item(Act(Action::Cut)),
     Item(Act(Action::Copy)),
+    Item(Act(Action::CopyTo)),
+    Item(Act(Action::MoveTo)),
     Item(Act(Action::CopyName)),
     Item(Act(Action::CopyPath)),
     Sub(Sub::CopyMore),
     Line,
+    Item(Act(Action::Link)),
     Item(Act(Action::Rename)),
     Item(Act(Action::Delete)),
     Line,
@@ -326,20 +350,26 @@ fn label(t: &Text, command: Command) -> &'static str {
     match command {
         Act(action) => match action {
             Action::Open => t.open,
+            Action::OpenWith => t.open_with,
             Action::Reveal => t.reveal,
             Action::Terminal => t.terminal,
             Action::Cut => t.cut,
             Action::Copy => t.copy,
+            Action::CopyTo => t.copy_to,
+            Action::MoveTo => t.move_to,
             Action::CopyName => t.copy_name,
             Action::CopyPath => t.copy_path,
             Action::CopyFolder => t.copy_folder,
             Action::CopyStem => t.copy_stem,
             Action::CopyTable => t.copy_table,
+            Action::Link => t.link,
             Action::Rename => t.rename,
+            Action::Dates => t.dates_line,
             Action::Delete => t.delete,
             Action::Erase => t.erase,
             Action::Properties => t.properties,
         },
+        Halt => t.stop_carrying,
         SelectAll => t.select_all,
         Invert => t.invert,
         Only(kind) => t.filters[filter_place(kind)],
@@ -348,6 +378,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Compare(manner) => t.manners[manner as usize],
         // O texto destas é a própria busca.
         Again(_) | Command::Favorite(_) => "",
+        Insert(at) => t.rename_pieces[at].0,
         KeepHistory => t.keep_history,
         ClearHistory => t.clear_history,
         AddFavorite => t.add_favorite,
@@ -363,7 +394,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Search => t.go_search,
         Help => t.help,
         About => t.about,
-        NewWindow => t.new_window,
+        NewWindow => t.another_window,
         Exit => t.exit,
         Type(typing) => match typing {
             Typing::Undo => t.undo,
@@ -377,6 +408,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Command::Text(zoom) => t.zooms[zoom as usize],
         Command::Icon => t.tastes[1],
         HotKey => t.key_menu,
+        Without => t.without_open,
     }
 }
 
@@ -470,6 +502,17 @@ fn mark(command: Command) -> Mark {
     }
 }
 
+/// As partes que o modelo dos nomes aceita.
+pub fn name_pieces() -> Vec<Piece> {
+    let count = text().rename_pieces.len();
+    let piece = |at: usize| Piece {
+        label: text().rename_pieces[at].0.to_owned(),
+        then: Then::Do(Insert(at)),
+        ..Piece::default()
+    };
+    (0..count).map(piece).collect()
+}
+
 pub fn kind_symbol(kind: Option<Kind>) -> u16 {
     match kind {
         None => sign::EVERYTHING,
@@ -488,21 +531,28 @@ pub fn kind_symbol(kind: Option<Kind>) -> u16 {
 /// O símbolo de um comando, ou zero para os dos menus que não têm nenhum.
 fn symbol(command: Command) -> u16 {
     match command {
+        Without => WITHOUT,
         Act(action) => match action {
             Action::Open => sign::OPEN,
+            Action::OpenWith => sign::OPEN_WITH,
             Action::Reveal => sign::REVEAL,
             Action::Terminal => sign::TERMINAL,
             Action::Cut => sign::CUT,
             Action::Copy => sign::COPY,
+            Action::CopyTo => sign::COPY_TO,
+            Action::MoveTo => sign::MOVE_TO,
             Action::CopyName | Action::CopyStem => sign::COPY_NAME,
             Action::CopyPath => sign::COPY_PATH,
             Action::CopyFolder => sign::FOLDER,
             Action::CopyTable => sign::COLUMNS,
+            Action::Link => sign::LINK,
             Action::Rename => sign::RENAME,
+            Action::Dates => sign::DATES,
             Action::Delete => sign::DELETE,
             Action::Erase => sign::ERASE,
             Action::Properties => sign::PROPERTIES,
         },
+        Halt => sign::STOP,
         SelectAll => sign::SELECT_ALL,
         Invert => sign::INVERT,
         Only(kind) => kind_symbol(kind),
@@ -544,6 +594,7 @@ fn symbol(command: Command) -> u16 {
         | Show(_)
         | Colors(_)
         | Command::Icon
+        | Insert(_)
         | HotKey => 0,
     }
 }
@@ -719,6 +770,7 @@ pub fn starred(state: &dyn State, is_starred: bool, all: Option<Vec<Favorite>>) 
 mod tests {
     use super::super::signs;
     use super::*;
+    use snout::text::BOTH;
     use std::collections::HashSet;
 
     struct Anything;
@@ -789,6 +841,40 @@ mod tests {
                     }
                 }
             });
+        }
+    }
+
+    /// O teste de cima só vê a língua de quem o roda.
+    #[test]
+    fn letras_nao_se_repetem_em_nenhuma_lingua() {
+        fn check(t: &Text, entries: &[Entry]) {
+            let mut seen = HashSet::new();
+            for entry in entries {
+                let line = match entry {
+                    Line => continue,
+                    Item(command) => label(t, *command),
+                    Sub(sub) => {
+                        let (title, _, inside) = about(t, *sub);
+                        check(t, inside);
+                        title
+                    }
+                };
+                let piece = Piece {
+                    label: line.to_owned(),
+                    ..Piece::default()
+                };
+                if let Some(letter) = piece.letter() {
+                    assert!(seen.insert(letter), "{letter} em {line}");
+                }
+            }
+        }
+        for t in BOTH {
+            for entries in BAR
+                .iter()
+                .chain(&[ITEM, BACKGROUND, WRITING, READING, SHOWN])
+            {
+                check(t, entries);
+            }
         }
     }
 

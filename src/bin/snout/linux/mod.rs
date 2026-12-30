@@ -5,10 +5,13 @@ mod arrow;
 mod brush;
 mod bus;
 mod canvas;
+mod carry;
 mod choice;
 mod combo;
+mod dates;
 mod desk;
 mod field;
+mod form;
 mod glance;
 mod gnome;
 mod keys;
@@ -16,12 +19,14 @@ mod letters;
 mod line;
 mod makers;
 mod menu;
+mod names;
 mod outside;
 mod panel;
 mod pictures;
 mod png;
 mod popup;
 mod portal;
+mod programs;
 mod roll;
 mod screen;
 mod settings;
@@ -36,6 +41,7 @@ mod watch;
 mod wayland;
 mod window;
 mod wire;
+mod work;
 mod x11;
 
 use desk::Desk;
@@ -106,8 +112,10 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
         Wish::Open(from, side, size) => screen.open(from, side, size),
         Wish::Close(left) => screen.close(left),
         Wish::Copy(clip) => screen.copy(clip),
+        Wish::Drag(clip, tag) => screen.drag(clip, tag),
         Wish::Paste => screen.paste(),
         Wish::Away(rows, is_forever) => trash::away(rows, is_forever, post),
+        Wish::Carry(job, meter) => carry::start(job, meter, post),
         Wish::Rise(token) => return screen.rise(token),
         Wish::Outside(swap) => outside::change(shelf::home(), swap, post),
         Wish::Wake => outside::wake(),
@@ -246,16 +254,19 @@ pub fn run() -> io::Result<()> {
     stay(screen, &post, &mut news)
 }
 
-/// Quem copiou aqui e fechou a janela ainda espera colar. No Linux o que se copia mora em quem copiou, e por isso o programa fica, sem janela nenhuma, até alguém copiar outra coisa.
+/// Quem copiou aqui e fechou a janela ainda espera colar. No Linux o que se copia mora em quem copiou, e por isso o programa fica, sem janela nenhuma, até alguém copiar outra coisa. Fica também até acabar de copiar, mover ou excluir os arquivos que mandaram.
 fn stay(screen: &mut dyn Screen, post: &Post, news: &mut Vec<News>) -> io::Result<()> {
-    if !screen.is_owner() {
+    if !screen.is_owner() && !work::is_busy() {
         return Ok(());
     }
     screen.vanish();
     snout::memory::give_back();
-    while screen.is_owner() {
+    while screen.is_owner() || work::is_busy() {
         screen.flush()?;
-        let rest = screen.is_waiting().then_some(std::time::Duration::ZERO);
+        // Quem termina toca a campainha um instante antes de acabar mesmo.
+        let soon = work::is_busy().then_some(std::time::Duration::from_millis(200));
+        let now = screen.is_waiting().then_some(std::time::Duration::ZERO);
+        let rest = now.or(soon);
         sleep(&[screen.fd(), post.bell()], rest);
         post.hush();
         screen.read(news)?;
