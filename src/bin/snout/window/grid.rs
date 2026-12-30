@@ -3,11 +3,12 @@
 //! É a mesma lista, em outro modo do controle do Windows, e por isso o teclado, a seleção, a rolagem e os leitores de tela continuam valendo. O controle acha que cada item é uma imagem vazia do tamanho da célula, e o desenho por cima é nosso.
 
 use super::{App, LISTED, client_area, in_units, repaint, send};
+use crate::cells::{BETWEEN, Cells, INSIDE, Look, Sides};
+use crate::explorer;
 use crate::format::Local;
 use crate::icons;
 use crate::image::Image;
-use crate::thumbs::{Sides, Thumbs};
-use snout::design::{BAR, MARGIN, SMALL, TIGHT, TIP};
+use snout::design::{BAR, MARGIN, TIP};
 use snout::fold::to_utf16;
 use snout::kind::extension;
 use snout::paint::{self, Ink};
@@ -26,96 +27,12 @@ pub const PICTURED: u32 = WM_APP + 4;
 
 /// O que o controle soma à imagem, além de uma linha de texto, para dar a altura de um item.
 const EXTRA: i32 = 7;
-/// Folga em volta do que há na célula, e entre uma célula e outra.
-const INSIDE: i32 = SMALL;
-const BETWEEN: i32 = TIGHT;
 /// Quantos ícones de tipo ficam guardados.
 const ICONS: usize = 64;
 
-/// Como a lista mostra os itens.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Look {
-    #[default]
-    Details,
-    Medium,
-    Large,
-    Huge,
-}
-
-impl Look {
-    pub const ALL: [Self; 4] = [Self::Details, Self::Medium, Self::Large, Self::Huge];
-
-    pub fn is_grid(self) -> bool {
-        self != Self::Details
-    }
-
-    /// O lado da miniatura e o do ícone, a 100%.
-    fn sides(self) -> Sides {
-        let (picture, icon) = match self {
-            Self::Details | Self::Medium => (96, 64),
-            Self::Large => (160, 96),
-            Self::Huge => (256, 128),
-        };
-        Sides { picture, icon }
-    }
-
-    /// O tamanho vizinho, para a roda do mouse.
-    pub fn next(self, is_larger: bool) -> Self {
-        let at = self as usize;
-        let to = if is_larger {
-            at + 1
-        } else {
-            at.saturating_sub(1)
-        };
-        Self::ALL[to.min(Self::ALL.len() - 1)]
-    }
-}
-
-/// As medidas da grade, em pixels deste monitor.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Cells {
-    pub columns: u32,
-    /// De um item ao seguinte, na linha e na coluna.
-    pub wide: i32,
-    pub tall: i32,
-    /// A altura do que se vê de um item. O resto até `tall` é intervalo.
-    body: i32,
-    picture: i32,
-    line: i32,
-}
-
-impl Cells {
-    /// `room` é a largura da lista, e `line` a altura de uma linha de texto. As colunas dividem entre si o que sobra dos lados.
-    fn new(sides: Sides, room: i32, line: i32, scale: impl Fn(i32) -> i32) -> Self {
-        let least = sides.picture + scale(INSIDE + BETWEEN) * 2;
-        let columns = (room / least).max(1);
-        let body = sides.picture + scale(INSIDE) * 3 + line * 2;
-        Self {
-            columns: columns as u32,
-            wide: (room / columns).max(least),
-            tall: body + scale(BETWEEN) * 2,
-            body,
-            picture: sides.picture,
-            line,
-        }
-    }
-
-    /// A altura da imagem vazia que faz a área de um item no controle ser igual à do desenho. Sem isso as áreas se sobrepõem, e o Shift com as setas pega uma fileira a mais.
-    fn blank(&self) -> i32 {
-        self.body - self.line - EXTRA
-    }
-
-    /// Os itens que aparecem com a lista rolada até `top`.
-    fn visible(&self, top: i32, tall: i32, total: u32) -> Range<u32> {
-        let row = |y: i32| (y.max(0) / self.tall) as u32;
-        let end = (row(top + tall.max(1) - 1) + 1).saturating_mul(self.columns);
-        row(top).saturating_mul(self.columns).min(total)..end.min(total)
-    }
-
-    /// Quantos itens passam em uma página, sem perder a fileira de vista.
-    pub fn page(&self, tall: i32) -> u32 {
-        (tall / self.tall).max(1) as u32 * self.columns
-    }
+/// A altura da imagem vazia que faz a área de um item no controle ser igual à do desenho. Sem isso as áreas se sobrepõem, e o Shift com as setas pega uma fileira a mais.
+fn blank(cells: &Cells) -> i32 {
+    cells.body - cells.line - EXTRA
 }
 
 /// Os ícones grandes, um por tipo. Vivem só enquanto a grade está aberta.
@@ -228,7 +145,7 @@ impl App {
         // SAFETY: a imagem antiga só é apagada depois de trocada.
         unsafe {
             // Uma cor só, porque ela nunca é desenhada.
-            let blank = ImageList_Create(cells.picture, cells.blank(), ILC_COLOR, 1, 0);
+            let blank = ImageList_Create(cells.picture, blank(&cells), ILC_COLOR, 1, 0);
             let kind = LVSIL_NORMAL as usize;
             send(self.list, LVM_SETIMAGELIST, kind, blank);
             let old = self.blank.replace(blank);
@@ -309,7 +226,7 @@ impl App {
         let mut thumbs = self.thumbs.borrow_mut();
         let thumbs = thumbs.get_or_insert_with(|| {
             let target = self.window as isize;
-            Thumbs::start(self.sides(), move || {
+            explorer::start(self.sides(), move || {
                 // SAFETY: se a janela já tiver fechado, a mensagem só não chega.
                 unsafe { PostMessageW(target as HWND, PICTURED, 0, 0) };
             })
@@ -489,7 +406,7 @@ mod tests {
         }
         let cells = Cells::new(look.sides(), client_area(list).right, line, |n| n);
         // SAFETY: a lista fica com a imagem até o fim do teste.
-        let blank = unsafe { ImageList_Create(cells.picture, cells.blank(), ILC_COLOR, 1, 0) };
+        let blank = unsafe { ImageList_Create(cells.picture, blank(&cells), ILC_COLOR, 1, 0) };
         send(list, LVM_SETIMAGELIST, LVSIL_NORMAL as usize, blank);
         let step = (cells.tall as isize) << 16 | cells.wide as isize;
         send(list, LVM_SETICONSPACING, 0, step);
@@ -548,26 +465,11 @@ mod tests {
     }
 
     #[test]
-    fn colunas_dividem_a_largura_e_nunca_somem() {
-        let sides = Look::Medium.sides();
-        for room in [0, 50, 120, 383, 1084, 2543] {
-            let cells = Cells::new(sides, room, 15, |n| n);
-            assert!(cells.columns >= 1);
-            let used = cells.columns as i32 * cells.wide;
-            assert!(used <= room.max(cells.wide), "{room}: {used}");
-            // O controle refaz esta divisão, e tem de chegar ao mesmo número de colunas.
-            assert_eq!((room / cells.wide).max(1), cells.columns as i32, "{room}");
-            assert!(cells.blank() > sides.picture, "{room}");
+    fn imagem_vazia_cabe_a_miniatura() {
+        for look in [Look::Medium, Look::Large, Look::Huge] {
+            let cells = Cells::new(look.sides(), 1084, 15, |n| n);
+            assert!(blank(&cells) > look.sides().picture, "{look:?}");
         }
-    }
-
-    #[test]
-    fn roda_do_mouse_para_nas_pontas() {
-        assert_eq!(Look::Details.next(false), Look::Details);
-        assert_eq!(Look::Details.next(true), Look::Medium);
-        assert_eq!(Look::Large.next(true), Look::Huge);
-        assert_eq!(Look::Huge.next(true), Look::Huge);
-        assert_eq!(Look::Medium.next(false), Look::Details);
     }
 
     #[test]

@@ -4,7 +4,6 @@
 //!
 //! A pessoa pode trocar a de qualquer comando na tela de `shortcuts`. Só o que ela mudou fica guardado e na memória, e quem não mudou nada só tem a tabela, que já faz parte do programa.
 
-use super::grid::Look;
 use super::menu::{
     self,
     Command::{self, *},
@@ -12,6 +11,7 @@ use super::menu::{
 use super::tabs::Tabbing;
 use super::zoom::Zoom;
 use crate::actions::Action;
+use crate::cells::Look;
 use crate::lists;
 use crate::tastes::Taste;
 use snout::hotkey::HotKey;

@@ -3,11 +3,11 @@
 //! É o controle do Windows, criado só enquanto o painel está aberto, com o desenho nosso. Ele guarda o nome de cada pasta, e o caminho se monta subindo por elas. Um nível é lido quando se abre e esquecido quando se fecha, então abrir de novo sempre mostra o que há no disco.
 
 use super::menu::Command;
-use super::preview::fit;
 use super::{App, client_area, is_inside, repaint, send, unpacked};
 use crate::branches::{self, Branch, Root};
 use crate::format::Local;
 use crate::network;
+use crate::reader::fit;
 use crate::tastes::Taste;
 use crate::within;
 use snout::design::*;

@@ -12,10 +12,13 @@ mod batch;
 mod branches;
 #[cfg(windows)]
 mod captures;
+mod cells;
 #[cfg(windows)]
 mod dates;
 #[cfg(windows)]
 mod excluded;
+#[cfg(windows)]
+mod explorer;
 #[cfg(windows)]
 mod export;
 #[cfg(windows)]
@@ -50,6 +53,7 @@ mod pdf;
 mod picker;
 #[cfg(windows)]
 mod preview;
+mod reader;
 #[cfg(windows)]
 mod settings;
 #[cfg(windows)]
@@ -60,7 +64,6 @@ mod sift;
 mod start;
 #[cfg(windows)]
 mod tastes;
-#[cfg(windows)]
 mod thumbs;
 #[cfg(windows)]
 mod tray;

@@ -3,7 +3,6 @@
 //! A barra de cima, o botão direito e o título das colunas usam as mesmas listas, então um comando novo entra num lugar só.
 
 use super::choice::Trouble;
-use super::grid::Look;
 use super::keys::Keys;
 use super::popup::{self, Mark, Piece, Sheet};
 use super::tabs::Tabbing;
@@ -11,6 +10,7 @@ use super::typing::{Typing, WRITING};
 use super::zoom::Zoom;
 use super::{App, Column, send};
 use crate::actions::Action;
+use crate::cells::Look;
 use crate::favorites::{self, Favorite};
 use crate::format::Units;
 use crate::history;
