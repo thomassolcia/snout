@@ -31,6 +31,13 @@ impl Window {
         if self.has_menu_keys {
             popup.step(true);
         }
+        self.opened += 1;
+        popup.born = self.opened;
+        popup.corner = match side {
+            Side::Below => (from.x, from.below()),
+            Side::BelowRight => (from.right() - popup.size.0, from.below()),
+            Side::Beside => (from.right(), from.y),
+        };
         self.wishes.push_back(Wish::Open(from, side, popup.size));
         self.menus.push(popup);
         self.stale.push(true);

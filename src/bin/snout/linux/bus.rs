@@ -414,6 +414,7 @@ pub struct Bus {
     input: Vec<u8>,
     last: u32,
     is_in: bool,
+    is_gentle: bool,
 }
 
 const DBUS: (&str, &str, &str) = (
@@ -448,9 +449,28 @@ impl Bus {
             input: Vec::new(),
             last: 0,
             is_in: false,
+            is_gentle: false,
         };
         bus.call(DBUS, "Hello", vec![])?;
         Ok(bus)
+    }
+
+    /// Uma conversa com quem segura a outra ponta, sem barramento no meio.
+    #[cfg(test)]
+    pub fn pipe() -> (Self, UnixStream) {
+        let (socket, other) = UnixStream::pair().unwrap();
+        (Self::over(socket), other)
+    }
+
+    #[cfg(test)]
+    pub fn over(socket: UnixStream) -> Self {
+        Self {
+            socket,
+            input: Vec::new(),
+            last: 0,
+            is_in: true,
+            is_gentle: false,
+        }
     }
 
     pub fn fd(&self) -> RawFd {
@@ -493,7 +513,9 @@ impl Bus {
         } else {
             b'B'
         };
-        let mut raw = vec![order, kind as u8 + 1, 0, 1];
+        const NO_START: u8 = 2;
+        let flags = if self.is_gentle { NO_START } else { 0 };
+        let mut raw = vec![order, kind as u8 + 1, flags, 1];
         Uint(data.len() as u32).write(&mut raw);
         Uint(self.last).write(&mut raw);
         List("(yv)".to_owned(), fields).write(&mut raw);
@@ -511,6 +533,19 @@ impl Bus {
         body: Vec<Value>,
     ) -> io::Result<u32> {
         self.send(Kind::Call, 0, [target, path, interface, member], body)
+    }
+
+    /// O mesmo, mas sem pedir ao sistema que ligue quem não está no ar.
+    pub fn ask(
+        &mut self,
+        place: (&str, &str, &str),
+        member: &str,
+        body: Vec<Value>,
+    ) -> io::Result<u32> {
+        self.is_gentle = true;
+        let asked = self.call(place, member, body);
+        self.is_gentle = false;
+        asked
     }
 
     pub fn reply(&mut self, to: &Message, body: Vec<Value>) -> io::Result<()> {
@@ -630,17 +665,6 @@ fn plain(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn pipe() -> (Bus, UnixStream) {
-        let (socket, other) = UnixStream::pair().unwrap();
-        let bus = Bus {
-            socket,
-            input: Vec::new(),
-            last: 0,
-            is_in: true,
-        };
-        (bus, other)
-    }
-
     fn sample() -> Vec<Value> {
         vec![
             Byte(7),
@@ -664,12 +688,9 @@ mod tests {
 
     #[test]
     fn o_que_vai_volta_igual() {
-        let (mut bus, other) = pipe();
+        let (mut bus, other) = Bus::pipe();
         let serial = bus.call(("a.b", "/c", "d.e"), "F", sample()).unwrap();
-        let mut end = Bus {
-            socket: other,
-            ..pipe().0
-        };
+        let mut end = Bus::over(other);
         let all = end.read().unwrap();
         assert_eq!(all.len(), 1);
         let wanted = Message {
@@ -687,7 +708,7 @@ mod tests {
     /// O que chega é de outro programa, e não pode derrubar a janela.
     #[test]
     fn mensagem_estragada_nao_derruba() {
-        let (mut bus, mut other) = pipe();
+        let (mut bus, mut other) = Bus::pipe();
         bus.call(("a.b", "/c", "d.e"), "F", sample()).unwrap();
         let mut raw = vec![0; 4096];
         let len = other.read(&mut raw).unwrap();
@@ -707,9 +728,9 @@ mod tests {
 
     #[test]
     fn mensagem_pela_metade_espera_o_resto() {
-        let (mut bus, mut other) = pipe();
+        let (mut bus, mut other) = Bus::pipe();
         bus.is_in = false;
-        let (mut from, mut to) = pipe();
+        let (mut from, mut to) = Bus::pipe();
         from.signal("/a", "b.c", "D", vec!["oi".into()]).unwrap();
         let mut raw = vec![0; 4096];
         let len = to.read(&mut raw).unwrap();

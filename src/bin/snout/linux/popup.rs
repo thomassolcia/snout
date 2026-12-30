@@ -100,6 +100,9 @@ pub struct Popup {
     pub at: Option<usize>,
     /// A linha do submenu que está aberto.
     pub inside: Option<usize>,
+    /// Um número só dele, e onde ele deve estar na janela, a 100%.
+    pub born: u32,
+    pub corner: (i32, i32),
     /// O tamanho que ele quer ter, sem contar a ampliação da tela.
     pub size: (i32, i32),
     /// O que ele conseguiu, em pontos da tela, e quanto já rolou.
@@ -142,6 +145,8 @@ impl Popup {
             pieces,
             at: None,
             inside: None,
+            born: 0,
+            corner: (0, 0),
             size,
             room: (px(zoom, size.0), px(zoom, size.1)),
             top: 0,

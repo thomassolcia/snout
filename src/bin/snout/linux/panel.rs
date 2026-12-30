@@ -337,6 +337,26 @@ impl Panel {
         spot.map_or(Answer::Close, |spot| spot.answer.clone())
     }
 
+    /// O título e o texto, para quem ouve a janela.
+    pub fn words(&self) -> (&str, &str) {
+        match &self.what {
+            What::Words { title, body, .. } => (title, body),
+            What::Help => (text().help_title, ""),
+        }
+    }
+
+    /// O que se pode apertar, o que cada um acha e onde ele está.
+    pub fn buttons(&self) -> impl Iterator<Item = (&str, &str, Area)> {
+        self.spots.iter().map(|spot| {
+            let meaning = spot.meaning.as_ref().map_or("", |(what, _)| what);
+            (spot.label.as_str(), meaning, self.place(spot))
+        })
+    }
+
+    pub fn pointed(&self) -> usize {
+        self.at
+    }
+
     /// O que o teclado está apontando.
     pub fn chosen(&self) -> Answer {
         self.answer(self.at)

@@ -3,7 +3,7 @@
 mod actions;
 mod arrow;
 mod brush;
-#[expect(dead_code, reason = "o leitor de tela e o ícone vão usar o resto")]
+#[expect(dead_code, reason = "o ícone vai usar o resto")]
 mod bus;
 mod canvas;
 mod choice;
@@ -21,6 +21,7 @@ mod settings;
 mod sheet;
 mod signs;
 mod view;
+mod voice;
 mod watch;
 mod wayland;
 mod window;
@@ -35,6 +36,7 @@ use snout::protocol::PIPE;
 use snout::shelf;
 use std::io;
 use std::os::fd::RawFd;
+use voice::Voice;
 use watch::Watch;
 use window::{Window, Wish};
 
@@ -108,6 +110,20 @@ fn sleep(fds: &[RawFd], rest: Option<std::time::Duration>) -> Vec<bool> {
     all.iter().map(|one| one.revents != 0).collect()
 }
 
+/// Liga ou desliga a conversa com o leitor de tela, e conta a ele o que mudou.
+fn speak(voice: &mut Option<Voice>, window: &mut Window) {
+    if voice.is_some() != window.reader.is_some() {
+        *voice = window.reader.as_deref().and_then(|at| Voice::open(at).ok());
+        window.reader = window.reader.take().filter(|_| voice.is_some());
+    }
+    if voice
+        .as_mut()
+        .is_some_and(|voice| voice.tell(window).is_err())
+    {
+        (*voice, window.reader) = (None, None);
+    }
+}
+
 pub fn run() -> io::Result<()> {
     snout::memory::share_one_heap();
     let (post, letters) = Post::new()?;
@@ -122,6 +138,7 @@ pub fn run() -> io::Result<()> {
     let mut window = Window::new(client, post.clone(), home, settings)?;
     let mut watch = Watch::default();
     window.desk = Desk::open();
+    let mut voice: Option<Voice> = None;
     let mut news = Vec::new();
     while !window.is_over {
         while let Some(wish) = window.wishes.pop_front() {
@@ -129,14 +146,21 @@ pub fn run() -> io::Result<()> {
         }
         paint(&mut window, screen, &mut watch)?;
         screen.flush()?;
+        speak(&mut voice, &mut window);
         let rest = if screen.is_waiting() {
             Some(std::time::Duration::ZERO)
         } else {
-            window.rest()
+            let voice = voice.as_ref().and_then(Voice::rest);
+            [window.rest(), voice].into_iter().flatten().min()
         };
-        let desk = window.desk.as_ref().map(Desk::fd);
-        let mut fds = vec![screen.fd(), post.bell()];
-        fds.extend(desk);
+        // Quem não está no ar leva um número que o sistema pula.
+        let desk = window.desk.as_ref().map_or(-1, Desk::fd);
+        let fds = [
+            screen.fd(),
+            post.bell(),
+            desk,
+            voice.as_ref().map_or(-1, Voice::fd),
+        ];
         let woken = sleep(&fds, rest);
         if woken[0] || screen.is_waiting() {
             screen.read(&mut news)?;
@@ -146,8 +170,15 @@ pub fn run() -> io::Result<()> {
             news.extend(letters.try_iter());
             window.arrived();
         }
-        if woken.get(2) == Some(&true) {
+        if woken[2] {
             window.listen();
+        }
+        if woken[3]
+            && voice
+                .as_mut()
+                .is_some_and(|voice| voice.read(&mut window).is_err())
+        {
+            (voice, window.reader) = (None, None);
         }
         for one in news.drain(..) {
             watch.heard(&one);
