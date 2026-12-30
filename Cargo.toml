@@ -2,12 +2,14 @@
 name = "snout"
 version = "0.1.0"
 edition = "2024"
-description = "Busca instantânea de arquivos, com índice compacto"
+description = "Instant file search for Windows and Linux, with a compact index"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/thomassolcia/snout"
 publish = false
 default-run = "snout"
 
 [features]
-# O instalador só compila depois dos programas que leva dentro. Quem faz tudo na ordem é o empacotar.ps1.
+# The installer only builds after the programs it carries inside. package.ps1 does everything in order.
 setup = []
 
 [[bin]]
@@ -65,7 +67,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [lints.rust]
-# Põe a barra do Linux no motor compilado no Windows. Só os testes usam.
+# Gives the engine built on Windows the slash of Linux. Only the tests use it.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(snout_unix)"] }
 
 [profile.release]
