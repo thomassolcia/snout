@@ -2,6 +2,7 @@
 
 mod combo;
 mod display;
+mod drives;
 mod export;
 mod folders;
 mod forms;
@@ -51,6 +52,7 @@ use crate::history::{self, Trail};
 use crate::shelf::Shelf;
 use crate::tastes::{NORMAL, Taste, Tastes, next_size};
 use crate::thumbs::Thumbs;
+pub use drives::Disks;
 use export::Leaving;
 pub use export::Parcel;
 pub use folders::Arrival;
@@ -75,7 +77,7 @@ use snout::kind::Kind;
 use snout::lists;
 use snout::local::{Parts, divide};
 use snout::palette::Theme;
-use snout::protocol::{PIPE, Row, Search};
+use snout::protocol::{Alter, PIPE, Row, Search};
 use snout::runs;
 use snout::search::{Order, Query};
 use snout::terms::{self, What};
@@ -130,6 +132,9 @@ pub enum Wish {
     Wake,
     /// Pergunta ao serviço o que mudou por último.
     Latest(Question),
+    /// Pergunta ao serviço como os discos estão, e pede ao administrador que mude isso.
+    Drives,
+    Alter(Alter),
 }
 
 /// Quem recebe as teclas.
@@ -1170,6 +1175,7 @@ impl Window {
             }
             Command::Shortcuts => self.show_shortcuts(),
             Command::Options => self.show_options(),
+            Command::Drives => self.show_drives(),
             Command::About => self.show_panel(Panel::about()),
             Command::NewWindow => actions::another(&self.post),
             Command::Tab(how) => self.tab(how),
@@ -1352,6 +1358,8 @@ impl Window {
             News::Renamed(reply) => self.renamed(reply),
             News::Exported(done) => self.exported(done),
             News::Latest(serial, told) => self.told_latest(serial, told),
+            News::Drives(told) => self.told_drives(told),
+            News::Altered(ended) => self.altered(ended),
             News::Unopened(name) => self.unopened(&text().unopened.replace('*', &name)),
         }
     }

@@ -90,6 +90,7 @@ const PARTS: [&[Kit]; 6] = [
                 Command::Compare(Manner::Regex),
             ],
         ),
+        Kit::Another(Command::Drives),
     ],
     &[Kit::Another(Command::Without)],
     &[],
@@ -175,12 +176,16 @@ impl Window {
                 (t.key_title, line)
             }
             Command::Shortcuts => (t.shortcuts_title, t.shortcuts_about.to_owned()),
+            Command::Drives => (t.drives_title, t.drives_about.to_owned()),
             _ => (t.without_title, t.without_note.to_owned()),
         };
         Block::Another {
             title: title.to_owned(),
             line,
-            button: t.shortcuts_change,
+            button: match command {
+                Command::Drives => t.drives_open,
+                _ => t.shortcuts_change,
+            },
             command,
         }
     }

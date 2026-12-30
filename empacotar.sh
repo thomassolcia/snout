@@ -25,6 +25,7 @@ put 755 "$programs/snout-cli" bin/snout-cli
 put 755 "$programs/snout-service" lib/snout/snout-service
 put 644 assets/linux/snout.service lib/systemd/system/snout.service
 put 644 "assets/linux/$app.desktop" "share/applications/$app.desktop"
+put 644 "assets/linux/$app.policy" "share/polkit-1/actions/$app.policy"
 put 644 assets/snout.svg "share/icons/hicolor/scalable/apps/$app.svg"
 put 644 assets/snout.png "share/icons/hicolor/512x512/apps/$app.png"
 put 644 assets/linux/copyright share/doc/snout/copyright
@@ -52,7 +53,7 @@ Architecture: $arch
 Maintainer: Thomas Solcia <thomassolcia.contato@gmail.com>
 Installed-Size: $(du -sk "$tree/usr" | cut -f 1)
 Depends: $needs
-Recommends: bubblewrap, poppler-utils, xdg-utils
+Recommends: bubblewrap, pkexec | policykit-1, poppler-utils, xdg-utils
 Section: utils
 Priority: optional
 Homepage: https://github.com/thomassolcia/snout
@@ -62,7 +63,8 @@ Description: instant file search with a compact index
  nothing to wait for when the window opens.
  .
  Bubblewrap is what lets it open files made by others safely, poppler-utils
- reads the text inside PDFs, and xdg-utils opens the files in their programs.
+ reads the text inside PDFs, xdg-utils opens the files in their programs, and
+ pkexec asks for the password when someone changes the disks in the search.
 END
 dpkg-deb --root-owner-group -Zxz --build "$tree" "$out/snout_${version}_$arch.deb" >/dev/null
 ls -l "$out/snout_${version}_$arch.deb" "$out/$folder.tar.gz" | awk '{ printf "%s  %d KB\n", $NF, $5 / 1024 }'

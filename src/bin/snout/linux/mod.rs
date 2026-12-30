@@ -11,6 +11,7 @@ mod choice;
 mod combo;
 mod dates;
 mod desk;
+mod drives;
 mod field;
 mod form;
 mod glance;
@@ -110,6 +111,14 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
         Wish::Rise(token) => return screen.rise(token),
         Wish::Outside(swap) => outside::change(shelf::home(), swap, post),
         Wish::Wake => outside::wake(),
+        Wish::Drives => {
+            let post = post.clone();
+            std::thread::spawn(move || post.send(News::Drives(drives::find(&pipe()).ok())));
+        }
+        Wish::Alter(what) => {
+            let post = post.clone();
+            std::thread::spawn(move || post.send(News::Altered(drives::alter(what))));
+        }
         Wish::Latest(ask) => {
             let post = post.clone();
             std::thread::spawn(move || {

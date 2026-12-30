@@ -46,6 +46,8 @@ pub enum Answer {
     /// Sobe ou desce a linha escolhida, e pergunta em que pasta pôr o favorito dela.
     Shift(bool),
     File,
+    /// Lê todos os discos de novo.
+    Again,
     /// Mostra outra parte das Opções, ou abre a tela que faz isto por cima dela.
     Section(usize),
     Open(Command),
@@ -1184,6 +1186,8 @@ impl Panel {
             };
             let line = Area::new(line.x + b.px(SMALL), line.y, line.w - b.px(LARGE), line.h);
             let line = draw_edges(b, item, line, back);
+            let line = draw_ends(b, item, line, back);
+            let front = if item.is_faint { back } else { front };
             let mut left = line;
             // O caminho de cada comando começa na mesma coluna, seja qual for o tamanho da tecla dele.
             let keyed = item.key.as_ref().map_or(0, |key| {
@@ -1299,6 +1303,23 @@ fn draw_edges(b: &mut Brush, item: &Item, line: Area, color: u32) -> Area {
     middle
 }
 
+/// O sistema de arquivos do disco e como ele está. Devolve o que sobra para o nome.
+fn draw_ends(b: &mut Brush, item: &Item, line: Area, color: u32) -> Area {
+    let Some((system, standing)) = &item.ends else {
+        return line;
+    };
+    let ink = Ink::new(LIST_TEXT, color);
+    let gap = b.px(SMALL);
+    let mut left = line;
+    for (words, wide) in [(*standing, STANDING_WIDE), (&system[..], SYSTEM_WIDE)] {
+        let mine = b.px(wide);
+        let place = Area::new(left.right() - mine, line.y, mine, line.h);
+        b.line(words, place, ink);
+        left.w -= mine + gap;
+    }
+    left
+}
+
 fn draw_example(
     b: &mut Brush,
     p: &Palette,
@@ -1378,6 +1399,38 @@ mod tests {
                         assert!(spot.area.x >= 0 && spot.area.right() <= area.w);
                     }
                 }
+            }
+        }
+    }
+
+    /// O que se diz embaixo de uma lista cabe numa linha só, e as palavras da ponta direita também.
+    #[test]
+    fn aviso_embaixo_da_lista_nunca_e_cortado() {
+        let mut letters = letters();
+        for (t, zoom) in BOTH
+            .into_iter()
+            .flat_map(|t| [120, 180, 240].map(|zoom| (t, zoom)))
+        {
+            let mut fits = |line: &str, size, wide: i32| {
+                let run = letters.measure(line, letter(zoom, size));
+                assert!(run.wide() <= px(zoom, wide) as f32, "{line} em {zoom}");
+            };
+            let disks = [
+                t.drives_asking_here,
+                t.drives_by_hand,
+                t.drives_left,
+                t.drives_back,
+                t.drives_reading,
+            ];
+            for line in disks {
+                fits(line, SCREEN_TEXT, ORGANIZE_WIDE - EDGE * 2);
+            }
+            fits(t.more_keys, SCREEN_TEXT, MORE_WIDE - EDGE * 2);
+            for standing in t.drives_standing {
+                fits(standing, LIST_TEXT, STANDING_WIDE);
+            }
+            for system in ["bcachefs", "reiserfs", "iso9660", "hfsplus"] {
+                fits(system, LIST_TEXT, SYSTEM_WIDE);
             }
         }
     }

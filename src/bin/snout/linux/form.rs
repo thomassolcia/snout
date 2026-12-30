@@ -5,7 +5,7 @@ use super::field::Field;
 use super::menu::Command;
 use super::panel::Answer;
 use super::programs::Program;
-use super::window::{Board, Chooser, Shown};
+use super::window::{Board, Chooser, Disks, Shown};
 use snout::changes::News;
 use snout::protocol::Row;
 use std::ops::Range;
@@ -55,6 +55,10 @@ pub struct Item {
     pub state: State,
     /// Nas pontas da linha, na lista do que mudou por último: o que houve e quando.
     pub edges: Option<(&'static str, String)>,
+    /// O sistema de arquivos de um disco e como ele está, na ponta direita.
+    pub ends: Option<(String, &'static str)>,
+    /// Se ela fica apagada, como um disco que saiu da busca.
+    pub is_faint: bool,
     /// O atalho de um comando, na ponta direita, e se foi a pessoa que o escolheu.
     pub key: Option<String>,
     pub is_own: bool,
@@ -206,6 +210,8 @@ pub enum Purpose {
     Columns(Chooser),
     /// Os favoritos, com o nome, a ordem e a pasta de cada um.
     Organize(Shown),
+    /// Os discos do índice.
+    Drives(Disks),
     Options(Sheets),
 }
 
@@ -229,8 +235,9 @@ impl Form {
     pub fn is_off(&self, answer: &Answer) -> bool {
         match answer {
             Answer::Give => !self.can,
-            Answer::Drop => self.list.at.is_none(),
             _ => match &self.purpose {
+                Purpose::Drives(disks) => disks.is_off(self.list.at, answer),
+                _ if *answer == Answer::Drop => self.list.at.is_none(),
                 Purpose::Shortcuts(board) => board.is_off(answer),
                 Purpose::Organize(shown) => shown.is_off(answer),
                 _ => false,

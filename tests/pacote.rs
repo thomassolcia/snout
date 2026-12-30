@@ -15,7 +15,7 @@ const PROGRAMS: [&str; 3] = [
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Cada arquivo do pacote e a permissão dele.
-const FILES: [(&str, &str); 8] = [
+const FILES: [(&str, &str); 9] = [
     ("usr/bin/snout", "-rwxr-xr-x"),
     ("usr/bin/snout-cli", "-rwxr-xr-x"),
     ("usr/lib/snout/snout-service", "-rwxr-xr-x"),
@@ -31,6 +31,10 @@ const FILES: [(&str, &str); 8] = [
     ),
     (
         "usr/share/icons/hicolor/scalable/apps/io.github.thomassolcia.Snout.svg",
+        "-rw-r--r--",
+    ),
+    (
+        "usr/share/polkit-1/actions/io.github.thomassolcia.Snout.policy",
         "-rw-r--r--",
     ),
 ];

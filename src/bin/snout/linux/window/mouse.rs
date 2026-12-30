@@ -538,6 +538,7 @@ impl Window {
                 | Answer::Unset
                 | Answer::Shift(_)
                 | Answer::File
+                | Answer::Again
                 | Answer::Restore
         ) {
             return self.answer_form(answer);

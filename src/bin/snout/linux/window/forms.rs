@@ -10,6 +10,7 @@ use super::super::programs::{self, Program};
 use super::typing::sym;
 use super::*;
 use snout::fold::folded;
+use snout::protocol::Alter;
 use std::path::PathBuf;
 
 /// O que está sendo copiado ou movido.
@@ -130,6 +131,7 @@ impl Window {
             Purpose::Shortcuts(_) => self.find_shortcuts(),
             Purpose::Columns(_) => self.find_columns(),
             Purpose::Organize(_) => self.name_favorite(),
+            Purpose::Drives(_) => self.wishes.push_back(Wish::Drives),
             Purpose::Options(_) => self.fill_options(),
             Purpose::Dates { before, .. } => {
                 let now = [form.text(0), form.text(1)];
@@ -162,7 +164,9 @@ impl Window {
             Answer::Pick => self.pick_piece(),
             Answer::Add => self.ask_folder(Errand::LeaveOut),
             Answer::Drop if matches!(form.purpose, Purpose::Organize(_)) => self.take_favorite(),
+            Answer::Drop if matches!(form.purpose, Purpose::Drives(_)) => self.turn_drive(),
             Answer::Drop => self.take_back(),
+            Answer::Again => self.alter_drives(Alter::Again),
             Answer::Shift(is_up) => self.shift_favorite(is_up),
             Answer::File => self.ask_home(),
             Answer::Unset => self.unset_shortcut(),
@@ -184,6 +188,9 @@ impl Window {
                 }
                 if self.is_choosing_columns() {
                     return self.toggle_column();
+                }
+                if self.is_showing_drives() {
+                    return;
                 }
                 let form = self.panel.as_ref().and_then(Panel::as_form);
                 if form.is_some_and(|form| form.can) {
@@ -221,6 +228,7 @@ impl Window {
             | Purpose::Shortcuts(_)
             | Purpose::Columns(_)
             | Purpose::Organize(_)
+            | Purpose::Drives(_)
             | Purpose::Options(_) => {}
             Purpose::Many { rows, .. } => {
                 let names = form.list.items.into_iter().map(|item| item.more);
@@ -289,6 +297,10 @@ impl Window {
         }
         if key.sym == sym::SPACE && place == Some(Place::List) && self.is_choosing_columns() {
             self.answer(Answer::Give);
+            return true;
+        }
+        if key.sym == sym::DEL && place == Some(Place::List) && self.is_showing_drives() {
+            self.drop_drive();
             return true;
         }
         if key.sym == sym::DEL && place == Some(Place::List) {
@@ -366,6 +378,9 @@ impl Window {
         }
         if self.is_organizing() {
             return self.pick_favorite();
+        }
+        if self.is_showing_drives() {
+            return self.check_drives();
         }
         if let Some(form) = self.panel.as_mut().and_then(Panel::as_form_mut)
             && matches!(form.purpose, Purpose::Many { is_read: true, .. })

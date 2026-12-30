@@ -8,6 +8,7 @@ use std::sync::mpsc::Receiver;
 mod combo;
 mod counts;
 mod display;
+mod drives;
 mod export;
 mod folders;
 mod forms;

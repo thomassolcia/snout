@@ -384,6 +384,11 @@ pub struct Text {
     pub drives_reading: &'static str,
     /// Na ordem de `Standing`.
     pub drives_standing: [&'static str; 4],
+    /// As da janela do Linux, em que um disco é uma pasta e quem pede a senha é o sistema.
+    pub drives_root: &'static str,
+    pub drives_note_here: &'static str,
+    pub drives_asking_here: &'static str,
+    pub drives_by_hand: &'static str,
     pub inside: (&'static str, &'static str),
     /// Os tipos na ordem de `Kind`, com o lugar da extensão.
     pub kinds: [&'static str; 9],
@@ -756,7 +761,7 @@ serviço do Snout não está rodando.
     unopened: "Nenhum programa abriu *.",
     carrying: ["Copiando…", "Movendo…"],
     carrying_part: "*% de #",
-    stop_carrying: "Parar de &copiar ou mover",
+    stop_carrying: "Parar de copiar ou mover",
     carry_busy: "Espere a cópia que já está em andamento.",
     copied: ["1 item copiado para #", "* itens copiados para #"],
     moved: ["1 item movido para #", "* itens movidos para #"],
@@ -1111,6 +1116,10 @@ serviço do Snout não está rodando.
     drives_back: "O disco volta para a busca assim que a leitura terminar.",
     drives_reading: "Lendo todos os discos de novo. Até lá a busca usa o índice de antes.",
     drives_standing: ["Na busca", "Lendo…", "Não deu para ler", "Fora da busca"],
+    drives_root: "Disco do sistema (/)",
+    drives_note_here: "Por isso o sistema pede a senha de um administrador para mudar qualquer coisa aqui.",
+    drives_asking_here: "Esperando a confirmação do sistema…",
+    drives_by_hand: "O sistema não pediu a senha. O comando para um terminal foi copiado.",
     inside: ("Te&xto dentro dos arquivos…", "conteúdo:\"\""),
     kinds: [
         "Pasta",
@@ -1910,6 +1919,10 @@ request and 8 if the Snout service is not running.
     drives_back: "The disk returns to the search as soon as it has been read.",
     drives_reading: "Reading every disk again. Until then the search uses the previous index.",
     drives_standing: ["In the search", "Reading…", "Couldn't be read", "Left out"],
+    drives_root: "System disk (/)",
+    drives_note_here: "That is why the system asks for an administrator's password to change anything here.",
+    drives_asking_here: "Waiting for the system to confirm…",
+    drives_by_hand: "No password prompt appeared. The command for a terminal was copied.",
     inside: ("Te&xt inside files…", "content:\"\""),
     kinds: [
         "Folder",

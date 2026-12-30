@@ -144,6 +144,9 @@ pub enum News {
     Exported(Result<usize, crate::export::Trouble>),
     /// O que mudou por último, para a pergunta deste número, ou nada se ninguém respondeu.
     Latest(u64, Option<Vec<snout::changes::News>>),
+    /// Como os discos estão, ou nada se o serviço não respondeu, e como acabou o que se pediu ao administrador.
+    Drives(Option<Vec<crate::drives::Drive>>),
+    Altered(super::drives::Ended),
     /// O que deu a troca do ícone ou da tecla que abre o Snout.
     Outside(Swap, Report),
     /// Ficaram prontas miniaturas da grade, ou o arquivo do painel.
