@@ -3,7 +3,6 @@
 //! O serviço nunca abre um arquivo em nome de alguém. Por isso o texto da busca é dividido aqui: o que o índice responde vai para ele, e o resto vira uma [`Expr`], que um processo da própria pessoa resolve olhando só o que já foi achado.
 
 use crate::calendar::Calendar;
-use crate::content::Coding;
 use crate::fold::folded;
 use crate::how::{How, Manners};
 use crate::measure::{Measure, Test};
@@ -12,6 +11,19 @@ use crate::phrase::{self, Open, Piece, Term};
 use crate::property;
 use crate::terms::{Local, What};
 use std::ops::Range;
+
+/// Como ler as letras do arquivo.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Coding {
+    /// Descobrir pelo próprio arquivo, pular o que não é texto e abrir os documentos.
+    #[default]
+    Any,
+    Ansi,
+    Utf8,
+    Utf16,
+    /// Com os dois bytes de cada letra ao contrário.
+    Utf16Big,
+}
 
 /// Uma coisa que só se sabe abrindo o arquivo.
 #[derive(Clone, Debug, PartialEq)]
