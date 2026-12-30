@@ -1,0 +1,482 @@
+//! Levar arquivos com o mouse para outro programa no X11. O servidor não ajuda nisso: são os programas que combinaram entre si uma conversa, o XDND, em que quem leva procura quem está embaixo do mouse, conta o que tem e espera saber se ele quer.
+
+use super::super::canvas::Area;
+use super::super::screen::{ASIDE, Clip, Tag};
+use super::{ATOM, Ask, BUTTONS, MOVES, X11, signed, word};
+use std::io;
+
+/// A versão da conversa que falamos, e a mais antiga que ainda dá para entender.
+const VERSION: u8 = 5;
+const LEAST: u8 = 3;
+/// A tecla que desiste, no número que o servidor dá a ela.
+const ESC: u8 = 9;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    /// O botão continua apertado.
+    Held,
+    /// O botão subiu antes de o programa dizer se quer.
+    Asked,
+    /// É do outro programa, que ainda pode estar lendo.
+    Given,
+}
+
+/// O que está sendo levado.
+pub struct Load {
+    pub clip: Clip,
+    step: Step,
+    /// O desenho que acompanha a seta.
+    tag: u32,
+    /// Quem está embaixo do mouse, e a versão da conversa dele.
+    target: Option<(u32, u8)>,
+    /// Se ele ainda não respondeu ao último aviso, e se depois disso o mouse já foi para outro lugar.
+    is_waiting: bool,
+    is_late: bool,
+    is_welcome: bool,
+}
+
+impl X11 {
+    /// Uma mensagem de um programa para o outro.
+    fn tell(&mut self, to: u32, what: &str, data: [u32; 5]) {
+        let ask = Ask::new(25, 0)
+            .all(&[to, 0])
+            .bytes(&[33, 32, 0, 0])
+            .all(&[to, self.atom(what)])
+            .all(&data);
+        self.pipe.send(ask);
+    }
+
+    pub(super) fn load_up(&mut self, clip: Clip, tag: &Tag) -> io::Result<()> {
+        self.give_up();
+        let own = self.layers[0].id;
+        let what = self.atom("XdndSelection");
+        self.pipe.send(Ask::new(22, 0).all(&[own, what, self.time]));
+        let forms: Vec<u32> = clip.forms().iter().map(|form| self.atom(form)).collect();
+        self.write_words(own, self.atom("XdndTypeList"), ATOM, &forms);
+        let ask = Ask::new(26, 0).u32(own);
+        let ask = ask.u16((BUTTONS | MOVES) as u16).u8(1).u8(1);
+        self.pipe.send(ask.all(&[0, 0, self.time]));
+        self.load = Some(Load {
+            clip,
+            step: Step::Held,
+            tag: self.tag(tag),
+            target: None,
+            is_waiting: false,
+            is_late: false,
+            is_welcome: false,
+        });
+        self.carry_on()
+    }
+
+    /// Uma janela sem moldura que o servidor pinta sozinho, com o desenho como fundo.
+    fn tag(&mut self, tag: &Tag) -> u32 {
+        let ((w, h), (x, y)) = (tag.size, self.beside());
+        let window = self.window(Area::new(x, y, w, h), true).id;
+        let image = self.new_id();
+        let ask = Ask::new(53, 24).all(&[image, self.root]);
+        self.pipe.send(ask.u16(w as u16).u16(h as u16));
+        let ask = Ask::new(72, 2).all(&[image, self.pen]);
+        let ask = ask.u16(w as u16).u16(h as u16).u16(0).u16(0);
+        let mut ask = ask.bytes(&[0, 24, 0, 0]);
+        // Aqui não há transparência, e os cantos ficam da cor do contorno.
+        let line = tag.dots.get(w as usize / 2).copied().unwrap_or_default();
+        let dots = tag.dots.iter();
+        let dots = dots.map(|dot| if dot >> 24 == 0xFF { *dot } else { line });
+        ask.0.extend(dots.flat_map(u32::to_ne_bytes));
+        self.pipe.send(ask);
+        self.pipe.send(Ask::new(2, 0).all(&[window, 1, image]));
+        self.pipe.send(Ask::new(54, 0).u32(image));
+        self.pipe.send(Ask::new(8, 0).u32(window));
+        window
+    }
+
+    fn beside(&self) -> (i32, i32) {
+        let aside = self.px(ASIDE);
+        (self.place.0 + aside, self.place.1 + aside)
+    }
+
+    /// Quem recebe arquivos embaixo do mouse. As janelas ficam umas dentro das outras, e a que recebe pode estar no fundo da moldura.
+    fn receiver(&mut self) -> io::Result<Option<(u32, u8)>> {
+        const DEEPEST: usize = 16;
+        let ((x, y), aware) = (self.place, self.atom("XdndAware"));
+        let mut window = self.root;
+        for _ in 0..DEEPEST {
+            let ask = Ask::new(40, 0).all(&[self.root, window]);
+            let ask = ask.u16(x as u16).u16(y as u16);
+            let Some(reply) = self.pipe.ask(ask)? else {
+                break;
+            };
+            window = word(&reply, 8);
+            if window == 0 {
+                break;
+            }
+            let (kind, raw) = self.property(window, aware, false)?;
+            if kind == ATOM && raw.len() >= 4 {
+                let version = word(&raw, 0).min(VERSION.into()) as u8;
+                return Ok((version >= LEAST).then_some((window, version)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// O mouse está em outro lugar.
+    fn carry_on(&mut self) -> io::Result<()> {
+        let (own, (x, y)) = (self.layers[0].id, self.beside());
+        let Some(tag) = self.load.as_ref().map(|load| load.tag) else {
+            return Ok(());
+        };
+        let ask = Ask::new(12, 0).u32(tag).u16(3).u16(0);
+        self.pipe.send(ask.all(&[x as u32, y as u32]));
+        let target = self.receiver()?;
+        let Some(load) = &mut self.load else {
+            return Ok(());
+        };
+        if load.target != target {
+            let old = std::mem::replace(&mut load.target, target);
+            (load.is_waiting, load.is_late, load.is_welcome) = (false, false, false);
+            let forms: Vec<&str> = load.clip.forms();
+            if let Some((old, _)) = old {
+                self.tell(old, "XdndLeave", [own, 0, 0, 0, 0]);
+            }
+            if let Some((new, version)) = target {
+                let form = |at: usize| forms.get(at).map_or(0, |form| self.atom(form));
+                let has_more = u32::from(forms.len() > 3);
+                let head = u32::from(version) << 24 | has_more;
+                self.tell(new, "XdndEnter", [own, head, form(0), form(1), form(2)]);
+            }
+        }
+        self.point_there();
+        Ok(())
+    }
+
+    /// Diz onde o mouse está a quem está embaixo dele. O aviso seguinte só sai depois da resposta deste.
+    fn point_there(&mut self) {
+        let (own, (x, y)) = (self.layers[0].id, self.place);
+        let copy = self.atom("XdndActionCopy");
+        let Some(load) = &mut self.load else { return };
+        let Some((to, _)) = load.target else { return };
+        if std::mem::replace(&mut load.is_waiting, true) {
+            load.is_late = true;
+            return;
+        }
+        load.is_late = false;
+        let place = (x as u32) << 16 | (y as u32 & 0xFFFF);
+        self.tell(to, "XdndPosition", [own, 0, place, self.time, copy]);
+    }
+
+    /// Enquanto se leva algo, o que o mouse e a tecla de desistir fazem é daqui. Devolve se o aviso era.
+    pub(super) fn drag_on(&mut self, raw: &[u8]) -> io::Result<bool> {
+        if self.load.as_ref().is_none_or(|l| l.step != Step::Held) {
+            return Ok(false);
+        }
+        let code = raw[0] & 0x7F;
+        if matches!(code, 4..=6) {
+            self.time = word(raw, 4);
+            self.place = (signed(raw, 20), signed(raw, 22));
+        }
+        match code {
+            2 if raw[1] == ESC => self.give_up(),
+            5 if raw[1] == 1 => self.let_go(),
+            6 => self.carry_on()?,
+            4..=8 => {}
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Solta o mouse e tira o desenho da tela.
+    fn release(&mut self) {
+        if let Some(load) = &self.load {
+            let tag = load.tag;
+            self.pipe.send(Ask::new(27, 0).u32(0));
+            self.pipe.send(Ask::new(4, 0).u32(tag));
+            self.cursor = None;
+        }
+    }
+
+    fn give_up(&mut self) {
+        if self.load.as_ref().is_some_and(|l| l.step == Step::Held) {
+            self.release();
+        }
+        let Some(load) = self.load.take() else { return };
+        if let (Some((to, _)), true) = (load.target, load.step != Step::Given) {
+            self.tell(to, "XdndLeave", [self.layers[0].id, 0, 0, 0, 0]);
+        }
+    }
+
+    fn let_go(&mut self) {
+        self.release();
+        if let Some(load) = &mut self.load {
+            load.step = Step::Asked;
+        }
+        self.hand_over();
+    }
+
+    /// Entrega, se o programa já disse que quer. Se ele ainda não respondeu, fica para quando responder.
+    fn hand_over(&mut self) {
+        let own = self.layers[0].id;
+        let Some(load) = &mut self.load else { return };
+        if load.step != Step::Asked || load.is_waiting && load.target.is_some() {
+            return;
+        }
+        match load.target.filter(|_| load.is_welcome) {
+            Some((to, _)) => {
+                load.step = Step::Given;
+                self.tell(to, "XdndDrop", [own, 0, self.time, 0, 0]);
+            }
+            None => self.give_up(),
+        }
+    }
+
+    /// O que o outro programa respondeu. Devolve se a mensagem era desta conversa.
+    pub(super) fn answered(&mut self, raw: &[u8]) -> bool {
+        let (what, from, says) = (word(raw, 8), word(raw, 12), word(raw, 16));
+        let is_status = what == self.atom("XdndStatus");
+        if !is_status && what != self.atom("XdndFinished") {
+            return false;
+        }
+        let Some(load) = &mut self.load else {
+            return true;
+        };
+        // Uma resposta atrasada de quem já ficou para trás não conta.
+        if load.target.is_none_or(|(to, _)| to != from) {
+            return true;
+        }
+        if !is_status {
+            self.load = None;
+            return true;
+        }
+        if load.step == Step::Given {
+            return true;
+        }
+        (load.is_waiting, load.is_welcome) = (false, says & 1 != 0);
+        if std::mem::take(&mut load.is_late) {
+            self.point_there();
+        } else {
+            self.hand_over();
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::screen::{News, Post, Screen, form};
+    use super::super::{NAMES, Pipe, half};
+    use super::*;
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::sync::mpsc::{Receiver, channel};
+
+    const ROOT: u32 = 1;
+    const FRAME: u32 = 2;
+    const TAKER: u32 = 3;
+    const OWN: u32 = 9;
+
+    /// Faz o papel do servidor: à direita de x = 100 há um programa que recebe arquivos, dentro da moldura dele. O que não tem resposta vai para a lista.
+    fn serve(mut socket: UnixStream, version: u32) -> Receiver<Vec<u8>> {
+        let (out, asked) = channel();
+        std::thread::spawn(move || {
+            let mut count = 0u16;
+            let mut head = [0; 4];
+            while socket.read_exact(&mut head).is_ok() {
+                count += 1;
+                let mut raw = head.to_vec();
+                raw.resize(usize::from(half(&head, 2)) * 4, 0);
+                socket.read_exact(&mut raw[4..]).unwrap();
+                let mut reply = vec![0u8; 32];
+                reply[0] = 1;
+                reply[2..4].copy_from_slice(&count.to_ne_bytes());
+                match raw[0] {
+                    40 => {
+                        let child = match word(&raw, 8) {
+                            ROOT if signed(&raw, 12) >= 100 => FRAME,
+                            FRAME => TAKER,
+                            _ => 0,
+                        };
+                        reply[8..12].copy_from_slice(&child.to_ne_bytes());
+                    }
+                    20 if word(&raw, 4) == TAKER => {
+                        (reply[1], reply[4]) = (32, 1);
+                        reply[8..12].copy_from_slice(&ATOM.to_ne_bytes());
+                        reply[16] = 1;
+                        reply.extend(version.to_ne_bytes());
+                    }
+                    20 => {}
+                    _ => {
+                        _ = out.send(raw);
+                        continue;
+                    }
+                }
+                socket.write_all(&reply).unwrap();
+            }
+        });
+        asked
+    }
+
+    struct Talk {
+        screen: X11,
+        asked: Receiver<Vec<u8>>,
+    }
+
+    impl Talk {
+        fn new(version: u32) -> Self {
+            let (one, other) = UnixStream::pair().unwrap();
+            let asked = serve(other, version);
+            let (post, _) = Post::new().unwrap();
+            let mut screen = X11::new(Pipe::over(one.into()), post, 0x100);
+            screen.root = ROOT;
+            screen.atoms = std::array::from_fn(|at| 1000 + at as u32);
+            screen.layers.push(super::super::Window {
+                id: OWN,
+                ..Default::default()
+            });
+            (screen.time, screen.place) = (50, (10, 10));
+            let mut this = Self { screen, asked };
+            let clip = Clip {
+                text: "/a".to_owned(),
+                files: vec![b"/a".to_vec()],
+                is_cut: false,
+            };
+            let tag = Tag {
+                dots: vec![0xFFFF_FFFF; 6],
+                size: (3, 2),
+            };
+            this.screen.drag(clip, tag);
+            this
+        }
+
+        /// Os pedidos sem resposta que já saíram.
+        fn sent(&mut self) -> Vec<Vec<u8>> {
+            // Um pedido com resposta no fim garante que os de antes já foram lidos.
+            let ask = Ask::new(20, 0).all(&[ROOT, 0, 0, 0, 0]);
+            self.screen.pipe.ask(ask).unwrap();
+            self.asked.try_iter().collect()
+        }
+
+        /// As mensagens que foram para o outro programa: o nome e os cinco números.
+        fn said(&mut self) -> Vec<(&'static str, [u32; 5])> {
+            let sent = self.sent().into_iter().filter(|raw| raw[0] == 25);
+            let read = sent.map(|raw| {
+                let what = NAMES[(word(&raw, 20) - 1000) as usize];
+                (what, std::array::from_fn(|at| word(&raw, 24 + at * 4)))
+            });
+            read.collect()
+        }
+
+        fn names(&mut self) -> Vec<&'static str> {
+            self.said().into_iter().map(|(name, _)| name).collect()
+        }
+
+        fn mouse(&mut self, code: u8, x: u16) {
+            let mut raw = vec![0u8; 32];
+            (raw[0], raw[1], raw[4]) = (code, 1, 60);
+            raw[20..22].copy_from_slice(&x.to_ne_bytes());
+            raw[22..24].copy_from_slice(&7u16.to_ne_bytes());
+            self.event(raw);
+        }
+
+        fn event(&mut self, raw: Vec<u8>) {
+            let mut news: Vec<News> = Vec::new();
+            self.screen.handle(raw, &mut news).unwrap();
+            let is_quiet = self.screen.load.is_none() || news.is_empty();
+            assert!(is_quiet, "a janela não pode saber deste mouse: {news:?}");
+        }
+
+        fn answer(&mut self, what: &str, says: u32) {
+            let mut raw = vec![33, 32, 0, 0];
+            for part in [OWN, self.screen.atom(what), TAKER, says, 0, 0, 0] {
+                raw.extend(part.to_ne_bytes());
+            }
+            self.event(raw);
+        }
+    }
+
+    #[test]
+    fn arquivo_chega_a_quem_diz_que_quer() {
+        let mut talk = Talk::new(5);
+        assert!(talk.said().is_empty(), "embaixo do mouse não há ninguém");
+        talk.mouse(6, 150);
+        let said = talk.said();
+        let forms = [form::FILES, form::GNOME, form::TEXTS[0]].map(|f| talk.screen.atom(f));
+        let head = 5 << 24 | 1;
+        assert_eq!(
+            said[0],
+            ("XdndEnter", [OWN, head, forms[0], forms[1], forms[2]])
+        );
+        let copy = talk.screen.atom("XdndActionCopy");
+        assert_eq!(said[1], ("XdndPosition", [OWN, 0, 150 << 16 | 7, 60, copy]));
+        // Ele ainda não respondeu, e os lugares do meio do caminho não interessam.
+        talk.mouse(6, 160);
+        talk.mouse(6, 170);
+        assert!(talk.said().is_empty());
+        talk.answer("XdndStatus", 1);
+        assert_eq!(talk.said()[0].1[2], 170 << 16 | 7);
+        // O botão sobe antes da resposta, e a entrega espera por ela.
+        talk.mouse(5, 170);
+        assert!(talk.said().is_empty());
+        talk.answer("XdndStatus", 1);
+        assert_eq!(talk.names(), ["XdndDrop"]);
+        assert!(talk.screen.load.is_some(), "ele ainda vai ler");
+        talk.answer("XdndFinished", 1);
+        assert!(talk.screen.load.is_none());
+    }
+
+    #[test]
+    fn quem_nao_quer_nao_recebe() {
+        let mut talk = Talk::new(5);
+        talk.mouse(6, 150);
+        talk.answer("XdndStatus", 0);
+        talk.mouse(5, 150);
+        assert_eq!(talk.names(), ["XdndEnter", "XdndPosition", "XdndLeave"]);
+        assert!(talk.screen.load.is_none());
+        // Uma versão velha demais é como se não houvesse ninguém.
+        let mut talk = Talk::new(2);
+        talk.mouse(6, 150);
+        talk.mouse(5, 150);
+        assert!(talk.said().is_empty());
+        assert!(talk.screen.load.is_none());
+    }
+
+    #[test]
+    fn sair_de_cima_e_desistir_avisam_quem_estava_esperando() {
+        let mut talk = Talk::new(4);
+        talk.mouse(6, 150);
+        talk.answer("XdndStatus", 1);
+        assert_eq!(talk.said()[0].1[1] >> 24, 4, "fala a versão do outro");
+        talk.mouse(6, 20);
+        assert_eq!(talk.names(), ["XdndLeave"]);
+        // A resposta de quem ficou para trás não vale para o lugar de agora.
+        talk.answer("XdndStatus", 1);
+        talk.mouse(6, 150);
+        let mut esc = vec![0u8; 32];
+        (esc[0], esc[1]) = (2, ESC);
+        talk.event(esc);
+        assert_eq!(talk.names(), ["XdndEnter", "XdndPosition", "XdndLeave"]);
+        assert!(talk.screen.load.is_none());
+    }
+
+    /// O que se leva e o que se copiou são coisas separadas, e cada um recebe o que pediu.
+    #[test]
+    fn cada_um_recebe_o_que_pediu() {
+        let mut talk = Talk::new(5);
+        talk.screen.clip.text = "copiado".to_owned();
+        let given = |talk: &mut Talk, selection: &str| {
+            let mut raw = vec![30, 0, 0, 0];
+            let text = talk.screen.atom("UTF8_STRING");
+            for part in [1, OWN, TAKER, talk.screen.atom(selection), text, 77, 0] {
+                raw.extend(part.to_ne_bytes());
+            }
+            talk.sent();
+            talk.event(raw);
+            let sent = talk.sent();
+            let written = sent.iter().find(|raw| raw[0] == 18)?;
+            let len = word(written, 20) as usize;
+            Some(String::from_utf8(written[24..24 + len].to_vec()).unwrap())
+        };
+        assert_eq!(given(&mut talk, "XdndSelection").unwrap(), "/a");
+        assert_eq!(given(&mut talk, "CLIPBOARD").unwrap(), "copiado");
+        talk.screen.load = None;
+        assert_eq!(given(&mut talk, "XdndSelection").unwrap(), "");
+    }
+}

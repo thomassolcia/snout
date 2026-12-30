@@ -1,11 +1,16 @@
 //! A janela no X11, para quem ainda não usa o Wayland. A conversa também é direta pelo soquete: cada pedido é montado aqui, com o número que ele tem no protocolo.
 
+mod drag;
+
 use super::APP;
 use super::canvas::{Area, Canvas};
 use super::combo::Combo;
-use super::screen::{Board, Button, Clip, Cursor, Deed, Layer, News, Post, Screen, Side, form};
+use super::screen::{
+    Board, Button, Clip, Cursor, Deed, Layer, News, Post, Screen, Side, Tag, form,
+};
 use super::sheet::Sheet;
 use super::signs;
+use drag::Load;
 use snout::design::LEAST_SIZE;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -16,7 +21,7 @@ use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::PathBuf;
 
 /// Os nomes que viram números na conversa. A ordem é a de `Atoms`.
-const NAMES: [&str; 27] = [
+const NAMES: [&str; 37] = [
     "WM_PROTOCOLS",
     "WM_DELETE_WINDOW",
     "_NET_WM_PING",
@@ -44,6 +49,16 @@ const NAMES: [&str; 27] = [
     "WM_CLIENT_MACHINE",
     "TIMESTAMP",
     "_NET_ACTIVE_WINDOW",
+    "XdndAware",
+    "XdndSelection",
+    "XdndTypeList",
+    "XdndActionCopy",
+    "XdndEnter",
+    "XdndPosition",
+    "XdndStatus",
+    "XdndLeave",
+    "XdndDrop",
+    "XdndFinished",
 ];
 
 /// Uma janela maximizada é a que está grande nos dois sentidos.
@@ -136,6 +151,19 @@ struct Pipe {
 }
 
 impl Pipe {
+    fn over(socket: OwnedFd) -> Self {
+        Self {
+            socket,
+            out: Vec::new(),
+            out_file: None,
+            input: Vec::new(),
+            queue: VecDeque::new(),
+            count: 0,
+            is_refused: false,
+            most: usize::from(u16::MAX),
+        }
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         while !self.out.is_empty() {
             let mut part = libc::iovec {
@@ -287,6 +315,9 @@ pub struct X11 {
     cursors: HashMap<u16, u32>,
     font: u32,
     clip: Clip,
+    /// O que está sendo levado com o mouse, e onde ele está na tela inteira.
+    load: Option<Load>,
+    place: (i32, i32),
     is_owner: bool,
     /// O texto que está chegando em pedaços.
     coming: Option<Vec<u8>>,
@@ -377,16 +408,7 @@ fn visual(screen: &[u8]) -> Option<u32> {
 fn enter() -> io::Result<(Pipe, Vec<u8>)> {
     let display = std::env::var("DISPLAY").map_err(|_| io::ErrorKind::NotFound)?;
     let (socket, number) = connect(&display)?;
-    let mut pipe = Pipe {
-        socket,
-        out: Vec::new(),
-        out_file: None,
-        input: Vec::new(),
-        queue: VecDeque::new(),
-        count: 0,
-        is_refused: false,
-        most: usize::from(u16::MAX),
-    };
+    let mut pipe = Pipe::over(socket);
     let cookie = cookie(&number);
     let name: &[u8] = if cookie.is_some() {
         b"MIT-MAGIC-COOKIE-1"
@@ -430,45 +452,49 @@ pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<X11> {
     let (pipe, setup) = enter()?;
     let screen = first_screen(&setup)?;
     let visual = visual(screen).ok_or(io::ErrorKind::Unsupported)?;
-    let mut this = X11 {
-        pipe,
-        post,
-        base: word(&setup, 12),
-        last: 0,
-        root: word(screen, 0),
-        whole: Area::new(
-            0,
-            0,
-            i32::from(half(screen, 20)),
-            i32::from(half(screen, 22)),
-        ),
-        visual,
-        colors: 0,
-        pen: 0,
-        atoms: [0; NAMES.len()],
-        shared: None,
-        monitors: None,
-        layers: Vec::new(),
-        zoom: 120,
-        time: 0,
-        held: 0,
-        over: None,
-        cursor: None,
-        cursors: HashMap::new(),
-        font: 0,
-        clip: Clip::default(),
-        is_owner: false,
-        coming: None,
-        sync: None,
-        is_active: false,
-        is_wide: false,
-        is_full: false,
-    };
+    let (w, h) = (half(screen, 20).into(), half(screen, 22).into());
+    let mut this = X11::new(pipe, post, word(&setup, 12));
+    (this.root, this.visual) = (word(screen, 0), visual);
+    this.whole = Area::new(0, 0, w, h);
     this.start(size, is_wide)?;
     Ok(this)
 }
 
 impl X11 {
+    fn new(pipe: Pipe, post: Post, base: u32) -> Self {
+        Self {
+            pipe,
+            post,
+            base,
+            last: 0,
+            root: 0,
+            whole: Area::default(),
+            visual: 0,
+            colors: 0,
+            pen: 0,
+            atoms: [0; NAMES.len()],
+            shared: None,
+            monitors: None,
+            layers: Vec::new(),
+            zoom: 120,
+            time: 0,
+            held: 0,
+            over: None,
+            cursor: None,
+            cursors: HashMap::new(),
+            font: 0,
+            clip: Clip::default(),
+            load: None,
+            place: (0, 0),
+            is_owner: false,
+            coming: None,
+            sync: None,
+            is_active: false,
+            is_wide: false,
+            is_full: false,
+        }
+    }
+
     fn new_id(&mut self) -> u32 {
         self.last += 1;
         self.base | self.last
@@ -682,6 +708,9 @@ impl X11 {
     fn handle(&mut self, message: Vec<u8>, news: &mut Vec<News>) -> io::Result<()> {
         let raw = &message[..];
         let code = raw[0] & 0x7F;
+        if self.drag_on(raw)? {
+            return Ok(());
+        }
         match code {
             1 if self.sync == Some(half(raw, 2)) => {
                 self.sync = None;
@@ -699,6 +728,7 @@ impl X11 {
             }
             4 | 5 => {
                 self.time = word(raw, 4);
+                self.place = (signed(raw, 20), signed(raw, 22));
                 self.point(word(raw, 12), signed(raw, 24), signed(raw, 26), news);
                 self.hold(half(raw, 28), news);
                 let button = match raw[1] {
@@ -729,7 +759,10 @@ impl X11 {
                     News::Release(button)
                 });
             }
-            6 | 7 => self.point(word(raw, 12), signed(raw, 24), signed(raw, 26), news),
+            6 | 7 => {
+                self.place = (signed(raw, 20), signed(raw, 22));
+                self.point(word(raw, 12), signed(raw, 24), signed(raw, 26), news);
+            }
             8 => {
                 if self.over == self.layer_of(word(raw, 12)) {
                     self.over = None;
@@ -763,12 +796,13 @@ impl X11 {
                 }
             }
             28 => self.changed(word(raw, 4), word(raw, 8), raw[16] == 0, news)?,
-            29 => {
+            29 if word(raw, 12) == self.atom("CLIPBOARD") => {
                 self.is_owner = false;
                 self.clip = Clip::default();
             }
             30 => self.give(raw),
             31 => self.take(word(raw, 20), news)?,
+            33 if self.answered(raw) => {}
             33 => {
                 let what = word(raw, 12);
                 if what == self.atom("WM_DELETE_WINDOW") {
@@ -882,21 +916,23 @@ impl X11 {
         Ok(())
     }
 
-    /// Outro programa quer colar o que copiamos.
+    /// Outro programa quer colar o que copiamos, ou receber o que levamos até ele.
     fn give(&mut self, raw: &[u8]) {
         let (time, to, what) = (word(raw, 4), word(raw, 12), word(raw, 16));
         let (target, place) = (word(raw, 20), word(raw, 24));
         // Um programa antigo não diz onde quer a resposta.
         let place = if place == 0 { target } else { place };
         let name = |atom: u32| NAMES.iter().zip(self.atoms).find(|(_, a)| *a == atom);
+        // Quem chega depois de o arraste acabar não pode receber no lugar dele o que foi copiado.
+        let nothing = Clip::default();
+        let clip = match &self.load {
+            _ if what != self.atom("XdndSelection") => &self.clip,
+            Some(load) => &load.clip,
+            None => &nothing,
+        };
         let mut is_done = true;
         if target == self.atom("TARGETS") {
-            let mut forms: Vec<u32> = self
-                .clip
-                .forms()
-                .iter()
-                .map(|form| self.atom(form))
-                .collect();
+            let mut forms: Vec<u32> = clip.forms().iter().map(|form| self.atom(form)).collect();
             forms.retain(|atom| *atom != 0);
             forms.extend([self.atom("TARGETS"), STRING]);
             self.write_words(to, place, ATOM, &forms);
@@ -906,7 +942,7 @@ impl X11 {
             } else {
                 name(target).map(|(n, _)| *n)
             };
-            let data = form.and_then(|form| self.clip.data(form));
+            let data = form.and_then(|form| clip.data(form));
             let room = self.pipe.most.saturating_sub(64) * 4;
             match data.filter(|data| data.len() < room) {
                 Some(data) => self.write(to, place, target, 8, &data),
@@ -1156,6 +1192,11 @@ impl Screen for X11 {
         (self.clip, self.is_owner) = (clip, true);
     }
 
+    fn drag(&mut self, clip: Clip, tag: Tag) {
+        // Se o servidor sumiu, a próxima leitura é que conta.
+        _ = self.load_up(clip, &tag);
+    }
+
     fn paste(&mut self) {
         if self.is_owner {
             self.post.send(News::Pasted(self.clip.text.clone()));
@@ -1371,16 +1412,7 @@ mod tests {
     #[test]
     fn mensagem_pela_metade_espera_o_resto() {
         let (socket, _other) = UnixStream::pair().unwrap();
-        let mut pipe = Pipe {
-            socket: socket.into(),
-            out: Vec::new(),
-            out_file: None,
-            input: Vec::new(),
-            queue: VecDeque::new(),
-            count: 0,
-            is_refused: false,
-            most: 65535,
-        };
+        let mut pipe = Pipe::over(socket.into());
         // Uma resposta com oito bytes a mais e um aviso comum.
         let mut reply = vec![0u8; 40];
         (reply[0], reply[4]) = (1, 2);
@@ -1400,16 +1432,8 @@ mod tests {
     #[test]
     fn pedido_grande_leva_o_tamanho_a_parte() {
         let (socket, _other) = UnixStream::pair().unwrap();
-        let mut pipe = Pipe {
-            socket: socket.into(),
-            out: Vec::new(),
-            out_file: None,
-            input: Vec::new(),
-            queue: VecDeque::new(),
-            count: 0,
-            is_refused: false,
-            most: 1 << 22,
-        };
+        let mut pipe = Pipe::over(socket.into());
+        pipe.most = 1 << 22;
         pipe.send(Ask::new(16, 0).name("abc"));
         assert_eq!((pipe.out.len(), half(&pipe.out, 2)), (12, 3));
         pipe.out.clear();

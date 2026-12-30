@@ -10,7 +10,7 @@ pub struct Image {
     pub size: (i32, i32),
     /// O ponto que clica.
     pub spot: (i32, i32),
-    dots: Vec<u32>,
+    pub dots: Vec<u32>,
 }
 
 /// A janela pequena em que o cursor aparece.
@@ -44,6 +44,15 @@ impl Pointer {
         self.kept.push((id, sheet));
         if self.kept.len() > 2 {
             wire.send(self.kept.remove(0).0, 0, &[]);
+        }
+    }
+
+    pub fn leave(&mut self, wire: &mut Wire) {
+        for (id, _) in self.kept.drain(..) {
+            wire.send(id, 0, &[]);
+        }
+        if self.surface != 0 {
+            wire.send(std::mem::take(&mut self.surface), 0, &[]);
         }
     }
 }

@@ -82,6 +82,16 @@ pub struct Clip {
     pub is_cut: bool,
 }
 
+/// Quanto o que se leva com o mouse fica longe da ponta da seta, sem contar a ampliação.
+pub const ASIDE: i32 = 14;
+
+/// O desenho que acompanha a seta do mouse enquanto se leva um arquivo, já na ampliação da tela.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tag {
+    pub dots: Vec<u32>,
+    pub size: (i32, i32),
+}
+
 #[derive(Debug)]
 pub enum News {
     /// Uma janela passou a ter este tamanho, sem contar a ampliação da tela.
@@ -196,6 +206,8 @@ pub trait Screen {
     /// Fecha os menus até sobrarem `left`.
     fn close(&mut self, left: usize);
     fn copy(&mut self, clip: Clip);
+    /// Leva isto junto com o mouse, que está com o botão apertado, até o programa em que ele for solto.
+    fn drag(&mut self, clip: Clip, tag: Tag);
     /// Pede o texto da área de transferência, que chega depois como notícia.
     fn paste(&mut self);
     /// Se o que copiamos ainda está valendo. Sem o programa aberto ele se perde.
