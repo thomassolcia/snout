@@ -596,6 +596,9 @@ impl Panel {
             ..place
         };
         self.put_spot(Place::Check(at), label, area, Answer::Toggle(at));
+        if let (Some(check), Some(spot)) = (form.checks.get(at), self.spots.last_mut()) {
+            spot.is_off = check.is_off;
+        }
         mine
     }
 
@@ -1150,7 +1153,8 @@ impl Panel {
             focus(b, area);
         }
         let label = Area::new(area.x + used, area.y, area.w - used, area.h);
-        b.line(&check.label, label, Ink::new(SCREEN_TEXT, p.text));
+        let color = if check.is_off { p.off } else { p.text };
+        b.line(&check.label, label, Ink::new(SCREEN_TEXT, color));
     }
 
     fn draw_list(&self, b: &mut Brush, area: Area, has_pen: bool) {

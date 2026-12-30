@@ -31,6 +31,18 @@ impl Input {
 pub struct Check {
     pub label: String,
     pub is_on: bool,
+    /// Se ele depende de outra coisa que falta, e por isso não muda agora.
+    pub is_off: bool,
+}
+
+impl Check {
+    pub fn new(label: &str, is_on: bool) -> Self {
+        Self {
+            label: label.to_owned(),
+            is_on,
+            is_off: false,
+        }
+    }
 }
 
 /// O que a segunda metade de uma linha é da primeira.

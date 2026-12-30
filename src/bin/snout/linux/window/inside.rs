@@ -69,6 +69,11 @@ impl Window {
         sift.is_some_and(|sift| sift.stage() == Stage::Going && !sift.is_again)
     }
 
+    /// Se alguém já leu, ou está lendo, os arquivos desta busca.
+    pub(super) fn has_inside(&self) -> bool {
+        self.inside.sift.is_some()
+    }
+
     /// O que o rodapé diz enquanto os arquivos são lidos.
     pub(super) fn reading(&self) -> Option<String> {
         let sift = self.inside.sift.as_ref()?;

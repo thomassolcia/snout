@@ -70,6 +70,33 @@ fn setas_trocam_de_parte_e_o_tab_so_para_na_que_esta_a_mostra() {
 }
 
 #[test]
+fn guardar_no_icone_fica_apagado_sem_o_icone() {
+    let command = Command::Taste(Taste::CloseToIcon);
+    let mut stage = open("opcoes-icone");
+    let at = |stage: &Stage| {
+        let at = sheets(stage).commands.iter().position(|c| *c == command);
+        Place::Check(at.unwrap())
+    };
+    let spot = |stage: &Stage| {
+        let panel = stage.window.panel.as_ref().unwrap();
+        panel.find(at(stage)).unwrap()
+    };
+    let answer = |stage: &Stage| {
+        let panel = stage.window.panel.as_ref().unwrap();
+        panel.answer(spot(stage))
+    };
+    assert_eq!(answer(&stage), None);
+    let has_icon = super::super::super::outside::Outside {
+        has_icon: true,
+        combo: None,
+    };
+    has_icon.save(&stage.window.home);
+    stage.window.fill_options();
+    stage.draw();
+    assert!(answer(&stage).is_some());
+}
+
+#[test]
 fn caixa_vale_na_hora_e_a_tela_continua_aberta() {
     let mut stage = open("opcoes-caixas");
     stage.window.answer(Answer::Section(2));

@@ -7,7 +7,7 @@ use super::line;
 use super::screen::{link, path_in};
 use super::wait::{Called, read_call};
 use super::window::Parcel;
-use super::{APP, APP_FACE, QUIT, WAITER};
+use super::{APP, APP_FACE, APP_PATH, HAS_ICON, QUIT, TUCKED, WAITER};
 use crate::export::Format;
 use snout::protocol::Row;
 use snout::text::text;
@@ -94,6 +94,9 @@ enum Wait {
     Address,
     /// Se há alguém esperando a tecla ou mostrando o ícone.
     Waiter,
+    /// Se o ícone está na tela, e depois quantas janelas há.
+    Icon,
+    Sisters,
 }
 
 #[derive(Debug, PartialEq)]
@@ -106,6 +109,10 @@ pub enum Told {
     Called(Called),
     /// Ninguém espera a tecla nem mostra o ícone.
     Alone,
+    /// Se esta janela, que ia fechar, pode ser guardada no ícone.
+    Tuck(bool),
+    /// Quem mostra o ícone entrou ou saiu.
+    Waiter(bool),
     /// Ninguém mostrou estes itens.
     Unrevealed(Vec<Row>),
     /// Ninguém disse as propriedades destes.
@@ -120,10 +127,18 @@ pub struct Desk {
     waits: HashMap<u32, Wait>,
     /// Se o sistema pede para falar com ele, e se há um leitor de tela. Basta um dos dois.
     ears: [bool; 2],
+    /// Se já ouve quem mostra o ícone entrar e sair.
+    minds_waiter: bool,
     /// As pastas que estão sendo escolhidas, e quantas já foram pedidas.
     errands: HashMap<u32, Errand>,
     asked: u32,
 }
+
+const BUS: (&str, &str, &str) = (
+    "org.freedesktop.DBus",
+    "/org/freedesktop/DBus",
+    "org.freedesktop.DBus",
+);
 
 impl Desk {
     /// Pergunta o tema já na entrada, e fica ouvindo as mudanças dele.
@@ -132,7 +147,7 @@ impl Desk {
         Self::over(Bus::session().ok()?, is_called)
     }
 
-    fn over(mut bus: Bus, is_called: bool) -> Option<Self> {
+    pub fn over(mut bus: Bus, is_called: bool) -> Option<Self> {
         let mut waits = HashMap::new();
         let ask = vec![LOOKS.into(), SCHEME.into()];
         waits.insert(bus.call(PORTAL, "Read", ask).ok()?, Wait::Scheme);
@@ -164,6 +179,7 @@ impl Desk {
             bus,
             waits,
             ears: [false; 2],
+            minds_waiter: false,
             errands: HashMap::new(),
             asked: 0,
         };
@@ -173,14 +189,32 @@ impl Desk {
 
     /// Pergunta se há alguém esperando. Só vem resposta se não houver.
     pub fn seek_waiter(&mut self) {
-        const BUS: (&str, &str, &str) = (
-            "org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-        );
         let asked = self.bus.call(BUS, "NameHasOwner", vec![WAITER.into()]);
         self.waits
             .extend(asked.ok().map(|serial| (serial, Wait::Waiter)));
+    }
+
+    /// Pergunta se dá para guardar a janela no ícone: ele precisa estar na tela, e ela precisa ser a última. Devolve se há a quem perguntar.
+    pub fn seek_icon(&mut self) -> bool {
+        let asked = self.bus.ask((WAITER, APP_PATH, APP_FACE), HAS_ICON, vec![]);
+        let is_asked = asked.is_ok();
+        self.waits
+            .extend(asked.ok().map(|serial| (serial, Wait::Icon)));
+        is_asked
+    }
+
+    /// Atende por mais um nome enquanto a janela está guardada, para quem abre o Snout de novo saber que ela existe.
+    pub fn tuck(&mut self, is_away: bool) {
+        // Se a conversa caiu, a próxima leitura é que conta.
+        if !is_away {
+            _ = self.bus.disown(TUCKED);
+            return;
+        }
+        _ = self.bus.own(TUCKED, 0);
+        if !std::mem::replace(&mut self.minds_waiter, true) {
+            let rule = format!("type='signal',member='NameOwnerChanged',arg0='{WAITER}'");
+            _ = self.bus.follow(&rule);
+        }
     }
 
     fn ask_status(&mut self) {
@@ -342,6 +376,16 @@ impl Desk {
                 Wait::Scheme => dark(message.body.first()?),
                 Wait::Status => self.listen(message.body.first()?),
                 Wait::Waiter => (message.body.first()?.uint() == Some(0)).then_some(Told::Alone),
+                Wait::Icon if message.body.first()?.uint() == Some(1) => {
+                    let asked = self.bus.call(BUS, "ListQueuedOwners", vec![APP.into()]);
+                    match asked {
+                        Ok(serial) => self.waits.insert(serial, Wait::Sisters),
+                        Err(_) => return Some(Told::Tuck(false)),
+                    };
+                    None
+                }
+                Wait::Icon => Some(Told::Tuck(false)),
+                Wait::Sisters => Some(Told::Tuck(message.body.first()?.list().len() == 1)),
                 // Podem ter desligado o leitor enquanto a resposta vinha.
                 Wait::Address => self
                     .ears
@@ -363,7 +407,11 @@ impl Desk {
                 is_ours.then(|| self.listen(message.body.get(1)?)).flatten()
             }
             Kind::Signal if message.member == "NameOwnerChanged" => {
-                if message.text(2).is_empty() {
+                let is_there = !message.text(2).is_empty();
+                if message.text(0) == WAITER {
+                    return Some(Told::Waiter(is_there));
+                }
+                if !is_there {
                     self.ears = [false; 2];
                     return Some(Told::Reader(None));
                 }
@@ -422,6 +470,7 @@ fn dark(value: &Value) -> Option<Told> {
 fn refused(wait: Wait) -> Option<Told> {
     match wait {
         Wait::Scheme | Wait::Status | Wait::Address | Wait::Waiter | Wait::Chooser(_) => None,
+        Wait::Icon | Wait::Sisters => Some(Told::Tuck(false)),
         Wait::Reveal(rows) => Some(Told::Unrevealed(rows)),
         Wait::About(rows) => Some(Told::Unexplained(rows)),
     }

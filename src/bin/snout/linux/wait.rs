@@ -8,7 +8,7 @@ use super::outside::{Outcome, Outside, Report};
 use super::portal::{Heard, Portal};
 use super::tray::{self, Asked, Choice};
 use super::x11::Grab;
-use super::{APP, APP_FACE, APP_PATH, QUIT, WAITER, sleep};
+use super::{APP, APP_FACE, APP_PATH, HAS_ICON, QUIT, WAITER, sleep};
 use snout::shelf;
 use snout::text::text;
 use std::collections::HashMap;
@@ -34,8 +34,9 @@ struct Waiter {
     report: [Option<Outcome>; 2],
     /// A combinação que o ambiente disse que ficou.
     real: Option<Combo>,
-    /// O pedido para entrar na barra do ambiente.
+    /// O pedido para entrar na barra do ambiente, e se ela o aceitou.
     asked: u32,
+    is_shown: bool,
     /// Os pedidos para uma janela aberta aparecer, com a senha para o caso de não haver nenhuma.
     calls: HashMap<u32, Option<String>>,
     token: Option<String>,
@@ -68,6 +69,7 @@ impl Waiter {
             report: [None; 2],
             real: None,
             asked: 0,
+            is_shown: false,
             calls: HashMap::new(),
             token: None,
             last: None,
@@ -143,7 +145,7 @@ impl Waiter {
         }
         self.last = Some(now);
         let token = self.token.take();
-        let asked = activate(&mut self.bus, token.as_deref())?;
+        let asked = activate(&mut self.bus, APP, token.as_deref())?;
         self.calls.insert(asked, token);
         Ok(())
     }
@@ -159,17 +161,20 @@ impl Waiter {
                 }
                 return Ok(());
             }
-            if message.to == self.asked && self.report[ICON].is_none() {
-                self.report[ICON] = Some(if is_error {
+            if message.to == self.asked {
+                self.is_shown = !is_error;
+                let outcome = if is_error {
                     Outcome::Lost
                 } else {
                     Outcome::Done
-                });
+                };
+                self.report[ICON].get_or_insert(outcome);
             }
         }
         match (message.kind, message.member.as_str()) {
             (Kind::Signal, "NameLost") if message.text(0) == WAITER => self.is_over = true,
             (Kind::Signal, "NameOwnerChanged") if message.text(0) == tray::WATCHER.0 => {
+                self.is_shown = false;
                 if !message.text(2).is_empty() {
                     self.show()?;
                 }
@@ -190,6 +195,9 @@ impl Waiter {
                 self.bus.disown(WAITER)?;
                 self.bus.reply(message, vec![])?;
                 self.is_over = true;
+            }
+            (Kind::Call, HAS_ICON) if message.interface == APP_FACE => {
+                self.bus.reply(message, vec![Value::Bool(self.is_shown)])?;
             }
             (Kind::Call, _) => {
                 let tip = match self.wanted.combo {
@@ -230,13 +238,13 @@ impl Waiter {
     }
 }
 
-/// Pede à janela mais antiga que apareça. O `token` é a senha do ambiente para ela passar à frente das outras.
-pub fn activate(bus: &mut Bus, token: Option<&str>) -> io::Result<u32> {
+/// Pede à janela mais antiga das que atendem por `name` que apareça. O `token` é a senha do ambiente para ela passar à frente das outras.
+pub fn activate(bus: &mut Bus, name: &str, token: Option<&str>) -> io::Result<u32> {
     let data = match token {
         Some(token) => options([("activation-token", token.into())]),
         None => options([]),
     };
-    let place = (APP, APP_PATH, "org.freedesktop.Application");
+    let place = (name, APP_PATH, "org.freedesktop.Application");
     bus.ask(place, "Activate", vec![data])
 }
 
@@ -316,12 +324,12 @@ pub fn run() -> io::Result<()> {
     }
 }
 
-/// Traz a janela que já está aberta. Diz se havia uma.
-pub fn call() -> bool {
+/// Traz a janela que já atende por `name`. Diz se havia uma.
+pub fn call(name: &str) -> bool {
     let token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
     let ask = || -> io::Result<bool> {
         let mut bus = Bus::session()?;
-        let asked = activate(&mut bus, token.as_deref())?;
+        let asked = activate(&mut bus, name, token.as_deref())?;
         let answer = answer(&mut bus, asked)?;
         Ok(answer.is_some_and(|answer| answer.kind == Kind::Reply))
     };
@@ -404,13 +412,33 @@ mod tests {
         };
         waiter.hear(&none).unwrap();
         assert_eq!(waiter.settled().unwrap().icon, Outcome::Lost);
-        assert!(!waiter.is_over);
+        assert!(!waiter.is_over && !waiter.is_shown);
+        let reply = |asked: &Message| Message {
+            kind: Kind::Reply,
+            to: asked.serial,
+            ..Message::default()
+        };
         let owner = |new: &str| {
             let name = tray::WATCHER.0;
             signal("NameOwnerChanged", vec![name.into(), "".into(), new.into()])
         };
         waiter.hear(&owner(":1.7")).unwrap();
-        assert!(register(&system.read().unwrap()).is_some());
+        let again = register(&system.read().unwrap()).unwrap();
+        waiter.hear(&reply(&again)).unwrap();
+        // É o que a janela pergunta antes de se guardar nele.
+        let has_icon = Message {
+            path: APP_PATH.to_owned(),
+            interface: APP_FACE.to_owned(),
+            member: HAS_ICON.to_owned(),
+            sender: ":1.9".to_owned(),
+            ..Message::default()
+        };
+        waiter.hear(&has_icon).unwrap();
+        waiter.hear(&owner("")).unwrap();
+        waiter.hear(&has_icon).unwrap();
+        let told = system.read().unwrap();
+        let told: Vec<_> = told.iter().map(|one| one.body[0].uint()).collect();
+        assert_eq!(told, [Some(1), Some(0)]);
         waiter
             .hear(&signal("NameLost", vec!["outro".into()]))
             .unwrap();

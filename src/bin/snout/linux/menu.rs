@@ -241,7 +241,9 @@ const FRAME: &[Entry] = &[
     Item(Command::Taste(Taste::MenuBar)),
     Item(Command::Taste(Taste::Foot)),
     Line,
+    Item(Command::Taste(Taste::Clear)),
     Item(Command::Taste(Taste::Icon)),
+    Item(Command::Taste(Taste::CloseToIcon)),
     Item(HotKey),
 ];
 const LIST: &[Entry] = &[

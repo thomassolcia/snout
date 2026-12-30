@@ -368,7 +368,7 @@ mod tests {
         Sort(Size); Sort(Modified); Sort(Created); Sort(Accessed); Sort(Seen); Sort(Attributes); \
         Descending(false); Descending(true); OnTop; FullScreen; Colors(Windows); Colors(Light); Colors(Dark); \
         Text(Larger); Text(Smaller); Text(Normal); Taste(Folders); Taste(Stripes); Taste(HideAll); Taste(OneClick); \
-        Taste(OpenFolder); Taste(MenuBar); Taste(Foot); Taste(Icon); HotKey; Search; Only(None); \
+        Taste(OpenFolder); Taste(MenuBar); Taste(Foot); Taste(Icon); Taste(CloseToIcon); Taste(Clear); HotKey; Search; Only(None); \
         Only(Some(Folder)); Only(Some(Document)); Only(Some(Picture)); Only(Some(Video)); Only(Some(Audio)); \
         Only(Some(Archive)); Only(Some(Program)); Only(Some(Code)); Limit(Size, 0); Limit(Size, 6); \
         Limit(Modified, 0); Limit(Modified, 6); Limit(Created, 0); Limit(Created, 6); Limit(Accessed, 0); \

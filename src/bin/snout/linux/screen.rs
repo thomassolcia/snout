@@ -112,6 +112,8 @@ pub enum News {
     /// Se a janela fica na frente das outras. Só diz isso o sistema em que um programa pode pedir.
     Top(bool),
     Close,
+    /// A janela foi minimizada. No Wayland o programa não fica sabendo.
+    Least,
     /// O que está na tela se perdeu, e precisa ser desenhado de novo.
     Lost(Layer),
     /// O mouse está nesta janela, sem contar a ampliação.
@@ -227,8 +229,8 @@ pub trait Screen {
     fn paste(&mut self);
     /// Se o que copiamos ainda está valendo. Sem o programa aberto ele se perde.
     fn is_owner(&self) -> bool;
-    /// Tira a janela da tela sem sair do programa.
-    fn vanish(&mut self);
+    /// Tira a janela da tela sem sair do programa. Quem a traz de volta é `rise`, com o tamanho `size`, que é o de quando ela não ocupa a tela inteira.
+    fn vanish(&mut self, size: (i32, i32));
     /// Põe a janela na frente das outras. O `token` é a senha do ambiente para isso, que nem todos dão.
     fn rise(&mut self, token: Option<String>) -> io::Result<()>;
     /// Se já há notícias lidas esperando, e então não é hora de dormir.

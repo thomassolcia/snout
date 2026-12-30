@@ -67,10 +67,7 @@ impl Window {
                 Part::News,
             ],
             inputs: vec![Input::new(t.latest_find, String::new())],
-            checks: vec![Check {
-                label: t.latest_all_here.to_owned(),
-                is_on: false,
-            }],
+            checks: vec![Check::new(t.latest_all_here, false)],
             list: List {
                 can_choose: true,
                 empty: t.latest_reading_here,

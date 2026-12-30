@@ -22,7 +22,7 @@ use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::PathBuf;
 
 /// Os nomes que viram números na conversa. A ordem é a de `Atoms`.
-const NAMES: [&str; 38] = [
+const NAMES: [&str; 39] = [
     "WM_PROTOCOLS",
     "WM_DELETE_WINDOW",
     "_NET_WM_PING",
@@ -48,6 +48,7 @@ const NAMES: [&str; 38] = [
     "_NET_WM_STATE_MAXIMIZED_HORZ",
     "_NET_WM_STATE_FULLSCREEN",
     "_NET_WM_STATE_ABOVE",
+    "_NET_WM_STATE_HIDDEN",
     "WM_CLIENT_MACHINE",
     "TIMESTAMP",
     "_NET_ACTIVE_WINDOW",
@@ -328,6 +329,17 @@ pub struct X11 {
     is_active: bool,
     is_wide: bool,
     is_full: bool,
+    is_on_top: bool,
+    is_least: bool,
+    /// O lugar a que a janela volta, enquanto está fora da tela à espera de `rise`.
+    away: Option<Away>,
+}
+
+/// Quem sai da tela no X11 perde o lugar e o que tinha pedido, e na volta precisa dizer tudo de novo.
+struct Away {
+    size: (i32, i32),
+    /// O canto, na tela inteira. Maximizada ela não tem um que valha a pena guardar.
+    corner: Option<(i32, i32)>,
 }
 
 /// Onde o servidor atende: um soquete deste computador ou uma porta, que é como o `ssh -X` faz.
@@ -494,6 +506,9 @@ impl X11 {
             is_active: false,
             is_wide: false,
             is_full: false,
+            is_on_top: false,
+            is_least: false,
+            away: None,
         }
     }
 
@@ -560,13 +575,8 @@ impl X11 {
         let id = main.id;
         self.layers.push(main);
         self.describe(id);
-        // Antes de aparecer, a janela só diz como quer nascer.
-        let wide = WIDE.into_iter().filter(|_| is_wide);
-        let states = wide.chain(is_on_top.then_some("_NET_WM_STATE_ABOVE"));
-        let states: Vec<u32> = states.map(|name| self.atom(name)).collect();
-        if !states.is_empty() {
-            self.write_words(id, self.atom("_NET_WM_STATE"), ATOM, &states);
-        }
+        (self.is_wide, self.is_on_top) = (is_wide, is_on_top);
+        self.wish_state();
         self.post.send(News::Framed(true));
         self.post.send(News::Top(is_on_top));
         self.post.send(News::Zoom(self.zoom));
@@ -608,6 +618,22 @@ impl X11 {
         self.pipe.send(ask);
     }
 
+    /// Antes de aparecer, a janela só diz como quer nascer.
+    fn wish_state(&mut self) {
+        let wide = WIDE.into_iter().filter(|_| self.is_wide);
+        let full = self.is_full.then_some("_NET_WM_STATE_FULLSCREEN");
+        let top = self.is_on_top.then_some("_NET_WM_STATE_ABOVE");
+        let states: Vec<u32> = wide
+            .chain(full)
+            .chain(top)
+            .map(|name| self.atom(name))
+            .collect();
+        if !states.is_empty() {
+            let (id, what) = (self.layers[0].id, self.atom("_NET_WM_STATE"));
+            self.write_words(id, what, ATOM, &states);
+        }
+    }
+
     fn write_words(&mut self, window: u32, name: u32, kind: u32, data: &[u32]) {
         let raw: Vec<u8> = data.iter().flat_map(|word| word.to_ne_bytes()).collect();
         self.write(window, name, kind, 32, &raw);
@@ -632,6 +658,26 @@ impl X11 {
         }
     }
 
+    /// O menor tamanho e, com `is_placed`, que o lugar da janela é o que ela mesma disser, medido sem a moldura.
+    fn hint(&mut self, id: u32, is_placed: bool) {
+        let mut hints = [0u32; 18];
+        hints[0] = 0x10;
+        (hints[5], hints[6]) = (self.px(LEAST_SIZE.0) as u32, self.px(LEAST_SIZE.1) as u32);
+        if is_placed {
+            hints[0] |= 0x201;
+            hints[17] = 10;
+        }
+        self.write_words(id, WM_NORMAL_HINTS, WM_SIZE_HINTS, &hints);
+    }
+
+    /// Onde fica, na tela inteira, um ponto desta janela.
+    fn seen_at(&mut self, id: u32, x: i32, y: i32) -> Option<(i32, i32)> {
+        let ask = Ask::new(40, 0).all(&[id, self.root]);
+        let ask = ask.u16(x as u16).u16(y as u16);
+        let reply = self.pipe.ask(ask).ok()??;
+        Some((signed(&reply, 12), signed(&reply, 14)))
+    }
+
     /// O que o gerenciador de janelas precisa saber da principal.
     fn describe(&mut self, id: u32) {
         let own = [self.atom("WM_DELETE_WINDOW"), self.atom("_NET_WM_PING")];
@@ -649,10 +695,7 @@ impl X11 {
             CARDINAL,
             &[std::process::id()],
         );
-        let mut hints = [0u32; 18];
-        hints[0] = 0x10;
-        (hints[5], hints[6]) = (self.px(LEAST_SIZE.0) as u32, self.px(LEAST_SIZE.1) as u32);
-        self.write_words(id, WM_NORMAL_HINTS, WM_SIZE_HINTS, &hints);
+        self.hint(id, false);
         let mut icon = Vec::new();
         for side in [16, 32, 48] {
             let mut dots = vec![0u32; (side * side) as usize];
@@ -895,7 +938,7 @@ impl X11 {
             }
         } else if window == self.root && what == self.atom("_XKB_RULES_NAMES") {
             news.push(self.board()?);
-        } else if window == main && what == self.atom("_NET_WM_STATE") {
+        } else if window == main && what == self.atom("_NET_WM_STATE") && self.away.is_none() {
             let (_, raw) = self.property(main, what, false)?;
             let states: Vec<u32> = raw
                 .as_chunks::<4>()
@@ -909,8 +952,13 @@ impl X11 {
                 has("_NET_WM_STATE_FULLSCREEN"),
             );
             let is_on_top = has("_NET_WM_STATE_ABOVE");
-            (self.is_wide, self.is_full) = (is_wide, is_full);
+            let is_least = has("_NET_WM_STATE_HIDDEN");
+            (self.is_wide, self.is_full, self.is_on_top) = (is_wide, is_full, is_on_top);
             news.extend([self.state(), News::Top(is_on_top)]);
+            if is_least && !std::mem::replace(&mut self.is_least, is_least) {
+                news.push(News::Least);
+            }
+            self.is_least = is_least;
         } else if window == main && what == self.atom("SNOUT_CLIP") && is_new {
             // Mais um pedaço de um texto grande. Um vazio é o fim.
             if let Some(mut coming) = self.coming.take() {
@@ -1154,16 +1202,10 @@ impl Screen for X11 {
         let px = |v: i32| self.px(v);
         let from = Area::new(px(from.x), px(from.y), px(from.w), px(from.h));
         let size = (px(size.0), px(size.1));
-        let ask = Ask::new(40, 0).all(&[parent, self.root]);
-        let ask = ask.u16(from.x as u16).u16(from.y as u16);
-        let Ok(Some(reply)) = self.pipe.ask(ask) else {
+        let Some((x, y)) = self.seen_at(parent, from.x, from.y) else {
             return;
         };
-        let from = Area {
-            x: signed(&reply, 12),
-            y: signed(&reply, 14),
-            ..from
-        };
+        let from = Area { x, y, ..from };
         let Ok(monitor) = self.monitor(from.x, from.y) else {
             return;
         };
@@ -1231,16 +1273,32 @@ impl Screen for X11 {
         self.is_owner
     }
 
-    fn vanish(&mut self) {
+    fn vanish(&mut self, size: (i32, i32)) {
         self.close(0);
         self.drop_sheet(0);
         self.layers[0].is_shown = false;
-        self.pipe.send(Ask::new(10, 0).u32(self.layers[0].id));
+        let id = self.layers[0].id;
+        let is_whole = self.is_wide || self.is_full;
+        self.away = Some(Away {
+            size: (self.px(size.0), self.px(size.1)),
+            corner: self.seen_at(id, 0, 0).filter(|_| !is_whole),
+        });
+        self.pipe.send(Ask::new(10, 0).u32(id));
     }
 
     /// O gerenciador de janelas só atende na hora quem diz que foi a pessoa que pediu, que é o que o 2 quer dizer.
     fn rise(&mut self, _token: Option<String>) -> io::Result<()> {
         let id = self.layers[0].id;
+        if let Some(Away { size, corner }) = self.away.take() {
+            self.wish_state();
+            self.hint(id, corner.is_some());
+            let mut values = Vec::new();
+            values.extend(corner.map(|(x, y)| [x as u32, y as u32]).iter().flatten());
+            values.extend([size.0 as u32, size.1 as u32]);
+            let mask = if corner.is_some() { 15 } else { 12 };
+            let ask = Ask::new(12, 0).u32(id).u16(mask).u16(0);
+            self.pipe.send(ask.all(&values));
+        }
         self.pipe.send(Ask::new(8, 0).u32(id));
         let ask = Ask::new(25, 0).all(&[self.root, 0x18_0000]);
         let ask = ask.bytes(&[33, 32, 0, 0]);
@@ -1369,6 +1427,7 @@ fn place(from: Area, side: Side, (w, h): (i32, i32), monitor: Area) -> Area {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
 
     #[test]
     fn senha_e_a_da_tela_certa() {
@@ -1421,6 +1480,60 @@ mod tests {
         assert_eq!(place(low, Side::Below, (200, 300), monitor).below(), 750);
         let edge = Area::new(2440, 50, 80, 28);
         assert_eq!(place(edge, Side::Beside, (200, 300), monitor).right(), 2440);
+    }
+
+    /// Um servidor de mentira, que só sabe dizer onde a janela está. Devolve tudo o que lhe pediram.
+    fn serve(mut server: UnixStream, corner: (i16, i16)) -> Vec<Vec<u8>> {
+        let (mut asked, mut head) = (Vec::new(), [0; 4]);
+        while server.read_exact(&mut head).is_ok() {
+            let mut whole = head.to_vec();
+            whole.resize(usize::from(half(&head, 2)) * 4, 0);
+            server.read_exact(&mut whole[4..]).unwrap();
+            asked.push(whole);
+            if head[0] == 40 {
+                let mut reply = [0; 32];
+                (reply[0], reply[1]) = (1, 1);
+                reply[2..4].copy_from_slice(&(asked.len() as u16).to_ne_bytes());
+                reply[12..14].copy_from_slice(&corner.0.to_ne_bytes());
+                reply[14..16].copy_from_slice(&corner.1.to_ne_bytes());
+                server.write_all(&reply).unwrap();
+            }
+        }
+        asked
+    }
+
+    #[test]
+    fn janela_guardada_volta_ao_mesmo_lugar() {
+        for (is_wide, mask, area) in [
+            (false, 15, vec![-20i32 as u32, 90, 640, 480]),
+            (true, 12, vec![640, 480]),
+        ] {
+            let (socket, server) = UnixStream::pair().unwrap();
+            let server = std::thread::spawn(|| serve(server, (-20, 90)));
+            let (post, _news) = Post::new().unwrap();
+            let mut screen = X11::new(Pipe::over(socket.into()), post, 0);
+            (screen.root, screen.is_wide) = (1, is_wide);
+            screen.layers.push(Window {
+                id: 7,
+                size: (900, 700),
+                ..Window::default()
+            });
+            screen.vanish((640, 480));
+            screen.rise(None).unwrap();
+            assert!(screen.away.is_none());
+            drop(screen);
+            let asked = server.join().unwrap();
+            let at = |code: u8| asked.iter().position(|ask| ask[0] == code).unwrap();
+            let moved = &asked[at(12)];
+            assert_eq!((word(moved, 4), half(moved, 8)), (7, mask));
+            let values = moved[12..].as_chunks::<4>().0.iter();
+            let values: Vec<_> = values.map(|raw| u32::from_ne_bytes(*raw)).collect();
+            assert_eq!(values, area);
+            assert!(at(10) < at(12) && at(12) < at(8), "antes de aparecer");
+            let is_hint = |ask: &&Vec<u8>| ask[0] == 18 && word(ask, 8) == WM_NORMAL_HINTS;
+            let hint = asked.iter().rfind(is_hint).unwrap();
+            assert_eq!(word(hint, 24) & 1 == 1, !is_wide, "o lugar é o pedido");
+        }
     }
 
     #[test]

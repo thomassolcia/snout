@@ -25,6 +25,7 @@ mod tabs;
 #[cfg(test)]
 pub mod tests;
 pub mod tree;
+mod tuck;
 mod typing;
 mod without;
 
@@ -91,6 +92,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tuck::Tuck;
 
 /// Quanto esperar pelas linhas que vão aparecer, para a rolagem não piscar em branco.
 const PATIENCE: Duration = Duration::from_millis(15);
@@ -132,6 +134,8 @@ pub enum Wish {
     Outside(Swap),
     /// Abre quem espera a tecla e mostra o ícone.
     Wake,
+    /// Tira a janela da tela sem fechá-la.
+    Hide((i32, i32)),
     /// Pergunta ao serviço o que mudou por último.
     Latest(Question),
     /// Pergunta ao serviço como os discos estão, e pede ao administrador que mude isso.
@@ -256,6 +260,8 @@ pub struct Window {
     pub is_on_top: Option<bool>,
     pub is_framed: bool,
     pub is_over: bool,
+    /// Se ela está fora da tela, à espera de quem a chame.
+    tuck: Tuck,
     pub is_dirty: bool,
     pub wishes: VecDeque<Wish>,
 
@@ -417,6 +423,10 @@ impl State for Window {
             Command::Text(Zoom::Smaller) => (next_size(self.tastes.text, false).is_some(), false),
             Command::Text(Zoom::Normal) => (self.tastes.text != NORMAL, false),
             Command::Taste(Taste::Icon) => (true, Outside::load(&self.home).has_icon),
+            Command::Taste(taste @ Taste::CloseToIcon) => {
+                let has_icon = Outside::load(&self.home).has_icon;
+                (has_icon, self.tastes.has(taste))
+            }
             Command::Taste(taste) => (true, self.tastes.has(taste)),
             Command::Units(units) => (true, self.tastes.units == units),
             _ => (true, false),
@@ -471,6 +481,7 @@ impl Window {
             is_on_top: None,
             is_framed: false,
             is_over: false,
+            tuck: Tuck::default(),
             is_dirty: true,
             wishes: VecDeque::new(),
             field: Field::default(),
@@ -1016,12 +1027,18 @@ impl Window {
             Told::Reader(address) => self.reader = address,
             Told::Called(Called::Rise(token)) => {
                 self.close_menus();
+                self.untuck();
                 // Há ambiente que recebe a senha e só marca a janela como urgente.
                 let may_fail = token.is_some() && !self.is_active;
                 self.rising = may_fail.then(|| Instant::now() + RISE);
                 self.wishes.push_back(Wish::Rise(token));
             }
-            Told::Called(Called::Quit) => self.take(News::Close),
+            Told::Called(Called::Quit) => {
+                self.end_naming(true);
+                self.is_over = true;
+            }
+            Told::Tuck(can) => self.tuck(can),
+            Told::Waiter(is_there) => self.waiter_changed(is_there),
             Told::Alone => self.wishes.push_back(Wish::Wake),
             Told::Folder(errand, folder) => self.found_folder(errand, folder),
             Told::Unasked(errand) => self.type_folder(errand),
@@ -1053,6 +1070,8 @@ impl Window {
             Err(_) => {
                 let left = desk.leftovers();
                 self.desk = None;
+                // Ninguém mais tem como chamá-la.
+                self.is_over |= self.is_away();
                 left
             }
         };
@@ -1212,12 +1231,6 @@ impl Window {
         }
     }
 
-    /// O que fechar a janela faz.
-    fn shut(&mut self) {
-        self.end_naming(true);
-        self.is_over = true;
-    }
-
     fn go_to_field(&mut self) {
         self.focus = Focus::Field;
         self.field.mark_all();
@@ -1315,6 +1328,7 @@ impl Window {
                 self.fill_options();
             }
             News::Close => self.shut(),
+            News::Least => self.minimized(),
             News::Outside(swap, report) => self.swapped(swap, report),
             News::Lost(0) => self.is_dirty = true,
             News::Lost(layer) => {
@@ -1376,6 +1390,9 @@ impl Window {
     /// Quanto dá para dormir até a próxima coisa que acontece sozinha.
     pub fn rest(&self) -> Option<Duration> {
         let now = Instant::now();
+        if self.is_away() {
+            return self.tuck_due().map(|at| at.saturating_duration_since(now));
+        }
         let quiet = now - self.typed;
         let has_caret = self.has_focus(Focus::Field) || self.has_focus(Focus::Pane);
         let is_writing = has_caret || self.naming.is_some() || self.is_in_form();
@@ -1389,6 +1406,7 @@ impl Window {
             blink,
             self.repeat.map(|(_, at)| until(at)),
             self.rising.map(until),
+            self.tuck_due().map(until),
             self.linger.map(|(at, _)| until(at)),
             self.recheck.map(until),
             self.hints.due.map(until),
@@ -1406,6 +1424,10 @@ impl Window {
     /// O que já passou da hora. `is_idle` diz que nada mais acordou a janela, e então foi o cursor piscando.
     pub fn tick(&mut self, is_idle: bool) {
         let now = Instant::now();
+        self.is_over |= self.tuck_due().is_some_and(|at| at <= now);
+        if self.is_away() {
+            return;
+        }
         self.is_dirty |= is_idle;
         if let Some((key, at)) = self.repeat
             && at <= now

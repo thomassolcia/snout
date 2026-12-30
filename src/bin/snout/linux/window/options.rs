@@ -33,7 +33,13 @@ const PARTS: [&[Kit]; 6] = [
                 Command::Colors(Theme::Dark),
             ],
         ),
-        Kit::Boxes(|t| t.icon_title, &[Command::Taste(Taste::Icon)]),
+        Kit::Boxes(
+            |t| t.icon_title,
+            &[
+                Command::Taste(Taste::Icon),
+                Command::Taste(Taste::CloseToIcon),
+            ],
+        ),
     ],
     &[
         Kit::Boxes(
@@ -44,7 +50,10 @@ const PARTS: [&[Kit]; 6] = [
                 Command::Taste(Taste::Foot),
             ],
         ),
-        Kit::Boxes(|t| t.window_title, &[Command::OnTop]),
+        Kit::Boxes(
+            |t| t.window_title,
+            &[Command::OnTop, Command::Taste(Taste::Clear)],
+        ),
     ],
     &[
         Kit::Choice(
@@ -136,9 +145,11 @@ impl Window {
                 let mut put = |title: &fn(&Text) -> &'static str, all: &[Command]| {
                     let from = checks.len();
                     for command in all.iter().filter(|command| self.has(**command)) {
+                        let (can, is_on) = self.state(*command);
                         checks.push(Check {
                             label: plain(menu::label(t, *command)),
-                            is_on: self.state(*command).1,
+                            is_on,
+                            is_off: !can,
                         });
                         out.commands.push(*command);
                     }

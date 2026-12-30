@@ -508,7 +508,10 @@ impl Window {
                 Spot::TabClose(at) => self.close_tab(at),
                 Spot::Plus => self.tab(Tabbing::New),
                 Spot::Most => self.toggle_wide(),
-                Spot::Least => self.wishes.push_back(Wish::Act(Deed::Least)),
+                Spot::Least => {
+                    self.minimized();
+                    self.wishes.push_back(Wish::Act(Deed::Least));
+                }
                 Spot::Row(_) if is_click && self.opens(false) => self.open_clicked(),
                 Spot::Star => self.star(),
                 Spot::Hint(at) => self.take_hint(at),

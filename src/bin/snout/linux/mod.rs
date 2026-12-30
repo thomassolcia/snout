@@ -48,6 +48,7 @@ mod work;
 mod x11;
 
 use crate::asked;
+use crate::tastes::{Taste, Tastes};
 use desk::Desk;
 use outside::Outside;
 use screen::{News, Post, Screen};
@@ -69,6 +70,9 @@ const APP_PATH: &str = "/io/github/thomassolcia/Snout";
 const APP_FACE: &str = "io.github.thomassolcia.Snout";
 /// O nome de quem espera a tecla e mostra o ícone.
 const WAITER: &str = "io.github.thomassolcia.Snout.Wait";
+/// O nome a mais da janela que está guardada no ícone, e a pergunta se ele está na tela.
+const TUCKED: &str = "io.github.thomassolcia.Snout.Tucked";
+const HAS_ICON: &str = "HasIcon";
 /// O aviso para todas as janelas fecharem.
 const QUIT: &str = "Quit";
 /// Traz a janela que já está aberta, ou abre uma.
@@ -112,6 +116,10 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
         Wish::Rise(token) => return screen.rise(token),
         Wish::Outside(swap) => outside::change(shelf::home(), swap, post),
         Wish::Wake => outside::wake(),
+        Wish::Hide(size) => {
+            screen.vanish(size);
+            snout::memory::give_back();
+        }
         Wish::Drives => {
             let post = post.clone();
             std::thread::spawn(move || post.send(News::Drives(drives::find(&pipe()).ok())));
@@ -134,7 +142,7 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
 
 /// Desenha o que mudou. O que o sistema ainda não deixa desenhar fica para a próxima volta.
 fn paint(window: &mut Window, screen: &mut dyn Screen, watch: &mut Watch) -> io::Result<()> {
-    if window.is_dirty && window.is_ready {
+    if window.is_dirty && window.is_ready && !window.is_away() {
         window.place();
         window.hold();
         window.need();
@@ -205,12 +213,17 @@ pub fn run() -> io::Result<()> {
         Some(sieve::HAND) => return sieve::hand(),
         Some(WAIT) => return wait::run(),
         Some(web::ARGUMENT) => attend(),
-        Some(CALL) if wait::call() => return Ok(()),
+        Some(CALL) if wait::call(APP) => return Ok(()),
         _ => {}
     }
     snout::memory::share_one_heap();
     let (post, letters) = Post::new()?;
     let home = shelf::home();
+    // Para quem guarda a janela no ícone, abrir o Snout é trazê-la de volta.
+    let is_plain = std::env::args_os().len() == 1;
+    if is_plain && Tastes::load(&home).has(Taste::CloseToIcon) && wait::call(TUCKED) {
+        return Ok(());
+    }
     let needs_waiter = Outside::load(&home).needs_waiter();
     let settings = Settings::load(&home);
     let mut screen = connect(&post, &settings)?;
@@ -291,16 +304,22 @@ pub fn run() -> io::Result<()> {
         window.tick(!woken.contains(&true));
     }
     window.finish();
+    let size = window.settings.size;
     drop(window);
-    stay(screen, &post, &mut news)
+    stay(screen, size, &post, &mut news)
 }
 
 /// Quem copiou aqui e fechou a janela ainda espera colar. No Linux o que se copia mora em quem copiou, e por isso o programa fica, sem janela nenhuma, até alguém copiar outra coisa. Fica também até acabar de copiar, mover ou excluir os arquivos que mandaram.
-fn stay(screen: &mut dyn Screen, post: &Post, news: &mut Vec<News>) -> io::Result<()> {
+fn stay(
+    screen: &mut dyn Screen,
+    size: (i32, i32),
+    post: &Post,
+    news: &mut Vec<News>,
+) -> io::Result<()> {
     if !screen.is_owner() && !work::is_busy() {
         return Ok(());
     }
-    screen.vanish();
+    screen.vanish(size);
     snout::memory::give_back();
     while screen.is_owner() || work::is_busy() {
         screen.flush()?;
