@@ -72,7 +72,7 @@ fn mount(line: &[u8]) -> Option<Mount> {
 }
 
 /// Se `path` é esta pasta ou está dentro dela.
-fn is_within(path: &[u8], folder: &[u8]) -> bool {
+pub fn is_within(path: &[u8], folder: &[u8]) -> bool {
     let rest = path.strip_prefix(folder.strip_suffix(&[BYTE]).unwrap_or(folder));
     rest.is_some_and(|rest| rest.is_empty() || rest[0] == BYTE)
 }

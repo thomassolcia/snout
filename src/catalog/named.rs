@@ -313,8 +313,10 @@ impl Catalog {
             let is_same = old.is_some_and(|old| {
                 let (was, is) = (self.facts(old), item.data());
                 let size = if item.is_dir { was.size } else { is.size };
+                // Ler um arquivo muda a data de acesso, e guardar isso de cada um encheria a memória. Ela é a de quando algo mais mudou.
                 was == Data {
                     size,
+                    accessed: was.accessed,
                     seen: was.seen,
                     ..is
                 }

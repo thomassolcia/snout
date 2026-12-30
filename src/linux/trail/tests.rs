@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 /// Uma pasta da raiz que faz o papel de um lugar que fica de fora, como `/proc`. Ela aparece, e o que há nela não.
 const OUTSIDE: &str = "fora";
-const ROOT: Key = 0;
+pub const ROOT: Key = 0;
 
 #[derive(Clone, Debug)]
 struct Node {
@@ -17,22 +17,27 @@ struct Node {
     fact: Fact,
 }
 
-struct World {
+pub struct World {
     nodes: BTreeMap<Key, Node>,
     next: Key,
     clock: u32,
     seed: u64,
-    notes: Vec<Note>,
+    pub notes: Vec<Note>,
     /// Quantas vezes em mil o disco muda enquanto alguém olha para ele.
-    restless: usize,
+    pub restless: usize,
     /// Quantas pastas foram lidas.
-    listed: usize,
+    pub listed: usize,
     /// Pastas em que um disco foi montado ou desmontado. O sistema não avisa o que há de novo nelas, só que a lista de discos mudou.
-    turned: Vec<Key>,
+    pub turned: Vec<Key>,
+    /// Pastas em que o disco montado não dá avisos.
+    pub silent: Vec<Vec<u8>>,
+    /// Pastas que ficam de fora da busca.
+    closed: Vec<Key>,
+    pub is_lost: bool,
 }
 
 impl World {
-    fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         let mut world = Self {
             nodes: BTreeMap::new(),
             next: ROOT,
@@ -42,13 +47,16 @@ impl World {
             restless: 0,
             listed: 0,
             turned: Vec::new(),
+            silent: Vec::new(),
+            closed: vec![1],
+            is_lost: false,
         };
         world.make(ROOT, "", true);
         world.make(ROOT, OUTSIDE, true);
         world
     }
 
-    fn random(&mut self, below: usize) -> usize {
+    pub fn random(&mut self, below: usize) -> usize {
         self.seed ^= self.seed << 13;
         self.seed ^= self.seed >> 7;
         self.seed ^= self.seed << 17;
@@ -85,7 +93,7 @@ impl World {
         self.note(Note::Touched { spot, is_other });
     }
 
-    fn make(&mut self, parent: Key, name: &str, is_dir: bool) -> Key {
+    pub fn make(&mut self, parent: Key, name: &str, is_dir: bool) -> Key {
         let (at, now) = (self.next, self.tick());
         self.next += 1;
         let size = if is_dir { 0 } else { self.random(50) as u64 };
@@ -133,7 +141,7 @@ impl World {
         parts.try_fold(ROOT, |folder, name| self.child(folder, name))
     }
 
-    fn path_of(&self, mut at: Key) -> Option<String> {
+    pub fn path_of(&self, mut at: Key) -> Option<String> {
         let mut parts = Vec::new();
         while at != ROOT {
             let node = self.nodes.get(&at)?;
@@ -161,13 +169,13 @@ impl World {
         self.touch(node.parent, &node.name, true);
     }
 
-    fn pick(&mut self, is_dir: bool) -> Option<Key> {
+    pub fn pick(&mut self, is_dir: bool) -> Option<Key> {
         let all = self.nodes.iter().filter(|(_, n)| n.fact.is_dir == is_dir);
         let all: Vec<Key> = all.map(|(at, _)| *at).collect();
         (!all.is_empty()).then(|| all[self.random(all.len())])
     }
 
-    fn change(&mut self) {
+    pub fn change(&mut self) {
         self.tick();
         let names = ["a", "b", "c", "d:1", "é"];
         let name = names[self.random(names.len())];
@@ -235,7 +243,7 @@ impl World {
     }
 
     /// Outro disco aparece no lugar desta pasta, com a mesma data de criação, como em quem não a guarda.
-    fn turn(&mut self, at: Key) {
+    pub fn turn(&mut self, at: Key) {
         let (parent, name) = (self.nodes[&at].parent, self.nodes[&at].name.clone());
         let created = self.nodes[&at].fact.data.created;
         let modified = self.nodes[&parent].fact.data.modified;
@@ -259,7 +267,12 @@ impl World {
     }
 
     fn is_shown(&self, at: Key) -> bool {
-        at == 1 || !self.is_within(at, 1)
+        let mut closed = self.closed.iter();
+        closed.all(|closed| at == *closed || !self.is_within(at, *closed))
+    }
+
+    pub fn close(&mut self, folder: Key) {
+        self.closed.push(folder);
     }
 
     fn size(&self, at: Key) -> u64 {
@@ -270,7 +283,7 @@ impl World {
     }
 
     /// O que uma busca vazia precisa mostrar.
-    fn rows(&self) -> Vec<(String, bool, Data)> {
+    pub fn rows(&self) -> Vec<(String, bool, Data)> {
         let shown = self.nodes.iter().filter(|(at, _)| self.is_shown(**at));
         let row = |(at, node): (&Key, &Node)| {
             let mut data = node.fact.data;
@@ -309,7 +322,7 @@ impl Disk for World {
         let folder = self.at(path).filter(|at| self.nodes[at].fact.is_dir);
         let folder = folder.ok_or(io::ErrorKind::NotFound)?;
         let mut out = Listing::default();
-        if self.is_shown(folder) && folder != 1 {
+        if self.is_shown(folder) && !self.closed.contains(&folder) {
             for at in self.children(folder) {
                 let node = &self.nodes[&at];
                 out.push(crate::listing::Item {
@@ -324,7 +337,8 @@ impl Disk for World {
     }
 
     fn is_left_out(&self, path: &[u8]) -> bool {
-        path.starts_with(format!("{SLASH}{OUTSIDE}{SLASH}").as_bytes())
+        let mut closed = self.closed.iter().filter_map(|at| self.path_of(*at));
+        closed.any(|closed| path.starts_with(format!("{closed}{SLASH}").as_bytes()))
     }
 }
 
@@ -374,7 +388,7 @@ fn all(world: &mut World) -> Vec<Chunk> {
     walk.chunks.into()
 }
 
-fn rows(catalog: &Catalog) -> Vec<(String, bool, Data)> {
+pub fn rows(catalog: &Catalog) -> Vec<(String, bool, Data)> {
     let row = |item: u32| {
         let path = String::from_utf8(catalog.path(item)).unwrap();
         let is_outside = path == format!("{SLASH}{OUTSIDE}");

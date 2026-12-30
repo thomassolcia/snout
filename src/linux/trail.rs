@@ -3,7 +3,7 @@
 //! O sistema conta em que pasta e com que nome algo mudou, e a resposta chega atrasada: quando ela é lida, a pasta pode já ter outro nome ou nem existir. Por isso um aviso só diz para onde olhar, e o que vai para o catálogo é o que o disco responde na hora. Uma pasta que acabou de aparecer é lida inteira, porque o que foi posto nela antes disso não deu aviso nenhum.
 
 #[cfg(test)]
-mod tests;
+pub(in crate::linux) mod tests;
 
 use crate::build::{Builder, Data, Entry, Moment};
 use crate::catalog::{Catalog, Children, Fact};
@@ -221,6 +221,15 @@ impl<D: Disk> Batch<'_, D> {
                 || self.catalog.facts(item).created == fact.data.created)
     }
 
+    /// Como o disco está neste caminho. Para a busca, o que ficou de fora não existe.
+    fn look(&mut self, path: &[u8]) -> io::Result<Option<Fact>> {
+        if self.disk.is_left_out(path) {
+            Ok(None)
+        } else {
+            self.disk.stat(path)
+        }
+    }
+
     /// Acerta no catálogo a primeira pasta deste caminho que faltar nele, que for outra ou que não existir mais. O resto vem com a leitura dela. Com `is_other`, a do fim do caminho é outra mesmo que pareça a mesma.
     fn bring(&mut self, path: &[u8], is_other: bool) -> io::Result<()> {
         let mut folder = self.catalog.root();
@@ -231,11 +240,7 @@ impl<D: Disk> Batch<'_, D> {
             if self.fresh.contains(&folder) {
                 return Ok(());
             }
-            let now = if self.disk.is_left_out(&here) {
-                None
-            } else {
-                self.disk.stat(&here)?
-            };
+            let now = self.look(&here)?;
             let is_other = is_other && here.len() == path.len();
             let known = self.catalog.folder_named(folder, name);
             let known = known.filter(|known| now.is_some_and(|now| self.is_it(*known, now)));
@@ -414,15 +419,20 @@ impl<D: Disk> Batch<'_, D> {
         let path = whole(self.catalog.path(folder));
         let mut now = Vec::with_capacity(found.names.len());
         for name in &found.names {
-            now.push(self.disk.stat(&join(&path, name))?);
+            now.push(self.look(&join(&path, name)));
         }
         let here = self.disk.stat(&path)?;
         if !here.is_some_and(|here| self.is_it(folder, here)) {
             self.doubtful.push(folder);
             return Ok(());
         }
+        // Um arquivo que não deu para olhar não segura os outros.
+        let mut result = Ok(());
         for (name, now) in found.names.iter().zip(now) {
-            self.settle(folder, name, now, false);
+            match now {
+                Ok(now) => _ = self.settle(folder, name, now, false),
+                Err(e) => result = Err(e),
+            }
         }
         let folders = read.items().filter(|item| item.is_dir);
         for (place, item) in places.iter_mut().zip(folders) {
@@ -430,7 +440,7 @@ impl<D: Disk> Batch<'_, D> {
                 *place = self.catalog.folder_named(folder, item.name);
             }
         }
-        self.end()
+        self.end().and(result)
     }
 
     /// O que só vale a pena fazer uma vez para a leva inteira.
@@ -528,6 +538,11 @@ impl Trail {
             wanted: &mut self.wanted,
             is_auditing: self.audit.is_some(),
         }
+    }
+
+    /// Alguém pediu uma comparação que ainda não começou.
+    pub fn is_waiting(&self) -> bool {
+        !self.wanted.is_empty()
     }
 
     /// Ainda há pastas novas para ler.
