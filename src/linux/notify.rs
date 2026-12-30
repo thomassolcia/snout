@@ -117,6 +117,7 @@ mod system {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStringExt;
 
+    /// `FAN_MODIFY` ficou de fora: com ele, cada gravação de qualquer programa do computador leva o dobro do tempo. Sem ele, o tamanho de um arquivo que alguém deixa aberto, como um log, só se acerta quando ele é fechado, e no Windows também é assim.
     const ALWAYS: u64 = libc::FAN_ATTRIB
         | libc::FAN_CLOSE_WRITE
         | libc::FAN_CREATE
