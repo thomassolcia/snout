@@ -9,7 +9,8 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::TcpStream;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
-use std::os::unix::net::UnixStream;
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::PathBuf;
 
 /// Os nomes que viram números na conversa. A ordem é a de `Atoms`.
@@ -300,7 +301,12 @@ fn connect(display: &str) -> io::Result<(OwnedFd, String)> {
     let number = rest.split('.').next().unwrap_or_default();
     let is_near = host.is_empty() || host == "unix";
     if is_near {
-        let socket = UnixStream::connect(format!("/tmp/.X11-unix/X{number}"))?;
+        // O mesmo nome existe fora do disco, e há servidores que só atendem nele.
+        let path = format!("/tmp/.X11-unix/X{number}");
+        let socket = UnixStream::connect(&path).or_else(|_| {
+            let hidden = SocketAddr::from_abstract_name(&path)?;
+            UnixStream::connect_addr(&hidden)
+        })?;
         return Ok((socket.into(), number.to_owned()));
     }
     let port = number.parse::<u16>().ok().and_then(|n| n.checked_add(6000));

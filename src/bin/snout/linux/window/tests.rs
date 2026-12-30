@@ -1,0 +1,536 @@
+//! A janela inteira sem tela nenhuma: as notícias entram por aqui, e o que ela pediria ao sistema fica na fila.
+
+use super::super::screen::Board;
+use super::*;
+use crate::lists::TestKey;
+
+/// As teclas de um teclado comum, pelo número que o Linux dá a cada uma.
+mod key {
+    pub const ESC: u32 = 1;
+    pub const THREE: u32 = 4;
+    pub const BACK: u32 = 14;
+    pub const TAB: u32 = 15;
+    pub const E: u32 = 18;
+    pub const ENTER: u32 = 28;
+    pub const CTRL: u32 = 29;
+    pub const A: u32 = 30;
+    pub const SHIFT: u32 = 42;
+    pub const Z: u32 = 44;
+    pub const X: u32 = 45;
+    pub const C: u32 = 46;
+    pub const V: u32 = 47;
+    pub const ALT: u32 = 56;
+    pub const F1: u32 = 59;
+    pub const F10: u32 = 68;
+    pub const HOME: u32 = 102;
+    pub const UP: u32 = 103;
+    pub const LEFT: u32 = 105;
+    pub const RIGHT: u32 = 106;
+    pub const END: u32 = 107;
+    pub const DOWN: u32 = 108;
+    /// Uma que não faz nada em lugar nenhum.
+    pub const PAUSE: u32 = 119;
+}
+
+struct Stage {
+    window: Window,
+    _home: TestKey,
+}
+
+impl Stage {
+    /// Uma janela aberta, com uma lista de `total` itens na frente dela.
+    fn new(name: &str, total: u32) -> Self {
+        let home = TestKey::new(name);
+        let (post, _) = Post::new().unwrap();
+        // Ninguém atende neste endereço, e a lista é posta aqui mesmo.
+        let client = Client::start(format!("snout-teste-{name}"), || {});
+        let settings = Settings::default();
+        let window = Window::new(client, post, home.0.clone(), settings).unwrap();
+        let mut stage = Self {
+            window,
+            _home: home,
+        };
+        let names = ["evdev", "pc105", "us", "", ""].map(str::to_owned);
+        stage.hear(News::Board(Board::Names(names)));
+        stage.hear(News::Size(0, FIRST_SIZE.0, FIRST_SIZE.1));
+        stage.fill(total);
+        stage
+    }
+
+    fn fill(&mut self, total: u32) {
+        let mut view = View::default();
+        (view.status, view.serial, view.list) = (Status::Ready, self.window.serial, 1);
+        view.total = total;
+        let row = |at: u32| Row {
+            folder: b"/fotos/praia".to_vec(),
+            name: format!("foto {at}.jpg").into_bytes(),
+            size: 1000,
+            ..Row::default()
+        };
+        view.rows = (0..total.min(200)).map(row).collect();
+        self.window.view = Arc::new(view);
+        self.draw();
+    }
+
+    fn hear(&mut self, news: News) {
+        self.window.take(news);
+        self.window.place();
+        self.window.hold();
+    }
+
+    fn key(&mut self, key: u32) {
+        self.hear(News::Key { key, is_down: true });
+        self.hear(News::Key {
+            key,
+            is_down: false,
+        });
+    }
+
+    /// Uma combinação, com o que muda as outras teclas já apertado.
+    fn with(&mut self, held: u32, key: u32) {
+        let bit = match held {
+            key::SHIFT => 1,
+            key::CTRL => 4,
+            _ => 8,
+        };
+        self.hear(News::Hold([bit, 0, 0, 0]));
+        self.key(key);
+        self.hear(News::Hold([0; 4]));
+    }
+
+    fn point(&mut self, area: Area) -> (f32, f32) {
+        let zoom = self.window.zoom as f32 / 120.0;
+        let (x, y) = (area.x + area.w / 2, area.y + area.h / 2);
+        let (x, y) = (x as f32 / zoom, y as f32 / zoom);
+        self.hear(News::Point(0, x, y));
+        (x, y)
+    }
+
+    fn click(&mut self, area: Area) {
+        self.point(area);
+        self.hear(News::Press(Button::Left));
+        self.hear(News::Release(Button::Left));
+    }
+
+    fn row(&self, at: i32) -> Area {
+        let (list, high) = (self.window.places.list, self.window.row());
+        Area::new(list.x, list.y + at * high, list.w / 2, high)
+    }
+
+    fn wishes(&mut self) -> Vec<Wish> {
+        self.window.wishes.drain(..).collect()
+    }
+
+    fn draw(&mut self) -> Vec<u32> {
+        self.window.place();
+        let (w, h) = self.window.dots();
+        let mut dots = vec![0; (w * h) as usize];
+        self.window.draw(&mut dots);
+        for at in 0..self.window.menus.len() {
+            let (w, h) = self.window.menus[at].room;
+            self.window
+                .draw_menu(at, &mut vec![0; (w * h) as usize], true);
+        }
+        dots
+    }
+
+    /// O item do menu de cima em que o teclado está.
+    fn pointed(&self) -> String {
+        let popup = self.window.menus.last().unwrap();
+        shown(&popup.pieces[popup.at.unwrap()].label).0
+    }
+}
+
+#[test]
+fn nada_fica_em_cima_de_nada() {
+    let mut stage = Stage::new("lugares", 1000);
+    for zoom in [120, 150, 180, 240] {
+        stage.hear(News::Zoom(zoom));
+        for (w, h) in [LEAST_SIZE, FIRST_SIZE, (1920, 1080)] {
+            for is_framed in [false, true] {
+                stage.hear(News::Framed(is_framed));
+                stage.hear(News::Size(0, w, h));
+                let p = &stage.window.places;
+                let (w, h) = stage.window.dots();
+                let whole = Area::new(0, 0, w, h);
+                let parts = [p.field, p.head, p.list, p.foot];
+                let mut all = parts.to_vec();
+                all.extend(p.bar.iter().chain(&p.filters).copied());
+                all.extend(
+                    stage
+                        .window
+                        .frame_buttons()
+                        .iter()
+                        .filter(|area| area.h > 0),
+                );
+                for (at, area) in all.iter().enumerate() {
+                    assert_eq!(area.meet(&whole), *area, "{area:?} sai da janela a {zoom}");
+                    for other in &all[at + 1..] {
+                        let common = area.meet(other);
+                        assert!(
+                            common.w <= 0 || common.h <= 0,
+                            "{area:?} {other:?} a {zoom}"
+                        );
+                    }
+                }
+                assert!(p.typed.right() <= p.star.x && p.star.right() <= p.past.x);
+                assert_eq!(p.filters.len() < text().filters.len(), p.more.h > 0);
+                stage.draw();
+            }
+        }
+    }
+}
+
+/// O pedido foi de quem usa: o cursor ficava em cima da primeira letra da dica, e a dica sumia com um clique.
+#[test]
+fn cursor_nao_encosta_na_dica_e_ela_fica_ate_a_primeira_letra() {
+    let mut stage = Stage::new("dica", 0);
+    stage.window.typed = Instant::now();
+    let lit = stage.draw();
+    let caret = stage.window.px(HAIR).max(1);
+    let field = stage.window.places.typed;
+    stage.window.focus = Focus::List;
+    let unlit = stage.draw();
+    let wide = stage.window.dots().0;
+    let columns = |test: &dyn Fn(usize) -> bool| -> Vec<i32> {
+        let has = |x: &i32| (field.y + 8..field.below() - 8).any(|y| test((y * wide + x) as usize));
+        (field.x..field.x + 200).filter(has).collect()
+    };
+    let back = stage.window.palette().field;
+    let hint = columns(&|at| unlit[at] & 0xFF_FFFF != back & 0xFF_FFFF);
+    let moved = columns(&|at| lit[at] != unlit[at]);
+    assert_eq!(moved, (field.x..field.x + caret).collect::<Vec<_>>());
+    assert!(hint[0] > field.x + caret, "a dica começa em {}", hint[0]);
+
+    stage.click(field);
+    stage.click(field);
+    stage.window.focus = Focus::List;
+    assert_eq!(stage.draw()[..], unlit[..]);
+    stage.key(key::A);
+    assert_eq!(stage.window.field.text, "a");
+}
+
+/// Também foi pedido: o histórico abria no lado oposto ao da seta.
+#[test]
+fn historico_abre_embaixo_da_seta_e_a_seta_fica_acesa() {
+    let mut stage = Stage::new("seta", 10);
+    stage.wishes();
+    let past = stage.window.places.past;
+    stage.click(past);
+    let from = stage.window.real(past);
+    let is_there = |wish: &Wish| matches!(wish, Wish::Open(at, Side::BelowRight, _) if *at == from);
+    assert!(stage.wishes().iter().any(is_there));
+    assert!(stage.window.is_past_open());
+    // O segundo clique fecha, em vez de abrir de novo.
+    stage.click(past);
+    assert_eq!(stage.wishes(), [Wish::Close(0)]);
+    assert!(!stage.window.is_past_open());
+}
+
+#[test]
+fn escrever_vai_para_o_campo_de_onde_quer_que_se_esteja() {
+    let mut stage = Stage::new("escrever", 10);
+    stage.click(stage.row(2));
+    assert_eq!(stage.window.focus, Focus::List);
+    stage.key(key::A);
+    stage.key(key::C);
+    assert_eq!(
+        (stage.window.focus, &stage.window.field.text[..]),
+        (Focus::Field, "ac")
+    );
+    assert_eq!(stage.window.asked, "ac");
+    assert!(
+        stage
+            .wishes()
+            .contains(&Wish::Title("ac - Snout".to_owned()))
+    );
+    stage.with(key::CTRL, key::Z);
+    stage.key(key::BACK);
+    assert_eq!(stage.window.asked, stage.window.field.text);
+}
+
+#[test]
+fn copiar_e_do_trecho_marcado_ou_do_item() {
+    let mut stage = Stage::new("copiar", 10);
+    let copied = |stage: &mut Stage| {
+        stage.with(key::CTRL, key::C);
+        let all = stage.wishes().into_iter().filter_map(|wish| match wish {
+            Wish::Copy(clip) => Some(clip),
+            _ => None,
+        });
+        all.last()
+    };
+    assert_eq!(copied(&mut stage), None);
+    stage.key(key::DOWN);
+    let clip = copied(&mut stage).unwrap();
+    assert_eq!(clip.files, [b"/fotos/praia/foto 0.jpg".to_vec()]);
+    // As setas andam na lista sem tirar o cursor do campo, e o trecho marcado nele vem primeiro.
+    assert_eq!(stage.window.focus, Focus::Field);
+    stage.key(key::A);
+    stage.fill(10);
+    stage.with(key::CTRL, key::A);
+    let clip = copied(&mut stage).unwrap();
+    assert_eq!((&clip.text[..], clip.files.len()), ("a", 0));
+    stage.with(key::CTRL, key::X);
+    assert_eq!(stage.window.field.text, "");
+    stage.with(key::CTRL, key::V);
+    assert!(stage.wishes().contains(&Wish::Paste));
+    stage.hear(News::Pasted("praia\nserra".to_owned()));
+    assert_eq!(stage.window.asked, stage.window.field.text);
+    assert!(!stage.window.asked.contains('\n') && stage.window.asked.contains("serra"));
+}
+
+#[test]
+fn esc_limpa_a_busca_depois_o_filtro_e_so_entao_fecha() {
+    let mut stage = Stage::new("esc", 10);
+    stage.with(key::CTRL, key::THREE);
+    stage.key(key::A);
+    assert_eq!(stage.window.kind, Some(Kind::Document));
+    stage.key(key::ESC);
+    assert_eq!(stage.window.field.text, "");
+    assert!(stage.window.kind.is_some());
+    stage.key(key::ESC);
+    assert_eq!(stage.window.kind, None);
+    assert!(!stage.window.is_over);
+    stage.key(key::ESC);
+    assert!(stage.window.is_over);
+}
+
+#[test]
+fn alt_leva_aos_menus_e_as_setas_andam_neles() {
+    let mut stage = Stage::new("alt", 10);
+    stage.key(key::ALT);
+    assert_eq!(stage.window.title_at, Some(0));
+    assert!(stage.window.shows_letters() && stage.window.menus.is_empty());
+    stage.key(key::RIGHT);
+    stage.key(key::DOWN);
+    assert_eq!(stage.window.open_title(), Some(1));
+    assert_eq!(stage.window.menus.len(), 1);
+    stage.key(key::RIGHT);
+    assert_eq!(stage.window.open_title(), Some(2));
+    // A seta para a direita entra no submenu, e a da esquerda volta dele.
+    while !matches!(stage.pointed().as_str(), "Colunas" | "Columns") {
+        stage.key(key::DOWN);
+    }
+    stage.key(key::RIGHT);
+    assert_eq!(stage.window.menus.len(), 2);
+    stage.key(key::LEFT);
+    assert_eq!(stage.window.menus.len(), 1);
+    stage.key(key::LEFT);
+    assert_eq!(stage.window.open_title(), Some(1));
+    stage.key(key::ESC);
+    assert_eq!(stage.window.open_title(), None);
+    // Alt com uma letra abre direto, e Alt usado para outra coisa não acende nada.
+    let letter = shown(text().bar[1])
+        .1
+        .map(|at| shown(text().bar[1]).0[at..].to_lowercase());
+    assert!(letter.unwrap().starts_with('e'));
+    stage.with(key::ALT, key::E);
+    assert_eq!(stage.window.open_title(), Some(1));
+    stage.key(key::F10);
+    assert_eq!(stage.window.open_title(), None);
+    stage.key(key::F10);
+    assert_eq!(stage.window.open_title(), Some(0));
+}
+
+#[test]
+fn mouse_troca_de_menu_ao_passar_pelos_titulos() {
+    let mut stage = Stage::new("titulos", 10);
+    let bar = stage.window.places.bar.clone();
+    stage.click(bar[0]);
+    assert_eq!(stage.window.open_title(), Some(0));
+    assert!(!stage.window.shows_letters());
+    for (at, area) in bar.iter().enumerate() {
+        stage.point(*area);
+        assert_eq!(stage.window.open_title(), Some(at));
+        assert_eq!(stage.window.menus.len(), 1);
+    }
+    // Um clique fora só fecha: não escolhe o que estava embaixo.
+    stage.click(stage.row(3));
+    assert!(stage.window.menus.is_empty() && stage.window.choice.is_empty());
+}
+
+#[test]
+fn clique_no_menu_faz_o_que_a_linha_diz() {
+    let mut stage = Stage::new("clique", 10);
+    stage.click(stage.window.places.bar[2]);
+    let popup = &stage.window.menus[0];
+    let area = popup.area(0, stage.window.zoom);
+    assert!(stage.window.settings.has_filters);
+    stage.hear(News::Point(
+        1,
+        area.w as f32 / 2.0,
+        (area.y + area.h / 2) as f32,
+    ));
+    stage.hear(News::Press(Button::Left));
+    stage.hear(News::Release(Button::Left));
+    assert!(!stage.window.settings.has_filters && stage.window.menus.is_empty());
+    assert!(stage.window.places.filters.is_empty());
+}
+
+#[test]
+fn submenu_abre_quando_o_mouse_para_e_nao_antes() {
+    let mut stage = Stage::new("submenu", 10);
+    stage.click(stage.window.places.bar[2]);
+    let popup = &stage.window.menus[0];
+    let has_more = |piece: &Piece| matches!(piece.then, Then::Open(_));
+    let at = popup.pieces.iter().position(has_more).unwrap();
+    let area = popup.area(at, stage.window.zoom);
+    stage.hear(News::Point(
+        1,
+        area.w as f32 / 2.0,
+        (area.y + area.h / 2) as f32,
+    ));
+    stage.window.tick(false);
+    assert_eq!(stage.window.menus.len(), 1);
+    assert!(stage.window.rest().unwrap() <= LINGER);
+    stage.window.linger = Some((Instant::now(), 1));
+    stage.window.tick(false);
+    assert_eq!(stage.window.menus.len(), 2);
+}
+
+#[test]
+fn escolha_pelo_teclado_e_pelo_mouse() {
+    let mut stage = Stage::new("escolha", 1000);
+    stage.key(key::DOWN);
+    stage.with(key::SHIFT, key::DOWN);
+    stage.with(key::SHIFT, key::DOWN);
+    assert_eq!(stage.window.choice.now.items.len(), 3);
+    stage.key(key::UP);
+    assert_eq!(stage.window.choice.now.items.only(), Some(1));
+    stage.click(stage.row(4));
+    assert_eq!(stage.window.choice.now.items.only(), Some(4));
+    stage.with(key::CTRL, key::A);
+    assert_eq!(stage.window.choice.now.items.len(), 1000);
+    // O fim da lista aparece inteiro.
+    stage.key(key::END);
+    assert_eq!(stage.window.choice.now.items.only(), Some(999));
+    let high = f64::from(stage.window.row());
+    let end = stage.window.top + f64::from(stage.window.places.list.h);
+    assert!((1000.0 * high - end).abs() < 1.0);
+    stage.key(key::HOME);
+    assert_eq!(stage.window.top, 0.0);
+    // O botão direito em cima de quem já está escolhido não desfaz a escolha dos outros.
+    stage.with(key::CTRL, key::A);
+    stage.point(stage.row(1));
+    stage.hear(News::Press(Button::Right));
+    assert_eq!(stage.window.choice.now.items.len(), 1000);
+    assert_eq!(stage.window.menus.len(), 1);
+}
+
+#[test]
+fn tecla_que_nao_e_de_ninguem_nao_faz_nada() {
+    let mut stage = Stage::new("pausa", 10);
+    stage.key(key::DOWN);
+    stage.wishes();
+    stage.key(key::PAUSE);
+    stage.with(key::CTRL, key::PAUSE);
+    assert!(stage.wishes().is_empty() && stage.window.panel.is_none());
+}
+
+#[test]
+fn tab_passa_pelos_tres_lugares_e_volta() {
+    let mut stage = Stage::new("tab", 10);
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        seen.push(stage.window.focus);
+        stage.key(key::TAB);
+    }
+    assert_eq!(
+        seen,
+        [Focus::Field, Focus::Filters, Focus::List, Focus::Field]
+    );
+    assert_eq!(stage.window.focus, Focus::Filters);
+    stage.key(key::RIGHT);
+    assert_eq!(stage.window.kind, Some(Kind::ALL[0]));
+}
+
+#[test]
+fn coluna_puxada_para_onde_o_mouse_foi() {
+    let mut stage = Stage::new("coluna", 10);
+    let right = stage.window.places.columns[0].1.right();
+    let head = stage.window.places.head;
+    let at = |x: i32| Area::new(x, head.y, 0, head.h);
+    stage.point(at(right));
+    assert!(stage.wishes().contains(&Wish::Cursor(Cursor::Column)));
+    stage.hear(News::Press(Button::Left));
+    assert_eq!(stage.window.places.columns[0].1.right(), right);
+    for by in [40, 90, -60] {
+        stage.point(at(right + by));
+        assert_eq!(stage.window.places.columns[0].1.right(), right + by);
+    }
+    stage.hear(News::Release(Button::Left));
+    // Não some nem puxada até a borda, e o que não cabe mais se alcança rolando.
+    stage.point(at(right - 60));
+    stage.hear(News::Press(Button::Left));
+    stage.point(at(0));
+    stage.hear(News::Release(Button::Left));
+    assert!(stage.window.places.columns[0].1.w >= stage.window.px(COLUMN_LEAST));
+    stage.window.settings.widths[1] = 1500;
+    stage.window.settings.widths[2] = 1500;
+    stage.draw();
+    assert!(stage.window.slider().is_some());
+    stage.hear(News::Slide(1000.0));
+    let last = stage.window.places.columns.last().unwrap().1;
+    assert_eq!(last.right(), stage.window.places.slide.w);
+}
+
+#[test]
+fn barra_de_rolagem_vai_ate_o_fim() {
+    let mut stage = Stage::new("rolar", 1_000_000);
+    let thumb = stage.window.thumb().unwrap();
+    stage.point(thumb);
+    stage.hear(News::Press(Button::Left));
+    let list = stage.window.places.list;
+    stage.point(Area::new(thumb.x, list.below() + 50, 0, 0));
+    stage.hear(News::Release(Button::Left));
+    let end = 1e6 * f64::from(stage.window.row()) - f64::from(list.h);
+    assert_eq!(stage.window.top, end);
+    assert_eq!(stage.window.thumb().unwrap().below(), list.below());
+    stage.hear(News::Wheel(-3.0));
+    assert!(stage.window.top < end);
+}
+
+#[test]
+fn painel_segura_o_teclado_e_fecha_com_um_clique_fora() {
+    let mut stage = Stage::new("painel", 10);
+    stage.key(key::F1);
+    assert!(stage.window.panel.is_some());
+    stage.key(key::A);
+    assert_eq!(stage.window.field.text, "");
+    stage.key(key::TAB);
+    stage.key(key::ENTER);
+    // O primeiro exemplo da ajuda vai para o campo.
+    assert!(stage.window.panel.is_none());
+    assert!(!stage.window.field.text.is_empty());
+    stage.key(key::F1);
+    stage.draw();
+    stage.click(Area::new(20, stage.window.places.list.below() - 10, 0, 0));
+    assert!(stage.window.panel.is_none());
+    assert!(!stage.window.is_over);
+}
+
+#[test]
+fn texto_da_lista_cresce_e_volta() {
+    let mut stage = Stage::new("texto", 1000);
+    let (row, widths) = (stage.window.row(), stage.window.settings.widths);
+    stage.window.run(Command::Text(Zoom::Larger));
+    stage.draw();
+    assert!(stage.window.row() > row);
+    stage.window.run(Command::Text(Zoom::Normal));
+    assert_eq!(stage.window.row(), row);
+    for (new, old) in stage.window.settings.widths.iter().zip(widths) {
+        assert!((new - old).abs() <= 1);
+    }
+}
+
+#[test]
+fn o_que_se_escolhe_fica_guardado() {
+    let mut stage = Stage::new("guardado", 10);
+    stage.window.run(Command::Show(5));
+    stage.window.run(Command::Sort(Order::Size));
+    stage.window.finish();
+    let again = Settings::load(&stage.window.home);
+    assert_eq!(again, stage.window.settings);
+    assert!(again.is_descending && again.order == Order::Size);
+}

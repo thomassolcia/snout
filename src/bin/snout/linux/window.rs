@@ -2,6 +2,8 @@
 
 mod menus;
 mod mouse;
+#[cfg(test)]
+mod tests;
 mod typing;
 
 use super::actions;
