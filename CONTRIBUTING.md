@@ -10,13 +10,13 @@ A security problem should not go in a public issue: [report it privately](https:
 
 ## Changing the code
 
-[docs/development.md](docs/development.md) explains how to run the window without installing anything and what each test covers. Before opening a pull request:
+[docs/development.md](docs/development.md) explains how to run the window without installing anything and what each test covers. Before opening a pull request, run the command that checks the style, the warnings and the tests, `check.ps1` on Windows or `check.sh` on Linux:
 
+```powershell
+powershell -ExecutionPolicy Bypass -File check.ps1
 ```
-cargo fmt
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
+
+On Windows it also checks Linux, inside WSL. If you don't have it, use `-WindowsOnly`. To have Git do this before each push, run `git config core.hooksPath .githooks` once.
 
 Every change comes with a test. For a bug, write first the test that fails because of it, and then the fix. If something can't be tested automatically, say so in the pull request, along with how you checked it.
 

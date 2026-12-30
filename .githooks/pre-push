@@ -1,0 +1,46 @@
+#!/bin/sh
+# Checks everything before a push and refuses it when something fails.
+# Turned on in each copy with: git config core.hooksPath .githooks
+# git push --no-verify goes past it.
+remote=$1
+# Git tells the hook which repository it is in, and the tests that create repositories of their own would end up in this one.
+unset $(git rev-parse --local-env-vars)
+
+refuse() {
+    echo "$1" >&2
+    exit 1
+}
+
+# What changed in relation to what is already there, or in relation to main if the branch is new.
+changed() {
+    case $2 in
+    *[!0]*) from=$2 ;;
+    *) from=$(git merge-base "$1" "refs/remotes/$remote/main" 2>/dev/null) || return 1 ;;
+    esac
+    git diff --name-only "$from" "$1" 2>/dev/null
+}
+
+needs_check=
+while read -r _ commit _ there; do
+    # Only zeros is a branch being deleted.
+    case $commit in *[!0]*) ;; *) continue ;; esac
+    commit=$(git rev-parse "$commit^{commit}")
+    [ "$(git rev-parse "$commit^{tree}")" != "$(cat "$(git rev-parse --git-path snout-checked)" 2>/dev/null)" ] || continue
+    if files=$(changed "$commit" "$there") && ! printf '%s\n' "$files" | grep -qvE '^((docs|assets)/.*\.png)?$'; then
+        continue
+    fi
+    [ "$commit" = "$(git rev-parse HEAD)" ] || refuse "The check runs on the files in this folder. Switch to the branch you are pushing."
+    needs_check=1
+done
+[ -n "$needs_check" ] || exit 0
+
+# A new file left out of the commit is what makes something pass here and break for everyone else.
+pending=$(git status --porcelain)
+[ -z "$pending" ] || refuse "Commit or put away these files first, because the check would include them and the push would not:
+$pending"
+
+echo "Checking before the push. It takes a few minutes, and git push --no-verify skips it." >&2
+case $(uname -s) in
+MINGW* | MSYS* | CYGWIN*) powershell.exe -NoProfile -ExecutionPolicy Bypass -File check.ps1 </dev/null >&2 ;;
+*) sh check.sh </dev/null >&2 ;;
+esac || refuse "Nothing was pushed."

@@ -17,6 +17,22 @@ The engine also works from the command line, with `index`, `search` and `watch`.
 cargo test
 ```
 
+To check everything at once, there is one command. It goes through the style, the warnings and the suites of Windows and of Linux, which run at the same time:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File check.ps1
+```
+
+The Linux side runs inside WSL, on a copy in the Linux disk. That Linux needs Rust, Git, rsync, the libraries in [docs/linux.md](linux.md#installing) and an account that isn't root. Without WSL, `-WindowsOnly` checks only this side, and on a computer with Linux it is `sh check.sh`. The first time takes longer, because it compiles everything.
+
+Git can call this command before each push and refuse the push if something fails. That has to be turned on in each copy of the repository:
+
+```powershell
+git config core.hooksPath .githooks
+```
+
+A push that only brings pictures goes straight through, and so does one whose files already passed. If a file was left out of the commit, the push stops and says which one. `git push --no-verify` skips the check.
+
 The main one is a simulation: a fake disk changes at random (creates, moves, makes hard links, deletes with the file in use, reuses records) and the engine follows along through the journal, always running late as in real life. At the end, the list, the sizes, the dates, the searches, the filters, the size limits, the four dates, the attributes, the total in the status bar and the ten sort orders have to match a direct check. Wildcards, `|`, `!`, groups, `ext:` and expressions go into searches put together at random, with up to three requirements of up to three options each, and each term has its own direct check. `SNOUT_SEEDS=1000` with `cargo test --release` makes a long run. The expression engine is also compared with the slow way of matching an expression, on thousands of them put together at random.
 
 The same fake disk tests the service, with the conversation going through a real pipe: several windows at the same time, a faulty disk, a lost journal, a damaged index, and the service going down and coming back with the window open. It is also where the selection is put to the test: after each change, every selected item has to be the same file as before, and what only changed its name or folder has to still be there. On the window's side, thousands of random keys and clicks on a real list control check whether it knows what is selected.

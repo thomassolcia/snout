@@ -17,6 +17,22 @@ O motor também funciona pela linha de comando, com `index`, `search` e `watch`.
 cargo test
 ```
 
+Para conferir tudo de uma vez, há um comando só. Ele passa pela formatação, pelos avisos do compilador e pelas suítes do Windows e do Linux, que rodam ao mesmo tempo:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File check.ps1
+```
+
+A parte do Linux roda dentro do WSL, numa cópia no disco do Linux. Esse Linux precisa ter o Rust, o Git, o rsync, as bibliotecas de [docs/pt-BR/linux.md](linux.md#instalar) e uma conta que não seja a root. Sem WSL, `-WindowsOnly` confere só este lado, e num computador com Linux o comando é `sh check.sh`. A primeira vez demora mais, porque compila tudo.
+
+O Git pode chamar esse comando antes de cada push e recusar o push se algo falhar. Isso se liga em cada cópia do repositório:
+
+```powershell
+git config core.hooksPath .githooks
+```
+
+Um push que só traz imagens passa direto, e também aquele cujos arquivos já passaram. Se um arquivo ficou fora do commit, o push para e diz qual. `git push --no-verify` pula a conferência.
+
 O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, os limites de tamanho, as quatro datas, os atributos, a soma do rodapé e as dez ordens têm de bater com uma conferência direta. Os curingas, o `|`, o `!`, os grupos, o `ext:` e as expressões entram em buscas montadas ao acaso, com até três exigências de até três opções cada, e cada termo tem a sua conferência direta. `SNOUT_SEEDS=1000` com `cargo test --release` faz uma varredura longa. O motor de expressões também é comparado com o jeito lento de casar uma expressão, em milhares delas montadas ao acaso.
 
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes, e quem só trocou de nome ou de pasta tem de continuar lá. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
