@@ -232,20 +232,14 @@ impl App {
         if !self.unsettled.replace(false) {
             return;
         }
+        self.renamed.set(false);
         let selection = read(self.list, &self.selection.borrow().items);
         if selection.items.ranges().len() > MAX_RANGES {
             super::warn_if(true);
             return self.select(None);
         }
-        let only = selection.items.only();
-        if let Some(at) = only
-            && self.view.borrow().row(at).is_none()
-        {
-            self.need(at as i32, at as i32);
-        }
+        self.only.replace(self.only_in(&selection));
         let view = self.view.borrow().clone();
-        self.only
-            .replace(only.and_then(|at| Some((at, view.row(at)?.clone()))));
         self.selection.replace(selection.clone());
         if !selection.items.is_empty() {
             self.picked.set(true);
@@ -254,6 +248,15 @@ impl App {
         }
         self.revision
             .set(self.client.choose(view.serial, view.list, selection));
+    }
+
+    /// O item escolhido, se for um só, mesmo que esteja longe do pedaço da lista que a tela mostra.
+    fn only_in(&self, selection: &Selection) -> Option<(u32, Row)> {
+        let at = selection.items.only()?;
+        if self.view.borrow().row(at).is_none() {
+            self.need(at as i32, at as i32);
+        }
+        Some((at, self.view.borrow().row(at)?.clone()))
     }
 
     fn mark(&self, wanted: &Selection) {
@@ -336,9 +339,16 @@ impl App {
         }
         self.mark(&wanted);
         if is_ready {
-            let only = wanted.items.only();
-            self.only
-                .replace(only.and_then(|at| Some((at, view.row(at)?.clone()))));
+            let only = self.only_in(&wanted);
+            let old = self.only.replace(only.clone());
+            if let (Some((_, old)), Some((at, now))) = (old, only)
+                && self.renamed.get()
+                && old.name != now.name
+            {
+                // Na ordem por nome, o nome novo pode ter levado o item para bem longe da tela.
+                self.renamed.set(false);
+                send(self.list, LVM_ENSUREVISIBLE, at as usize, 0);
+            }
             self.client.moved(view.list, wanted);
         }
     }
