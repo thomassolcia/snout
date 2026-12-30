@@ -32,6 +32,7 @@ mod screen;
 mod settings;
 mod sheet;
 mod signs;
+mod strokes;
 mod trash;
 mod tray;
 mod view;
@@ -101,7 +102,7 @@ fn connect(post: &Post, settings: &Settings) -> io::Result<Box<dyn Screen>> {
             Err(_) => {}
         }
     }
-    Ok(Box::new(x11::open(post.clone(), size, is_wide)?))
+    Ok(Box::new(x11::open(post.clone(), settings)?))
 }
 
 /// Por onde se fala com o serviço. Uma versão de teste conversa com um só dela.

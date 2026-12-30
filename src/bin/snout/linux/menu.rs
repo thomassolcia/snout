@@ -8,6 +8,7 @@ use super::popup::{Mark, Piece, Then};
 use super::signs::WITHOUT;
 use crate::cells::Look;
 use crate::favorites::{self, Favorite};
+use crate::keymap::Place;
 use crate::tastes::Taste;
 use snout::design::{SEARCH as LENS, STAR, sign};
 use snout::how::Manner;
@@ -87,9 +88,13 @@ pub enum Command {
     /// O painel de visualização.
     Preview,
     FilterBar,
+    /// Na frente das outras janelas, onde um programa pode pedir isso.
+    OnTop,
     FullScreen,
     Search,
     Help,
+    /// A tela que troca as teclas.
+    Shortcuts,
     About,
     NewWindow,
     Exit,
@@ -186,6 +191,7 @@ const VIEW: &[Entry] = &[
     Sub(Sub::Columns),
     Sub(Sub::Sort),
     Line,
+    Item(OnTop),
     Item(FullScreen),
     Sub(Sub::Theme),
     Sub(Sub::Text),
@@ -236,7 +242,7 @@ const SEARCH: &[Entry] = &[
     Item(Latest),
     Item(Without),
 ];
-const HELP: &[Entry] = &[Item(Help), Item(About)];
+const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(About)];
 /// Os favoritos mudam, e o menu deles é montado na hora de abrir.
 pub const BAR: [&[Entry]; 6] = [FILE, EDIT, VIEW, SEARCH, &[], HELP];
 pub const FAVORITES_IN_BAR: usize = 4;
@@ -311,6 +317,8 @@ pub const SHOWN: &[Entry] = &[
     Line,
     Sub(Sub::Units),
 ];
+/// O que vem depois das buscas guardadas.
+const HISTORY: &[Entry] = &[Item(KeepHistory), Item(ClearHistory)];
 const COPY_MORE: &[Entry] = &[
     Item(Act(Action::CopyFolder)),
     Item(Act(Action::CopyStem)),
@@ -424,9 +432,11 @@ fn label(t: &Text, command: Command) -> &'static str {
         As(look) => t.looks[look as usize],
         Preview => t.preview,
         FilterBar => t.filter_bar,
+        OnTop => t.on_top,
         FullScreen => t.full_screen,
         Search => t.go_search,
         Help => t.help,
+        Shortcuts => t.shortcuts,
         About => t.about,
         NewWindow => t.another_window,
         Exit => t.exit,
@@ -448,73 +458,35 @@ fn label(t: &Text, command: Command) -> &'static str {
     }
 }
 
-/// O atalho, escrito como nos menus do Windows. Quem o reconhece é `keys_of`.
-fn keys(command: Command) -> &'static str {
-    match command {
-        Act(Action::Open) => "Enter",
-        Act(Action::Reveal) => "Ctrl+Enter",
-        Act(Action::Cut) | Type(Typing::Cut) => "Ctrl+X",
-        Act(Action::Copy) | Type(Typing::Copy) => "Ctrl+C",
-        Act(Action::CopyPath) => "Ctrl+Shift+C",
-        Act(Action::Rename) => "F2",
-        Act(Action::Delete) | Type(Typing::Clear) => "Del",
-        Act(Action::Erase) => "Shift+Del",
-        Act(Action::Properties) => "Alt+Enter",
-        SelectAll | Type(Typing::All) => "Ctrl+A",
-        Type(Typing::Undo) => "Ctrl+Z",
-        Type(Typing::Paste) => "Ctrl+V",
-        Only(kind) => {
-            const DIGITS: [&str; 9] = [
-                "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6", "Ctrl+7", "Ctrl+8",
-                "Ctrl+9",
-            ];
-            DIGITS.get(filter_place(kind)).copied().unwrap_or_default()
+/// Todos os que podem ter uma tecla, na ordem dos menus.
+pub fn places(t: &Text) -> Vec<Place<Command>> {
+    fn walk(t: &Text, entries: &[Entry], path: &str, all: &mut Vec<Place<Command>>) {
+        for entry in entries {
+            match entry {
+                Line => {}
+                Item(command) => all.push(Place {
+                    command: *command,
+                    name: plain(label(t, *command)),
+                    path: path.to_owned(),
+                }),
+                Sub(sub) => {
+                    let (title, _, inside) = about(t, *sub);
+                    walk(t, inside, &format!("{path} › {}", plain(title)), all);
+                }
+            }
         }
-        Compare(manner) => match manner {
-            Manner::Case => "Ctrl+I",
-            Manner::Accents => "Ctrl+M",
-            Manner::Words => "Ctrl+Shift+B",
-            Manner::Path => "Ctrl+U",
-            Manner::Regex => "Ctrl+R",
-        },
-        AddFavorite | RemoveFavorite => "Ctrl+D",
-        As(Look::Details) => "Ctrl+Shift+6",
-        As(Look::Medium) => "Ctrl+Shift+3",
-        As(Look::Large) => "Ctrl+Shift+2",
-        As(Look::Huge) => "Ctrl+Shift+1",
-        Preview => "Ctrl+Shift+P",
-        FullScreen => "F11",
-        Search => "Ctrl+F",
-        Latest => "Ctrl+J",
-        Help => "F1",
-        NewWindow => "Ctrl+N",
-        Exit => "Alt+F4",
-        Command::Text(Zoom::Larger) => "Ctrl++",
-        Command::Text(Zoom::Smaller) => "Ctrl+-",
-        Command::Text(Zoom::Normal) => "Ctrl+0",
-        _ => "",
     }
-}
-
-/// O comando de uma combinação, escrita do mesmo jeito que no menu. As que mudam com o que está em foco, como o Ctrl+C, ficam com quem sabe disso.
-pub fn command_of(pressed: &str) -> Option<Command> {
-    // Os comandos sem tecla também têm o texto vazio.
-    if pressed.is_empty() {
-        return None;
+    let mut all = Vec::new();
+    for (at, (title, entries)) in t.bar.into_iter().zip(BAR).enumerate() {
+        // O resto deste menu são os favoritos da pessoa.
+        let entries = if at == FAVORITES_IN_BAR {
+            &[Item(AddFavorite)]
+        } else {
+            entries
+        };
+        walk(t, entries, &plain(title), &mut all);
     }
-    let pressed = if pressed == "Ctrl+=" {
-        "Ctrl++"
-    } else {
-        pressed
-    };
-    let all = BAR
-        .iter()
-        .copied()
-        .chain([COMPARING, TEXTS, &[Item(AddFavorite)]]);
-    all.flatten().find_map(|entry| match entry {
-        Item(command) if keys(*command) == pressed => Some(*command),
-        _ => None,
-    })
+    all
 }
 
 /// Os comandos que valem um por vez ganham uma bolinha, e os que se liga e desliga, um visto.
@@ -533,6 +505,7 @@ fn mark(command: Command) -> Mark {
         | Compare(_)
         | Preview
         | FilterBar
+        | OnTop
         | FullScreen
         | KeepHistory
         | Command::Taste(_) => Mark::Check,
@@ -605,9 +578,11 @@ fn symbol(command: Command) -> u16 {
         As(Look::Huge) => sign::HUGE,
         Preview => sign::PANE,
         FilterBar => sign::FILTER,
+        OnTop => sign::PIN,
         FullScreen => sign::FULL_SCREEN,
         Search => LENS,
         Help => sign::HELP,
+        Shortcuts => sign::KEYBOARD,
         About => sign::ABOUT,
         NewWindow => sign::NEW_WINDOW,
         Exit => sign::EXIT,
@@ -653,7 +628,7 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Accessed => (t.others[1], 0, ACCESSED),
         Sub::Seen => (t.others[2], 0, SEEN),
         Sub::Attributes => (t.others[3], 0, ATTRIBUTES),
-        Sub::History => (t.history, sign::HISTORY, &[]),
+        Sub::History => (t.history, sign::HISTORY, HISTORY),
         Sub::Comparing => (t.comparing, sign::COMPARING, COMPARING),
         Sub::Columns => (t.show_columns, sign::COLUMNS, SHOWN),
         Sub::CopyMore => (t.copy_more, sign::COPY_MORE, COPY_MORE),
@@ -675,6 +650,12 @@ pub fn filters() -> &'static [Entry] {
 pub trait State {
     /// Se o comando pode ser usado agora e se já está valendo.
     fn state(&self, command: Command) -> (bool, bool);
+    /// Se ele existe nesta janela. Um que nunca funcionaria aqui não aparece.
+    fn has(&self, _: Command) -> bool {
+        true
+    }
+    /// A tecla dele, como nos menus.
+    fn keys(&self, command: Command) -> String;
     fn history(&self) -> Vec<String>;
 }
 
@@ -682,7 +663,7 @@ pub fn item(state: &dyn State, command: Command) -> Piece {
     let (can, is_on) = state.state(command);
     Piece {
         label: label(text(), command).to_owned(),
-        keys: keys(command).to_owned(),
+        keys: state.keys(command),
         symbol: symbol(command),
         mark: mark(command),
         is_on,
@@ -693,7 +674,11 @@ pub fn item(state: &dyn State, command: Command) -> Piece {
 }
 
 pub fn pieces(state: &dyn State, entries: &[Entry]) -> Vec<Piece> {
-    let each = entries.iter().map(|entry| match entry {
+    let entries = entries.iter().filter(|entry| match entry {
+        Item(command) => state.has(*command),
+        _ => true,
+    });
+    let each = entries.map(|entry| match entry {
         Line => Piece::default(),
         Item(command) => item(state, *command),
         Sub(sub) => {
@@ -748,7 +733,7 @@ pub fn past(state: &dyn State) -> Vec<Piece> {
         out.push(note(text().no_history, 0));
     }
     out.push(Piece::default());
-    out.extend([KeepHistory, ClearHistory].map(|command| item(state, command)));
+    out.extend(pieces(state, HISTORY));
     out
 }
 
@@ -822,6 +807,10 @@ mod tests {
     impl State for Anything {
         fn state(&self, _: Command) -> (bool, bool) {
             (true, false)
+        }
+
+        fn keys(&self, _: Command) -> String {
+            String::new()
         }
 
         fn history(&self) -> Vec<String> {
@@ -931,18 +920,6 @@ mod tests {
                 assert!(!pieces.windows(2).any(|two| two.iter().all(Piece::is_rule)));
             });
         }
-    }
-
-    #[test]
-    fn tecla_do_menu_leva_ao_comando_dele() {
-        assert_eq!(command_of("Ctrl+3"), Some(Only(Some(Kind::Document))));
-        assert_eq!(command_of("Ctrl+Shift+B"), Some(Compare(Manner::Words)));
-        assert_eq!(command_of("F11"), Some(FullScreen));
-        assert_eq!(command_of("Ctrl+="), Some(Command::Text(Zoom::Larger)));
-        assert_eq!(command_of("Ctrl+D"), Some(AddFavorite));
-        assert_eq!(command_of("Ctrl+Shift+2"), Some(As(Look::Large)));
-        assert_eq!(command_of("Ctrl+Q"), None);
-        assert_eq!(command_of(""), None);
     }
 
     #[test]

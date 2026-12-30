@@ -1,6 +1,6 @@
 //! A janela como uma lista de coisas com nome, para quem a ouve em vez de ver. Os pontos da tela não dizem nada a um leitor de tela, e é daqui que ele tira o que falar.
 
-use super::super::form::State;
+use super::super::form::{Purpose, State};
 use super::super::panel::Place;
 use super::*;
 
@@ -464,7 +464,7 @@ impl Window {
         for (spot, shown) in panel.buttons().enumerate() {
             let (id, area) = (format!("panel/{spot}"), self.real(shown.area));
             let role = match shown.kind {
-                Place::Example | Place::Button => Role::Button,
+                Place::Example | Place::Button | Place::Catch => Role::Button,
                 Place::Input(_) => Role::Field,
                 Place::Check(_) => Role::Check,
                 Place::List => Role::List,
@@ -488,6 +488,11 @@ impl Window {
                 Place::Check(at) => {
                     let is_on = form.is_some_and(|form| form.checks[at].is_on);
                     node.states |= is::CHECKABLE | on(is_on, is::CHECKED);
+                }
+                Place::Catch => {
+                    if let Some(Purpose::Shortcuts(board)) = form.map(|form| &form.purpose) {
+                        node.about.clone_from(&board.key);
+                    }
                 }
                 Place::List => {
                     let (list, id) = (tree.nodes.len() - 1, format!("{id}/"));
@@ -515,7 +520,11 @@ impl Window {
                         let line = [event, &item.name[..], &item.more, when].join(", ");
                         (line, String::new())
                     }
-                    None => (item.name.clone(), item.more.clone()),
+                    None => {
+                        let key = item.key.as_ref().map(|key| format!(", {key}"));
+                        let about = item.more.clone() + &key.unwrap_or_default();
+                        (item.name.clone(), about)
+                    }
                 },
                 state => {
                     let line = text().rename_spoken.replacen('#', &item.more, 1);

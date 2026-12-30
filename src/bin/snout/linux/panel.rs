@@ -37,6 +37,10 @@ pub enum Answer {
     Pick,
     Add,
     Drop,
+    /// Deixa um comando sem tecla, e devolve a ele ou a todos as de fábrica. O último diz se a pessoa já confirmou.
+    Unset,
+    Restore,
+    RestoreAll(bool),
 }
 
 /// Quantas linhas uma lista mostra, e com quantas ela ainda serve numa janela baixa.
@@ -54,7 +58,8 @@ enum What {
         body: String,
         buttons: Vec<(String, Answer)>,
     },
-    Help,
+    /// A tecla que guarda um favorito, se há uma.
+    Help(Option<String>),
     /// A combinação que abre o Snout, e o que se sabe dela.
     Key {
         shown: String,
@@ -81,6 +86,8 @@ pub enum Place {
     Input(usize),
     Check(usize),
     List,
+    /// O campo que recebe uma combinação de teclas.
+    Catch,
 }
 
 /// O que se pode apertar.
@@ -162,8 +169,8 @@ impl Panel {
         }
     }
 
-    pub fn help() -> Self {
-        Self::new(What::Help)
+    pub fn help(star: Option<String>) -> Self {
+        Self::new(What::Help(star))
     }
 
     pub fn tell(title: &str, body: &str) -> Self {
@@ -245,12 +252,20 @@ impl Panel {
         Self::tell("Snout", &body)
     }
 
-    pub fn ask([title, body, go]: [String; 3], action: Action, rows: Vec<Row>) -> Self {
+    pub fn ask(words: [String; 3], action: Action, rows: Vec<Row>) -> Self {
+        Self::question(
+            words.each_ref().map(|word| &word[..]),
+            Answer::Go(action, rows),
+        )
+    }
+
+    /// O título, o texto e o botão que faz o que se pergunta.
+    pub fn question([title, body, go]: [&str; 3], answer: Answer) -> Self {
         Self::new(What::Words {
-            title,
-            body,
+            title: title.to_owned(),
+            body: body.to_owned(),
             buttons: vec![
-                (go, Answer::Go(action, rows)),
+                (go.to_owned(), answer),
                 (text().cancel.to_owned(), Answer::Close),
             ],
         })
@@ -263,13 +278,13 @@ impl Panel {
         let s = |value: i32| px(zoom, value);
         let most = wide - s(MARGIN) * 2;
         let wide_wanted = match &self.what {
-            What::Help => HELP_WIDE,
+            What::Help(_) => HELP_WIDE,
             What::Form(form) => form.wide,
             What::Words { .. } | What::Key { .. } => PANEL_SIZE.0,
         };
         self.area.w = s(wide_wanted).min(most);
         let tall = match self.what {
-            What::Help => self.lay_help(letters, zoom),
+            What::Help(_) => self.lay_help(letters, zoom),
             What::Words { .. } => self.lay_words(letters, zoom),
             What::Key { .. } => self.lay_key(letters, zoom),
             What::Form(_) => self.lay_form(high - s(MARGIN) * 2, letters, zoom),
@@ -401,7 +416,7 @@ impl Panel {
 
     fn lay_form(&mut self, most: i32, letters: &mut Letters, zoom: u32) -> i32 {
         let s = |value: i32| px(zoom, value);
-        let What::Form(mut form) = std::mem::replace(&mut self.what, What::Help) else {
+        let What::Form(mut form) = std::mem::replace(&mut self.what, What::Help(None)) else {
             return 0;
         };
         let (left, wide) = (s(EDGE), self.area.w - s(EDGE) * 2);
@@ -470,6 +485,10 @@ impl Panel {
                     let area = Area::new(left, y, wide, 0);
                     self.put_spot(Place::List, "", area, Answer::Give);
                     y += s(SMALL);
+                }
+                Part::Catch => {
+                    self.lay_catch(&form, Area::new(left, y, wide, 0), letters, zoom);
+                    y += s(TITLE + BUTTON + TIGHT);
                 }
                 Part::News => {
                     self.news = Some(Area::new(left, y, wide, s(LINE)));
@@ -545,6 +564,45 @@ impl Panel {
         }
     }
 
+    /// O nome do comando, a tecla dele e os botões que a tiram e a devolvem.
+    fn lay_catch(&mut self, form: &Form, place: Area, letters: &mut Letters, zoom: u32) {
+        let s = |value: i32| px(zoom, value);
+        let Purpose::Shortcuts(board) = &form.purpose else {
+            return;
+        };
+        let title = Area::new(place.x, place.y, place.w, s(TITLE));
+        self.put(
+            board.title.clone(),
+            title,
+            SCREEN_TEXT,
+            Style::Strong,
+            false,
+        );
+        let (t, y) = (text(), place.y + s(TITLE));
+        let sides = [(t.take, Answer::Unset), (t.restore, Answer::Restore)];
+        let sides = sides.map(|(label, answer)| {
+            let run = letters.measure(label, letter(zoom, SCREEN_TEXT));
+            (label, answer, run.wide().ceil() as i32 + s(MARGIN) * 2)
+        });
+        let taken: i32 = sides.iter().map(|side| side.2 + s(SMALL)).sum();
+        let area = Area::new(place.x, y, place.w - taken, s(BUTTON));
+        self.put_spot(Place::Catch, &board.title, area, Answer::Give);
+        let mut x = area.right() + s(SMALL);
+        for (label, answer, mine) in sides {
+            let is_off = form.is_off(&answer);
+            self.put_spot(
+                Place::Button,
+                label,
+                Area::new(x, y, mine, s(BUTTON)),
+                answer,
+            );
+            if let Some(spot) = self.spots.last_mut() {
+                spot.is_off = is_off;
+            }
+            x += mine + s(SMALL);
+        }
+    }
+
     fn lay_help(&mut self, letters: &mut Letters, zoom: u32) -> i32 {
         let t = text();
         let s = |value: i32| px(zoom, value);
@@ -596,7 +654,10 @@ impl Panel {
             }
             y += s(SMALL);
         }
-        let keys = t.help_keys.replace('*', "Ctrl+D");
+        let keys = match &self.what {
+            What::Help(Some(key)) => t.help_keys.replace('*', key),
+            _ => t.help_keys_bare.to_owned(),
+        };
         for note in t.help_notes.iter().copied().chain([keys.as_str()]) {
             for line in letters.wrap(note, letter(zoom, SCREEN_TEXT), room as f32) {
                 let area = Area::new(left, y, room, s(LINE));
@@ -671,7 +732,7 @@ impl Panel {
     /// O mesmo, para o mouse, que num campo ou na lista só aponta.
     pub fn take(&mut self, at: usize) -> Option<Answer> {
         match self.kind(at)? {
-            Place::Input(_) | Place::List => None,
+            Place::Input(_) | Place::List | Place::Catch => None,
             Place::Check(_) => {
                 self.at = at;
                 self.answer(at)
@@ -757,7 +818,7 @@ impl Panel {
     pub fn words(&self) -> (&str, &str) {
         match &self.what {
             What::Words { title, body, .. } => (title, body),
-            What::Help => (text().help_title, ""),
+            What::Help(_) => (text().help_title, ""),
             What::Key { notes, .. } => (text().key_title, notes),
             What::Form(form) => (&form.title, &form.news.0),
         }
@@ -824,10 +885,10 @@ impl Panel {
         self.follow();
     }
 
-    /// Leva o teclado à lista.
-    pub fn point_list(&mut self) {
-        let list = self.spots.iter().position(|spot| spot.kind == Place::List);
-        self.at = list.unwrap_or(self.at);
+    /// Leva o teclado à lista, ou a outro lugar de que só há um.
+    pub fn point_to(&mut self, kind: Place) {
+        let found = self.spots.iter().position(|spot| spot.kind == kind);
+        self.at = found.unwrap_or(self.at);
         self.follow();
     }
 
@@ -890,6 +951,10 @@ impl Panel {
                 }
                 Place::List => {
                     self.draw_list(b, area, at == self.at);
+                    continue;
+                }
+                Place::Catch => {
+                    self.draw_catch(b, area, self.typed(spot), at == self.at);
                     continue;
                 }
                 Place::Button if !spot.is_foot => {
@@ -975,6 +1040,15 @@ impl Panel {
         b.canvas.clip = clip;
     }
 
+    fn draw_catch(&self, b: &mut Brush, area: Area, inside: Area, has_pen: bool) {
+        let Some(Purpose::Shortcuts(board)) = self.as_form().map(|form| &form.purpose) else {
+            return;
+        };
+        b.field(area, has_pen);
+        let color = if board.has_key { b.p.text } else { b.p.muted };
+        b.line(&board.key, inside, Ink::new(SCREEN_TEXT, color));
+    }
+
     fn draw_check(&self, b: &mut Brush, at: usize, area: Area, is_over: bool, has_focus: bool) {
         let Some(check) = self.as_form().and_then(|form| form.checks.get(at)) else {
             return;
@@ -1034,6 +1108,15 @@ impl Panel {
             let line = Area::new(line.x + b.px(SMALL), line.y, line.w - b.px(LARGE), line.h);
             let line = draw_edges(b, item, line, back);
             let mut left = line;
+            // O caminho de cada comando começa na mesma coluna, seja qual for o tamanho da tecla dele.
+            let keyed = item.key.as_ref().map_or(0, |key| {
+                let size = letter(b.zoom, LIST_TEXT);
+                let mine = b.letters.measure(key, size).wide().ceil() as i32;
+                let place = Area::new(line.right() - mine, line.y, mine, line.h);
+                let color = if item.is_own { front } else { back };
+                b.line(key, place, Ink::new(LIST_TEXT, color));
+                mine + b.px(SMALL)
+            });
             if !item.more.is_empty() || item.state != State::About {
                 let spare = line.w - b.px(MARGIN);
                 left.w = match item.edges {
@@ -1042,7 +1125,8 @@ impl Panel {
                     None => spare / 2,
                 };
                 let used = left.w + b.px(MARGIN);
-                let mut right = Area::new(line.x + used, line.y, line.w - used, line.h);
+                let room = line.w - used - keyed;
+                let mut right = Area::new(line.x + used, line.y, room, line.h);
                 if item.state != State::About {
                     let side = b.px(SYMBOL);
                     let place = Area { w: side, ..right };
@@ -1175,7 +1259,7 @@ mod tests {
                 let rows = Vec::new();
                 let ask = ["Um".to_owned(), "dois ".repeat(40), "Abrir".to_owned()];
                 for mut panel in [
-                    Panel::help(),
+                    Panel::help(None),
                     Panel::about(),
                     Panel::ask(ask, Action::Open, rows),
                 ] {
@@ -1241,7 +1325,7 @@ mod tests {
     #[test]
     fn teclado_passa_por_tudo_e_mostra_onde_esta() {
         let mut letters = letters();
-        let mut panel = Panel::help();
+        let mut panel = Panel::help(None);
         panel.lay(LEAST_SIZE, &mut letters, 120);
         assert_eq!(panel.chosen(), Some(Answer::Close));
         assert!(panel.whole > panel.room);

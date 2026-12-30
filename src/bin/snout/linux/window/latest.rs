@@ -207,7 +207,7 @@ impl Window {
             sym::ENTER | sym::DOWN if is_above => {
                 let has_any = self.latest().is_some_and(|form| form.can);
                 if let Some(panel) = self.panel.as_mut().filter(|_| has_any) {
-                    panel.point_list();
+                    panel.point_to(Place::List);
                 }
             }
             _ if in_list && spelled(key) == "Ctrl+C" => {
@@ -224,7 +224,7 @@ impl Window {
     /// A lista pode passar de centenas de KB, e não serve para mais nada depois de fechada.
     pub(super) fn leave_latest(&mut self) {
         self.recheck = None;
-        self.panel = None;
+        self.panel = self.under.pop();
         give_back();
     }
 }

@@ -693,6 +693,8 @@ impl Screen for Wayland {
             Deed::Back => self.wire.send(window, 10, &[]),
             Deed::Fill => self.wire.send(window, 11, &[U(0)]),
             Deed::Unfill => self.wire.send(window, 12, &[]),
+            // Aqui só a pessoa pode pedir isso, no menu que o sistema abre na barra de título.
+            Deed::Top(_) => {}
             Deed::Menu(x, y) => {
                 let args = [U(seat), U(serial), I(x), I(y)];
                 self.wire.send(window, 4, &args);

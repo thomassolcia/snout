@@ -7,7 +7,7 @@ use crate::excluded::{self, Added};
 use std::path::Path;
 
 /// O que deu errado ao ler ou gravar a lista.
-fn trouble(error: &io::Error) -> (String, bool) {
+pub(super) fn trouble(error: &io::Error) -> (String, bool) {
     let number = error.raw_os_error();
     let line = number.map_or_else(|| error.to_string(), |number| actions::reason(number, ""));
     (line, true)
@@ -98,7 +98,10 @@ impl Window {
         }
         let form = self.panel.take().and_then(Panel::into_form);
         if form.is_some_and(|form| matches!(form.purpose, Purpose::Into(Errand::LeaveOut))) {
-            self.show_without(None, None);
+            return self.show_without(None, None);
         }
+        // Uma que se abriu por cima de outra devolve o lugar a ela.
+        self.panel = self.under.pop();
+        self.place();
     }
 }

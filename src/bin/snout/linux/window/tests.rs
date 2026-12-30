@@ -15,6 +15,7 @@ mod latest;
 mod naming;
 mod pane;
 mod pull;
+mod shortcuts;
 mod without;
 
 /// As teclas de um teclado comum, pelo número que o Linux dá a cada uma.

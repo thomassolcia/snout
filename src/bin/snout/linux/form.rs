@@ -4,6 +4,7 @@ use super::desk::Errand;
 use super::field::Field;
 use super::panel::Answer;
 use super::programs::Program;
+use super::window::Board;
 use snout::changes::News;
 use snout::protocol::Row;
 
@@ -52,6 +53,9 @@ pub struct Item {
     pub state: State,
     /// Nas pontas da linha, na lista do que mudou por último: o que houve e quando.
     pub edges: Option<(&'static str, String)>,
+    /// O atalho de um comando, na ponta direita, e se foi a pessoa que o escolheu.
+    pub key: Option<String>,
+    pub is_own: bool,
 }
 
 #[derive(Default)]
@@ -118,6 +122,8 @@ pub enum Part {
     Checks(usize, usize),
     Check(usize),
     List,
+    /// O campo que recebe uma combinação de teclas, com o nome de quem ela é.
+    Catch,
     News,
 }
 
@@ -135,6 +141,8 @@ pub enum Purpose {
     Without(Vec<String>),
     /// O que mudou por último, e as palavras da última pergunta feita ao serviço.
     Latest { news: Vec<News>, words: String },
+    /// As teclas dos comandos.
+    Shortcuts(Board),
 }
 
 pub struct Form {
@@ -158,7 +166,10 @@ impl Form {
         match answer {
             Answer::Give => !self.can,
             Answer::Drop => self.list.at.is_none(),
-            _ => false,
+            _ => match &self.purpose {
+                Purpose::Shortcuts(board) => board.is_off(answer),
+                _ => false,
+            },
         }
     }
 

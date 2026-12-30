@@ -8,6 +8,7 @@ use super::combo::Combo;
 use super::screen::{
     Board, Button, Clip, Cursor, Deed, Layer, News, Post, Screen, Side, Tag, form,
 };
+use super::settings::Settings;
 use super::sheet::Sheet;
 use super::signs;
 use drag::Load;
@@ -21,7 +22,7 @@ use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::PathBuf;
 
 /// Os nomes que viram números na conversa. A ordem é a de `Atoms`.
-const NAMES: [&str; 37] = [
+const NAMES: [&str; 38] = [
     "WM_PROTOCOLS",
     "WM_DELETE_WINDOW",
     "_NET_WM_PING",
@@ -46,6 +47,7 @@ const NAMES: [&str; 37] = [
     "_NET_WM_STATE_MAXIMIZED_VERT",
     "_NET_WM_STATE_MAXIMIZED_HORZ",
     "_NET_WM_STATE_FULLSCREEN",
+    "_NET_WM_STATE_ABOVE",
     "WM_CLIENT_MACHINE",
     "TIMESTAMP",
     "_NET_ACTIVE_WINDOW",
@@ -448,7 +450,7 @@ fn first_screen(setup: &[u8]) -> io::Result<&[u8]> {
     Ok(setup.get(start..).ok_or(io::ErrorKind::InvalidData)?)
 }
 
-pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<X11> {
+pub fn open(post: Post, settings: &Settings) -> io::Result<X11> {
     let (pipe, setup) = enter()?;
     let screen = first_screen(&setup)?;
     let visual = visual(screen).ok_or(io::ErrorKind::Unsupported)?;
@@ -456,7 +458,7 @@ pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<X11> {
     let mut this = X11::new(pipe, post, word(&setup, 12));
     (this.root, this.visual) = (word(screen, 0), visual);
     this.whole = Area::new(0, 0, w, h);
-    this.start(size, is_wide)?;
+    this.start(settings)?;
     Ok(this)
 }
 
@@ -510,7 +512,13 @@ impl X11 {
         Ok(reply.filter(|r| r[8] == 1).map(|r| (r[9], r[10])))
     }
 
-    fn start(&mut self, size: (i32, i32), is_wide: bool) -> io::Result<()> {
+    fn start(&mut self, settings: &Settings) -> io::Result<()> {
+        let Settings {
+            size,
+            is_wide,
+            is_on_top,
+            ..
+        } = *settings;
         // Os nomes vão todos de uma vez, para esperar uma viagem só. As respostas voltam na mesma ordem.
         let first = self.pipe.count + 1;
         for name in NAMES {
@@ -552,12 +560,15 @@ impl X11 {
         let id = main.id;
         self.layers.push(main);
         self.describe(id);
-        if is_wide {
-            // Antes de aparecer, a janela só diz como quer nascer.
-            let states = WIDE.map(|name| self.atom(name));
+        // Antes de aparecer, a janela só diz como quer nascer.
+        let wide = WIDE.into_iter().filter(|_| is_wide);
+        let states = wide.chain(is_on_top.then_some("_NET_WM_STATE_ABOVE"));
+        let states: Vec<u32> = states.map(|name| self.atom(name)).collect();
+        if !states.is_empty() {
             self.write_words(id, self.atom("_NET_WM_STATE"), ATOM, &states);
         }
         self.post.send(News::Framed(true));
+        self.post.send(News::Top(is_on_top));
         self.post.send(News::Zoom(self.zoom));
         let board = self.board()?;
         self.post.send(board);
@@ -897,8 +908,9 @@ impl X11 {
                 has("_NET_WM_STATE_MAXIMIZED_VERT"),
                 has("_NET_WM_STATE_FULLSCREEN"),
             );
+            let is_on_top = has("_NET_WM_STATE_ABOVE");
             (self.is_wide, self.is_full) = (is_wide, is_full);
-            news.push(self.state());
+            news.extend([self.state(), News::Top(is_on_top)]);
         } else if window == main && what == self.atom("SNOUT_CLIP") && is_new {
             // Mais um pedaço de um texto grande. Um vazio é o fim.
             if let Some(mut coming) = self.coming.take() {
@@ -1126,6 +1138,7 @@ impl Screen for X11 {
             Deed::Back => (most, 0),
             Deed::Fill => (full, 1),
             Deed::Unfill => (full, 0),
+            Deed::Top(is_on) => ([self.atom("_NET_WM_STATE_ABOVE"), 0], u32::from(is_on)),
             _ => return,
         };
         let what = self.atom("_NET_WM_STATE");

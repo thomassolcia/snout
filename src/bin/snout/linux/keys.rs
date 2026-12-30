@@ -45,6 +45,7 @@ unsafe extern "C" {
     fn xkb_state_key_get_one_sym(state: *mut c_void, key: u32) -> u32;
     fn xkb_state_key_get_utf8(state: *mut c_void, key: u32, out: *mut u8, len: usize) -> c_int;
     fn xkb_state_mod_name_is_active(state: *mut c_void, name: *const c_char, kind: c_int) -> c_int;
+    fn xkb_keysym_to_utf32(sym: u32) -> u32;
     fn xkb_compose_table_new_from_locale(
         context: *mut c_void,
         locale: *const c_char,
@@ -68,6 +69,13 @@ pub struct Keys {
     state: *mut c_void,
     /// A tabela dos acentos ocupa memória, e só entra quando alguém aperta o primeiro.
     accents: *mut c_void,
+}
+
+/// O sinal que uma tecla escreve, seja de que alfabeto for.
+pub fn letter(sym: u32) -> Option<char> {
+    // SAFETY: a chamada só faz contas com o número.
+    let code = unsafe { xkb_keysym_to_utf32(sym) };
+    char::from_u32(code).filter(|c| code != 0 && !c.is_control())
 }
 
 pub struct Pressed {

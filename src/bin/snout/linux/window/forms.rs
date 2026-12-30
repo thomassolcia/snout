@@ -105,6 +105,7 @@ impl Window {
             Purpose::Many { .. } => form.name_all(),
             Purpose::Latest { .. } => self.ask_latest(),
             Purpose::Without(_) => {}
+            Purpose::Shortcuts(_) => self.find_shortcuts(),
             Purpose::Dates { before, .. } => {
                 let now = [form.text(0), form.text(1)];
                 let wanted = dates::wanted(now, before);
@@ -135,6 +136,8 @@ impl Window {
             Answer::Pick => self.pick_piece(),
             Answer::Add => self.ask_folder(Errand::LeaveOut),
             Answer::Drop => self.take_back(),
+            Answer::Unset => self.unset_shortcut(),
+            Answer::Restore => self.restore_shortcut(),
             Answer::Give => {
                 // O que está na tela pode ser de antes da última letra.
                 if self.recheck.is_some() {
@@ -143,6 +146,9 @@ impl Window {
                 // Esta continua aberta, para a pessoa ver mais de um.
                 if self.is_latest() {
                     return self.reveal_news();
+                }
+                if self.is_shortcuts() {
+                    return self.go_to_catch();
                 }
                 let form = self.panel.as_ref().and_then(Panel::as_form);
                 if form.is_some_and(|form| form.can) {
@@ -171,7 +177,7 @@ impl Window {
                     actions::open_with(&all[at], &path, &self.post);
                 }
             }
-            Purpose::Without(_) | Purpose::Latest { .. } => {}
+            Purpose::Without(_) | Purpose::Latest { .. } | Purpose::Shortcuts(_) => {}
             Purpose::Many { rows, .. } => {
                 let names = form.list.items.into_iter().map(|item| item.more);
                 names::start(rows, names.collect(), &self.post);
@@ -198,6 +204,9 @@ impl Window {
             return false;
         };
         let place = panel.kind(panel.pointed());
+        if place == Some(Place::Catch) {
+            return self.key_in_catch(key);
+        }
         let is_writing = matches!(place, Some(Place::Input(_)));
         let has_list = panel.as_form().is_some_and(|form| {
             let is_listed = form.parts.iter().any(|part| matches!(part, Part::List));
@@ -275,7 +284,10 @@ impl Window {
                     form.list.point(line);
                     // Só onde escolher uma linha é a resposta.
                     if count == 2
-                        && matches!(form.purpose, Purpose::With { .. } | Purpose::Latest { .. })
+                        && matches!(
+                            form.purpose,
+                            Purpose::With { .. } | Purpose::Latest { .. } | Purpose::Shortcuts(_)
+                        )
                     {
                         self.pressed = Spot::Nothing;
                         self.answer(Answer::Give);
@@ -284,12 +296,16 @@ impl Window {
                     }
                 }
             }
+            Some(Place::Catch) => panel.point(at),
             _ => {}
         }
     }
 
     /// Outra linha da lista foi escolhida.
     fn pick_line(&mut self) {
+        if self.is_shortcuts() {
+            return self.pick_shortcut();
+        }
         if let Some(form) = self.panel.as_mut().and_then(Panel::as_form_mut)
             && matches!(form.purpose, Purpose::Many { is_read: true, .. })
         {

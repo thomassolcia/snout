@@ -17,6 +17,8 @@ const NAME: &str = "Window";
 pub struct Settings {
     pub size: (i32, i32),
     pub is_wide: bool,
+    /// Se ela fica na frente das outras.
+    pub is_on_top: bool,
     /// Um bit para cada coluna que aparece.
     pub shown: u32,
     /// Larguras em pixels de uma tela a 100%.
@@ -41,6 +43,7 @@ impl Default for Settings {
         Self {
             size: FIRST_SIZE,
             is_wide: false,
+            is_on_top: false,
             shown: FIRST_SHOWN,
             widths: WIDTHS,
             order: Order::Name,
@@ -62,6 +65,7 @@ impl Settings {
             format!("Wide={}", self.size.0),
             format!("High={}", self.size.1),
             format!("Maximized={}", u32::from(self.is_wide)),
+            format!("Top={}", u32::from(self.is_on_top)),
             format!("Shown={}", self.shown),
             format!("Order={}", self.order as u32),
             format!("Descending={}", u32::from(self.is_descending)),
@@ -93,6 +97,7 @@ impl Settings {
                 "Wide" => out.size.0 = number.max(LEAST_SIZE.0),
                 "High" => out.size.1 = number.max(LEAST_SIZE.1),
                 "Maximized" => out.is_wide = value != 0,
+                "Top" => out.is_on_top = value != 0,
                 // Sem o nome a lista não diz nada.
                 "Shown" => out.shown = value & ((1 << COLUMNS) - 1) | 1,
                 "Order" => {
@@ -146,6 +151,7 @@ mod tests {
         let mut settings = Settings {
             size: (900, 700),
             is_wide: true,
+            is_on_top: true,
             shown: 0b1_0000_0111,
             order: Order::Extension,
             is_descending: true,

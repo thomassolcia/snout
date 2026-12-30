@@ -12,6 +12,7 @@ mod mouse;
 mod naming;
 pub mod pane;
 mod pull;
+mod shortcuts;
 #[cfg(test)]
 pub mod tests;
 pub mod tree;
@@ -35,6 +36,7 @@ use super::png::Picture;
 use super::popup::{Mark, Piece, Popup, Then, shown};
 use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, Tag, edge};
 use super::settings::Settings;
+use super::strokes::{self, Stroke, Strokes};
 use super::view::{Places, caption};
 use super::wait::Called;
 use crate::favorites::{self, Change, Favorite, Lost};
@@ -48,6 +50,7 @@ use latest::Question;
 use naming::Naming;
 use pane::Pane;
 use pull::Pull;
+pub use shortcuts::Board;
 use snout::calendar::{Calendar, Habits};
 use snout::client::{Client, Status, View};
 use snout::design::*;
@@ -185,6 +188,7 @@ pub struct Window {
     pub settings: Settings,
     /// Estes valem para todas as janelas, e não só para a próxima.
     pub tastes: Tastes,
+    strokes: Strokes,
     pub theme: Theme,
     pub desk: Option<Desk>,
     /// Onde está quem lê a tela para a pessoa, se há alguém.
@@ -200,6 +204,8 @@ pub struct Window {
     pub is_active: bool,
     pub is_wide: bool,
     pub is_full: bool,
+    /// Se ela fica na frente das outras, ou nada onde um programa não pode pedir isso.
+    pub is_on_top: Option<bool>,
     pub is_framed: bool,
     pub is_over: bool,
     pub is_dirty: bool,
@@ -272,6 +278,8 @@ pub struct Window {
     /// Quando refazer uma lista grande, depois da última letra.
     recheck: Option<Instant>,
     pub panel: Option<Panel>,
+    /// As telas que esperam a da frente fechar.
+    under: Vec<Panel>,
     carrying: Option<Carrying>,
     /// A última pasta que a pessoa escolheu, de onde a próxima escolha começa.
     last_folder: Option<PathBuf>,
@@ -321,6 +329,7 @@ impl State for Window {
             Command::As(look) => (true, settings.look == look),
             Command::Preview => (true, settings.has_pane),
             Command::FilterBar => (true, settings.has_filters),
+            Command::OnTop => (true, self.is_on_top == Some(true)),
             Command::FullScreen => (true, self.is_full),
             Command::Type(typing) => match self.read_page() {
                 Some(page) => {
@@ -340,6 +349,23 @@ impl State for Window {
         }
     }
 
+    fn has(&self, command: Command) -> bool {
+        match command {
+            Command::OnTop => self.is_on_top.is_some(),
+            _ => true,
+        }
+    }
+
+    fn keys(&self, command: Command) -> String {
+        match command {
+            Command::Type(typing) => strokes::typing(typing).to_owned(),
+            _ => self
+                .strokes
+                .first(command)
+                .map_or_else(String::new, Stroke::short),
+        }
+    }
+
     fn history(&self) -> Vec<String> {
         history::load(&self.home)
     }
@@ -354,6 +380,7 @@ impl Window {
             letters: RefCell::new(Letters::open(FONTS)?),
             keys: Keys::new(),
             tastes: Tastes::load(&home),
+            strokes: Strokes::load(&home).unwrap_or_default(),
             theme: Theme::read(&home),
             desk: None,
             reader: None,
@@ -364,6 +391,7 @@ impl Window {
             is_active: true,
             is_wide: false,
             is_full: false,
+            is_on_top: None,
             is_framed: false,
             is_over: false,
             is_dirty: true,
@@ -417,6 +445,7 @@ impl Window {
             linger: None,
             recheck: None,
             panel: None,
+            under: Vec::new(),
             carrying: None,
             last_folder: None,
             settings,
@@ -675,7 +704,13 @@ impl Window {
     }
 
     fn tell(&mut self, title: &str, body: &str) {
-        self.show_panel(Panel::tell(title, body));
+        self.nest(Panel::tell(title, body));
+    }
+
+    /// Abre uma tela por cima da que estiver aberta, que volta quando ela fechar.
+    fn nest(&mut self, panel: Panel) {
+        self.under.extend(self.panel.take());
+        self.show_panel(panel);
     }
 
     fn show_panel(&mut self, panel: Panel) {
@@ -1010,7 +1045,15 @@ impl Window {
             Command::Search => self.go_to_field(),
             Command::Inside => self.look_inside(),
             Command::Insert(at) => self.put_piece(at),
-            Command::Help => self.show_panel(Panel::help()),
+            Command::OnTop => {
+                let is_on = self.is_on_top == Some(true);
+                self.wishes.push_back(Wish::Act(Deed::Top(!is_on)));
+            }
+            Command::Help => {
+                let star = self.strokes.first(Command::AddFavorite);
+                self.show_panel(Panel::help(star.map(Stroke::short)));
+            }
+            Command::Shortcuts => self.show_shortcuts(),
             Command::About => self.show_panel(Panel::about()),
             Command::NewWindow => actions::another(&self.post),
             Command::Exit => self.is_over = true,
@@ -1119,13 +1162,17 @@ impl Window {
                 self.rising = self.rising.filter(|_| !is_active);
                 if is_active {
                     // Outra janela pode ter mudado alguma coisa enquanto esta estava atrás.
-                    self.follow_tastes();
+                    self.follow();
                 }
                 self.typed = Instant::now();
                 self.is_dirty = true;
                 if !is_active && self.menus.is_empty() {
                     self.end_naming(true);
                 }
+            }
+            News::Top(is_on) => {
+                self.is_on_top = Some(is_on);
+                self.settings.is_on_top = is_on;
             }
             News::Close => {
                 self.end_naming(true);

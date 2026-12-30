@@ -7,9 +7,9 @@ use super::typing::sym;
 use super::*;
 
 /// As que só mudam o que as outras escrevem.
-const HOLDERS: [std::ops::RangeInclusive<u32>; 2] = [0xFFE1..=0xFFEE, 0xFE01..=0xFE13];
+pub(super) const HOLDERS: [std::ops::RangeInclusive<u32>; 2] = [0xFFE1..=0xFFEE, 0xFE01..=0xFE13];
 /// As que andam pelos botões da tela, quando vêm sozinhas.
-const WALKERS: [u32; 11] = [
+pub(super) const WALKERS: [u32; 11] = [
     sym::ESC,
     sym::TAB,
     sym::BACK_TAB,

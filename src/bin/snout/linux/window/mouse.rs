@@ -482,20 +482,36 @@ impl Window {
         // Estas são de uma tela que pode continuar aberta.
         if matches!(
             answer,
-            Answer::Give | Answer::Toggle(_) | Answer::Pick | Answer::Add | Answer::Drop
+            Answer::Give
+                | Answer::Toggle(_)
+                | Answer::Pick
+                | Answer::Add
+                | Answer::Drop
+                | Answer::Unset
+                | Answer::Restore
         ) {
             return self.answer_form(answer);
+        }
+        if let Answer::RestoreAll(is_sure) = answer {
+            return self.restore_shortcuts(is_sure);
         }
         if answer == Answer::Close {
             return self.leave_panel();
         }
         self.panel = None;
+        if answer != Answer::Unbind {
+            // O que vem agora é na lista, e não na tela de onde esta saiu.
+            self.under.clear();
+        }
         match answer {
             Answer::Give
             | Answer::Toggle(_)
             | Answer::Pick
             | Answer::Add
             | Answer::Drop
+            | Answer::Unset
+            | Answer::Restore
+            | Answer::RestoreAll(_)
             | Answer::Close => {}
             Answer::Carry(job) => self.carry(job),
             Answer::Search(line) => self.write(&line),

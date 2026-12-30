@@ -8,6 +8,13 @@ use super::*;
 const HUGE: u64 = 999_999_999_999;
 
 impl Window {
+    /// Relê o que outra janela pode ter mudado.
+    pub(super) fn follow(&mut self) {
+        self.follow_tastes();
+        self.strokes = Strokes::load(&self.home).unwrap_or_default();
+        self.theme = Theme::read(&self.home);
+    }
+
     /// Relê os gostos e acerta a janela com os que mudaram.
     pub(super) fn follow_tastes(&mut self) {
         let old = std::mem::replace(&mut self.tastes, Tastes::load(&self.home));

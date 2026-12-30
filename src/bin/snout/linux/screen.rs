@@ -45,6 +45,8 @@ pub enum Deed {
     /// A tela inteira, sem moldura nenhuma, e a volta dela.
     Fill,
     Unfill,
+    /// Fica na frente das outras, ou deixa de ficar.
+    Top(bool),
     /// O menu que toda janela tem, neste lugar dela.
     Menu(i32, i32),
 }
@@ -107,6 +109,8 @@ pub enum News {
         is_wide: bool,
         is_full: bool,
     },
+    /// Se a janela fica na frente das outras. Só diz isso o sistema em que um programa pode pedir.
+    Top(bool),
     Close,
     /// O que está na tela se perdeu, e precisa ser desenhado de novo.
     Lost(Layer),

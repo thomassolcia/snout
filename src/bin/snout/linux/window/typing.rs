@@ -2,71 +2,12 @@
 
 use super::*;
 
-/// Os números das teclas que não são letras, os mesmos em todo teclado.
-pub(in super::super) mod sym {
-    pub const BACK: u32 = 0xFF08;
-    pub const TAB: u32 = 0xFF09;
-    pub const ENTER: u32 = 0xFF0D;
-    pub const ESC: u32 = 0xFF1B;
-    pub const HOME: u32 = 0xFF50;
-    pub const LEFT: u32 = 0xFF51;
-    pub const UP: u32 = 0xFF52;
-    pub const RIGHT: u32 = 0xFF53;
-    pub const DOWN: u32 = 0xFF54;
-    pub const PAGE_UP: u32 = 0xFF55;
-    pub const PAGE_DOWN: u32 = 0xFF56;
-    pub const END: u32 = 0xFF57;
-    pub const MENU: u32 = 0xFF67;
-    pub const F1: u32 = 0xFFBE;
-    pub const F5: u32 = 0xFFC2;
-    pub const F10: u32 = 0xFFC7;
-    pub const F12: u32 = 0xFFC9;
-    pub const ALT: [u32; 2] = [0xFFE9, 0xFFEA];
-    pub const DEL: u32 = 0xFFFF;
-    pub const BACK_TAB: u32 = 0xFE20;
-    pub const SPACE: u32 = 0x20;
-}
-
-/// O teclado numérico manda números próprios, que aqui valem o mesmo que os outros.
-fn common(sym: u32) -> u32 {
-    match sym {
-        0xFF8D => sym::ENTER,
-        0xFF95..=0xFF98 => sym - 0xFF95 + sym::HOME,
-        0xFF99 => sym::DOWN,
-        0xFF9A => sym::PAGE_UP,
-        0xFF9B => sym::PAGE_DOWN,
-        0xFF9C => sym::END,
-        0xFF9F => sym::DEL,
-        0xFFAB => u32::from('+'),
-        0xFFAD => u32::from('-'),
-        0xFFB0..=0xFFB9 => sym - 0xFFB0 + u32::from('0'),
-        _ => sym,
-    }
-}
+pub(super) use super::super::strokes::sym;
+use super::super::strokes::{Stroke, common};
 
 /// A combinação escrita como nos menus.
 pub(super) fn spelled(key: &Pressed) -> String {
-    let sym = common(key.sym);
-    let name = match sym {
-        sym::ENTER => "Enter".to_owned(),
-        sym::DEL => "Del".to_owned(),
-        sym::F1..=sym::F12 => format!("F{}", sym - sym::F1 + 1),
-        0x21..=0x7E => char::from(sym as u8).to_ascii_uppercase().to_string(),
-        _ => return String::new(),
-    };
-    // Num sinal o Shift já faz parte dele, como no + que está em cima do =.
-    let has_shift = key.shift && (sym > 0x7E || char::from(sym as u8).is_ascii_alphanumeric());
-    let mut out = String::new();
-    for (is_on, word) in [
-        (key.ctrl, "Ctrl+"),
-        (key.alt, "Alt+"),
-        (has_shift, "Shift+"),
-    ] {
-        if is_on {
-            out.push_str(word);
-        }
-    }
-    out + &name
+    Stroke::of(key).map_or_else(String::new, Stroke::short)
 }
 
 impl Window {
@@ -229,6 +170,10 @@ impl Window {
         // Nos detalhes uma linha da página anterior continua à vista. Na grade, com poucas fileiras, isso seria metade do caminho.
         let page = i64::from(if self.is_grid() { rows } else { rows - 1 }.max(1));
         let is_in_list = self.focus == Focus::List;
+        // Uma tecla que a pessoa deu a um comando vem antes do que ela faria sozinha. As que são da janela e as de escrever nunca são de um.
+        if let Some(command) = self.command_in_window(key) {
+            return self.run(command);
+        }
         if self.read_page().is_some() && self.key_in_page(key) {
             return;
         }
@@ -260,14 +205,9 @@ impl Window {
         if self.key_in_field(key) {
             return;
         }
-        let name = spelled(key);
-        // Estes dois mudam com quem tem as teclas.
-        if name == "Ctrl+A" {
-            return if is_in_list {
-                self.run(Command::SelectAll)
-            } else {
-                self.edit(Typing::All)
-            };
+        // Nos filtros não há o que marcar, e quem aperta isto quer o que está escrito.
+        if spelled(key) == "Ctrl+A" && !is_in_list {
+            return self.edit(Typing::All);
         }
         if key.sym == sym::SPACE && is_in_list {
             if let Some(at) = self.choice.now.focus {
@@ -276,17 +216,28 @@ impl Window {
             }
             return;
         }
-        if let Some(command) = menu::command_of(&name) {
-            // Excluir só vale com o teclado na lista. Nos filtros, um Del distraído apagaria um arquivo.
-            let is_risky = matches!(command, Command::Act(Action::Delete | Action::Erase));
-            if is_risky && !is_in_list {
-                return;
-            }
-            return self.run(command);
-        }
         if key.alt && !key.ctrl {
             self.open_by_letter(key.sym);
         }
+    }
+
+    /// O comando desta tecla, se ela não for do texto que está em foco.
+    fn command_in_window(&self, key: &Pressed) -> Option<Command> {
+        let stroke = Stroke::of(key)?;
+        let command = self.strokes.command_of(stroke)?;
+        let is_in_list = self.focus == Focus::List;
+        let has_mark = match self.read_page() {
+            Some(page) => !page.field.marked().is_empty(),
+            None => self.focus == Focus::Field && !self.field.marked().is_empty(),
+        };
+        if !is_in_list && stroke.is_text(has_mark, false) {
+            return None;
+        }
+        // Excluir só vale com o teclado na lista. Nos filtros, uma tecla distraída apagaria um arquivo.
+        let is_risky = matches!(command, Command::Act(Action::Delete | Action::Erase));
+        // As ações dizem sozinhas por que não dá, e o resto apagado no menu também fica apagado aqui.
+        let can = matches!(command, Command::Act(_)) || self.state(command).0;
+        (can && self.has(command) && (is_in_list || !is_risky)).then_some(command)
     }
 
     /// As teclas de quem está escrevendo. Escrever leva para o campo, de onde quer que se esteja.
