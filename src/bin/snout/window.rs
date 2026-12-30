@@ -20,6 +20,7 @@ mod organize;
 mod popup;
 mod preview;
 mod rename;
+mod typing;
 
 use crate::actions::{self, Action};
 use crate::excluded;
@@ -183,6 +184,8 @@ struct App {
     asked: RefCell<String>,
     /// A dica do campo de busca.
     typing: Rc<Field>,
+    /// O campo em que o menu de texto está aberto.
+    writing: Cell<HWND>,
     query: RefCell<Query>,
     /// O caminho até a busca atual, para saber quais valem guardar.
     trail: RefCell<Trail>,
@@ -368,6 +371,7 @@ pub fn run() -> io::Result<()> {
             has_blank: Cell::new(false),
             asked: RefCell::default(),
             typing: Rc::new(Field::new(text().hint)),
+            writing: Cell::new(std::ptr::null_mut()),
             query: RefCell::default(),
             trail: RefCell::default(),
             keeps_history: Cell::new(saved.keeps_history),
@@ -525,6 +529,7 @@ impl App {
                 self as *const _ as usize,
             );
             self.typing.follow(self.edit);
+            self.give_menu(self.edit);
             // Desliga as sugestões, mas de quebra faz o Ctrl+Backspace apagar uma palavra em vez de escrever um quadradinho.
             SHAutoComplete(
                 self.edit,

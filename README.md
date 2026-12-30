@@ -55,6 +55,8 @@ O rodapé soma o tamanho do que a busca achou. Se uma pasta e um arquivo de dent
 
 O botão direito traz as ações do dia a dia. Renomear acontece na própria lista, e excluir manda para a Lixeira pelo Explorer, com o Ctrl+Z e os avisos de sempre. O menu completo do Explorer, com o que os outros programas penduram nele, fica em "Mais opções do Windows". Ele só é montado quando alguém o abre, porque carrega partes desses programas para dentro da janela.
 
+Dentro de um campo de texto o menu também é o do Snout: desfazer, recortar, copiar, colar, apagar e selecionar tudo. O do Windows trazia ainda os caracteres de controle Unicode e o sentido da leitura, que saíram. Colar um texto com esses caracteres continua funcionando.
+
 "Copiar para" e "Mover para" perguntam a pasta e levam os itens até ela, um ou vários, de qualquer lugar. Quem pergunta e quem copia é um processo à parte, que abre nessa hora e some quando termina. Dentro da janela, a cópia deixava quase 3 MB que só saíam ao fechar. Assim também dá para fechar o Snout no meio de uma cópia grande. O andamento e as perguntas sobre nomes repetidos são os do Explorer.
 
 "Criar atalho na área de trabalho" põe lá um atalho para cada item selecionado, com o nome que o Explorer daria. O rodapé avisa quando eles ficam prontos, porque a área de trabalho costuma estar atrás das janelas, e com mais de 15 itens o Snout pergunta antes. Eles também saem do processo à parte: feito dentro da janela, um atalho só já deixava 1,5 MB nela.

@@ -5,6 +5,7 @@
 use super::choice::Trouble;
 use super::grid::Look;
 use super::popup::{self, Mark, Piece};
+use super::typing::{Typing, WRITING};
 use super::{App, Column, send};
 use crate::actions::Action;
 use crate::favorites::{self, Favorite};
@@ -58,6 +59,8 @@ pub enum Command {
     Options,
     Export,
     Exit,
+    /// O que se faz com o texto de um campo.
+    Type(Typing),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -258,7 +261,7 @@ fn looks() -> &'static [Entry] {
 
 /// Todo comando que aparece em algum menu. O número dele no Windows é a posição aqui, a partir de 1.
 const ALL: &[&[Entry]] = &[
-    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES,
+    FILE, EDIT, VIEW, SEARCH, HELP, SORT, COLUMNS, SIZES, DATES, HISTORY, FAVORITES, WRITING,
 ];
 
 fn commands() -> impl Iterator<Item = Command> {
@@ -338,6 +341,14 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Options => t.options,
         Export => t.export,
         Exit => t.exit,
+        Type(typing) => match typing {
+            Typing::Undo => t.undo,
+            Typing::Cut => t.cut,
+            Typing::Copy => t.copy,
+            Typing::Paste => t.paste,
+            Typing::Clear => t.clear,
+            Typing::All => t.select_all,
+        },
     }
 }
 
@@ -373,6 +384,14 @@ fn shortcut(command: Command) -> &'static str {
         Options => "Ctrl+P",
         Export => "Ctrl+S",
         Exit => "Alt+F4",
+        Type(typing) => match typing {
+            Typing::Undo => "Ctrl+Z",
+            Typing::Cut => "Ctrl+X",
+            Typing::Copy => "Ctrl+C",
+            Typing::Paste => "Ctrl+V",
+            Typing::Clear => "Del",
+            Typing::All => "Ctrl+A",
+        },
         _ => "",
     }
 }
@@ -440,6 +459,14 @@ fn symbol(command: Command) -> u16 {
         Options => sign::OPTIONS,
         Export => sign::EXPORT,
         Exit => sign::EXIT,
+        Type(typing) => match typing {
+            Typing::Undo => sign::UNDO,
+            Typing::Cut => sign::CUT,
+            Typing::Copy => sign::COPY,
+            Typing::Paste => sign::PASTE,
+            Typing::Clear => sign::ERASE,
+            Typing::All => sign::SELECT_ALL,
+        },
         // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
         Limit(..)
         | Again(_)
@@ -740,6 +767,7 @@ impl App {
             Organize => favorites::load(SETTINGS).map_or(true, |all| !all.is_empty()),
             // A grade não tem colunas.
             Show(_) => !self.look.get().is_grid(),
+            Type(typing) => typing.suits(self.writing.get()),
             _ => true,
         };
         (can, is_on)
@@ -870,6 +898,7 @@ impl App {
             }
             Options => self.options(),
             Export => self.export(),
+            Type(typing) => typing.act(self.writing.get()),
             Exit => {
                 // SAFETY: a janela é nossa.
                 unsafe { PostMessageW(self.window, WM_CLOSE, 0, 0) };
@@ -890,7 +919,7 @@ impl App {
     }
 
     /// Mostra um menu e devolve o número da linha escolhida, ou zero.
-    fn track(&self, entries: &[Entry], at: POINT) -> u32 {
+    pub fn track(&self, entries: &[Entry], at: POINT) -> u32 {
         let menu = self.popup(entries);
         let picked = self.show(menu, at, TPM_LEFTALIGN);
         // SAFETY: o menu foi criado aqui e já fechou.
@@ -1093,6 +1122,7 @@ mod tests {
             &HISTORY[history::MOST..],
             &FAVORITES[..3],
             looks(),
+            WRITING,
         ];
         let menus = snout::text::BOTH.into_iter().flat_map(|t| {
             let bar = std::iter::once(t.bar.to_vec());

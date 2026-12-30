@@ -99,6 +99,8 @@ pub mod sign {
     pub const PROPERTIES: u16 = 0xE90F;
     pub const CUT: u16 = 0xE8C6;
     pub const COPY: u16 = 0xE8C8;
+    pub const PASTE: u16 = 0xE77F;
+    pub const UNDO: u16 = 0xE7A7;
     pub const COPY_TO: u16 = 0xF413;
     pub const MOVE_TO: u16 = 0xE8DE;
     /// Uma etiqueta para o nome, e um `C:\` para o caminho.

@@ -364,6 +364,7 @@ impl App {
         let style = (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32;
         let field = child(w!("EDIT"), WS_VSCROLL | WS_TABSTOP | style);
         self.pane.text.set(field);
+        self.give_menu(field);
         self.palette.get().control(field);
         self.set_pane_font();
         self.place_text();
