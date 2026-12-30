@@ -50,7 +50,7 @@ use screen::{News, Post, Screen};
 use settings::Settings;
 use snout::client::Client;
 use snout::protocol::PIPE;
-use snout::shelf;
+use snout::{shelf, sieve};
 use std::ffi::OsStr;
 use std::io;
 use std::os::fd::RawFd;
@@ -180,6 +180,8 @@ fn speak(voice: &mut Option<Voice>, window: &mut Window) {
 
 pub fn run() -> io::Result<()> {
     match std::env::args().nth(1).as_deref() {
+        Some(sieve::SIEVE) => return sieve::sieve(),
+        Some(sieve::HAND) => return sieve::hand(),
         Some(WAIT) => return wait::run(),
         Some(CALL) if wait::call() => return Ok(()),
         _ => {}

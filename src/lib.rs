@@ -33,7 +33,6 @@ pub mod kind;
 pub mod linux;
 pub mod listing;
 pub mod lists;
-#[cfg_attr(not(windows), allow(dead_code, reason = "a peneira é só do Windows"))]
 pub mod local;
 pub mod map;
 pub mod measure;
@@ -42,7 +41,6 @@ pub mod media;
 pub mod memory;
 pub mod mft;
 pub mod names;
-#[cfg_attr(not(windows), allow(dead_code, reason = "a peneira é só do Windows"))]
 pub mod needle;
 #[cfg(windows)]
 pub mod paint;
@@ -65,12 +63,35 @@ pub mod prefs {
 }
 #[cfg(windows)]
 pub mod process;
-#[cfg_attr(not(windows), allow(dead_code, reason = "a peneira é só do Windows"))]
+#[cfg(unix)]
+#[path = "linux/process.rs"]
+pub mod process;
 pub mod property;
 pub mod protocol;
 pub mod regex;
 #[cfg(windows)]
 pub mod runs;
+/// No Linux o Snout ainda não conta as aberturas, e quem pergunta por elas recebe um aviso antes de chegar aqui.
+#[cfg(unix)]
+pub mod runs {
+    use std::collections::HashMap;
+
+    pub const KEY: &str = "";
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Run {
+        pub count: u32,
+        pub last: u64,
+    }
+
+    pub fn get(_: &str, _: &[u8]) -> Run {
+        Run::default()
+    }
+
+    pub fn all(_: &str) -> HashMap<Vec<u8>, Run> {
+        HashMap::new()
+    }
+}
 #[cfg(windows)]
 pub mod saved;
 pub mod scan;
@@ -87,7 +108,6 @@ pub mod shelf;
 #[cfg(unix)]
 #[path = "linux/shelf.rs"]
 pub mod shelf;
-#[cfg(windows)]
 pub mod sieve;
 pub mod slash;
 #[cfg(windows)]

@@ -366,10 +366,9 @@ fn terminal_responde_com_o_que_ha_na_pasta() {
 
     // O que ainda não existe aqui é dito, e não respondido pela metade.
     for words in [
-        &["conteúdo:nota"][..],
-        &["largura:>100"],
-        &["-width", "foto"],
-        &["-sort", "width"],
+        &["aberturas:3"][..],
+        &["-run-count", "foto"],
+        &["-sort", "run-count"],
     ] {
         let (code, line) = place.ask(words);
         assert_eq!(code, 1, "{words:?}");
@@ -377,6 +376,75 @@ fn terminal_responde_com_o_que_ha_na_pasta() {
     }
     assert_eq!(place.ask(&["-filelist", "x"]).0, 6);
     assert_eq!(place.ask(&["não existe", "-no-result-error"]).0, 9);
+}
+
+/// O que só se sabe abrindo cada arquivo, da busca até a coluna, com os ajudantes de verdade.
+#[test]
+fn terminal_procura_dentro_dos_arquivos() {
+    let place = Place::new("dentro");
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for name in ["foto.jpg", "som.wav", "carta.docx", "texto.pdf"] {
+        fs::copy(samples.join(name), place.at(name)).unwrap();
+    }
+    fs::write(place.at("ação.txt"), "a nota fiscal da ação").unwrap();
+    fs::write(place.at("outra.txt"), "nada disso").unwrap();
+    fs::write(place.at("falsa.jpg"), "isto não é uma foto").unwrap();
+    let odd = place.folder.join(OsStr::from_bytes(b"latin-\xE9.txt"));
+    fs::write(&odd, "outra nota fiscal").unwrap();
+    symlink("ação.txt", place.at("atalho.txt")).unwrap();
+    let pipe = std::ffi::CString::new(place.at("cano.txt").as_os_str().as_bytes()).unwrap();
+    // SAFETY: o caminho termina em zero.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    place.serve();
+    place.agree("primeira leitura");
+
+    let folder = place.folder.to_str().unwrap();
+    let path = |name: &str| format!("{folder}/{name}");
+    let ask = |words: &[&str]| place.lines(&[&["-path", folder], words].concat());
+    // O atalho e o cano ficam de fora, e um nome que não é texto não atrapalha.
+    assert_eq!(
+        ask(&["conteúdo:\"nota fiscal\"", "-get-result-count"]),
+        ["2"]
+    );
+    assert_eq!(
+        ask(&["ação", "conteúdo:\"NOTA fiscal\""]),
+        [path("ação.txt")]
+    );
+    assert_eq!(
+        ask(&["ext:txt", "!conteúdo:nota", "ação|outra"]),
+        [path("outra.txt")]
+    );
+    assert_eq!(ask(&["ext:docx", "conteúdo:zzz"]), [""; 0]);
+
+    assert_eq!(ask(&["largura:48", "altura:<40"]), [path("foto.jpg")]);
+    assert_eq!(ask(&["câmera:focinho"]), [path("foto.jpg")]);
+    let columns = [
+        "-name",
+        "-width",
+        "-dimensions",
+        "-csv",
+        "-no-header",
+        "foto|som",
+    ];
+    assert_eq!(ask(&columns), ["foto.jpg,48,48 x 32", "som.wav,,"]);
+    let sum = "21cbd33a6b3cfdb0fc4f2e9ec1f8b9d5";
+    assert_eq!(ask(&[&format!("md5:{sum}")]), [""; 0]);
+    let sums = ask(&["-md5", "-no-header", "-csv", "ação"]);
+    assert_eq!(
+        ask(&[&format!("md5:{}", &sums[0][..32])]),
+        [path("ação.txt")]
+    );
+    // Quem não tem a propriedade fica no fim, seja qual for a direção.
+    for way in ["-ascending", "-descending"] {
+        let all = ask(&["-sort", "width", way, "-name", "!latin"]);
+        assert_eq!(all[0], "foto.jpg", "{way}");
+        assert_eq!(all.len(), place.real().len() - 1);
+    }
+
+    // O que não deu para ler é dito, em vez de passar por um arquivo sem a propriedade.
+    let done = place.ask(&["-path", folder, "ext:jpg", "largura:>100"]);
+    let said = String::from_utf8(done.1).unwrap();
+    assert_eq!((done.0, said.trim()), (0, "1 não pôde ser lido"));
 }
 
 #[test]

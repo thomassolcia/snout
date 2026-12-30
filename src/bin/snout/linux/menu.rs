@@ -64,6 +64,8 @@ pub enum Command {
     Limit(What, usize),
     /// Só os arquivos com outro igual, ligado e desligado pelo próprio texto da busca.
     Repeated,
+    /// O texto dentro dos arquivos.
+    Inside,
     /// Um jeito de comparar, para a busca inteira.
     Compare(Manner),
     /// Repete uma busca guardada, contando da mais nova.
@@ -200,6 +202,7 @@ const SEARCH: &[Entry] = &[
     Sub(Sub::Date),
     Sub(Sub::Others),
     Item(Repeated),
+    Item(Inside),
     Line,
     Sub(Sub::Comparing),
     Sub(Sub::History),
@@ -375,6 +378,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Only(kind) => t.filters[filter_place(kind)],
         Limit(what, at) => limit(t, what, at).0,
         Repeated => t.repeated.0,
+        Inside => t.inside.0,
         Compare(manner) => t.manners[manner as usize],
         // O texto destas é a própria busca.
         Again(_) | Command::Favorite(_) => "",
@@ -559,6 +563,7 @@ fn symbol(command: Command) -> u16 {
         AddFavorite => STAR,
         RemoveFavorite => sign::STAR_OFF,
         Repeated => sign::REPEATED,
+        Inside => sign::INSIDE,
         As(Look::Details) => sign::DETAILS,
         As(Look::Medium) => sign::MEDIUM,
         As(Look::Large) => sign::LARGE,

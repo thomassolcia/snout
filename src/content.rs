@@ -16,10 +16,10 @@ mod system;
 
 #[cfg(windows)]
 pub use self::system::is_away;
-pub(crate) use self::system::open;
 #[cfg(all(unix, test))]
 pub(crate) use self::system::tests::has_reader;
 use self::system::{FOREIGN, filtered, has_inside, is_here, widen};
+pub(crate) use self::system::{can_read, open};
 use crate::fold::{push_code, utf16_into};
 use crate::kind::extension;
 use crate::local::Coding;

@@ -4,6 +4,7 @@
 
 use crate::fold::{to_utf16, utf16_into};
 use crate::pipe::wide;
+pub use crate::setup::SETTINGS as KEY;
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Mutex, PoisonError};

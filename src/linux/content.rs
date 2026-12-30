@@ -24,6 +24,11 @@ pub fn has_inside(about: &Metadata) -> bool {
     about.is_file() && about.len() > 0
 }
 
+/// Só o PDF depende de um programa que pode faltar no computador.
+pub fn can_read(path: &Path) -> bool {
+    ending(path) != b"pdf" || cage::is_here() && cage::program("pdftotext").is_some()
+}
+
 pub fn open(path: &Path) -> io::Result<File> {
     let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
     let open = |flags| File::options().read(true).custom_flags(flags).open(path);
@@ -147,7 +152,7 @@ pub mod tests {
         find_inside(path, &needles.iter().collect::<Vec<_>>())
     }
 
-    fn simple<'a, const N: usize>(texts: [&'a str; N]) -> [(&'a str, How); N] {
+    fn simple<const N: usize>(texts: [&str; N]) -> [(&str, How); N] {
         texts.map(|text| (text, How::default()))
     }
 

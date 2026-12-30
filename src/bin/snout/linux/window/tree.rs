@@ -575,7 +575,12 @@ impl Window {
     fn last_said(&self) -> Said {
         let many = self.choice.now.items.len();
         let notice = self.said.as_ref().map(|(_, at)| *at);
-        let serial = if self.is_answered() { self.serial } else { 0 };
+        // Uma leitura que demora é dita uma vez quando começa e outra quando termina.
+        let serial = if self.is_answered() {
+            self.serial * 2 + u64::from(self.is_growing())
+        } else {
+            0
+        };
         let line = match self.view.total {
             0 if notice.is_none() => self.explanation(),
             _ => self.note(),

@@ -8,6 +8,7 @@ mod combo;
 mod forms;
 mod grid;
 mod heard;
+mod inside;
 mod naming;
 mod pane;
 mod pull;

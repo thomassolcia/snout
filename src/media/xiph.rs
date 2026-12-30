@@ -149,7 +149,7 @@ pub fn ogg<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()> 
             comments(second.strip_prefix(b"OpusTags").unwrap_or_default(), tags);
             is_known = true;
         } else if first.starts_with(b"\x80theora") {
-            let three = |at| Some(be32(&[&[0], first.get(at..at + 3)?].concat(), 0)?);
+            let three = |at| be32(&[&[0], first.get(at..at + 3)?].concat(), 0);
             tags.number(names::VIDEO_WIDTH, three(14)?);
             tags.number(names::VIDEO_HEIGHT, three(17)?);
             let rate = f64::from(be32(first, 22)?) / f64::from(be32(first, 26)?);

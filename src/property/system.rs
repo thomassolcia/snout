@@ -6,7 +6,6 @@ use crate::build::EPOCH;
 use crate::com::{Object, This, check};
 use crate::content::is_away;
 use crate::pipe::wide;
-use crate::runs::Run;
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::Path;
@@ -30,33 +29,6 @@ use windows_sys::Win32::UI::Shell::PropertiesSystem::{
     SHGetPropertyStoreFromParsingName,
 };
 use windows_sys::core::{GUID, HRESULT, PWSTR};
-
-/// O que há para mostrar das aberturas. A data vai sem texto, porque quem a escreve é a janela, como nas outras datas dela.
-pub fn run_fact(field: &str, run: Run) -> Fact {
-    if run == Run::default() {
-        // Zero é uma resposta: `aberturas:0` acha o que nunca foi aberto.
-        let is_count = field == RUNS;
-        return Fact {
-            value: if is_count {
-                Value::Number(0.0)
-            } else {
-                Value::None
-            },
-            shown: String::new(),
-        };
-    }
-    if field == RUNS {
-        Fact {
-            value: Value::Number(run.count.into()),
-            shown: run.count.to_string(),
-        }
-    } else {
-        Fact {
-            value: Value::Date(run.last),
-            shown: String::new(),
-        }
-    }
-}
 
 /// Todas as propriedades pedidas, na mesma ordem. A thread precisa ter ligado o COM. O erro diz que o arquivo não pôde ser lido, o que é diferente de ele não ter a propriedade.
 pub fn read(path: &Path, fields: &[String]) -> io::Result<Vec<Fact>> {

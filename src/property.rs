@@ -13,10 +13,11 @@ mod system;
 
 pub use self::system::read;
 #[cfg(windows)]
-pub use self::system::{all, label, run_fact};
+pub use self::system::{all, label};
 use crate::fold::{cmp_names, folded};
 use crate::kind::{Kind, extension};
 use crate::protocol::{Reader, put_text};
+use crate::runs::Run;
 use crate::search::Order;
 use crate::text::Text;
 use std::cmp::Ordering;
@@ -179,6 +180,33 @@ pub fn is_sum(field: &str) -> bool {
 
 pub fn is_run(field: &str) -> bool {
     [RUNS, LAST_RUN].contains(&field)
+}
+
+/// O que há para mostrar das aberturas. A data vai sem texto, porque quem a escreve é a janela, como nas outras datas dela.
+pub fn run_fact(field: &str, run: Run) -> Fact {
+    if run == Run::default() {
+        // Zero é uma resposta: `aberturas:0` acha o que nunca foi aberto.
+        let is_count = field == RUNS;
+        return Fact {
+            value: if is_count {
+                Value::Number(0.0)
+            } else {
+                Value::None
+            },
+            shown: String::new(),
+        };
+    }
+    if field == RUNS {
+        Fact {
+            value: Value::Number(run.count.into()),
+            shown: run.count.to_string(),
+        }
+    } else {
+        Fact {
+            value: Value::Date(run.last),
+            shown: String::new(),
+        }
+    }
 }
 
 /// O nome para o título da coluna. `None` se for uma do Windows, que só ele sabe dizer.

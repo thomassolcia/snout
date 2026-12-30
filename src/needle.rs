@@ -146,7 +146,8 @@ pub fn cut_letter(raw: &[u8]) -> usize {
 /// Um que passa por uma expressão, com o ponto em que ela está na linha de agora. Num texto grande, `^` e `$` são o começo e o fim de cada linha, e nada passa de uma para a outra.
 struct Careful {
     at: usize,
-    /// Se nada nele fala do começo ou do fim de uma linha.
+    /// Se nada nele fala do começo ou do fim de uma linha. Só o leitor de PDFs do Linux pergunta.
+    #[cfg_attr(not(any(unix, test)), expect(dead_code))]
     is_flat: bool,
     regex: Rc<Regex>,
     memory: Memory,

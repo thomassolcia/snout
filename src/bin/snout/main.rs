@@ -55,7 +55,6 @@ mod reader;
 mod settings;
 #[cfg(windows)]
 mod shell;
-#[cfg(windows)]
 mod sift;
 #[cfg(windows)]
 mod start;

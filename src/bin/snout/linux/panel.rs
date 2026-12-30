@@ -122,12 +122,9 @@ pub struct Panel {
     zoom: u32,
 }
 
-/// Uma linha de exemplo que serve aqui, com a barra daqui. O que depende de letra de disco ou de abrir os arquivos fica de fora.
+/// Uma linha de exemplo que serve aqui, com a barra daqui. O que depende de letra de disco fica de fora.
 fn example(line: &str) -> Option<String> {
-    let is_other = ["c:", "conteúdo:", "content:"]
-        .iter()
-        .any(|word| line.contains(word));
-    (!is_other).then(|| line.replace('\\', "/"))
+    (!line.contains("c:")).then(|| line.replace('\\', "/"))
 }
 
 type Example = (String, &'static str);
@@ -1089,7 +1086,8 @@ mod tests {
             for (line, _) in examples {
                 assert!(!line.contains('\\'), "{line}");
                 let parts = divide(&line, Manners::NONE, &calendar);
-                assert!(parts.wants.is_none() && parts.unclear.is_none(), "{line}");
+                assert_eq!(parts.unclear, None, "{line}");
+                assert!(!parts.has_runs(), "{line}");
                 let query = Query::read_as(&parts.rest, Manners::NONE, &calendar);
                 assert_eq!(query.unclear(), None, "{line}");
             }

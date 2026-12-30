@@ -43,6 +43,11 @@ pub fn has_inside(about: &Metadata) -> bool {
     about.len() > 0
 }
 
+/// Quem não tem leitor neste Windows é olhado por fora, e isso é com o ajudante.
+pub fn can_read(_: &Path) -> bool {
+    true
+}
+
 pub fn open(path: &Path) -> io::Result<File> {
     let mut how = File::options();
     how.read(true).custom_flags(FILE_FLAG_SEQUENTIAL_SCAN);
