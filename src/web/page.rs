@@ -1,6 +1,6 @@
-//! As páginas da busca pelo navegador, e a mesma lista para outros programas.
+//! The pages of the browser search, and the same list for other programs.
 //!
-//! Não há nenhum programa dentro delas: o que se vê sai pronto daqui, e cada clique é outra página.
+//! There is no program inside them: what you see comes out ready from here, and each click is another page.
 
 use super::http::encoded;
 use crate::build::EPOCH;
@@ -15,12 +15,12 @@ use crate::slash::{IS_UNIX, SLASH};
 use crate::text::{Text, plain};
 use std::fmt::Write;
 
-/// O que a pessoa pediu.
+/// What the user asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wish {
     pub text: String,
     pub manners: Manners,
-    /// Contando de 1, na ordem dos filtros da janela. Zero é tudo.
+    /// Counting from 1, in the order of the window's filters. Zero is everything.
     pub filter: usize,
     pub order: Order,
     pub is_descending: bool,
@@ -28,7 +28,7 @@ pub struct Wish {
     pub count: u32,
 }
 
-/// O que foi achado, ou por que não há lista.
+/// What was found, or why there is no list.
 pub struct List {
     pub total: u32,
     pub space: u64,
@@ -44,7 +44,7 @@ pub fn escaped(text: &str) -> String {
             '>' => out += "&gt;",
             '"' => out += "&quot;",
             '\'' => out += "&#39;",
-            // Um nome com letras que invertem a escrita se passaria por outro.
+            // A name with characters that reverse the writing direction would pass for another.
             '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => out.push('\u{fffd}'),
             letter if letter.is_control() => out.push('\u{fffd}'),
             letter => out.push(letter),
@@ -57,14 +57,14 @@ fn frame(t: &Text, title: &str, body: &str) -> String {
     format!(
         "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n\
         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-        <title>{}</title>\n<link rel=\"stylesheet\" href=\"/estilo.css\">\n</head>\n\
+        <title>{}</title>\n<link rel=\"stylesheet\" href=\"/style.css\">\n</head>\n\
         <body>\n{body}</body>\n</html>\n",
         t.web_language,
         escaped(title)
     )
 }
 
-/// Uma página que só diz uma coisa.
+/// A page that only says one thing.
 pub fn note(t: &Text, line: &str) -> String {
     let line = escaped(line);
     let body = format!("<main class=\"aviso\"><h1>Snout</h1><p>{line}</p></main>\n");
@@ -85,7 +85,7 @@ pub fn login(t: &Text, trouble: Option<&str>) -> String {
     frame(t, "Snout", &body)
 }
 
-/// O endereço desta busca com alguma coisa trocada.
+/// The address of this search with something changed.
 fn link(wish: &Wish) -> String {
     let mut out = format!("/?q={}", encoded(&wish.text));
     for manner in wish.manners.each() {
@@ -104,7 +104,7 @@ fn link(wish: &Wish) -> String {
     escaped(&out)
 }
 
-/// O que liga cada jeito de comparar no endereço, por extenso e com uma letra. Também são os do servidor do Everything.
+/// What turns on each way of comparing in the address, spelled out and with one letter. They are also those of Everything's server.
 pub fn manner_name(manner: Manner) -> [&'static str; 2] {
     match manner {
         Manner::Case => ["case", "i"],
@@ -115,7 +115,7 @@ pub fn manner_name(manner: Manner) -> [&'static str; 2] {
     }
 }
 
-/// Os nomes que o servidor do Everything usa.
+/// The names Everything's server uses.
 fn order_name(order: Order) -> &'static str {
     match order {
         Order::Name => "name",
@@ -135,7 +135,7 @@ pub fn order_of(name: &str) -> Option<Order> {
     Order::ALL.into_iter().find(|o| order_name(*o) == name)
 }
 
-/// O título de uma coluna, que ordena por ela. Clicar de novo inverte.
+/// The heading of a column, which sorts by it. Clicking again reverses.
 fn head(t: &Text, wish: &Wish, at: usize, order: Order) -> String {
     let is_this = wish.order == order;
     let usual = matches!(order, Order::Size | Order::Modified);
@@ -156,7 +156,7 @@ fn head(t: &Text, wish: &Wish, at: usize, order: Order) -> String {
     format!("<th class=\"{class}\"{sort}><a href=\"{link}\">{title}{sign}</a></th>")
 }
 
-/// O que aparece no lugar de um nome ou de uma pasta. No Linux quem não tem nome é a raiz.
+/// What shows in place of a name or a folder. On Linux the one with no name is the root.
 fn shown(raw: &[u8]) -> String {
     if IS_UNIX && raw.is_empty() {
         return SLASH.to_string();
@@ -164,7 +164,7 @@ fn shown(raw: &[u8]) -> String {
     String::from_utf8_lossy(raw).into_owned()
 }
 
-/// O endereço do que há dentro de uma pasta. `None` se uma busca não consegue dizer qual é ela: no Linux o nome pode ter aspas, que acabariam com o trecho em que ele está escrito, um asterisco, que valeria por qualquer outro, ou nem ser um texto.
+/// The address of what is inside a folder. `None` if a search can't say which one it is: on Linux the name may have quotes, which would end the stretch it is written in, an asterisk, which would stand for any other, or not even be a text.
 fn inside(wish: &Wish, path: &[u8]) -> Option<String> {
     let is_plain = |path: &str| !path.contains(['"', '*', '?']);
     if IS_UNIX && !str::from_utf8(path).is_ok_and(is_plain) {
@@ -184,14 +184,14 @@ fn line(wish: &Wish, row: &Row) -> String {
     let local = Local::current();
     let (name, folder) = (escaped(&shown(&row.name)), escaped(&shown(&row.folder)));
     let mut out = String::from("<tr><td class=\"nome\">");
-    // Uma pasta mostra o que há dentro dela, e o que não é pasta não abre: daqui não sai arquivo.
+    // A folder shows what is inside it, and what isn't a folder doesn't open: no file goes out from here.
     match inside(wish, &row.path()).filter(|_| row.is_dir) {
         Some(link) => _ = write!(out, "<a href=\"{link}\">{name}</a>"),
         None => out += &name,
     }
     out += "</td><td class=\"pasta\">";
     if !folder.is_empty() {
-        // O caminho comprido é cortado na coluna, e inteiro só com o mouse em cima.
+        // The long path is cut off in the column, and whole only with the mouse over it.
         _ = match inside(wish, &row.folder) {
             Some(link) => write!(out, "<a href=\"{link}\" title=\"{folder}\">{folder}</a>"),
             None => write!(out, "<span title=\"{folder}\">{folder}</span>"),
@@ -206,7 +206,7 @@ fn line(wish: &Wish, row: &Row) -> String {
     out
 }
 
-/// A busca e o que ela achou, ou o aviso de por que não há lista.
+/// The search and what it found, or the notice of why there is no list.
 pub fn search(t: &Text, wish: &Wish, list: Result<&List, &str>, has_lock: bool) -> String {
     let mut body = String::from("<header><form action=\"/\" role=\"search\">\n");
     _ = write!(
@@ -287,7 +287,7 @@ pub fn search(t: &Text, wish: &Wish, list: Result<&List, &str>, has_lock: bool) 
     frame(t, &title, &body)
 }
 
-/// A lista com os nomes e os formatos do servidor do Everything, para o que já conversa com ele: tamanho e data vão como texto, e a data conta de 100 em 100 nanossegundos desde 1601.
+/// The list with the names and formats of Everything's server, for what already talks to it: size and date go as text, and the date counts in steps of 100 nanoseconds since 1601.
 pub fn data(list: &List) -> String {
     let mut out = format!("{{\"totalResults\":{},\"results\":[", list.total);
     for (at, row) in list.rows.iter().enumerate() {
@@ -313,7 +313,7 @@ pub fn trouble(line: &str) -> String {
     format!("{{\"error\":{}}}", json(line, true))
 }
 
-/// O filtro com este número. `None` se ele não existe.
+/// The filter with this number. `None` if it doesn't exist.
 pub fn kind(filter: usize) -> Option<Option<Kind>> {
     match filter {
         0 => Some(None),
@@ -321,7 +321,7 @@ pub fn kind(filter: usize) -> Option<Option<Kind>> {
     }
 }
 
-/// As cores da janela, no claro e no escuro.
+/// The window's colors, in light and dark.
 fn colors(p: &Palette) -> String {
     let all = [
         ("fundo", p.back),
@@ -334,7 +334,7 @@ fn colors(p: &Palette) -> String {
         ("no-botao", p.on_button),
         ("sobre", p.hover),
     ];
-    // Trocar a ordem outra vez a desfaz, e a página escreve o vermelho na frente em qualquer sistema.
+    // Swapping the order again undoes it, and the page writes red first on any system.
     let hex = |color: u32| format!("#{:06x}", rgb(color));
     let all = all.map(|(name, color)| format!("--{name}:{};", hex(color)));
     all.concat()
@@ -345,7 +345,7 @@ pub fn style() -> String {
         ":root{{color-scheme:light dark;{}}}\n@media(prefers-color-scheme:dark){{:root{{{}}}}}\n{}",
         colors(&LIGHT),
         colors(&DARK),
-        include_str!("estilo.css")
+        include_str!("style.css")
     )
 }
 
@@ -387,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn nome_de_arquivo_nao_vira_pagina() {
+    fn file_name_does_not_become_page() {
         for t in BOTH {
             let evil = "\"><script>alert(1)</script>";
             let page = search(t, &wish(evil), Ok(&list()), true);
@@ -401,19 +401,19 @@ mod tests {
     }
 
     #[test]
-    fn so_pasta_leva_a_algum_lugar() {
+    fn only_folders_lead_somewhere() {
         let page = search(BOTH[0], &wish("x"), Ok(&list()), false);
-        // O nome da pasta, e o lugar de cada um dos dois.
+        // The folder name, and the place of each of the two.
         assert_eq!(page.matches("<td class=\"nome\"><a ").count(), 1);
         let inside = format!("\"/?q={}\"", encoded(&way(r#""C:\x\fotos\""#)));
         assert!(page.contains(&inside), "{page}");
         assert!(!page.contains("/sair") && !page.contains("offset=0"));
     }
 
-    /// No Linux um nome aceita quase tudo, e a raiz não tem nome nenhum.
+    /// On Linux a name accepts almost everything, and the root has no name at all.
     #[cfg(any(unix, snout_unix))]
     #[test]
-    fn pasta_do_linux_so_vira_endereco_se_a_busca_a_entende() {
+    fn linux_folder_is_a_link_only_if_search_understands_it() {
         let row = |name: &[u8], folder: &str| Row {
             is_dir: true,
             name: name.into(),
@@ -440,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn paginas_vao_e_voltam_com_a_mesma_busca() {
+    fn pages_go_back_and_forth_with_the_same_search() {
         let at = |first| {
             let wish = Wish {
                 first,
@@ -458,13 +458,13 @@ mod tests {
         assert!(middle.contains(&format!("\"{same}\"")));
         assert!(middle.contains(&format!("{same}&amp;offset=4\"")));
         assert!(!last.contains(BOTH[0].web_next));
-        // A coluna em uso inverte, e as outras começam do jeito de sempre.
+        // The column in use reverses, and the others start the usual way.
         assert!(first.contains("sort=size&amp;ascending=1\">"), "{first}");
         assert!(first.contains("sort=date_modified&amp;ascending=0"));
     }
 
     #[test]
-    fn jeito_de_comparar_segue_nos_enderecos_e_na_busca_seguinte() {
+    fn way_of_comparing_carries_to_links_and_next_search() {
         let manners = Manners::NONE.toggled(Manner::Case).toggled(Manner::Path);
         let wish = Wish {
             manners,
@@ -480,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn dados_saem_como_os_do_everything() {
+    fn data_comes_out_like_everythings() {
         let text = data(&list());
         assert!(text.starts_with("{\"totalResults\":5,\"results\":[{\"type\":\"file\","));
         let path = json(&way(r"C:\x"), true);
@@ -492,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn filtros_e_ordens_tem_numero_e_nome() {
+    fn filters_and_orders_have_number_and_name() {
         assert_eq!(kind(0), Some(None));
         assert_eq!(kind(1), Some(Some(Kind::Folder)));
         assert_eq!(kind(99), None);
@@ -503,10 +503,10 @@ mod tests {
     }
 
     #[test]
-    fn cores_vem_do_tema() {
+    fn colors_come_from_the_theme() {
         let style = style();
         assert!(style.contains("--fundo:#fbf9f5;") && style.contains("--fundo:#1b1a18;"));
-        // Medida e cor escritas na folha seriam as de outro programa.
-        assert!(!include_str!("estilo.css").contains('#'));
+        // Sizes and colors written in the style sheet would be another program's.
+        assert!(!include_str!("style.css").contains('#'));
     }
 }

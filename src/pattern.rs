@@ -1,13 +1,13 @@
-//! Um nome escrito com `*`, que vale por qualquer coisa, e `?`, que vale por uma letra.
+//! A name written with `*`, which stands for anything, and `?`, which stands for one character.
 //!
-//! Nenhum dos dois existe em nome de arquivo no Windows, então não há como confundi-los com o próprio nome.
+//! Neither of them exists in a file name on Windows, so there is no way to confuse them with the name itself.
 
 use std::ops::Range;
 
-/// Precisa casar com o nome inteiro. O modelo e o nome vêm na forma comparável de [`crate::fold`].
+/// Has to match the whole name. The pattern and the name come in the comparable form of [`crate::fold`].
 #[derive(Debug, PartialEq)]
 pub struct Pattern {
-    /// O que há entre os `*`. Sempre tem pelo menos um pedaço, que pode ser vazio.
+    /// What is between the `*`s. There is always at least one piece, which may be empty.
     parts: Vec<Vec<u8>>,
 }
 
@@ -27,14 +27,14 @@ impl Pattern {
         self.walk(name, |_| ()).is_some()
     }
 
-    /// Onde ficou cada pedaço escrito, se o nome casar.
+    /// Where each written piece ended up, if the name matches.
     pub fn places(&self, name: &[u8]) -> Option<Vec<Range<usize>>> {
         let mut out = Vec::new();
         self.walk(name, |place| out.push(place))?;
         Some(out)
     }
 
-    /// O primeiro pedaço fica preso no começo e o último no fim. Os do meio vão para o primeiro lugar em que couberem, porque isso deixa o maior espaço para os seguintes.
+    /// The first piece is held at the start and the last at the end. The middle ones go to the first place they fit, because that leaves the most room for the following ones.
     fn walk(&self, name: &[u8], mut each: impl FnMut(Range<usize>)) -> Option<()> {
         let (first, rest) = self.parts.split_first()?;
         let mut at = end_of(first, name, 0)?;
@@ -55,13 +55,13 @@ impl Pattern {
     }
 }
 
-/// Onde este pedaço acaba, se ele estiver aqui.
+/// Where this piece ends, if it is here.
 fn end_of(part: &[u8], name: &[u8], mut at: usize) -> Option<usize> {
     for byte in part {
         let found = *name.get(at)?;
         at += 1;
         if *byte == b'?' {
-            // O resto dos bytes de uma letra que ocupa mais de um.
+            // The rest of the bytes of a character that takes more than one.
             while name.get(at).is_some_and(|b| b & 0xC0 == 0x80) {
                 at += 1;
             }
@@ -81,7 +81,7 @@ mod tests {
     }
 
     #[test]
-    fn casa_com_o_nome_inteiro() {
+    fn matches_the_whole_name() {
         for (pattern, name) in [
             ("*.jpg", "praia.jpg"),
             ("*.jpg", ".jpg"),
@@ -103,7 +103,7 @@ mod tests {
             ("*本", "日本"),
             ("*?.txt", "本.txt"),
         ] {
-            assert!(matches(pattern, name), "{pattern} em {name}");
+            assert!(matches(pattern, name), "{pattern} in {name}");
         }
         for (pattern, name) in [
             ("*.jpg", "praia.jpg.txt"),
@@ -121,13 +121,13 @@ mod tests {
             ("", "a"),
             ("a", "ab"),
         ] {
-            assert!(!matches(pattern, name), "{pattern} em {name}");
+            assert!(!matches(pattern, name), "{pattern} in {name}");
         }
     }
 
-    /// Confere com a definição escrita do jeito mais curto e mais lento, em todo texto pequeno de poucas letras.
+    /// Checks against the definition written in the shortest and slowest way, on every small text of a few characters.
     #[test]
-    fn concorda_com_a_definicao() {
+    fn agrees_with_the_definition() {
         fn slow(pattern: &[char], name: &[char]) -> bool {
             match (pattern, name) {
                 ([], []) => true,
@@ -162,7 +162,7 @@ mod tests {
             for name in &names {
                 let text: String = name.iter().collect();
                 let is_in = made.matches(text.as_bytes());
-                assert_eq!(is_in, slow(&pattern, name), "{pattern:?} em {text}");
+                assert_eq!(is_in, slow(&pattern, name), "{pattern:?} in {text}");
                 found += is_in as usize;
             }
         }
@@ -170,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn diz_onde_ficou_cada_pedaco() {
+    fn says_where_each_piece_ended_up() {
         let places = |pattern: &str, name: &str| Pattern::new(pattern).places(name.as_bytes());
         assert_eq!(places("*.jpg", "a.jpg"), Some(vec![0..0, 1..5]));
         assert_eq!(places("a*c*", "abcd"), Some(vec![0..1, 2..3, 4..4]));
@@ -178,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn bytes_invalidos_nao_travam() {
+    fn invalid_bytes_do_not_hang() {
         for name in [&[0x80u8, 0x80][..], &[0xE2], &[0xFF, 0x61]] {
             for pattern in ["?", "*?", "??", "*a", "*"] {
                 Pattern::new(pattern).matches(name);

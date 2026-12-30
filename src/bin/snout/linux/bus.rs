@@ -1,4 +1,4 @@
-//! A conversa com os outros programas da pessoa pelo D-Bus: o gerenciador de arquivos, as preferências do sistema e quem lê a tela. Só o que o Snout usa do protocolo está aqui.
+//! The conversation with the user's other programs over D-Bus: the file manager, the system preferences and whatever reads the screen. Only what Snout uses of the protocol is here.
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
@@ -19,7 +19,7 @@ pub enum Value {
     Text(String),
     Path(String),
     Sign(String),
-    /// Uma lista, com o tipo do que há nela, que precisa ser dito mesmo quando está vazia.
+    /// A list, with the type of what is in it, which has to be said even when it is empty.
     List(String, Vec<Value>),
     Group(Vec<Value>),
     Pair(Box<(Value, Value)>),
@@ -48,7 +48,7 @@ pub fn pair(name: impl Into<Value>, value: impl Into<Value>) -> Value {
     Pair(Box::new((name.into(), value.into())))
 }
 
-/// Um dicionário de textos para valores de qualquer tipo, que é como quase todo mundo passa opções.
+/// A dictionary from texts to values of any type, which is how almost everyone passes options.
 pub fn options<const N: usize>(all: [(&str, Value); N]) -> Value {
     let all = all.into_iter().map(|(name, value)| pair(name, any(value)));
     List("{sv}".to_owned(), all.collect())
@@ -90,7 +90,7 @@ impl Value {
         }
     }
 
-    /// O valor com este nome num dicionário.
+    /// The value with this name in a dictionary.
     pub fn get(&self, name: &str) -> Option<&Self> {
         self.list().iter().find_map(|item| match item {
             Pair(pair) if pair.0.text() == Some(name) => Some(&pair.1),
@@ -98,7 +98,7 @@ impl Value {
         })
     }
 
-    /// O tipo dele, para uma lista dizer o que há nela.
+    /// Its type, so a list can say what is in it.
     pub fn kind(&self) -> String {
         let mut out = String::new();
         self.sign(&mut out);
@@ -150,7 +150,7 @@ impl Value {
             Wide(n) => put(out, 8, &n.to_ne_bytes()),
             Real(n) => put(out, 8, &n.to_ne_bytes()),
             Text(text) | Path(text) => {
-                // Um zero no meio acabaria com a conversa toda.
+                // A zero in the middle would end the whole conversation.
                 let text = text.split('\0').next().unwrap_or_default();
                 put(out, 4, &(text.len() as u32).to_ne_bytes());
                 out.extend(text.as_bytes());
@@ -198,7 +198,7 @@ fn put(out: &mut Vec<u8>, side: usize, raw: &[u8]) {
     out.extend(raw);
 }
 
-/// Em que múltiplo cada tipo começa.
+/// At which multiple each type starts.
 fn side(kind: Option<u8>) -> usize {
     match kind {
         Some(b'y' | b'g' | b'v') => 1,
@@ -211,7 +211,7 @@ fn side(kind: Option<u8>) -> usize {
 struct Reader<'a> {
     raw: &'a [u8],
     at: usize,
-    /// Quantas coisas uma dentro da outra ainda se aceitam.
+    /// How many things one inside another are still accepted.
     depth: u32,
 }
 
@@ -233,7 +233,7 @@ impl Reader<'_> {
         Some(text)
     }
 
-    /// Lê um valor do tipo que está no começo de `kinds`, e tira esse tipo dali.
+    /// Reads a value of the type at the start of `kinds`, and takes that type off it.
     fn value(&mut self, kinds: &mut &[u8]) -> Option<Value> {
         self.depth = self.depth.checked_sub(1)?;
         let (kind, rest) = kinds.split_first()?;
@@ -244,7 +244,7 @@ impl Reader<'_> {
             b'n' => Short(i16::from_ne_bytes(self.array()?)),
             b'q' => Word(u16::from_ne_bytes(self.array()?)),
             b'i' => Int(i32::from_ne_bytes(self.array()?)),
-            // Um arquivo aberto vem como a posição dele numa lista, que não usamos.
+            // An open file comes as its position in a list, which we do not use.
             b'u' | b'h' => Uint(u32::from_ne_bytes(self.array()?)),
             b'x' => Long(i64::from_ne_bytes(self.array()?)),
             b't' => Wide(u64::from_ne_bytes(self.array()?)),
@@ -313,7 +313,7 @@ impl Reader<'_> {
     }
 }
 
-/// O tamanho do primeiro tipo inteiro, como `a{sv}` em `a{sv}u`.
+/// The length of the first whole type, such as `a{sv}` in `a{sv}u`.
 fn one(kinds: &[u8]) -> Option<usize> {
     let mut depth = 0;
     for (at, kind) in kinds.iter().enumerate() {
@@ -343,7 +343,7 @@ pub enum Kind {
 pub struct Message {
     pub kind: Kind,
     pub serial: u32,
-    /// O pedido a que esta mensagem responde.
+    /// The request this message answers.
     pub to: u32,
     pub path: String,
     pub interface: String,
@@ -358,7 +358,7 @@ impl Message {
         self.body.get(at).and_then(Value::text).unwrap_or_default()
     }
 
-    /// `None` se o que chegou não segue o protocolo ou veio na ordem de bytes de outra máquina.
+    /// `None` if what arrived does not follow the protocol or came in another machine's byte order.
     fn read(raw: &[u8]) -> Option<Self> {
         let native = if cfg!(target_endian = "little") {
             b'l'
@@ -406,14 +406,14 @@ impl Message {
     }
 }
 
-/// O tamanho da mensagem inteira, assim que o começo dela chega.
+/// The size of the whole message, as soon as its start arrives.
 fn size(raw: &[u8]) -> Option<usize> {
     let word = |at: usize| Some(u32::from_ne_bytes(raw.get(at..at + 4)?.try_into().unwrap()));
     let fields = 16 + word(12)? as usize;
     Some(fields.next_multiple_of(8) + word(4)? as usize)
 }
 
-/// Uma mensagem maior que isto não é para nós.
+/// A message larger than this is not for us.
 const MOST: usize = 16 << 20;
 
 pub struct Bus {
@@ -422,7 +422,7 @@ pub struct Bus {
     last: u32,
     is_in: bool,
     is_gentle: bool,
-    /// O endereço que o barramento deu a esta conexão, como `:1.20`. Vazio até ele contar.
+    /// The address the bus gave this connection, such as `:1.20`. Empty until it tells.
     pub address: String,
 }
 
@@ -433,7 +433,7 @@ const DBUS: (&str, &str, &str) = (
 );
 
 impl Bus {
-    /// O da sessão da pessoa.
+    /// The one of the user's session.
     pub fn session() -> io::Result<Self> {
         let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").ok();
         let address = address.filter(|a| !a.is_empty()).or_else(|| {
@@ -448,10 +448,10 @@ impl Bus {
             .split(';')
             .find_map(|one| connect(one).ok())
             .ok_or(ErrorKind::NotConnected)?;
-        // SAFETY: a chamada só responde quem está usando o programa.
+        // SAFETY: the call only says who is using the program.
         let user = unsafe { libc::getuid() }.to_string();
         let user: String = user.bytes().map(|byte| format!("{byte:02x}")).collect();
-        // As duas linhas vão juntas, sem esperar a resposta da primeira, como o systemd também faz.
+        // The two lines go together, without waiting for the answer to the first, as systemd also does.
         socket.write_all(format!("\0AUTH EXTERNAL {user}\r\nBEGIN\r\n").as_bytes())?;
         let mut bus = Self {
             socket,
@@ -465,7 +465,7 @@ impl Bus {
         Ok(bus)
     }
 
-    /// Uma conversa com quem segura a outra ponta, sem barramento no meio.
+    /// A conversation with whoever holds the other end, with no bus in between.
     #[cfg(test)]
     pub fn pipe() -> (Self, UnixStream) {
         let (socket, other) = UnixStream::pair().unwrap();
@@ -497,7 +497,7 @@ impl Bus {
             field(1, Path(path.to_owned()));
         }
         for (code, text) in [(2, interface), (3, member), (6, target)] {
-            // O nome de um erro vai num campo só dele.
+            // The name of an error goes in a field of its own.
             if !text.is_empty() {
                 field(
                     if kind == Kind::Error && code == 3 {
@@ -536,7 +536,7 @@ impl Bus {
         Ok(self.last)
     }
 
-    /// Faz um pedido. A resposta chega depois, em `read`, com este número.
+    /// Makes a request. The answer arrives later, in `read`, with this number.
     pub fn call(
         &mut self,
         (target, path, interface): (&str, &str, &str),
@@ -546,7 +546,7 @@ impl Bus {
         self.send(Kind::Call, 0, [target, path, interface, member], body)
     }
 
-    /// O mesmo, mas sem pedir ao sistema que ligue quem não está no ar.
+    /// The same, but without asking the system to start whoever is not running.
     pub fn ask(
         &mut self,
         place: (&str, &str, &str),
@@ -586,23 +586,23 @@ impl Bus {
         Ok(())
     }
 
-    /// Pede para receber os avisos que seguem esta regra.
+    /// Asks to receive the signals that follow this rule.
     pub fn follow(&mut self, rule: &str) -> io::Result<()> {
         self.call(DBUS, "AddMatch", vec![rule.into()])?;
         Ok(())
     }
 
-    /// Pede um nome, para os outros nos acharem por ele. `how` diz se dá para tomá-lo de outro, e zero é entrar na fila.
+    /// Asks for a name, so others can find us by it. `how` says whether it may be taken from another, and zero is joining the queue.
     pub fn own(&mut self, name: &str, how: u32) -> io::Result<u32> {
         self.call(DBUS, "RequestName", vec![name.into(), Uint(how)])
     }
 
-    /// Devolve um nome.
+    /// Gives a name back.
     pub fn disown(&mut self, name: &str) -> io::Result<u32> {
         self.call(DBUS, "ReleaseName", vec![name.into()])
     }
 
-    /// Lê o que já chegou. Só espera se não houver nada.
+    /// Reads what has already arrived. Only waits if there is nothing.
     pub fn read(&mut self) -> io::Result<Vec<Message>> {
         let mut bytes = [0; 8192];
         match self.socket.read(&mut bytes) {
@@ -633,7 +633,7 @@ impl Bus {
             if self.input.len() < len {
                 break;
             }
-            // Uma mensagem que não se entende é de outro, e as seguintes continuam valendo.
+            // A message that is not understood is someone else's, and the following ones still count.
             let message = Message::read(&self.input[..len]);
             if let Some(one) = &message
                 && one.member == "NameAcquired"
@@ -665,7 +665,7 @@ fn connect(address: &str) -> io::Result<UnixStream> {
     Err(ErrorKind::Unsupported.into())
 }
 
-/// Num endereço, os sinais vêm em hexadecimal, como numa página da internet.
+/// In an address, the symbols come in hexadecimal, as on a web page.
 fn plain(text: &str) -> String {
     let mut out = Vec::new();
     let mut rest = text.as_bytes();
@@ -709,7 +709,7 @@ mod tests {
     }
 
     #[test]
-    fn o_que_vai_volta_igual() {
+    fn what_goes_out_comes_back_the_same() {
         let (mut bus, other) = Bus::pipe();
         let serial = bus.call(("a.b", "/c", "d.e"), "F", sample()).unwrap();
         let mut end = Bus::over(other);
@@ -727,9 +727,9 @@ mod tests {
         assert_eq!(all[0].body[4].get("um").and_then(Value::uint), Some(1));
     }
 
-    /// O que chega é de outro programa, e não pode derrubar a janela.
+    /// What arrives is from another program, and must not crash the window.
     #[test]
-    fn mensagem_estragada_nao_derruba() {
+    fn broken_message_does_not_crash() {
         let (mut bus, mut other) = Bus::pipe();
         bus.call(("a.b", "/c", "d.e"), "F", sample()).unwrap();
         let mut raw = vec![0; 4096];
@@ -749,7 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn mensagem_pela_metade_espera_o_resto() {
+    fn half_a_message_waits_for_the_rest() {
         let (mut bus, mut other) = Bus::pipe();
         bus.is_in = false;
         let (mut from, mut to) = Bus::pipe();
@@ -768,13 +768,13 @@ mod tests {
     }
 
     #[test]
-    fn endereco_com_sinais_vira_caminho() {
+    fn address_with_symbols_becomes_a_path() {
         assert_eq!(plain("/run/a%20b%2fc%"), "/run/a b/c%");
         assert!(connect("tcp:host=a").is_err());
     }
 
     #[test]
-    fn um_tipo_por_vez() {
+    fn one_type_at_a_time() {
         for (kinds, len) in [("s", 1), ("a{sv}u", 5), ("(ia(ss))s", 8), ("aas", 3)] {
             assert_eq!(one(kinds.as_bytes()), Some(len), "{kinds}");
         }

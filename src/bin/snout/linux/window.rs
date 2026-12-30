@@ -1,4 +1,4 @@
-//! O que a janela sabe e o que cada notícia muda nela. O que ela quer do sistema sai como uma lista de pedidos, e por isso tudo aqui funciona também sem tela nenhuma, que é como os testes a usam.
+//! What the window knows and what each piece of news changes in it. What it wants from the system comes out as a list of requests, and so everything here also works with no screen at all, which is how the tests use it.
 
 mod combo;
 mod display;
@@ -97,86 +97,86 @@ use std::time::{Duration, Instant};
 use tuck::Tuck;
 pub use web::Site;
 
-/// Quanto esperar pelas linhas que vão aparecer, para a rolagem não piscar em branco.
+/// How long to wait for the lines about to show, so that scrolling doesn't flash blank.
 const PATIENCE: Duration = Duration::from_millis(15);
-/// Quanto esperar pelos itens escolhidos.
+/// How long to wait for the selected items.
 const WAIT: Duration = Duration::from_secs(5);
-/// Mais itens que isto de uma vez só não é trabalho para uma janela de busca, e os nomes deles encheriam a memória.
+/// More items than this at once isn't a job for a search window, and their names would fill up memory.
 const MOST: u32 = 50_000;
 const BLINK: Duration = Duration::from_millis(530);
-/// Depois deste tempo sem ninguém escrever o cursor fica parado, e o programa dorme de verdade.
+/// After this long with nobody typing the caret stops, and the program really sleeps.
 const BLINKS: Duration = Duration::from_secs(10);
-/// Quanto tempo um aviso fica no rodapé.
+/// How long a notice stays in the status bar.
 const SAID_FOR: Duration = Duration::from_secs(6);
-/// Quanto o mouse precisa parar numa linha para o submenu dela abrir. Sem isso não daria para ir até ele na diagonal.
+/// How long the mouse has to rest on a line for its submenu to open. Without this there would be no way to reach it diagonally.
 const LINGER: Duration = Duration::from_millis(220);
-/// O tempo para o ambiente pôr a janela na frente depois de receber a senha.
+/// The time for the desktop to put the window in front after getting the pass.
 const RISE: Duration = Duration::from_millis(250);
 const DOUBLE: Duration = Duration::from_millis(400);
 
-/// O que a janela pede ao sistema.
+/// What the window asks of the system.
 #[derive(Debug, PartialEq)]
 pub enum Wish {
     Title(String),
     Cursor(Cursor),
     Act(Deed),
-    /// Abre um menu, em medidas de uma tela a 100%.
+    /// Opens a menu, in the measures of a screen at 100%.
     Open(Area, Side, (i32, i32)),
     Close(usize),
     Copy(Clip),
-    /// Leva os arquivos com o mouse, e o desenho que vai junto.
+    /// Drags the files with the mouse, and the drawing that goes along.
     Drag(Clip, Tag),
     Paste,
-    /// Exclui, e o segundo diz se é de vez.
+    /// Deletes, and the second says whether it is for good.
     Away(Vec<Row>, bool),
-    /// Copia ou move, contando quanto falta.
+    /// Copies or moves, counting how much is left.
     Carry(Job, Arc<Meter>),
-    /// Põe a janela na frente das outras, com a senha do ambiente para isso.
+    /// Puts the window in front of the others, with the desktop's pass for that.
     Rise(Option<String>),
-    /// Troca o que há fora da janela: o ícone e a tecla.
+    /// Changes what there is outside the window: the icon and the key.
     Outside(Swap),
-    /// Abre quem espera a tecla e mostra o ícone.
+    /// Starts the process that waits for the key and shows the icon.
     Wake,
-    /// Tira a janela da tela sem fechá-la.
+    /// Takes the window off the screen without closing it.
     Hide((i32, i32)),
-    /// Pergunta ao serviço o que mudou por último.
+    /// Asks the service what changed last.
     Latest(Question),
-    /// Pergunta ao serviço como os discos estão, e pede ao administrador que mude isso.
+    /// Asks the service how the disks are, and asks the administrator to change that.
     Drives,
     Alter(Alter),
-    /// Passar a atender o navegador desta maneira, com a senha nova se há uma.
+    /// Start serving the browser this way, with the new password if there is one.
     Serve(Config, String),
-    /// Abrir esta lista guardada noutra janela.
+    /// Open this saved list in another window.
     List(PathBuf),
 }
 
-/// Quem recebe as teclas.
+/// Who gets the keys.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Focus {
-    /// A tira das abas.
+    /// The strip of tabs.
     Tabs,
     Field,
     Filters,
-    /// A árvore de pastas.
+    /// The folder tree.
     Folders,
     List,
-    /// O texto do painel de visualização.
+    /// The text of the preview pane.
     Pane,
 }
 
-/// O que há debaixo do mouse.
+/// What is under the mouse.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Spot {
     #[default]
     Nothing,
     Edge(u32),
-    /// A moldura, que leva a janela junto quando é arrastada.
+    /// The frame, which takes the window along when it is dragged.
     Frame,
     Least,
     Most,
     Close,
     Bar(usize),
-    /// Uma aba, o botão que a fecha e o que abre outra.
+    /// A tab, the button that closes it and the one that opens another.
     Tab(usize),
     TabClose(usize),
     Plus,
@@ -186,36 +186,36 @@ pub enum Spot {
     Filter(usize),
     More,
     Column(usize),
-    /// A divisa à direita de uma coluna.
+    /// The divider to the right of a column.
     Split(usize),
     Row(u32),
-    /// Uma pasta da árvore, a seta que a abre, a borda que muda a largura da árvore, por onde ela rola e o resto.
+    /// A folder of the tree, the arrow that opens it, the edge that changes the tree's width, where it scrolls and the rest.
     Branch(usize),
     Twig(usize),
     TreeGrip,
     TreeTrack,
     Ground,
-    /// Uma busca sugerida.
+    /// A suggested search.
     Hint(usize),
-    /// A caixa em que um nome é trocado.
+    /// The box where a name is changed.
     Name,
-    /// A parte da lista sem nenhum item.
+    /// The part of the list with no items.
     Blank,
     Track,
     Slide,
-    /// A borda do painel de visualização, que muda a largura dele, o texto que há nele, por onde esse texto rola e o resto.
+    /// The edge of the preview pane, which changes its width, the text in it, where that text scrolls and the rest.
     Grip,
     Page,
     Rail,
     Pane,
     Panel(usize),
-    /// O painel, fora dos botões dele.
+    /// The pane, outside its buttons.
     Sheet,
-    /// O que está atrás de um painel.
+    /// What is behind a dialog.
     Behind,
 }
 
-/// De onde os menus abertos saíram.
+/// Where the open menus came out from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Source {
     Bar(usize),
@@ -223,7 +223,7 @@ enum Source {
     Other,
 }
 
-/// Um clique, para saber se o próximo é o segundo ou o terceiro.
+/// A click, to know whether the next one is the second or the third.
 struct Click {
     at: Instant,
     spot: Spot,
@@ -233,51 +233,51 @@ struct Click {
 pub struct Window {
     pub post: Post,
     client: Client,
-    /// Por onde quem trabalha fora da janela fala com o serviço.
+    /// Where whoever works outside the window talks to the service.
     pub pipe: String,
-    /// A lista guardada que esta janela mostra, se ela não for a da busca no computador.
+    /// The saved list this window shows, if it isn't that of the search on the computer.
     saved: Option<Listed>,
-    /// Onde ficam as preferências.
+    /// Where the preferences are.
     home: String,
     pub letters: RefCell<Letters>,
     keys: Keys,
     pub settings: Settings,
-    /// Estes valem para todas as janelas, e não só para a próxima.
+    /// These hold for all windows, and not only for the next one.
     pub tastes: Tastes,
     strokes: Strokes,
     pub extras: Extras,
     pub theme: Theme,
     pub desk: Option<Desk>,
-    /// Onde está quem lê a tela para a pessoa, se há alguém.
+    /// Where the one who reads the screen to the user is, if there is someone.
     pub reader: Option<String>,
-    /// O que foi feito e que só um leitor de tela precisa dizer.
+    /// What was done and that only a screen reader needs to say.
     done: Option<(&'static str, Instant)>,
-    /// Quanto a tela amplia, em 120 avos.
+    /// How much the screen scales, in 120ths.
     pub zoom: u32,
-    /// Sem contar a ampliação.
+    /// Not counting the scaling.
     pub size: (i32, i32),
-    /// Se já se sabe o tamanho que o sistema deu à janela.
+    /// Whether the size the system gave the window is known yet.
     pub is_ready: bool,
     pub is_active: bool,
     pub is_wide: bool,
     pub is_full: bool,
-    /// Se ela fica na frente das outras, ou nada onde um programa não pode pedir isso.
+    /// Whether it stays in front of the others, or nothing where a program can't ask for that.
     pub is_on_top: Option<bool>,
     pub is_framed: bool,
     pub is_over: bool,
-    /// Se ela está fora da tela, à espera de quem a chame.
+    /// Whether it is off the screen, waiting for someone to call it.
     tuck: Tuck,
     pub is_dirty: bool,
     pub wishes: VecDeque<Wish>,
 
     pub field: Field,
     typed: Instant,
-    /// O que estava escrito na última busca.
+    /// What was written in the last search.
     asked: String,
     pub kind: Option<Kind>,
     parts: Parts,
     inside: Inside,
-    /// O número da última pergunta sobre o que mudou.
+    /// The number of the last question about what changed.
     latest: u64,
     pub query: Query,
     without: Vec<String>,
@@ -288,22 +288,22 @@ pub struct Window {
 
     pub view: Arc<View>,
     serial: u64,
-    /// A última busca que não pediu nada, e que por isso não mostra nada para quem prefere assim.
+    /// The last search that asked for nothing, and so shows nothing to whoever prefers it that way.
     unseen: u64,
-    /// Quanto a lista já rolou, em pontos, para baixo e para o lado.
+    /// How far the list has scrolled, in pixels, down and sideways.
     pub top: f64,
     pub left: i32,
-    /// A largura de todas as colunas juntas.
+    /// The width of all the columns together.
     pub whole: i32,
     pub choice: Choice,
     pub naming: Option<Naming>,
-    /// De onde vêm as miniaturas, se a pessoa tem uma pasta onde guardá-las.
+    /// Where the thumbnails come from, if the user has a folder to keep them in.
     pub pictures: Option<Arc<Pictures>>,
-    /// As da grade, só enquanto ela está na tela.
+    /// Those of the grid, only while it is on screen.
     thumbs: Option<Thumbs<Picture>>,
     pub tip: Option<Tip>,
     pub pane: Pane,
-    /// A árvore, só enquanto ela está aberta.
+    /// The tree, only while it is open.
     folders: Option<Folders>,
     said: Option<(String, Instant)>,
 
@@ -314,37 +314,37 @@ pub struct Window {
     mouse: (f32, f32),
     over: Option<Layer>,
     cursor: Option<Cursor>,
-    /// Onde, dentro do que se arrasta, o mouse o pegou.
+    /// Where, inside what is dragged, the mouse grabbed it.
     grab: f32,
     click: Option<Click>,
-    /// O que se arrasta na lista, desde que o botão desceu.
+    /// What is being dragged in the list, since the button went down.
     pull: Option<Pull>,
     held: Held,
     repeat: Option<(u32, Instant)>,
-    /// Até quando esperar que o ambiente ponha a janela na frente.
+    /// Until when to wait for the desktop to put the window in front.
     rising: Option<Instant>,
     pace: (u32, u32),
-    /// O Alt foi apertado e nada mais, o que leva aos menus quando ele é solto.
+    /// Alt was pressed and nothing else, which leads to the menus when it is released.
     is_alt_alone: bool,
-    /// O título em que o teclado está, sem nenhum menu aberto.
+    /// The menu title the keyboard is on, with no menu open.
     title_at: Option<usize>,
 
     pub menus: Vec<Popup>,
-    /// Os menus que precisam ser desenhados.
+    /// The menus that need to be drawn.
     pub stale: Vec<bool>,
-    /// Quantos já foram abertos.
+    /// How many have been opened.
     opened: u32,
     source: Source,
     has_menu_keys: bool,
     linger: Option<(Instant, Layer)>,
-    /// Quando refazer uma lista grande, depois da última letra.
+    /// When to redo a large list, after the last letter.
     recheck: Option<Instant>,
     pub panel: Option<Panel>,
-    /// As telas que esperam a da frente fechar.
+    /// The dialogs waiting for the front one to close.
     under: Vec<Panel>,
     hints: Hints,
     carrying: Option<Carrying>,
-    /// A última pasta que a pessoa escolheu, de onde a próxima escolha começa. A das listas exportadas não tem a ver com a das cópias.
+    /// The last folder the user picked, where the next choice starts. That of exported lists has nothing to do with that of copies.
     last_folder: Option<PathBuf>,
     list_folder: Option<PathBuf>,
     leaving: Option<Arc<Leaving>>,
@@ -355,7 +355,7 @@ impl State for Window {
         let settings = &self.settings;
         match command {
             _ if !self.suits(command) => (false, false),
-            // Da raiz não se muda nada.
+            // Nothing is changed about the root.
             Command::Act(Action::Rename | Action::Cut | Action::Delete | Action::Erase) => {
                 let can = self.one().is_none_or(actions::can_change);
                 (can && !self.choice.is_empty(), false)
@@ -408,7 +408,7 @@ impl State for Window {
                 let extra = self.extras.order.as_ref().map(|order| order.1);
                 (true, extra.unwrap_or(settings.is_descending) == is_down)
             }
-            // A grade não tem colunas.
+            // The grid has no columns.
             Command::Show(column) => (!self.is_grid(), self.is_shown(column)),
             Command::MoreColumns => (!self.is_grid(), false),
             Command::As(look) => (true, settings.look == look),
@@ -461,7 +461,7 @@ impl State for Window {
 }
 
 impl Window {
-    /// Já sai com a primeira busca pedida, para a resposta chegar enquanto a janela abre.
+    /// Already comes out with the first search asked for, so the answer arrives while the window opens.
     pub fn new(client: Client, post: Post, home: String, settings: Settings) -> io::Result<Self> {
         let mut this = Self {
             post,
@@ -555,32 +555,32 @@ impl Window {
         Ok(this)
     }
 
-    // A busca.
+    // The search.
 
     fn search(&mut self) {
         self.said = None;
         let text = self.field.text.clone();
         if self.asked != text {
-            // O resultado que está na tela ainda é o do texto anterior.
+            // The result on screen is still that of the previous text.
             let left = self.trail.typed(&text, self.has_results(), Instant::now());
             self.remember(left);
             self.asked.clone_from(&text);
             self.wishes.push_back(Wish::Title(self.caption()));
         }
         self.check_star();
-        // Outra janela pode ter mudado a lista. A que não deu para ler não solta as pastas que já estavam de fora.
-        // Uma lista guardada mostra tudo o que há nela.
+        // Another window may have changed the list. One that couldn't be read doesn't release the folders that were already left out.
+        // A saved list shows everything in it.
         if self.saved.is_some() {
             self.without.clear();
         } else if let Ok(without) = lists::excluded(&self.home) {
             self.without = without;
         }
-        // Quem estava lendo os arquivos da busca anterior para aqui.
+        // Whoever was reading the files of the previous search stops here.
         self.inside = Inside::default();
         let manners = self.settings.manners;
         let habits = Habits::current();
         self.parts = divide(&text, manners, &Calendar::now(habits));
-        // Pela propriedade quem ordena é o ajudante, em cima de uma lista que o serviço dá por nome.
+        // When sorting by a property the helper does the sorting, on top of a list the service gives by name.
         let by_fact = self.extras.order.is_some();
         let (order, descending) = if by_fact {
             (Order::Name, false)
@@ -603,7 +603,7 @@ impl Window {
         if is_blank && self.tastes.has(Taste::HideAll) {
             self.unseen = self.serial;
         }
-        // A lista que está na tela já não é a resposta, e o que se arrasta nela não vale mais.
+        // The list on screen is no longer the answer, and what is being dragged in it no longer counts.
         self.pull = None;
         self.is_dirty = true;
         self.follow_folders();
@@ -617,20 +617,20 @@ impl Window {
         }
     }
 
-    /// Se o que está na tela é o resultado do que está no campo, e não está vazio.
+    /// Whether what is on screen is the result of what is in the field, and it isn't empty.
     fn has_results(&self) -> bool {
         let view = &self.view;
         view.status == Status::Ready && view.serial == self.serial && view.total > 0
     }
 
-    /// Troca o texto do campo, com o cursor no fim, e busca.
+    /// Changes the text of the field, with the caret at the end, and searches.
     fn write(&mut self, text: &str) {
         self.field.write(text);
         self.focus = Focus::Field;
         self.wrote();
     }
 
-    /// O campo mudou, ou o cursor dele andou.
+    /// The field changed, or its caret moved.
     fn wrote(&mut self) {
         self.typed = Instant::now();
         self.slide_field();
@@ -674,7 +674,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Chegou resposta do serviço.
+    /// An answer arrived from the service.
     pub fn arrived(&mut self) {
         self.extras.heard();
         if self.naming.is_some() {
@@ -684,12 +684,12 @@ impl Window {
         let old = self.view.clone();
         let is_new = old.serial != view.serial;
         self.look_into(&view);
-        // O rodapé anda com a leitura, mesmo quando a lista ainda é a mesma.
+        // The status bar moves along with the reading, even when the list is still the same.
         self.is_dirty = true;
         if self.choice.is_early(&old, &view) {
             return;
         }
-        // Uma busca que não deu para entender não mostra nada: o rodapé diria um número que não responde ao que se pediu.
+        // A search that couldn't be understood shows nothing: the status bar would give a number that doesn't answer what was asked.
         self.view = if self.parts.unclear.is_some() || view.serial <= self.unseen {
             Arc::new(view.emptied())
         } else {
@@ -717,7 +717,7 @@ impl Window {
         self.hold();
     }
 
-    /// Segura a rolagem dentro da lista.
+    /// Holds the scrolling inside the list.
     pub fn hold(&mut self) {
         let whole = self.places.flow.whole(self.view.total);
         let most = (whole - f64::from(self.places.list.h)).max(0.0);
@@ -725,7 +725,7 @@ impl Window {
         self.place_name();
     }
 
-    /// Pede as linhas que vão aparecer, se ainda não estão aqui.
+    /// Asks for the lines about to show, if they aren't here yet.
     pub fn need(&mut self) {
         let seen = self.places.flow.visible(self.top, self.places.list.h);
         self.fetch(seen);
@@ -740,13 +740,13 @@ impl Window {
             return;
         }
         let view = self.client.rows(range, PATIENCE);
-        // Outra lista entra pela porta de sempre, que cuida da escolha.
+        // Another list comes in through the usual door, which takes care of the selection.
         if view.serial == self.view.serial && view.list == self.view.list {
             self.view = view;
         }
     }
 
-    /// Por que a lista está vazia.
+    /// Why the list is empty.
     pub fn explanation(&self) -> String {
         let t = text();
         let not_understood = |term: &str| t.unclear.replace('#', "F1").replace('*', term);
@@ -776,7 +776,7 @@ impl Window {
         }
     }
 
-    /// O que o rodapé diz.
+    /// What the status bar says.
     pub fn note(&self) -> String {
         if let Some((line, _)) = &self.said {
             return line.clone();
@@ -802,7 +802,7 @@ impl Window {
         }
     }
 
-    /// Se a lista está vazia só porque ninguém escreveu nada.
+    /// Whether the list is empty only because nobody typed anything.
     fn is_idle(&self) -> bool {
         self.view.serial <= self.unseen
     }
@@ -816,7 +816,7 @@ impl Window {
         self.nest(Panel::tell(title, body));
     }
 
-    /// Abre uma tela por cima da que estiver aberta, que volta quando ela fechar.
+    /// Opens a dialog on top of the one that is open, which comes back when this one closes.
     fn nest(&mut self, panel: Panel) {
         self.under.extend(self.panel.take());
         self.show_panel(panel);
@@ -827,13 +827,13 @@ impl Window {
         self.panel = Some(panel);
         self.hover = Spot::Nothing;
         self.is_dirty = true;
-        // Uma tecla ou o leitor de tela podem chegar antes do primeiro desenho.
+        // A key or the screen reader may arrive before the first drawing.
         self.place();
     }
 
-    // A escolha.
+    // The selection.
 
-    /// Conta ao serviço o que a pessoa acabou de escolher.
+    /// Tells the service what the user just selected.
     fn settle(&mut self) {
         if !std::mem::take(&mut self.choice.is_new) {
             return;
@@ -851,20 +851,20 @@ impl Window {
         self.choice.revision = self.client.choose(serial, list, self.choice.now.clone());
     }
 
-    /// O item escolhido, se for um só, mesmo que esteja longe do pedaço da lista que a tela mostra.
+    /// The selected item, if there is only one, even if it is far from the part of the list the screen shows.
     fn only(&mut self) -> Option<(u32, Row)> {
         let at = self.choice.now.items.only()?;
         self.fetch(at..at + 1);
         Some((at, self.view.row(at)?.clone()))
     }
 
-    /// O item escolhido, se for um só e já se souber qual é.
+    /// The selected item, if there is only one and it is already known which.
     fn one(&self) -> Option<&Row> {
         let (at, row) = self.choice.only.as_ref()?;
         (self.choice.now.items.only() == Some(*at)).then_some(row)
     }
 
-    /// Os itens escolhidos, inteiros. Os que sumiram do disco ficam de fora. Sem nenhum, diz por quê.
+    /// The selected items, whole. Those that vanished from the disk are left out. With none, says why.
     fn chosen_rows(&mut self) -> Option<Vec<Row>> {
         let items = &self.choice.now.items;
         if let Some((at, row)) = &self.choice.only
@@ -889,7 +889,7 @@ impl Window {
         rows
     }
 
-    /// Rola o necessário para um item aparecer inteiro.
+    /// Scrolls as much as needed for an item to show whole.
     fn reveal(&mut self, at: u32) {
         let (flow, high) = (self.places.flow, f64::from(self.places.list.h));
         let row = f64::from(flow.high);
@@ -905,7 +905,7 @@ impl Window {
         self.walk_to(to);
     }
 
-    /// Anda `by` fileiras, que nos detalhes são linhas.
+    /// Moves by `by` rows, which in the details view are lines.
     fn climb(&mut self, by: i64) {
         let flow = self.places.flow;
         if let Some(to) = flow.step(self.choice.now.focus, by, self.view.total) {
@@ -919,10 +919,10 @@ impl Window {
         self.settle();
     }
 
-    // Os comandos.
+    // The commands.
 
     fn act(&mut self, action: Action) {
-        // Um só é renomeado na própria lista.
+        // A single one is renamed in the list itself.
         if action == Action::Rename && self.choice.now.items.len() < 2 {
             return self.start_naming();
         }
@@ -938,7 +938,7 @@ impl Window {
         }
     }
 
-    /// Faz, já sem perguntar.
+    /// Does it, without asking anymore.
     fn go(&mut self, action: Action, rows: Vec<Row>) {
         let search = self.trail.used();
         self.remember(search);
@@ -948,21 +948,21 @@ impl Window {
         self.carry_out(action, rows);
     }
 
-    /// Conta mais uma abertura de cada um. Não conseguir guardar a conta não é motivo para não abrir.
+    /// Counts one more opening for each. Failing to save the count is no reason not to open.
     fn count_runs(&mut self, rows: &[Row]) {
         let paths: Vec<_> = rows.iter().map(Row::path).collect();
         _ = runs::add(&self.home, paths.iter().map(|path| &path[..]));
         self.follow_runs();
     }
 
-    /// Diz no rodapé quando uma escolha não ficou guardada.
+    /// Says in the status bar when a choice wasn't saved.
     fn tried(&mut self, result: io::Result<()>) {
         if result.is_err() {
             self.say(text().failed.to_owned());
         }
     }
 
-    /// O mesmo com um item que não veio da busca, e que por isso não diz nada dela.
+    /// The same with an item that didn't come from the search, and so says nothing about it.
     fn carry_out(&mut self, action: Action, rows: Vec<Row>) {
         let more = match action {
             Action::CopyTable => self.known(&rows),
@@ -1021,7 +1021,7 @@ impl Window {
         }
     }
 
-    /// O que veio do resto da área de trabalho.
+    /// What came from the rest of the desktop.
     fn hear(&mut self, told: Told) {
         match told {
             Told::Dark(is_dark) => {
@@ -1033,7 +1033,7 @@ impl Window {
             Told::Called(Called::Rise(token)) => {
                 self.close_menus();
                 self.untuck();
-                // Há ambiente que recebe a senha e só marca a janela como urgente.
+                // Some desktops get the pass and only mark the window as urgent.
                 let may_fail = token.is_some() && !self.is_active;
                 self.rising = may_fail.then(|| Instant::now() + RISE);
                 self.wishes.push_back(Wish::Rise(token));
@@ -1047,7 +1047,7 @@ impl Window {
             Told::Alone => self.wishes.push_back(Wish::Wake),
             Told::Folder(errand, folder) => self.found_folder(errand, folder),
             Told::Unasked(errand) => self.type_folder(errand),
-            // Sem quem mostre o item, abrir a pasta dele é o mais perto disso.
+            // With nothing to show the item, opening its folder is the closest to it.
             Told::Unrevealed(rows) => {
                 for folder in actions::folders(&rows) {
                     let folder = if folder.is_empty() { b"/" } else { folder };
@@ -1065,7 +1065,7 @@ impl Window {
         }
     }
 
-    /// Lê o que o resto da área de trabalho mandou.
+    /// Reads what the rest of the desktop sent.
     pub fn listen(&mut self) {
         let Some(desk) = &mut self.desk else {
             return;
@@ -1075,7 +1075,7 @@ impl Window {
             Err(_) => {
                 let left = desk.leftovers();
                 self.desk = None;
-                // Ninguém mais tem como chamá-la.
+                // Nobody else has a way to call it.
                 self.is_over |= self.is_away();
                 left
             }
@@ -1096,7 +1096,7 @@ impl Window {
         self.search();
     }
 
-    /// Troca o que o campo diz sobre o tamanho ou a data, e deixa o cursor pronto para continuar a busca.
+    /// Changes what the field says about size or date, and leaves the caret ready to go on with the search.
     fn limit(&mut self, what: What, term: &str) {
         let mut text = terms::replaced(&self.asked, what, term);
         if !text.is_empty() {
@@ -1127,7 +1127,7 @@ impl Window {
             Command::StopExport => self.stop_exporting(),
             Command::OpenList => self.ask_folder(Errand::List),
             Command::SelectAll | Command::Invert => {
-                // Com uma busca a caminho, o que está na tela ainda é da anterior.
+                // With a search on the way, what is on screen is still from the previous one.
                 if self.view.total > 0 && self.view.serial == self.serial {
                     match command {
                         Command::SelectAll => self.choice.all(self.view.total),
@@ -1279,7 +1279,7 @@ impl Window {
         self.wrote();
     }
 
-    // O laço.
+    // The loop.
 
     pub fn is_lit(&self) -> bool {
         let quiet = self.typed.elapsed();
@@ -1321,7 +1321,7 @@ impl Window {
                 self.settings.is_wide = is_wide;
                 self.rising = self.rising.filter(|_| !is_active);
                 if is_active {
-                    // Outra janela pode ter mudado alguma coisa enquanto esta estava atrás.
+                    // Another window may have changed something while this one was behind.
                     self.follow();
                 }
                 self.typed = Instant::now();
@@ -1397,7 +1397,7 @@ impl Window {
         }
     }
 
-    /// Quanto dá para dormir até a próxima coisa que acontece sozinha.
+    /// How long it can sleep until the next thing that happens on its own.
     pub fn rest(&self) -> Option<Duration> {
         let now = Instant::now();
         if self.is_away() {
@@ -1431,7 +1431,7 @@ impl Window {
         .min()
     }
 
-    /// O que já passou da hora. `is_idle` diz que nada mais acordou a janela, e então foi o cursor piscando.
+    /// What is past due. `is_idle` says nothing else woke the window, so it was the caret blinking.
     pub fn tick(&mut self, is_idle: bool) {
         let now = Instant::now();
         self.is_over |= self.tuck_due().is_some_and(|at| at <= now);
@@ -1486,7 +1486,7 @@ impl Window {
         }
     }
 
-    /// Guarda o que vale para a próxima vez.
+    /// Saves what counts for next time.
     pub fn finish(&mut self) {
         let has_results = self.has_results();
         let left = self.trail.closed(has_results, Instant::now());
@@ -1495,11 +1495,11 @@ impl Window {
         self.save_extras();
     }
 
-    /// Se o que está na tela já é a resposta da última busca.
+    /// Whether what is on screen is already the answer to the last search.
     pub fn is_answered(&self) -> bool {
         self.view.status == Status::Ready && self.view.serial == self.serial
     }
 }
 
-/// A letra de quem não escolheu outra é a do sistema, e o Fontconfig sabe qual é.
+/// The font for whoever didn't pick another is the system's, and Fontconfig knows which it is.
 const FONTS: &str = "system-ui";

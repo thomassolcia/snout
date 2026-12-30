@@ -1,6 +1,6 @@
-//! As buscas do histórico que começam com o que está sendo digitado, embaixo do campo.
+//! The searches from the history that start with what is being typed, below the field.
 //!
-//! Elas não podem atrapalhar quem já sabe o que quer. Só aparecem quando a digitação para um instante, o Enter só escolhe uma que as setas apontaram, e o Esc as dispensa até o campo ser esvaziado. O teclado continua no campo o tempo todo, e por isso a lista é desenhada na própria janela: um menu do sistema tomaria as teclas para ele.
+//! They must not get in the way of whoever already knows what they want. They only show when typing stops for an instant, Enter only picks one the arrows pointed at, and Esc dismisses them until the field is emptied. The keyboard stays in the field the whole time, and so the list is drawn in the window itself: a system menu would take the keys for itself.
 
 use super::super::brush::{Brush, Ink};
 use super::typing::sym;
@@ -9,20 +9,20 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Hints {
     pub all: Vec<String>,
-    /// A que está acesa, e se foram as setas que a acenderam. O mouse parado onde a lista abriu não pode decidir o que o Enter faz.
+    /// The one that is lit, and whether the arrows were what lit it. A mouse resting where the list opened can't decide what Enter does.
     pub at: Option<usize>,
     pub by_keys: bool,
-    /// Onde o mouse estava quando a lista abriu.
+    /// Where the mouse was when the list opened.
     rest: (f32, f32),
-    /// Se a mudança que está chegando ao campo é de quem digita. Colar, desfazer e escolher uma busca não chamam a lista.
+    /// Whether the change arriving at the field comes from someone typing. Pasting, undoing and picking a search don't call the list.
     pub is_typing: bool,
     is_dismissed: bool,
-    /// Quando ela aparece, se nada mais for digitado até lá.
+    /// When it shows up, if nothing else is typed until then.
     pub due: Option<Instant>,
 }
 
 impl Window {
-    /// O texto do campo mudou.
+    /// The text of the field changed.
     pub(super) fn hint_typed(&mut self) {
         let is_typing = std::mem::take(&mut self.hints.is_typing);
         if self.field.text.is_empty() || !is_typing {
@@ -39,7 +39,7 @@ impl Window {
         }
     }
 
-    /// Mostra as que servem para o texto de agora, ou tira a lista se nenhuma servir.
+    /// Shows the ones that fit the current text, or removes the list if none does.
     pub(super) fn show_hints(&mut self) {
         let was_open = !self.hints.all.is_empty();
         let all = history::suggestions(&history::load(&self.home), &self.asked);
@@ -54,12 +54,12 @@ impl Window {
         }
     }
 
-    /// Se o teclado ainda está no campo, sem nada por cima.
+    /// Whether the keyboard is still in the field, with nothing on top.
     fn can_hint(&self) -> bool {
         self.has_focus(Focus::Field) && self.menus.is_empty() && self.naming.is_none()
     }
 
-    /// A lista não fica para trás quando a pessoa vai para outro lugar.
+    /// The list doesn't stay behind when the user goes somewhere else.
     pub(super) fn check_hints(&mut self) {
         let is_there = !self.hints.all.is_empty() || self.hints.due.is_some();
         if is_there && !self.can_hint() {
@@ -74,7 +74,7 @@ impl Window {
         (self.hints.at, self.hints.by_keys) = (None, false);
     }
 
-    /// Uma tecla com a lista na tela. Devolve se ela era da lista.
+    /// A key with the list on screen. Returns whether it belonged to the list.
     pub(super) fn key_in_hints(&mut self, key: &Pressed) -> bool {
         if self.hints.all.is_empty() || key.ctrl || key.alt || key.shift || key.logo {
             return false;
@@ -108,7 +108,7 @@ impl Window {
         }
     }
 
-    /// O mouse andou. Abrir a lista embaixo dele não é ninguém apontando.
+    /// The mouse moved. Opening the list under it isn't anyone pointing.
     pub(super) fn point_hint(&mut self) {
         if let Spot::Hint(at) = self.hover
             && self.mouse != self.hints.rest
@@ -119,7 +119,7 @@ impl Window {
         }
     }
 
-    /// Onde cada uma está, e a moldura em volta delas.
+    /// Where each one is, and the frame around them.
     pub(super) fn hint_areas(&self) -> (Area, Vec<Area>) {
         let field = self.places.field;
         let (row, tight) = (self.px(ROW), self.px(TIGHT));
@@ -132,7 +132,7 @@ impl Window {
         (whole, (0..count).map(each).collect())
     }
 
-    /// O que há embaixo do mouse, se ele está na lista.
+    /// What is under the mouse, if it is on the list.
     pub(super) fn hint_spot(&self, x: f32, y: f32) -> Option<Spot> {
         if self.hints.all.is_empty() {
             return None;
@@ -158,7 +158,7 @@ impl Window {
             } else {
                 (p.text, p.muted)
             };
-            // O símbolo e o texto ficam embaixo da lupa e do texto do campo.
+            // The symbol and the text go under the magnifying glass and the field's text.
             let side = b.px(SYMBOL);
             let left = whole.x + b.px(MARGIN);
             b.sign(

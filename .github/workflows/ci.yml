@@ -1,0 +1,54 @@
+# While the repository is private each run costs minutes, so this only runs by hand and check.ps1 does the same before every push. As soon as the repository is public the machines are free, and it starts running by itself.
+name: CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    # The text of the pages is not on the list because a test checks it: the links, the images and the same content in both languages.
+    paths-ignore: &no-code
+      - "docs/**/*.png"
+      - "assets/*.png"
+      - "CONTRIBUTING.md"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/dependabot.yml"
+  push:
+    branches: [main]
+    paths-ignore: *no-code
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: github.event_name == 'workflow_dispatch' || (!github.event.repository.private && !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    # Kept in the job so that the run a draft skips does not cancel the one that tests it.
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      # What was compiled is kept from one run to the next, and without these two it takes a third of the space.
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust, with the Windows target for checking its code from here
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target x86_64-pc-windows-msvc
+          rustup default stable
+          echo "RUST=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+      - name: Libraries of the Linux window
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libfreetype-dev libharfbuzz-dev libfontconfig-dev libpng-dev libxkbcommon-dev fonts-dejavu-core
+      - run: sh check.sh
+      - name: The Windows code, without running it
+        run: cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings

@@ -1,6 +1,6 @@
-//! O texto do campo de busca dividido em pedaços: os termos, e onde cada grupo abre e fecha.
+//! The text of the search field split into pieces: the terms, and where each group opens and closes.
 //!
-//! `<` e `>` não existem em nome de arquivo no Windows e sempre fazem grupo, como no Everything. Os parênteses existem em muitos nomes, como em `foto (1).jpg`, e só fazem grupo quando não há outra leitura: com um `|` entre eles, ou com mais de uma palavra e um `!` ou um `|` do lado de fora. Entre aspas nada disso vale.
+//! `<` and `>` do not exist in file names on Windows and always make a group, as in Everything. Parentheses exist in many names, such as `foto (1).jpg`, and only make a group when there is no other reading: with a `|` between them, or with more than one word and a `!` or a `|` outside. In quotes none of this applies.
 
 use crate::fold::folded;
 use crate::how::How;
@@ -8,30 +8,30 @@ use crate::terms::{self, Head, Kin, Same, What};
 use std::cell::OnceCell;
 use std::ops::Range;
 
-/// Grupos dentro de grupos. Ninguém chega perto disso escrevendo, e sem um limite um texto feito só de `<` esgotaria a pilha.
+/// Groups inside groups. No one gets close to this by typing, and without a limit a text made only of `<` would exhaust the stack.
 const MAX_DEPTH: usize = 50;
 
 #[derive(Debug, PartialEq)]
 pub enum Piece {
     Term(Term),
     Open(Open),
-    /// O lugar dele no texto, vazio quando a pessoa ainda não fechou o grupo.
+    /// Its place in the text, empty when the user has not closed the group yet.
     Close(Range<usize>),
 }
 
-/// O começo de um grupo. Os sinais valem para ele inteiro.
+/// The start of a group. The signs apply to all of it.
 #[derive(Debug, PartialEq)]
 pub struct Open {
     pub is_not: bool,
     pub is_or: bool,
-    /// Ele fala de um parente do item. Com o que mais se pede do próprio item.
+    /// It talks about a relative of the item. With what else is asked of the item itself.
     pub kin: Option<(Kin, How)>,
-    /// Do `!` até o `<`, ou até os dois-pontos de um `contém:`.
+    /// From the `!` to the `<`, or to the colon of a `contém:`.
     place: Range<usize>,
 }
 
 impl Piece {
-    /// Um `|` o liga ao que veio antes.
+    /// A `|` joins it to what came before.
     pub fn is_or(&self) -> bool {
         match self {
             Self::Term(term) => term.is_or,
@@ -40,7 +40,7 @@ impl Piece {
         }
     }
 
-    /// Onde ele está no texto, com os sinais e as aspas.
+    /// Where it is in the text, with the signs and the quotes.
     pub fn place(&self) -> &Range<usize> {
         match self {
             Self::Term(term) => &term.place,
@@ -52,35 +52,35 @@ impl Piece {
 
 #[derive(Debug, PartialEq)]
 pub struct Term {
-    /// Como a pessoa escreveu, sem as aspas e sem os espaços que ficaram no meio de um tamanho ou de uma data.
+    /// As the user wrote it, without the quotes and without the spaces left in the middle of a size or a date.
     pub text: String,
     pub what: Option<What>,
-    /// Como ele é comparado, contando o que vale para o grupo em que está.
+    /// How it is compared, counting what applies to the group it is in.
     pub how: How,
-    /// Onde o valor começa, depois das palavras com `:`.
+    /// Where the value starts, after the words with `:`.
     start: usize,
-    /// Veio com um `!` antes, e vale o contrário do que ele diz.
+    /// Came with a `!` before it, and means the opposite of what it says.
     pub is_not: bool,
-    /// Um `|` o liga ao anterior, e basta um dos dois.
+    /// A `|` joins it to the previous one, and either of the two is enough.
     pub is_or: bool,
-    /// Onde ele está no texto, contando o `!` e as aspas.
+    /// Where it is in the text, counting the `!` and the quotes.
     place: Range<usize>,
 }
 
 impl Term {
-    /// O que vem depois das palavras com `:`, como foi escrito.
+    /// What comes after the words with `:`, as it was written.
     pub fn raw(&self) -> &str {
         &self.text[self.start..]
     }
 
-    /// O mesmo, já em minúsculas e sem acento.
+    /// The same, already in lowercase and without accents.
     pub fn value(&self) -> String {
         let value = simple(self.raw());
-        // Para o menu reconhecer o que ele mesmo escreve, seja como for que a pessoa o tenha escrito.
+        // So the menu recognizes what it writes itself, however the user wrote it.
         self.same().map_or(value, Same::plain)
     }
 
-    /// No que os repetidos deste termo são iguais. `None` se ele não fala disso, ou se não deu para entender.
+    /// What this term's duplicates are equal in. `None` if it does not talk about that, or if it could not be understood.
     pub fn same(&self) -> Option<Same> {
         let is_repeated = matches!(
             self.what,
@@ -91,7 +91,7 @@ impl Term {
         is_repeated.then(|| Same::read(word, &simple(self.raw())))?
     }
 
-    /// Se a palavra seguinte ainda faz parte deste termo, como em `tamanho:> 1 gb`.
+    /// Whether the next word is still part of this term, as in `tamanho:> 1 gb`.
     pub(crate) fn goes_on(&self, next: &str) -> bool {
         let is_open = self.text.ends_with([':', '>', '<', '=']) || self.text.ends_with("..");
         match self.what {
@@ -123,12 +123,12 @@ pub(crate) fn simple(text: &str) -> String {
     String::from_utf8_lossy(&folded(text.as_bytes())).into_owned()
 }
 
-/// Separa nos espaços, nos `|` e nos grupos, menos dentro das aspas. Um `|` ou um `!` que ainda não tem nada do outro lado não aparece no resultado: a pessoa está no meio da frase. Todo grupo aberto tem o seu fim.
+/// Splits at spaces, at `|` and at groups, except inside quotes. A `|` or a `!` that has nothing on the other side yet does not show up in the result: the user is in the middle of the sentence. Every open group has its end.
 pub fn read(text: &str) -> Vec<Piece> {
     read_as(text, How::default())
 }
 
-/// O mesmo, com um jeito de comparar que já vale para o texto inteiro. Se ele for o das expressões, o texto é uma só, com os espaços e tudo.
+/// The same, with a way of comparing that already applies to the whole text. If it is the regular expression one, the text is a single one, spaces and all.
 pub fn read_as(text: &str, how: How) -> Vec<Piece> {
     if how.regex {
         let term = Term {
@@ -152,7 +152,7 @@ pub fn read_as(text: &str, how: How) -> Vec<Piece> {
     reader.out
 }
 
-/// Os termos de um texto que não tem grupo nenhum.
+/// The terms of a text that has no group at all.
 #[cfg(test)]
 pub(crate) fn terms(text: &str) -> Vec<Term> {
     let terms = read(text).into_iter().map(|piece| match piece {
@@ -162,7 +162,7 @@ pub(crate) fn terms(text: &str) -> Vec<Term> {
     terms.collect()
 }
 
-/// O que falta escrever no fim para fechar os grupos abertos.
+/// What remains to be written at the end to close the open groups.
 pub(crate) fn missing_ends(text: &str) -> String {
     let mut reader = Reader {
         text,
@@ -185,9 +185,9 @@ pub(crate) fn missing_ends(text: &str) -> String {
 enum Bracket {
     Angle,
     Round,
-    /// Um parêntese que é parte de um nome. Lembrar dele faz o seu par também ser.
+    /// A parenthesis that is part of a name. Remembering it makes its partner one too.
     Letter,
-    /// Um `contém:` ou outro parentesco, que acaba sozinho depois do primeiro termo ou do primeiro grupo.
+    /// A `contém:` or other kinship, which ends on its own after the first term or the first group.
     Child,
 }
 
@@ -197,19 +197,19 @@ struct Reader<'a> {
     at: usize,
     out: Vec<Piece>,
     open: Vec<Bracket>,
-    /// Como se compara fora dos grupos.
+    /// How things are compared outside the groups.
     base: How,
-    /// Como se compara dentro de cada um dos grupos abertos, sem contar os parênteses que são letra.
+    /// How things are compared inside each of the open groups, not counting the parentheses that are characters.
     ways: Vec<How>,
-    /// O que já se sabe do próximo pedaço: o `|`, o `!` e onde este começou.
+    /// What is already known about the next piece: the `|`, the `!` and where it started.
     is_or: bool,
     is_not: bool,
     from: Option<usize>,
-    /// Onde há um termo que só quem abre os arquivos responde. Só se procura quando aparece um parêntese.
+    /// Where there is a term that only whoever opens the files can answer. Only looked up when a parenthesis appears.
     locals: OnceCell<Vec<usize>>,
 }
 
-/// Os lugares do texto, fora das aspas, em que começa um termo desses.
+/// The places in the text, outside quotes, where one of these terms starts.
 fn locals(text: &str) -> Vec<usize> {
     let (mut out, mut is_quoted, mut before) = (Vec::new(), false, ' ');
     for (at, letter) in text.char_indices() {
@@ -262,13 +262,13 @@ impl Reader<'_> {
         }
     }
 
-    /// Se um `)` aqui fecha um grupo.
+    /// Whether a `)` here closes a group.
     fn is_in_round(&self) -> bool {
         let mut open = self.open.iter().rev();
         open.find(|bracket| **bracket != Bracket::Child) == Some(&Bracket::Round)
     }
 
-    /// Fecha os `contém:` que já têm o que pedir, ou que já não vão ter.
+    /// Closes the `contém:`s that already have something to ask for, or that no longer will.
     fn end_children(&mut self) {
         let last = |open: &[Bracket]| open.iter().rposition(|b| *b != Bracket::Letter);
         while let Some(at) = last(&self.open).filter(|at| self.open[*at] == Bracket::Child) {
@@ -278,7 +278,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Como se compara no grupo em que a leitura está.
+    /// How things are compared in the group the read is in.
     fn how(&self) -> How {
         self.ways.last().copied().unwrap_or(self.base)
     }
@@ -296,7 +296,7 @@ impl Reader<'_> {
         (self.is_or, self.is_not, self.from) = (false, false, None);
     }
 
-    /// Abre o grupo que começa aqui. `how` vale para tudo o que há nele.
+    /// Opens the group that starts here. `how` applies to everything in it.
     fn enter(&mut self, how: How) {
         let start = self.from.unwrap_or(self.at);
         let is_angle = self.next() == Some('<');
@@ -318,7 +318,7 @@ impl Reader<'_> {
 
     fn leave(&mut self, bracket: Bracket) {
         while let Some(last) = self.open.pop().filter(|last| *last != bracket) {
-            // Um parêntese que não fechou acaba junto com o grupo de fora.
+            // A parenthesis that did not close ends along with the outer group.
             if last != Bracket::Letter {
                 self.out.push(Piece::Close(self.at..self.at));
                 self.ways.pop();
@@ -331,7 +331,7 @@ impl Reader<'_> {
         self.forget_signs();
     }
 
-    /// Se o parêntese que começa aqui junta termos, em vez de ser parte de um nome.
+    /// Whether the parenthesis that starts here joins terms, instead of being part of a name.
     fn is_group(&self) -> bool {
         let rest = &self.text[self.at + 1..];
         let (mut depth, mut is_quoted) = (1, false);
@@ -350,14 +350,14 @@ impl Reader<'_> {
                 break;
             }
         }
-        // Nome nenhum tem o `:` de um `conteúdo:`, então os parênteses em volta de um não são parte de um nome.
+        // No name has the `:` of a `conteúdo:`, so the parentheses around one are not part of a name.
         let locals = self.locals.get_or_init(|| locals(self.text));
         let next = locals.partition_point(|at| *at <= self.at);
         let until = self.at + 1 + end.unwrap_or(rest.len());
         if locals.get(next).is_some_and(|at| *at < until) {
             return true;
         }
-        // Ainda sem o fim, só o `|` diz que é um grupo.
+        // Still without the end, only the `|` says it is a group.
         let Some(end) = end else {
             return has_option;
         };
@@ -378,11 +378,11 @@ impl Reader<'_> {
         self.rest(start, words, head);
     }
 
-    /// O que vem depois das palavras com `:`. Elas podem não estar no texto, quando é uma de parentesco que as põe ali.
+    /// What comes after the words with `:`. They may not be in the text, when it is a kinship one that puts them there.
     fn rest(&mut self, start: usize, words: String, head: Head) {
         let kin = match head.what {
             Some(What::Kin(kin)) => Some(kin),
-            // Elas esperam um caminho. Antes de um grupo, o que vem é como a pasta precisa ser.
+            // They expect a path. Before a group, what comes is what the folder has to be like.
             Some(What::Inside) if self.starts_group() => Some(Kin::Parent),
             Some(What::Under) if self.starts_group() => Some(Kin::Ancestor),
             _ => None,
@@ -403,7 +403,7 @@ impl Reader<'_> {
                 let (start, mut words) = (self.at, head.then);
                 let mut next = terms::head(&words, self.how());
                 if matches!(next.what, None | Some(What::Files | What::Folders)) {
-                    // Estas ainda podem vir juntas de outras, como em `childfile:tamanho:0`.
+                    // These may still come along with others, as in `childfile:tamanho:0`.
                     let more = terms::head(&self.text[self.at..], next.how);
                     words += &self.text[self.at..self.at + more.len];
                     self.at += more.len;
@@ -419,7 +419,7 @@ impl Reader<'_> {
         }
         let is_whole_group = matches!(head.what, None | Some(What::Files | What::Folders));
         if head.len > 0 && is_whole_group && !head.how.regex && self.starts_group() {
-            // As palavras antes de um grupo valem para tudo o que há nele.
+            // The words before a group apply to everything in it.
             self.from = Some(start);
             return self.enter(head.how);
         }
@@ -451,21 +451,21 @@ impl Reader<'_> {
             self.word(&mut term);
         }
         term.place.end = self.at;
-        // Aspas sem nada dentro não pedem nada.
+        // Quotes with nothing inside ask for nothing.
         if !term.text.is_empty() {
             self.out.push(Piece::Term(term));
         }
         self.end_children();
     }
 
-    /// Lê até onde a palavra acaba. A primeira letra é sempre dela.
+    /// Reads up to where the word ends. The first character is always part of it.
     fn word(&mut self, term: &mut Term) {
         if term.how.regex && term.what.is_none_or(What::takes_regex) {
             return self.expression(term);
         }
         let start = self.at;
         while let Some(letter) = self.next() {
-            // Em `tamanho:>1gb` ele compara, e não fecha grupo nenhum.
+            // In `tamanho:>1gb` it compares, and closes no group.
             let is_sign = term.what.is_some_and(What::compares)
                 && term.text.ends_with([':', '<', '>', '=', '!', ';']);
             match letter {
@@ -492,7 +492,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Lê uma expressão regular, que vai até o próximo espaço. O `|` e os parênteses são dela, e só acaba antes disso o sinal que fecha um grupo de fora.
+    /// Reads a regular expression, which goes up to the next space. The `|` and the parentheses belong to it, and only the sign that closes an outer group ends it before that.
     fn expression(&mut self, term: &mut Term) {
         let (mut round, mut angle) = (0, 0);
         let (mut is_quoted, mut is_escaped) = (false, false);
@@ -524,7 +524,7 @@ impl Reader<'_> {
 mod tests {
     use super::*;
 
-    /// Os pedaços como ficariam escritos do jeito mais simples, com tudo separado por espaços.
+    /// The pieces as they would be written in the simplest way, with everything separated by spaces.
     fn plain(text: &str) -> String {
         let show = |piece: Piece| {
             let sign = |is_or, is_not| {
@@ -548,7 +548,7 @@ mod tests {
     }
 
     #[test]
-    fn grupos_em_qualquer_espacamento() {
+    fn groups_with_any_spacing() {
         for (text, wanted) in [
             ("<a b>|c", "< a b > | c"),
             ("< a b > | c", "< a b > | c"),
@@ -562,14 +562,14 @@ mod tests {
             ("<tamanho: > 1 gb>", "< tamanho:>1gb >"),
             ("tamanho:<1gb <a|b>", "tamanho:<1gb < a | b >"),
             ("<data:>=2024>", "< data:>=2024 >"),
-            // A pessoa ainda não terminou de escrever.
+            // The user has not finished typing yet.
             ("<a b", "< a b >"),
             ("<a |> b", "< a > b"),
             ("<|a> !", "< a >"),
             ("<a !> b", "< a > b"),
             ("<<a", "< < a > >"),
             ("<>", "< >"),
-            // Sem um grupo aberto é uma letra, que nenhum nome tem.
+            // Without an open group it is a character, which no name has.
             ("a>", "a>"),
             ("> a", "> a"),
         ] {
@@ -578,7 +578,7 @@ mod tests {
     }
 
     #[test]
-    fn parenteses_sao_grupo_so_quando_nao_podem_ser_nome() {
+    fn parentheses_are_a_group_only_when_they_cannot_be_a_name() {
         for (text, wanted) in [
             ("foto (praia|neve)", "foto < praia | neve >"),
             ("(a b)|c", "< a b > | c"),
@@ -588,7 +588,7 @@ mod tests {
             ("<a (b|c)>", "< a < b | c > >"),
             ("<a (b|c> d", "< a < b | c > > d"),
             ("(a|b", "< a | b >"),
-            // Aqui eles são do nome.
+            // Here they belong to the name.
             ("foto (1).jpg", "foto (1).jpg"),
             ("foto (1)", "foto (1)"),
             ("foto !(1)", "foto !(1)"),
@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn aspas_encostadas_sao_o_mesmo_termo() {
+    fn adjoining_quotes_are_the_same_term() {
         for (text, wanted) in [
             ("c:\\\"program files\"\\git", "c:\\program files\\git"),
             ("\"a b\"c", "a bc"),
@@ -624,7 +624,7 @@ mod tests {
     }
 
     #[test]
-    fn expressao_vai_ate_o_espaco() {
+    fn expression_goes_up_to_the_space() {
         for (text, wanted) in [
             ("regex:^a$|^b$ c", "regex:^a$|^b$ | c".replace(" | c", " c")),
             ("regex:(a|b)(c) d|e", "regex:(a|b)(c) d | e".into()),
@@ -635,7 +635,7 @@ mod tests {
             ("regex:\"a b\"c d", "regex:a bc d".into()),
             ("!regex:!a", "!regex:!a".into()),
             ("arquivo:regex:a|b", "arquivo:regex:a|b".into()),
-            // Sem nada colado nela, a palavra ainda espera o que vem depois.
+            // With nothing attached to it, the word still waits for what comes after.
             ("regex: a|b", "regex: a | b".into()),
         ] {
             assert_eq!(plain(text), wanted, "{text}");
@@ -643,7 +643,7 @@ mod tests {
     }
 
     #[test]
-    fn palavras_se_empilham_e_valem_para_o_grupo() {
+    fn words_stack_and_apply_to_the_group() {
         let read = |text: &str| -> Vec<(String, How)> {
             let pieces = read(text).into_iter();
             let terms = pieces.filter_map(|piece| match piece {
@@ -686,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn palavra_desconhecida_nao_vira_nome() {
+    fn unknown_word_does_not_become_a_name() {
         let what = |text: &str| terms(text)[0].what;
         for text in ["tamnho:>1gb", "http://a", "foo:", "a1:b"] {
             assert_eq!(what(text), Some(What::Unknown), "{text}");
@@ -697,9 +697,9 @@ mod tests {
         assert_eq!(what("Tama-nho:1"), Some(What::Size));
     }
 
-    /// Qualquer texto termina de ser lido, com cada grupo fechado uma vez e cada pedaço no seu lugar.
+    /// Any text gets read to the end, with each group closed once and each piece in its place.
     #[test]
-    fn contem_leva_o_primeiro_termo_ou_grupo() {
+    fn contains_takes_the_first_term_or_group() {
         for (text, wanted) in [
             ("contém:a b", "contém:< a > b"),
             ("child: a b", "contém:< a > b"),
@@ -726,7 +726,7 @@ mod tests {
             ("parent:a b", "parent:a b"),
             ("dentro: c:\\a b", "dentro:c:\\a b"),
             ("dupe-from: c:\\a b", "dupe-from:c:\\a b"),
-            // Ainda sem o que pedir.
+            // Still without anything to ask for.
             ("child:", "contém:< >"),
             ("childsize:", "contém:< size: >"),
             ("childsize: > a", "contém:< size:>a >"),
@@ -751,7 +751,7 @@ mod tests {
     }
 
     #[test]
-    fn todo_texto_tem_leitura() {
+    fn every_text_has_a_reading() {
         let letters = ['a', ' ', '|', '!', '<', '>', '(', ')', '"', ':', 'é'];
         let mut texts = vec![String::new()];
         for _ in 0..5 {

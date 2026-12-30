@@ -1,4 +1,4 @@
-//! A janela inteira sem tela nenhuma: as notícias entram por aqui, e o que ela pediria ao sistema fica na fila.
+//! The whole window with no screen at all: the news comes in through here, and what it would ask of the system stays in the queue.
 
 use super::super::screen::Board;
 use super::*;
@@ -30,7 +30,7 @@ mod tuck;
 mod web;
 mod without;
 
-/// As teclas de um teclado comum, pelo número que o Linux dá a cada uma.
+/// The keys of an ordinary keyboard, by the number Linux gives each one.
 pub mod key {
     pub const ESC: u32 = 1;
     pub const TWO: u32 = 3;
@@ -44,7 +44,7 @@ pub mod key {
     pub const CTRL: u32 = 29;
     pub const A: u32 = 30;
     pub const SHIFT: u32 = 42;
-    /// O Ctrl com o Shift, para o `Stage::with`.
+    /// Ctrl with Shift, for `Stage::with`.
     pub const BOTH: u32 = CTRL + SHIFT;
     pub const Z: u32 = 44;
     pub const X: u32 = 45;
@@ -64,31 +64,31 @@ pub mod key {
     pub const DOWN: u32 = 108;
     pub const PAGE_DOWN: u32 = 109;
     pub const DEL: u32 = 111;
-    /// Uma que não faz nada em lugar nenhum.
+    /// One that does nothing anywhere.
     pub const PAUSE: u32 = 119;
 }
 
 pub struct Stage {
     pub window: Window,
-    /// O que as outras threads mandariam para ela.
+    /// What the other threads would send to it.
     letters: Receiver<News>,
     _home: TestKey,
 }
 
 impl Stage {
-    /// Uma janela aberta, com uma lista de `total` itens na frente dela.
+    /// An open window, with a list of `total` items in front of it.
     pub fn new(name: &str, total: u32) -> Self {
         Self::at(TestKey::new(name), name, total)
     }
 
-    /// O mesmo, com as preferências que já estiverem guardadas.
+    /// The same, with whatever preferences are already saved.
     pub fn at(home: TestKey, name: &str, total: u32) -> Self {
         let (post, letters) = Post::new().unwrap();
-        // Ninguém atende neste endereço, e a lista é posta aqui mesmo.
+        // Nobody answers at this address, and the list is put in right here.
         let client = Client::start(format!("snout-teste-{name}"), || {});
         let settings = Settings::default();
         let mut window = Window::new(client, post, home.0.clone(), settings).unwrap();
-        // Um teste não mexe nas miniaturas de quem o roda.
+        // A test doesn't touch the thumbnails of whoever runs it.
         window.pictures = None;
         let mut stage = Self {
             window,
@@ -131,7 +131,7 @@ impl Stage {
         });
     }
 
-    /// Uma combinação, com o que muda as outras teclas já apertado.
+    /// A combination, with what changes the other keys already held down.
     pub fn with(&mut self, held: u32, key: u32) {
         let bit = match held {
             key::SHIFT => 1,
@@ -152,8 +152,12 @@ impl Stage {
         (x, y)
     }
 
+    /// Two in a row count as fast, however busy the computer running the tests is.
     pub fn click(&mut self, area: Area) {
         self.point(area);
+        if let Some(last) = &mut self.window.click {
+            last.at = Instant::now();
+        }
         self.hear(News::Press(Button::Left));
         self.hear(News::Release(Button::Left));
     }
@@ -163,7 +167,7 @@ impl Stage {
         Area::new(list.x, list.y + at * high, list.w / 2, high)
     }
 
-    /// Os itens que a janela mandou abrir.
+    /// The items the window asked to open.
     pub fn opened(&self) -> Vec<String> {
         let all = self.letters.try_iter();
         all.filter_map(|news| match news {
@@ -190,7 +194,7 @@ impl Stage {
         dots
     }
 
-    /// O item do menu de cima em que o teclado está.
+    /// The item of the top menu the keyboard is on.
     pub fn pointed(&self) -> String {
         let popup = self.window.menus.last().unwrap();
         shown(&popup.pieces[popup.at.unwrap()].label).0
@@ -198,7 +202,7 @@ impl Stage {
 }
 
 #[test]
-fn nada_fica_em_cima_de_nada() {
+fn nothing_sits_on_top_of_anything() {
     let mut stage = Stage::new("lugares", 1000);
     for zoom in [120, 150, 180, 240] {
         stage.hear(News::Zoom(zoom));
@@ -220,7 +224,11 @@ fn nada_fica_em_cima_de_nada() {
                         .filter(|area| area.h > 0),
                 );
                 for (at, area) in all.iter().enumerate() {
-                    assert_eq!(area.meet(&whole), *area, "{area:?} sai da janela a {zoom}");
+                    assert_eq!(
+                        area.meet(&whole),
+                        *area,
+                        "{area:?} leaves the window at {zoom}"
+                    );
                     for other in &all[at + 1..] {
                         let common = area.meet(other);
                         assert!(
@@ -237,9 +245,9 @@ fn nada_fica_em_cima_de_nada() {
     }
 }
 
-/// O pedido foi de quem usa: o cursor ficava em cima da primeira letra da dica, e a dica sumia com um clique.
+/// A user asked for this: the caret sat on top of the first letter of the hint, and the hint vanished on a click.
 #[test]
-fn cursor_nao_encosta_na_dica_e_ela_fica_ate_a_primeira_letra() {
+fn caret_clears_the_hint_and_it_stays_until_the_first_letter() {
     let mut stage = Stage::new("dica", 0);
     stage.window.typed = Instant::now();
     let lit = stage.draw();
@@ -256,7 +264,7 @@ fn cursor_nao_encosta_na_dica_e_ela_fica_ate_a_primeira_letra() {
     let hint = columns(&|at| unlit[at] & 0xFF_FFFF != back & 0xFF_FFFF);
     let moved = columns(&|at| lit[at] != unlit[at]);
     assert_eq!(moved, (field.x..field.x + caret).collect::<Vec<_>>());
-    assert!(hint[0] > field.x + caret, "a dica começa em {}", hint[0]);
+    assert!(hint[0] > field.x + caret, "the hint starts at {}", hint[0]);
 
     stage.click(field);
     stage.click(field);
@@ -266,9 +274,9 @@ fn cursor_nao_encosta_na_dica_e_ela_fica_ate_a_primeira_letra() {
     assert_eq!(stage.window.field.text, "a");
 }
 
-/// Também foi pedido: o histórico abria no lado oposto ao da seta.
+/// This was also asked for: the history opened on the side opposite to the arrow.
 #[test]
-fn historico_abre_embaixo_da_seta_e_a_seta_fica_acesa() {
+fn history_opens_below_the_arrow_and_the_arrow_stays_lit() {
     let mut stage = Stage::new("seta", 10);
     stage.wishes();
     let past = stage.window.places.past;
@@ -277,14 +285,14 @@ fn historico_abre_embaixo_da_seta_e_a_seta_fica_acesa() {
     let is_there = |wish: &Wish| matches!(wish, Wish::Open(at, Side::BelowRight, _) if *at == from);
     assert!(stage.wishes().iter().any(is_there));
     assert!(stage.window.is_past_open());
-    // O segundo clique fecha, em vez de abrir de novo.
+    // The second click closes, instead of opening again.
     stage.click(past);
     assert_eq!(stage.wishes(), [Wish::Close(0)]);
     assert!(!stage.window.is_past_open());
 }
 
 #[test]
-fn escrever_vai_para_o_campo_de_onde_quer_que_se_esteja() {
+fn typing_goes_to_the_field_from_wherever_you_are() {
     let mut stage = Stage::new("escrever", 10);
     stage.click(stage.row(2));
     assert_eq!(stage.window.focus, Focus::List);
@@ -306,7 +314,7 @@ fn escrever_vai_para_o_campo_de_onde_quer_que_se_esteja() {
 }
 
 #[test]
-fn copiar_e_do_trecho_marcado_ou_do_item() {
+fn copy_takes_the_selected_text_or_the_item() {
     let mut stage = Stage::new("copiar", 10);
     let copied = |stage: &mut Stage| {
         stage.with(key::CTRL, key::C);
@@ -320,7 +328,7 @@ fn copiar_e_do_trecho_marcado_ou_do_item() {
     stage.key(key::DOWN);
     let clip = copied(&mut stage).unwrap();
     assert_eq!(clip.files, [b"/fotos/praia/foto 0.jpg".to_vec()]);
-    // As setas andam na lista sem tirar o cursor do campo, e o trecho marcado nele vem primeiro.
+    // The arrows move through the list without taking the caret out of the field, and the text selected there comes first.
     assert_eq!(stage.window.focus, Focus::Field);
     stage.key(key::A);
     stage.fill(10);
@@ -337,7 +345,7 @@ fn copiar_e_do_trecho_marcado_ou_do_item() {
 }
 
 #[test]
-fn esc_limpa_a_busca_depois_o_filtro_e_so_entao_fecha() {
+fn esc_clears_the_search_then_the_filter_then_closes() {
     let mut stage = Stage::new("esc", 10);
     stage.with(key::CTRL, key::THREE);
     stage.key(key::A);
@@ -353,7 +361,7 @@ fn esc_limpa_a_busca_depois_o_filtro_e_so_entao_fecha() {
 }
 
 #[test]
-fn alt_leva_aos_menus_e_as_setas_andam_neles() {
+fn alt_leads_to_the_menus_and_arrows_move_through_them() {
     let mut stage = Stage::new("alt", 10);
     stage.key(key::ALT);
     assert_eq!(stage.window.title_at, Some(0));
@@ -364,7 +372,7 @@ fn alt_leva_aos_menus_e_as_setas_andam_neles() {
     assert_eq!(stage.window.menus.len(), 1);
     stage.key(key::RIGHT);
     assert_eq!(stage.window.open_title(), Some(2));
-    // A seta para a direita entra no submenu, e a da esquerda volta dele.
+    // The right arrow goes into the submenu, and the left one comes back out.
     while !matches!(stage.pointed().as_str(), "Colunas" | "Columns") {
         stage.key(key::DOWN);
     }
@@ -376,7 +384,7 @@ fn alt_leva_aos_menus_e_as_setas_andam_neles() {
     assert_eq!(stage.window.open_title(), Some(1));
     stage.key(key::ESC);
     assert_eq!(stage.window.open_title(), None);
-    // Alt com uma letra abre direto, e Alt usado para outra coisa não acende nada.
+    // Alt with a letter opens directly, and Alt used for something else lights nothing.
     let letter = shown(text().bar[1])
         .1
         .map(|at| shown(text().bar[1]).0[at..].to_lowercase());
@@ -390,7 +398,7 @@ fn alt_leva_aos_menus_e_as_setas_andam_neles() {
 }
 
 #[test]
-fn mouse_troca_de_menu_ao_passar_pelos_titulos() {
+fn mouse_switches_menus_when_passing_over_titles() {
     let mut stage = Stage::new("titulos", 10);
     let bar = stage.window.places.bar.clone();
     stage.click(bar[0]);
@@ -401,13 +409,13 @@ fn mouse_troca_de_menu_ao_passar_pelos_titulos() {
         assert_eq!(stage.window.open_title(), Some(at));
         assert_eq!(stage.window.menus.len(), 1);
     }
-    // Um clique fora só fecha: não escolhe o que estava embaixo.
+    // A click outside only closes: it doesn't select what was underneath.
     stage.click(stage.row(3));
     assert!(stage.window.menus.is_empty() && stage.window.choice.is_empty());
 }
 
 #[test]
-fn clique_no_menu_faz_o_que_a_linha_diz() {
+fn click_on_a_menu_does_what_the_line_says() {
     let mut stage = Stage::new("clique", 10);
     stage.click(stage.window.places.bar[2]);
     let popup = &stage.window.menus[0];
@@ -427,7 +435,7 @@ fn clique_no_menu_faz_o_que_a_linha_diz() {
 }
 
 #[test]
-fn submenu_abre_quando_o_mouse_para_e_nao_antes() {
+fn submenu_opens_when_the_mouse_rests_and_not_before() {
     let mut stage = Stage::new("submenu", 10);
     stage.click(stage.window.places.bar[2]);
     let popup = &stage.window.menus[0];
@@ -447,9 +455,9 @@ fn submenu_abre_quando_o_mouse_para_e_nao_antes() {
     assert_eq!(stage.window.menus.len(), 2);
 }
 
-/// Um mouse de verdade não para num ponto só: ele treme, atravessa outras linhas no caminho e volta.
+/// A real mouse doesn't rest on a single spot: it shakes, crosses other lines on the way and comes back.
 #[test]
-fn submenu_aguenta_o_mouse_andando() {
+fn submenu_survives_a_moving_mouse() {
     let mut stage = Stage::new("andando", 10);
     stage.click(stage.window.places.bar[2]);
     let popup = &stage.window.menus[0];
@@ -474,19 +482,19 @@ fn submenu_aguenta_o_mouse_andando() {
     wait(&mut stage);
     assert_eq!(stage.window.menus.len(), 2);
     let kept = stage.window.menus[1].pieces.len();
-    // Passou por outra linha e voltou: o que estava aberto continua.
+    // It passed over another line and came back: what was open stays.
     stage.hear(News::Point(1, 60.0, other_y));
     stage.hear(News::Point(1, 60.0, one_y));
     wait(&mut stage);
     assert_eq!(stage.window.menus.len(), 2);
-    // Passou por outra linha a caminho do submenu: ele continua, e a linha dele volta a ficar acesa.
+    // It passed over another line on the way to the submenu: the submenu stays, and its line lights up again.
     stage.hear(News::Point(1, 90.0, other_y));
     stage.hear(News::Point(2, 5.0, 20.0));
     wait(&mut stage);
     assert_eq!(stage.window.menus.len(), 2);
     assert_eq!(stage.window.menus[1].pieces.len(), kept);
     assert_eq!(stage.window.menus[0].at, Some(one));
-    // Parou na outra: o submenu dela entra no lugar.
+    // It rested on the other one: that line's submenu takes its place.
     for by in [0.0, 1.0] {
         stage.hear(News::Point(1, 60.0 + by, other_y));
     }
@@ -498,7 +506,7 @@ fn submenu_aguenta_o_mouse_andando() {
 }
 
 #[test]
-fn escolha_pelo_teclado_e_pelo_mouse() {
+fn selection_by_keyboard_and_by_mouse() {
     let mut stage = Stage::new("escolha", 1000);
     stage.key(key::DOWN);
     stage.with(key::SHIFT, key::DOWN);
@@ -510,7 +518,7 @@ fn escolha_pelo_teclado_e_pelo_mouse() {
     assert_eq!(stage.window.choice.now.items.only(), Some(4));
     stage.with(key::CTRL, key::A);
     assert_eq!(stage.window.choice.now.items.len(), 1000);
-    // O fim da lista aparece inteiro.
+    // The end of the list shows whole.
     stage.key(key::END);
     assert_eq!(stage.window.choice.now.items.only(), Some(999));
     let high = f64::from(stage.window.row());
@@ -518,7 +526,7 @@ fn escolha_pelo_teclado_e_pelo_mouse() {
     assert!((1000.0 * high - end).abs() < 1.0);
     stage.key(key::HOME);
     assert_eq!(stage.window.top, 0.0);
-    // O botão direito em cima de quem já está escolhido não desfaz a escolha dos outros.
+    // The right button on top of one that is already selected doesn't undo the selection of the others.
     stage.with(key::CTRL, key::A);
     stage.point(stage.row(1));
     stage.hear(News::Press(Button::Right));
@@ -527,7 +535,7 @@ fn escolha_pelo_teclado_e_pelo_mouse() {
 }
 
 #[test]
-fn tecla_que_nao_e_de_ninguem_nao_faz_nada() {
+fn key_that_belongs_to_nobody_does_nothing() {
     let mut stage = Stage::new("pausa", 10);
     stage.key(key::DOWN);
     stage.wishes();
@@ -537,7 +545,7 @@ fn tecla_que_nao_e_de_ninguem_nao_faz_nada() {
 }
 
 #[test]
-fn tab_passa_pelos_tres_lugares_e_volta() {
+fn tab_goes_through_the_three_places_and_back() {
     let mut stage = Stage::new("tab", 10);
     let mut seen = Vec::new();
     for _ in 0..4 {
@@ -554,7 +562,7 @@ fn tab_passa_pelos_tres_lugares_e_volta() {
 }
 
 #[test]
-fn coluna_puxada_para_onde_o_mouse_foi() {
+fn column_is_dragged_to_where_the_mouse_went() {
     let mut stage = Stage::new("coluna", 10);
     let right = stage.window.places.columns[0].1.right();
     let head = stage.window.places.head;
@@ -568,13 +576,13 @@ fn coluna_puxada_para_onde_o_mouse_foi() {
         assert_eq!(stage.window.places.columns[0].1.right(), right + by);
     }
     stage.hear(News::Release(Button::Left));
-    // Soltar não pode mudar o que o mouse deixou.
+    // Releasing can't change what the mouse left.
     assert_eq!(stage.window.places.columns[0].1.right(), right - 60);
     stage.window.click = None;
     stage.click(at(right - 60));
     assert_eq!(stage.window.places.columns[0].1.right(), right - 60);
     stage.window.click = None;
-    // Puxada para longe demais, para no que a outra que cede ainda pode dar.
+    // Dragged too far, it stops at what the other one giving way can still give.
     stage.point(at(right - 60));
     stage.hear(News::Press(Button::Left));
     stage.point(at(5000));
@@ -584,7 +592,7 @@ fn coluna_puxada_para_onde_o_mouse_foi() {
     assert!(stage.window.slider().is_none());
     let right = places.columns[0].1.right() + 60;
     stage.window.click = None;
-    // Não some nem puxada até a borda, e o que não cabe mais se alcança rolando.
+    // It doesn't vanish even dragged to the edge, and what no longer fits is reached by scrolling.
     stage.point(at(right - 60));
     stage.hear(News::Press(Button::Left));
     stage.point(at(0));
@@ -600,7 +608,7 @@ fn coluna_puxada_para_onde_o_mouse_foi() {
 }
 
 #[test]
-fn barra_de_rolagem_vai_ate_o_fim() {
+fn scroll_bar_goes_to_the_end() {
     let mut stage = Stage::new("rolar", 1_000_000);
     let thumb = stage.window.thumb().unwrap();
     stage.point(thumb);
@@ -616,7 +624,7 @@ fn barra_de_rolagem_vai_ate_o_fim() {
 }
 
 #[test]
-fn painel_segura_o_teclado_e_fecha_com_um_clique_fora() {
+fn panel_holds_the_keyboard_and_closes_on_a_click_outside() {
     let mut stage = Stage::new("painel", 10);
     stage.key(key::F1);
     assert!(stage.window.panel.is_some());
@@ -624,7 +632,7 @@ fn painel_segura_o_teclado_e_fecha_com_um_clique_fora() {
     assert_eq!(stage.window.field.text, "");
     stage.key(key::TAB);
     stage.key(key::ENTER);
-    // O primeiro exemplo da ajuda vai para o campo.
+    // The first example of the help goes to the field.
     assert!(stage.window.panel.is_none());
     assert!(!stage.window.field.text.is_empty());
     stage.key(key::F1);
@@ -635,7 +643,7 @@ fn painel_segura_o_teclado_e_fecha_com_um_clique_fora() {
 }
 
 #[test]
-fn roda_com_ctrl_muda_o_texto_e_com_shift_anda_para_o_lado() {
+fn wheel_with_ctrl_resizes_text_and_with_shift_moves_sideways() {
     let mut stage = Stage::new("roda", 1000);
     let row = stage.window.row();
     stage.hear(News::Hold([4, 0, 0, 0]));
@@ -649,7 +657,7 @@ fn roda_com_ctrl_muda_o_texto_e_com_shift_anda_para_o_lado() {
 }
 
 #[test]
-fn texto_da_lista_cresce_e_volta() {
+fn list_text_grows_and_comes_back() {
     let mut stage = Stage::new("texto", 1000);
     let (row, widths) = (stage.window.row(), stage.window.settings.widths);
     stage.window.run(Command::Text(Zoom::Larger));
@@ -663,7 +671,7 @@ fn texto_da_lista_cresce_e_volta() {
 }
 
 #[test]
-fn o_que_se_escolhe_fica_guardado() {
+fn what_is_chosen_is_saved() {
     let mut stage = Stage::new("guardado", 10);
     stage.window.run(Command::Show(5));
     stage.window.run(Command::Sort(Order::Size));

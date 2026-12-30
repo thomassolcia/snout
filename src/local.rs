@@ -1,6 +1,6 @@
-//! Os termos da busca que o índice não sabe responder, porque dependem de abrir o arquivo: `conteúdo:contrato` e `largura:>1920`, por exemplo.
+//! The search terms the index cannot answer, because they depend on opening the file: `conteúdo:contrato` and `largura:>1920`, for example.
 //!
-//! O serviço nunca abre um arquivo em nome de alguém. Por isso o texto da busca é dividido aqui: o que o índice responde vai para ele, e o resto vira uma [`Expr`], que um processo da própria pessoa resolve olhando só o que já foi achado.
+//! The service never opens a file on anyone's behalf. So the search text is split here: what the index answers goes to the service, and the rest becomes an [`Expr`], which a process of the user's own resolves by looking only at what has already been found.
 
 use crate::calendar::Calendar;
 use crate::fold::folded;
@@ -12,25 +12,25 @@ use crate::property;
 use crate::terms::{Local, What};
 use std::ops::Range;
 
-/// Como ler as letras do arquivo.
+/// How to read the file's characters.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Coding {
-    /// Descobrir pelo próprio arquivo, pular o que não é texto e abrir os documentos.
+    /// Work it out from the file itself, skip what is not text and open documents.
     #[default]
     Any,
     Ansi,
     Utf8,
     Utf16,
-    /// Com os dois bytes de cada letra ao contrário.
+    /// With the two bytes of each character swapped.
     Utf16Big,
 }
 
-/// Uma coisa que só se sabe abrindo o arquivo.
+/// Something that can only be known by opening the file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Want {
-    /// Ter este texto dentro.
+    /// Having this text inside.
     Content(Coding, Needle),
-    /// Ter esta propriedade com um valor assim.
+    /// Having this property with a value like this.
     Fact(String, Test),
 }
 
@@ -42,19 +42,19 @@ pub enum Expr {
     Any(Vec<Expr>),
 }
 
-/// O que se sabe de um arquivo sobre uma exigência.
+/// What is known about a file regarding a requirement.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Known {
-    /// Ainda não se olhou.
+    /// Not looked at yet.
     Pending,
-    /// Não há como saber: a pessoa não pode ler o arquivo, ou ele está só na nuvem. O contrário também não se sabe.
+    /// There is no way to know: the user cannot read the file, or it is only in the cloud. The opposite is not known either.
     Never,
     Yes,
     No,
 }
 
 impl Expr {
-    /// O que já dá para dizer com o que se sabe até agora. Muitas vezes a resposta sai antes de olhar tudo.
+    /// What can already be said with what is known so far. Often the answer comes out before looking at everything.
     pub fn judge(&self, know: &mut dyn FnMut(&Want) -> Known) -> Known {
         let join = |all: &[Expr], ends: Known, know: &mut dyn FnMut(&Want) -> Known| {
             let mut out = if ends == Known::No {
@@ -84,7 +84,7 @@ impl Expr {
         }
     }
 
-    /// Cada exigência que há aqui dentro.
+    /// Each requirement in here.
     pub fn wants<'a>(&'a self, see: &mut dyn FnMut(&'a Want)) {
         match self {
             Self::Want(want) => see(want),
@@ -94,13 +94,13 @@ impl Expr {
     }
 }
 
-/// O texto da busca separado entre quem o responde.
+/// The search text split by who answers it.
 #[derive(Debug, Default, PartialEq)]
 pub struct Parts {
-    /// O que vai para o serviço.
+    /// What goes to the service.
     pub rest: String,
     pub wants: Option<Expr>,
-    /// O trecho que não deu para entender, e se foi por juntar os dois lados de um jeito que nenhum deles responde.
+    /// The stretch that could not be understood, and whether it was because it joins the two sides in a way neither of them answers.
     pub unclear: Option<String>,
     pub is_mixed: bool,
 }
@@ -109,7 +109,7 @@ pub struct Parts {
 enum Name {
     Content(Coding),
     Fact(&'static str, Measure),
-    /// `propriedade:System.Author:maria`, para as que não têm uma palavra só delas.
+    /// `propriedade:System.Author:maria`, for the ones that have no word of their own.
     Any,
 }
 
@@ -121,7 +121,7 @@ const fn count(field: &'static str) -> Name {
     Name::Fact(field, Measure::Number)
 }
 
-/// Como em `terms.rs`, as palavras valem nas duas línguas, e são as do Everything onde ele tem uma.
+/// As in `terms.rs`, the words work in both languages, and are Everything's where it has one.
 const NAMES: [(&str, Name); 108] = [
     ("content", Name::Content(Coding::Any)),
     ("conteudo", Name::Content(Coding::Any)),
@@ -263,7 +263,7 @@ const NAMES: [(&str, Name); 108] = [
     ("sha256", text(property::SHA256)),
 ];
 
-/// A propriedade que esta palavra pergunta, para pedi-la também como coluna. O traço não conta, porque na linha de comando é comum escrever `date-taken`.
+/// The property this word asks about, to request it as a column too. The hyphen does not count, because on the command line people often write `date-taken`.
 pub fn field_of(word: &str) -> Option<&'static str> {
     let word = folded(word.replace('-', "").as_bytes());
     NAMES.iter().find_map(|name| match name.1 {
@@ -277,7 +277,7 @@ pub(crate) fn names() -> impl Iterator<Item = &'static str> {
     NAMES.iter().map(|name| name.0)
 }
 
-/// O que a gramática precisa saber da palavra, escrita em minúsculas, sem acento e sem traços. `None` se ela não for daqui.
+/// What the grammar needs to know about the word, written in lowercase, without accents or hyphens. `None` if it does not belong here.
 pub(crate) fn known(word: &str) -> Option<Local> {
     let at = NAMES.iter().position(|name| name.0 == word)?;
     Some(Local {
@@ -291,30 +291,30 @@ pub(crate) fn known(word: &str) -> Option<Local> {
     })
 }
 
-/// Um termo ou um grupo, e quem o responde.
+/// A term or a group, and who answers it.
 enum Node {
-    /// Fica como está no texto que vai para o serviço.
+    /// Stays as it is in the text that goes to the service.
     Other,
-    /// `None` se a pessoa ainda não escreveu o valor.
+    /// `None` if the user has not written the value yet.
     Local(Option<Expr>),
-    /// As duas coisas juntas: o serviço responde a este texto, e do que ele achar fica o que passar na exigência.
+    /// Both things together: the service answers this text, and of what it finds, what passes the requirement stays.
     Split(String, Option<Expr>),
     Wrong(Wrong),
 }
 
-/// O que não dá para responder.
+/// What cannot be answered.
 enum Wrong {
-    /// Um pouco de cada, e aí nenhum dos dois lados consegue sozinho.
+    /// A bit of each, and then neither side can do it alone.
     Mixed(Range<usize>),
-    /// O valor não faz sentido, como em `largura:azul`.
+    /// The value makes no sense, as in `largura:azul`.
     Odd(Range<usize>),
 }
 
-/// O que um espaço separa: um termo, um grupo ou os que um `|` liga.
+/// What a space separates: a term, a group or the ones a `|` joins.
 struct Clause {
     place: Range<usize>,
     node: Node,
-    /// O último pedaço dele.
+    /// Its last piece.
     last: usize,
 }
 
@@ -323,14 +323,14 @@ struct Scan<'a> {
     pieces: Vec<Piece>,
     at: usize,
     calendar: &'a Calendar,
-    /// Dentro de quantos parentescos a leitura está.
+    /// How many parentheses the read is inside.
     kins: usize,
-    /// O primeiro termo que olha a lista inteira, como `repetidos:`, e o primeiro que abre os arquivos.
+    /// The first term that looks at the whole list, such as `repetidos:`, and the first that opens files.
     late: Option<Range<usize>>,
     local: Option<Range<usize>>,
 }
 
-/// Este termo depende de quais outros a busca achou, e a busca só acaba depois de os arquivos serem lidos.
+/// This term depends on which others the search found, and the search only ends after the files are read.
 fn is_late(what: What) -> bool {
     matches!(
         what,
@@ -347,7 +347,7 @@ fn is_late(what: What) -> bool {
 }
 
 impl Scan<'_> {
-    /// Lê até o fim do texto ou do grupo, e diz onde ele acaba.
+    /// Reads to the end of the text or of the group, and says where it ends.
     fn clauses(&mut self) -> (Vec<Clause>, usize) {
         let mut out: Vec<(Range<usize>, Vec<Node>, usize)> = Vec::new();
         let mut end = self.text.len();
@@ -407,7 +407,7 @@ impl Scan<'_> {
             return Node::Other;
         };
         let name = NAMES[local.at as usize].1;
-        // Em `conteúdo:<a b>` o grupo não é o valor, e procurar os nomes dele seria responder outra coisa.
+        // In `conteúdo:<a b>` the group is not the value, and searching for its names would be answering something else.
         if term.raw().is_empty()
             && let Some(Piece::Open(open)) = self.pieces.get(at + 1)
             && self.pieces[at + 1].place().start == place.end
@@ -431,7 +431,7 @@ impl Scan<'_> {
         }
     }
 
-    /// Onde acaba o grupo que este pedaço abre.
+    /// Where the group this piece opens ends.
     fn end_of(&self, open: usize) -> usize {
         let mut depth = 0;
         for piece in &self.pieces[open..] {
@@ -461,7 +461,7 @@ impl Scan<'_> {
             Ok(sum) => sum,
             Err(wrong) => return Node::Wrong(wrong),
         };
-        // O que há numa pasta quem sabe é o serviço, e ele não abre nada.
+        // The service is the one that knows what is in a folder, and it opens nothing.
         if kin.is_some() {
             return Node::Wrong(Wrong::Mixed(place));
         }
@@ -478,7 +478,7 @@ impl Scan<'_> {
         }
     }
 
-    /// O que estes pedem juntos: o texto que o serviço responde, se houver algum, e a exigência. O erro é o primeiro que não dá para responder.
+    /// What these ask together: the text the service answers, if there is any, and the requirement. The error is the first one that cannot be answered.
     fn sum(&self, clauses: Vec<Clause>) -> Result<(Option<String>, Option<Expr>), Wrong> {
         let mut rest: Option<String> = None;
         let (mut wants, mut last) = (Vec::new(), None);
@@ -498,7 +498,7 @@ impl Scan<'_> {
             rest = Some(match rest {
                 None => text,
                 Some(before) => {
-                    // Sem o que havia entre os dois, um `tamanho:1` tomaria para si o `gb` seguinte.
+                    // Without what was between the two, a `tamanho:1` would take the following `gb` for itself.
                     let next = text.split_whitespace().next().unwrap_or_default();
                     let is_open = |at: usize| match &self.pieces[at] {
                         Piece::Term(term) => term.goes_on(next),
@@ -521,12 +521,12 @@ impl Scan<'_> {
     }
 }
 
-/// O primeiro `None` quer dizer que não deu para entender o valor, e o de dentro que a pessoa ainda não o escreveu.
+/// The first `None` means the value could not be understood, and the inner one that the user has not written it yet.
 fn read(name: Name, term: &Term, calendar: &Calendar) -> Option<Option<Want>> {
     let (value, how) = (term.raw(), &term.how);
     let fact = |field: &str, measure: Measure, value: &str| {
         let plain = How::default();
-        // Uma soma é escrita sempre do mesmo jeito, e o de comparar não tem o que mudar nela.
+        // A checksum is always written the same way, and the way of comparing has nothing to change in it.
         let how = if property::is_sum(field) { &plain } else { how };
         let test = measure.read(value, how, calendar)?;
         Some(test.map(|test| Want::Fact(field.to_owned(), test)))
@@ -552,13 +552,13 @@ fn read(name: Name, term: &Term, calendar: &Calendar) -> Option<Option<Want>> {
     }
 }
 
-/// Um destes basta.
+/// One of these is enough.
 fn any(place: Range<usize>, mut nodes: Vec<Node>) -> Node {
     if nodes.len() == 1 {
         return nodes.remove(0);
     }
     let (mut wants, mut has_other, mut has_local) = (Vec::new(), false, false);
-    // O que o serviço responde precisa ser o mesmo em todos, como em `imagem:<largura:>1000|altura:>1000>`.
+    // What the service answers has to be the same in all of them, as in `imagem:<largura:>1000|altura:>1000>`.
     let mut rests: Vec<String> = Vec::new();
     let mut count = 0;
     for node in nodes {
@@ -574,7 +574,7 @@ fn any(place: Range<usize>, mut nodes: Vec<Node>) -> Node {
                 rests.push(rest);
                 wants.push(expr);
             }
-            // Falta escrever o que abriria os arquivos, e o que já está escrito é do serviço.
+            // What would open the files still has to be written, and what is already written belongs to the service.
             Node::Split(_, None) => (has_other, has_local) = (true, true),
             Node::Wrong(wrong) => return Node::Wrong(wrong),
         }
@@ -596,7 +596,7 @@ fn any(place: Range<usize>, mut nodes: Vec<Node>) -> Node {
     }
 }
 
-/// Separa o que o serviço responde do que é preciso abrir os arquivos para saber.
+/// Separates what the service answers from what requires opening the files to know.
 pub fn divide(text: &str, manners: Manners, calendar: &Calendar) -> Parts {
     let mut scan = Scan {
         text,
@@ -626,7 +626,7 @@ pub fn divide(text: &str, manners: Manners, calendar: &Calendar) -> Parts {
         Err(Wrong::Mixed(place)) => wrong(place, true),
         Err(Wrong::Odd(place)) => wrong(place, false),
         Ok((_, Some(_))) if let (Some(late), Some(local)) = (&scan.late, &scan.local) => {
-            // Um termo dentro de um grupo aparece com o grupo inteiro.
+            // A term inside a group shows up with the whole group.
             let has =
                 |place: &&Range<usize>| place.contains(&late.start) || place.contains(&local.start);
             let mut both = places.iter().filter(has);
@@ -648,7 +648,7 @@ mod tests {
     use crate::how::{self, Manner};
     use crate::terms::{self, is_local};
 
-    /// O texto com o jeito de comparar em volta, quando não é o de sempre.
+    /// The text with the way of comparing around it, when it is not the usual one.
     fn shown(needle: &Needle, text: String) -> String {
         let how = format!("{needle:?}");
         if how.contains("is_regex: true") {
@@ -662,7 +662,7 @@ mod tests {
         }
     }
 
-    /// A exigência escrita de um jeito só, para comparar.
+    /// The requirement written one single way, for comparing.
     fn show(expr: &Expr) -> String {
         let many = |all: &[Expr], sign: &str| {
             let all: Vec<String> = all.iter().map(show).collect();
@@ -695,7 +695,7 @@ mod tests {
     }
 
     #[test]
-    fn cada_termo_vai_para_quem_sabe_responder() {
+    fn each_term_goes_to_whoever_can_answer_it() {
         for (text, rest, wants) in [
             ("foto ext:jpg", "foto ext:jpg", ""),
             ("  foto   |  x ", "  foto   |  x ", ""),
@@ -710,21 +710,21 @@ mod tests {
             ("!!content:a", "", "a"),
             ("utf8content:a utf16content:b", "", "(Utf8:a Utf16:b)"),
             ("ansicontent:a", "", "Ansi:a"),
-            // Grupos.
+            // Groups.
             ("<content:a content:b>|content:c d", "d", "((a b)|c)"),
             ("!<content:a|content:b>", "", "!(a|b)"),
             ("(content:a | content:b) d", "d", "(a|b)"),
             ("<a|b> content:c", "<a|b>", "c"),
             ("<size:>1gb a> content:c", "<size:>1gb a>", "c"),
             ("foto (1).jpg content:c", "foto (1).jpg", "c"),
-            // Entre aspas é um texto, e não um termo.
+            // In quotes it is a text, not a term.
             ("\"content:a\" b", "\"content:a\" b", ""),
             (
                 "c:\\\"program files\"\\x content:a",
                 "c:\\\"program files\"\\x",
                 "a",
             ),
-            // A pessoa ainda está escrevendo.
+            // The user is still writing.
             ("a content:", "a", ""),
             ("a !content:", "a", ""),
             ("a content:\"dua", "a", "dua"),
@@ -732,7 +732,7 @@ mod tests {
             ("content:a|content:", "", "a"),
             ("content:\"\"", "", ""),
             ("", "", ""),
-            // Propriedades.
+            // Properties.
             ("Largura:>1920 ext:jpg", "ext:jpg", "Snout.Width"),
             ("largura:> 1920 ext:jpg", "ext:jpg", "Snout.Width"),
             ("a largura:", "a", ""),
@@ -750,7 +750,7 @@ mod tests {
             ("aberturas:>3 aberto:hoje", "", "(Snout.Runs Snout.LastRun)"),
             ("prop:System.Image.BitDepth>8", "", "System.Image.BitDepth"),
             ("largura:1280;1920 x", "x", "Snout.Width"),
-            // Um grupo com os dois lados juntos por espaços se separa.
+            // A group with both sides joined by spaces splits apart.
             ("b <foto content:a>", "b <foto>", "a"),
             ("(foto content:a) b", "<foto> b", "a"),
             ("(x (y !content:a)) b", "<x <y>> b", "!a"),
@@ -761,7 +761,7 @@ mod tests {
                 "(Case:a|Case:b)",
             ),
             ("<foto content:a", "<foto>", "a"),
-            // O que o termo também pede do próprio arquivo é do serviço.
+            // What the term also asks of the file itself belongs to the service.
             ("file:content:a b", "arquivo: b", "a"),
             (
                 "imagem:<largura:>1000|altura:>1000>",
@@ -769,14 +769,14 @@ mod tests {
                 "(Snout.Width|Snout.Height)",
             ),
             ("raiz:content:a|raiz:content:b", "root:", "(a|b)"),
-            // Sem o que havia no meio, o primeiro tomaria o segundo para si.
+            // Without what was in between, the first would take the second for itself.
             ("tamanho:1 <content:a> gb", "<tamanho:1> gb", "a"),
             ("ext: !content:a jpg", "<ext:> jpg", "!a"),
-            // Cada jeito de comparar chega ao texto procurado.
+            // Each way of comparing reaches the text searched for.
             ("case:content:Foto ww:content:b", "", "(Case:foto Loose[b])"),
             ("regex:content:^a|b$ c", "c", "/^a|b$/"),
             ("content: \"a b\" c", "c", "a b"),
-            // Os que olham a lista inteira só atrapalham quando há um arquivo para abrir.
+            // The ones that look at the whole list only get in the way when there is a file to open.
             ("repetidos: máximo:5", "repetidos: máximo:5", ""),
             ("contém:repetidos: content:a", "contém:repetidos:", "a"),
         ] {
@@ -784,9 +784,9 @@ mod tests {
         }
     }
 
-    /// Um lado do `|` só o serviço sabe e o outro só quem abre o arquivo, e nenhum dos dois consegue juntar.
+    /// One side of the `|` is known only to the service and the other only to whoever opens the file, and neither can join them.
     #[test]
-    fn opcao_que_mistura_os_dois_nao_e_entendida() {
+    fn alternative_mixing_both_is_not_understood() {
         for (text, wrong) in [
             ("foto|content:a", "foto|content:a"),
             ("x content:a | foto y", "content:a | foto"),
@@ -801,15 +801,15 @@ mod tests {
                 "<content:a|<foto largura:>10>>",
                 "content:a|<foto largura:>10>",
             ),
-            // Quem sabe o que há numa pasta não abre nada.
+            // The one that knows what is in a folder opens nothing.
             ("x contém:content:a", "contém:content:a"),
             ("contém:<foto content:a> x", "contém:<foto content:a>"),
             ("childwidth:>10", "childwidth:>10"),
             ("pai:<content:a|content:b>", "pai:<content:a|content:b>"),
-            // Estes dependem de quais outros a busca achou, e ela só acaba depois de os arquivos serem lidos.
+            // These depend on which others the search found, and it only ends after the files are read.
             ("repetidos: foto content:a", "repetidos: foto content:a"),
             ("y content:a <x máximo:5> z", "content:a <x máximo:5>"),
-            // Ainda sem o valor, já não daria.
+            // Even without the value yet, it already would not work.
             ("foto|content:", "foto|content:"),
             ("b|<foto content:>", "b|<foto content:>"),
         ] {
@@ -820,7 +820,7 @@ mod tests {
     }
 
     #[test]
-    fn valor_sem_sentido_e_apontado() {
+    fn meaningless_value_is_pointed_out() {
         for (text, wrong) in [
             ("foto largura:azul", "largura:azul"),
             ("a duração:\"dez minutos\" b", "duração:\"dez minutos\""),
@@ -830,7 +830,7 @@ mod tests {
             ("a <b largura:azul>", "largura:azul"),
             ("contém:largura:azul", "largura:azul"),
             ("regex:content:(a b", "regex:content:(a"),
-            // O grupo não é o valor, e sem isto ele seria procurado nos nomes.
+            // The group is not the value, and without this it would be searched for in the names.
             ("a content:<b c> d", "content:<b c>"),
             ("content:<b", "content:<b"),
         ] {
@@ -840,9 +840,9 @@ mod tests {
         }
     }
 
-    /// O que a pessoa liga no menu vale para o texto inteiro.
+    /// What the user turns on in the menu applies to the whole text.
     #[test]
-    fn jeito_ligado_no_menu_chega_ao_que_se_procura_no_arquivo() {
+    fn menu_setting_reaches_what_is_searched_in_the_file() {
         let divided = |manner: Manner, text: &str| {
             let calendar = Calendar::now(Default::default());
             super::divide(text, Manners::NONE.with(manner), &calendar)
@@ -852,22 +852,22 @@ mod tests {
             (&*parts.rest, show(&parts.wants.unwrap())),
             ("x", "Case:foto".into())
         );
-        // Uma soma não tem maiúsculas que contem.
+        // A checksum has no case that matters.
         let parts = divided(Manner::Case, "md5:9E10");
         assert_eq!(parts.wants, divide("md5:9E10").wants);
-        // Com as expressões ligadas o texto inteiro é uma só.
+        // With regular expressions on, the whole text is a single one.
         let text = "content:a b";
         let parts = divided(Manner::Regex, text);
         assert_eq!((&*parts.rest, parts.wants), (text, None));
     }
 
-    /// Uma palavra que valesse duas coisas dependeria da ordem da lista.
+    /// A word that meant two things would depend on the order of the list.
     #[test]
-    fn cada_palavra_aparece_uma_vez_e_do_jeito_que_e_procurada() {
+    fn each_word_appears_once_and_as_it_is_looked_up() {
         for (at, (word, _)) in NAMES.iter().enumerate() {
             assert_eq!(folded(word.as_bytes()), word.as_bytes());
             assert!(NAMES[..at].iter().all(|other| other.0 != *word), "{word}");
-            // Nem uma daqui pode ser também uma das que o serviço responde.
+            // Not one from here can also be one of those the service answers.
             assert!(is_local(&format!("{word}:x")), "{word}");
             assert!(!terms::names().any(|other| other == *word), "{word}");
             assert!(!how::names().any(|other| other == *word), "{word}");
@@ -875,7 +875,7 @@ mod tests {
     }
 
     #[test]
-    fn resposta_sai_assim_que_da_para_saber() {
+    fn answer_comes_out_as_soon_as_it_can_be_known() {
         use Known::*;
         let judge = |text: &str, known: &[(&str, Known)]| {
             divide(text).wants.unwrap().judge(&mut |want| {
@@ -897,7 +897,7 @@ mod tests {
         assert_eq!(judge(any, &[("a", Yes)]), Yes);
         assert_eq!(judge(any, &[("a", No)]), Pending);
         assert_eq!(judge(any, &[("a", No), ("b", No)]), No);
-        // De um arquivo que não dá para ler também não se diz que ele não tem o texto.
+        // About a file that cannot be read one also does not say that it lacks the text.
         assert_eq!(judge("!content:a", &[("a", Never)]), Never);
         assert_eq!(judge("!content:a", &[("a", No)]), Yes);
     }

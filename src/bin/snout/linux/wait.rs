@@ -1,6 +1,6 @@
-//! O processo que espera: mostra o ícone perto do relógio e ouve a tecla que abre o Snout.
+//! The process that waits: it shows the tray icon and listens for the key that opens Snout.
 //!
-//! Ele só existe para quem ligou o ícone, ou escolheu uma tecla num ambiente que não a guarda por conta própria. Não tem janela, e quase nada do programa entra na memória com ele.
+//! It only exists for those who turned the icon on, or picked a key on a desktop that doesn't keep it on its own. It has no window, and almost nothing of the program goes into memory with it.
 
 use super::bus::{Bus, Kind, Message, Value, options};
 use super::combo::Combo;
@@ -17,10 +17,10 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Quem segura a tecla a manda várias vezes, e abrir uma janela leva um instante. Sem esta pausa abririam várias.
+/// Whoever holds the key sends it several times, and opening a window takes an instant. Without this pause several would open.
 const PAUSE: Duration = Duration::from_millis(400);
 
-/// Quem ouve a tecla.
+/// Who listens for the key.
 enum Ears {
     None,
     X11(Grab),
@@ -32,29 +32,29 @@ struct Waiter {
     wanted: Outside,
     ears: Ears,
     report: [Option<Outcome>; 2],
-    /// A combinação que o ambiente disse que ficou.
+    /// The combination the desktop said it kept.
     real: Option<Combo>,
-    /// O pedido para entrar na barra do ambiente, e se ela o aceitou.
+    /// The request to join the desktop's bar, and whether the bar accepted it.
     asked: u32,
     is_shown: bool,
-    /// Os pedidos para uma janela aberta aparecer, com a senha para o caso de não haver nenhuma.
+    /// The requests for an open window to show itself, with the pass in case there is none.
     calls: HashMap<u32, Option<String>>,
     token: Option<String>,
     last: Option<Instant>,
     is_over: bool,
 }
 
-/// O aviso da barra de que tirou um ícone.
+/// The bar's notice that it removed an icon.
 const GONE: &str = "StatusNotifierItemUnregistered";
-/// O pedido para dar o lugar a outro.
+/// The request to give up the place to another.
 const LEAVE: &str = "Leave";
 const ICON: usize = 0;
 const KEY: usize = 1;
 
-/// Diz a quem espera que a tecla é outra.
+/// Tells the one waiting that the key is a different one.
 pub const ANEW: &str = "anew";
 
-/// Se a sessão é do X11, onde um programa pode ficar com uma tecla para si.
+/// Whether the session is an X11 one, where a program can keep a key for itself.
 pub fn is_x11() -> bool {
     let has = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     has("DISPLAY") && !has("WAYLAND_DISPLAY")
@@ -78,13 +78,13 @@ impl Waiter {
     }
 
     fn start(&mut self, is_new: bool) -> io::Result<()> {
-        // O mais novo fica com o nome, mesmo que o de antes não tenha respondido ao pedido de sair.
+        // The newest gets the name, even if the previous one hasn't answered the request to leave.
         const NEWEST: u32 = 1 | 2 | 4;
         self.bus.own(WAITER, NEWEST)?;
         self.report = [Some(Outcome::Off); 2];
         if self.wanted.has_icon {
             self.report[ICON] = None;
-            // A barra pode nascer depois, ao entrar na sessão, ou cair e voltar.
+            // The bar may come up later, on logging into the session, or crash and come back.
             let name = tray::WATCHER.0;
             let rule = format!("type='signal',member='NameOwnerChanged',arg0='{name}'");
             self.bus.follow(&rule)?;
@@ -115,9 +115,9 @@ impl Waiter {
         Ok(())
     }
 
-    /// Entra na barra do ambiente, se houver uma.
+    /// Joins the desktop's bar, if there is one.
     fn show(&mut self) -> io::Result<()> {
-        // Só o lugar do ícone, e não um nome: a barra completa com o endereço desta conexão. Um nome passaria de um processo para o outro, e a barra tiraria o ícone do novo ao dar pela falta do antigo.
+        // Only the icon's path, and not a name: the bar completes it with the address of this connection. A name would pass from one process to the other, and the bar would remove the new one's icon on noticing the old one was gone.
         let body = vec![tray::ITEM.into()];
         self.asked = self
             .bus
@@ -125,19 +125,19 @@ impl Waiter {
         Ok(())
     }
 
-    /// O que já se sabe, quando se sabe tudo.
+    /// What is already known, once everything is known.
     fn settled(&mut self) -> Option<Report> {
         let [Some(icon), Some(key)] = self.report else {
             return None;
         };
-        // Sem a tecla e sem o ícone não há por que ficar. Uma barra que falta ainda pode aparecer.
+        // Without the key and without the icon there is no reason to stay. A missing bar may still appear.
         let is_bound = matches!(key, Outcome::Done | Outcome::Unset);
         self.is_over |= !self.wanted.has_icon && !is_bound;
         let real = self.real;
         Some(Report { icon, key, real })
     }
 
-    /// Pede à janela aberta que apareça. Se não houver nenhuma, o pedido volta como erro.
+    /// Asks the open window to show itself. If there is none, the request comes back as an error.
     fn call(&mut self) -> io::Result<()> {
         let now = Instant::now();
         if self.last.is_some_and(|last| now - last < PAUSE) {
@@ -156,7 +156,7 @@ impl Waiter {
         if matches!(message.kind, Kind::Reply | Kind::Error) {
             if let Some(token) = self.calls.remove(&message.to) {
                 if is_error {
-                    // Quem removeu o Snout com ele no ar não quer mais o ícone.
+                    // Whoever uninstalled Snout while it was running doesn't want the icon anymore.
                     self.is_over = !open(token);
                 }
                 return Ok(());
@@ -179,7 +179,7 @@ impl Waiter {
                     self.show()?;
                 }
             }
-            // Se quem saiu fomos nós, foi engano: há barra que confunde um endereço com outro que começa igual.
+            // If the one that left was us, it was a mistake: some bars confuse an address with another that starts the same way.
             (Kind::Signal, GONE) => {
                 let item = message.text(0).strip_suffix(tray::ITEM);
                 if item.is_some_and(|item| item == self.bus.address) {
@@ -187,7 +187,7 @@ impl Waiter {
                 }
             }
             (Kind::Call, LEAVE) if message.interface == APP_FACE => {
-                // O próximo pede a mesma tecla e o mesmo lugar na barra assim que receber a resposta, e até lá os dois têm de estar livres.
+                // The next one asks for the same key and the same place in the bar as soon as it gets the answer, and by then both have to be free.
                 if let Ears::X11(grab) = &mut self.ears {
                     grab.leave()?;
                 }
@@ -238,7 +238,7 @@ impl Waiter {
     }
 }
 
-/// Pede à janela mais antiga das que atendem por `name` que apareça. O `token` é a senha do ambiente para ela passar à frente das outras.
+/// Asks the oldest window among those that answer to `name` to show itself. The `token` is the desktop's pass for it to come in front of the others.
 pub fn activate(bus: &mut Bus, name: &str, token: Option<&str>) -> io::Result<u32> {
     let data = match token {
         Some(token) => options([("activation-token", token.into())]),
@@ -248,7 +248,7 @@ pub fn activate(bus: &mut Bus, name: &str, token: Option<&str>) -> io::Result<u3
     bus.ask(place, "Activate", vec![data])
 }
 
-/// Outra janela. Diz se o programa ainda existe.
+/// Another window. Says whether the program still exists.
 fn open(token: Option<String>) -> bool {
     let Some(program) = super::myself() else {
         return false;
@@ -263,13 +263,13 @@ fn open(token: Option<String>) -> bool {
     true
 }
 
-/// Tira da lista do sistema as janelas que já fecharam.
+/// Removes from the system's list the windows that have already closed.
 fn bury() {
-    // SAFETY: a chamada só recolhe filhos que já acabaram, e ninguém aqui espera por um deles.
+    // SAFETY: the call only reaps children that have already finished, and nobody here waits for any of them.
     while unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
 }
 
-/// Espera a resposta a um pedido, até o fim da paciência. O que chegar antes dela se perde.
+/// Waits for the answer to a request, until patience runs out. What arrives before it is lost.
 fn answer(bus: &mut Bus, asked: u32) -> io::Result<Option<Message>> {
     const PATIENCE: Duration = Duration::from_secs(1);
     let end = Instant::now() + PATIENCE;
@@ -297,7 +297,7 @@ pub fn run() -> io::Result<()> {
     loop {
         if !has_told && let Some(report) = waiter.settled() {
             has_told = true;
-            // Quem o abriu pode não querer saber.
+            // Whoever opened it may not want to know.
             _ = writeln!(io::stdout(), "{}", report.line());
             snout::memory::give_back();
         }
@@ -324,7 +324,7 @@ pub fn run() -> io::Result<()> {
     }
 }
 
-/// Traz a janela que já atende por `name`. Diz se havia uma.
+/// Brings up the window that already answers to `name`. Says whether there was one.
 pub fn call(name: &str) -> bool {
     let token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
     let ask = || -> io::Result<bool> {
@@ -336,15 +336,15 @@ pub fn call(name: &str) -> bool {
     ask().unwrap_or(false)
 }
 
-/// O que uma janela faz com os pedidos que chegam para ela.
+/// What a window does with the requests that arrive for it.
 #[derive(Debug, PartialEq)]
 pub enum Called {
-    /// Aparecer, com a senha para isso.
+    /// Show itself, with the pass for that.
     Rise(Option<String>),
     Quit,
 }
 
-/// Lê um pedido feito a uma janela. `None` se for outra coisa.
+/// Reads a request made to a window. `None` if it is something else.
 pub fn read_call(message: &Message) -> Option<Called> {
     match (message.kind, message.member.as_str()) {
         (Kind::Call, "Activate") if message.path == APP_PATH => {
@@ -384,7 +384,7 @@ mod tests {
     };
 
     #[test]
-    fn sem_nada_para_fazer_ele_toma_o_nome_e_sai() {
+    fn with_nothing_to_do_it_takes_the_name_and_leaves() {
         let (mut waiter, mut system) = waiter(Outside::default());
         waiter.start(false).unwrap();
         let asked = system.read().unwrap();
@@ -394,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn icone_entra_na_barra_que_nasce_depois() {
+    fn icon_joins_a_bar_that_comes_up_later() {
         let (mut waiter, mut system) = waiter(WITH_ICON);
         waiter.start(false).unwrap();
         let asked = system.read().unwrap();
@@ -425,7 +425,7 @@ mod tests {
         waiter.hear(&owner(":1.7")).unwrap();
         let again = register(&system.read().unwrap()).unwrap();
         waiter.hear(&reply(&again)).unwrap();
-        // É o que a janela pergunta antes de se guardar nele.
+        // It is what the window asks before hiding into it.
         let has_icon = Message {
             path: APP_PATH.to_owned(),
             interface: APP_FACE.to_owned(),
@@ -449,9 +449,9 @@ mod tests {
         assert!(waiter.is_over);
     }
 
-    /// A do sway compara os endereços só pelo começo, e ao fechar a janela `:1.2` tira o ícone de `:1.20`.
+    /// Sway's bar compares addresses only by their start, and on closing window `:1.2` it removes the icon of `:1.20`.
     #[test]
-    fn icone_volta_quando_a_barra_o_tira_por_engano() {
+    fn icon_returns_when_the_bar_removes_it_by_mistake() {
         let (mut waiter, mut system) = waiter(WITH_ICON);
         let name = vec![":1.20".into()];
         system.signal("/", "x.y", "NameAcquired", name).unwrap();
@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn quem_da_o_lugar_solta_o_nome_antes_de_responder() {
+    fn whoever_gives_up_the_place_lets_go_of_the_name_first() {
         let (mut waiter, mut system) = waiter(WITH_ICON);
         waiter.start(false).unwrap();
         system.read().unwrap();
@@ -490,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn clique_chama_a_janela_uma_vez_so_e_sair_fecha_todas() {
+    fn click_calls_the_window_only_once_and_quit_closes_all() {
         let (mut waiter, mut system) = waiter(WITH_ICON);
         waiter.start(false).unwrap();
         system.read().unwrap();

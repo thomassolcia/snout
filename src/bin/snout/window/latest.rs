@@ -1,6 +1,6 @@
-//! A tela do que mudou por último: o que foi criado, renomeado, movido ou apagado, do mais novo para o mais antigo.
+//! The screen of what changed last: what was created, renamed, moved or deleted, from newest to oldest.
 //!
-//! Quem conta é o serviço, que lê o fim do diário dos discos na hora. A leitura fica em outra thread, para o campo não travar enquanto a pessoa escreve, e a lista só existe na memória com a tela aberta.
+//! The service is what tells, reading the end of the disks' change journal on the spot. The reading happens on another thread, so that the field does not freeze while the user types, and the list only exists in memory with the screen open.
 
 use super::errand::{ARRIVED, Errands};
 use super::field::flatten;
@@ -28,7 +28,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Medidas em pixels de uma tela a 100%. Cada parte começa onde a de cima acaba.
+/// Measures in pixels of a screen at 100%. Each part starts where the one above ends.
 const WIDTH: i32 = LATEST_WIDE;
 const ROOM: i32 = WIDTH - EDGE * 2;
 const FIND_TOP: i32 = TOP + LINE + SMALL;
@@ -40,13 +40,13 @@ const CLOSE_TOP: i32 = LIST_TOP + LIST_TALL + LARGE;
 const HEIGHT: i32 = CLOSE_TOP + BUTTON + EDGE;
 const FOOT_WIDE: i32 = ROOM - BUTTON_WIDTH - LARGE;
 
-/// Número de cada controle nos avisos do Windows.
+/// Number of each control in the Windows notices.
 const FIND: usize = 1;
 const ALL: usize = 2;
 const LIST: usize = 3;
 const CLOSE: usize = 4;
 
-/// Quem escreve depressa não faz um pedido a cada letra.
+/// Someone who types fast does not make a request on each letter.
 const PAUSE: u32 = 150;
 const LONGEST: usize = 120;
 
@@ -62,18 +62,18 @@ struct Latest<'a> {
     close: HWND,
     news: RefCell<Vec<News>>,
     errands: Errands<io::Result<Vec<News>>>,
-    /// O que dizer no lugar da lista vazia.
+    /// What to say in place of the empty list.
     empty: Cell<&'static str>,
 }
 
 impl App {
-    /// Abre a tela e só volta quando ela fecha.
+    /// Opens the screen and only returns when it closes.
     pub fn latest(&self) {
         super::warn_if(Latest::show(self).is_err());
     }
 }
 
-/// As pastas em que o Windows e os programas mexem o tempo todo sem ninguém pedir. O que a pessoa fez se perderia no meio disso.
+/// The folders Windows and programs touch all the time without anyone asking. What the user did would get lost among all that.
 fn busy_folders(read: impl Fn(&str) -> Option<String>) -> Vec<String> {
     let names = [
         "SystemRoot",
@@ -87,7 +87,7 @@ fn busy_folders(read: impl Fn(&str) -> Option<String>) -> Vec<String> {
     names.into_iter().filter_map(read).chain(above).collect()
 }
 
-/// A linha como um leitor de tela a diz.
+/// The row as a screen reader says it.
 fn spoken(t: &Text, local: &Local, news: &News) -> String {
     let event = t.latest_events[news.event as usize];
     let name = String::from_utf8_lossy(&news.name);
@@ -95,13 +95,13 @@ fn spoken(t: &Text, local: &Local, news: &News) -> String {
     format!("{event}, {name}, {place}, {date}")
 }
 
-/// O que há embaixo da lista.
+/// What is below the list.
 fn foot(t: &Text, local: &Local, many: usize) -> String {
     let is_full = many == MAX_NEWS as usize;
     changes::foot(t, many, is_full, &local.count(many as u64))
 }
 
-/// O item de uma linha, para o que se faz com ele.
+/// The item of a row, for what is done with it.
 fn item(news: &News) -> Row {
     Row {
         is_dir: news.is_dir,
@@ -111,7 +111,7 @@ fn item(news: &News) -> Row {
     }
 }
 
-/// A pasta em que ele estava.
+/// The folder it was in.
 fn folder(news: &News) -> Row {
     let folder = &news.folder;
     let (above, name) = match folder.iter().rposition(|b| *b == b'\\') {
@@ -131,7 +131,7 @@ impl<'a> Latest<'a> {
         let t = text();
         let size = [WIDTH, HEIGHT];
         let form = Form::new::<Latest>(w!("snout_latest"), t.latest_title, app.window, size)?;
-        // A ordem de criação é a do Tab, e o leitor de tela dá ao campo e à lista o nome do rótulo que vem antes deles.
+        // The order of creation is that of Tab, and the screen reader gives the field and the list the name of the label that comes before them.
         let latest = Latest {
             app,
             find_title: form.title(t.latest_find),
@@ -183,7 +183,7 @@ impl<'a> Latest<'a> {
         }
         send(self.list, LB_SETCURSEL, 0, 0);
         send(self.list, WM_SETREDRAW, 1, 0);
-        // SAFETY: a lista é nossa. O teclado não pode ficar numa lista escondida.
+        // SAFETY: the list is ours. The keyboard cannot stay on a hidden list.
         unsafe {
             if news.is_empty() && GetFocus() == self.list {
                 SetFocus(self.find);
@@ -204,7 +204,7 @@ impl<'a> Latest<'a> {
         self.news.borrow().get(at).cloned()
     }
 
-    /// Mostra o item na pasta dele ou, se ele não está mais lá, só a pasta.
+    /// Shows the item in its folder or, if it is not there anymore, just the folder.
     fn reveal(&self) {
         let Some(news) = self.chosen() else {
             return super::warn_if(true);
@@ -242,7 +242,7 @@ impl<'a> Latest<'a> {
         let words = to_utf16(self.empty.get().as_bytes());
         let empty = self.news.borrow().is_empty().then_some(&words[..]);
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the device context is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, p.back);
@@ -254,7 +254,7 @@ impl<'a> Latest<'a> {
         }
     }
 
-    /// O que houve, com quem, onde e quando.
+    /// What happened, to what, where and when.
     fn draw_news(&self, item: &DRAWITEMSTRUCT) {
         let all = self.news.borrow();
         let Some(news) = all.get(item.itemID as usize) else {
@@ -298,13 +298,13 @@ impl Screen for Latest<'_> {
     fn arrange(&self) {
         let s = |n| self.form.scale(n);
         let place = |window, left, top, wide, tall| {
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { MoveWindow(window, left, top, wide, tall, 0) };
         };
         let line = |window, top, wide, tall| place(window, s(EDGE), s(top), s(wide), s(tall));
         line(self.note, TOP, ROOM, LINE);
         line(self.find_title, FIND_TOP, ROOM, TITLE);
-        // Um pouco para fora, porque o contorno do foco passa em volta da caixa, e é a caixa que se alinha com o resto.
+        // A little outward, because the focus outline goes around the box, and it is the box that lines up with the rest.
         place(self.all, s(EDGE - TIGHT), s(ALL_TOP), s(ROOM), s(ROW));
         line(self.foot, CLOSE_TOP, FOOT_WIDE, BUTTON);
         self.form
@@ -315,7 +315,7 @@ impl Screen for Latest<'_> {
         let top = field.top + (field.bottom - field.top - tall) / 2;
         let wide = field.right - field.left - s(MARGIN) * 2;
         place(self.find, field.left + s(MARGIN), top, wide, tall);
-        // Senão o que se escreve não fica alinhado com a lista.
+        // Otherwise what is typed does not line up with the list.
         flatten(self.find);
     }
 
@@ -326,7 +326,7 @@ impl Screen for Latest<'_> {
         let in_list = message.hwnd == self.list;
         match message.wParam as VIRTUAL_KEY {
             VK_F5 => self.ask(),
-            // SAFETY: a lista é nossa.
+            // SAFETY: the list is ours.
             VK_RETURN | VK_DOWN if message.hwnd == self.find => unsafe {
                 if !self.news.borrow().is_empty() {
                     SetFocus(self.list);
@@ -345,12 +345,12 @@ impl Screen for Latest<'_> {
     fn handle(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match message {
             WM_COMMAND => match (w & 0xFFFF, (w >> 16) as u32) {
-                // SAFETY: a janela é nossa. Marcar de novo o mesmo despertador só o atrasa.
+                // SAFETY: the window is ours. Setting the same timer again only delays it.
                 (FIND, EN_CHANGE) => unsafe {
                     SetTimer(self.form.window, FIND, PAUSE, None);
                 },
                 (FIND, EN_SETFOCUS | EN_KILLFOCUS) => {
-                    // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+                    // SAFETY: the window is ours and the rectangle lives during the call.
                     unsafe { InvalidateRect(self.form.window, &self.field(), 0) };
                 }
                 (ALL, BN_CLICKED) => self.ask(),
@@ -359,19 +359,19 @@ impl Screen for Latest<'_> {
                 _ => return None,
             },
             WM_TIMER => {
-                // SAFETY: a janela é nossa.
+                // SAFETY: the window is ours.
                 unsafe { KillTimer(self.form.window, FIND) };
                 self.ask();
             }
             ARRIVED => self.arrived(),
             WM_PAINT => self.paint(),
             WM_DRAWITEM => {
-                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar, que aqui é sempre uma linha da lista.
+                // SAFETY: in this message `l` points to the description of what to draw, which here is always a row of the list.
                 self.draw_news(unsafe { &*(l as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
             WM_NOTIFY => {
-                // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira.
+                // SAFETY: every notice starts with an NMHDR, and its code says what the whole structure is.
                 unsafe {
                     let header = &*(l as *const NMHDR);
                     if header.code != NM_CUSTOMDRAW || header.hwndFrom != self.all {
@@ -405,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn textos_cabem_na_tela() {
+    fn texts_fit_on_the_screen() {
         let ruler = Ruler::new();
         let local = Local::current();
         for t in BOTH {
@@ -423,12 +423,12 @@ mod tests {
                 ruler.fits(line, Letter::Normal, ROOM - MARGIN * 2);
             }
         }
-        // A data mais larga que o formato do Windows costuma dar.
+        // The widest date the Windows format usually gives.
         ruler.fits("28/12/2028 22:58", Letter::Normal, WHEN_WIDE);
     }
 
     #[test]
-    fn linha_diz_como_era_antes() {
+    fn row_says_how_it_was_before() {
         let [t, english] = BOTH;
         assert_eq!(news(Event::Created, None).place(t), r"C:\Casa");
         let renamed = news(Event::Renamed, Some(("velha *#.txt", r"C:\Casa")));
@@ -450,7 +450,7 @@ mod tests {
     }
 
     #[test]
-    fn rodape_avisa_quando_ha_mais_do_que_cabe() {
+    fn status_bar_warns_when_there_is_more_than_fits() {
         let local = Local::current();
         for t in BOTH {
             assert_eq!(foot(t, local, 0), "");
@@ -467,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn item_que_se_foi_abre_a_pasta_em_que_estava() {
+    fn gone_item_opens_the_folder_it_was_in() {
         let mut one = news(Event::Deleted, None);
         assert_eq!(item(&one).path(), br"C:\Casa\nota #1.txt");
         assert_eq!(folder(&one).path(), br"C:\Casa");
@@ -478,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn pastas_dos_programas_saem_do_windows() {
+    fn program_folders_come_from_windows() {
         let read = |name: &str| match name {
             "SystemRoot" => Some(r"C:\Windows".to_owned()),
             "ProgramData" => Some(r"D:\Dados".to_owned()),

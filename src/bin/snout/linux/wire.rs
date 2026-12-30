@@ -1,4 +1,4 @@
-//! A conversa com o gerenciador de janelas, no protocolo do Wayland: mensagens curtas por um soquete, sem biblioteca no meio.
+//! The conversation with the window manager, in the Wayland protocol: short messages over a socket, with no library in between.
 
 use std::collections::VecDeque;
 use std::io;
@@ -15,7 +15,7 @@ pub enum Arg<'a> {
     Fd(RawFd),
 }
 
-/// Uma mensagem que chegou: de qual objeto, qual delas e o que veio junto.
+/// A message that arrived: from which object, which one and what came with it.
 #[derive(Clone)]
 pub struct Event {
     pub object: u32,
@@ -25,7 +25,7 @@ pub struct Event {
 }
 
 impl Event {
-    /// O que falta na mensagem vale zero, para uma resposta estranha não derrubar a janela.
+    /// What is missing from the message counts as zero, so an odd answer doesn't bring the window down.
     pub fn u(&mut self) -> u32 {
         let raw = self.body.get(self.at..self.at + 4);
         self.at += 4;
@@ -36,7 +36,7 @@ impl Event {
         self.u() as i32
     }
 
-    /// As posições do mouse vêm em 256 avos.
+    /// Mouse positions come in 256ths.
     pub fn fixed(&mut self) -> f32 {
         self.i() as f32 / 256.0
     }
@@ -56,7 +56,7 @@ impl Event {
     }
 }
 
-/// Tira do começo de `raw` as mensagens que já chegaram inteiras.
+/// Takes from the start of `raw` the messages that have arrived whole.
 pub fn split(raw: &mut Vec<u8>) -> Vec<Event> {
     let (mut out, mut at) = (Vec::new(), 0);
     while let Some(head) = raw.get(at..at + 8) {
@@ -106,7 +106,7 @@ impl Wire {
         }
     }
 
-    /// As duas pontas de uma conversa sem gerenciador nenhum.
+    /// The two ends of a conversation with no manager at all.
     #[cfg(test)]
     pub fn pair() -> (Self, Self) {
         let (one, other) = UnixStream::pair().unwrap();
@@ -117,7 +117,7 @@ impl Wire {
         self.socket.as_raw_fd()
     }
 
-    /// Um número para um objeto novo. O protocolo só aceita o seguinte ou um que ele já devolveu.
+    /// A number for a new object. The protocol only accepts the next one or one it has already given back.
     pub fn new_id(&mut self) -> u32 {
         self.free.pop().unwrap_or_else(|| {
             self.last += 1;
@@ -150,7 +150,7 @@ impl Wire {
         self.out[start + 4..start + 8].copy_from_slice(&head.to_ne_bytes());
     }
 
-    /// Pede um objeto novo com `code`, que recebe o número dele antes do resto.
+    /// Asks for a new object with `code`, which gets its number before the rest.
     pub fn make(&mut self, object: u32, code: u16, rest: &[Arg]) -> u32 {
         let id = self.new_id();
         let mut args = vec![Arg::U(id)];
@@ -171,14 +171,14 @@ impl Wire {
                 iov_len: self.out.len(),
             };
             let mut space = [0u64; 32];
-            // SAFETY: a estrutura só tem números e ponteiros, e zero serve para todos.
+            // SAFETY: the struct only has numbers and pointers, and zero works for all of them.
             let mut head: libc::msghdr = unsafe { std::mem::zeroed() };
             (head.msg_iov, head.msg_iovlen) = (&mut part, 1);
             let files = self.out_files.len().min(16);
             if files > 0 {
                 let len = (files * 4) as u32;
                 head.msg_control = space.as_mut_ptr().cast();
-                // SAFETY: o espaço comporta 16 arquivos com folga, e o cabeçalho fica dentro dele.
+                // SAFETY: the space holds 16 files with room to spare, and the header stays inside it.
                 unsafe {
                     head.msg_controllen = libc::CMSG_SPACE(len) as usize;
                     let note = libc::CMSG_FIRSTHDR(&head);
@@ -189,7 +189,7 @@ impl Wire {
                     std::ptr::copy_nonoverlapping(self.out_files.as_ptr(), to, files);
                 }
             }
-            // SAFETY: tudo o que a estrutura aponta continua vivo até a chamada voltar.
+            // SAFETY: everything the struct points to stays alive until the call returns.
             let sent = unsafe { libc::sendmsg(self.fd(), &head, libc::MSG_NOSIGNAL) };
             if sent < 0 {
                 let error = io::Error::last_os_error();
@@ -204,7 +204,7 @@ impl Wire {
         Ok(())
     }
 
-    /// Espera chegar alguma coisa e devolve as mensagens inteiras.
+    /// Waits for something to arrive and returns the whole messages.
     pub fn read(&mut self) -> io::Result<Vec<Event>> {
         let mut bytes = [0u8; 4096];
         let mut space = [0u64; 32];
@@ -212,12 +212,12 @@ impl Wire {
             iov_base: bytes.as_mut_ptr().cast(),
             iov_len: bytes.len(),
         };
-        // SAFETY: a estrutura só tem números e ponteiros, e zero serve para todos.
+        // SAFETY: the struct only has numbers and pointers, and zero works for all of them.
         let mut head: libc::msghdr = unsafe { std::mem::zeroed() };
         (head.msg_iov, head.msg_iovlen) = (&mut part, 1);
         head.msg_control = space.as_mut_ptr().cast();
         head.msg_controllen = size_of_val(&space);
-        // SAFETY: os dois espaços têm os tamanhos informados.
+        // SAFETY: both spaces have the sizes given.
         let got = unsafe { libc::recvmsg(self.fd(), &mut head, libc::MSG_CMSG_CLOEXEC) };
         match got {
             0 => return Err(io::ErrorKind::UnexpectedEof.into()),
@@ -232,7 +232,7 @@ impl Wire {
             }
             _ => self.input.extend(&bytes[..got as usize]),
         }
-        // SAFETY: os cabeçalhos são percorridos como o sistema os deixou, e cada arquivo recebido passa a ser só nosso.
+        // SAFETY: the headers are walked as the system left them, and each file received becomes ours alone.
         unsafe {
             let mut note = libc::CMSG_FIRSTHDR(&head);
             while !note.is_null() {
@@ -256,7 +256,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mensagem_vai_e_volta_com_o_arquivo() {
+    fn message_goes_and_comes_back_with_the_file() {
         let (mut from, mut to) = Wire::pair();
         let file = std::fs::File::open("/dev/null").unwrap();
         for text in ["", "abc", "abcd", "violão"] {
@@ -278,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn mensagem_pela_metade_espera_o_resto() {
+    fn half_a_message_waits_for_the_rest() {
         let (mut wire, _other) = Wire::pair();
         wire.send(3, 1, &[Arg::S("resposta")]);
         wire.send(5, 2, &[]);
@@ -293,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn mensagem_menor_que_o_prometido_nao_derruba() {
+    fn message_shorter_than_promised_does_not_crash() {
         let mut raw = Vec::new();
         for word in [2u32, 12 << 16, 900] {
             raw.extend(word.to_ne_bytes());
@@ -304,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn numero_devolvido_e_usado_de_novo() {
+    fn returned_number_is_used_again() {
         let (mut wire, _other) = Wire::pair();
         assert_eq!((wire.new_id(), wire.new_id()), (2, 3));
         wire.give_back(2);

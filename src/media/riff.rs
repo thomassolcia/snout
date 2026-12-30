@@ -1,8 +1,8 @@
-//! WAV, AVI, WebP e AIFF, que são uma lista de partes com nome e tamanho.
+//! WAV, AVI, WebP and AIFF, which are a list of parts with a name and a size.
 
 use super::*;
 
-/// Os textos de uma lista de informações.
+/// The texts of an information list.
 fn info(raw: &[u8], tags: &mut Tags) {
     let mut at = 0;
     while let (Some(name), Some(len)) = (raw.get(at..at + 4), le32(raw, at + 4)) {
@@ -24,7 +24,7 @@ fn info(raw: &[u8], tags: &mut Tags) {
     }
 }
 
-/// O que há num pedaço que diz como é o som.
+/// What is in a piece that says what the sound is like.
 fn sound(raw: &[u8], tags: &mut Tags) -> Option<u32> {
     tags.number(names::CHANNELS, le16(raw, 2)?);
     tags.number(names::SAMPLES, le32(raw, 4)?);
@@ -72,7 +72,7 @@ pub fn read<F: Read + Seek>(from: &mut Source<F>, head: &[u8], tags: &mut Tags) 
     tags.get(field).map(drop)
 }
 
-/// O cabeçalho de um AVI.
+/// The header of an AVI.
 fn movie(raw: &[u8], tags: &mut Tags) -> Option<()> {
     let mut at = 4;
     let mut is_sound = false;
@@ -88,7 +88,7 @@ fn movie(raw: &[u8], tags: &mut Tags) -> Option<()> {
                     tags.seconds(f64::from(step) * f64::from(count) / 1e6);
                 }
             }
-            // Uma faixa tem o cabeçalho e o formato dela lá dentro.
+            // A track has its header and its format in there.
             b"LIST" => {
                 at += 12;
                 continue;
@@ -117,7 +117,7 @@ pub fn aiff<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()>
             b"COMM" => {
                 let raw = body(from);
                 let (channels, frames, bits) = (be16(&raw, 0)?, be32(&raw, 2)?, be16(&raw, 6)?);
-                // A frequência vem num número de 80 bits, e aqui ela é sempre inteira.
+                // The sample rate comes in an 80-bit number, and here it is always a whole number.
                 let power = i32::from(be16(&raw, 8)?) - 16383 - 63;
                 let rate = be64(&raw, 10)? as f64 * f64::from(power).exp2();
                 tags.number(names::CHANNELS, channels);
@@ -143,15 +143,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wav_diz_quanto_dura() {
-        let tags = read_all(include_bytes!("../../tests/som.wav").to_vec(), "wav");
+    fn wav_says_how_long_it_lasts() {
+        let tags = read_all(include_bytes!("../../tests/sound.wav").to_vec(), "wav");
         assert_eq!(number(&tags, names::DURATION), 5_000_000.0);
         assert_eq!(number(&tags, names::AUDIO_BITRATE), 64_000.0);
         assert_eq!(number(&tags, names::SAMPLES), 8_000.0);
     }
 
     #[test]
-    fn avi_e_aiff() {
+    fn avi_and_aiff() {
         let long = |n: u32| n.to_le_bytes();
         let mut avih = [long(40_000), long(0), long(0), long(0), long(250)].concat();
         avih.extend([long(0), long(1), long(0), long(1280), long(720)].concat());

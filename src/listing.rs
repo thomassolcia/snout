@@ -1,8 +1,8 @@
-//! O que há numa pasta e em tudo abaixo dela, lido do jeito comum, uma pasta de cada vez.
+//! What is in a folder and everything under it, read the ordinary way, one folder at a time.
 //!
-//! É o caminho dos discos que não são NTFS e das pastas de rede: ali não há MFT para ler de uma vez nem diário que conte o que mudou. A lista sai inteira a cada leitura, e quem a compara com o índice é o [`Catalog::refresh`](crate::catalog::Catalog::refresh).
+//! It is the route for disks that are not NTFS and for network folders: there is no MFT there to read in one go and no change journal to tell what changed. The list comes out whole on each read, and the one that compares it with the index is [`Catalog::refresh`](crate::catalog::Catalog::refresh).
 //!
-//! Na memória ela já tem o formato em que atravessa o canal, porque a de uma pasta de rede é lida pela janela e entregue ao serviço.
+//! In memory it already has the format it crosses the pipe in, because a network folder's list is read by the window and handed to the service.
 
 use crate::attributes::{KEPT, SHUT};
 use crate::build::{Builder, Data, Entry};
@@ -12,9 +12,9 @@ use crate::slash::{self, SLASH};
 use std::io;
 use std::path::Path;
 
-/// Pai, tipo, tamanho, as três datas, atributos e comprimento do nome.
+/// Parent, type, size, the three dates, attributes and name length.
 const HEAD: usize = 4 + 1 + 8 + 4 * 4 + 2;
-/// Passa de um milhão de itens. Quem entrega uma lista ao serviço pode ser qualquer programa.
+/// Over a million items. Any program can hand a list to the service.
 pub const LARGEST: usize = 64 << 20;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -23,7 +23,7 @@ pub struct Listing {
     len: u32,
 }
 
-/// Um item da lista. O primeiro é a raiz, que é pasta de si mesma, e cada um vem depois da pasta em que está.
+/// An item of the list. The first is the root, which is its own folder, and each one comes after the folder it is in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item<'a> {
     pub parent: u32,
@@ -33,7 +33,7 @@ pub struct Item<'a> {
 }
 
 impl Item<'_> {
-    /// O que vale para o índice, em que o tamanho de uma pasta é a soma do que há nela.
+    /// What counts for the index, where a folder's size is the sum of what is in it.
     pub fn data(&self) -> Data {
         Data {
             size: if self.is_dir { 0 } else { self.data.size },
@@ -42,7 +42,7 @@ impl Item<'_> {
     }
 }
 
-/// As partes de um caminho. Num caminho de rede a primeira é o servidor, com as duas barras. Uma barra no fim deixa uma última parte vazia.
+/// The parts of a path. In a network path the first one is the server, with its two backslashes. A separator at the end leaves a last empty part.
 pub fn parts(path: &str) -> impl Iterator<Item = &str> {
     let start = slash::far(path.as_bytes());
     let rest = path[start..].find(SLASH);
@@ -71,7 +71,7 @@ fn read_item(raw: &[u8]) -> Option<(Item<'_>, &[u8])> {
     Some((item, rest))
 }
 
-/// Se o sistema aceitaria este nome. No Windows, o começo de um caminho de rede tem barras, e só ele pode ter. No Linux qualquer sequência de bytes serve, e quem não tem nome é a raiz.
+/// Whether the system would accept this name. On Windows, the start of a network path has backslashes, and only it may. On Linux any sequence of bytes will do, and the one without a name is the root.
 fn is_name(name: &[u8], is_root: bool) -> bool {
     if slash::IS_UNIX {
         return name.is_empty() == is_root && !name.iter().any(|b| [0, slash::BYTE].contains(b));
@@ -118,7 +118,7 @@ impl Listing {
         &self.raw
     }
 
-    /// `None` se não for uma lista inteira e coerente.
+    /// `None` if it is not a whole and consistent list.
     pub fn from_bytes(raw: Vec<u8>) -> Option<Self> {
         let mut is_dir = Vec::new();
         let mut rest = &raw[..];
@@ -140,7 +140,7 @@ impl Listing {
         Some(Self { raw, len })
     }
 
-    /// Um índice só com esta lista.
+    /// An index with only this list.
     pub fn build(&self, path: &Path, info: VolumeInfo) -> io::Result<()> {
         let mut builder = Builder::default();
         for item in self.items() {
@@ -165,7 +165,7 @@ mod walk {
     use windows_sys::Win32::Foundation::*;
     use windows_sys::Win32::Storage::FileSystem::*;
 
-    /// Uma pasta em leitura, que o Windows entrega um item de cada vez.
+    /// A folder being read, which Windows hands over one item at a time.
     struct Search {
         handle: HANDLE,
         data: WIN32_FIND_DATAW,
@@ -176,7 +176,7 @@ mod walk {
             let mut pattern = folder.to_vec();
             pattern.extend([b'\\' as u16, b'*' as u16, 0]);
             let mut data = WIN32_FIND_DATAW::default();
-            // SAFETY: o caminho termina em zero e a estrutura só é preenchida. Sem o nome curto e com blocos grandes, a leitura faz menos viagens, que na rede são o que custa.
+            // SAFETY: the path ends in zero and the structure is only filled in. Without the short name and with large blocks, the read makes fewer trips, which on the network are what costs.
             let handle = unsafe {
                 FindFirstFileExW(
                     pattern.as_ptr(),
@@ -194,7 +194,7 @@ mod walk {
         }
 
         fn next(&mut self) -> io::Result<bool> {
-            // SAFETY: o identificador é nosso e a estrutura só é preenchida.
+            // SAFETY: the handle is ours and the structure is only filled in.
             if unsafe { FindNextFileW(self.handle, &mut self.data) } != 0 {
                 return Ok(true);
             }
@@ -208,19 +208,19 @@ mod walk {
 
     impl Drop for Search {
         fn drop(&mut self) {
-            // SAFETY: o identificador é nosso e não é usado depois daqui.
+            // SAFETY: the handle is ours and is not used after this.
             unsafe { FindClose(self.handle) };
         }
     }
 
-    /// Se este erro só diz que não há nada na raiz de um disco. Toda outra pasta tem pelo menos o `.` e o `..`; a raiz não, e o Windows responde que não achou o arquivo.
+    /// Whether this error only says there is nothing in a disk's root. Every other folder has at least `.` and `..`; the root does not, and Windows answers that it did not find the file.
     pub(super) fn is_bare(error: &io::Error, folder: &[u16]) -> bool {
         let folder = String::from_utf16_lossy(folder);
         error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32)
             && std::fs::metadata(folder + "\\").is_ok_and(|data| data.is_dir())
     }
 
-    /// Um problema só daquela pasta: ela sumiu no meio da leitura, é fechada para esta conta ou está estragada. Os outros são do disco ou da rede, e uma lista pela metade faria o resto parecer apagado.
+    /// A problem of that folder alone: it disappeared during the read, is closed to this account or is damaged. The others come from the disk or the network, and a half list would make the rest look deleted.
     fn is_local(error: &io::Error) -> bool {
         const LOCAL: [u32; 9] = [
             ERROR_FILE_NOT_FOUND,
@@ -237,7 +237,7 @@ mod walk {
         code.is_some_and(|code| LOCAL.contains(&code))
     }
 
-    /// Com este prefixo o Windows aceita caminhos compridos e nomes que ele mesmo não deixaria criar.
+    /// With this prefix Windows accepts long paths and names it would not let anyone create itself.
     pub(super) fn literal(path: &str) -> Vec<u16> {
         let full = match path.strip_prefix(r"\\") {
             Some(rest) => format!(r"\\?\UNC\{rest}"),
@@ -271,7 +271,7 @@ mod walk {
     }
 
     impl Listing {
-        /// Lê a pasta deste caminho completo, como `E:` ou `\\servidor\fotos`. As pastas acima dela entram na lista, mas não o que mais há nelas.
+        /// Reads the folder at this full path, such as `E:` or `\\servidor\fotos`. The folders above it go into the list, but not whatever else is in them.
         pub fn read(path: &str) -> io::Result<Self> {
             let mut out = Self::default();
             let (mut here, mut at) = (String::new(), 0);
@@ -288,7 +288,7 @@ mod walk {
                 });
             }
             let base = literal(&here);
-            // A segunda pergunta é porque um disco tirado no meio da leitura pode responder só que as pastas não existem.
+            // The second question is there because a disk removed during the read may just answer that the folders do not exist.
             let read = out.enter(base.clone(), at, true);
             match read.and_then(|()| Search::new(&base).map(drop)) {
                 Err(e) if !is_bare(&e, &base) => Err(e),
@@ -314,7 +314,7 @@ mod walk {
             Ok(())
         }
 
-        /// Lê uma pasta e anota as que estão dentro dela para depois.
+        /// Reads a folder and notes the ones inside it for later.
         fn one(
             &mut self,
             folder: &[u16],
@@ -351,7 +351,7 @@ mod walk {
                         name,
                     };
                     let this = self.push(item);
-                    // Um atalho de pasta leva a outro lugar, que pode ser até a pasta de cima. O bit é o que o Windows usa para separá-los de outras marcas, como a de um arquivo guardado na nuvem.
+                    // A folder shortcut leads somewhere else, which may even be the folder above. The bit is what Windows uses to tell them from other marks, such as that of a file stored in the cloud.
                     let is_link =
                         has(FILE_ATTRIBUTE_REPARSE_POINT) && data.dwReserved0 & 0x2000_0000 != 0;
                     if is_dir && !is_link {
@@ -406,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn caminho_vira_partes() {
+    fn path_becomes_parts() {
         let split = |path| {
             let path = way(path);
             parts(&path).map(str::to_owned).collect::<Vec<_>>()
@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn lista_vai_e_volta() {
+    fn list_round_trips() {
         let list = listing(&[
             folder(0, ROOT),
             folder(0, "ação 🎉"),
@@ -436,9 +436,9 @@ mod tests {
         assert_eq!(again.items().nth(2), Some(file(1, "a.txt")));
     }
 
-    /// O que chega ao serviço pode ter sido escrito por qualquer programa.
+    /// What reaches the service may have been written by any program.
     #[test]
-    fn lista_incoerente_e_recusada() {
+    fn inconsistent_list_is_refused() {
         let refused = |items: &[Item]| {
             let raw = listing(items).raw;
             assert_eq!(Listing::from_bytes(raw), None, "{items:?}");
@@ -447,7 +447,7 @@ mod tests {
         refused(&[]);
         refused(&[file(0, "E:")]);
         refused(&[folder(1, "E:")]);
-        // Dentro de um arquivo, de si mesmo e de quem ainda não apareceu.
+        // Inside a file, inside itself and inside one that has not appeared yet.
         refused(&[root, file(0, "a"), file(1, "b")]);
         refused(&[root, folder(1, "a")]);
         refused(&[root, folder(9, "a")]);
@@ -459,7 +459,7 @@ mod tests {
             ..file(0, "")
         };
         if slash::IS_UNIX {
-            // Lá um nome é qualquer sequência de bytes, e só a raiz não tem um.
+            // There a name is any sequence of bytes, and only the root has none.
             let raw = listing(&[root, broken, file(0, r"a\b")]).raw;
             assert!(Listing::from_bytes(raw).is_some());
             refused(&[folder(0, "tmp")]);
@@ -478,24 +478,24 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn raiz_vazia_nao_e_um_erro() {
+    fn empty_root_is_not_an_error() {
         use super::walk::{is_bare, literal};
         let error = io::Error::from_raw_os_error;
         let folder = std::env::temp_dir();
         let here = literal(folder.to_str().unwrap().trim_end_matches('\\'));
         let gone = literal(folder.join("snout-nunca-existiu").to_str().unwrap());
         assert!(is_bare(&error(2), &here));
-        // O disco que saiu responde o mesmo, mas a raiz dele também não está mais lá.
+        // The disk that left answers the same, but its root is not there anymore either.
         assert!(!is_bare(&error(2), &gone));
         assert!(!is_bare(&error(21), &here));
     }
 
     #[cfg(windows)]
     #[test]
-    #[cfg_attr(snout_unix, ignore = "lê pastas pelo Windows")]
-    fn le_a_pasta_e_tudo_abaixo_dela() {
+    #[cfg_attr(snout_unix, ignore = "it reads folders through Windows")]
+    fn reads_the_folder_and_everything_under_it() {
         let base = std::env::temp_dir().join(format!("snout-lista-{}", std::process::id()));
-        // Mais comprido do que o Windows aceita sem o prefixo.
+        // Longer than Windows accepts without the prefix.
         let deep = (0..12).fold(base.join("fundo"), |path, _| path.join("x".repeat(30)));
         std::fs::create_dir_all(format!(r"\\?\{}", deep.display())).unwrap();
         std::fs::create_dir(base.join("vazia")).unwrap();
@@ -521,14 +521,14 @@ mod tests {
         assert!(found.contains(&(base.join("ação.txt").display().to_string(), 5)));
         assert!(found.contains(&(base.join("vazia").display().to_string(), 0)));
         assert!(found.contains(&(deep.join("fim.txt").display().to_string(), 1)));
-        // A própria pasta, a vazia, a funda com doze dentro e os dois arquivos.
+        // The folder itself, the empty one, the deep one with twelve inside and the two files.
         assert_eq!(found.len(), 1 + 1 + 13 + 2);
         let last = items.last().unwrap().data;
         for time in [last.modified, last.created, last.accessed] {
             assert!(time > 1_700_000_000);
         }
         assert_ne!(last.attributes, 0);
-        // Passou pelo canal sem perder nada.
+        // It went through the pipe without losing anything.
         assert_eq!(Listing::from_bytes(list.bytes().to_vec()), Some(list));
         std::fs::remove_dir_all(format!(r"\\?\{}", base.display())).unwrap();
         assert!(Listing::read(base.to_str().unwrap()).is_err());

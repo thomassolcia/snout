@@ -1,4 +1,4 @@
-//! Os arquivos como o disco os mostra. Nenhum caminho passa por um atalho: no lugar de uma pasta, um atalho levaria a leitura para outro canto do computador.
+//! The files as the disk shows them. No path goes through a symbolic link: in place of a folder, a link would take the read to another corner of the computer.
 
 use super::mounts::Mounts;
 use crate::attributes::{KEPT, SHUT};
@@ -17,7 +17,7 @@ const HIDDEN: u32 = 0x2;
 const LINK: u32 = 0x400;
 const _: () = assert!((READ_ONLY | HIDDEN | LINK) & !KEPT == 0);
 
-/// Cabem uns mil nomes de cada vez.
+/// About a thousand names fit at a time.
 const BUFFER: usize = 32 << 10;
 
 fn check(result: i64) -> io::Result<i64> {
@@ -32,14 +32,14 @@ pub fn text(raw: &[u8]) -> io::Result<CString> {
     CString::new(raw).map_err(|_| io::ErrorKind::InvalidInput.into())
 }
 
-/// Abre um caminho sem seguir atalho nenhum, nem no fim dele.
+/// Opens a path without following any symbolic link, not even at its end.
 pub fn open(path: &[u8], flags: i32) -> io::Result<OwnedFd> {
     let path = text(path)?;
-    // SAFETY: zero vale para todos os campos da estrutura.
+    // SAFETY: zero is valid for every field of the structure.
     let mut how: libc::open_how = unsafe { std::mem::zeroed() };
     how.flags = (flags | libc::O_CLOEXEC | libc::O_NOFOLLOW) as u64;
     how.resolve = libc::RESOLVE_NO_SYMLINKS;
-    // SAFETY: o caminho termina em zero, a estrutura vive durante a chamada e o tamanho é o dela. Se deu certo, o número é de um arquivo que acabou de ser aberto e é só nosso.
+    // SAFETY: the path ends in zero, the structure lives through the call and the size is its own. If it worked, the number is that of a file that has just been opened and is ours only.
     unsafe {
         let (how, size) = (&raw const how, size_of::<libc::open_how>());
         let fd = libc::syscall(libc::SYS_openat2, libc::AT_FDCWD, path.as_ptr(), how, size);
@@ -47,11 +47,11 @@ pub fn open(path: &[u8], flags: i32) -> io::Result<OwnedFd> {
     }
 }
 
-/// Pergunta ao sistema sobre `name` numa pasta aberta. Com o nome vazio, sobre a própria pasta.
+/// Asks the system about `name` in an open folder. With the name empty, about the folder itself.
 fn ask(folder: &OwnedFd, name: &CStr) -> io::Result<libc::statx> {
     let flags = libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT | libc::AT_EMPTY_PATH;
     let mask = libc::STATX_BASIC_STATS | libc::STATX_BTIME;
-    // SAFETY: zero vale para todos os campos, o nome termina em zero e o sistema só preenche a estrutura.
+    // SAFETY: zero is valid for every field, the name ends in zero and the system only fills in the structure.
     unsafe {
         let mut out: libc::statx = std::mem::zeroed();
         let ok = libc::statx(folder.as_raw_fd(), name.as_ptr(), flags, mask, &mut out);
@@ -60,7 +60,7 @@ fn ask(folder: &OwnedFd, name: &CStr) -> io::Result<libc::statx> {
     }
 }
 
-/// O número do disco e o do arquivo nele, que juntos são de um arquivo só.
+/// The number of the disk and that of the file on it, which together belong to a single file.
 pub fn identity(file: &OwnedFd) -> io::Result<(u32, u32, u64)> {
     let raw = ask(file, c"")?;
     Ok((raw.stx_dev_major, raw.stx_dev_minor, raw.stx_ino))
@@ -70,12 +70,12 @@ fn seconds(time: &libc::statx_timestamp) -> u32 {
     time.tv_sec.clamp(0, u32::MAX.into()) as u32
 }
 
-/// O que o dono, o grupo dele e os outros precisam poder para uma pasta ser aberta a todos: ler o que há nela e passar por ela.
+/// What the owner, its group and the others need to be allowed for a folder to be open to everyone: read what is in it and go through it.
 const OPEN: u32 = 0o555;
 
-/// Se uma pasta tem permissões dadas a uma pessoa ou a um grupo só, que podem fechá-la para alguém mesmo que o resto a deixe aberta. Os sistemas de arquivos que não sabem fazer isso respondem que não.
+/// Whether a folder has permissions given to a single user or group, which can close it to someone even if the rest leaves it open. File systems that can't do that answer no.
 fn has_own_rules(folder: &OwnedFd, name: &[u8]) -> bool {
-    // Não há como perguntar isso a partir de uma pasta aberta só para olhar, a não ser por este caminho.
+    // There is no way to ask this from a folder opened only for looking, except by this path.
     let name = if name.is_empty() { b"." } else { name };
     let path = [
         format!("/proc/self/fd/{}/", folder.as_raw_fd()).as_bytes(),
@@ -86,7 +86,7 @@ fn has_own_rules(folder: &OwnedFd, name: &[u8]) -> bool {
         return true;
     };
     let rules = c"system.posix_acl_access";
-    // SAFETY: os dois textos terminam em zero, e sem lugar para a resposta o sistema só diz o tamanho dela.
+    // SAFETY: both texts end in zero, and without room for the answer the system only tells its size.
     let len = unsafe { libc::lgetxattr(path.as_ptr(), rules.as_ptr(), std::ptr::null_mut(), 0) };
     let why = io::Error::last_os_error().raw_os_error();
     len >= 0 || !matches!(why, Some(libc::ENODATA | libc::EOPNOTSUPP))
@@ -112,7 +112,7 @@ fn fact(name: &[u8], raw: &libc::statx, is_shut: bool) -> Fact {
     if is_shut {
         attributes |= SHUT;
     }
-    // Nem todo sistema de arquivos sabe quando um arquivo foi criado.
+    // Not every file system knows when a file was created.
     let has_created = raw.stx_mask & libc::STATX_BTIME != 0;
     Fact {
         is_dir: kind == libc::S_IFDIR,
@@ -135,20 +135,20 @@ fn last(path: &[u8]) -> &[u8] {
     path.rsplit(|b| *b == BYTE).next().unwrap_or_default()
 }
 
-/// Como está um arquivo ou uma pasta já aberta. O nome é o que ela tem na pasta de cima.
+/// How a file or an already open folder is. The name is the one it has in the folder above.
 fn about(file: &OwnedFd, name: &[u8]) -> io::Result<Fact> {
     let raw = ask(file, c"")?;
     Ok(fact(name, &raw, is_shut(&raw, file, b"")))
 }
 
-/// O que há neste caminho. `None` se não há nada, também quando o que era pasta no meio dele virou outra coisa.
+/// What is at this path. `None` if there is nothing, also when what was a folder in the middle of it turned into something else.
 pub fn stat(path: &[u8]) -> io::Result<Option<Fact>> {
     let found = open(path, libc::O_PATH).and_then(|file| about(&file, last(path)));
     match found {
         Ok(fact) => Ok(Some(fact)),
         Err(e) => match e.raw_os_error() {
             Some(libc::ENOENT | libc::ENOTDIR | libc::ELOOP) => Ok(None),
-            // Um disco que outra pessoa montou só para ela, em que nem o administrador entra.
+            // A disk that another user mounted just for themselves, which not even the administrator can enter.
             Some(libc::EACCES) => Ok(Some(Fact {
                 is_dir: open(path, libc::O_PATH | libc::O_DIRECTORY).is_ok(),
                 data: Data::default(),
@@ -158,11 +158,11 @@ pub fn stat(path: &[u8]) -> io::Result<Option<Fact>> {
     }
 }
 
-/// Abre uma pasta para ler o que há nela, e diz como ela está.
+/// Opens a folder to read what is in it, and says how it is.
 fn folder(path: &[u8]) -> io::Result<(OwnedFd, Fact)> {
     let flags = libc::O_RDONLY | libc::O_DIRECTORY;
     let folder = match open(path, flags | libc::O_NOATIME) {
-        // Só o dono e o administrador podem ler sem deixar rastro.
+        // Only the owner and the administrator can read without leaving a trace.
         Err(e) if e.raw_os_error() == Some(libc::EPERM) => open(path, flags)?,
         folder => folder?,
     };
@@ -170,7 +170,7 @@ fn folder(path: &[u8]) -> io::Result<(OwnedFd, Fact)> {
     Ok((folder, own))
 }
 
-/// Lê pastas, uma de cada vez, sempre no mesmo espaço de memória.
+/// Reads folders, one at a time, always in the same memory space.
 pub struct Reader {
     mounts: Arc<Mounts>,
     buffer: Vec<u64>,
@@ -188,7 +188,7 @@ impl Reader {
         &self.mounts
     }
 
-    /// Como está uma pasta e o que há nela. A leitura não muda a data de acesso.
+    /// How a folder is and what is in it. The read does not change the access date.
     pub fn list(&mut self, path: &[u8]) -> io::Result<(Fact, Listing)> {
         let (folder, own) = folder(path)?;
         let mut out = Listing::default();
@@ -204,7 +204,7 @@ impl Reader {
         Ok((own, out))
     }
 
-    /// Só os nomes, como estão escritos no disco.
+    /// Only the names, as they are written on disk.
     pub fn names(&mut self, path: &[u8]) -> io::Result<(Fact, HashSet<Vec<u8>>)> {
         let (folder, own) = folder(path)?;
         let mut out = HashSet::new();
@@ -215,20 +215,20 @@ impl Reader {
     fn each(&mut self, folder: &OwnedFd, mut see: impl FnMut(u8, &CStr)) -> io::Result<()> {
         loop {
             let (to, size) = (self.buffer.as_mut_ptr(), self.buffer.len() * 8);
-            // SAFETY: o sistema escreve no máximo o tamanho do buffer.
+            // SAFETY: the system writes at most the size of the buffer.
             let len = unsafe { libc::syscall(libc::SYS_getdents64, folder.as_raw_fd(), to, size) };
             let len = check(len)? as usize;
             if len == 0 {
                 return Ok(());
             }
-            // SAFETY: estes bytes acabaram de ser escritos, e qualquer valor serve para um byte.
+            // SAFETY: these bytes have just been written, and any value serves for a byte.
             let raw = unsafe { std::slice::from_raw_parts(to.cast::<u8>(), len) };
             entries(raw).for_each(|(kind, name)| see(kind, name));
         }
     }
 }
 
-/// Os nomes de um pedaço da pasta, e de que tipo cada um é. Antes do nome vêm dois números de oito bytes, o tamanho do registro e o tipo.
+/// The names of a piece of the folder, and what type each one is. Before the name come two eight-byte numbers, the size of the record and the type.
 fn entries(raw: &[u8]) -> impl Iterator<Item = (u8, &CStr)> {
     let mut rest = raw;
     let all = std::iter::from_fn(move || {
@@ -247,9 +247,9 @@ fn add(out: &mut Listing, folder: &OwnedFd, name: &CStr, is_dir: bool) {
     let bytes = name.to_bytes();
     let fact = match ask(folder, name) {
         Ok(raw) => fact(bytes, &raw, is_shut(&raw, folder, bytes)),
-        // Já saiu, e o aviso disso está a caminho.
+        // It is already gone, and the notification of that is on the way.
         Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return,
-        // Está ali, mesmo que não dê para saber mais nada, como um disco que outra pessoa montou só para ela.
+        // It is there, even if nothing more can be known, like a disk that another user mounted just for themselves.
         Err(_) => Fact {
             is_dir,
             data: Data::default(),
@@ -271,7 +271,7 @@ pub(crate) mod tests {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::os::unix::fs::{PermissionsExt, symlink};
 
-    /// Uma pasta de teste que some no fim.
+    /// A test folder that goes away at the end.
     pub struct Temp(pub Vec<u8>);
 
     impl Temp {
@@ -293,7 +293,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Uma regra que nega tudo à conta 61002, no formato em que o sistema a guarda: a versão e, de cada linha, para quem é, o que pode e o número.
+    /// A rule that denies everything to account 61002, in the format the system stores it: the version and, for each line, who it is for, what they can do and the number.
     fn deny(folder: &std::path::Path) {
         let mut rules = 2u32.to_le_bytes().to_vec();
         let none = u32::MAX;
@@ -310,15 +310,15 @@ pub(crate) mod tests {
         }
         let path = text(folder.as_os_str().as_bytes()).unwrap();
         let name = c"system.posix_acl_access".as_ptr();
-        // SAFETY: os textos terminam em zero, e o tamanho informado é o das regras.
+        // SAFETY: the texts end in zero, and the size given is that of the rules.
         let ok =
             unsafe { libc::setxattr(path.as_ptr(), name, rules.as_ptr().cast(), rules.len(), 0) };
         check(ok.into()).unwrap();
     }
 
-    /// Quem lista a pasta de cima e quem pergunta por ela precisam dizer a mesma coisa, ou o serviço acharia que ela mudou a cada comparação.
+    /// Whoever lists the folder above and whoever asks about it must say the same thing, or the service would think it changed at every comparison.
     #[test]
-    fn pasta_que_nem_todos_abrem_fica_anotada() {
+    fn folder_not_everyone_can_open_is_noted() {
         let temp = Temp::new("fechadas");
         let folders = [
             ("aberta", 0o755, false),
@@ -355,7 +355,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn pasta_lida_com_o_que_ha_nela() {
+    fn folder_is_read_with_what_is_in_it() {
         let temp = Temp::new("lista");
         fs::write(temp.at("carta.txt"), "olá").unwrap();
         fs::write(temp.at(".escondido"), "").unwrap();
@@ -396,7 +396,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn nenhum_caminho_passa_por_um_atalho() {
+    fn no_path_goes_through_a_symbolic_link() {
         let temp = Temp::new("atalho");
         fs::create_dir(temp.at("pasta")).unwrap();
         fs::write(temp.at("pasta/x"), "").unwrap();

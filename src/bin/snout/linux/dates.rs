@@ -1,4 +1,4 @@
-//! As datas que o disco guarda de cada item: lê e muda. A de criação fica de fora, porque no Linux nenhum programa pode mudá-la.
+//! The dates the disk keeps for each item: reads and changes them. The creation one is left out, because on Linux no program can change it.
 
 use super::actions::path_of;
 use super::line;
@@ -10,10 +10,10 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 
-/// Quando mudou e quando foi aberto pela última vez, em segundos desde 1970.
+/// When it was modified and when it was last opened, in seconds since 1970.
 pub type Dates = [Option<i64>; 2];
 
-/// As duas como a pessoa as escreveria.
+/// Both as the user would write them.
 pub fn read(row: &Row) -> io::Result<[String; 2]> {
     let now = std::fs::symlink_metadata(path_of(row))?;
     Ok([now.mtime(), now.atime()].map(shown))
@@ -28,7 +28,7 @@ pub fn shown(seconds: i64) -> String {
         .map_or_else(String::new, line::exact)
 }
 
-/// As datas que mudam, ou o primeiro campo que não deu para entender. O que ficou em branco ou como estava não muda.
+/// The dates that change, or the first field that could not be understood. What was left blank or as it was does not change.
 pub fn wanted(now: [&str; 2], before: &[String; 2]) -> Result<Dates, usize> {
     let mut out = [None; 2];
     for (at, (now, before)) in now.iter().zip(before).enumerate() {
@@ -43,7 +43,7 @@ pub fn wanted(now: [&str; 2], before: &[String; 2]) -> Result<Dates, usize> {
     Ok(out)
 }
 
-/// Num atalho quem muda é ele, e não o que ele aponta.
+/// On a symbolic link the one changed is the link, not what it points to.
 fn write(row: &Row, dates: Dates) -> io::Result<()> {
     let path = CString::new(path_of(row).as_os_str().as_bytes())?;
     let [modified, accessed] = dates.map(|date| libc::timespec {
@@ -51,7 +51,7 @@ fn write(row: &Row, dates: Dates) -> io::Result<()> {
         tv_nsec: if date.is_some() { 0 } else { libc::UTIME_OMIT },
     });
     let times = [accessed, modified];
-    // SAFETY: o caminho termina em zero, e são as duas datas que a chamada espera.
+    // SAFETY: the path is zero-terminated, and these are the two dates the call expects.
     let done = unsafe {
         let how = libc::AT_SYMLINK_NOFOLLOW;
         libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), how)
@@ -63,7 +63,7 @@ fn write(row: &Row, dates: Dates) -> io::Result<()> {
     }
 }
 
-/// O que não mudou: o primeiro, quantos foram e o motivo dele.
+/// What did not change: the first one, how many there were and its reason.
 #[derive(Debug, PartialEq)]
 pub struct Missed {
     pub name: String,
@@ -71,7 +71,7 @@ pub struct Missed {
     pub error: i32,
 }
 
-/// Quantos mudaram e, se algum não mudou, qual.
+/// How many changed and, if any did not, which.
 pub fn write_all(rows: &[Row], dates: Dates) -> (usize, Option<Missed>) {
     let mut missed: Option<Missed> = None;
     let mut done = 0;
@@ -97,7 +97,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn so_mudam_as_datas_pedidas() {
+    fn only_the_requested_dates_change() {
         let room = Room::new("datas");
         let path = room.put("ação.txt", "nada");
         let link = room.0.join("atalho");
@@ -114,7 +114,7 @@ mod tests {
         assert_eq!(of(&link), linked);
         write(&row(&link), [Some(1_500_000_000), None]).unwrap();
         assert_eq!((of(&link)[0], of(&path)[0]), (1_500_000_000, 1_700_000_000));
-        // Uma pasta também tem as dela, e um que não existe é contado.
+        // A folder also has its own, and one that does not exist is counted.
         let rows = [
             row(&room.0),
             row(&room.0.join("nada")),
@@ -131,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn o_que_se_escreve_vira_data_e_volta_igual() {
+    fn what_is_typed_becomes_a_date_and_comes_back_the_same() {
         let before = [shown(1_700_000_000), shown(1_600_000_000)];
         assert!(before[0].ends_with(":20"), "{}", before[0]);
         let same = [before[0].as_str(), before[1].as_str()];
@@ -144,7 +144,7 @@ mod tests {
         );
         assert_eq!(wanted([&before[1], "ontem"], &before), Err(1));
         assert_eq!(wanted(["31/02/2026", ""], &before), Err(0));
-        // Sem a hora, é o começo do dia, e com o ano na frente vale em qualquer idioma.
+        // Without the time, it is the start of the day, and with the year in front it works in any language.
         let day = wanted(["2026-01-02", ""], &empty).unwrap()[0].unwrap();
         assert!(shown(day).contains("00:00:00"));
     }

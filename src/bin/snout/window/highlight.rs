@@ -1,6 +1,6 @@
-//! A cor do que se marca com o mouse: o texto de um campo e o retângulo que se arrasta na lista.
+//! The color of what is marked with the mouse: the text of a field and the rectangle dragged over the list.
 //!
-//! Quem desenha os dois é o Windows, com o azul dele, e ele não tem como receber outra cor. Cobrir depois não basta, porque o azul chega à tela antes e pisca a cada passo do mouse. Então trocamos, só dentro deste programa, a função em que as bibliotecas dele perguntam a cor. Se um dia elas a perguntarem de outro jeito, o azul volta e nada mais muda.
+//! Windows is the one that draws both, with its blue, and it has no way of taking another color. Covering it afterwards is not enough, because the blue reaches the screen first and flickers at each step of the mouse. So we replace, only inside this program, the function in which its libraries ask for the color. If one day they ask for it some other way, the blue comes back and nothing else changes.
 
 use snout::theme::Palette;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -20,18 +20,18 @@ static SELECT: AtomicU32 = AtomicU32::new(0);
 static ON_SELECT: AtomicU32 = AtomicU32::new(0);
 static ACCENT: AtomicU32 = AtomicU32::new(0);
 
-/// Vale para o programa inteiro, e de novo a cada troca de tema.
+/// It applies to the whole program, and again on each theme change.
 pub fn dress(palette: &Palette) {
     SELECT.store(palette.select, Ordering::Relaxed);
     ON_SELECT.store(palette.on_select, Ordering::Relaxed);
     ACCENT.store(palette.accent, Ordering::Relaxed);
-    // SAFETY: as três bibliotecas ficam na memória enquanto o programa existir, e as funções que entram têm a assinatura da que sai.
+    // SAFETY: the three libraries stay in memory as long as the program exists, and the functions that go in have the signature of the one that goes out.
     unsafe {
         let Some(old) = GetProcAddress(GetModuleHandleW(w!("user32.dll")), s!("GetSysColor"))
         else {
             return;
         };
-        // Os campos deixam o texto por conta da biblioteca que escreve em qualquer idioma, e é ela que pinta o trecho marcado.
+        // The fields leave the text to the library that writes in any language, and it is the one that paints the marked stretch.
         for (library, ours) in [
             (w!("gdi32full.dll"), in_text as *const () as usize),
             (w!("comctl32.dll"), in_controls as *const () as usize),
@@ -48,29 +48,29 @@ unsafe extern "system" fn in_text(index: SYS_COLOR_INDEX) -> COLORREF {
     match index {
         COLOR_HIGHLIGHT => SELECT.load(Ordering::Relaxed),
         COLOR_HIGHLIGHTTEXT => ON_SELECT.load(Ordering::Relaxed),
-        // SAFETY: a chamada só consulta uma cor.
+        // SAFETY: the call only queries a color.
         _ => unsafe { GetSysColor(index) },
     }
 }
 
-/// O retângulo da lista tem o contorno na cor do que está marcado e o recheio, transparente, na de um link. Nenhum outro controle nosso usa as duas.
+/// The list's rectangle has its outline in the color of what is marked and its filling, transparent, in that of a link. No other control of ours uses either.
 unsafe extern "system" fn in_controls(index: SYS_COLOR_INDEX) -> COLORREF {
     match index {
         COLOR_HIGHLIGHT | COLOR_HOTLIGHT => ACCENT.load(Ordering::Relaxed),
-        // SAFETY: a chamada só consulta uma cor.
+        // SAFETY: the call only queries a color.
         _ => unsafe { GetSysColor(index) },
     }
 }
 
-/// Onde a biblioteca guarda o endereço de uma função que ela usa de outra.
+/// Where the library keeps the address of a function it uses from another.
 ///
 /// # Safety
-/// `library` é nulo ou o endereço de uma biblioteca carregada.
+/// `library` is null or the address of a loaded library.
 unsafe fn import(library: *const u8, function: usize) -> Option<*const AtomicUsize> {
     if library.is_null() {
         return None;
     }
-    // SAFETY: os cabeçalhos de uma biblioteca carregada ficam no começo dela, e as listas terminam em zero.
+    // SAFETY: the headers of a loaded library are at its start, and the lists end in zero.
     unsafe {
         let start = (*library.cast::<IMAGE_DOS_HEADER>()).e_lfanew as usize;
         let header = &*library.add(start).cast::<IMAGE_NT_HEADERS64>();
@@ -96,14 +96,14 @@ unsafe fn import(library: *const u8, function: usize) -> Option<*const AtomicUsi
     None
 }
 
-/// Essa parte da biblioteca só se lê. Ela é liberada durante a troca e volta a ser como era.
+/// That part of the library is read-only. It is unprotected during the swap and goes back to how it was.
 ///
 /// # Safety
-/// `place` precisa ter vindo de [`import`], e `function` precisa ter a assinatura da que está lá.
+/// `place` must have come from [`import`], and `function` must have the signature of the one that is there.
 unsafe fn replace(place: *const AtomicUsize, function: usize) {
     let mut old = 0;
     let len = size_of::<usize>();
-    // SAFETY: a troca só vale na cópia que este programa tem da biblioteca, e é de uma vez só para quem a estiver chamando.
+    // SAFETY: the swap only applies to the copy of the library this program has, and it happens all at once for whoever is calling it.
     unsafe {
         if VirtualProtect(place.cast(), len, PAGE_READWRITE, &mut old) != 0 {
             (*place).store(function, Ordering::Relaxed);
@@ -130,7 +130,7 @@ mod tests {
         static SEEN: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
-    /// Do clique até o botão subir a lista atende os avisos num laço dela, então a foto precisa ser um desses avisos.
+    /// From the click until the button comes up the list handles the notices in a loop of its own, so the picture has to be one of those notices.
     unsafe extern "system" fn spy(
         list: HWND,
         message: u32,
@@ -139,7 +139,7 @@ mod tests {
         _: usize,
         _: usize,
     ) -> LRESULT {
-        // SAFETY: a lista é a do teste.
+        // SAFETY: the list is the test's.
         unsafe {
             if message == LOOK {
                 UpdateWindow(list);
@@ -149,9 +149,9 @@ mod tests {
         }
     }
 
-    /// O retângulo que se arrasta na área vazia da lista para escolher vários itens.
+    /// The rectangle dragged over the empty area of the list to select several items.
     #[test]
-    fn retangulo_da_lista_tem_a_nossa_cor() {
+    fn list_rectangle_has_our_color() {
         let style = LVS_REPORT | LVS_OWNERDATA | LVS_NOCOLUMNHEADER;
         let list = stage(WC_LISTVIEWW, style, 200);
         let double = LVS_EX_DOUBLEBUFFER as usize;
@@ -161,7 +161,7 @@ mod tests {
         pump();
         assert!(picture(list).iter().all(|pixel| *pixel == seen(DARK.back)));
         let at = |x: i32, y: i32| (y << 16 | x) as isize;
-        // SAFETY: a lista é deste teste, e nenhuma destas mensagens leva endereço.
+        // SAFETY: the list belongs to this test, and none of these messages carries an address.
         unsafe {
             SetWindowSubclass(list, Some(spy), 9, 0);
             PostMessageW(list, WM_LBUTTONDOWN, MK_LBUTTON as usize, at(200, 150));
@@ -174,9 +174,9 @@ mod tests {
         }
         pump();
         let picture = SEEN.take();
-        // SAFETY: a chamada só faz uma consulta.
+        // SAFETY: the call only makes a query.
         if unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0 {
-            // Pela Área de Trabalho Remota o Windows só traceja a borda, com o fundo ao contrário, e não há azul para trocar.
+            // Over Remote Desktop Windows only dashes the border, with the background inverted, and there is no blue to replace.
             let mut colors = picture.clone();
             colors.sort();
             colors.dedup();
@@ -186,9 +186,9 @@ mod tests {
             return;
         }
         let inside = picture[(100 * WIDE + 100) as usize];
-        assert_ne!(inside, seen(DARK.back), "o retângulo não apareceu");
+        assert_ne!(inside, seen(DARK.back), "the rectangle did not show");
         let is_cold = |pixel: &&u32| (*pixel & 0xFF) > (*pixel >> 16 & 0xFF);
         let cold: Vec<_> = picture.iter().filter(is_cold).take(1).collect();
-        assert!(cold.is_empty(), "azul na lista: {:06X}", cold[0]);
+        assert!(cold.is_empty(), "blue in the list: {:06X}", cold[0]);
     }
 }

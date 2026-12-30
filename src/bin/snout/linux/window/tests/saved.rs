@@ -1,4 +1,4 @@
-//! A janela de uma lista guardada, e o caminho até ela.
+//! The window of a saved list, and the way to it.
 
 use super::super::super::form::Purpose;
 use super::super::saved::Listed;
@@ -12,7 +12,7 @@ use std::path::Path;
 
 const LIST: &str = "Filename,Size\n/fotos/praia/foto 0.jpg,1000\n";
 
-/// Uma lista de verdade, numa pasta só deste teste.
+/// A real list, in a folder of this test's own.
 struct Place {
     folder: PathBuf,
     list: PathBuf,
@@ -40,7 +40,7 @@ fn told(stage: &Stage) -> (&str, &str) {
 }
 
 #[test]
-fn janela_de_uma_lista_so_fala_dela() {
+fn window_of_a_list_only_talks_about_it() {
     let t = text();
     let place = Place::new("dela");
     let home = TestKey::new("lista-dela");
@@ -52,7 +52,7 @@ fn janela_de_uma_lista_so_fala_dela() {
 
     let window = stage.window;
     stage.window = window.of_list(Listed::at(&place.list, "/nada".into()));
-    // As pastas são do computador, e uma lista mostra tudo o que há nela.
+    // The folders belong to the computer, and a list shows everything in it.
     assert!(stage.window.folders.is_none());
     assert!(stage.window.without.is_empty());
     assert_eq!(stage.window.pipe, "/nada");
@@ -82,10 +82,10 @@ fn janela_de_uma_lista_so_fala_dela() {
     for command in [Command::OpenList, Command::Export, Command::NewWindow] {
         assert!(stage.window.state(command).0, "{command:?}");
     }
-    // A tecla de um comando apagado também não faz nada.
+    // The key of a grayed-out command does nothing either.
     stage.with(key::CTRL, key::P);
     assert!(stage.window.panel.is_none());
-    // Nem voltar para esta janela faz a lista perder o que está fora da busca no computador.
+    // Coming back to this window doesn't make the list lose what is left out of the search on the computer either.
     stage.hear(News::State {
         is_active: true,
         is_wide: false,
@@ -100,7 +100,7 @@ fn janela_de_uma_lista_so_fala_dela() {
 }
 
 #[test]
-fn lista_escolhida_abre_noutra_janela() {
+fn chosen_list_opens_in_another_window() {
     let t = text();
     let place = Place::new("abre");
     let mut stage = Stage::new("lista-abre", 3);
@@ -109,7 +109,7 @@ fn lista_escolhida_abre_noutra_janela() {
     let form = stage.window.panel.as_ref().unwrap().as_form().unwrap();
     assert!(matches!(form.purpose, Purpose::Into(Errand::List)));
     assert_eq!(form.title, t.open_list_title);
-    // Uma pasta não é uma lista, e o botão só acende com um arquivo. Mas quem acabou de abrir a tela ainda não errou nada.
+    // A folder isn't a list, and the button only lights up with a file. But whoever has just opened the dialog hasn't done anything wrong yet.
     assert_eq!((form.can, &*form.news.0), (false, ""));
     let type_in = |stage: &mut Stage, path: &Path| {
         let form = stage.window.panel.as_mut().unwrap();
@@ -126,7 +126,7 @@ fn lista_escolhida_abre_noutra_janela() {
     let wanted = Wish::List(place.list.clone());
     assert!(stage.wishes().contains(&wanted));
 
-    // A escolha seguinte começa na mesma pasta.
+    // The next choice starts in the same folder.
     let other = place.folder.join("notas.txt");
     fs::write(&other, "leite, pão").unwrap();
     stage.window.run(Command::OpenList);
@@ -149,7 +149,7 @@ fn lista_escolhida_abre_noutra_janela() {
 }
 
 #[test]
-fn busca_da_linha_de_comando_chega_pronta() {
+fn command_line_search_arrives_ready() {
     let mut stage = Stage::new("lista-comeca", 3);
     let before = stage.window.serial;
     stage.window.begin(Asked::default());

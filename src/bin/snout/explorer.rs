@@ -1,4 +1,4 @@
-//! As miniaturas da grade que o Windows faz. Ele já guarda num cache as que o Explorer mostrou.
+//! The grid thumbnails that Windows makes. It already keeps in a cache the ones Explorer has shown.
 
 use crate::cells::Sides;
 use crate::icons;
@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
 
-/// Se abrir um arquivo com estes atributos faria o Windows baixá-lo.
+/// Whether opening a file with these attributes would make Windows download it.
 pub fn is_away(attributes: u32) -> bool {
     let away = FILE_ATTRIBUTE_OFFLINE
         | FILE_ATTRIBUTE_RECALL_ON_OPEN
@@ -22,15 +22,15 @@ pub fn is_away(attributes: u32) -> bool {
     attributes & away != 0
 }
 
-/// A imagem de um arquivo, ou `None` se ele não tiver uma. Pode demorar.
+/// The image of a file, or `None` if it has none. It may take a while.
 fn load(row: &Key, sides: Sides) -> Option<Image> {
     let path = crate::actions::with_zero(&row.0);
-    // SAFETY: o caminho termina em zero.
+    // SAFETY: the path is zero-terminated.
     let attributes = unsafe { GetFileAttributesW(path.as_ptr()) };
     if attributes == INVALID_FILE_ATTRIBUTES {
         return None;
     }
-    // Um arquivo que está só na nuvem não é aberto: rolar a lista não pode baixar uma pasta inteira.
+    // A file that exists only in the cloud is not opened: scrolling the list must not download a whole folder.
     let is_away = is_away(attributes);
     let ending = extension(&row.0).to_ascii_lowercase();
     if icons::is_own(&ending) {
@@ -46,10 +46,10 @@ fn load(row: &Key, sides: Sides) -> Option<Image> {
     picture.ok().map(Image::Picture)
 }
 
-/// Faz o trabalho de uma thread com o COM ligado, e devolve a memória que ele deixar.
+/// Does a thread's work with COM initialized, and gives back the memory it leaves behind.
 pub fn with_com(work: &mut dyn FnMut()) {
     let mode = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32;
-    // SAFETY: o COM é ligado e desligado na mesma thread, e nada dele sobra depois de `work`.
+    // SAFETY: COM is initialized and uninitialized on the same thread, and nothing of it is left after `work`.
     unsafe {
         CoInitializeEx(std::ptr::null(), mode);
         work();
@@ -75,7 +75,7 @@ mod tests {
         icon: 48,
     };
 
-    /// Uma imagem de verdade, para a miniatura vir do Windows e não de um dublê.
+    /// A real picture, so the thumbnail comes from Windows and not from a stand-in.
     fn write_picture(folder: &Path, name: &str, wide: u32, tall: u32) -> Row {
         let mut raw = b"BM".to_vec();
         let points = wide * tall * 4;
@@ -94,7 +94,7 @@ mod tests {
     }
 
     #[test]
-    fn miniatura_vem_do_windows_na_proporcao_do_arquivo() {
+    fn thumbnail_comes_from_windows_in_the_file_proportions() {
         let folder = std::env::temp_dir().join(format!("snout-miniaturas-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let photo = write_picture(&folder, "larga.bmp", 400, 200);
@@ -127,13 +127,13 @@ mod tests {
         assert_eq!((none, many), ((true, true), 3));
     }
 
-    /// O Explorer guarda dentro do programa cada ícone que faz para ele, e nunca solta. Uma pasta cheia de atalhos levava a janela de 5 para 30 MB.
+    /// Explorer keeps inside the program every icon it makes for it, and never lets go. A folder full of shortcuts took the window from 5 to 30 MB.
     #[test]
-    fn icones_de_programas_nao_se_acumulam_na_memoria() {
-        // Os outros testes também gastam memória, então a conta é feita num processo à parte.
-        const ALONE: &str = "SNOUT_SOZINHO";
+    fn program_icons_do_not_pile_up_in_memory() {
+        // The other tests also use memory, so the measuring is done in a separate process.
+        const ALONE: &str = "SNOUT_ALONE";
         if std::env::var_os(ALONE).is_none() {
-            let name = "explorer::tests::icones_de_programas_nao_se_acumulam_na_memoria";
+            let name = "explorer::tests::program_icons_do_not_pile_up_in_memory";
             let test = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", name])
                 .env(ALONE, "1")
@@ -163,8 +163,8 @@ mod tests {
         }
         give_back();
         let grown = snout::memory::usage().PrivateUsage.saturating_sub(before);
-        // Só uns 70 deles trazem um ícone.
-        assert!(many > 30, "só {many} com ícone");
-        assert!(grown < 4_000_000, "{grown} bytes a mais");
+        // Only about 70 of them carry an icon.
+        assert!(many > 30, "only {many} with an icon");
+        assert!(grown < 4_000_000, "{grown} bytes more");
     }
 }

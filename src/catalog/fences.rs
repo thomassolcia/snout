@@ -1,34 +1,34 @@
-//! O que uma busca não mostra no Linux: o que há dentro das pastas que uma conta não pode abrir e o que está na Lixeira.
+//! What a search does not show on Linux: what is inside the folders an account cannot open and what is in the Trash.
 //!
-//! O índice só anota quais pastas não são abertas a todos, que são poucas. Quem pode abrir cada uma é o sistema que diz, na hora, para a conta que está perguntando.
+//! The index only notes which folders are not open to everyone, which are few. Who can open each one is for the system to say, on the spot, for the account that is asking.
 
 use super::Catalog;
 use super::named::code;
 use crate::attributes::SHUT;
 use crate::slash::IS_UNIX;
 
-/// As duas pastas que toda Lixeira precisa ter, pela regra que os programas do Linux seguem.
+/// The two folders every Trash must have, by the rule that Linux programs follow.
 const INFO: &[u8] = b"info";
 const FILES: &[u8] = b"files";
 
-/// Se todos os sinais deste texto são algarismos, como no número de uma conta.
+/// Whether all the characters of this text are digits, as in the number of an account.
 fn is_number(text: &[u8]) -> bool {
     !text.is_empty() && text.iter().all(u8::is_ascii_digit)
 }
 
 impl Catalog {
-    /// Enquanto este número não muda, as pastas são as mesmas e quem podia abrir cada uma continua podendo.
+    /// While this number does not change, the folders are the same and whoever could open each one still can.
     pub(crate) fn fences(&self) -> u64 {
         self.fences
     }
 
-    /// Alguém mexeu nesta pasta. Se ela já não era aberta a todos, pode ter trocado de dono, e isso o índice não guarda.
+    /// Someone touched this folder. If it was already not open to everyone, it may have changed owners, and the index does not keep that.
     pub(crate) fn doubt_fence(&mut self, folder: u32) {
         let is_shut = self.is_dir(folder) && self.marks_of(folder) & SHUT != 0;
         self.fences += is_shut as u64;
     }
 
-    /// As pastas que nem todo mundo pode abrir.
+    /// The folders that not everyone can open.
     pub(crate) fn shut_folders(&self) -> Vec<u32> {
         let v = self.view();
         let mut out = Vec::new();
@@ -43,7 +43,7 @@ impl Catalog {
         out
     }
 
-    /// As pastas da Lixeira: a de cada conta, que se chama `Trash`, e as dos outros discos, em `.Trash-1000` ou em `.Trash/1000`.
+    /// The Trash folders: that of each account, called `Trash`, and those of the other disks, in `.Trash-1000` or in `.Trash/1000`.
     pub(crate) fn trashes(&self) -> Vec<u32> {
         if !IS_UNIX {
             return Vec::new();

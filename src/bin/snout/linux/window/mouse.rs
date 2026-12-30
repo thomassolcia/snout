@@ -1,4 +1,4 @@
-//! O que o mouse faz em cada parte da janela.
+//! What the mouse does in each part of the window.
 
 use super::super::panel::Place;
 use super::super::view::gives;
@@ -7,7 +7,7 @@ use super::*;
 use crate::shelf::Tabbing;
 
 impl Window {
-    /// A coluna que está sendo puxada.
+    /// The column being dragged.
     pub fn held_column(&self) -> Option<usize> {
         match self.pressed {
             Spot::Split(at) => Some(at),
@@ -148,7 +148,7 @@ impl Window {
         self.point_hint();
     }
 
-    /// Se o mouse está marcando o texto de um campo.
+    /// Whether the mouse is selecting the text of a field.
     fn is_pulling(&self) -> bool {
         match self.pressed {
             Spot::Panel(at) => self.is_input(at),
@@ -161,7 +161,7 @@ impl Window {
         matches!(kind, Some(Place::Input(_)))
     }
 
-    /// Acerta o que está aceso e o cursor, depois de o mouse ou a lista andar.
+    /// Updates what is lit and the cursor, after the mouse or the list moves.
     pub(super) fn look(&mut self) {
         let is_held = matches!(
             self.pressed,
@@ -176,14 +176,14 @@ impl Window {
                 | Spot::Page
                 | Spot::Rail
         ) || self.is_pulling();
-        // Embaixo do retângulo nada se acende.
+        // Under the rectangle nothing lights up.
         let spot = match self.is_framing() {
             true => Spot::Blank,
             false if is_held => self.pressed,
             false => self.spot(),
         };
         self.is_dirty |= std::mem::replace(&mut self.hover, spot) != spot;
-        // Com um menu da barra aberto, passar por outro título troca de menu.
+        // With a menu of the bar open, passing over another title switches menus.
         if let (Source::Bar(open), Spot::Bar(at)) = (self.source, spot)
             && !self.menus.is_empty()
             && open != at
@@ -212,7 +212,7 @@ impl Window {
     pub(super) fn moved_in_menu(&mut self, layer: Layer, y: f32) {
         self.point_with(Cursor::Arrow);
         self.is_dirty |= std::mem::take(&mut self.hover) != Spot::Nothing;
-        // Quem chegou ao submenu passou por outras linhas no caminho. A que o abriu volta a ficar acesa.
+        // Whoever reached the submenu passed over other lines on the way. The one that opened it lights up again.
         for (at, popup) in self.menus.iter_mut().enumerate().take(layer - 1) {
             if popup.at != popup.inside {
                 (popup.at, self.stale[at], self.linger) = (popup.inside, true, None);
@@ -228,11 +228,11 @@ impl Window {
         popup.at = at;
         self.stale[layer - 1] = true;
         self.has_menu_keys = false;
-        // Voltar para a linha que abriu o submenu não o fecha.
+        // Going back to the line that opened the submenu doesn't close it.
         self.linger = (at != popup.inside).then(|| (Instant::now() + LINGER, layer));
     }
 
-    /// O mouse parou numa linha: o submenu que estava aberto sai, e o dela entra.
+    /// The mouse rested on a line: the submenu that was open goes away, and this line's comes in.
     pub(super) fn lingered(&mut self, layer: Layer) {
         self.linger = None;
         if self.menus.len() < layer {
@@ -261,7 +261,7 @@ impl Window {
         (self.is_alt_alone, self.title_at) = (false, None);
         self.drop_tip();
         let mut spot = self.spot();
-        // Clicar em qualquer outro lugar vale como Enter. A lista pode mudar com isso, e o que está embaixo do mouse também.
+        // Clicking anywhere else counts as Enter. The list may change with that, and so may what is under the mouse.
         if self.naming.is_some()
             && spot != Spot::Name
             && self.menus.is_empty()
@@ -277,7 +277,7 @@ impl Window {
         if !self.menus.is_empty() {
             let source = self.source;
             self.close_menus();
-            // Clicar de novo em quem abriu o menu só o fecha.
+            // Clicking again on what opened the menu only closes it.
             let is_same = match spot {
                 Spot::Bar(at) => source == Source::Bar(at),
                 Spot::Past => source == Source::Past,
@@ -291,7 +291,7 @@ impl Window {
         match button {
             Button::Left => self.press_left(spot),
             Button::Right => self.press_right(spot),
-            // O do meio fecha a aba, se for solto em cima dela.
+            // The middle button closes the tab, if released on top of it.
             Button::Middle if tab_of(spot).is_some() => self.pressed = spot,
             Button::Middle => {}
         }
@@ -349,7 +349,7 @@ impl Window {
             Spot::Panel(at) => self.press_in_form(at, count),
             Spot::Row(at) => {
                 self.focus = Focus::List;
-                // O segundo clique abre o que o primeiro escolheu.
+                // The second click opens what the first one selected.
                 if count == 2 && self.opens(true) {
                     self.pressed = Spot::Nothing;
                     return self.open_clicked();
@@ -374,7 +374,7 @@ impl Window {
                 self.focus = Focus::Folders;
                 self.toggle_folder(at);
             }
-            // O primeiro clique já escolheu a pasta.
+            // The first click already picked the folder.
             Spot::Branch(at) if count == 2 => self.toggle_folder(at),
             Spot::Branch(at) => self.click_folder(at),
             Spot::Ground => self.focus = Focus::Folders,
@@ -422,7 +422,7 @@ impl Window {
         }
     }
 
-    /// Daqui em diante quem segue o mouse é o sistema, e ele não avisa quando o botão sobe.
+    /// From here on the system is the one following the mouse, and it doesn't tell when the button goes up.
     pub(super) fn give_mouse(&mut self, deed: Deed) {
         self.pressed = Spot::Nothing;
         self.wishes.push_back(Wish::Act(deed));
@@ -447,7 +447,7 @@ impl Window {
             }
             Spot::Column(_) | Spot::Split(_) => self.open_beside(menu::SHOWN, None),
             Spot::Tab(at) | Spot::TabClose(at) => {
-                // Os comandos do menu falam da aba da frente, então a do clique vem para ela.
+                // The menu commands talk about the front tab, so the clicked one comes to the front.
                 self.go_to_tab(at);
                 self.open_beside(menu::WINDOWS, None);
             }
@@ -482,14 +482,14 @@ impl Window {
         if self.held_column().is_some() {
             self.freeze();
         }
-        // Quem arrastou não clicou, e o segundo de dois cliques não abre de novo.
+        // Whoever dragged didn't click, and the second of two clicks doesn't open again.
         let is_click = self.pull.as_ref().is_some_and(|pull| !pull.is_on())
             && self.click.as_ref().is_some_and(|click| click.count == 1);
         self.drop_pull();
         let pressed = std::mem::take(&mut self.pressed);
         self.is_dirty = true;
         if let Some(layer) = self.over.filter(|layer| *layer > 0) {
-            // Soltar numa linha vale tanto depois de um clique quanto depois de arrastar desde o título.
+            // Releasing on a line counts both after a click and after dragging from the title.
             if self
                 .menus
                 .get(layer - 1)
@@ -500,7 +500,7 @@ impl Window {
             }
             return;
         }
-        // Um botão só vale se o mouse ainda estiver nele ao soltar.
+        // A button only counts if the mouse is still on it on release.
         let spot = self.spot();
         if pressed == spot {
             match pressed {
@@ -530,7 +530,7 @@ impl Window {
 
     pub(super) fn answer(&mut self, answer: Answer) {
         self.is_dirty = true;
-        // Estas são de uma tela que pode continuar aberta.
+        // These are from a dialog that may stay open.
         if matches!(
             answer,
             Answer::Give
@@ -554,7 +554,7 @@ impl Window {
             Answer::Open(command) => return self.open_over(command),
             Answer::Unbind => return self.bind(None),
             Answer::Search(line) => {
-                // A busca é na lista, e não na tela de onde ela saiu.
+                // The search is in the list, not in the dialog it came from.
                 self.panel = None;
                 self.under.clear();
                 return self.write(&line);
@@ -586,7 +586,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// As larguras passam a ser as que estão na tela, senão a coluna daria um pulo ao ser pega e outro ao ser solta.
+    /// The widths become the ones on screen, otherwise the column would jump when grabbed and again when released.
     fn freeze(&mut self) {
         let zoom = self.zoom as i32;
         for at in 0..self.places.columns.len() {
@@ -595,7 +595,7 @@ impl Window {
         }
     }
 
-    /// Dá esta largura a uma coluna, até onde ela pode ir. O nome e a pasta trocam espaço entre si, e a que cede para no mínimo dela.
+    /// Gives this width to a column, as far as it can go. Name and folder trade space between themselves, and the one giving way stops at its minimum.
     fn widen(&mut self, column: usize, wide: i32) {
         let (mut least, mut most) = (NAME_LEAST, MOST_WIDE as i32);
         if gives(column) {
@@ -645,7 +645,7 @@ impl Window {
         if let Some(panel) = &mut self.panel {
             panel.wheel(self.mouse, (lines * row as f32) as i32);
         } else if self.naming.is_some() {
-            // O nome sairia da vista no meio da edição.
+            // The name would go out of view in the middle of editing.
             return;
         } else if matches!(self.hover, Spot::Page | Spot::Rail | Spot::Pane) {
             return self.roll_page(lines.into());
@@ -658,7 +658,7 @@ impl Window {
         } else if self.held.shift {
             return self.slide(lines);
         } else {
-            // Na grade, um passo da roda é uma fileira.
+            // In the grid, a wheel step is one row.
             let step = row.max(self.places.flow.high / 3);
             self.top += f64::from(lines * step as f32);
             self.hold();

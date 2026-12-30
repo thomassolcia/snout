@@ -1,4 +1,4 @@
-//! As somas de verificação, que dizem se dois arquivos são iguais por dentro.
+//! The checksums, which say whether two files are the same inside.
 
 use super::system::Hash;
 use super::*;
@@ -6,7 +6,7 @@ use crate::content::open;
 use std::io::{self, Read};
 use std::path::Path;
 
-/// As somas de um arquivo, todas numa leitura só.
+/// The checksums of a file, all in a single read.
 #[derive(Default)]
 pub struct Sums {
     crc: Option<u32>,
@@ -56,7 +56,7 @@ impl Sums {
     }
 }
 
-/// Oito tabelas, para andar oito bytes por vez.
+/// Eight tables, to move eight bytes at a time.
 const TABLES: [[u32; 256]; 8] = {
     let mut out = [[0; 256]; 8];
     let mut n = 0;
@@ -100,7 +100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn somas_batem_com_as_conhecidas() {
+    fn checksums_match_the_known_ones() {
         let folder = std::env::temp_dir().join(format!("snout-somas-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("a.txt");
@@ -121,7 +121,7 @@ mod tests {
         );
         let empty = sums(b"");
         assert_eq!(empty[..2], ["00000000", "d41d8cd98f00b204e9800998ecf8427e"]);
-        // Num arquivo maior do que um pedaço, a conta tem de ser a mesma feita de uma vez.
+        // In a file larger than one chunk, the result has to be the same as computed all at once.
         let big: Vec<u8> = (0..3_000_001u32).map(|n| ((n * 7) >> 3) as u8).collect();
         let slow = big.iter().fold(!0u32, |mut crc, byte| {
             crc ^= *byte as u32;

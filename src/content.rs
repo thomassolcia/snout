@@ -1,8 +1,8 @@
-//! Procurar um texto dentro de um arquivo.
+//! Searching for a text inside a file.
 //!
-//! Quem chama é sempre um processo da pessoa, com a permissão dela. O serviço nunca passa por aqui.
+//! The caller is always a process of the user, with their permission. The service never goes through here.
 //!
-//! O arquivo é lido em pedaços, em qualquer dos alfabetos que um texto costuma ter. Os documentos do Word, do Excel, do PowerPoint e do LibreOffice são abertos por [`crate::zip`]. PDF, RTF, e-mails e os documentos antigos do Office mudam de um sistema para o outro: no Windows passam pelos leitores de texto dele, os mesmos da indexação, e no Linux pelos daqui e pelo `pdftotext`.
+//! The file is read in pieces, in any of the encodings a text usually has. Word, Excel, PowerPoint and LibreOffice documents are opened by [`crate::zip`]. PDF, RTF, emails and the old Office documents differ from one system to the other: on Windows they go through its text readers, the same ones indexing uses, and on Linux through the ones here and through `pdftotext`.
 
 #[cfg(any(unix, test))]
 mod mail;
@@ -30,17 +30,17 @@ use std::io::{self, Read};
 use std::path::Path;
 
 const PIECE: usize = 256 << 10;
-/// Quanto do começo decide se o arquivo é um texto, e em que alfabeto.
+/// How much of the start decides whether the file is a text, and in which encoding.
 const HEAD: usize = 64 << 10;
 
-/// O que [`find`] conseguiu.
+/// What [`find`] managed to do.
 #[derive(Debug, PartialEq)]
 pub enum Sight {
-    /// Quais dos textos estão lá.
+    /// Which of the texts are there.
     Found(Vec<bool>),
-    /// Não deu para ler, ou o arquivo está só na nuvem.
+    /// It could not be read, or the file is only in the cloud.
     Unread,
-    /// O texto deste só sai por um leitor que não é nosso. Quem quiser chama [`find_inside`], num processo que possa cair.
+    /// The text of this one only comes out through a reader that is not ours. Whoever wants it calls [`find_inside`], in a process that is allowed to crash.
     Foreign,
 }
 
@@ -49,7 +49,7 @@ fn ending(path: &Path) -> Vec<u8> {
     extension(name.as_bytes()).to_ascii_lowercase()
 }
 
-/// Procura cada um dos textos no arquivo.
+/// Searches for each of the texts in the file.
 pub fn find(path: &Path, wanted: &[&Needle], coding: Coding) -> Sight {
     look(path, wanted, coding).unwrap_or(Sight::Unread)
 }
@@ -73,22 +73,22 @@ fn look(path: &Path, wanted: &[&Needle], coding: Coding) -> io::Result<Sight> {
     Ok(hunt.end().map_or(Sight::Unread, Sight::Found))
 }
 
-/// O mesmo pelo leitor de texto que o sistema tem para este tipo de arquivo. No Windows a thread precisa ter ligado o COM.
+/// The same through the text reader the system has for this type of file. On Windows the thread must have initialized COM.
 pub fn find_inside(path: &Path, wanted: &[&Needle]) -> io::Result<Vec<bool>> {
     let mut hunt = Hunt::new(wanted);
     if let Err(e) = filtered(path, &ending(path), &mut hunt) {
-        // No Linux quem lê já tentou isso, e um PDF olhado por fora só diria que o texto não está lá.
+        // On Linux the reader has already tried that, and a PDF looked at from outside would only say the text is not there.
         if cfg!(unix) {
             return Err(e);
         }
-        // Sem o leitor neste Windows, resta olhar o arquivo como ele é.
+        // Without the reader on this Windows, what is left is to look at the file as it is.
         hunt = Hunt::new(wanted);
         plain(&mut open(path)?, Coding::Any, &mut hunt)?;
     }
     hunt.end().ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
 
-/// Num documento que é um ZIP, quais partes dele têm o texto.
+/// In a document that is a ZIP, which parts of it have the text.
 fn pages(ending: &[u8]) -> Option<fn(&str) -> bool> {
     Some(match ending {
         b"docx" | b"docm" | b"dotx" | b"dotm" => |name| {
@@ -136,19 +136,19 @@ fn packed(file: &mut File, is_page: fn(&str) -> bool, hunt: &mut Hunt) -> io::Re
         if hunt.is_done() {
             break;
         }
-        // O fim de uma parte e o começo da outra não são um texto só.
+        // The end of one part and the start of the other are not a single text.
         hunt.see(b"\n");
     }
     Ok(())
 }
 
-/// Tira as marcas de um XML e deixa o texto. O estado atravessa os pedaços, que podem acabar no meio de uma marca.
+/// Removes the tags of an XML and leaves the text. The state carries across the pieces, which can end in the middle of a tag.
 #[derive(Default)]
 struct Strip {
-    /// A marca ou a entidade que está sendo lida.
+    /// The tag or entity being read.
     held: Vec<u8>,
     place: Place,
-    /// O valor desta célula é só o número de um texto que está em outra parte.
+    /// The value of this cell is only the number of a text that is in another part.
     is_index: bool,
     is_value: bool,
 }
@@ -259,7 +259,7 @@ fn end_entity(name: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// O alfabeto de um texto, pelo começo dele, e quanto pular. `None` se não for um texto.
+/// The encoding of a text, from its start, and how much to skip. `None` if it is not a text.
 fn guess(head: &[u8]) -> Option<(Coding, usize)> {
     match head {
         [0xFF, 0xFE, ..] => return Some((Coding::Utf16, 2)),
@@ -273,7 +273,7 @@ fn guess(head: &[u8]) -> Option<(Coding, usize)> {
     };
     let (even, odd) = (zeros(0), zeros(1));
     if even + odd > 0 {
-        // Um texto comum em UTF-16 tem um zero em quase toda letra, sempre do mesmo lado.
+        // Ordinary text in UTF-16 has a zero in almost every character, always on the same side.
         let half = head.len() / 2;
         return if odd * 2 > half && even * 20 < half {
             Some((Coding::Utf16, 0))
@@ -289,7 +289,7 @@ fn guess(head: &[u8]) -> Option<(Coding, usize)> {
     }
     let coding = match std::str::from_utf8(head) {
         Ok(_) => Coding::Utf8,
-        // O começo pode ter acabado no meio de uma letra.
+        // The start may have ended in the middle of a character.
         Err(e) if e.error_len().is_none() => Coding::Utf8,
         Err(_) => Coding::Ansi,
     };
@@ -309,7 +309,7 @@ fn plain(file: &mut impl Read, coding: Coding, hunt: &mut Hunt) -> io::Result<()
     raw.drain(..skip);
     let (mut units, mut text) = (Vec::new(), Vec::new());
     loop {
-        // O que ficou partido no fim de um pedaço vai para o começo do seguinte.
+        // What was split at the end of a piece goes to the start of the next.
         let whole = match coding {
             Coding::Utf8 | Coding::Any => raw.len() - cut_letter(&raw),
             Coding::Utf16 | Coding::Utf16Big => raw.len() & !1,
@@ -356,7 +356,7 @@ mod tests {
     impl Folder {
         fn new(name: &str) -> Self {
             #[cfg(windows)]
-            // SAFETY: a chamada só prepara esta thread, que termina com o teste.
+            // SAFETY: the call only prepares this thread, which ends with the test.
             unsafe {
                 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
                 CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32)
@@ -374,7 +374,7 @@ mod tests {
             match find(&path, &wanted, coding) {
                 Sight::Found(found) => found,
                 Sight::Foreign => find_inside(&path, &wanted).unwrap(),
-                Sight::Unread => panic!("{name} não foi lido"),
+                Sight::Unread => panic!("{name} was not read"),
             }
         }
     }
@@ -390,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn acha_em_qualquer_alfabeto_sem_ligar_para_maiusculas_e_acentos() {
+    fn finds_in_any_encoding_ignoring_case_and_accents() {
         let folder = Folder::new("alfabetos");
         let text = "Prezado João,\r\nsegue a AÇÃO de março.\r\n";
         let old: Vec<u8> = text.chars().map(|c| c as u32 as u8).collect();
@@ -406,9 +406,9 @@ mod tests {
         for (at, raw) in samples.iter().enumerate() {
             let wanted = ["ação DE marco", "joao", "abril"];
             let found = folder.has("a.txt", raw, &wanted, Coding::Any);
-            assert_eq!(found, [true, true, false], "amostra {at}");
+            assert_eq!(found, [true, true, false], "sample {at}");
         }
-        // Quem diz o alfabeto é obedecido, mesmo num arquivo que não é texto.
+        // Whoever states the encoding is obeyed, even in a file that is not text.
         let mut binary = vec![0, 1, 2, 0, 0, 3];
         binary.extend("segredo".as_bytes());
         for (coding, is_found) in [
@@ -422,9 +422,9 @@ mod tests {
         }
     }
 
-    /// O pedaço que é lido de cada vez acaba em qualquer lugar, até no meio de uma letra.
+    /// The piece read each time ends anywhere, even in the middle of a character.
     #[test]
-    fn texto_na_divisa_entre_dois_pedacos_e_achado() {
+    fn text_on_the_boundary_between_two_pieces_is_found() {
         let folder = Folder::new("divisas");
         for start in [HEAD, HEAD + PIECE] {
             for back in 0..12 {
@@ -438,9 +438,9 @@ mod tests {
         }
     }
 
-    /// Num arquivo o começo e o fim são os de cada linha, em qualquer alfabeto.
+    /// In a file the start and the end are those of each line, in any encoding.
     #[test]
-    fn jeito_de_comparar_vale_dentro_do_arquivo() {
+    fn comparison_options_apply_inside_the_file() {
         let folder = Folder::new("jeitos");
         let text = "Rio Grande\r\nTotal: 1.234,00\r\no trio elétrico\r\n";
         let how = How::default();
@@ -478,9 +478,9 @@ mod tests {
     }
 
     #[test]
-    fn documento_e_lido_por_dentro() {
+    fn document_is_read_inside() {
         let folder = Folder::new("documentos");
-        let letter = include_bytes!("../tests/carta.docx");
+        let letter = include_bytes!("../tests/letter.docx");
         let wanted = [
             "prezado senhor joão & família",
             "linha 400 do",
@@ -488,7 +488,7 @@ mod tests {
             "w:p",
             "familiaaten",
         ];
-        let found = folder.has("carta.docx", letter, &wanted, Coding::Any);
+        let found = folder.has("letter.docx", letter, &wanted, Coding::Any);
         assert_eq!(found, [true, true, false, false, false]);
 
         let sheet = zip::tests::stored(&[
@@ -517,14 +517,14 @@ mod tests {
         )]);
         let found = folder.has("a.odt", &open, &["ata da reuniao"], Coding::Any);
         assert_eq!(found, [true]);
-        // Um que diz ser documento e não é fica como não lido, e não como quem não tem o texto.
+        // One that claims to be a document and is not stays as unread, and not as one that lacks the text.
         let path = folder.0.join("falso.docx");
         std::fs::write(&path, b"nada disso").unwrap();
         assert_eq!(find(&path, &[&needle("nada")], Coding::Any), Sight::Unread);
     }
 
     #[test]
-    fn rtf_e_pdf_passam_por_quem_os_conhece() {
+    fn rtf_and_pdf_go_through_those_that_know_them() {
         let folder = Folder::new("filtros");
         let rich = br"{\rtf1\ansi Carta para a {\b diretoria} da empresa\par Fim}";
         let wanted = ["carta para a diretoria", "rtf1"];
@@ -534,16 +534,16 @@ mod tests {
         if !has_reader() {
             return;
         }
-        let page = include_bytes!("../tests/texto.pdf");
+        let page = include_bytes!("../tests/text.pdf");
         let wanted = ["contrato de aluguel", "helvetica"];
         let found = folder.has("a.pdf", page, &wanted, Coding::Any);
         assert_eq!(found, [true, false]);
     }
 
-    /// Procurar não pode baixar os arquivos de ninguém.
+    /// Searching must not download anyone's files.
     #[cfg(windows)]
     #[test]
-    fn arquivo_so_na_nuvem_nao_e_lido() {
+    fn cloud_only_file_is_not_read() {
         use crate::pipe::wide;
         use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, SetFileAttributesW};
         let folder = Folder::new("nuvem-conteudo");
@@ -551,7 +551,7 @@ mod tests {
         assert_eq!(found, [true]);
         let path = folder.0.join("a.txt");
         let units = wide(path.to_str().unwrap());
-        // SAFETY: o caminho termina em zero.
+        // SAFETY: the path ends in zero.
         let ok = unsafe { SetFileAttributesW(units.as_ptr(), FILE_ATTRIBUTE_OFFLINE) };
         assert_ne!(ok, 0);
         assert_eq!(

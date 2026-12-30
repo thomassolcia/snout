@@ -1,4 +1,4 @@
-//! O que veio na linha de comando de quem abriu a janela, no jeito que ela entende.
+//! What came on the command line of whoever opened the window, the way it understands it.
 
 #[cfg(windows)]
 use crate::start::{self, Start};
@@ -8,7 +8,7 @@ use snout::command::{Place, Sort};
 use snout::efu;
 use std::path::{Path, PathBuf};
 
-/// A lista guardada que a pessoa quer ver, se for isso. Um arquivo solto em cima do programa chega como se fosse a busca.
+/// The saved list the user wants to see, if that is the case. A file dropped on the program arrives as if it were the search.
 pub fn list(wish: &mut Wish) -> Option<PathBuf> {
     let list = wish.list.take();
     list.or_else(|| {
@@ -49,7 +49,7 @@ mod tests {
     use snout::search::Order;
 
     #[test]
-    fn linha_de_comando_vira_o_pedido_da_janela() {
+    fn command_line_becomes_the_window_request() {
         let asked = |line: &str| start(read(line).unwrap());
         assert_eq!(
             asked(r#""C:\Program Files\Snout\snout.exe""#),
@@ -68,7 +68,7 @@ mod tests {
             }
         );
         assert_eq!(asked("snout -new-tab x").place, start::Place::Tab);
-        // A janela em que ela vai aparecer pode estar com outro jeito ligado.
+        // The window it will show up in may have another option turned on.
         assert_eq!(asked("snout -i -p Foto").text, "case:path:<Foto>");
         assert_eq!(asked("snout -sort width x").order, None);
         assert_eq!(
@@ -78,7 +78,7 @@ mod tests {
     }
 
     #[test]
-    fn lista_solta_em_cima_do_programa_abre() {
+    fn list_dropped_on_the_program_opens() {
         for (line, path, text) in [
             (
                 r#"snout "C:\Meus dados\a.EFU""#,
@@ -108,7 +108,7 @@ mod tests {
     use snout::command::read_args;
 
     #[test]
-    fn lista_solta_em_cima_do_programa_abre() {
+    fn list_dropped_on_the_program_opens() {
         for (words, path, text) in [
             (
                 &["/home/ana/Meus dados/a.EFU"][..],

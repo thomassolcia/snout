@@ -1,6 +1,6 @@
-//! A pergunta por uma pasta e, se for o caso, a cópia ou a mudança para ela, num processo que existe só para isso. Os atalhos na área de trabalho também saem daqui, sem pergunta nenhuma, e a lista que vai para um arquivo, com a pergunta de onde guardar.
+//! Asking for a folder and, when that is the case, copying or moving to it, in a process that exists only for that. The desktop shortcuts also come out of here, with no question at all, and the list that goes to a file, with the question of where to save it.
 //!
-//! O seletor e a cópia carregam partes do Explorer que não saem mais da memória, e na janela de busca elas ocupariam mais do que ela inteira. Um atalho só já custava 1,5 MB. Assim também dá para fechar o Snout no meio de uma cópia grande.
+//! The picker and the copy load parts of Explorer that never leave memory again, and in the search window they would take up more than the whole window does. A single shortcut already cost 1.5 MB. This way Snout can also be closed in the middle of a large copy.
 
 use crate::actions::bytes_of;
 use crate::excluded;
@@ -26,46 +26,46 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::GUID;
 
-/// O que faz o programa perguntar por uma pasta em vez de abrir a janela.
+/// What makes the program ask for a folder instead of opening the window.
 pub const ARGUMENT: &str = "--folder";
-/// Marca a resposta, para não confundir com a mensagem de outro programa.
+/// Marks the answer, so it isn't confused with another program's message.
 const MARK: usize = u32::from_le_bytes(*b"snot") as usize;
-/// O Windows lembra a última pasta usada com cada número destes. Copiar e mover dividem a mesma.
+/// Windows remembers the last folder used with each of these numbers. Copy and move share the same one.
 const DESTINATIONS: GUID = GUID::from_u128(0x6f0b8c52_3d1e_4a97_9c44_51a7e2d08b36);
 
-/// A pasta das listas exportadas não tem a ver com a das cópias.
+/// The folder of exported lists has nothing to do with that of copies.
 const LISTS: GUID = GUID::from_u128(0x1c0d8a37_92fb_4e5e_8b61_7f3a9d2c4e18);
 
-/// Os atalhos ficaram prontos. A mensagem leva quantos são.
+/// The shortcuts are ready. The message carries how many there are.
 pub const LINKED: u32 = WM_APP + 5;
-/// A exportação terminou. A mensagem leva quantos itens foram e, depois, se deu certo.
+/// The export finished. The message carries how many items went and, then, whether it worked.
 pub const EXPORTED: u32 = WM_APP + 6;
 
-/// Quantos itens a exportação já leu, e de quantos. A janela responde se é para parar.
+/// How many items the export has read so far, and out of how many. The window answers whether to stop.
 pub const EXPORTING: u32 = WM_APP + 9;
-/// Uma janela ocupada demais para responder não segura a exportação mais do que isto, em milésimos.
+/// A window too busy to answer doesn't hold up the export longer than this, in milliseconds.
 const REPLY_IN: u32 = 1000;
 
-/// Um arquivo mudou de lugar ou de nome, ou sumiu, por ordem da janela. Onde não há diário, só relendo dá para ver.
+/// A file changed place or name, or vanished, by the window's order. Where there is no change journal, only rereading shows it.
 pub const CHANGED: u32 = WM_APP + 8;
 
-/// Para que o processo é aberto.
+/// What the process is opened for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Purpose {
-    /// Só devolve a pasta, para a tela de opções.
+    /// Only returns the folder, for the options dialog.
     Folder,
     Copy,
     Move,
-    /// Não pergunta nada: a pasta é a área de trabalho.
+    /// Asks nothing: the folder is the desktop.
     Link,
-    /// Guarda a lista num arquivo.
+    /// Saves the list to a file.
     Export,
-    /// Pergunta qual lista guardada abrir.
+    /// Asks which saved list to open.
     List,
 }
 
 impl Purpose {
-    /// Na ordem em que são declarados, que é o número de cada um na linha de comando.
+    /// In the order in which they are declared, which is the number of each on the command line.
     const ALL: [Self; 6] = [
         Self::Folder,
         Self::Copy,
@@ -76,16 +76,16 @@ impl Purpose {
     ];
 }
 
-/// O pedido que a janela faz ao processo.
+/// The request the window makes to the process.
 #[derive(Debug, PartialEq)]
 pub struct Request {
     pub purpose: Purpose,
-    /// Quantos itens a pessoa escolheu. Os que chegam podem ser menos, porque o que está dentro de uma pasta escolhida vai com ela.
+    /// How many items the user selected. Those that arrive may be fewer, because what is inside a selected folder goes along with it.
     pub count: usize,
-    /// A janela que recebe a resposta e a que fica por baixo do seletor.
+    /// The window that gets the answer and the one that stays under the picker.
     pub reply: HWND,
     pub owner: HWND,
-    /// De quem é a lista que vai para o arquivo: do serviço ou de uma lista guardada.
+    /// Whose list goes to the file: the service's or a saved list's.
     pub pipe: String,
 }
 
@@ -148,7 +148,7 @@ impl Request {
     }
 }
 
-/// Os itens que vão para a pasta, que chegam pela entrada padrão. Na linha de comando não caberiam todos.
+/// The items that go to the folder, which arrive through standard input. They wouldn't all fit on the command line.
 pub fn pack(paths: &[Vec<u16>]) -> Vec<u8> {
     paths.iter().flat_map(|path| bytes_of(path)).collect()
 }
@@ -159,7 +159,7 @@ fn unpack(bytes: &[u8]) -> Vec<Vec<u16>> {
     units.split_inclusive(|u| *u == 0).map(Vec::from).collect()
 }
 
-/// Pergunta, manda a resposta para a janela e, daí em diante sem ela, leva os itens. O erro vira o número com que o processo termina.
+/// Asks, sends the answer to the window and, from then on without it, takes the items. The error becomes the number the process ends with.
 pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
     let request = Request::read(words).ok_or(io::ErrorKind::InvalidInput)?;
     let mut bytes = Vec::new();
@@ -184,7 +184,7 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
         purpose => purpose == Purpose::Move,
     };
     let paths = unpack(&bytes);
-    // O índice guarda o caminho real, e a pessoa pode ter chegado à pasta por um atalho.
+    // The index keeps the real path, and the user may have reached the folder through a symbolic link.
     let real = excluded::real_path(&folder).ok().flatten();
     let real = real.unwrap_or_else(|| folder.to_string_lossy().into_owned());
     let parts = parts(paths, &real, is_move);
@@ -201,24 +201,24 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
     answer(request.reply, &folder)?;
     let to: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
     for (paths, how) in &parts {
-        // O Explorer explica os próprios erros. O som é para quando ele nem chegou a começar, e um problema numa parte não impede a outra.
+        // Explorer explains its own errors. The sound is for when it didn't even get to start, and a problem in one part doesn't stop the other.
         if shell::transfer(request.owner, paths, &to, *how).is_err() {
-            // SAFETY: a chamada só toca um som.
+            // SAFETY: the call only plays a sound.
             unsafe { MessageBeep(MB_ICONWARNING) };
         }
     }
-    // SAFETY: a chamada só manda um aviso, que uma janela que já fechou não recebe.
+    // SAFETY: the call only sends a message, which a window that has already closed doesn't get.
     unsafe { PostMessageW(request.reply, CHANGED, 0, 0) };
     Ok(())
 }
 
-/// Escreve o arquivo e conta à janela como foi. Ela já voltou a responder, porque a lista inteira do computador leva alguns segundos.
+/// Writes the file and tells the window how it went. The window already responds again, because the whole list of the computer takes a few seconds.
 fn export(request: &Request, path: &Path, extras: &[Extra], list: &List) -> io::Result<()> {
-    // Um número de janela pode ir para outra thread, mas o tipo dele não sabe disso.
+    // A window handle can go to another thread, but its type doesn't know that.
     let (reply, count) = (request.reply as isize, request.count as isize);
     let tell = |done: usize| {
         let mut is_over = 0;
-        // SAFETY: a chamada só leva dois números, e uma janela que já fechou não responde.
+        // SAFETY: the call only carries two numbers, and a window that has already closed doesn't answer.
         unsafe {
             let how = SMTO_ABORTIFHUNG;
             let to = reply as HWND;
@@ -228,7 +228,7 @@ fn export(request: &Request, path: &Path, extras: &[Extra], list: &List) -> io::
     };
     let result = export::save(path, Format::of(path), extras, list, &request.pipe, &tell);
     let count = *result.as_ref().unwrap_or(&0);
-    // SAFETY: a chamada só manda dois números, que uma janela que já fechou não recebe.
+    // SAFETY: the call only sends two numbers, which a window that has already closed doesn't get.
     unsafe { PostMessageW(request.reply, EXPORTED, count, result.is_ok() as isize) };
     let Err(trouble) = result else { return Ok(()) };
     let why = match trouble {
@@ -246,13 +246,13 @@ fn export(request: &Request, path: &Path, extras: &[Extra], list: &List) -> io::
     Ok(())
 }
 
-/// Põe os atalhos na área de trabalho e conta à janela quantos foram. Eles costumam nascer escondidos atrás dela.
+/// Puts the shortcuts on the desktop and tells the window how many there were. They usually come up hidden behind it.
 fn link(paths: &[Vec<u16>], reply: HWND) -> io::Result<()> {
     let result = shell::desktop().and_then(|to| {
         let to: Vec<u16> = to.as_os_str().encode_wide().chain([0]).collect();
         shell::link(paths, &to)
     });
-    // SAFETY: as chamadas só tocam um som ou mandam um número, que uma janela que já fechou não recebe.
+    // SAFETY: the calls only play a sound or send a number, which a window that has already closed doesn't get.
     unsafe {
         match result {
             Ok(count) => _ = PostMessageW(reply, LINKED, count, 0),
@@ -262,7 +262,7 @@ fn link(paths: &[Vec<u16>], reply: HWND) -> io::Result<()> {
     result.map(|_| ())
 }
 
-/// O que fazer com os itens. Mover para onde eles já estão não é nada, e copiar para lá precisa de outro nome.
+/// What to do with the items. Moving to where they already are is nothing, and copying there needs another name.
 fn parts(paths: Vec<Vec<u16>>, folder: &str, is_move: bool) -> Vec<(Vec<Vec<u16>>, Transfer)> {
     let (here, others): (Vec<_>, _) = paths.into_iter().partition(|path| is_in(path, folder));
     let mut out = if is_move {
@@ -274,7 +274,7 @@ fn parts(paths: Vec<Vec<u16>>, folder: &str, is_move: bool) -> Vec<(Vec<Vec<u16>
     out
 }
 
-/// Se o item está direto nesta pasta. A de um disco termina em barra, e a de quem está nele, não.
+/// Whether the item is directly in this folder. A disk's folder ends in a backslash, and that of whatever is in it doesn't.
 fn is_in(path: &[u16], folder: &str) -> bool {
     let path = String::from_utf16_lossy(path).to_lowercase();
     let folder = folder.trim_end_matches('\\').to_lowercase();
@@ -289,7 +289,7 @@ fn answer(to: HWND, folder: &Path) -> io::Result<()> {
         lpData: units.as_ptr().cast_mut().cast(),
     };
     let from = std::process::id() as usize;
-    // SAFETY: os dados vivem durante a chamada, que espera a janela copiar.
+    // SAFETY: the data lives during the call, which waits for the window to copy it.
     let took = unsafe { SendMessageW(to, WM_COPYDATA, from, (&raw const data) as isize) };
     if took == 0 {
         return Err(io::ErrorKind::BrokenPipe.into());
@@ -297,12 +297,12 @@ fn answer(to: HWND, folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// A pasta que chegou num WM_COPYDATA.
+/// The folder that arrived in a WM_COPYDATA.
 ///
 /// # Safety
-/// `l` precisa ser o dessa mensagem.
+/// `l` has to be the one from that message.
 pub unsafe fn answered(l: LPARAM) -> Option<PathBuf> {
-    // SAFETY: na mensagem, `l` aponta para a estrutura, e o Windows já copiou os dados para cá.
+    // SAFETY: in the message, `l` points to the struct, and Windows has already copied the data over here.
     unsafe {
         let data = &*(l as *const COPYDATASTRUCT);
         if data.dwData != MARK || data.cbData == 0 {
@@ -325,14 +325,14 @@ mod tests {
             purpose,
             count,
             reply: 0x1234 as HWND,
-            // Um número de janela pode vir negativo.
+            // A window handle may come out negative.
             owner: -56_isize as HWND,
             pipe: PIPE.into(),
         }
     }
 
     #[test]
-    fn pedido_passa_de_um_processo_ao_outro() {
+    fn request_passes_from_one_process_to_the_other() {
         for purpose in Purpose::ALL {
             let sent = request(purpose, 50_000);
             let line = sent.arguments();
@@ -357,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn titulo_diz_o_que_vai_acontecer_e_com_quantos() {
+    fn title_says_what_will_happen_and_to_how_many() {
         for t in BOTH {
             let title = |purpose, count| {
                 let title = request(purpose, count).question(t).title.unwrap();
@@ -368,7 +368,7 @@ mod tests {
             assert_ne!(title(Purpose::Copy, 7), title(Purpose::Move, 7));
             assert!(title(Purpose::Export, 7).contains(&format!("7 {}", t.items)));
             assert!(request(Purpose::Folder, 0).question(t).title.is_none());
-            // Só a exportação pergunta por um arquivo, e o nome sugerido já traz a extensão.
+            // Only the export asks for a file, and the suggested name already comes with the extension.
             assert!(request(Purpose::Copy, 1).question(t).file.is_none());
             let file = request(Purpose::Export, 1).question(t).file.unwrap();
             assert!(file.name.ends_with(&wide(".csv")) && file.types.len() == 3 && file.is_new);
@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn item_que_ja_esta_na_pasta_e_reconhecido() {
+    fn item_already_in_the_folder_is_recognized() {
         let file = wide(r"C:\Fotos\São João\1.jpg");
         assert!(is_in(&file, r"C:\Fotos\São João"));
         assert!(is_in(&file, r"c:\fotos\SÃO JOÃO\"));
@@ -389,9 +389,9 @@ mod tests {
         assert!(is_in(&in_disk, r"C:\") && !is_in(&in_disk, r"C:\a"));
     }
 
-    /// Mover para onde o item já está não pode virar uma pergunta sobre nomes repetidos.
+    /// Moving to where the item already is can't turn into a question about repeated names.
     #[test]
-    fn quem_ja_esta_na_pasta_nao_se_move_e_se_copia_com_outro_nome() {
+    fn item_in_folder_is_not_moved_and_is_copied_under_new_name() {
         let [here, other] = [r"C:\a\1.txt", r"C:\b\1.txt"].map(wide);
         let both = || vec![here.clone(), other.clone()];
         let moved = parts(both(), r"C:\a", true);
@@ -406,14 +406,14 @@ mod tests {
         assert_eq!(parts(both(), r"C:\c", false), [(both(), Transfer::Copy)]);
     }
     #[test]
-    fn mensagem_de_outro_programa_nao_vira_pasta() {
+    fn message_from_another_program_does_not_become_a_folder() {
         let read = |mark, units: &[u16]| {
             let data = COPYDATASTRUCT {
                 dwData: mark,
                 cbData: size_of_val(units) as u32,
                 lpData: units.as_ptr().cast_mut().cast(),
             };
-            // SAFETY: a estrutura é igual à da mensagem e vive durante a chamada.
+            // SAFETY: the struct is the same as the message's and lives during the call.
             unsafe { answered((&raw const data) as isize) }
         };
         let path: Vec<u16> = r"\\casa\fotos\São João".encode_utf16().collect();

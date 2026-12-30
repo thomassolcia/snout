@@ -1,17 +1,17 @@
-//! A escolha de quem busca pelo navegador, antes de valer: o que falta nela, o que a tela diz e o que se faz com a senha. A tela é de cada sistema.
+//! The choice about searching from the browser, before it takes effect: what it is missing, what the screen says and what is done with the password. The screen belongs to each system.
 
 use snout::text::Text;
 use snout::web::{self, Config, LONGEST, SHORTEST, Secret};
 use std::io;
 
-/// O que falta para a escolha valer.
+/// What is missing for the choice to take effect.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Flaw {
     Port,
     Password,
 }
 
-/// A escolha que está na tela. A senha vazia deixa a que já existe, e só falta se a rede for atendida.
+/// The choice on screen. An empty password keeps the existing one, and it is only missing if the network is to be served.
 pub fn wanted(
     before: &Config,
     [is_on, is_open]: [bool; 2],
@@ -36,7 +36,7 @@ fn is_good(password: &str) -> bool {
     password.chars().count() >= SHORTEST && password.len() <= LONGEST
 }
 
-/// O que está errado com a escolha, na linha de baixo.
+/// What is wrong with the choice, on the bottom line.
 pub fn missing(t: &Text, flaw: Flaw, password: &str) -> &'static str {
     match flaw {
         Flaw::Port => t.web_bad_port,
@@ -46,7 +46,7 @@ pub fn missing(t: &Text, flaw: Flaw, password: &str) -> &'static str {
     }
 }
 
-/// A regra da senha, embaixo do campo dela.
+/// The password rule, below its field.
 pub fn rule(t: &Text, config: &Config) -> &'static str {
     if config.secret.is_some() {
         t.web_keep
@@ -63,12 +63,12 @@ pub fn state(t: &Text, config: &Config) -> String {
     }
 }
 
-/// O endereço que serve neste computador, esteja a rede atendida ou não.
+/// The address that works on this computer, whether the network is served or not.
 pub fn here(config: &Config) -> String {
     format!("http://127.0.0.1:{}/", config.port)
 }
 
-/// Faz a escolha valer, com a senha nova se há uma. Devolve o que ficou valendo.
+/// Makes the choice take effect, with the new password if there is one. Returns what took effect.
 pub fn settle(mut config: Config, password: &str) -> io::Result<Config> {
     if !password.is_empty() {
         config.secret = Some(Secret::new(password)?);
@@ -77,9 +77,9 @@ pub fn settle(mut config: Config, password: &str) -> io::Result<Config> {
     Ok(config)
 }
 
-/// Por que não deu. O `why` é o que o sistema diz do erro.
+/// Why it did not work. `why` is what the system says about the error.
 pub fn trouble(t: &Text, port: u16, error: &io::Error, why: &str) -> String {
-    // O Windows guarda algumas portas para ele, e aí a resposta é que falta permissão.
+    // Windows reserves some ports for itself, and then the answer is that permission is missing.
     let is_kept = cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied;
     if is_kept || error.kind() == io::ErrorKind::AddrInUse {
         t.web_taken.replace('*', &port.to_string())
@@ -94,7 +94,7 @@ mod tests {
     use snout::text::BOTH;
 
     #[test]
-    fn escolha_da_tela_e_conferida() {
+    fn choice_on_screen_is_checked() {
         let before = Config::default();
         let read = |port| wanted(&before, [true, false], port, "");
         assert_eq!(read(" 8080 ").unwrap().port, 8080);
@@ -113,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn rede_so_e_atendida_com_senha() {
+    fn network_is_only_served_with_a_password() {
         let none = Config::default();
         let ask = |before: &Config, is_open, password| {
             wanted(before, [true, is_open], "8321", password).map(|_| ())
@@ -132,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn senha_recusada_diz_mais_do_que_a_regra_acima() {
+    fn refused_password_says_more_than_the_rule_above() {
         for t in BOTH {
             for password in ["", "curta", &"ã".repeat(LONGEST)] {
                 let line = missing(t, Flaw::Password, password);

@@ -1,13 +1,13 @@
-//! Os discos do índice como a tela os mostra e o que dá para mandar fazer com cada um. Quem sabe deles é o serviço, e quem desenha a tela é cada janela.
+//! The disks of the index as the screen shows them and what can be done with each one. The service is what knows about them, and each window is what draws the screen.
 
 use snout::protocol::{Alter, DiskInfo, Standing};
 use snout::text::Text;
 
-/// Um disco, com o que só o sistema sabe dele.
+/// A disk, with what only the system knows about it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drive {
     pub info: DiskInfo,
-    /// A letra e o nome dele ou, no Linux, onde ele está montado.
+    /// Its letter and name or, on Linux, where it is mounted.
     pub title: String,
     pub system: String,
 }
@@ -18,7 +18,7 @@ impl Drive {
     }
 }
 
-/// O que o botão faria com este disco. O último que resta não sai.
+/// What the button would do with this disk. The last one left cannot be removed.
 pub fn turn(all: &[Drive], at: usize) -> Option<Alter> {
     let this = all.get(at)?;
     let serial = this.info.serial;
@@ -34,14 +34,14 @@ pub fn standing(t: &Text, drive: &Drive) -> &'static str {
     t.drives_standing[drive.info.standing as usize]
 }
 
-/// A linha como um leitor de tela a diz.
+/// The line as a screen reader says it.
 pub fn spoken(t: &Text, drive: &Drive) -> String {
     let parts = [&drive.title, &drive.system, standing(t, drive)];
     let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
     parts.join(", ")
 }
 
-/// O que dizer depois de uma mudança que deu certo.
+/// What to say after a change that worked.
 pub fn done(t: &Text, alter: Alter) -> &'static str {
     match alter {
         Alter::LeaveOut(_) => t.drives_left,
@@ -69,7 +69,7 @@ mod tests {
     }
 
     #[test]
-    fn ultimo_disco_nao_sai() {
+    fn last_disk_cannot_be_removed() {
         let mut all = vec![
             drive("C:", 1, Standing::Ready),
             drive("D:", 2, Standing::Reading),
@@ -84,7 +84,7 @@ mod tests {
     }
 
     #[test]
-    fn linha_de_um_disco_sem_nome_nem_resposta() {
+    fn line_of_a_disk_with_no_name_or_answer() {
         let [t, english] = BOTH;
         let mut one = drive("D: Fotos", 2, Standing::Out);
         assert_eq!(spoken(t, &one), "D: Fotos, NTFS, Fora da busca");

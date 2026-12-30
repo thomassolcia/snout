@@ -1,6 +1,6 @@
-//! Quem busca, para as linhas que aparecem, o que cada arquivo diz de si mesmo.
+//! Fetches, for the lines that show, what each file says about itself.
 //!
-//! Os valores são lidos por um processo preso, que termina pouco depois de a pessoa parar de rolar. A janela guarda os últimos, já em texto.
+//! The values are read by a confined process, which ends shortly after the user stops scrolling. The window keeps the latest ones, already as text.
 
 #[cfg(unix)]
 use snout::format::date;
@@ -13,13 +13,13 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-/// De quantas linhas os valores ficam na memória, e quantas podem estar esperando. A que sai da fila é pedida de novo se ainda estiver na tela.
+/// How many lines have their values in memory, and how many can be waiting. One that drops out of the queue is requested again if it is still on screen.
 const KEPT: usize = 600;
 const WAITING: usize = 120;
-/// Quanto o processo espera por mais uma linha antes de terminar.
+/// How long the process waits for one more line before ending.
 const IDLE: Duration = Duration::from_secs(3);
 
-/// O arquivo e o estado dele: quando ele muda, o que se leu antes já não vale.
+/// The file and its state: when it changes, what was read before no longer holds.
 type Key = (Vec<u8>, u32, u64);
 
 fn key(row: &Row) -> Key {
@@ -28,23 +28,23 @@ fn key(row: &Row) -> Key {
 
 #[derive(Default)]
 struct Desk {
-    /// Cada mudança de colunas começa outra leitura, e as de antes param.
+    /// Each change of columns starts another round of reading, and the earlier ones stop.
     round: u64,
     fields: Vec<String>,
     waiting: VecDeque<Row>,
-    /// `None` enquanto o valor está para chegar.
+    /// `None` while the value is on its way.
     known: HashMap<Key, Option<Vec<String>>>,
     is_working: bool,
-    /// Já há um aviso a caminho da janela.
+    /// A notice is already on its way to the window.
     is_told: bool,
 }
 
-/// O que se sabe das linhas, e quem está buscando o resto.
+/// What is known about the lines, and who is fetching the rest.
 #[derive(Default)]
 pub struct Gather(Arc<(Mutex<Desk>, Condvar)>);
 
 impl Gather {
-    /// Troca as colunas pedidas e esquece o que se sabia.
+    /// Changes the requested columns and forgets what was known.
     pub fn reset(&self, fields: Vec<String>) {
         let mut desk = self.0.0.lock().unwrap();
         *desk = Desk {
@@ -55,17 +55,17 @@ impl Gather {
         self.0.1.notify_all();
     }
 
-    /// O aviso chegou, e o próximo valor pode mandar outro.
+    /// The notice arrived, and the next value may send another.
     pub fn heard(&self) {
         self.0.0.lock().unwrap().is_told = false;
     }
 
-    /// Os textos desta linha, se já chegaram, sem pedir por eles.
+    /// The texts of this line, if they have arrived, without asking for them.
     pub fn known(&self, row: &Row) -> Option<Vec<String>> {
         self.0.0.lock().unwrap().known.get(&key(row))?.clone()
     }
 
-    /// Os textos desta linha, se já chegaram. Senão ela entra na fila.
+    /// The texts of this line, if they have arrived. Otherwise it joins the queue.
     pub fn of(&self, row: &Row, notify: impl Fn() + Send + 'static) -> Option<Vec<String>> {
         let mut desk = self.0.0.lock().unwrap();
         let key = key(row);
@@ -92,13 +92,13 @@ impl Gather {
 }
 
 impl Drop for Gather {
-    /// A janela fechou, mas com outra aberta o processo continua, e a leitura do que era desta não pode continuar com ele.
+    /// The window closed, but with another one open the process goes on, and the reading of what belonged to this one must not go on with it.
     fn drop(&mut self) {
         self.reset(Vec::new());
     }
 }
 
-/// As propriedades já vêm escritas. As datas nossas saem como as outras da janela.
+/// The properties already come written. Our dates come out like the others in the window.
 fn shown(fact: Fact) -> String {
     match fact.value {
         Value::Date(seconds) if fact.shown.is_empty() => date(seconds as u32),
@@ -161,9 +161,9 @@ mod tests {
         }
     }
 
-    /// O ajudante destes testes é o próprio programa deles, que não conhece o argumento e termina. A linha tem de ficar com o valor vazio, e não esperando para sempre.
+    /// The helper in these tests is their own program, which does not know the argument and exits. The line has to end up with an empty value, not wait forever.
     #[test]
-    fn linha_que_ninguem_leu_nao_e_pedida_para_sempre() {
+    fn line_nobody_read_is_not_requested_forever() {
         let gather = Gather::default();
         gather.reset(vec!["System.Title".into()]);
         assert_eq!(gather.of(&row("a.mp3"), || {}), None);
@@ -176,7 +176,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(texts, [""; 0]);
-        // Outra data é outro arquivo.
+        // Another date is another file.
         let newer = Row {
             modified: 5,
             ..row("a.mp3")
@@ -187,10 +187,10 @@ mod tests {
     }
 
     #[test]
-    fn fechar_a_janela_encerra_a_leitura() {
+    fn closing_the_window_ends_the_reading() {
         let gather = Gather::default();
         gather.reset(vec!["System.Title".into()]);
-        // Como se já houvesse alguém trabalhando, para a fila continuar cheia.
+        // As if someone were already working, so the queue stays full.
         gather.0.0.lock().unwrap().is_working = true;
         gather.of(&row("a.mp3"), || {});
         let desk = gather.0.clone();
@@ -202,9 +202,9 @@ mod tests {
     }
 
     #[test]
-    fn fila_nao_cresce_quando_se_rola_depressa() {
+    fn queue_does_not_grow_when_scrolling_fast() {
         let gather = Gather::default();
-        // Como se já houvesse alguém trabalhando, para ninguém tirar da fila.
+        // As if someone were already working, so nobody takes from the queue.
         gather.0.0.lock().unwrap().is_working = true;
         for n in 0..5000 {
             gather.of(&row(&n.to_string()), || {});

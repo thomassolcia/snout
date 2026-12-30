@@ -1,22 +1,22 @@
-//! Interpretação dos registros da MFT, a tabela em que o NTFS guarda uma entrada por arquivo.
+//! Interpretation of the records of the MFT, the table in which NTFS keeps one entry per file.
 //!
-//! Aqui só há leitura de bytes: nada abre disco, o que permite testar com registros montados à mão. Os dados vêm de um volume que pode estar corrompido, então todo acesso confere os limites e devolve `None` em vez de falhar.
+//! There is only reading of bytes here: nothing opens a disk, which allows testing with hand-built records. The data comes from a volume that may be corrupted, so every access checks the bounds and returns `None` instead of failing.
 
 use crate::attributes::KEPT;
 use crate::build::{Data, short_time};
 
-/// Número do registro da pasta raiz do volume.
+/// Record number of the volume's root folder.
 pub const ROOT: u64 = 5;
-/// Os primeiros registros são do próprio NTFS: a MFT, o mapa de clusters, a pasta `` e outros.
+/// The first records belong to NTFS itself: the MFT, the cluster map, the `$Extend` folder and others.
 const FIRST_COMMON: u64 = 24;
 
 pub fn is_internal(record: u64) -> bool {
     record < FIRST_COMMON && record != ROOT
 }
 
-/// Uma referência do NTFS guarda o número do registro nos 48 bits de baixo; o resto conta reutilizações.
+/// An NTFS reference keeps the record number in the low 48 bits; the rest counts reuses.
 pub const RECORD_MASK: u64 = 0xFFFF_FFFF_FFFF;
-/// Nome curto no formato 8.3, criado só por compatibilidade com o DOS.
+/// Short name in the 8.3 format, created only for compatibility with DOS.
 const NAMESPACE_DOS: u8 = 2;
 
 const STANDARD_INFORMATION: u32 = 0x10;
@@ -37,12 +37,12 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
 }
 
-/// Segundos desde 1601, a partir da data do Windows em unidades de 100 ns.
+/// Seconds since 1601, from the Windows date in units of 100 ns.
 pub fn seconds(filetime: u64) -> u64 {
     filetime / 10_000_000
 }
 
-/// O NTFS troca os dois últimos bytes de cada 512 por um marcador, para notar gravação interrompida. Devolve os bytes originais ao lugar, ou `false` se o registro estiver incompleto.
+/// NTFS swaps the last two bytes of every 512 for a marker, to notice an interrupted write. Puts the original bytes back in place, or returns `false` if the record is incomplete.
 pub fn restore_sectors(record: &mut [u8]) -> bool {
     let inner = |record: &mut [u8]| -> Option<()> {
         if record.get(..4)? != b"FILE" {
@@ -66,12 +66,12 @@ pub fn restore_sectors(record: &mut [u8]) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Run {
-    /// `None` é um trecho esparso, sem lugar no disco.
+    /// `None` is a sparse run, with no place on disk.
     pub cluster: Option<u64>,
     pub clusters: u64,
 }
 
-/// Lista de trechos do disco ocupados por um atributo.
+/// List of the runs of the disk occupied by an attribute.
 pub fn runs(list: &[u8]) -> Option<Vec<Run>> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -109,32 +109,32 @@ pub fn runs(list: &[u8]) -> Option<Vec<Run>> {
     }
 }
 
-/// Um nome do arquivo. Hard links têm vários, cada um na sua pasta.
+/// A name of the file. Hard links have several, each in its own folder.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Link<'a> {
     pub parent: u64,
-    /// UTF-16LE, como está no disco.
+    /// UTF-16LE, as on disk.
     pub name: &'a [u8],
 }
 
 #[derive(Default, Debug)]
 pub struct Record<'a> {
     pub is_dir: bool,
-    /// Quantas vezes o registro já foi reaproveitado. Separa o arquivo atual de um apagado que tinha o mesmo número.
+    /// How many times the record has been reused. Tells the current file apart from a deleted one that had the same number.
     pub sequence: u16,
-    /// Registro principal, quando este é só uma continuação.
+    /// Main record, when this one is only a continuation.
     pub base: Option<u64>,
     pub modified: Option<u64>,
     pub created: Option<u64>,
     pub accessed: Option<u64>,
-    /// Sem o que diz que é uma pasta, que aqui está em `is_dir`.
+    /// Without the one that says it is a folder, which here is in `is_dir`.
     pub attributes: u32,
     pub size: Option<u64>,
     pub links: Vec<Link<'a>>,
     pub list: Option<List<'a>>,
 }
 
-/// Lista dos registros que continuam este, usada quando os atributos não cabem em um só.
+/// List of the records that continue this one, used when the attributes do not fit in a single one.
 #[derive(Debug)]
 pub enum List<'a> {
     Here(&'a [u8]),
@@ -195,7 +195,7 @@ fn attributes(record: &[u8]) -> impl Iterator<Item = Attribute<'_>> {
 }
 
 impl<'a> Record<'a> {
-    /// `None` para registro livre ou ilegível. Espera os setores já restaurados.
+    /// `None` for a free or unreadable record. Expects the sectors already restored.
     pub fn parse(record: &'a [u8]) -> Option<Self> {
         if record.get(..4)? != b"FILE" {
             return None;
@@ -250,7 +250,7 @@ impl<'a> Record<'a> {
                 if !attribute.on_disk() {
                     self.size = Some(attribute.value()?.len() as u64);
                 } else if attribute.first_cluster()? == 0 {
-                    // Só o primeiro pedaço traz o tamanho; os seguintes repetem o campo com lixo.
+                    // Only the first piece carries the size; the following ones repeat the field with garbage.
                     self.size = Some(attribute.real_size()?);
                 }
             }
@@ -261,7 +261,7 @@ impl<'a> Record<'a> {
 }
 
 impl Record<'_> {
-    /// O que este registro diz do arquivo. O tamanho pode estar num dos que o continuam.
+    /// What this record says about the file. The size may be in one of those that continue it.
     pub fn data(&self) -> Data {
         let time = |time: Option<u64>| short_time(seconds(time.unwrap_or(0)));
         Data {
@@ -275,7 +275,7 @@ impl Record<'_> {
     }
 }
 
-/// Trechos do conteúdo sem nome deste registro, com a posição em que cada pedaço começa.
+/// Runs of the unnamed content of this record, with the position where each piece starts.
 pub fn data_runs(record: &[u8]) -> Vec<(u64, Vec<Run>)> {
     attributes(record)
         .filter(|a| a.kind == DATA && a.is_unnamed() && a.on_disk())
@@ -283,7 +283,7 @@ pub fn data_runs(record: &[u8]) -> Vec<(u64, Vec<Run>)> {
         .collect()
 }
 
-/// Registros citados numa lista de atributos, sem repetir vizinhos.
+/// Records cited in an attribute list, without repeating neighbors.
 pub fn listed_records(list: &[u8]) -> Vec<u64> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -300,7 +300,7 @@ pub fn listed_records(list: &[u8]) -> Vec<u64> {
     out
 }
 
-/// Monta registros no formato do disco, para os testes.
+/// Builds records in the on-disk format, for the tests.
 #[cfg(test)]
 pub mod fake {
     pub struct Builder {
@@ -349,7 +349,7 @@ pub mod fake {
             self.about([0, filetime, 0], 0)
         }
 
-        /// Criação, modificação e último acesso, e os atributos.
+        /// Creation, modification and last access, and the attributes.
         pub fn about(self, times: [u64; 3], attributes: u32) -> Self {
             let mut value = [0u8; 0x30];
             for (at, time) in [0, 8, 24].into_iter().zip(times) {
@@ -362,7 +362,7 @@ pub mod fake {
         pub fn link(self, parent: u64, name: &str, namespace: u8) -> Self {
             let units: Vec<u16> = name.encode_utf16().collect();
             let mut value = vec![0u8; 0x42];
-            // O contador de reutilização nos bits de cima tem de ser ignorado na leitura.
+            // The reuse counter in the high bits has to be ignored when reading.
             value[..8].copy_from_slice(&(parent | 7 << 48).to_le_bytes());
             value[0x40] = units.len() as u8;
             value[0x41] = namespace;
@@ -394,12 +394,12 @@ pub mod fake {
             self.resident(super::ATTRIBUTE_LIST, &value)
         }
 
-        /// Fecha o registro em 1024 bytes, com os setores protegidos como no disco.
+        /// Closes the record at 1024 bytes, with the sectors protected as on disk.
         pub fn on_disk(mut self) -> Vec<u8> {
             self.bytes.extend(super::END.to_le_bytes());
             let used = self.bytes.len() as u32 + 4;
             self.bytes[0x18..0x1C].copy_from_slice(&used.to_le_bytes());
-            assert!(self.bytes.len() < 1022, "registro de teste grande demais");
+            assert!(self.bytes.len() < 1022, "test record too large");
             self.bytes.resize(1024, 0);
             self.bytes[0x30..0x32].copy_from_slice(&[0x55, 0x66]);
             for sector in 1..3 {
@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn le_arquivo_comum_e_descarta_o_nome_do_dos() {
+    fn reads_ordinary_file_and_drops_the_dos_name() {
         let mut raw = Builder::new(false, 0)
             .modified(1234)
             .link(40, "RELATR~1.TXT", 2)
@@ -445,9 +445,9 @@ mod tests {
     }
 
     #[test]
-    fn datas_e_atributos_vem_do_registro() {
+    fn dates_and_attributes_come_from_the_record() {
         let at = |seconds: u64| (seconds + EPOCH) * 10_000_000 + 1;
-        // O bit alto é um dos que só servem ao NTFS, e o `0x20` diz que o arquivo mudou desde a última cópia.
+        // The high bit is one of those only NTFS uses, and `0x20` says the file has changed since the last backup.
         let mut raw = Builder::new(false, 0)
             .about([at(5), at(7), at(9)], 0x1000_0023)
             .small_data(3)
@@ -468,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn hard_links_viram_varios_nomes() {
+    fn hard_links_become_several_names() {
         let mut raw = Builder::new(false, 0)
             .link(40, "a", 0)
             .link(41, "b", 3)
@@ -482,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn tamanho_vem_so_do_primeiro_pedaco() {
+    fn size_comes_only_from_the_first_piece() {
         let big = 5_000_000_000;
         let mut first = Builder::new(false, 0).big_data(0, big, &[0]).on_disk();
         let mut later = Builder::new(false, 90).big_data(16, 999, &[0]).on_disk();
@@ -494,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn registro_livre_ou_rasgado_e_ignorado() {
+    fn free_or_torn_record_is_ignored() {
         let mut free = Builder::new(false, 0).link(5, "x", 1).on_disk();
         free[0x16] = 0;
         restore_sectors(&mut free);
@@ -507,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn registro_corrompido_nunca_trava() {
+    fn corrupted_record_never_hangs() {
         let good = Builder::new(false, 0)
             .modified(1)
             .link(5, "nome.txt", 1)
@@ -526,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn trechos_com_salto_para_tras_e_esparso() {
+    fn runs_with_backward_jump_and_sparse() {
         let list = [0x21, 0x10, 0x00, 0x01, 0x11, 0x08, 0xF0, 0x01, 0x04, 0x00];
         assert_eq!(
             runs(&list).unwrap(),
@@ -548,23 +548,23 @@ mod tests {
         assert!(runs(&[0x21, 0x10]).is_none());
         assert!(
             runs(&[0x11, 0x01, 0xFF, 0x00]).is_none(),
-            "cluster negativo"
+            "negative cluster"
         );
     }
 
     #[test]
-    fn lista_de_continuacao() {
+    fn continuation_list() {
         let mut raw = Builder::new(false, 0).list(&[90, 90, 91]).on_disk();
         restore_sectors(&mut raw);
         let r = Record::parse(&raw).unwrap();
         let Some(List::Here(list)) = r.list else {
-            panic!("lista deveria estar no registro")
+            panic!("the list should be in the record")
         };
         assert_eq!(listed_records(list), [90, 91]);
     }
 
     #[test]
-    fn data_em_segundos() {
+    fn date_in_seconds() {
         assert_eq!(seconds(133_000_000_000_000_000), 13_300_000_000);
     }
 }

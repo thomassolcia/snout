@@ -1,4 +1,4 @@
-//! A tela que liga a busca pelo navegador e diz quem pode usá-la.
+//! The dialog that turns on search through the browser and says who can use it.
 
 use super::super::field::Field;
 use super::super::form::{Check, Form, Input, List, Part, Purpose};
@@ -7,12 +7,12 @@ use super::*;
 use crate::site::{self, Flaw};
 use snout::web::{self, Config, LONGEST};
 
-/// Onde está, na tela, a regra da senha, que muda quando já há uma.
+/// Where on screen the password rule is, which changes once there is one.
 const RULE: usize = 6;
 const PORT_FIELD: usize = 0;
 const WORD_FIELD: usize = 1;
 
-/// O que vale agora, e se há uma escolha a caminho.
+/// What is in effect now, and whether a choice is on the way.
 pub struct Site {
     config: Config,
     is_busy: bool,
@@ -82,7 +82,7 @@ impl Window {
         form.is_some_and(|form| matches!(form.purpose, Purpose::Web(_)))
     }
 
-    /// Confere o que está na tela e manda valer. A conta da senha demora de propósito, e a janela não espera por ela.
+    /// Checks what is on screen and puts it into effect. Computing the password hash is slow on purpose, and the window doesn't wait for it.
     pub(super) fn save_web(&mut self) {
         let Some((form, before)) = self.site() else {
             return;
@@ -116,7 +116,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// A escolha passou a valer, ou não deu e continua valendo a de antes.
+    /// The choice took effect, or it didn't work and the previous one stays in effect.
     pub(super) fn served(&mut self, port: u16, done: io::Result<Config>) {
         let t = text();
         let line = match &done {
@@ -131,14 +131,14 @@ impl Window {
         };
         let is_wrong = done.is_err();
         let Some((form, before)) = self.site() else {
-            // Quem já fechou a tela só precisa saber do que não deu.
+            // Whoever already closed the dialog only needs to know about what didn't work.
             if is_wrong {
                 self.tell(t.web_title, &line);
             }
             return;
         };
         if done.is_ok() {
-            // A senha não fica na tela nem na memória do campo.
+            // The password doesn't stay on screen or in the field's memory.
             form.inputs[WORD_FIELD].field = Field::secret(LONGEST);
         }
         let config = done.unwrap_or(before);

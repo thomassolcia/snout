@@ -1,4 +1,4 @@
-//! O que há em cada nível da árvore de pastas. Quem lê é a janela, com as permissões da pessoa e fora da thread que desenha, porque um disco dormindo ou um servidor fora do ar demoram a responder.
+//! What is in each level of the folder tree. The window is what reads it, with the user's permissions and off the drawing thread, because a sleeping disk or a server that is down takes a while to answer.
 
 use crate::branches::{Branch, GLANCE, MOST, PEEKS};
 use snout::pipe::wide;
@@ -19,27 +19,27 @@ use windows_sys::Win32::Storage::FileSystem::{
 const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
 
-/// De onde a árvore começa: um disco ou uma pasta de rede.
+/// Where the tree starts from: a disk or a network folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Root {
-    /// Sempre com a barra no fim.
+    /// Always with the slash at the end.
     pub path: String,
     pub label: String,
     pub is_far: bool,
 }
 
-/// Se a pasta aparece na árvore. Uma que aponta para outro lugar mostraria as mesmas coisas duas vezes, e as que o Windows esconde de todos são dele.
+/// Whether the folder shows in the tree. One that points somewhere else would show the same things twice, and the ones Windows hides from everyone are its own.
 fn is_shown(about: &Metadata) -> bool {
     let hidden = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
     about.is_dir() && !about.is_symlink() && about.file_attributes() & hidden != hidden
 }
 
 fn shown(entry: &DirEntry) -> Option<Metadata> {
-    // Aqui o Windows já trouxe os atributos junto com o nome, e nada é aberto.
+    // Here Windows has already brought the attributes along with the name, and nothing is opened.
     entry.metadata().ok().filter(is_shown)
 }
 
-/// Se há alguma pasta dentro desta.
+/// Whether there is any folder inside this one.
 fn has_folders(path: &Path) -> bool {
     let Ok(inside) = fs::read_dir(path) else {
         return false;
@@ -54,10 +54,10 @@ fn has_folders(path: &Path) -> bool {
     false
 }
 
-/// A ordem do Explorer, em que a 2 vem antes da 10.
+/// Explorer's order, in which 2 comes before 10.
 fn compare(a: &str, b: &str) -> Ordering {
     let (a, b): (Vec<u16>, Vec<u16>) = (a.encode_utf16().collect(), b.encode_utf16().collect());
-    // SAFETY: os textos têm o tamanho informado. O nome nulo é o do idioma da pessoa.
+    // SAFETY: the texts have the size given. The null name is that of the user's language.
     let order = unsafe {
         CompareStringEx(
             std::ptr::null(),
@@ -78,7 +78,7 @@ fn compare(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// As pastas dentro de `path`, em ordem, e quantas ficaram de fora. Uma pasta que não se pode abrir não tem nenhuma.
+/// The folders inside `path`, in order, and how many were left out. A folder that cannot be opened has none.
 pub fn read(path: &str) -> (Vec<Branch>, usize) {
     let Ok(inside) = fs::read_dir(path) else {
         return (Vec::new(), 0);
@@ -96,7 +96,7 @@ pub fn read(path: &str) -> (Vec<Branch>, usize) {
     all.sort_by(|a, b| compare(&a.0, &b.0));
     let left = all.len().saturating_sub(MOST);
     all.truncate(MOST);
-    // Num servidor cada pergunta é uma viagem, e abrir uma pasta que está só na nuvem poderia buscá-la.
+    // On a server each question is a round trip, and opening a folder that is only in the cloud could download it.
     let is_costly = path.starts_with(r"\\") || all.len() > PEEKS;
     let away = FILE_ATTRIBUTE_OFFLINE
         | FILE_ATTRIBUTE_RECALL_ON_OPEN
@@ -108,10 +108,10 @@ pub fn read(path: &str) -> (Vec<Branch>, usize) {
     (branches.collect(), left)
 }
 
-/// O nome que a pessoa deu ao disco. `None` se não há disco ali, como num leitor de cartão vazio.
+/// The name the user gave the disk. `None` if there is no disk there, as in an empty card reader.
 fn volume_name(root: &str) -> Option<String> {
     let mut name = [0u16; 64];
-    // SAFETY: o caminho termina em zero, e o tamanho informado é o do buffer. O resto não interessa e vai nulo.
+    // SAFETY: the path ends in zero, and the size given is that of the buffer. The rest does not matter and goes in null.
     let ok = unsafe {
         GetVolumeInformationW(
             wide(root).as_ptr(),
@@ -128,10 +128,10 @@ fn volume_name(root: &str) -> Option<String> {
     (ok != 0).then(|| String::from_utf16_lossy(&name[..len]))
 }
 
-/// Uma letra criada com `subst` é só outro nome de uma pasta, e o serviço não a conhece.
+/// A letter created with `subst` is just another name for a folder, and the service does not know it.
 fn is_alias(letter: char) -> bool {
     let mut target = [0u16; 300];
-    // SAFETY: o nome termina em zero, e o tamanho informado é o do buffer.
+    // SAFETY: the name ends in zero, and the size given is that of the buffer.
     let len = unsafe {
         let name = wide(&format!("{letter}:"));
         QueryDosDeviceW(name.as_ptr(), target.as_mut_ptr(), target.len() as u32)
@@ -139,13 +139,13 @@ fn is_alias(letter: char) -> bool {
     len > 0 && target.starts_with(&br"\??\".map(u16::from))
 }
 
-/// Os discos que o serviço indexa e as pastas de rede que a pessoa incluiu.
+/// The disks the service indexes and the network folders the user included.
 pub fn roots(network: &[String]) -> Vec<Root> {
-    // SAFETY: a chamada não recebe nada.
+    // SAFETY: the call takes nothing.
     let letters = unsafe { GetLogicalDrives() };
     let disks = ('A'..='Z').enumerate().filter_map(|(at, letter)| {
         let path = format!("{letter}:\\");
-        // SAFETY: o caminho termina em zero.
+        // SAFETY: the path ends in zero.
         let is_disk = letters >> at & 1 == 1
             && [DRIVE_FIXED, DRIVE_REMOVABLE]
                 .contains(&unsafe { GetDriveTypeW(wide(&path).as_ptr()) })
@@ -200,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn nivel_traz_so_as_pastas_na_ordem_do_explorer() {
+    fn level_brings_only_the_folders_in_explorer_order() {
         let temp = Temp::new("ordem");
         for name in ["foto 10", "Foto 2", "árvore", "Zebra", r"cheia\dentro"] {
             temp.folder(name);
@@ -220,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn atalho_de_pasta_e_pasta_do_sistema_ficam_de_fora() {
+    fn folder_link_and_system_folder_are_left_out() {
         let temp = Temp::new("escondidas");
         for name in ["comum", "escondida", "sistema"] {
             temp.folder(name);
@@ -238,12 +238,12 @@ mod tests {
     }
 
     #[test]
-    fn pasta_que_nao_existe_nao_tem_nada_dentro() {
+    fn folder_that_does_not_exist_has_nothing_inside() {
         assert_eq!(read(r"C:\esta-pasta-nao-existe-mesmo\"), (Vec::new(), 0));
     }
 
     #[test]
-    fn discos_e_pastas_de_rede_sao_o_comeco_de_tudo() {
+    fn disks_and_network_folders_are_the_start_of_everything() {
         let all = roots(&[r"\\nas\fotos".into(), r"\\nas\videos\".into()]);
         let system = all.iter().find(|root| root.path == r"C:\").unwrap();
         assert!(system.label.ends_with(" (C:)") && !system.is_far);

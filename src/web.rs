@@ -1,6 +1,6 @@
-//! A busca pelo navegador, para quem quer procurar de outro aparelho ou de outro programa.
+//! Search through the browser, for whoever wants to search from another device or another program.
 //!
-//! Quem atende é um processo da pessoa, que só existe se ela ligar isto. O serviço, que pode ler tudo, não chega perto da rede. De fábrica só este computador é atendido; para atender os outros é preciso uma senha. Daqui saem nomes, pastas, tamanhos e datas, e nunca o conteúdo de um arquivo.
+//! What serves it is a process of the user's own, which only exists if they turn this on. The service, which can read everything, doesn't come near the network. Out of the box only this computer is served; serving others takes a password. Names, folders, sizes and dates go out from here, and never the contents of a file.
 
 mod door;
 mod http;
@@ -35,15 +35,15 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 pub use system::code;
 
-/// O que faz o programa atender o navegador em vez de abrir a janela.
+/// What makes the program serve the browser instead of opening the window.
 pub const ARGUMENT: &str = "--web";
-/// A porta de quem não escolheu outra.
+/// The port of whoever didn't choose another.
 pub const PORT: u16 = 8321;
 const VERSION: u8 = 1;
 
-/// Quantos pedidos ao mesmo tempo. Quem passa disso é desligado sem resposta.
+/// How many requests at once. Whoever goes past it is disconnected without an answer.
 const MOST: usize = 16;
-/// Quanto um pedido pode demorar para chegar inteiro, e a resposta para sair.
+/// How long a request may take to arrive whole, and the answer to leave.
 const PATIENCE: Duration = Duration::from_secs(10);
 const PAGE: u32 = 100;
 const MOST_ROWS: u32 = 1000;
@@ -51,7 +51,7 @@ const MOST_ROWS: u32 = 1000;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub is_on: bool,
-    /// Atende os outros aparelhos da rede, e não só este computador.
+    /// Serves the other devices on the network, and not only this computer.
     pub is_open: bool,
     pub port: u16,
     pub secret: Option<Secret>,
@@ -84,14 +84,14 @@ impl Config {
         let secret = Secret::decode(secret);
         Some(Self {
             is_on: marks & 1 != 0,
-            // Sem senha não há como atender a rede, diga o que disser o que foi guardado.
+            // Without a password there is no serving the network, whatever what was stored says.
             is_open: marks & 2 != 0 && secret.is_some(),
             port: Some(u16::from_le_bytes([*low, *high])).filter(|port| *port > 0)?,
             secret,
         })
     }
 
-    /// O endereço para escrever no navegador, deste computador ou de outro.
+    /// The address to type in the browser, from this computer or another.
     pub fn address(&self) -> String {
         let name = system::name().filter(|_| self.is_open);
         let name = name.map_or("127.0.0.1".to_owned(), |name| name.to_lowercase());
@@ -108,7 +108,7 @@ impl Config {
     }
 }
 
-/// O que esta pessoa escolheu.
+/// What this user chose.
 pub fn load(key: &str) -> Config {
     let config = system::read(key).and_then(|raw| Config::decode(&raw));
     config.unwrap_or_default()
@@ -119,12 +119,12 @@ fn save(key: &str, config: &Config) -> io::Result<()> {
     system::write(key, raw.as_deref())
 }
 
-/// Passa a valer esta escolha. Se ela não der certo, continua valendo a de antes.
+/// This choice takes effect. If it doesn't work out, the previous one still holds.
 pub fn change(config: &Config) -> io::Result<()> {
     change_with(&system::program()?, config)
 }
 
-/// O mesmo com outro programa no lugar deste. Os testes precisam, porque eles não sabem atender.
+/// The same with another program in place of this one. The tests need it, because they don't know how to serve.
 pub fn change_with(program: &Path, config: &Config) -> io::Result<()> {
     let key = system::key();
     let before = load(&key);
@@ -137,7 +137,7 @@ pub fn change_with(program: &Path, config: &Config) -> io::Result<()> {
     put(config).inspect_err(|_| _ = put(&before))
 }
 
-/// Esquece tudo na desinstalação.
+/// Forgets everything on uninstall.
 #[cfg(windows)]
 pub(crate) fn forget() {
     _ = system::save_start(None);
@@ -147,7 +147,7 @@ pub fn stop() {
     system::stop();
 }
 
-/// Começa a atender, se a pessoa ligou e ninguém estiver atendendo.
+/// Starts serving, if the user turned it on and nobody is serving.
 pub fn start(program: &Path) -> io::Result<()> {
     if !load(&system::key()).is_on || system::is_up() {
         return Ok(());
@@ -166,7 +166,7 @@ pub fn start(program: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// O processo que atende. Fica aqui até a pessoa sair do sistema ou desligar a opção.
+/// The process that serves. It stays here until the user logs out or turns the option off.
 pub fn run() -> io::Result<()> {
     let key = system::key();
     let config = load(&key);
@@ -178,7 +178,7 @@ pub fn run() -> io::Result<()> {
     system::stay(move || site.serve(&listener))
 }
 
-/// Lê de uma conexão até um prazo que vale para o pedido inteiro. Só com o do sistema, que recomeça a cada pedaço, um pedido mandado letra por letra não acabaria nunca.
+/// Reads from a connection up to a deadline that applies to the whole request. With only the system's one, which starts over at each piece, a request sent letter by letter would never end.
 struct Timed<'a>(&'a TcpStream, Instant);
 
 impl Read for Timed<'_> {
@@ -192,12 +192,12 @@ impl Read for Timed<'_> {
     }
 }
 
-/// Quem atende uma porta.
+/// Who serves a port.
 pub struct Site {
     port: u16,
     is_open: bool,
     pipe: String,
-    /// Onde estão as pastas fora da busca desta pessoa.
+    /// Where this user's folders left out of the search are.
     key: String,
     door: Door,
     busy: AtomicUsize,
@@ -215,9 +215,9 @@ impl Site {
         })
     }
 
-    /// Atende até o processo acabar.
+    /// Serves until the process ends.
     pub fn serve(self: Arc<Self>, listener: &TcpListener) {
-        // Sem senha a rede não é atendida, mesmo que alguém erre ao montar isto.
+        // Without a password the network is not served, even if someone gets this wrong when putting it together.
         assert!(!self.is_open || self.door.has_lock());
         for stream in listener.incoming() {
             let Ok(stream) = stream else {
@@ -255,7 +255,7 @@ impl Site {
             Err((code, line)) => (Answer::html(code, page::note(t, line)), false),
         };
         answer.write(&mut stream, is_head)?;
-        // Fechar com alguma coisa por ler faria o sistema jogar fora a resposta no caminho.
+        // Closing with something left to read would make the system throw away the answer on its way.
         stream.shutdown(std::net::Shutdown::Write)?;
         let mut rest = Timed(stream, Instant::now() + Duration::from_millis(500));
         let mut left = 64;
@@ -265,7 +265,7 @@ impl Site {
         Ok(())
     }
 
-    /// Se o endereço que o navegador usou é o deste computador. Uma página de fora pode dar ao próprio endereço o número daqui, e leria a lista como se fosse dela.
+    /// Whether the address the browser used is this computer's. An outside page can give its own address the number of this one, and would read the list as if it were its own.
     fn is_here(&self, host: &str) -> bool {
         let (name, port) = match host.rsplit_once(':') {
             Some((name, port)) => (name, port.parse().ok()),
@@ -281,7 +281,7 @@ impl Site {
             return note(403, t.web_refused);
         }
         match (&*asked.path, asked.is_post) {
-            ("/estilo.css", false) => Answer {
+            ("/style.css", false) => Answer {
                 kind: "text/css; charset=utf-8",
                 ..Answer::html(200, page::style())
             },
@@ -347,14 +347,14 @@ impl Site {
         Answer::html(code, page::search(t, &wish, list, self.door.has_lock()))
     }
 
-    /// A lista, ou o número e o motivo de não haver uma.
+    /// The list, or the number and the reason there is none.
     fn look(&self, wish: &Wish) -> Result<List, (u16, String)> {
         let t = text();
         let habits = Local::current().habits;
         if wish.text.len() > MAX_TEXT {
             return Err((400, t.web_odd.to_owned()));
         }
-        // O que depende de abrir os arquivos não responde por aqui: dizer quais têm uma palavra já seria contar o que há dentro deles.
+        // What depends on opening the files doesn't answer through here: saying which ones have a word would already be telling what is inside them.
         let parts = divide(&wish.text, wish.manners, &Calendar::now(habits));
         if parts.wants.is_some() && parts.unclear.is_none() {
             return Err((400, t.web_content.to_owned()));
@@ -368,7 +368,7 @@ impl Site {
             descending: wish.is_descending,
             habits,
             without: lists::excluded(&self.key).map_err(broken)?,
-            // Sem senha, quem pergunta pode ser outra conta deste computador, e o que está na rede só esta pessoa tem permissão de ver.
+            // Without a password, whoever asks may be another account of this computer, and what is on the network only this user is allowed to see.
             is_local: !self.door.has_lock(),
         };
         let program = process::own().map_err(broken)?;
@@ -407,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn escolha_guardada_vai_e_volta() {
+    fn saved_choice_round_trips() {
         let key = TestKey::new("web");
         assert_eq!(load(&key.0), Config::default());
         let config = Config {
@@ -424,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn sem_senha_a_rede_nao_e_atendida() {
+    fn network_is_not_served_without_a_password() {
         let mut raw = Config {
             is_on: true,
             is_open: true,
@@ -433,7 +433,7 @@ mod tests {
         .encode();
         let config = Config::decode(&raw).unwrap();
         assert!(config.is_on && !config.is_open);
-        // Uma senha pela metade vale o mesmo que nenhuma.
+        // Half a password is worth the same as none.
         raw.extend(&secret().encode()[1..]);
         assert!(!Config::decode(&raw).unwrap().is_open);
         assert_eq!(Config::decode(&[VERSION, 1, 0, 0]), None);
@@ -451,11 +451,11 @@ mod tests {
     }
 
     #[test]
-    fn so_o_endereco_deste_computador_e_aceito() {
+    fn only_this_computers_address_is_accepted() {
         let site = Site::new(&Config::default(), "canal-que-nao-existe", &system::key());
         for host in ["127.0.0.1:8321", "localhost:8321"] {
-            assert_eq!(site.answer(&asked("/estilo.css", host)).code, 200);
-            // O serviço não está lá, mas o pedido passou da porta.
+            assert_eq!(site.answer(&asked("/style.css", host)).code, 200);
+            // The service is not there, but the request got past the door.
             assert_eq!(site.answer(&asked("/", host)).code, 503);
         }
         for host in [
@@ -477,21 +477,21 @@ mod tests {
                 is_post: true,
                 ..asked(path, "localhost:8321")
             };
-            // Sem senha não há onde entrar.
+            // Without a password there is nowhere to log in.
             assert_eq!(site.answer(&post).code, 404);
         }
         assert_eq!(site.answer(&asked("/../x", "localhost:8321")).code, 404);
     }
 
     #[test]
-    fn conteudo_nao_e_respondido_pela_rede() {
+    fn content_is_not_answered_over_the_network() {
         let site = Site::new(&Config::default(), "canal-que-nao-existe", &system::key());
         for text in [
             "conteúdo:segredo",
             "content:a",
             "foto largura:>10",
             "crc32:0",
-            // Escondido onde nenhum dos dois lados responderia também não passa.
+            // Hidden where neither side would answer doesn't get through either.
             "<foto conteúdo:segredo>",
             "case:<foto (conteúdo:segredo pdf)>",
             "foto|conteúdo:segredo",

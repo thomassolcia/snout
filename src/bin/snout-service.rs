@@ -1,4 +1,4 @@
-//! O serviço e a linha de comando do motor.
+//! The service and the command line of the engine.
 
 #[cfg(windows)]
 use snout::{
@@ -32,7 +32,7 @@ fn main() -> std::process::ExitCode {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
-            // O desinstalador lê este código para dizer o que aconteceu. Um ExitCode só vai até 255.
+            // The uninstaller reads this code to say what happened. An ExitCode only goes up to 255.
             std::process::exit(snout::setup::code(&e))
         }
     }
@@ -85,7 +85,7 @@ fn main() -> std::process::ExitCode {
         ErrorKind::AddrInUse => eprintln!("another Snout service is already answering"),
         _ => {}
     }
-    // A janela lê este número para dizer por que não deu. De 126 em diante quem fala é o `pkexec`, que está entre ela e nós.
+    // The window reads this number to say why it failed. From 126 on the one speaking is `pkexec`, which sits between it and us.
     let number = e.raw_os_error().filter(|number| (1..126).contains(number));
     ExitCode::from(number.unwrap_or(libc::EIO) as u8)
 }
@@ -93,7 +93,7 @@ fn main() -> std::process::ExitCode {
 #[cfg(unix)]
 use snout::linux::tree::{IN_USE, NOT_HERE};
 
-/// O número do disco montado nesta pasta, com ou sem a barra no fim.
+/// The number of the disk mounted at this folder, with or without the trailing slash.
 #[cfg(unix)]
 fn disk(point: &std::ffi::OsStr) -> u32 {
     use std::os::unix::ffi::OsStrExt;
@@ -107,10 +107,10 @@ fn alter(what: snout::protocol::Alter) -> std::io::Result<()> {
     snout::client::alter(&pipe(), what)
 }
 
-/// O canal do serviço. Um teste conversa com o serviço dele, e não com o deste computador.
+/// The service's channel. A test talks to its own service, not to this computer's.
 #[cfg(unix)]
 fn pipe() -> String {
-    let other = std::env::var("SNOUT_CANAL_DO_TESTE").ok();
+    let other = std::env::var("SNOUT_TEST_PIPE").ok();
     let other = other.filter(|_| cfg!(debug_assertions));
     other.unwrap_or_else(|| snout::protocol::PIPE.to_owned())
 }
@@ -120,7 +120,7 @@ fn disks() -> std::io::Result<()> {
     use snout::linux::mounts::{Mounts, number};
     use std::io::Write;
     let mounts = Mounts::read(&std::fs::read("/proc/self/mountinfo")?);
-    // Sem o serviço ainda dá para dizer quais são.
+    // Without the service it is still possible to say which ones they are.
     let known = snout::client::disks(&pipe()).unwrap_or_default();
     let mut out = std::io::stdout().lock();
     for mount in mounts.used {
@@ -163,7 +163,7 @@ mod cli {
                                              :order name|path|size|date   :news [words...]   :memory   :merge   :quit";
 
     const SHOWN: usize = 20;
-    /// Acima disso as mudanças em memória pesam mais que o custo de gravar um índice novo.
+    /// Above this the changes in memory weigh more than the cost of saving a new index.
     const MERGE_AT: usize = 50_000;
 
     fn letter(text: &str) -> io::Result<char> {

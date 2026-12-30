@@ -1,4 +1,4 @@
-//! O serviço do Linux inteiro, com o motor de verdade, em cima do disco de mentira.
+//! The whole Linux service, with the real engine, on top of the fake disk.
 
 use super::*;
 use crate::catalog::Fact;
@@ -89,7 +89,7 @@ impl System for Fake {
     }
 }
 
-/// O motor com o disco de mentira embaixo. O índice some no fim.
+/// The engine with the fake disk underneath. The index is removed at the end.
 struct Service {
     engine: Engine<Tree<Fake>>,
     fake: Fake,
@@ -113,14 +113,14 @@ impl Service {
         }
     }
 
-    /// Para o disco, espera o serviço alcançá-lo e confere tudo.
+    /// Stops the disk, waits for the service to catch up with it and checks everything.
     fn finish(&self, context: &str) {
         let restless = std::mem::take(&mut self.fake.world().restless);
         self.engine.tick();
         while self.engine.is_behind() {
             self.engine.tick();
         }
-        // Com o disco parado, mais uma consulta não acha nada para fazer.
+        // With the disk standing still, one more query finds nothing to do.
         self.engine.tick();
         assert!(!self.engine.is_behind(), "{context}");
         let expected = self.fake.world().rows();
@@ -129,12 +129,12 @@ impl Service {
         for who in [None, Some(1), Some(2)] {
             let seen = self.fake.world().seen_by(who);
             let found = self.open(who, |window| window.find(""));
-            assert_eq!(found, seen, "{context}, conta {who:?}");
+            assert_eq!(found, seen, "{context}, account {who:?}");
         }
         self.fake.world().restless = restless;
     }
 
-    /// Uma janela desta conta, ou do administrador, que continua na mesma conversa enquanto o disco muda.
+    /// A window of this account, or of the administrator, which stays in the same conversation while the disk changes.
     fn open<R>(&self, who: Option<u32>, using: impl FnOnce(&mut Line) -> R) -> R {
         let ((ask, asked), (tell, told)) = (channel(), channel());
         let line = |to, from| Line {
@@ -153,7 +153,7 @@ impl Service {
         })
     }
 
-    /// Espera o serviço alcançar o disco.
+    /// Waits for the service to catch up with the disk.
     fn settle(&self) {
         self.engine.tick();
         while self.engine.is_behind() || !self.fake.world().notes.is_empty() {
@@ -162,7 +162,7 @@ impl Service {
     }
 }
 
-/// Uma ponta de um canal que só existe na memória.
+/// One end of a channel that only exists in memory.
 struct Line {
     to: Sender<Vec<u8>>,
     from: Receiver<Vec<u8>>,
@@ -183,7 +183,7 @@ impl Read for Line {
 
 impl Write for Line {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        // Quem perguntou pode já ter ido embora.
+        // Whoever asked may already be gone.
         _ = self.to.send(buf.to_vec());
         Ok(buf.len())
     }
@@ -194,7 +194,7 @@ impl Write for Line {
 }
 
 impl Line {
-    /// Os caminhos do que esta busca acha.
+    /// The paths of what this search finds.
     fn find(&mut self, text: &str) -> Vec<String> {
         let search = Search {
             text: text.into(),
@@ -217,14 +217,14 @@ impl Line {
         Reply::decode(&reply)
     }
 
-    /// O que mudou por último, da mais nova para a mais antiga.
+    /// What changed last, from newest to oldest.
     fn news(&mut self, words: &str, without: &[&str]) -> Vec<String> {
         let ask = Ask::Latest {
             words: words.into(),
             without: without.iter().map(|folder| (*folder).into()).collect(),
         };
         let Some(Reply::Latest(news)) = self.talk(ask, 0) else {
-            panic!("esperava as mudanças");
+            panic!("expected the changes");
         };
         let text = |raw: &[u8]| String::from_utf8(raw.to_vec()).unwrap().replace(SLASH, "/");
         let line = |news: News| {
@@ -241,10 +241,10 @@ impl Line {
         news.into_iter().map(line).collect()
     }
 
-    /// Como estão os discos destas pastas, nesta ordem.
+    /// The state of the disks of these folders, in this order.
     fn standing(&mut self, points: &[&str]) -> Vec<Standing> {
         let Some(Reply::Disks(disks)) = self.talk(Ask::Disks, 0) else {
-            panic!("esperava os discos");
+            panic!("expected the disks");
         };
         assert_eq!(disks.len(), points.len());
         let of = |point: &&str| {
@@ -258,17 +258,17 @@ impl Line {
         self.talk(Ask::Alter(alter), 0).unwrap()
     }
 
-    /// O número da lista e os caminhos dela, ou nada se a que está na tela continua valendo.
+    /// The list's number and its paths, or nothing if the one on screen is still good.
     fn ask(&mut self, ask: Ask, list: u64) -> Option<(u64, Vec<String>)> {
         let results = match self.talk(ask, list) {
             Some(Reply::Results(results)) => results,
             Some(Reply::Same) => return None,
-            other => panic!("esperava resultados e veio {other:?}"),
+            other => panic!("expected results and got {other:?}"),
         };
         assert_eq!(results.total as usize, results.rows.len());
         let text = |raw: &[u8]| String::from_utf8(raw.to_vec()).unwrap();
         let path = |row: &crate::protocol::Row| match text(&row.name) {
-            // A raiz não tem nome, e está nela mesma.
+            // The root has no name, and is inside itself.
             name if name.is_empty() => name,
             name => format!("{}{SLASH}{name}", text(&row.folder)),
         };
@@ -278,7 +278,7 @@ impl Line {
     }
 }
 
-/// O lado do serviço, que sabe com quem está falando.
+/// The service's side, which knows who it is talking to.
 struct Counter {
     line: Line,
     who: Option<u32>,
@@ -347,10 +347,10 @@ fn busy_world(seed: u64) -> World {
     world
 }
 
-/// A leitura do disco corre em outras threads, e nenhuma execução é igual à outra.
+/// The disk is read on other threads, and no two runs are alike.
 #[test]
-fn servico_acompanha_o_disco() {
-    let seeds = std::env::var("SEMENTES").map_or(1..61, |all| {
+fn service_follows_the_disk() {
+    let seeds = std::env::var("SEEDS").map_or(1..61, |all| {
         let (from, to) = all.split_once('-').unwrap();
         from.parse().unwrap()..to.parse().unwrap()
     });
@@ -382,15 +382,15 @@ fn servico_acompanha_o_disco() {
                 drop(world);
                 service.engine.tick();
             }
-            service.finish(&format!("{seed}, rodada {round}"));
+            service.finish(&format!("{seed}, round {round}"));
         }
         epochs += service.engine.epoch();
     }
-    assert!(epochs > 100, "a numeração quase não mudou");
+    assert!(epochs > 100, "the numbering hardly changed");
 }
 
 #[test]
-fn servico_que_volta_acha_o_que_mudou_enquanto_estava_parado() {
+fn returning_service_finds_what_changed_while_stopped() {
     let first = Service::new(busy_world(3));
     first.finish("primeira vez");
     let (fake, index) = (first.fake.clone(), first.index.with_extension("outro"));
@@ -403,7 +403,7 @@ fn servico_que_volta_acha_o_que_mudou_enquanto_estava_parado() {
     }
     world.notes.clear();
     let expected = world.rows();
-    // Os discos que já estavam no lugar aparecem como se tivessem acabado de chegar.
+    // The disks that were already in place show up as if they had just arrived.
     let folder = world.pick(true).unwrap();
     world.turned.push(folder);
     world.listed = 0;
@@ -411,16 +411,16 @@ fn servico_que_volta_acha_o_que_mudou_enquanto_estava_parado() {
     let second = Service::on(fake.clone(), index);
     second.finish("depois de voltar");
     let folders = expected.iter().filter(|(_, is_dir, _)| *is_dir).count();
-    assert_eq!(fake.world().listed, folders, "leu alguma pasta de novo");
+    assert_eq!(fake.world().listed, folders, "read some folder again");
     second
         .engine
         .look(|catalog, _| assert_eq!(rows(catalog), expected));
-    assert_eq!(second.engine.epoch(), 0, "leu tudo do zero");
+    assert_eq!(second.engine.epoch(), 0, "read everything from scratch");
 }
 
-/// Um pendrive com um sistema de arquivos que não dá avisos só é lido de novo com alguém olhando.
+/// A USB stick with a filesystem that sends no notifications is only read again while someone is looking.
 #[test]
-fn disco_sem_avisos_e_comparado_de_tempos_em_tempos() {
+fn disk_without_notifications_is_compared_now_and_then() {
     let mut world = World::new(5);
     let disk = world.make(ROOT, "pen", true);
     let inside = world.make(disk, "fotos", true);
@@ -440,15 +440,15 @@ fn disco_sem_avisos_e_comparado_de_tempos_em_tempos() {
         }
         engine.look(|catalog, _| rows(catalog) == expected)
     };
-    assert!(!follow(true), "leu de novo sem descanso");
+    assert!(!follow(true), "read again without a rest");
     engine.look(|_, tree| tree.readings.clear());
-    assert!(!follow(false), "leu sem ninguém olhando");
+    assert!(!follow(false), "read with nobody looking");
     assert!(follow(true));
 }
 
-/// Sem ninguém olhando o serviço cochila, e a primeira pergunta depois disso já precisa trazer o que há numa pasta que acabou de nascer.
+/// With no one looking, the service dozes, and the first question after that already has to bring what is in a folder that has just been born.
 #[test]
-fn primeira_busca_ja_acha_o_que_ha_na_pasta_nova() {
+fn first_search_already_finds_what_is_in_the_new_folder() {
     let mut world = World::new(10);
     let home = world.make(ROOT, "casa", true);
     let service = Service::new(world);
@@ -456,7 +456,7 @@ fn primeira_busca_ja_acha_o_que_ha_na_pasta_nova() {
     let mut world = service.fake.world();
     let trip = world.make(home, "viagem", true);
     let beach = world.make(trip, "praia", true);
-    // O sistema só avisa do que muda nas pastas que ele já conhece.
+    // The system only reports what changes in folders it already knows.
     world.notes.truncate(1);
     world.make(beach, "foto.jpg", false);
     world.notes.truncate(1);
@@ -466,9 +466,9 @@ fn primeira_busca_ja_acha_o_que_ha_na_pasta_nova() {
     });
 }
 
-/// Sem lugar para gravar, o que estava só na memória se perde junto com a numeração, e os avisos não voltam.
+/// With nowhere to save, what was only in memory is lost along with the numbering, and the notifications do not come back.
 #[test]
-fn indice_que_nao_pode_ser_gravado() {
+fn index_that_cannot_be_saved() {
     let service = Service::new(busy_world(4));
     service.finish("recém-lido");
     let mut world = service.fake.world();
@@ -482,13 +482,13 @@ fn indice_que_nao_pode_ser_gravado() {
     let before = service.engine.look(|catalog, _| rows(catalog));
     service.engine.fail_to_write();
     let lost = service.engine.look(|catalog, _| rows(catalog));
-    assert_ne!(before, lost, "nada se perdeu, e o teste não prova nada");
+    assert_ne!(before, lost, "nothing was lost, so the test proves nothing");
     service.finish("depois de falhar");
 }
 
-/// Uma pasta que passou a ficar de fora some da busca, mesmo que o índice seja de antes.
+/// A folder that became left out disappears from the search, even if the index is older than that.
 #[test]
-fn o_que_passou_a_ficar_de_fora_some_da_busca() {
+fn what_became_left_out_disappears_from_the_search() {
     let mut world = World::new(6);
     let folder = world.make(ROOT, "servidor", true);
     let inside = world.make(folder, "a", true);
@@ -508,9 +508,9 @@ fn point_of(path: &str) -> Vec<u8> {
     path.replace('/', &SLASH.to_string()).into_bytes()
 }
 
-/// O administrador tira um disco da busca de todos, e ele só volta quando alguém o põe de volta, mesmo que o serviço pare no meio.
+/// The administrator takes a disk out of everyone's search, and it only comes back when someone puts it back, even if the service stops in between.
 #[test]
-fn disco_sai_da_busca_e_volta() {
+fn disk_leaves_the_search_and_comes_back() {
     let mut world = World::new(21);
     let [photos, pen] = ["fotos", "pen"].map(|name| world.make(ROOT, name, true));
     let inside = world.make(photos, "praia", true);
@@ -536,7 +536,7 @@ fn disco_sai_da_busca_e_volta() {
     service.finish("os dois");
     service.open(Some(1), |window| {
         assert_eq!(window.standing(&points), [Standing::Ready; 2]);
-        // Quem não é administrador só olha.
+        // Someone who is not the administrator only looks.
         let denied = Reply::Refused(if IS_UNIX { 13 } else { 5 });
         for alter in [Alter::LeaveOut(first), Alter::TakeIn(first), Alter::Again] {
             assert_eq!(window.alter(alter), denied);
@@ -548,8 +548,8 @@ fn disco_sai_da_busca_e_volta() {
         service.settle();
         assert_eq!(window.find("mar"), paths(&["/pen/mar.txt"]));
         assert_eq!(window.find("fotos"), paths(&["/fotos"]));
-        assert_eq!(window.news("", &[]), [""; 0], "ninguém apagou nada");
-        // O último não sai, e um que não está aqui também não.
+        assert_eq!(window.news("", &[]), [""; 0], "nobody deleted anything");
+        // The last one does not leave, and neither does one that is not here.
         assert_eq!(
             window.alter(Alter::LeaveOut(second)),
             Reply::Refused(IN_USE as u32)
@@ -582,9 +582,9 @@ fn disco_sai_da_busca_e_volta() {
     std::mem::forget(service);
 }
 
-/// Ler tudo de novo acha o que os avisos não contaram, e até lá os discos dizem que estão sendo lidos.
+/// Reading everything again finds what the notifications did not tell, and until then the disks say they are being read.
 #[test]
-fn ler_de_novo_acha_o_que_ninguem_avisou() {
+fn reading_again_finds_what_no_one_reported() {
     let mut world = World::new(22);
     let pen = world.make(ROOT, "pen", true);
     world.disks = vec![pen];
@@ -609,9 +609,9 @@ fn paths(all: &[&str]) -> Vec<String> {
     all.iter().map(|path| path.replace('/', &slash)).collect()
 }
 
-/// Nem pelo nome, nem perguntando o que há numa pasta que está à vista, nem procurando outro igual.
+/// Not by name, not by asking what is in a folder that is in sight, and not by looking for another one like it.
 #[test]
-fn conta_nao_descobre_o_que_ha_na_pasta_de_outra() {
+fn account_cannot_find_out_what_is_in_another_s_folder() {
     let mut world = World::new(7);
     let home = world.make(ROOT, "casa", true);
     let ana = world.make(home, "ana", true);
@@ -643,28 +643,28 @@ fn conta_nao_descobre_o_que_ha_na_pasta_de_outra() {
     ];
     service.open(None, |window| {
         for (text, found) in asks {
-            assert_eq!(window.find(text), paths(found), "administrador, {text}");
+            assert_eq!(window.find(text), paths(found), "administrator, {text}");
         }
     });
     service.open(Some(1), |window| {
         for (text, found) in asks {
             let found = if text == "dupe:" { &[][..] } else { found };
-            assert_eq!(window.find(text), paths(found), "a dona, {text}");
+            assert_eq!(window.find(text), paths(found), "the owner, {text}");
         }
     });
     service.open(Some(2), |window| {
         for (text, _) in asks {
             assert_eq!(window.find(text), [""; 0], "{text}");
         }
-        // O nome da pasta está à vista para quem abre a de cima.
+        // The folder's name is in sight for whoever opens the one above.
         assert_eq!(window.find("ana"), paths(&["/casa/ana"]));
         assert_eq!(window.find("carta"), paths(&["/casa/bia/carta.txt"]));
     });
 }
 
-/// A janela continua aberta enquanto as pastas se abrem, se fecham e trocam de lugar.
+/// The window stays open while the folders open, close and change places.
 #[test]
-fn conta_deixa_de_ver_a_pasta_assim_que_ela_se_fecha() {
+fn account_stops_seeing_the_folder_as_soon_as_it_closes() {
     let mut world = World::new(8);
     let ana = world.make(ROOT, "ana", true);
     let trip = world.make(ana, "viagem", true);
@@ -680,7 +680,7 @@ fn conta_deixa_de_ver_a_pasta_assim_que_ela_se_fecha() {
         let mut check = |context: &str, change: &dyn Fn(&mut World), found: &[&str]| {
             change(&mut service.fake.world());
             service.settle();
-            // A lista que já está na tela se refaz sozinha, depois de um descanso.
+            // The list already on screen rebuilds itself, after a rest.
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 let new = window.ask(Ask::Refresh(Selection::default()), list);
@@ -710,17 +710,17 @@ fn conta_deixa_de_ver_a_pasta_assim_que_ela_se_fecha() {
             &[],
         );
         check("a de fora se abriu", &|world| world.shut(ana, None), inside);
-        // Com a numeração nova, a resposta de antes fala de outras pastas.
+        // With the new numbering, the earlier answer talks about other folders.
         service.engine.merge_after(0);
         check("índice novo", &|world| world.shut(ana, Some(1)), &[]);
-        assert!(service.engine.epoch() > 0, "o índice não foi gravado");
+        assert!(service.engine.epoch() > 0, "the index was not written");
     });
 }
 
-/// O que foi para a Lixeira some das buscas de todos, e a pasta dela continua à vista.
+/// What went to the Trash disappears from everyone's searches, and its folder stays in sight.
 #[test]
 #[cfg(any(unix, snout_unix))]
-fn o_que_esta_na_lixeira_nao_aparece() {
+fn what_is_in_the_trash_does_not_show_up() {
     let mut world = World::new(9);
     let path = |world: &mut World, at: Key, names: &[&str]| {
         names.iter().fold(at, |at, name| world.make(at, name, true))
@@ -735,7 +735,7 @@ fn o_que_esta_na_lixeira_nao_aparece() {
         world.make(trash, "info", true);
         trashes.push(world.make(trash, "files", true));
     }
-    // Estas só têm o nome parecido.
+    // These only have a similar name.
     let games = world.make(ROOT, "jogos", true);
     let fake = world.make(games, "Trash", true);
     world.make(fake, "foto.jpg", false);
@@ -758,8 +758,8 @@ fn o_que_esta_na_lixeira_nao_aparece() {
                     service.settle();
                     window.find("foto")
                 };
-                assert_eq!(move_to(*trash), kept, "apagada");
-                assert_eq!(move_to(ROOT), all, "devolvida ao lugar");
+                assert_eq!(move_to(*trash), kept, "deleted");
+                assert_eq!(move_to(ROOT), all, "put back in place");
             }
             assert_eq!(window.find("files"), ["/jogos/Trash-1/files"]);
             let folders = [
@@ -771,7 +771,7 @@ fn o_que_esta_na_lixeira_nao_aparece() {
             assert_eq!(window.find("pasta:trash !exato:.trash"), folders);
         });
     }
-    // Uma que acabou de nascer, com alguém olhando.
+    // One that has just been born, with someone looking.
     service.open(None, |window| {
         let mut world = service.fake.world();
         let trash = path(&mut world, ROOT, &["bia", "Trash"]);
@@ -785,9 +785,9 @@ fn o_que_esta_na_lixeira_nao_aparece() {
     });
 }
 
-/// Quem não pode abrir a pasta não fica sabendo do que houve nela, nem pelo outro lado de uma mudança.
+/// Whoever cannot open the folder does not learn what happened in it, not even through the other side of a change.
 #[test]
-fn mudancas_recentes_seguem_as_permissoes() {
+fn recent_changes_follow_the_permissions() {
     let mut world = World::new(11);
     let home = world.make(ROOT, "casa", true);
     let ana = world.make(home, "ana", true);
@@ -798,7 +798,7 @@ fn mudancas_recentes_seguem_as_permissoes() {
     world.notes.clear();
     let service = Service::new(world);
     service.settle();
-    // O que já estava no disco não é mudança.
+    // What was already on the disk is not a change.
     service.open(None, |window| assert_eq!(window.news("", &[]), [""; 0]));
     let mut world = service.fake.world();
     world.make(ana, "nova.txt", false);
@@ -836,7 +836,7 @@ fn mudancas_recentes_seguem_as_permissoes() {
         );
         assert_eq!(window.news("antiga", &[]), [""; 0]);
     });
-    // A pasta que se foi leva o que se sabia dela, e outra com o mesmo nome começa do nada.
+    // The folder that is gone takes what was known about it, and another with the same name starts from nothing.
     let mut world = service.fake.world();
     world.delete(ana);
     world.make(home, "ana", true);
@@ -847,9 +847,9 @@ fn mudancas_recentes_seguem_as_permissoes() {
     });
 }
 
-/// Com o serviço descansando, tudo isto chega junto. O que havia na pasta que mudou de lugar foi com ela, e não apareceu agora.
+/// With the service resting, all of this arrives together. What was in the folder that changed places went with it, and did not appear just now.
 #[test]
-fn pasta_que_vai_para_outra_nova_e_uma_mudanca_so() {
+fn folder_moved_into_a_new_one_is_a_single_change() {
     let mut world = World::new(14);
     let photos = world.make(ROOT, "fotos", true);
     let june = world.make(photos, "junho", true);
@@ -878,9 +878,9 @@ fn pasta_que_vai_para_outra_nova_e_uma_mudanca_so() {
     });
 }
 
-/// Um disco que chega traz arquivos, e não mudanças. O que já se sabia do que estava no lugar dele não serve mais.
+/// A disk that arrives brings files, not changes. What was already known about what was in its place is no longer good.
 #[test]
-fn disco_que_chega_nao_e_mudanca() {
+fn arriving_disk_is_not_a_change() {
     let mut world = World::new(12);
     let pen = world.make(ROOT, "pen", true);
     world.notes.clear();
@@ -901,9 +901,9 @@ fn disco_que_chega_nao_e_mudanca() {
     });
 }
 
-/// O computador desliga e liga de novo, e o que mudou ontem continua na lista.
+/// The computer turns off and on again, and what changed yesterday is still in the list.
 #[test]
-fn diario_volta_com_o_servico() {
+fn diary_comes_back_with_the_service() {
     let mut world = World::new(13);
     let home = world.make(ROOT, "casa", true);
     let work = world.make(ROOT, "trabalho", true);
@@ -930,7 +930,7 @@ fn diario_volta_com_o_servico() {
     service.settle();
     service.engine.stop();
     service.engine.run();
-    // Enquanto ele estava parado, uma das pastas virou outra.
+    // While it was stopped, one of the folders turned into another.
     let mut world = service.fake.world();
     world.delete(work);
     world.make(ROOT, "trabalho", true);

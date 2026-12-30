@@ -1,6 +1,6 @@
-//! A conta de quem está do outro lado do canal, e o que ela pode abrir.
+//! The account of whoever is at the other end of the channel, and what it can open.
 //!
-//! O serviço é do administrador e lê tudo. Quem decide o que uma conta vê não é ele, é o sistema: uma thread passa a agir com a conta e os grupos dela, tenta cada pasta e acaba. Assim valem também os grupos e as permissões dadas a uma pessoa só, sem o serviço precisar entender nenhuma regra.
+//! The service belongs to the administrator and reads everything. It is not the service that decides what an account sees, it is the system: a thread starts acting with the account and its groups, tries each folder and ends. That way groups and permissions given to a single user also count, without the service needing to understand any rule.
 
 use super::files::open;
 use crate::server::{Gate, Sight};
@@ -10,7 +10,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 
-// Nos sistemas de 32 bits, as chamadas daqui com o mesmo nome só levam números de conta de 16.
+// On 32-bit systems, the calls here with the same name only take 16-bit account numbers.
 const _: () = assert!(usize::BITS == 64);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,10 +20,10 @@ pub struct Account {
     groups: Vec<u32>,
 }
 
-/// Lê uma resposta do sistema sobre um soquete. Devolve quantos bytes ela tem.
+/// Reads an answer of the system about a socket. Returns how many bytes it has.
 fn ask<T>(stream: &UnixStream, what: i32, out: &mut [T]) -> io::Result<usize> {
     let mut len = size_of_val(out) as u32;
-    // SAFETY: o sistema escreve no máximo o tamanho informado, que é o de `out`, e quem chama só pede números.
+    // SAFETY: the system writes at most the size given, which is that of `out`, and the caller only asks for numbers.
     let ok = unsafe {
         let to = out.as_mut_ptr().cast();
         libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, what, to, &mut len)
@@ -34,7 +34,7 @@ fn ask<T>(stream: &UnixStream, what: i32, out: &mut [T]) -> io::Result<usize> {
     }
 }
 
-/// Os outros grupos da conta. Quantos são só se sabe perguntando.
+/// The other groups of the account. How many there are is only known by asking.
 fn groups(stream: &UnixStream) -> io::Result<Vec<u32>> {
     const MOST: usize = 65_536;
     let mut out = vec![0u32; 64];
@@ -53,7 +53,7 @@ fn groups(stream: &UnixStream) -> io::Result<Vec<u32>> {
 }
 
 impl Account {
-    /// A conta que abriu a outra ponta. Quem diz é o sistema, e não ela.
+    /// The account that opened the other end. The system says which, not the other end.
     pub fn of(stream: &UnixStream) -> io::Result<Self> {
         let mut who = [libc::ucred {
             pid: 0,
@@ -68,9 +68,9 @@ impl Account {
         })
     }
 
-    /// Faz esta thread, e só ela, olhar os arquivos como esta conta. As funções da biblioteca do C trocariam a conta do processo inteiro, e por isso as chamadas vão direto ao sistema.
+    /// Makes this thread, and only it, look at the files as this account. The C library functions would change the account of the whole process, so the calls go straight to the system.
     fn wear(&self) -> io::Result<()> {
-        // SAFETY: a lista vive durante a chamada, e o tamanho informado é o dela. As outras só levam números.
+        // SAFETY: the list lives through the call, and the size given is its own. The others only take numbers.
         unsafe {
             let (count, list) = (self.groups.len(), self.groups.as_ptr());
             if libc::syscall(libc::SYS_setgroups, count, list) != 0 {
@@ -78,7 +78,7 @@ impl Account {
             }
             libc::syscall(libc::SYS_setfsgid, self.group);
             libc::syscall(libc::SYS_setfsuid, self.user);
-            // Elas não dizem se deu certo. Com um número que não existe nada muda, e a resposta é o que vale agora.
+            // They don't say whether it worked. With a number that does not exist nothing changes, and the answer is what is in effect now.
             let group = libc::syscall(libc::SYS_setfsgid, u32::MAX);
             let user = libc::syscall(libc::SYS_setfsuid, u32::MAX);
             if (group as u32, user as u32) != (self.group, self.user) {
@@ -88,9 +88,9 @@ impl Account {
         Ok(())
     }
 
-    /// De cada uma destas pastas, se esta conta pode ver o que há nela. O que não der para saber conta como não.
+    /// For each of these folders, whether this account can see what is in it. Whatever can't be known counts as no.
     pub fn can_open(&self, folders: &[Vec<u8>]) -> Vec<bool> {
-        // SAFETY: a chamada não recebe nada.
+        // SAFETY: the call takes nothing.
         let own = unsafe { libc::geteuid() };
         if self.user == own {
             return folders.iter().map(|folder| is_open(folder)).collect();
@@ -100,7 +100,7 @@ impl Account {
             .unwrap_or_else(|_| vec![false; folders.len()])
     }
 
-    /// Faz uma coisa como esta conta, numa thread que acaba logo depois e nunca volta a ser de quem era.
+    /// Does something as this account, in a thread that ends right after and never goes back to being who it was.
     fn act<T: Send>(&self, what: impl FnOnce() -> T + Send) -> io::Result<T> {
         std::thread::scope(|s| {
             let thread = std::thread::Builder::new().stack_size(64 << 10);
@@ -112,7 +112,7 @@ impl Account {
     }
 }
 
-/// Se este processo consegue olhar os arquivos como outra conta. Sem isso, o que não é aberto a todos só aparece para o administrador.
+/// Whether this process can look at the files as another account. Without that, what is not open to everyone only shows up for the administrator.
 pub fn can_be_others() -> io::Result<()> {
     let nobody = Account {
         user: 65_534,
@@ -122,14 +122,14 @@ pub fn can_be_others() -> io::Result<()> {
     nobody.act(|| ())
 }
 
-/// Se quem esta thread é agora pode entrar nesta pasta e ler o que há nela.
+/// Whether who this thread is now can enter this folder and read what is in it.
 fn is_open(path: &[u8]) -> bool {
     let can = |folder: OwnedFd| {
         let (mode, flags) = (
             libc::R_OK | libc::X_OK,
             libc::AT_EACCESS | libc::AT_EMPTY_PATH,
         );
-        // SAFETY: o nome termina em zero, e o resto são números.
+        // SAFETY: the name ends in zero, and the rest are numbers.
         let ok = unsafe {
             let call = libc::SYS_faccessat2;
             libc::syscall(call, folder.as_raw_fd(), c"".as_ptr(), mode, flags)
@@ -139,7 +139,7 @@ fn is_open(path: &[u8]) -> bool {
     open(path, libc::O_PATH | libc::O_DIRECTORY).is_ok_and(can)
 }
 
-/// Se quem esta thread é agora chega até esta pasta abrindo uma por uma as que vêm antes dela, como faz quem procura.
+/// Whether who this thread is now gets to this folder by opening one by one those before it, as someone looking for it does.
 fn is_reached(path: &[u8], known: &mut HashMap<Vec<u8>, bool>) -> bool {
     let ends = path.iter().enumerate().filter(|(_, b)| **b == b'/');
     let above = ends.map(|(at, _)| &path[..at.max(1)]);
@@ -150,11 +150,11 @@ fn is_reached(path: &[u8], known: &mut HashMap<Vec<u8>, bool>) -> bool {
     })
 }
 
-/// Quem diz, uma pasta de cada vez, o que esta conta pode ver. As perguntas vão todas para a mesma thread, que é a única a agir como ela e acaba quando ninguém mais tem o que perguntar.
+/// What says, one folder at a time, what this account can see. The questions all go to the same thread, which is the only one that acts as the account and ends when nobody has anything left to ask.
 pub fn sight(account: Account) -> Sight {
     let (ask, asked) = mpsc::channel::<Vec<u8>>();
     let (tell, told) = mpsc::channel();
-    // SAFETY: a chamada não recebe nada.
+    // SAFETY: the call takes nothing.
     let is_own = account.user == unsafe { libc::geteuid() };
     let look = move || {
         if !is_own && account.wear().is_err() {
@@ -168,7 +168,7 @@ pub fn sight(account: Account) -> Sight {
         }
     };
     let thread = std::thread::Builder::new().stack_size(64 << 10);
-    // Sem ela ninguém responde, e a resposta é não.
+    // Without it nobody answers, and the answer is no.
     _ = thread.spawn(look);
     Box::new(move |folder| {
         let is_sent = ask.send(folder.as_bytes().to_vec()).is_ok();
@@ -176,12 +176,12 @@ pub fn sight(account: Account) -> Sight {
     })
 }
 
-/// O que as buscas de quem está nesta ponta não podem mostrar. O administrador vê tudo.
+/// What the searches of whoever is at this end must not show. The administrator sees everything.
 pub fn gate(stream: &UnixStream) -> Option<Gate> {
     match Account::of(stream) {
         Ok(account) if account.user == 0 => None,
         Ok(account) => Some(Box::new(move |folders| account.can_open(folders))),
-        // Sem saber quem é, ninguém além de todos pode ver.
+        // Without knowing who it is, it can only see what everyone can.
         Err(_) => Some(Box::new(|folders| vec![false; folders.len()])),
     }
 }

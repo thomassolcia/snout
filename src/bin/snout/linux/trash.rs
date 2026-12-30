@@ -1,4 +1,4 @@
-//! A Lixeira que os programas do Linux dividem: uma pasta com os arquivos e outra com um bilhete para cada um, que diz de onde ele veio e quando. O que o Snout põe nela, o gerenciador de arquivos mostra e devolve. As regras são as da [especificação do freedesktop](https://specifications.freedesktop.org/trash-spec/latest/).
+//! The Trash that Linux programs share: a folder with the files and another with a ticket for each one, saying where it came from and when. What Snout puts in it, the file manager shows and gives back. The rules are those of the [freedesktop specification](https://specifications.freedesktop.org/trash-spec/latest/).
 
 use super::actions::path_of;
 use super::screen::{News, Post, escaped};
@@ -13,22 +13,22 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const MOUNTS: &str = "/proc/self/mountinfo";
-/// O maior nome que os discos do Linux guardam.
+/// The longest name that Linux disks keep.
 pub const LONGEST: usize = 255;
 const TICKET: &str = ".trashinfo";
-/// O bit que só deixa cada um mexer no que é seu.
+/// The bit that only lets each one touch what is theirs.
 const STICKY: u32 = 0o1000;
 
-/// Por que um item ficou onde estava.
+/// Why an item stayed where it was.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fault {
-    /// O disco dele não tem uma Lixeira que esta pessoa possa usar.
+    /// Its disk doesn't have a Trash that this user can use.
     NoTrash,
-    /// Ele já está na Lixeira.
+    /// It is already in the Trash.
     InTrash,
-    /// Há um disco dentro dele, e o que está lá iria junto.
+    /// There is a disk inside it, and what is there would go along.
     HasDisk,
-    /// O número que o sistema dá ao motivo.
+    /// The number the system gives the reason.
     Other(i32),
 }
 
@@ -46,7 +46,7 @@ impl From<io::Error> for Fault {
     }
 }
 
-/// Como terminou: quantos foram e os que ficaram.
+/// How it ended: how many went and the ones that stayed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outcome {
     pub is_forever: bool,
@@ -54,11 +54,11 @@ pub struct Outcome {
     pub left: Vec<(Row, Fault)>,
 }
 
-/// Move sem passar por cima de ninguém. Um disco que não sabe fazer isso numa vez só recebe a pergunta antes.
+/// Moves without overwriting anything. A disk that can't do that in one step gets asked first.
 pub fn shift(from: &Path, to: &Path) -> io::Result<()> {
     let text = |path: &Path| CString::new(path.as_os_str().as_bytes());
     let (old, new) = (text(from)?, text(to)?);
-    // SAFETY: os dois textos terminam em zero e vivem durante a chamada.
+    // SAFETY: both strings end in zero and live during the call.
     let done = unsafe {
         let (old, new) = (old.as_ptr(), new.as_ptr());
         libc::renameat2(
@@ -82,14 +82,14 @@ pub fn shift(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Uma Lixeira, e a pasta de onde o caminho no bilhete é contado. Na da casa da pessoa ele vai inteiro.
+/// A Trash, and the folder the path in the ticket is counted from. In the one in the user's home it goes in full.
 #[derive(Debug, PartialEq)]
 struct Bin {
     folder: PathBuf,
     top: Option<PathBuf>,
 }
 
-/// Onde a pessoa guarda o que é só dela, e o número da conta dela.
+/// Where the user keeps what is theirs alone, and their account number.
 struct Owner {
     data: PathBuf,
     id: u32,
@@ -100,7 +100,7 @@ impl Owner {
         let folder = |name| std::env::var_os(name).map(PathBuf::from);
         let data = folder("XDG_DATA_HOME").filter(|path| path.is_absolute());
         let data = data.or_else(|| Some(folder("HOME")?.join(".local/share")))?;
-        // SAFETY: a chamada não recebe nada e nunca falha.
+        // SAFETY: the call takes nothing and never fails.
         let id = unsafe { libc::geteuid() };
         Some(Self { data, id })
     }
@@ -112,13 +112,13 @@ impl Owner {
         }
     }
 
-    /// Cria a pasta, se ainda não existe, e confere que é uma pasta mesmo e que é desta pessoa. Num pendrive qualquer um poderia ter deixado ali um atalho para outro lugar.
+    /// Creates the folder, if it doesn't exist yet, and checks that it really is a folder and belongs to this user. On a USB stick anyone could have left a symbolic link to somewhere else there.
     fn own(&self, folder: &Path) -> bool {
         _ = DirBuilder::new().mode(0o700).create(folder);
         fs::symlink_metadata(folder).is_ok_and(|now| now.is_dir() && now.uid() == self.id)
     }
 
-    /// A Lixeira que fica no próprio disco, na pasta mais alta dele.
+    /// The Trash that lives on the disk itself, in its topmost folder.
     fn on_disk(&self, top: PathBuf) -> Option<Bin> {
         let shared = top.join(".Trash");
         let is_safe = |now: fs::Metadata| now.is_dir() && now.mode() & STICKY != 0;
@@ -135,11 +135,11 @@ impl Owner {
         })
     }
 
-    /// Onde este item cabe sem ser copiado. Mudar de disco levaria o tempo de uma cópia inteira.
+    /// Where this item fits without being copied. Changing disks would take the time of a whole copy.
     fn bin_for(&self, path: &Path) -> Result<Bin, Fault> {
         let disk = fs::symlink_metadata(path)?.dev();
         let of = |folder: &Path| fs::metadata(folder).ok().map(|now| now.dev());
-        // Quem nunca apagou nada ainda não tem a pasta, e vale o disco da que a conteria.
+        // Someone who never deleted anything doesn't have the folder yet, and the disk of the one that would contain it counts.
         if self.data.ancestors().find_map(of) == Some(disk) {
             return Ok(self.home());
         }
@@ -155,7 +155,7 @@ impl Owner {
             return Err(Fault::InTrash);
         }
         match bin.take(path, now) {
-            // O mesmo disco pode estar montado em dois lugares, e de um para o outro também não se move.
+            // The same disk may be mounted in two places, and you can't move from one to the other either.
             Err(error) if error.kind() == ErrorKind::CrossesDevices => Err(Fault::NoTrash),
             other => Ok(other?),
         }
@@ -181,7 +181,7 @@ impl Bin {
         for count in 1.. {
             let name = numbered(name.as_bytes(), count);
             let place = tickets.join(OsStr::from_bytes(&[&name, TICKET.as_bytes()].concat()));
-            // O bilhete é quem garante que dois programas não usem o mesmo nome ao mesmo tempo.
+            // The ticket is what guarantees that two programs don't use the same name at the same time.
             let made = OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -198,7 +198,7 @@ impl Bin {
                 Ok(()) => return Ok(()),
                 Err(error) => {
                     _ = fs::remove_file(&place);
-                    // Alguém deixou um arquivo ali sem bilhete.
+                    // Someone left a file there without a ticket.
                     if error.kind() != ErrorKind::AlreadyExists {
                         return Err(error);
                     }
@@ -209,7 +209,7 @@ impl Bin {
     }
 }
 
-/// `foto.jpg`, `foto.2.jpg`, `foto.3.jpg`. É só o nome dentro da Lixeira: o de verdade está no bilhete.
+/// `foto.jpg`, `foto.2.jpg`, `foto.3.jpg`. It is only the name inside the Trash: the real one is in the ticket.
 fn numbered(name: &[u8], count: u32) -> Vec<u8> {
     let number = if count > 1 {
         format!(".{count}")
@@ -218,11 +218,11 @@ fn numbered(name: &[u8], count: u32) -> Vec<u8> {
     };
     let dot = name.iter().rposition(|b| *b == b'.').filter(|at| *at > 0);
     let (stem, end) = name.split_at(dot.unwrap_or(name.len()));
-    // O bilhete tem o nome do arquivo e mais o fim dele, e juntos podem não caber.
+    // The ticket has the file's name plus its own ending, and together they may not fit.
     fitted(stem, &number, end, LONGEST - TICKET.len())
 }
 
-/// Um nome com um número no meio, cortado para caber em `longest` bytes sem partir nenhuma letra.
+/// A name with a number in the middle, cut to fit in `longest` bytes without splitting any letter.
 pub fn fitted(stem: &[u8], number: &str, end: &[u8], longest: usize) -> Vec<u8> {
     let room = longest - number.len();
     let end = if end.len() < room { end } else { &[] };
@@ -235,9 +235,9 @@ pub fn fitted(stem: &[u8], number: &str, end: &[u8], longest: usize) -> Vec<u8> 
     [stem, number.as_bytes(), end].concat()
 }
 
-/// A hora daqui, como o bilhete a guarda.
+/// The local time, as the ticket keeps it.
 fn now() -> String {
-    // SAFETY: as funções preenchem uma estrutura nossa, que vive durante as chamadas.
+    // SAFETY: the functions fill a struct of ours, which lives during the calls.
     let now = unsafe {
         let mut now: libc::tm = std::mem::zeroed();
         libc::localtime_r(&libc::time(std::ptr::null_mut()), &mut now);
@@ -249,7 +249,7 @@ fn now() -> String {
 }
 
 pub fn erase(path: &Path) -> io::Result<()> {
-    // Um atalho para uma pasta é só o atalho, e o que está do outro lado fica.
+    // A symbolic link to a folder is only the link, and what is on the other side stays.
     if fs::symlink_metadata(path)?.is_dir() {
         fs::remove_dir_all(path)?;
     } else {
@@ -261,7 +261,7 @@ pub fn erase(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// O bilhete de um item que está numa Lixeira. Sem o item ele não serve para nada, e a Lixeira mostraria algo que não existe mais.
+/// The ticket of an item that is in a Trash. Without the item it is useless, and the Trash would show something that no longer exists.
 fn ticket_of(path: &Path) -> Option<PathBuf> {
     let files = path.parent().filter(|folder| folder.ends_with("files"))?;
     let bin = files.parent()?;
@@ -276,7 +276,7 @@ fn ticket_of(path: &Path) -> Option<PathBuf> {
     Some(bin.join("info").join(OsStr::from_bytes(&name)))
 }
 
-/// Tira cada um do lugar, e continua com os outros quando um não vai.
+/// Takes each one out of its place, and goes on with the others when one won't go.
 fn away_from(owner: Option<&Owner>, rows: Vec<Row>, is_forever: bool, mounts: &Mounts) -> Outcome {
     let now = now();
     let mut out = Outcome {
@@ -300,12 +300,12 @@ fn away_from(owner: Option<&Owner>, rows: Vec<Row>, is_forever: bool, mounts: &M
     out
 }
 
-/// Os discos montados agora.
+/// The disks mounted now.
 pub fn mounts() -> Mounts {
     Mounts::read(&fs::read(MOUNTS).unwrap_or_default())
 }
 
-/// Manda um só para a Lixeira.
+/// Sends a single one to the Trash.
 pub fn toss(path: &Path, mounts: &Mounts) -> Result<(), Fault> {
     if mounts.is_holding(path.as_os_str().as_bytes()) {
         return Err(Fault::HasDisk);
@@ -314,7 +314,7 @@ pub fn toss(path: &Path, mounts: &Mounts) -> Result<(), Fault> {
     owner.put(path, &now())
 }
 
-/// Faz numa thread à parte, porque excluir de vez uma pasta cheia demora, e conta pelo `post` como foi.
+/// Does it on a separate thread, because deleting a full folder for good takes a while, and tells through `post` how it went.
 pub fn away(rows: Vec<Row>, is_forever: bool, post: &Post) {
     let post = post.clone();
     work::begin(move || {
@@ -328,7 +328,7 @@ pub(super) mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
-    /// Uma pasta que some no fim do teste.
+    /// A folder that disappears at the end of the test.
     pub struct Room(pub PathBuf);
 
     impl Room {
@@ -336,7 +336,7 @@ pub(super) mod tests {
             Self::on(std::env::temp_dir(), name)
         }
 
-        /// A mesma, em outro lugar.
+        /// The same one, somewhere else.
         pub fn on(place: impl Into<PathBuf>, name: &str) -> Self {
             let place = place
                 .into()
@@ -349,7 +349,7 @@ pub(super) mod tests {
         fn owner(&self) -> Owner {
             Owner {
                 data: self.0.join("casa/.local/share"),
-                // SAFETY: a chamada não recebe nada e nunca falha.
+                // SAFETY: the call takes nothing and never fails.
                 id: unsafe { libc::geteuid() },
             }
         }
@@ -383,7 +383,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn vai_para_a_lixeira_com_o_bilhete_de_onde_estava() {
+    fn goes_to_the_trash_with_a_ticket_of_where_it_was() {
         let room = Room::new("lixeira");
         let (owner, when) = (room.owner(), "2026-12-30T06:40:00");
         let first = room.put("a/relatório 100%.txt", "um");
@@ -394,24 +394,24 @@ pub(super) mod tests {
         assert!(from.ends_with("/a/relat%C3%B3rio%20100%25.txt"), "{from}");
         let ticket = format!("[Trash Info]\nPath={from}\nDeletionDate={when}\n");
         assert_eq!(room.trash("info/relatório 100%.txt.trashinfo"), ticket);
-        // Outro com o mesmo nome não apaga o que já estava lá.
+        // Another with the same name doesn't erase what was already there.
         let second = room.put("b/relatório 100%.txt", "dois");
         owner.put(&second, when).unwrap();
         assert_eq!(room.trash("files/relatório 100%.txt"), "um");
         assert_eq!(room.trash("files/relatório 100%.2.txt"), "dois");
-        // Nem um que alguém deixou lá sem bilhete.
+        // Nor one that someone left there without a ticket.
         room.put("casa/.local/share/Trash/files/solto", "antigo");
         owner.put(&room.put("solto", "novo"), when).unwrap();
         assert_eq!(room.trash("files/solto"), "antigo");
         assert_eq!(room.trash("files/solto.2"), "novo");
-        // Uma pasta vai inteira.
+        // A folder goes whole.
         room.put("cheia/dentro/x.txt", "x");
         owner.put(&room.0.join("cheia"), when).unwrap();
         assert_eq!(room.trash("files/cheia/dentro/x.txt"), "x");
     }
 
     #[test]
-    fn nome_comprido_cabe_com_o_fim_do_bilhete() {
+    fn long_name_fits_with_the_ticket_ending() {
         let long = "ç".repeat(127);
         for name in [
             long.clone(),
@@ -433,12 +433,12 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn falha_nao_deixa_bilhete_perdido() {
+    fn failure_leaves_no_stray_ticket() {
         let room = Room::new("bilhete");
         let owner = room.owner();
         let missing = room.0.join("nada");
         assert!(matches!(owner.put(&missing, "x"), Err(Fault::Other(_))));
-        // A pasta em que a própria Lixeira está não cabe dentro dela.
+        // The folder that the Trash itself is in doesn't fit inside it.
         let home = room.0.join("casa");
         assert!(matches!(owner.put(&home, "x"), Err(Fault::Other(_))));
         assert!(home.exists());
@@ -447,7 +447,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn lixeira_de_outro_disco_precisa_ser_da_propria_pessoa() {
+    fn trash_on_another_disk_must_belong_to_the_user() {
         let room = Room::new("disco");
         let owner = room.owner();
         let mine = format!(".Trash-{}", owner.id);
@@ -455,7 +455,7 @@ pub(super) mod tests {
         assert_eq!(bin.folder, room.0.join(&mine));
         let mode = fs::metadata(&bin.folder).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
-        // Ali o caminho no bilhete conta da raiz do disco, que pode ser montado em outro lugar depois.
+        // There the path in the ticket counts from the root of the disk, which may be mounted somewhere else later.
         bin.take(&room.put("a/b.txt", "b"), "x").unwrap();
         let ticket = bin.folder.join("info/b.txt.trashinfo");
         assert!(
@@ -463,11 +463,11 @@ pub(super) mod tests {
                 .unwrap()
                 .contains("\nPath=a/b.txt\n")
         );
-        // Um atalho no lugar da pasta levaria os arquivos para onde outra pessoa quisesse.
+        // A symbolic link in place of the folder would take the files wherever someone else wanted.
         fs::remove_dir_all(room.0.join(&mine)).unwrap();
         symlink(room.0.join("casa"), room.0.join(&mine)).unwrap();
         assert_eq!(owner.on_disk(room.0.clone()), None);
-        // A que o administrador fez para todos vale mais, se ninguém puder mexer no que é dos outros.
+        // The one the administrator made for everyone takes precedence, if nobody can touch what belongs to others.
         let shared = room.0.join(".Trash");
         fs::create_dir(&shared).unwrap();
         fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
@@ -478,7 +478,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn mover_nunca_passa_por_cima() {
+    fn moving_never_overwrites() {
         let room = Room::new("mover");
         let (a, b) = (room.put("a", "a"), room.put("b", "b"));
         let error = shift(&a, &b).unwrap_err();
@@ -489,7 +489,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn excluir_de_vez_apaga_o_atalho_e_nao_o_que_ele_mostra() {
+    fn deleting_for_good_removes_the_link_and_not_its_target() {
         let room = Room::new("de-vez");
         let owner = room.owner();
         let kept = room.put("fica/x.txt", "x");
@@ -505,7 +505,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn o_que_ja_esta_na_lixeira_sai_de_vez_e_leva_o_bilhete() {
+    fn what_is_in_the_trash_goes_for_good_with_its_ticket() {
         let room = Room::new("dentro");
         let owner = room.owner();
         for name in ["a", "b"] {
@@ -518,7 +518,7 @@ pub(super) mod tests {
         let left = fs::read_dir(files.with_file_name("info")).unwrap();
         let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
         assert_eq!(left, ["b.trashinfo"]);
-        // Fora de uma Lixeira, dois nomes parecidos não querem dizer nada.
+        // Outside a Trash, two similar names don't mean anything.
         let other = room.put("info/c.trashinfo", "c");
         room.put("files/c", "c");
         let rows = vec![row(&room.0.join("files/c"))];
@@ -526,9 +526,9 @@ pub(super) mod tests {
         assert!(other.exists());
     }
 
-    /// Excluir a pasta em que um pendrive está montado levaria tudo o que há nele.
+    /// Deleting the folder a USB stick is mounted on would take everything on it.
     #[test]
-    fn pasta_com_um_disco_dentro_fica() {
+    fn folder_with_a_disk_inside_stays() {
         let room = Room::new("montado");
         let owner = room.owner();
         let inside = room.put("m/pen drive/x.txt", "x");
@@ -547,7 +547,7 @@ pub(super) mod tests {
             );
             assert_eq!((out.done, out.left.len()), (0, 2));
         }
-        // O que está no disco e não o contém pode ir.
+        // What is on the disk and doesn't contain it can go.
         let out = away_from(Some(&owner), vec![row(&inside)], true, &mounts);
         assert_eq!(out.done, 1);
     }

@@ -1,4 +1,4 @@
-//! As teclas que a pessoa troca, e a tela em que ela faz isso.
+//! The keys the user changes, and the dialog where they do it.
 
 use super::super::super::form::{Form, Purpose};
 use super::super::super::panel::Place;
@@ -19,11 +19,11 @@ fn news(stage: &Stage) -> &str {
 fn board(stage: &Stage) -> &super::super::Board {
     match &form(stage).purpose {
         Purpose::Shortcuts(board) => board,
-        _ => panic!("não é a tela dos atalhos"),
+        _ => panic!("it is not the shortcuts dialog"),
     }
 }
 
-/// A tela aberta, com o teclado na tecla deste comando.
+/// The dialog open, with the keyboard on this command's key.
 fn open(name: &str, command: Command) -> Stage {
     let mut stage = Stage::new(name, 5);
     choose(&mut stage, command);
@@ -47,7 +47,7 @@ fn answer(stage: &mut Stage, answer: Answer) {
 }
 
 #[test]
-fn tecla_escolhida_vale_na_hora_e_aparece_no_menu() {
+fn chosen_key_applies_at_once_and_shows_in_the_menu() {
     let t = text();
     let mut stage = open("atalho-novo", Command::Invert);
     assert_eq!(board(&stage).key, t.shortcuts_unset);
@@ -63,17 +63,17 @@ fn tecla_escolhida_vale_na_hora_e_aparece_no_menu() {
     assert_eq!(stage.window.keys(Command::Invert), "Ctrl+Q");
     stage.with(key::CTRL, Q);
     assert_eq!(stage.window.choice.now.items.len(), 5);
-    // Está guardada para a próxima janela.
+    // It is saved for the next window.
     let kept = Strokes::load(&stage.window.home).unwrap();
     assert_eq!(kept, stage.window.strokes);
 }
 
 #[test]
-fn tecla_de_outro_comando_so_troca_de_dono_na_segunda_vez() {
+fn another_commands_key_changes_owner_only_the_second_time() {
     let t = text();
     let mut stage = open("atalho-dono", Command::Invert);
     let owner = plain(t.latest);
-    // Ctrl+J é das mudanças recentes.
+    // Ctrl+J belongs to the recent changes.
     stage.with(key::CTRL, 36);
     let used = t.shortcuts_used.replace('*', "Ctrl + J");
     assert_eq!(news(&stage), used.replace('#', &owner));
@@ -82,7 +82,7 @@ fn tecla_de_outro_comando_so_troca_de_dono_na_segunda_vez() {
     assert_eq!(board(&stage).key, "Ctrl + J");
     assert_eq!(news(&stage), t.shortcuts_lost.replace('*', &owner));
     assert_eq!(stage.window.keys(Command::Latest), "");
-    // Devolver a de fábrica a quem a perdeu a tira de quem ficou com ela.
+    // Giving the factory one back to whoever lost it takes it from whoever got it.
     choose(&mut stage, Command::Latest);
     answer(&mut stage, Answer::Restore);
     assert_eq!(board(&stage).key, "Ctrl + J");
@@ -91,7 +91,7 @@ fn tecla_de_outro_comando_so_troca_de_dono_na_segunda_vez() {
 }
 
 #[test]
-fn tecla_que_nao_serve_diz_por_que_e_o_backspace_tira() {
+fn unfit_key_says_why_and_backspace_removes_it() {
     let t = text();
     let mut stage = open("atalho-ruim", Command::Latest);
     stage.key(G);
@@ -109,7 +109,7 @@ fn tecla_que_nao_serve_diz_por_que_e_o_backspace_tira() {
 }
 
 #[test]
-fn restaurar_todos_pergunta_e_volta_para_a_tela() {
+fn restore_all_asks_and_returns_to_the_dialog() {
     let mut stage = open("atalho-todos", Command::Invert);
     assert!(form(&stage).is_off(&Answer::RestoreAll(false)));
     stage.with(key::CTRL, Q);
@@ -128,7 +128,7 @@ fn restaurar_todos_pergunta_e_volta_para_a_tela() {
 }
 
 #[test]
-fn procura_estreita_a_lista_e_o_enter_leva_a_tecla() {
+fn search_narrows_the_list_and_enter_goes_to_the_key() {
     let mut stage = Stage::new("atalho-procura", 5);
     let words = plain(text().clear_history);
     stage.window.run(Command::Shortcuts);
@@ -143,7 +143,7 @@ fn procura_estreita_a_lista_e_o_enter_leva_a_tecla() {
     stage.key(key::ENTER);
     let panel = stage.window.panel.as_ref().unwrap();
     assert_eq!(panel.kind(panel.pointed()), Some(Place::Catch));
-    // Quem ouve a tela ouve o comando e a tecla dele.
+    // Whoever hears the dialog hears the command and its key.
     let tree = stage.window.tree();
     let node = tree.focused().unwrap();
     assert_eq!(node.name, plain(text().clear_history));
@@ -151,7 +151,7 @@ fn procura_estreita_a_lista_e_o_enter_leva_a_tecla() {
 }
 
 #[test]
-fn sempre_a_frente_so_existe_onde_da_para_pedir() {
+fn always_on_top_only_exists_where_it_can_be_asked() {
     let mut stage = Stage::new("atalho-frente", 5);
     let is_listed = |stage: &mut Stage| {
         stage.window.open_bar(2);

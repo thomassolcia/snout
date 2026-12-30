@@ -1,4 +1,4 @@
-//! Onde fica cada parte da janela e como ela é desenhada. As medidas, as cores e a ordem das coisas são as da janela do Windows.
+//! Where each part of the window goes and how it is drawn. The measures, the colors and the order of things are those of the Windows window.
 
 use super::brush::{Brush, Ink, Lean};
 use super::canvas::{Area, Canvas};
@@ -19,44 +19,44 @@ use snout::palette::{DARK, LIGHT, Palette};
 use snout::protocol::Row;
 use snout::text::{plain, text};
 
-/// Onde está cada parte, em pontos da tela. O que não aparece tem altura zero.
+/// Where each part is, in screen pixels. What doesn't show has zero height.
 #[derive(Debug, Default)]
 pub struct Places {
-    /// A moldura, quando é nossa.
+    /// The frame, when it is ours.
     pub frame: Area,
     pub bar: Vec<Area>,
-    /// As abas e o botão que abre outra, enquanto há mais de uma.
+    /// The tabs and the button that opens another, while there is more than one.
     pub tabs: Vec<Area>,
     pub plus: Area,
     pub field: Area,
-    /// O pedaço do campo em que se escreve.
+    /// The part of the field where you type.
     pub typed: Area,
     pub star: Area,
     pub past: Area,
-    /// Os filtros que couberam, e por último o botão que abre a lista inteira.
+    /// The filters that fit, and last the button that opens the whole list.
     pub filters: Vec<Area>,
     pub more: Area,
-    /// A árvore de pastas, à esquerda da lista.
+    /// The folder tree, to the left of the list.
     pub tree: Area,
     pub head: Area,
     pub columns: Vec<(usize, Area)>,
     pub list: Area,
-    /// Como os itens se arrumam nela e, na grade, as medidas de cada um.
+    /// How the items are arranged in it and, in the grid, the measures of each one.
     pub flow: Flow,
     pub cells: Cells,
-    /// A caixa em que um nome é trocado, em cima da lista.
+    /// The box where a name is changed, on top of the list.
     pub name: Area,
     pub track: Area,
-    /// Por onde a lista anda para os lados, quando as colunas não cabem.
+    /// Where the list is moved sideways, when the columns don't fit.
     pub slide: Area,
-    /// O painel de visualização, onde o arquivo aparece nele e onde fica o que se sabe do arquivo.
+    /// The preview pane, where the file appears in it and where what is known about the file goes.
     pub pane: Area,
     pub body: Area,
     pub about: Area,
     pub foot: Area,
 }
 
-/// Quantos filtros mostrar para caber em `room`. Se não couberem todos, sobra lugar para o botão que abre a lista.
+/// How many filters to show to fit in `room`. If they don't all fit, there is room left for the button that opens the list.
 fn fit(widths: &[i32], gap: i32, more: i32, room: i32) -> usize {
     let total: i32 = widths.iter().map(|w| w + gap).sum::<i32>() - gap;
     if total <= room {
@@ -70,12 +70,12 @@ fn fit(widths: &[i32], gap: i32, more: i32, room: i32) -> usize {
     widths.iter().take_while(is_in).count()
 }
 
-/// Se é uma das que dividem o que sobra da largura da lista.
+/// Whether it is one of those that share what is left of the list's width.
 pub fn gives(column: usize) -> bool {
     column == NAME || column == FOLDER
 }
 
-/// A largura de cada coluna que aparece. O nome e a pasta dividem o que sobra ou o que falta, e a que está sendo puxada fica como a pessoa a deixou.
+/// The width of each column that shows. Name and folder share what is left over or what is missing, and the one being dragged stays as the user left it.
 pub fn spread(
     widths: &[i32],
     is_shown: impl Fn(usize) -> bool,
@@ -88,7 +88,7 @@ pub fn spread(
     let can_give = |at: usize| gives(at) && held != Some(at);
     let giving: i32 = out.iter().filter(|c| can_give(c.0)).map(|c| c.1).sum();
     let mut left = giving;
-    // A última recebe o que o arredondamento das outras deixou.
+    // The last one gets what the rounding of the others left.
     for (_, wide) in out.iter_mut().filter(|column| can_give(column.0)) {
         let part = if left == 0 {
             0
@@ -103,7 +103,7 @@ pub fn spread(
     out
 }
 
-/// O nome da janela na barra de tarefas.
+/// The name of the window in the taskbar.
 pub fn caption(search: &str) -> String {
     match search.trim() {
         "" => "Snout".to_owned(),
@@ -111,7 +111,7 @@ pub fn caption(search: &str) -> String {
     }
 }
 
-/// O texto de um campo e, se `caret` diz se o cursor está aceso, também ele e o trecho marcado.
+/// The text of a field and, if `caret` says whether the caret is lit, also the caret and the selected part.
 pub fn draw_typed(b: &mut Brush, field: &Field, area: Area, size: (i32, i32), caret: Option<bool>) {
     let p = b.p;
     let size = letter(b.zoom, size);
@@ -158,7 +158,7 @@ impl Window {
         px(self.zoom, value)
     }
 
-    /// Uma área em pontos da tela, no tamanho que ela teria a 100%, que é como o sistema conta.
+    /// An area in screen pixels, at the size it would have at 100%, which is how the system counts.
     pub fn real(&self, area: Area) -> Area {
         let down = |value: i32| (value * 120).div_euclid(self.zoom as i32);
         let up = |value: i32| (value * 120 + self.zoom as i32 - 1).div_euclid(self.zoom as i32);
@@ -166,23 +166,23 @@ impl Window {
         Area::new(x, y, up(area.right()) - x, up(area.below()) - y)
     }
 
-    /// A folha inteira.
+    /// The whole sheet.
     pub fn dots(&self) -> (i32, i32) {
         (self.px(self.size.0), self.px(self.size.1))
     }
 
-    /// A altura de uma linha da lista, que cresce com o texto dela e nunca fica menor que o ícone.
+    /// The height of a line of the list, which grows with its text and is never smaller than the icon.
     pub fn row(&self) -> i32 {
         let high = ROW * self.tastes.text as i32 / 100;
         self.px(high.max(SYMBOL + SMALL)).max(1)
     }
 
-    /// O tamanho do texto da lista, na forma das frações de `design`.
+    /// The size of the list's text, in the form of the fractions in `design`.
     pub fn listed(&self) -> (i32, i32) {
         (LIST_TEXT.0 * self.tastes.text as i32, LIST_TEXT.1 * 100)
     }
 
-    /// Põe tudo no lugar.
+    /// Puts everything in place.
     pub fn place(&mut self) {
         let mut borrowed = self.letters.borrow_mut();
         let letters = &mut *borrowed;
@@ -192,7 +192,7 @@ impl Window {
         let mut p = Places::default();
         let mut y = 0;
         let listed = letter(zoom, LIST_TEXT);
-        // Os menus ficam na nossa moldura ou, sem ela, numa linha só deles.
+        // The menus go in our frame or, without it, in a line of their own.
         let has_bar = self.shows_bar();
         let mut x = s(TIGHT);
         if !self.is_framed && !self.is_full {
@@ -247,7 +247,7 @@ impl Window {
         }
         let foot = if self.shows_foot() { s(ROW) } else { 0 };
         p.foot = Area::new(0, h - foot, w, foot);
-        // Daqui para baixo a árvore, a lista e o painel dividem a largura.
+        // From here down the tree, the list and the pane share the width.
         let leasts = [TREE_LEAST, PANE_LEAST, LIST_LEAST].map(s);
         let tree = self.has_folders().then(|| s(self.settings.tree));
         let pane = self.settings.has_pane.then(|| s(self.settings.pane));
@@ -314,13 +314,13 @@ impl Window {
         self.place_name();
     }
 
-    /// Os três botões da nossa moldura, da direita para a esquerda: fechar, aumentar e esconder.
+    /// The three buttons of our frame, from right to left: close, maximize and minimize.
     pub fn frame_buttons(&self) -> [Area; 3] {
         let (frame, wide) = (self.places.frame, self.px(TITLE_BUTTON));
         [1, 2, 3].map(|at| Area::new(frame.w - wide * at, 0, wide, frame.h))
     }
 
-    /// A barra de rolagem, se a lista não cabe inteira.
+    /// The scroll bar, if the list doesn't fit whole.
     pub fn thumb(&self) -> Option<Area> {
         let track = self.places.track;
         let whole = self.places.flow.whole(self.view.total);
@@ -335,7 +335,7 @@ impl Window {
         Some(Area::new(x, track.y + y as i32, wide, high as i32))
     }
 
-    /// A de baixo, se as colunas não cabem.
+    /// The bottom one, if the columns don't fit.
     pub fn slider(&self) -> Option<Area> {
         let track = self.places.slide;
         if track.h == 0 || self.whole <= track.w {
@@ -348,7 +348,7 @@ impl Window {
         Some(Area::new(track.x + part(self.left), y, part(track.w), high))
     }
 
-    /// Desenha a janela inteira.
+    /// Draws the whole window.
     pub fn draw(&self, dots: &mut [u32]) {
         let (w, h) = self.dots();
         let mut letters = self.letters.borrow_mut();
@@ -394,7 +394,7 @@ impl Window {
             signs::icon(&mut b.canvas, place, side, None);
             let left = self.places.bar.last().map_or(0, Area::right) + b.px(SMALL);
             let right = frame.w - b.px(TITLE_BUTTON) * 3 - b.px(SMALL);
-            // No meio da janela, se os menus deixarem.
+            // In the middle of the window, if the menus allow it.
             let run = b
                 .letters
                 .measure(&self.caption(), letter(self.zoom, LIST_TEXT));
@@ -444,7 +444,7 @@ impl Window {
         }
     }
 
-    /// Onde se escreve agora: o nome que está sendo trocado ou, sem nenhum, a busca. Com o texto vêm o lugar dele e o tamanho das letras.
+    /// Where typing goes now: the name being changed or, with none, the search. With the text come its place and the size of the letters.
     pub fn pen(&self) -> (&Field, Area, (i32, i32)) {
         if let Some((field, typed)) = self.panel.as_ref().and_then(Panel::pen) {
             return (field, typed, SCREEN_TEXT);
@@ -460,7 +460,7 @@ impl Window {
         }
     }
 
-    /// A caixa em que o nome é trocado, em cima do nome da lista e com as letras no mesmo lugar.
+    /// The box where the name is changed, on top of the name in the list and with the letters in the same place.
     fn name_box(&self) -> Option<Area> {
         let naming = self.naming.as_ref()?;
         let size = letter(self.zoom, self.listed());
@@ -484,7 +484,7 @@ impl Window {
         self.places.name = self.name_box().unwrap_or_default();
     }
 
-    /// Onde fica esta letra do texto que se escreve, em pontos da janela.
+    /// Where this letter of the text being typed is, in window pixels.
     pub fn caret(&self, at: usize) -> f32 {
         let (field, area, size) = self.pen();
         let mut letters = self.letters.borrow_mut();
@@ -492,7 +492,7 @@ impl Window {
         area.x as f32 + run.at(field.to_seen(at)) - field.slid
     }
 
-    /// Que letra do campo está mais perto do mouse.
+    /// Which letter of the field is closest to the mouse.
     pub fn letter_at(&self, x: f32) -> usize {
         let (field, area, size) = self.pen();
         let mut letters = self.letters.borrow_mut();
@@ -501,7 +501,7 @@ impl Window {
         field.real_at(run.near(x - area.x as f32 + field.slid, seen.len()))
     }
 
-    /// Anda com o texto do campo até o cursor aparecer.
+    /// Scrolls the field's text until the caret shows.
     pub fn slide_field(&mut self) {
         let (field, area, size) = self.pen();
         let room = (area.w - self.px(THICK)) as f32;
@@ -547,13 +547,13 @@ impl Window {
             ..places.typed
         };
         if self.field.text.is_empty() {
-            // O cursor fica antes da dica, e não em cima da primeira letra dela.
+            // The caret goes before the hint, not on top of its first letter.
             let left = places.typed.x as f32 + (b.hair() + b.px(THICK)) as f32;
             let run = b.letters.measure(&self.hint(), size);
             b.letters
                 .draw(&mut b.canvas, &run, size, (left, base), |_| p.muted);
         }
-        // O trecho marcado continua à vista com o teclado em outro lugar.
+        // The selected part stays in view with the keyboard somewhere else.
         let is_lit = has_focus && self.is_lit();
         draw_typed(b, &self.field, places.typed, FIELD_TEXT, Some(is_lit));
         b.canvas.clip = clip;
@@ -599,7 +599,7 @@ impl Window {
         }
         let more = self.places.more;
         if more.h > 0 {
-            // O filtro que não coube continua aceso, no botão que leva a ele.
+            // The filter that didn't fit is still lit, on the button that leads to it.
             let is_on = on >= self.places.filters.len();
             self.draw_filter(b, more, text().other_filters, is_on, Spot::More);
             if is_on && self.has_focus(Focus::Filters) {
@@ -665,7 +665,7 @@ impl Window {
         b.canvas.clip = clip;
     }
 
-    /// O lugar do texto numa coluna. O do nome começa mais para dentro, alinhado com o campo de busca.
+    /// The place of the text in a column. The name's starts further in, aligned with the search field.
     pub fn cell(&self, column: usize, area: Area) -> Area {
         let (left, right) = (if column == NAME { MARGIN } else { SMALL }, SMALL);
         let left = self.px(left);
@@ -726,7 +726,7 @@ impl Window {
         }
     }
 
-    /// Se o contorno do teclado aparece neste item. Com um item só, a cor da linha já diz onde o teclado está. Com vários, ou com Ctrl e setas, não.
+    /// Whether the keyboard outline shows on this item. With a single item, the color of the line already says where the keyboard is. With several, or with Ctrl and arrows, it doesn't.
     pub fn is_pointed(&self, at: u32) -> bool {
         let choice = &self.choice.now;
         choice.focus == Some(at)
@@ -769,7 +769,7 @@ impl Window {
         }
     }
 
-    /// O focinho e o motivo de não haver nada.
+    /// The snout and the reason there is nothing.
     fn draw_empty(&self, b: &mut Brush) {
         let why = self.explanation();
         if why.is_empty() {
@@ -805,7 +805,7 @@ impl Window {
         b.line(&self.note(), area, Ink::new(LIST_TEXT, b.p.muted));
     }
 
-    /// A largura em que tudo o que se vê de uma coluna cabe inteiro, em pixels de uma tela a 100%.
+    /// The width at which everything seen of a column fits whole, in pixels of a screen at 100%.
     pub fn snug(&self, column: usize) -> i32 {
         let mut letters = self.letters.borrow_mut();
         let size = letter(self.zoom, self.listed());
@@ -840,7 +840,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn filtros_que_nao_cabem_dao_lugar_ao_botao() {
+    fn filters_that_do_not_fit_give_way_to_the_button() {
         assert_eq!(fit(&[50, 50, 50], 4, 30, 158), 3);
         assert_eq!(fit(&[50, 50, 50], 4, 30, 157), 2);
         assert_eq!(fit(&[50, 50, 50], 4, 30, 100), 1);
@@ -848,23 +848,23 @@ mod tests {
     }
 
     #[test]
-    fn nome_e_pasta_dividem_o_que_sobra() {
+    fn name_and_folder_share_what_is_left() {
         let all = |at: usize| at < 5;
         let sum = |columns: &[(usize, i32)]| columns.iter().map(|c| c.1).sum::<i32>();
         let wide = spread(&line::WIDTHS, all, 1400, None);
         assert_eq!(sum(&wide), 1400);
         assert_eq!([wide[2].1, wide[3].1, wide[4].1], [130, 96, 150]);
         assert!(wide[0].1 > 340 && wide[1].1 > 300);
-        // Apertada, a lista passa da janela em vez de esconder os nomes.
+        // When squeezed, the list goes past the window instead of hiding the names.
         let tight = spread(&line::WIDTHS, all, 500, None);
         assert_eq!([tight[0].1, tight[1].1], [COLUMN_LEAST; 2]);
         assert!(sum(&tight) > 500);
-        // Quem está sendo puxada fica onde o mouse a deixou.
+        // The one being dragged stays where the mouse left it.
         let mut widths = line::WIDTHS;
         widths[NAME] = 500;
         let held = spread(&widths, all, 1400, Some(NAME));
         assert_eq!((held[0].1, sum(&held)), (500, 1400));
-        // Sem a pasta, o nome fica com tudo.
+        // Without the folder, the name gets it all.
         let alone = spread(&line::WIDTHS, |at| at != FOLDER && at < 5, 1000, None);
         assert_eq!((alone[0].1, sum(&alone)), (1000 - 376, 1000));
     }

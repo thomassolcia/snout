@@ -1,4 +1,4 @@
-//! As abas da janela: guardar a da frente, trazer outra e pôr a lista como estava nela. O que cada uma guarda está em `shelf`.
+//! The tabs of the window: saving the front one, bringing in another and putting the list as it was in it. What each one keeps is in `shelf`.
 
 use super::strip::Strip;
 use super::{App, PATIENCE, send, warn_if};
@@ -19,11 +19,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 pub struct Tabs {
     shelf: RefCell<Shelf>,
     pub strip: Strip,
-    /// O texto do campo está sendo trocado pelo da outra aba, e isso não é a pessoa escrevendo.
+    /// The text of the field is being replaced by that of the other tab, and that is not the user typing.
     is_moving: Cell<bool>,
 }
 
-/// Com o que uma aba nova começa. O que o pedido não diz continua como estava na da frente.
+/// What a new tab starts with. What the request doesn't say stays as it was in the front one.
 fn begun(start: &Start, manners: Manners, order: (Order, bool), by: extras::Order) -> Tab {
     let is_asked = start.order.is_some() || start.by.is_some();
     let by = if is_asked { start.by.clone() } else { by };
@@ -48,7 +48,7 @@ impl Tabs {
         self.shelf.borrow().can(how)
     }
 
-    /// A busca e o filtro de uma aba. `None` é a da frente.
+    /// The search and the filter of a tab. `None` is the front one.
     pub fn read<T>(&self, at: usize, with: impl FnOnce(Option<&Tab>) -> T) -> T {
         with(self.shelf.borrow().get(at))
     }
@@ -77,7 +77,7 @@ impl App {
             shelf.open(now);
             Some(new)
         });
-        // Uma aba nova pede uma busca nova.
+        // A new tab calls for a new search.
         self.focus_search();
     }
 
@@ -85,20 +85,20 @@ impl App {
         self.swap_tab(|shelf, now| shelf.go(to, now));
     }
 
-    /// As setas com o teclado na tira, onde ele continua depois da troca.
+    /// The arrows with the keyboard on the strip, where it stays after the switch.
     pub fn step_tab(&self, is_next: bool) {
         let to = self.tabs.shelf.borrow().beside(is_next);
         self.go_to_tab(to);
         if let Some(strip) = self.strip_stop() {
-            // SAFETY: a janela é nossa.
+            // SAFETY: the window is ours.
             unsafe { SetFocus(strip) };
         }
     }
 
-    /// Fecha uma aba. Fechar a única é o mesmo que apertar o X da janela.
+    /// Closes a tab. Closing the only one is the same as pressing the X of the window.
     pub fn close_tab(&self, at: usize) {
         if self.tabs.count() == 1 {
-            // SAFETY: a janela é nossa.
+            // SAFETY: the window is ours.
             unsafe { PostMessageW(self.window, WM_SYSCOMMAND, SC_CLOSE as usize, 0) };
         } else if at == self.tabs.current() {
             self.swap_tab(Shelf::close);
@@ -108,7 +108,7 @@ impl App {
         }
     }
 
-    /// Troca a aba da frente pela que `pick` devolver depois de guardar o estado da janela.
+    /// Replaces the front tab with the one `pick` returns after saving the state of the window.
     fn swap_tab(&self, pick: impl FnOnce(&mut Shelf, Tab) -> Option<Tab>) {
         self.close_hints();
         let in_list = self.end_rename();
@@ -119,8 +119,8 @@ impl App {
         self.manners.set(next.manners);
         self.take_order(next.order, next.by);
         self.tabs.is_moving.set(true);
-        // Assim o Ctrl+Z também esquece o texto da outra aba, que aqui não quer dizer nada.
-        // SAFETY: o campo é nosso e o texto termina em zero.
+        // This way Ctrl+Z also forgets the text of the other tab, which means nothing here.
+        // SAFETY: the field is ours and the text ends in zero.
         unsafe { SetWindowTextW(self.edit, wide(&next.text).as_ptr()) };
         self.tabs.is_moving.set(false);
         send(self.edit, EM_SETSEL, i32::MAX as usize, i32::MAX as isize);
@@ -129,15 +129,15 @@ impl App {
         shelf.expect(self.serial.get(), next.top, next.kept);
         drop(shelf);
         self.show_strip();
-        // Quem estava na lista continua nela, e quem estava em qualquer outro lugar volta ao campo.
-        // SAFETY: as janelas são nossas.
+        // Whoever was in the list stays in it, and whoever was anywhere else goes back to the field.
+        // SAFETY: the windows are ours.
         unsafe { SetFocus(if in_list { self.list } else { self.edit }) };
     }
 
-    /// Termina a edição de um nome, que ficaria aberta em cima de outra lista. Devolve se o teclado estava na lista.
+    /// Finishes the editing of a name, which would stay open on top of another list. Returns whether the keyboard was in the list.
     fn end_rename(&self) -> bool {
         let is_renaming = self.renaming.borrow().is_some();
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe {
             if is_renaming {
                 SetFocus(self.list);
@@ -146,7 +146,7 @@ impl App {
         }
     }
 
-    /// O estado da janela, para a aba voltar igual.
+    /// The state of the window, so the tab comes back the same.
     fn as_tab(&self) -> Tab {
         let is_here = self.view.borrow().serial == self.serial.get();
         if is_here {
@@ -188,12 +188,12 @@ impl App {
         rows.map_or(Kept::Nothing, |rows| Kept::Many(selection, print(&rows)))
     }
 
-    /// Se a pessoa ainda não rolou a lista nem escolheu nada nela.
+    /// Whether the user has not yet scrolled the list or selected anything in it.
     fn is_untouched(&self) -> bool {
         self.first_shown() == 0 && self.selection.borrow().items.is_empty()
     }
 
-    /// A lista da busca nova chegou inteira: se ela é de uma aba que voltou, põe a rolagem e a escolha como estavam.
+    /// The list of the new search arrived in full: if it belongs to a tab that came back, puts the scroll position and the selection as they were.
     pub fn restore_tab(&self) {
         let (serial, list, total) = {
             let view = self.view.borrow();
@@ -202,7 +202,7 @@ impl App {
         let is_growing = self.is_growing();
         let back = self.tabs.shelf.borrow_mut().due(serial, is_growing);
         let Some((top, kept)) = back else { return };
-        // Durante uma leitura longa a pessoa pode ter escolhido outra coisa, e é essa que vale.
+        // During a long read the user may have selected something else, and that is what counts.
         if total == 0 || !self.is_untouched() {
             return;
         }
@@ -243,11 +243,11 @@ mod tests {
     }
 
     #[test]
-    fn aba_nova_continua_a_da_frente_so_no_que_nao_foi_pedido() {
+    fn new_tab_follows_the_front_one_only_in_what_was_not_asked() {
         let (regex, by_size) = (Manners::NONE.toggled(Manner::Regex), (Order::Size, true));
         let empty = begun(&Start::default(), regex, by_size, None);
         assert_eq!((empty.manners, empty.order), (regex, by_size));
-        // Como expressão, a barra do caminho quereria dizer outra coisa.
+        // As a regular expression, the backslash of the path would mean something else.
         let ready = begun(&asks(r"c:\fotos\"), regex, by_size, None);
         assert_eq!((ready.manners, ready.order), (Manners::NONE, by_size));
         let start = Start {

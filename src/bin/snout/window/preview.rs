@@ -1,6 +1,6 @@
-//! O painel ao lado da lista, com o arquivo escolhido e o que se sabe dele.
+//! The pane next to the list, with the selected file and what is known about it.
 //!
-//! Quem lê o arquivo é a thread de `crate::preview`, que só existe depois que alguém escolhe um item com o painel aberto. O texto fica num campo do Windows, para dar para rolar, marcar e copiar, e o resto é desenhado na própria janela.
+//! The file is read by the `crate::preview` thread, which only exists after someone selects an item with the pane open. The text goes into a Windows edit control, so it can be scrolled, selected and copied, and the rest is drawn on the window itself.
 
 use super::{App, client_area, is_inside, kind_name, send, unpacked};
 use crate::format::Local;
@@ -27,30 +27,30 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::{PCWSTR, w};
 
-/// A thread que lê os arquivos terminou um.
+/// The thread that reads the files finished one.
 pub const PREVIEWED: u32 = WM_APP + 7;
-/// O relógio de um arquivo que está demorando, e quanto o anterior ainda fica na tela, em milissegundos. Trocar na hora faria o painel piscar a cada passo na lista.
+/// The timer for a file that is taking long, and how long the previous one stays on screen, in milliseconds. Switching right away would make the pane flicker at every step through the list.
 pub const LATE: usize = 2;
 const LATE_AFTER: u32 = 250;
 
-/// As linhas debaixo do nome, que pode ocupar duas.
+/// The lines below the name, which can take two.
 const DETAILS: i32 = 3;
 const NAME_LINES: i32 = 2;
 
 #[derive(Default)]
 pub struct Pane {
     is_on: Cell<bool>,
-    /// A largura numa tela a 100%.
+    /// The width on a screen at 100%.
     width: Cell<i32>,
-    /// O campo com o texto, criado quando aparece o primeiro.
+    /// The field with the text, created when the first one shows up.
     text: Cell<HWND>,
     reader: RefCell<Option<Reader>>,
-    /// O que foi pedido por último.
+    /// What was asked for last.
     wanted: RefCell<Option<Wish>>,
-    /// O que está na tela. Enquanto um arquivo demora, só o nome dele e os dados que já temos.
+    /// What is on screen. While a file is taking long, only its name and the data we already have.
     shown: RefCell<Option<(Row, Option<Found>)>>,
     page: Cell<u32>,
-    /// A distância entre o mouse e a borda, enquanto a pessoa a puxa.
+    /// The distance between the mouse and the edge, while the user drags it.
     pull: Cell<Option<i32>>,
 }
 
@@ -71,14 +71,14 @@ impl Pane {
         self.width.get()
     }
 
-    /// O campo do texto, se houver um arquivo de texto à mostra.
+    /// The text field, if a text file is showing.
     pub fn text(&self) -> Option<HWND> {
         let text = self.text.get();
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         (!text.is_null() && unsafe { IsWindowVisible(text) } != 0).then_some(text)
     }
 
-    /// O campo do texto, mesmo escondido. Nulo enquanto ninguém precisou dele.
+    /// The text field, even when hidden. Null while nobody has needed it.
     pub fn text_window(&self) -> HWND {
         self.text.get()
     }
@@ -88,16 +88,16 @@ impl Pane {
     }
 }
 
-/// As partes do painel: ele todo, onde o arquivo aparece e onde fica o que se sabe dele.
+/// The parts of the pane: the whole of it, where the file shows up and where what is known about it goes.
 struct Parts {
     all: RECT,
     body: RECT,
     about: RECT,
-    /// A altura de uma linha de texto.
+    /// The height of a line of text.
     line: i32,
 }
 
-/// Uma duração como `3:07` ou `1:02:45`.
+/// A duration such as `3:07` or `1:02:45`.
 fn clock(seconds: u64) -> String {
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {
@@ -107,7 +107,7 @@ fn clock(seconds: u64) -> String {
     }
 }
 
-/// As linhas debaixo do nome. A última é o que só se descobre abrindo o arquivo, ou por que ele não aparece.
+/// The lines below the name. The last one is what can only be learned by opening the file, or why it doesn't show.
 fn details(row: &Row, found: Option<&Found>) -> [String; DETAILS as usize] {
     let (t, local) = (text(), Local::current());
     let mut parts = Vec::new();
@@ -135,7 +135,7 @@ fn details(row: &Row, found: Option<&Found>) -> [String; DETAILS as usize] {
 }
 
 impl App {
-    /// A área do painel, que vai da altura da lista até o rodapé. `None` quando ele está fechado.
+    /// The area of the pane, which goes from the top of the list to the status bar. `None` when it is closed.
     pub fn pane_area(&self) -> Option<RECT> {
         if !self.pane.is_on() {
             return None;
@@ -191,7 +191,7 @@ impl App {
         }
     }
 
-    /// Mostra o item escolhido, se ainda não for ele que está no painel.
+    /// Shows the selected item, if it is not the one in the pane already.
     pub fn follow_pane(&self) {
         if !self.pane.is_on() || self.pane.is_pulling() {
             return;
@@ -223,7 +223,7 @@ impl App {
             return;
         }
         self.pane.wanted.replace(Some(wish.clone()));
-        // O texto e o ícone não dependem do tamanho do painel, e ler de novo faria o texto voltar ao começo.
+        // The text and the icon don't depend on the size of the pane, and reading again would send the text back to the start.
         let is_fixed = self.pane.shown.borrow().as_ref().is_some_and(|(_, found)| {
             let body = found.as_ref().map(|f| &f.body);
             matches!(body, Some(Body::Text(..) | Body::Icon(..)))
@@ -233,13 +233,13 @@ impl App {
         }
         self.ask_pane(Some(wish));
         if !is_same {
-            // SAFETY: a janela é nossa. Com um arquivo ainda a caminho, a espera recomeça.
+            // SAFETY: the window is ours. With a file still on the way, the wait starts over.
             unsafe { SetTimer(self.window, LATE, LATE_AFTER, None) };
         }
     }
 
     fn ask_pane(&self, wish: Option<Wish>) {
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe { KillTimer(self.window, LATE) };
         let mut reader = self.pane.reader.borrow_mut();
         if wish.is_none() && reader.is_none() {
@@ -248,14 +248,14 @@ impl App {
         let target = self.window as isize;
         let reader = reader.get_or_insert_with(|| {
             start_reader(move || {
-                // SAFETY: se a janela já tiver fechado, a mensagem só não chega.
+                // SAFETY: if the window has already closed, the message just doesn't arrive.
                 unsafe { PostMessageW(target as HWND, PREVIEWED, 0, 0) };
             })
         });
         reader.ask(wish);
     }
 
-    /// O arquivo pedido chegou.
+    /// The requested file arrived.
     pub fn previewed(&self) {
         let done = self.pane.reader.borrow().as_ref().and_then(Reader::take);
         let Some((wish, found)) = done else { return };
@@ -272,14 +272,14 @@ impl App {
                 self.pane.page.set(at);
             }
         }
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe { KillTimer(self.window, LATE) };
         self.show_file(Some((wish.row, Some(found))));
     }
 
-    /// O arquivo está demorando: sai o anterior e fica só o que já se sabe deste.
+    /// The file is taking long: the previous one goes away and only what is already known about this one stays.
     pub fn pane_is_late(&self) {
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe { KillTimer(self.window, LATE) };
         let row = self.pane.wanted.borrow().as_ref().map(|w| w.row.clone());
         if let Some(row) = row {
@@ -287,10 +287,10 @@ impl App {
         }
     }
 
-    /// Troca o que está no painel.
+    /// Replaces what is in the pane.
     fn show_file(&self, mut new: Option<(Row, Option<Found>)>) {
         let words = new.as_mut().and_then(|(_, found)| match found {
-            // O campo guarda a cópia dele.
+            // The field keeps its own copy.
             Some(Found {
                 body: Body::Text(words, _),
                 ..
@@ -302,7 +302,7 @@ impl App {
             Some(mut words) => {
                 words.push(0);
                 let field = self.text_field();
-                // SAFETY: o campo é nosso e o texto termina em zero.
+                // SAFETY: the field is ours and the text ends in zero.
                 unsafe {
                     SetWindowTextW(field, words.as_ptr());
                     ShowWindow(field, SW_SHOWNA);
@@ -317,9 +317,9 @@ impl App {
         let Some(field) = self.pane.text() else {
             return;
         };
-        // SAFETY: as janelas são nossas, e o texto é constante.
+        // SAFETY: the windows are ours, and the text is constant.
         unsafe {
-            // Num campo escondido o teclado se perderia.
+            // In a hidden field the keyboard would get lost.
             if GetFocus() == field {
                 SetFocus(self.list);
             }
@@ -334,7 +334,7 @@ impl App {
             return old;
         }
         let child = |class: PCWSTR, style: u32| {
-            // SAFETY: os textos são constantes, e a janela dona é nossa.
+            // SAFETY: the texts are constant, and the owner window is ours.
             unsafe {
                 CreateWindowExW(
                     0,
@@ -353,7 +353,7 @@ impl App {
             }
         };
         let label = child(w!("STATIC"), WS_VISIBLE);
-        // SAFETY: o texto termina em zero. É deste rótulo sem tamanho que o leitor de tela tira o nome do campo.
+        // SAFETY: the text ends in zero. The screen reader takes the name of the field from this label with no size.
         unsafe { SetWindowTextW(label, wide(text().preview_text).as_ptr()) };
         let style = (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32;
         let field = child(w!("EDIT"), WS_VSCROLL | WS_TABSTOP | style);
@@ -371,33 +371,33 @@ impl App {
             return;
         }
         send(field, WM_SETFONT, self.fonts.get()[0] as usize, 1);
-        // Quatro letras, que no Windows são quatro partes cada uma.
+        // Four characters, which on Windows are four parts each.
         let stop = 16_u32;
         send(field, EM_SETTABSTOPS, 1, (&raw const stop) as isize);
     }
 
-    /// Põe o campo do texto no lugar dele.
+    /// Puts the text field in its place.
     pub fn place_text(&self) {
         let field = self.pane.text_window();
         if let Some(Parts { body, line, .. }) = self.pane_parts()
             && !field.is_null()
         {
             let (wide, tall) = (body.right - body.left, body.bottom - body.top);
-            // Só linhas inteiras, senão a última aparece cortada ao meio.
+            // Whole lines only, or the last one shows up cut in half.
             let tall = tall - tall % line.max(1);
-            // SAFETY: o campo é nosso.
+            // SAFETY: the field is ours.
             unsafe { MoveWindow(field, body.left, body.top, wide, tall, 1) };
         }
     }
 
     pub fn repaint_pane(&self) {
         if let Some(area) = self.pane_area() {
-            // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+            // SAFETY: the window is ours and the rectangle lives through the call.
             unsafe { InvalidateRect(self.window, &area, 0) };
         }
     }
 
-    /// Desenha o painel numa folha à parte e só depois na tela, para a imagem não piscar enquanto a borda é puxada.
+    /// Draws the pane on a separate sheet and only then on screen, so the image doesn't flicker while the edge is dragged.
     pub fn draw_pane(&self, dc: HDC) {
         let Some(parts) = self.pane_parts() else {
             return;
@@ -407,7 +407,7 @@ impl App {
         if wide <= 0 || tall <= 0 {
             return;
         }
-        // SAFETY: a folha e a imagem são criadas e desfeitas aqui, e a folha anda para que os lugares sejam os da janela.
+        // SAFETY: the sheet and the image are created and destroyed here, and the sheet is offset so that the positions are those of the window.
         unsafe {
             let paper = CreateCompatibleDC(dc);
             let image = CreateCompatibleBitmap(dc, wide, tall);
@@ -471,7 +471,7 @@ impl App {
         });
     }
 
-    /// Se o ponto está na borda que muda a largura do painel.
+    /// Whether the pixel is on the edge that changes the width of the pane.
     pub fn is_on_grip(&self, l: LPARAM) -> bool {
         self.pane_area().is_some_and(|area| {
             let grip = RECT {
@@ -485,7 +485,7 @@ impl App {
     pub fn start_pull(&self, l: LPARAM) {
         if let Some(area) = self.pane_area() {
             self.pane.pull.set(Some(unpacked(l).x - area.left));
-            // SAFETY: a janela é nossa, e o mouse é solto junto com o botão.
+            // SAFETY: the window is ours, and the mouse is released along with the button.
             unsafe { SetCapture(self.window) };
         }
     }
@@ -506,21 +506,21 @@ impl App {
     }
 
     pub fn end_pull(&self) {
-        // SAFETY: a chamada só solta o mouse, e o aviso dela é que termina o trabalho.
+        // SAFETY: the call only releases the mouse, and its notification is what finishes the job.
         unsafe { ReleaseCapture() };
     }
 
-    /// O mouse foi solto, pela pessoa ou pelo Windows. A imagem agora vem do tamanho certo.
+    /// The mouse was released, by the user or by Windows. Now the image comes in the right size.
     pub fn pulled(&self) {
         if self.pane.pull.take().is_some() {
             self.follow_pane();
         }
     }
 
-    /// A roda do mouse em cima de um PDF passa as páginas. Devolve se era o caso.
+    /// The mouse wheel over a PDF turns the pages. Returns whether that was the case.
     pub fn turn_page(&self, w: WPARAM, l: LPARAM) -> bool {
         let mut at: POINT = unpacked(l);
-        // SAFETY: o ponto só é convertido.
+        // SAFETY: the point is only converted.
         unsafe { ScreenToClient(self.window, &mut at) };
         let is_here = self
             .pane_area()
@@ -571,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn duracao_so_mostra_as_horas_quando_ha() {
+    fn duration_shows_hours_only_when_there_are_any() {
         let all = [(7, "0:07"), (187, "3:07"), (3765, "1:02:45")];
         for (seconds, shown) in all {
             assert_eq!(clock(seconds), shown);
@@ -579,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn linhas_do_painel_dizem_o_que_se_sabe_do_arquivo() {
+    fn pane_lines_say_what_is_known_about_the_file() {
         let bare = details(&row(), None);
         assert!(bare[0].contains("JPG") && bare[0].contains('2'), "{bare:?}");
         assert!(!bare[1].is_empty());

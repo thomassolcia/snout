@@ -1,4 +1,4 @@
-//! As miniaturas são arquivos PNG. Quem abre a imagem é a libpng, que o FreeType já traz para dentro do programa, e aqui se cuida dos pedaços do arquivo e do tamanho.
+//! Thumbnails are PNG files. libpng, which FreeType already brings into the program, opens the image, and here the chunks of the file and the size are taken care of.
 
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::{null, null_mut};
@@ -31,14 +31,14 @@ unsafe extern "C" {
 }
 
 const VERSION: u32 = 1;
-/// Um byte para cada cor, azul, verde, vermelho e quanto cobre, que é como a tela guarda um ponto.
+/// One byte for each color, blue, green, red and coverage, which is how the screen stores a pixel.
 const DOTS: u32 = 0x13;
-/// Nenhuma miniatura passa disto. Um arquivo que diz ser maior não é uma, e abri-lo gastaria a memória.
+/// No thumbnail goes past this. A file that claims to be larger is not one, and opening it would use up the memory.
 const MOST: u32 = 2048;
 
 const START: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-/// Uma imagem pronta para a tela, com cada cor já multiplicada pelo quanto o ponto cobre.
+/// An image ready for the screen, with each color already multiplied by how much the pixel covers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     pub dots: Vec<u32>,
@@ -46,7 +46,7 @@ pub struct Picture {
     pub high: i32,
 }
 
-/// O tamanho que cabe em `room` sem mudar a proporção. Uma imagem menor fica como é.
+/// The size that fits in `room` without changing the proportion. A smaller image stays as it is.
 pub fn fit((wide, high): (i32, i32), room: (i32, i32)) -> (i32, i32) {
     let (w, h) = (i64::from(wide.max(1)), i64::from(high.max(1)));
     let (rw, rh) = (i64::from(room.0.max(1)), i64::from(room.1.max(1)));
@@ -62,7 +62,7 @@ pub fn fit((wide, high): (i32, i32), room: (i32, i32)) -> (i32, i32) {
 }
 
 impl Picture {
-    /// Abre um PNG, já no tamanho que cabe em `room`.
+    /// Opens a PNG, already at the size that fits in `room`.
     pub fn read(raw: &[u8], room: (i32, i32)) -> Option<Self> {
         let mut image = Image {
             own: null_mut(),
@@ -75,7 +75,7 @@ impl Picture {
             fault: 0,
             message: [0; 64],
         };
-        // SAFETY: o arquivo inteiro está em `raw`, a folha tem o tamanho que a biblioteca disse, e o que ela guardou é solto no fim.
+        // SAFETY: the whole file is in `raw`, the buffer has the size the library said, and what it kept is freed at the end.
         let dots = unsafe {
             let is_open =
                 png_image_begin_read_from_memory(&mut image, raw.as_ptr().cast(), raw.len()) != 0;
@@ -104,7 +104,7 @@ impl Picture {
         })
     }
 
-    /// Diminui fazendo a média dos pontos que viram um só, primeiro na largura e depois na altura.
+    /// Shrinks by averaging the pixels that become one, first in width and then in height.
     fn shrunk(&self, (wide, high): (i32, i32)) -> Self {
         let [w, h, to_w, to_h] = [self.wide, self.high, wide, high].map(|n| n as usize);
         let colors = |dot: u32| [24, 16, 8, 0].map(|shift| (dot >> shift & 0xFF) as f32);
@@ -134,7 +134,7 @@ impl Picture {
     }
 }
 
-/// Os pontos que o de número `at` reúne quando `many` viram `few`, e o peso de cada um. Os pesos somam 1.
+/// The pixels that number `at` gathers when `many` become `few`, and the weight of each. The weights add up to 1.
 fn shares(at: usize, many: usize, few: usize) -> impl Iterator<Item = (usize, f32)> {
     let step = many as f32 / few as f32;
     let (from, to) = (at as f32 * step, ((at + 1) as f32 * step).min(many as f32));
@@ -145,7 +145,7 @@ fn shares(at: usize, many: usize, few: usize) -> impl Iterator<Item = (usize, f3
     })
 }
 
-/// A cor já com o peso que ela tem.
+/// The color already with the weight it has.
 fn covered(dot: u32) -> u32 {
     let weight = dot >> 24;
     let part = |shift: u32| (((dot >> shift & 0xFF) * weight + 127) / 255) << shift;
@@ -155,7 +155,7 @@ fn covered(dot: u32) -> u32 {
     }
 }
 
-/// Os pedaços do arquivo: o nome de quatro letras e o que há dentro. Para no primeiro que estiver cortado.
+/// The chunks of the file: the four-letter name and what is inside. Stops at the first one that is cut short.
 fn pieces(raw: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     let mut rest = raw.strip_prefix(START).unwrap_or_default();
     std::iter::from_fn(move || {
@@ -168,7 +168,7 @@ fn pieces(raw: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     })
 }
 
-/// As medidas que o arquivo diz ter.
+/// The dimensions the file says it has.
 pub fn size(raw: &[u8]) -> Option<(u32, u32)> {
     let (name, body) = pieces(raw).next()?;
     let (wide, rest) = body.split_first_chunk::<4>()?;
@@ -176,7 +176,7 @@ pub fn size(raw: &[u8]) -> Option<(u32, u32)> {
     (name == b"IHDR").then(|| (u32::from_be_bytes(*wide), u32::from_be_bytes(*high)))
 }
 
-/// O que uma miniatura diz sobre si, como a data do arquivo de que ela foi feita.
+/// What a thumbnail says about itself, such as the date of the file it was made from.
 pub fn says<'a>(raw: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
     let texts = pieces(raw).filter(|(name, _)| *name == b"tEXt");
     texts.map(|(_, body)| body).find_map(|body| {
@@ -185,7 +185,7 @@ pub fn says<'a>(raw: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
     })
 }
 
-/// O mesmo desenho com estes textos. O resto que não é imagem fica de fora.
+/// The same drawing with these texts. The rest that is not image is left out.
 pub fn tagged(raw: &[u8], texts: &[(&str, &str)]) -> Vec<u8> {
     let mut out = START.to_vec();
     let mut put = |name: &[u8], body: &[u8]| {
@@ -209,7 +209,7 @@ pub fn tagged(raw: &[u8], texts: &[(&str, &str)]) -> Vec<u8> {
     out
 }
 
-/// A soma que confere cada pedaço.
+/// The checksum of each chunk.
 fn crc(raw: &[u8]) -> u32 {
     !raw.iter().fold(!0, |sum, byte| {
         (0..8).fold(sum ^ u32::from(*byte), |sum, _| {
@@ -222,7 +222,7 @@ fn crc(raw: &[u8]) -> u32 {
 pub mod tests {
     use super::*;
 
-    /// Um PNG de uma cor só, sem compressão nenhuma, para não depender de quem os escreve.
+    /// A PNG of a single color, with no compression at all, so as not to depend on whoever writes them.
     pub fn plain(wide: u32, high: u32, color: [u8; 4]) -> Vec<u8> {
         let mut rows = Vec::new();
         for _ in 0..high {
@@ -255,7 +255,7 @@ pub mod tests {
     }
 
     #[test]
-    fn imagem_abre_no_tamanho_pedido_e_com_a_cor_certa() {
+    fn image_opens_at_the_requested_size_with_the_right_color() {
         let raw = plain(400, 200, [0x20, 0x80, 0xF0, 0xFF]);
         let whole = Picture::read(&raw, (1000, 1000)).unwrap();
         assert_eq!((whole.wide, whole.high), (400, 200));
@@ -267,14 +267,14 @@ pub mod tests {
     }
 
     #[test]
-    fn ponto_meio_transparente_ja_vem_com_o_peso() {
+    fn half_transparent_pixel_comes_with_its_weight() {
         let raw = plain(3, 2, [200, 100, 0, 128]);
         let picture = Picture::read(&raw, (96, 96)).unwrap();
         assert!(picture.dots.iter().all(|dot| *dot == 0x8064_3200));
     }
 
     #[test]
-    fn diminuir_faz_a_media() {
+    fn shrinking_averages() {
         let picture = Picture {
             dots: vec![0xFF00_0000, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFF00_0000],
             wide: 2,
@@ -284,13 +284,13 @@ pub mod tests {
         for (many, few) in [(256, 96), (171, 64), (7, 3), (5, 5), (3, 1)] {
             for at in 0..few {
                 let sum: f32 = shares(at, many, few).map(|share| share.1).sum();
-                assert!((sum - 1.0).abs() < 1e-3, "{many} em {few}: {sum}");
+                assert!((sum - 1.0).abs() < 1e-3, "{many} in {few}: {sum}");
             }
         }
     }
 
     #[test]
-    fn proporcao_continua_e_nada_cresce() {
+    fn proportion_is_kept_and_nothing_grows() {
         assert_eq!(fit((400, 100), (120, 90)), (120, 30));
         assert_eq!(fit((100, 400), (120, 90)), (23, 90));
         assert_eq!(fit((40, 30), (120, 90)), (40, 30));
@@ -299,23 +299,23 @@ pub mod tests {
     }
 
     #[test]
-    fn textos_entram_e_a_imagem_continua() {
+    fn texts_go_in_and_the_image_stays() {
         let raw = plain(4, 4, [1, 2, 3, 255]);
         assert_eq!(says(&raw, "Thumb::MTime"), None);
         let texts = [("Thumb::URI", "file:///a"), ("Thumb::MTime", "123")];
         let tagged = super::tagged(&raw, &texts);
         assert_eq!(says(&tagged, "Thumb::MTime"), Some(&b"123"[..]));
         assert_eq!(says(&tagged, "Thumb::URI"), Some(&b"file:///a"[..]));
-        // A libpng confere as somas.
+        // libpng checks the checksums.
         assert_eq!(Picture::read(&tagged, (9, 9)), Picture::read(&raw, (9, 9)));
-        // Marcar de novo troca os textos em vez de juntar.
+        // Tagging again replaces the texts instead of adding to them.
         let again = super::tagged(&tagged, &[("Thumb::MTime", "9")]);
         assert_eq!(says(&again, "Thumb::URI"), None);
         assert_eq!(says(&again, "Thumb::MTime"), Some(&b"9"[..]));
     }
 
     #[test]
-    fn arquivo_estragado_nao_vira_imagem() {
+    fn broken_file_does_not_become_an_image() {
         let raw = plain(8, 8, [1, 2, 3, 255]);
         for len in 0..raw.len() - 12 {
             assert_eq!(Picture::read(&raw[..len], (9, 9)), None, "{len}");
@@ -328,7 +328,7 @@ pub mod tests {
     }
 
     #[test]
-    fn soma_e_a_de_todo_mundo() {
+    fn checksum_is_the_standard_one() {
         assert_eq!(crc(b"123456789"), 0xCBF4_3926);
         assert_eq!(crc(b"IEND"), 0xAE42_6082);
     }

@@ -1,14 +1,14 @@
-//! O texto de um e-mail guardado num arquivo: o assunto, quem mandou, quem recebeu e o corpo. Uma página salva inteira, em `.mht`, tem o mesmo formato.
+//! The text of an email saved in a file: the subject, who sent it, who received it and the body. A page saved whole, in `.mht`, has the same format.
 //!
-//! O corpo costuma vir escrito só com letras do inglês, e "ação" fica `a=C3=A7=C3=A3o` ou vira base64. Procurar no arquivo como ele é não acharia nada que tivesse acento.
+//! The body usually comes written only with English letters, and "ação" becomes `a=C3=A7=C3=A3o` or turns into base64. Searching the file as it is would find nothing with an accent.
 
 use super::{Strip, widen};
 use crate::fold::utf16_into;
 use crate::needle::cut_letter;
 
-/// Quanto uma linha pode ter. Do resto dela não se lê nada.
+/// How long a line can be. Nothing of the rest of it is read.
 const LINE: usize = 1 << 20;
-/// Quantas divisas um e-mail pode ter. Cada uma separa as partes de um grupo.
+/// How many boundaries an email can have. Each one separates the parts of a group.
 const MOST: usize = 100;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -19,28 +19,28 @@ enum Packing {
     Base64,
 }
 
-/// O que os cabeçalhos dizem da parte que vem a seguir.
+/// What the headers say about the part that comes next.
 #[derive(Default)]
 struct Part {
     packing: Packing,
     is_utf8: bool,
     is_page: bool,
-    /// Um anexo que não é texto.
+    /// An attachment that is not text.
     is_other: bool,
-    /// Outro e-mail inteiro, com cabeçalhos próprios.
+    /// Another whole email, with its own headers.
     is_mail: bool,
 }
 
 pub struct Mail {
     line: Vec<u8>,
-    /// O cabeçalho que está sendo lido, que pode ocupar várias linhas.
+    /// The header being read, which can take several lines.
     header: Vec<u8>,
     is_head: bool,
     part: Part,
     borders: Vec<Vec<u8>>,
-    /// O que já foi decifrado e ainda não saiu.
+    /// What has already been decoded and has not gone out yet.
     held: Vec<u8>,
-    /// Os bits que sobraram de um grupo do base64 que continua na linha seguinte.
+    /// The bits left over from a base64 group that continues on the next line.
     bits: (u32, u32),
     strip: Strip,
 }
@@ -64,7 +64,7 @@ fn lower(raw: &[u8]) -> String {
     String::from_utf8_lossy(raw).to_ascii_lowercase()
 }
 
-/// O valor de `name=` num cabeçalho, sem as aspas.
+/// The value of `name=` in a header, without the quotes.
 fn detail<'a>(value: &'a [u8], name: &str) -> Option<&'a [u8]> {
     let at = lower(value).find(&format!("{name}="))? + name.len() + 1;
     let rest = value.get(at..)?;
@@ -106,7 +106,7 @@ fn base64(raw: &[u8], bits: &mut (u32, u32), out: &mut Vec<u8>) {
     }
 }
 
-/// Devolve se a linha acabou. Com um `=` no fim, ela continua na seguinte.
+/// Returns whether the line ended. With an `=` at the end, it continues on the next.
 fn quoted(raw: &[u8], out: &mut Vec<u8>) -> bool {
     let mut at = 0;
     while let Some(byte) = raw.get(at) {
@@ -130,7 +130,7 @@ fn quoted(raw: &[u8], out: &mut Vec<u8>) -> bool {
     true
 }
 
-/// Escreve em UTF-8 o que estava em outro alfabeto.
+/// Writes in UTF-8 what was in another encoding.
 fn spell(raw: &[u8], is_utf8: bool, out: &mut Vec<u8>) {
     if is_utf8 || raw.is_ascii() || std::str::from_utf8(raw).is_ok() {
         out.extend(raw);
@@ -141,7 +141,7 @@ fn spell(raw: &[u8], is_utf8: bool, out: &mut Vec<u8>) {
     }
 }
 
-/// Um cabeçalho com as palavras `=?utf-8?B?...?=` decifradas.
+/// A header with the `=?utf-8?B?...?=` words decoded.
 fn decoded(mut raw: &[u8], out: &mut Vec<u8>) {
     while let Some(at) = memchr::memmem::find(raw, b"=?") {
         let word = &raw[at + 2..];
@@ -157,7 +157,7 @@ fn decoded(mut raw: &[u8], out: &mut Vec<u8>) {
             raw = word;
             continue;
         }
-        // Entre duas palavras dessas o espaço não conta.
+        // Between two of these words the space does not count.
         if !raw[..at].iter().all(u8::is_ascii_whitespace) {
             out.extend(&raw[..at]);
         }
@@ -198,7 +198,7 @@ impl Mail {
         self.line.extend(&piece[..piece.len().min(room)]);
     }
 
-    /// O que ainda faltava dizer quando o arquivo acabou.
+    /// What was still left to say when the file ended.
     pub fn end(&mut self, out: &mut Vec<u8>) {
         let line = std::mem::take(&mut self.line);
         self.read(&line, out);
@@ -303,7 +303,7 @@ impl Mail {
         self.flush(false, out);
     }
 
-    /// Solta o que já foi decifrado, menos uma letra que ainda esteja pela metade.
+    /// Lets go of what has already been decoded, except a character that is still half done.
     fn flush(&mut self, is_end: bool, out: &mut Vec<u8>) {
         let cut = if is_end { 0 } else { cut_letter(&self.held) };
         let rest = self.held.split_off(self.held.len() - cut);
@@ -339,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn email_simples_vira_texto() {
+    fn simple_email_becomes_text() {
         let raw = "Return-Path: <x@y>\r\nSubject: =?UTF-8?B?UmV1bmnDo28=?=\r\n =?utf-8?q?_de_mar=C3=A7o?=\r\nFrom: Ana <ana@exemplo.com>\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nSegue a a=C3=A7=C3=A3o que =\r\ncombinamos.\r\n";
         let out = text(raw);
         assert!(out.contains("Reunião de março\n"), "{out}");
@@ -349,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn cada_parte_e_lida_do_jeito_dela() {
+    fn each_part_is_read_its_own_way() {
         let raw = "Subject: contas\nContent-Type: multipart/mixed;\n boundary=\"divisa\"\n\nquem não conhece partes lê isto\n--divisa\nContent-Type: text/html; charset=iso-8859-1\nContent-Transfer-Encoding: quoted-printable\n\n<p>Aluguel de mar=E7o</p>\n--divisa\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: base64\n\nTm90YSBmaXNj\nYWw=\n--divisa\nContent-Type: image/png\nContent-Transfer-Encoding: base64\n\nc2VncmVkbw==\n--divisa\nContent-Type: message/rfc822\n\nSubject: dentro\n\noutro corpo\n--divisa--\n";
         let out = text(raw);
         for wanted in ["Aluguel de março", "Nota fiscal", "dentro", "outro corpo"] {
@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn email_quebrado_nao_derruba() {
+    fn broken_email_does_not_crash() {
         for odd in [
             "",
             ":",

@@ -1,4 +1,4 @@
-//! O que abre quando alguém remove o Snout na lista de aplicativos do Windows.
+//! What opens when someone removes Snout from the list of apps in Windows.
 
 use snout::hotkey;
 use snout::panel::{Page, Panel};
@@ -20,7 +20,7 @@ pub fn run() -> io::Result<()> {
             setup::close_all();
             let removed = setup::elevate(&setup::service_beside()?, "uninstall");
             if removed.is_err() {
-                // Continua instalado, e a tecla continua valendo.
+                // It is still installed, and the key still works.
                 hotkey::start(&setup::installed_program()?);
                 return removed;
             }

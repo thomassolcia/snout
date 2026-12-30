@@ -1,8 +1,8 @@
-//! FLAC e Ogg, com o Vorbis, o Opus e o Theora dentro.
+//! FLAC and Ogg, with Vorbis, Opus and Theora inside.
 
 use super::*;
 
-/// A lista de textos que os dois formatos usam, `NOME=valor`.
+/// The list of texts both formats use, `NOME=valor`.
 fn comments(raw: &[u8], tags: &mut Tags) -> Option<()> {
     let mut at = 4 + le32(raw, 0)? as usize;
     let count = le32(raw, at)?;
@@ -32,7 +32,7 @@ fn comments(raw: &[u8], tags: &mut Tags) -> Option<()> {
             _ => {}
         }
     }
-    // Quase ninguém escreve os dois. Quando há, o que a pessoa escreveu é o comentário.
+    // Hardly anyone writes both. When both are there, what the user wrote is the comment.
     tags.text(names::COMMENT, &about);
     Some(())
 }
@@ -65,10 +65,10 @@ fn about(raw: &[u8], tags: &mut Tags) -> Option<()> {
     Some(())
 }
 
-/// Uma das faixas de um Ogg.
+/// One of the streams of an Ogg.
 struct Stream {
     serial: u32,
-    /// O que já veio dos pacotes do começo, e onde cada um acaba.
+    /// What has already come from the first packets, and where each one ends.
     raw: Vec<u8>,
     ends: Vec<usize>,
 }
@@ -76,7 +76,7 @@ struct Stream {
 pub fn ogg<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()> {
     let mut streams: Vec<Stream> = Vec::new();
     let mut at = 0;
-    // O primeiro pacote de cada faixa diz o que ela é, e o segundo traz os textos.
+    // The first packet of each stream says what it is, and the second brings the texts.
     for _ in 0..PARTS {
         let head = from.some(at, 27 + 255);
         if !head.starts_with(b"OggS") {
@@ -119,7 +119,7 @@ pub fn ogg<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()> 
             .get(1)
             .and_then(|end| stream.raw.get(first.len()..*end));
         let second = second.unwrap_or_default();
-        // Quantas amostras já tinham passado no último pedaço desta faixa.
+        // How many samples had already gone by at the last piece of this stream.
         let last = || {
             let mut rest = &tail[..];
             while let Some(at) = memchr::memmem::rfind(rest, b"OggS") {
@@ -143,7 +143,7 @@ pub fn ogg<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()> 
         } else if let Some(raw) = first.strip_prefix(b"OpusHead") {
             let skip = u64::from(le16(raw, 2)?);
             tags.number(names::CHANNELS, *raw.get(1)?);
-            // Seja qual for a do som de antes, a do Opus é sempre esta.
+            // Whatever the rate of the earlier sound, Opus's is always this one.
             tags.number(names::SAMPLES, 48_000);
             tags.seconds(last().unwrap_or(0).saturating_sub(skip) as f64 / 48_000.0);
             comments(second.strip_prefix(b"OpusTags").unwrap_or_default(), tags);
@@ -191,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn flac_diz_tempo_e_artistas() {
+    fn flac_says_duration_and_artists() {
         let words = list(&[
             "TITLE=Construção",
             "artist=Chico",
@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn opus_conta_ate_o_ultimo_pedaco() {
+    fn opus_counts_up_to_the_last_piece() {
         let head = b"OpusHead\x01\x02\x38\x01\x80\xBB\0\0\0\0\0";
         let long = "x".repeat(700);
         let words = [

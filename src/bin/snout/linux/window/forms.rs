@@ -1,4 +1,4 @@
-//! As telas em que se escreve ou escolhe, e o que se faz com o que há nelas.
+//! The dialogs where something is typed or picked, and what is done with what is in them.
 
 use super::super::carry::{Clash, Job, Meter, Outcome, Reply};
 use super::super::dates::{self, Dates};
@@ -13,18 +13,18 @@ use snout::fold::folded;
 use snout::protocol::Alter;
 use std::path::PathBuf;
 
-/// O que está sendo copiado ou movido.
+/// What is being copied or moved.
 pub struct Carrying {
     meter: Arc<Meter>,
     is_move: bool,
 }
 
-/// A pasta pessoal, para o `~` e para começar a escolha de uma pasta.
+/// The home folder, for the `~` and to start the choice of a folder.
 fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
-/// Um caminho escrito à mão, contado a partir da raiz ou da pasta pessoal.
+/// A path typed by hand, counted from the root or from the home folder.
 fn typed_path(text: &str) -> PathBuf {
     let text = text.trim();
     match text.strip_prefix('~') {
@@ -35,18 +35,18 @@ fn typed_path(text: &str) -> PathBuf {
     }
 }
 
-/// Só vale a pasta que existe.
+/// Only a folder that exists counts.
 fn typed_folder(text: &str) -> Option<PathBuf> {
     let path = typed_path(text);
     (path.is_absolute() && path.is_dir()).then_some(path)
 }
 
-/// Só vale um arquivo numa pasta que existe.
+/// Only a file in a folder that exists counts.
 fn typed_file(text: &str) -> Option<PathBuf> {
     Some(typed_path(text)).filter(|path| export::suits(path))
 }
 
-/// O que serve de resposta a este pedido.
+/// What serves as the answer to this request.
 fn typed_for(errand: &Errand, text: &str) -> Option<PathBuf> {
     match errand {
         Errand::Save(_) => typed_file(text),
@@ -55,7 +55,7 @@ fn typed_for(errand: &Errand, text: &str) -> Option<PathBuf> {
     }
 }
 
-/// Quais programas têm o que se escreveu no nome, sem ligar para maiúsculas nem acentos.
+/// Which programs have what was typed in their name, ignoring case and accents.
 fn matching(all: &[Program], text: &str) -> Vec<usize> {
     let wanted = folded(text.trim().as_bytes());
     let has =
@@ -66,14 +66,14 @@ fn matching(all: &[Program], text: &str) -> Vec<usize> {
 }
 
 impl Window {
-    /// Se o teclado está num campo de uma tela aberta.
+    /// Whether the keyboard is in a field of an open dialog.
     pub(super) fn is_in_form(&self) -> bool {
         self.panel
             .as_ref()
             .is_some_and(|panel| panel.pen().is_some())
     }
 
-    /// Abre uma tela, com o teclado no primeiro campo dela ou, sem nenhum, na lista.
+    /// Opens a dialog, with the keyboard on its first field or, with none, on the list.
     pub(super) fn show_form(&mut self, form: Form) {
         self.show_panel(Panel::form(form));
         self.check_form();
@@ -85,7 +85,7 @@ impl Window {
         self.slide_field();
     }
 
-    /// Alguma coisa mudou no que está escrito ou marcado.
+    /// Something changed in what is typed or checked.
     pub(super) fn check_form(&mut self) {
         self.recheck = None;
         let Some(form) = self.panel.as_mut().and_then(Panel::as_form_mut) else {
@@ -97,7 +97,7 @@ impl Window {
                 let path = typed_file(form.text(0));
                 form.can = path.is_some();
                 let line = match path {
-                    // Quem escreve o nome aqui não passou por nenhuma tela que avisasse disso.
+                    // Whoever types the name here didn't go through any dialog that would warn about that.
                     Some(path) if path.exists() => t.export_over,
                     None if !is_empty => t.export_wrong,
                     _ => "",
@@ -108,7 +108,7 @@ impl Window {
                 let (t, written) = (text(), form.text(0));
                 let can = typed_for(errand, written).is_some();
                 let (is_ended, line) = match errand {
-                    // Quem ainda está numa pasta só não acabou de escrever.
+                    // Whoever is still on a folder just hasn't finished typing.
                     Errand::List => (!typed_path(written).is_dir(), t.list_missing),
                     _ => (true, t.folder_wrong),
                 };
@@ -133,7 +133,7 @@ impl Window {
                     }
                 };
                 let items: Vec<Item> = found.iter().map(item).collect();
-                // Quem escreve quer o primeiro dos que sobraram.
+                // Whoever is typing wants the first of those that are left.
                 if items != form.list.items {
                     (form.list.at, form.list.top) = (None, 0);
                     form.list.fill(items);
@@ -163,7 +163,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Um botão, uma caixa ou o Enter de uma tela aberta.
+    /// A button, a checkbox or Enter in an open dialog.
     pub(super) fn answer_form(&mut self, answer: Answer) {
         let Some(form) = self.panel.as_mut().and_then(Panel::as_form_mut) else {
             return;
@@ -188,11 +188,11 @@ impl Window {
             Answer::Unset => self.unset_shortcut(),
             Answer::Restore => self.restore_shortcut(),
             Answer::Give => {
-                // O que está na tela pode ser de antes da última letra, e uma pasta pode ter sumido desde então.
+                // What is on screen may be from before the last letter, and a folder may have vanished since.
                 if self.recheck.is_some() || matches!(form.purpose, Purpose::Into(_)) {
                     self.check_form();
                 }
-                // Esta continua aberta, para a pessoa ver mais de um.
+                // This one stays open, so the user can see more than one.
                 if self.is_latest() {
                     return self.reveal_news();
                 }
@@ -258,7 +258,7 @@ impl Window {
         }
     }
 
-    /// As teclas de uma tela com campos. Devolve se a tecla era para ela.
+    /// The keys of a dialog with fields. Returns whether the key was meant for it.
     pub(super) fn key_in_form(&mut self, key: &Pressed) -> bool {
         let is_latest = self.is_latest();
         if is_latest && self.key_in_latest(key) {
@@ -268,7 +268,7 @@ impl Window {
             return true;
         }
         if self.panel.as_ref().is_some_and(Panel::is_options) {
-            // O resto é como num aviso: o Tab anda, e o Enter e o espaço apertam.
+            // The rest is as in a message box: Tab moves, and Enter and space press.
             return self.key_in_options(key);
         }
         let page = self.panel.as_ref().and_then(Panel::as_form);
@@ -292,7 +292,7 @@ impl Window {
             sym::DOWN => 1,
             sym::PAGE_UP => -page,
             sym::PAGE_DOWN => page,
-            // Num campo estas andam pelo texto.
+            // In a field these move through the text.
             sym::HOME if !is_writing => isize::MIN / 2,
             sym::END if !is_writing => isize::MAX / 2,
             _ => 0,
@@ -343,7 +343,7 @@ impl Window {
         true
     }
 
-    /// O botão do mouse desceu num campo ou na lista de uma tela aberta.
+    /// The mouse button went down on a field or on the list of an open dialog.
     pub(super) fn press_in_form(&mut self, at: usize, count: u32) {
         let (x, y) = self.mouse;
         let Some(panel) = &mut self.panel else { return };
@@ -365,7 +365,7 @@ impl Window {
                 let line = panel.line_at(y);
                 if let (Some(line), Some(form)) = (line, panel.as_form_mut()) {
                     form.list.point(line);
-                    // Só onde escolher uma linha é a resposta. Uma com caixa muda no primeiro clique.
+                    // Only where picking a line is the answer. One with a checkbox changes on the first click.
                     let is_answer = match form.purpose {
                         Purpose::Columns(_) => true,
                         Purpose::With { .. }
@@ -387,7 +387,7 @@ impl Window {
         }
     }
 
-    /// Outra linha da lista foi escolhida.
+    /// Another line of the list was picked.
     fn pick_line(&mut self) {
         if self.is_shortcuts() {
             return self.pick_shortcut();
@@ -405,7 +405,7 @@ impl Window {
         }
     }
 
-    // Abrir com, e as datas.
+    // Open with, and the dates.
 
     pub(super) fn ask_program(&mut self, row: &Row) {
         let t = text();
@@ -438,7 +438,7 @@ impl Window {
 
     pub(super) fn ask_dates(&mut self, rows: Vec<Row>) {
         let t = text();
-        // Com vários, cada um tem as suas, e os campos começam em branco.
+        // With several, each one has its own, and the fields start out blank.
         let (who, before) = match &rows[..] {
             [row] => (line::shown(&row.name), dates::read(row).unwrap_or_default()),
             rows => {
@@ -486,9 +486,9 @@ impl Window {
         }
     }
 
-    // Copiar e mover.
+    // Copy and move.
 
-    /// Pergunta a pasta a quem o sistema tem para isso.
+    /// Asks for the folder through whatever the system has for that.
     pub(super) fn ask_folder(&mut self, errand: Errand) {
         let (title, label) = errand.words();
         let start = self.first_folder(&errand);
@@ -499,7 +499,7 @@ impl Window {
         left.into_iter().for_each(|told| self.hear(told));
     }
 
-    /// Onde a escolha começa: na pasta da vez anterior, se ela ainda existir.
+    /// Where the choice starts: in the folder from the last time, if it still exists.
     fn first_folder(&self, errand: &Errand) -> PathBuf {
         let last = match errand {
             Errand::Save(_) | Errand::List => &self.list_folder,
@@ -509,7 +509,7 @@ impl Window {
         last.unwrap_or_else(home)
     }
 
-    /// Ninguém pergunta por nós, e então o caminho é escrito aqui.
+    /// Nobody asks on our behalf, so the path is typed here.
     pub(super) fn type_folder(&mut self, errand: Errand) {
         let t = text();
         let (title, label) = errand.words();
@@ -581,7 +581,7 @@ impl Window {
         }
     }
 
-    /// Quanto já foi, para o rodapé.
+    /// How much has been done, for the status bar.
     pub(super) fn progress(&self) -> Option<String> {
         let (t, now) = (text(), self.carrying.as_ref()?);
         let what = t.carrying[usize::from(now.is_move)];
@@ -594,7 +594,7 @@ impl Window {
         Some(format!("{what} {part}"))
     }
 
-    /// Como terminou, ou o que falta decidir.
+    /// How it ended, or what is left to decide.
     pub(super) fn carried(&mut self, reply: Reply) {
         self.carrying = None;
         self.is_dirty = true;
@@ -612,7 +612,7 @@ impl Window {
         if out.is_nothing {
             return self.tell(t.nothing_to_move, t.nothing_to_move_body);
         }
-        // Até o que foi pela metade mudou a pasta.
+        // Even what was left half done changed the folder.
         self.client.hurry();
         if out.is_stopped {
             self.say(t.halted[at].to_owned());

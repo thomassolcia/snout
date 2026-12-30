@@ -1,6 +1,6 @@
-//! A barra de menus nas nossas cores.
+//! The menu bar in our colors.
 //!
-//! O Windows não tem barra de menus escura para programas comuns. O teclado e os leitores de tela continuam com ele, e só o desenho é nosso, por três avisos que ele manda e não documenta. Se um dia sumirem, a barra volta a ser a clara de sempre e nada mais muda.
+//! Windows has no dark menu bar for ordinary programs. The keyboard and screen readers stay with it, and only the drawing is ours, through three notices it sends and does not document. If they disappear one day, the bar goes back to being the usual light one and nothing else changes.
 
 use super::App;
 use snout::design::ROUND_SMALL;
@@ -35,7 +35,7 @@ struct Title {
     place: i32,
 }
 
-/// Cor de um título, conforme o que está acontecendo com ele: fundo e texto.
+/// Color of a title, according to what is happening to it: background and text.
 fn colors(p: &Palette, state: u32) -> (u32, u32) {
     if state & ODS_SELECTED != 0 {
         (p.chosen, p.on_chosen)
@@ -50,13 +50,13 @@ fn colors(p: &Palette, state: u32) -> (u32, u32) {
 
 impl App {
     /// # Safety
-    /// `l` precisa ter vindo no aviso `DRAW_BAR`.
+    /// `l` must have come in the `DRAW_BAR` notice.
     pub unsafe fn draw_bar(&self, l: LPARAM) -> Option<LRESULT> {
         let p = self.palette.get();
         if p.is_system {
             return None;
         }
-        // SAFETY: neste aviso `l` aponta para um `Bar`, e as estruturas só são preenchidas.
+        // SAFETY: in this notice `l` points to a `Bar`, and the structures are only filled in.
         unsafe {
             let bar = &*(l as *const Bar);
             let mut info = MENUBARINFO {
@@ -77,13 +77,13 @@ impl App {
     }
 
     /// # Safety
-    /// `l` precisa ter vindo no aviso `DRAW_TITLE`.
+    /// `l` must have come in the `DRAW_TITLE` notice.
     pub unsafe fn draw_title(&self, l: LPARAM) -> Option<LRESULT> {
         let p = self.palette.get();
         if p.is_system {
             return None;
         }
-        // SAFETY: neste aviso `l` aponta para um `Title`, e o buffer do texto tem o tamanho informado.
+        // SAFETY: in this notice `l` points to a `Title`, and the text buffer has the size given.
         unsafe {
             let title = &*(l as *const Title);
             let mut label = [0u16; 64];
@@ -111,7 +111,7 @@ impl App {
             }
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(dc, front);
-            // O risco embaixo da letra só aparece para quem apertou Alt.
+            // The line under the letter only shows for someone who pressed Alt.
             let hide = if state & ODS_NOACCEL != 0 {
                 DT_HIDEPREFIX
             } else {
@@ -123,7 +123,7 @@ impl App {
         Some(0)
     }
 
-    /// Entre a barra e o resto da janela o Windows deixa um risco claro.
+    /// Between the bar and the rest of the window Windows leaves a light line.
     pub fn cover_line(&self) {
         let p = self.palette.get();
         if p.is_system {
@@ -131,7 +131,7 @@ impl App {
         }
         let mut area = super::client_area(self.window);
         let mut outer = RECT::default();
-        // SAFETY: as estruturas só são preenchidas, um RECT é o mesmo que dois POINT, e a folha é devolvida na mesma chamada.
+        // SAFETY: the structures are only filled in, a RECT is the same as two POINTs, and the device context is released in the same call.
         unsafe {
             let points = (&raw mut area).cast::<POINT>();
             MapWindowPoints(self.window, std::ptr::null_mut(), points, 2);
@@ -145,7 +145,7 @@ impl App {
         }
     }
 
-    /// Onde as duas barras de rolagem de uma lista se encontram, o Windows deixa um quadrado claro mesmo no tema escuro.
+    /// Where the two scroll bars of a list meet, Windows leaves a light square even in the dark theme.
     pub fn cover_corner(&self, list: HWND) {
         let p = self.palette.get();
         if p.is_system {
@@ -153,7 +153,7 @@ impl App {
         }
         let mut inner = super::client_area(list);
         let mut outer = RECT::default();
-        // SAFETY: como na função acima.
+        // SAFETY: as in the function above.
         unsafe {
             let points = (&raw mut inner).cast::<POINT>();
             MapWindowPoints(list, std::ptr::null_mut(), points, 2);
@@ -169,7 +169,7 @@ impl App {
     }
 }
 
-/// O que sobra embaixo e à direita do conteúdo de uma lista, quando as duas barras de rolagem estão à mostra.
+/// What is left below and to the right of the content of a list, when both scroll bars are showing.
 fn corner(outer: &RECT, inner: &RECT) -> Option<RECT> {
     (inner.right < outer.right && inner.bottom < outer.bottom).then_some(RECT {
         left: inner.right,
@@ -178,7 +178,7 @@ fn corner(outer: &RECT, inner: &RECT) -> Option<RECT> {
     })
 }
 
-/// O número da versão que o Windows mostra não serve para saber se os avisos existem, então o jeito é conferir a forma deles.
+/// The version number Windows reports is no use for knowing whether the notices exist, so the way is to check their shape.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,7 +186,7 @@ mod tests {
     use snout::theme::{DARK, LIGHT};
 
     #[test]
-    fn canto_so_existe_com_as_duas_barras() {
+    fn corner_only_exists_with_both_bars() {
         let area = |right, bottom| RECT {
             left: 10,
             top: 20,
@@ -203,14 +203,14 @@ mod tests {
     }
 
     #[test]
-    fn estruturas_tem_a_forma_que_o_windows_manda() {
+    fn structures_have_the_shape_windows_sends() {
         assert_eq!(size_of::<DRAWITEMSTRUCT>(), 64);
         assert_eq!(std::mem::offset_of!(Title, bar), 64);
         assert_eq!(std::mem::offset_of!(Title, place), 88);
     }
 
     #[test]
-    fn titulo_aberto_e_titulo_sob_o_mouse_se_destacam() {
+    fn open_title_and_title_under_the_mouse_stand_out() {
         for p in [DARK, LIGHT] {
             let (normal, hot) = (colors(&p, 0), colors(&p, ODS_HOTLIGHT));
             let open = colors(&p, ODS_SELECTED | ODS_HOTLIGHT);
@@ -220,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn texto_do_titulo_cabe_no_buffer() {
+    fn title_text_fits_in_the_buffer() {
         for title in snout::text::text().bar {
             assert!(wide(title).len() < 64);
         }

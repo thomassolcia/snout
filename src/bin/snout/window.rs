@@ -1,8 +1,8 @@
-//! A janela: um campo de busca, a lista e uma linha de situação, todos controles do próprio Windows.
+//! The window: a search field, the list and a status line, all of them Windows's own controls.
 //!
-//! A lista é virtual. O controle só sabe quantas linhas existem e pergunta o texto das que estão na tela, então a janela guarda no máximo algumas centenas delas, seja qual for o tamanho do resultado.
+//! The list is virtual. The control only knows how many rows there are and asks for the text of the ones on screen, so the window keeps at most a few hundred of them, whatever the size of the result.
 //!
-//! Os controles cuidam do teclado, da rolagem e dos leitores de tela. O desenho é nosso, porque o deles não tem tema escuro nem sabe grifar um pedaço do nome.
+//! The controls take care of the keyboard, the scrolling and the screen readers. The drawing is ours, because theirs has no dark theme and cannot highlight part of a name.
 
 mod bar;
 mod branches;
@@ -126,28 +126,28 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::{BOOL, w};
 
-/// Chegou resultado novo da thread que fala com o serviço.
+/// A new result arrived from the thread that talks to the service.
 const ARRIVED: u32 = WM_APP + 1;
-/// A escolha mudou, e todos os avisos dessa mudança já passaram.
+/// The selection changed, and all the notices of that change have passed.
 const SETTLE: u32 = WM_APP + 3;
-/// A leitura dos arquivos andou.
+/// The reading of the files moved on.
 const SIFTED: u32 = WM_APP + 20;
-/// O relógio que manda ler o que mudou desde a última leitura, o descanso mínimo entre as duas, em milissegundos, e quantas vezes o custo da última ele precisa ter.
+/// The timer that has what changed since the last reading read, the minimum rest between the two, in milliseconds, and how many times the cost of the last one it needs to be.
 const FRESH: usize = 20;
 const FRESH_AFTER: u32 = 5000;
 const FRESH_COST: u32 = 20;
-/// Quanto a lista espera pelas linhas ao rolar. Passou disso, elas aparecem em branco e são preenchidas quando chegarem.
+/// How long the list waits for the rows when scrolling. Past that, they show up blank and are filled in when they arrive.
 const PATIENCE: Duration = Duration::from_millis(50);
-/// O relógio que devolve o rodapé à contagem dos itens, e quanto um aviso fica nele, em milissegundos.
+/// The timer that takes the status bar back to the item count, and how long a message stays there, in milliseconds.
 const QUIET: usize = 1;
 const SAID_FOR: u32 = 5000;
-/// O relógio das pastas de rede, e de quanto em quanto tempo uma rodada começa.
+/// The timer of the network folders, and how often a round starts.
 const AGAIN: usize = 3;
 const ROUND_AFTER: u32 = 60_000;
-/// Uma leitura leva tempo, e o descanso dela só conta do fim. Se fosse igual ao do relógio, cada rodada chegaria um instante antes da hora e não leria nada.
+/// A reading takes time, and its rest only counts from the end. If it were equal to the timer's, each round would arrive an instant early and read nothing.
 const _: () = assert!(SHARED_REST.as_millis() + 5_000 <= ROUND_AFTER as u128);
 
-/// Como a janela aparece para quem nunca a abriu.
+/// How the window appears to someone who has never opened it.
 const FIRST: Settings = Settings {
     shown: settings::FIRST_SHOWN,
     widths: settings::WIDTHS,
@@ -164,10 +164,10 @@ const FIRST: Settings = Settings {
     manners: Manners::NONE,
 };
 
-/// O lugar da letra da lista entre as outras. É a única que muda com o zoom.
+/// The place of the list font among the others. It is the only one that changes with zoom.
 const LISTED: usize = 4;
 
-/// Onde começa a barra de filtros, e onde começa a lista com ela à mostra.
+/// Where the filter bar starts, and where the list starts with the bar showing.
 const UNDER_FIELD: i32 = TIGHT + FIELD + SMALL;
 const UNDER_FILTERS: i32 = UNDER_FIELD + ROW + SMALL;
 
@@ -179,120 +179,120 @@ struct App {
     filters: [HWND; filters::COUNT + 1],
     client: Client,
     view: RefCell<Arc<View>>,
-    /// Número da busca mais recente. Enquanto o resultado dela não chega, a lista mostra a anterior.
+    /// Number of the most recent search. Until its result arrives, the list shows the previous one.
     serial: Cell<u64>,
     order: Cell<(Order, bool)>,
-    /// O tipo de arquivo mostrado. `None` mostra todos.
+    /// The file type shown. `None` shows all.
     kind: Cell<Option<Kind>>,
-    /// Os jeitos de comparar ligados na aba da frente.
+    /// The ways of comparing turned on in the front tab.
     manners: Cell<Manners>,
     columns: RefCell<Vec<Column>>,
-    /// As que a pessoa escolheu entre as propriedades dos arquivos, à direita das outras, e a que ordena a lista no lugar de `order`.
+    /// The ones the user chose among the file properties, to the right of the others, and the one that sorts the list instead of `order`.
     extras: RefCell<Vec<Extra>>,
     extra_order: RefCell<extra_columns::Order>,
     gather: Gather,
-    /// Largura de cada coluna numa tela a 100%, também das que não estão aparecendo.
+    /// Width of each column on a screen at 100%, also of the ones that are not showing.
     widths: Cell<[i32; settings::COLUMNS]>,
     has_filters: Cell<bool>,
     pane: Pane,
     is_on_top: Cell<bool>,
-    /// A mensagem que está sendo atendida veio do mouse.
+    /// The message being handled came from the mouse.
     by_mouse: Cell<bool>,
-    /// O item cujo nome está sendo editado.
+    /// The item whose name is being edited.
     renaming: RefCell<Option<(u32, Row)>>,
-    /// O item escolhido acabou de ser renomeado aqui, e a lista com o nome novo ainda não chegou.
+    /// The selected item has just been renamed here, and the list with the new name has not arrived yet.
     renamed: Cell<bool>,
-    /// Enquanto o menu do botão direito está aberto: os itens dele, o submenu do Windows e o que o Explorer pôs lá.
+    /// While the right-click menu is open: its items, the Windows submenu and what Explorer put there.
     menu_rows: RefCell<Option<Rc<[Row]>>>,
     more: Cell<HMENU>,
-    /// O menu que acabou de abrir, e o fundo de todos eles.
+    /// The menu that has just opened, and the background of all of them.
     opening: Cell<HMENU>,
     menu_back: Cell<HBRUSH>,
     shell: RefCell<Option<Rc<ShellMenu>>>,
-    /// O que está escolhido, nas posições da lista que está na tela.
+    /// What is selected, in the positions of the list on screen.
     selection: RefCell<Selection>,
-    /// O número que o cliente deu a esta escolha. Zero antes da primeira de cada busca.
+    /// The number the client gave this selection. Zero before the first one of each search.
     revision: Cell<u64>,
     look: Cell<Look>,
-    /// Zerado enquanto a lista está nos detalhes.
+    /// Zeroed while the list is in details.
     cells: Cell<Cells>,
-    /// A imagem vazia que dá ao controle o tamanho de cada item da grade.
+    /// The empty image that gives the control the size of each item of the grid.
     blank: Cell<HIMAGELIST>,
     thumbs: RefCell<Option<Thumbs<Image>>>,
     icons_large: RefCell<Icons>,
-    /// Alguém de fora quer saber o texto de um item da grade. Nas contas do próprio controle ele fica vazio, senão a área do item cresceria com o nome.
+    /// Someone outside wants to know the text of a grid item. In the control's own math it stays empty, otherwise the area of the item would grow with the name.
     is_telling: Cell<bool>,
-    /// O quanto a roda do mouse já andou com o Ctrl apertado.
+    /// How far the mouse wheel has already turned with Ctrl held.
     wheel: Cell<i32>,
-    /// Quem está mexendo na escolha é o programa, e não a pessoa.
+    /// The one touching the selection is the program, and not the user.
     applying: Cell<bool>,
-    /// A escolha mudou e o serviço ainda não foi avisado.
+    /// The selection changed and the service has not been told yet.
     unsettled: Cell<bool>,
-    /// O item, quando há um só, e não apenas a posição: a lista muda sozinha, e abrir o que passou a ocupar o lugar seria um desastre.
+    /// The item, when there is only one, and not just the position: the list changes on its own, and opening whatever took its place would be a disaster.
     only: RefCell<Option<(u32, Row)>>,
-    /// Alguém já escolheu um item nesta busca. Se ele sumir do disco, Enter não pode cair no primeiro da lista.
+    /// Someone has already selected an item in this search. If it vanishes from the disk, Enter cannot fall on the first of the list.
     picked: Cell<bool>,
-    /// O que está escrito no rodapé.
+    /// What is written in the status bar.
     noted: RefCell<String>,
-    /// O rodapé está com um aviso no lugar da contagem.
+    /// The status bar has a message in place of the count.
     is_saying: Cell<bool>,
-    /// Se há uma exportação lendo colunas, e se já foi pedido que ela pare.
+    /// Whether an export is reading columns, and whether it has already been asked to stop.
     export_state: Cell<Option<bool>>,
-    /// Alguma linha foi desenhada em branco porque ainda não tinha chegado.
+    /// Some row was drawn blank because it had not arrived yet.
     has_blank: Cell<bool>,
-    /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
+    /// The text of the most recent search and, already split, the terms of the one on screen. They are what say what to highlight.
     asked: RefCell<String>,
-    /// Se a janela é a de uma lista guardada, e não a do computador.
+    /// Whether the window is that of a saved list, and not of the computer.
     shelf: Option<Shown>,
     typing: Rc<Field>,
-    /// O campo em que o menu de texto está aberto.
+    /// The field on which the text menu is open.
     writing: Cell<HWND>,
     query: RefCell<Query>,
-    /// A busca dividida entre o que o serviço responde e o que depende de abrir os arquivos, e quem está abrindo.
+    /// The search split between what the service answers and what depends on opening the files, and who is opening them.
     parts: RefCell<Parts>,
     sift: RefCell<Option<Sift>>,
-    /// O relógio que manda ler as novidades já está correndo.
+    /// The timer that has the news read is already running.
     is_due: Cell<bool>,
-    /// O caminho até a busca atual, para saber quais valem guardar.
+    /// The path up to the current search, to know which ones are worth saving.
     trail: RefCell<Trail>,
     keeps_history: Cell<bool>,
-    /// O submenu com as buscas guardadas, que só é preenchido quando abre.
+    /// The submenu with the saved searches, which is only filled when it opens.
     past: Cell<HMENU>,
-    /// Se a busca atual está nos favoritos. `None` quando não há busca nem filtro.
+    /// Whether the current search is in the favorites. `None` when there is neither search nor filter.
     star: Cell<Option<bool>>,
-    /// O menu dos favoritos, que também só é preenchido quando abre.
+    /// The favorites menu, which is also only filled when it opens.
     stars: Cell<HMENU>,
-    /// O último favorito que saiu.
+    /// The last favorite that left.
     lost: RefCell<Option<Lost>>,
-    /// As pastas que não aparecem nos resultados.
+    /// The folders that do not show up in the results.
     without: RefCell<Vec<String>>,
-    /// As pastas de rede, e se elas estão sendo relidas de tempos em tempos.
+    /// The network folders, and whether they are being read again from time to time.
     rounds: Rounds,
     is_watching: Cell<bool>,
-    /// O processo que está perguntando por uma pasta, ou zero, e o que ele respondeu.
+    /// The process that is asking for a folder, or zero, and what it answered.
     asking: Cell<u32>,
     answer: RefCell<Option<PathBuf>>,
     palette: Cell<Palette>,
-    /// A lista de ícones do sistema e a posição de cada extensão nela.
+    /// The system icon list and the position of each extension in it.
     images: Cell<HIMAGELIST>,
     icons: RefCell<HashMap<Vec<u8>, i32>>,
-    /// Uma imagem vazia. A altura dela é o que dá a altura das linhas, e a largura guarda o lugar do ícone.
+    /// An empty image. Its height is what gives the height of the rows, and its width reserves the place of the icon.
     spacer: Cell<HIMAGELIST>,
     badges: Cell<[HICON; 2]>,
-    /// A comum, a do campo de busca, a dos símbolos, a das setas e a da lista.
+    /// The regular one, the one of the search field, the one of the symbols, the one of the arrows and the one of the list.
     fonts: Cell<[HFONT; 5]>,
-    /// A parte do campo que está sob o mouse, quando é um botão.
+    /// The part of the field that is under the mouse, when it is a button.
     hot: Cell<Spot>,
     is_past_open: Cell<bool>,
     dpi: Cell<u32>,
     tastes: Cell<Tastes>,
-    /// O lugar da janela antes de ela tomar a tela toda. `None` fora da tela cheia.
+    /// The place of the window before it took the whole screen. `None` outside full screen.
     before: Cell<Option<WINDOWPLACEMENT>>,
-    /// A barra de menus de quem não a quer à mostra, até o Alt chamar.
+    /// The menu bar of someone who does not want it showing, until Alt calls it.
     spare_bar: Cell<HMENU>,
-    /// O número da última busca sem nada escrito, para quem só quer ver a lista depois de escrever.
+    /// The number of the last search with nothing typed, for whoever only wants to see the list after typing.
     unseen: Cell<u64>,
-    /// Quem está abrindo a edição do nome é o comando, e não um clique.
+    /// The one opening the name edit is the command, and not a click.
     renames: Cell<bool>,
     keys: RefCell<Keys>,
     tabs: Tabs,
@@ -301,32 +301,32 @@ struct App {
 }
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
-    // SAFETY: quem chama passa uma mensagem cujos parâmetros valem durante a chamada.
+    // SAFETY: the caller passes a message whose parameters are valid during the call.
     unsafe { SendMessageW(window, message, w, l) }
 }
 
 fn repaint(window: HWND) {
-    // SAFETY: a janela é nossa, e o retângulo nulo quer dizer ela toda.
+    // SAFETY: the window is ours, and the null rectangle means all of it.
     unsafe { InvalidateRect(window, std::ptr::null(), 0) };
 }
 
 fn warn_if(has_failed: bool) {
     if has_failed {
-        // SAFETY: a chamada só toca um som.
+        // SAFETY: the call only plays a sound.
         unsafe { MessageBeep(MB_ICONWARNING) };
     }
 }
 
 fn is_down(key: VIRTUAL_KEY) -> bool {
-    // SAFETY: a chamada só consulta o teclado.
+    // SAFETY: the call only queries the keyboard.
     unsafe { GetKeyState(key as i32) < 0 }
 }
 
-/// O que muda numa janela que mostra uma lista guardada.
+/// What changes in a window that shows a saved list.
 struct Shown {
     pipe: String,
     name: String,
-    /// De quando ela é, para o rodapé.
+    /// When it is from, for the status bar.
     about: String,
 }
 
@@ -346,15 +346,15 @@ impl Shown {
     }
 }
 
-/// As janelas abertas a partir de outra, cada uma na thread dela.
+/// The windows opened from another one, each on its own thread.
 static OTHERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
-/// Abre a primeira janela, ou entrega o pedido à que já estiver aberta, e só volta quando a última fechar.
+/// Opens the first window, or hands the request to the one already open, and only returns when the last one closes.
 pub fn run(start: Start) -> io::Result<()> {
     if start.hand_over() {
         return Ok(());
     }
-    // Quem espera a tecla pode ter sido fechado por uma atualização. Em outra thread, para não atrasar a janela.
+    // The one waiting for the key may have been closed by an update. On another thread, so as not to delay the window.
     std::thread::spawn(|| {
         std::env::current_exe().map(|program| {
             hotkey::start(&program);
@@ -363,7 +363,7 @@ pub fn run(start: Start) -> io::Result<()> {
     });
     let result = open(start, None);
     loop {
-        // Uma delas pode abrir mais uma enquanto se espera, e por isso a lista não fica presa durante a espera.
+        // One of them may open one more while we wait, and that is why the list is not kept locked during the wait.
         let other = OTHERS.lock().unwrap().pop();
         let Some(other) = other else { break };
         _ = other.join();
@@ -372,7 +372,7 @@ pub fn run(start: Start) -> io::Result<()> {
     result
 }
 
-/// Mostra uma lista guardada numa janela só dela. Quem responde às buscas é outro processo, que vai embora quando a janela fecha.
+/// Shows a saved list in a window of its own. Another process answers the searches, and it goes away when the window closes.
 pub fn show_list(path: &Path, start: Start) -> io::Result<()> {
     let list = std::env::current_exe()
         .and_then(|program| Lent::open(&program.with_file_name("snout-cli.exe"), path));
@@ -396,11 +396,11 @@ pub fn show_list(path: &Path, start: Start) -> io::Result<()> {
     }
 }
 
-/// Se há outra janela de busca além desta.
+/// Whether there is another search window besides this one.
 fn has_sisters(window: HWND) -> bool {
     let mut other = std::ptr::null_mut();
     loop {
-        // SAFETY: a classe é constante, e a janela anterior nula quer dizer começar do início.
+        // SAFETY: the class is constant, and the null previous window means starting from the beginning.
         other = unsafe { FindWindowExW(std::ptr::null_mut(), other, WINDOW, std::ptr::null()) };
         if other.is_null() || other != window {
             return !other.is_null();
@@ -408,19 +408,19 @@ fn has_sisters(window: HWND) -> bool {
     }
 }
 
-/// Abre o Snout de novo, com este pedido e com licença para ficar na frente.
+/// Opens Snout again, with this request and with permission to come to the front.
 fn open_program(arguments: &str) -> io::Result<()> {
     let child = Process::start(&std::env::current_exe()?, arguments)?;
-    // SAFETY: a chamada só recebe o número do processo.
+    // SAFETY: the call only takes the process number.
     unsafe { AllowSetForegroundWindow(child.id) };
     Ok(())
 }
 
-/// Abre mais uma janela neste mesmo processo.
+/// Opens one more window in this same process.
 fn open_another(start: Start) {
     let window = std::thread::spawn(|| {
         warn_if(open(start, None).is_err());
-        // Com outra janela aberta o processo continua, e o que era desta não precisa continuar com ele.
+        // With another window open the process continues, and what belonged to this one does not need to continue with it.
         snout::memory::give_back();
     });
     let mut others = OTHERS.lock().unwrap();
@@ -428,7 +428,7 @@ fn open_another(start: Start) {
     others.push(window);
 }
 
-/// Onde pôr uma janela para ela não cobrir a que está na frente: um passo para baixo e para o lado ou, sem lugar na tela, de volta ao canto.
+/// Where to put a window so that it does not cover the one in front: a step down and to the side or, with no room on screen, back to the corner.
 fn cascade(front: RECT, step: i32, screen: RECT) -> [i32; 4] {
     let (wide, tall) = (front.right - front.left, front.bottom - front.top);
     let (mut left, mut top) = (front.left + step, front.top + step);
@@ -441,7 +441,7 @@ fn cascade(front: RECT, step: i32, screen: RECT) -> [i32; 4] {
     [left, top, left + wide, top + tall]
 }
 
-/// O lugar da próxima janela, se já houver uma.
+/// The place of the next window, if there is already one.
 fn beside_front() -> Option<[i32; 4]> {
     let mut now = WINDOWPLACEMENT {
         length: size_of::<WINDOWPLACEMENT>() as u32,
@@ -451,7 +451,7 @@ fn beside_front() -> Option<[i32; 4]> {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    // SAFETY: a classe é constante e as estruturas têm o tamanho informado. Uma janela que feche no meio só faz as chamadas falharem.
+    // SAFETY: the class is constant and the structures have the size given. A window that closes in the middle only makes the calls fail.
     unsafe {
         let front = FindWindowW(WINDOW, std::ptr::null());
         let monitor = MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST);
@@ -461,20 +461,20 @@ fn beside_front() -> Option<[i32; 4]> {
         let step = (EDGE + SMALL) * dpi_of(front) as i32 / 96;
         let mut area = now.rcNormalPosition;
         if GetWindowLongW(front, GWL_STYLE) as u32 & WS_THICKFRAME == 0 {
-            // A da frente está na tela cheia, e o lugar que ela tinha antes é o que ficou guardado.
+            // The front one is in full screen, and the place it had before is the one that was saved.
             area = Settings::area(Settings::load(SETTINGS)?.place?);
         }
         Some(cascade(area, step, screen.rcWork))
     }
 }
 
-/// Uma janela, do começo ao fim. Tudo o que é dela fica nesta thread e sai da memória quando ela fecha.
+/// A window, from start to finish. Everything of its own stays on this thread and leaves memory when it closes.
 fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
     let place = beside_front();
-    // SAFETY: chamadas comuns da interface do Windows, todas nesta thread. Os textos de `w!` são constantes.
+    // SAFETY: ordinary calls of the Windows interface, all on this thread. The `w!` texts are constants.
     unsafe {
         theme::follow_in_menus();
-        // Também vale para a lista de ícones do sistema.
+        // It also applies to the system icon list.
         shell::start();
         let controls = INITCOMMONCONTROLSEX {
             dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -491,7 +491,7 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
             lpszClassName: if shelf.is_some() { LIST_WINDOW } else { WINDOW },
             ..Default::default()
         };
-        // Da segunda janela em diante a classe já existe, e se faltar de verdade quem reclama é a linha seguinte.
+        // From the second window on the class already exists, and if it is really missing the next line is the one that complains.
         RegisterClassExW(&class);
         let window = CreateWindowExW(
             0,
@@ -526,7 +526,7 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
                 std::ptr::null(),
             )
         };
-        // Um rótulo sem tamanho: ninguém vê, mas é dele que o leitor de tela tira o nome do campo.
+        // A label with no size: no one sees it, but it is where the screen reader takes the name of the field from.
         let hint = match &shelf {
             Some(shelf) => text().list_hint.replace('*', &shelf.name),
             None => text().hint.to_owned(),
@@ -556,7 +556,7 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
             (saved.place, saved.is_maximized) = (place, false);
         }
         let pipe = shelf.as_ref().map_or(PIPE, |shelf| &shelf.pipe).to_owned();
-        // As pastas de rede e as que ficam de fora são do computador, e uma lista mostra tudo o que há nela.
+        // The network folders and the ones left out belong to the computer, and a list shows everything in it.
         let (without, shared) = match shelf {
             Some(_) => Default::default(),
             None => (
@@ -674,11 +674,11 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
         if start.kind.is_some() || !start.text.is_empty() {
             app.begin(&start);
         } else if has_order || !app.without.borrow().is_empty() || app.hides_all() {
-            // A thread que fala com o serviço começa sozinha por tudo, na ordem dos nomes.
+            // The thread that talks to the service starts on its own with everything, in name order.
             app.search();
         }
         app.arrived();
-        // Mesmo sem nenhuma pasta, porque o serviço pode ter guardado uma que saiu da lista com ele parado.
+        // Even without any folder, because the service may have kept one that left the list while it was stopped.
         app.rounds.start(false);
         app.watch_network(false);
         SetFocus(edit);
@@ -696,7 +696,7 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
                 DispatchMessageW(&message);
             }
         }
-        // A janela já não existe, e com ela foi embora quem ainda poderia usar este endereço.
+        // The window no longer exists, and with it went whoever could still use this address.
         drop(Box::from_raw(raw));
     }
     shell::stop();
@@ -704,7 +704,7 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // SAFETY: o endereço guardado é o de um `App` que só sai da memória depois de a janela sumir. Antes de ele existir, o valor é nulo. As estruturas de WM_NOTIFY são do tipo que o código do aviso diz.
+    // SAFETY: the stored address is that of an `App` that only leaves memory after the window is gone. Before it exists, the value is null. The WM_NOTIFY structures are of the type the code of the notice says.
     unsafe {
         let app = (GetWindowLongPtrW(window, GWLP_USERDATA) as *const App).as_ref();
         if let Some(app) = app
@@ -729,7 +729,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
 
 impl Drop for App {
     fn drop(&mut self) {
-        // SAFETY: as janelas e os menus que usavam tudo isto já foram destruídos, e as chamadas recusam o que nunca chegou a ser criado.
+        // SAFETY: the windows and menus that used all of this have already been destroyed, and the calls refuse what was never created.
         unsafe {
             for font in self.fonts.get() {
                 DeleteObject(font);
@@ -748,7 +748,7 @@ impl Drop for App {
     }
 }
 
-/// Uma busca que não pede nada e não acha nada é sinal de que não há disco no índice. Numa lista guardada, só de que ela é vazia.
+/// A search that asks for nothing and finds nothing is a sign that there is no disk in the index. In a saved list, only that it is empty.
 fn empty_line(t: &'static Text, is_saved: bool, asked: &str) -> &'static str {
     if !is_saved && asked.trim().is_empty() {
         t.nothing_there
@@ -757,7 +757,7 @@ fn empty_line(t: &'static Text, is_saved: bool, asked: &str) -> &'static str {
     }
 }
 
-/// Fica na frente da lista para desenhar o título das colunas, que só avisa a ela.
+/// Sits in front of the list to draw the title of the columns, which only tells the list.
 unsafe extern "system" fn list_procedure(
     window: HWND,
     message: u32,
@@ -766,7 +766,7 @@ unsafe extern "system" fn list_procedure(
     _: usize,
     app: usize,
 ) -> LRESULT {
-    // SAFETY: `app` é o endereço de um `App`, que só sai da memória depois de todas as janelas dele, e o aviso é do tipo que o código dele diz.
+    // SAFETY: `app` is the address of an `App`, which only leaves memory after all of its windows, and the notice is of the type its code says.
     unsafe {
         let app = &*(app as *const App);
         match message {
@@ -778,9 +778,9 @@ unsafe extern "system" fn list_procedure(
                 }
                 _ => {}
             },
-            // O campo em que se edita o nome.
+            // The field in which the name is edited.
             WM_CTLCOLOREDIT => return app.color_control(w as HDC, l as HWND),
-            // O título das colunas e o campo em que se edita o nome também passam por aqui.
+            // The title of the columns and the field in which the name is edited also go through here.
             WM_SETCURSOR
                 if w as HWND == window && l as u32 & 0xFFFF == HTCLIENT && app.is_on_link() =>
             {
@@ -791,7 +791,7 @@ unsafe extern "system" fn list_procedure(
                 app.turn((w >> 16) as i16 as i32);
                 return 0;
             }
-            // Um leitor de tela, ou a edição do nome, que também começa por um relógio depois do segundo clique.
+            // A screen reader, or the name edit, which also starts from a timer after the second click.
             LVM_GETITEMTEXTW | LVM_GETITEMTEXTA | LVM_GETITEMW | LVM_GETITEMA | LVM_EDITLABELW
             | LVM_FINDITEMW | WM_TIMER => {
                 let old = app.is_telling.replace(true);
@@ -830,7 +830,7 @@ impl App {
             style as usize,
             style as isize,
         );
-        // SAFETY: as janelas são nossas, e o `App` só sai da memória depois delas.
+        // SAFETY: the windows are ours, and the `App` only leaves memory after them.
         unsafe {
             SetWindowSubclass(
                 self.list,
@@ -840,7 +840,7 @@ impl App {
             );
             self.typing.follow(self.edit);
             self.give_menu(self.edit);
-            // Desliga as sugestões, mas de quebra faz o Ctrl+Backspace apagar uma palavra em vez de escrever um quadradinho.
+            // Turns off the suggestions, but as a bonus makes Ctrl+Backspace delete a word instead of typing a little box.
             SHAutoComplete(
                 self.edit,
                 SHACF_AUTOSUGGEST_FORCE_OFF | SHACF_AUTOAPPEND_FORCE_OFF,
@@ -849,7 +849,7 @@ impl App {
         send(self.edit, EM_SETLIMITTEXT, MAX_TEXT / 4, 0);
         self.insert_columns();
         let mut info = SHFILEINFOW::default();
-        // SAFETY: com SHGFI_USEFILEATTRIBUTES o caminho é só um exemplo, e a estrutura tem o tamanho informado. A lista de ícones é do sistema e não é liberada.
+        // SAFETY: with SHGFI_USEFILEATTRIBUTES the path is just an example, and the structure has the size given. The icon list belongs to the system and is not freed.
         let images = unsafe {
             SHGetFileInfoW(
                 w!("x"),
@@ -864,9 +864,9 @@ impl App {
         self.dress();
     }
 
-    /// Põe a janela na tela, onde ela estava da última vez.
+    /// Puts the window on screen, where it was last time.
     fn appear(&self, saved: &Settings) {
-        // SAFETY: a janela é nossa e a estrutura tem o tamanho informado. Se o lugar guardado ficou fora das telas de hoje, o Windows traz a janela para dentro.
+        // SAFETY: the window is ours and the structure has the size given. If the saved place ended up outside today's screens, Windows brings the window inside.
         unsafe {
             if let Some(place) = saved.place {
                 let how = if saved.is_maximized {
@@ -902,7 +902,7 @@ impl App {
         self.remember(last);
     }
 
-    /// Guarda como a janela está agora.
+    /// Saves how the window is now.
     fn save_settings(&self) {
         self.keep_widths();
         let now = self.placement();
@@ -931,23 +931,23 @@ impl App {
         self.save_extras();
     }
 
-    /// Guarda o que vale para todas as janelas e avisa as outras.
+    /// Saves what applies to all windows and tells the others.
     fn spread(&self) {
         self.save_settings();
         prefs::announce();
     }
 
-    /// Mais uma janela, com o jeito desta.
+    /// One more window, set up like this one.
     fn new_window(&self, start: Start) {
         self.save_settings();
         if self.shelf.is_some() {
-            // Este processo guarda a lista inteira na memória, e uma janela de busca aberta nele a manteria lá depois de a lista fechar.
+            // This process keeps the whole list in memory, and a search window opened in it would keep it there after the list closed.
             return warn_if(open_program("--new").is_err());
         }
         open_another(start);
     }
 
-    /// Faz a busca que veio de fora.
+    /// Does the search that came from outside.
     fn begin(&self, start: &Start) {
         if start.order.is_some() || start.by.is_some() {
             self.take_order(start.order.unwrap_or(self.order.get()), start.by.clone());
@@ -955,7 +955,7 @@ impl App {
         self.show_search(&start.text, start.kind);
     }
 
-    /// Troca a ordem sem refazer a busca, que quem chama vai fazer. Uma propriedade vale no lugar da ordem comum.
+    /// Changes the order without redoing the search, which the caller is going to do. A property applies instead of the common order.
     fn take_order(&self, order: (Order, bool), by: extra_columns::Order) {
         let is_same = self.order.get() == order && *self.extra_order.borrow() == by;
         if !is_same {
@@ -965,11 +965,11 @@ impl App {
         }
     }
 
-    /// Guarda a última janela no ícone perto do relógio em vez de fechá-la, se a pessoa quis assim. Sem o ícone na tela ela ficaria perdida, então fecha como sempre.
+    /// Keeps the last window in the tray icon instead of closing it, if the user wanted it that way. Without the icon on screen it would be lost, so it closes as usual.
     fn tuck_away(&self) -> bool {
         let tastes = self.tastes.get();
         let is_wanted = tastes.has(Taste::Icon) && tastes.has(Taste::CloseToIcon);
-        // O ícone só sabe chamar de volta a busca no computador.
+        // The icon only knows how to call back the search on the computer.
         if !is_wanted || self.shelf.is_some() || has_sisters(self.window) || !hotkey::has_icon() {
             return false;
         }
@@ -977,28 +977,28 @@ impl App {
         if tastes.has(Taste::Clear) {
             self.clear_search();
         }
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe { ShowWindow(self.window, SW_HIDE) };
         self.go_quiet(true);
         if self.is_growing() {
-            // Quem fechou a janela não está esperando o resultado. Uma minimizada continua lendo.
+            // Whoever closed the window is not waiting for the result. A minimized one keeps reading.
             self.stop_sifting();
         }
         snout::memory::give_back();
         true
     }
 
-    /// Para de acompanhar os discos enquanto ninguém está vendo a janela, ou volta a acompanhar.
+    /// Stops following the disks while no one is seeing the window, or goes back to following.
     fn go_quiet(&self, is_hidden: bool) {
         self.client.pause(is_hidden);
         self.watch_network(is_hidden);
     }
 
-    /// Um pedido de quem abriu o Snout de novo.
+    /// A request from whoever opened Snout again.
     fn asked_from_outside(&self, start: Start) {
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let is_busy = unsafe { IsWindowEnabled(self.window) == 0 };
-        // Com outra tela aberta por cima, trocar a busca por baixo dela passaria sem ninguém ver.
+        // With another screen open on top, changing the search under it would happen without anyone seeing.
         if start.place == Place::Window || is_busy {
             return self.new_window(start);
         }
@@ -1021,7 +1021,7 @@ impl App {
         }
     }
 
-    /// Se o que está na tela é o resultado do que está no campo, e não está vazio.
+    /// Whether what is on screen is the result of what is in the field, and it is not empty.
     fn has_results(&self) -> bool {
         let view = self.view.borrow();
         view.status == Status::Ready && view.serial == self.serial.get() && view.total > 0
@@ -1035,17 +1035,17 @@ impl App {
             HWND_NOTOPMOST
         };
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe { SetWindowPos(self.window, after, 0, 0, 0, 0, flags) };
     }
 
-    /// Tudo o que depende da escala do monitor.
+    /// Everything that depends on the monitor scale.
     fn fit_dpi(&self) {
         self.set_fonts();
         self.fit_rows();
         self.fit_tree();
         self.drop_pictures();
-        // SAFETY: os ícones antigos só são apagados depois de trocados.
+        // SAFETY: the old icons are only deleted after being replaced.
         unsafe {
             let badge = |metric| {
                 let side = GetSystemMetricsForDpi(metric, self.dpi.get());
@@ -1061,7 +1061,7 @@ impl App {
         }
     }
 
-    /// Veste a janela com as cores do tema em uso.
+    /// Dresses the window in the colors of the theme in use.
     fn dress(&self) {
         let palette = Palette::current();
         self.palette.set(palette);
@@ -1081,19 +1081,19 @@ impl App {
             send(self.list, message, 0, color as isize);
         }
         let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
-        // SAFETY: a janela é nossa, e as áreas nulas querem dizer ela toda.
+        // SAFETY: the window is ours, and the null areas mean all of it.
         unsafe {
             RedrawWindow(self.window, std::ptr::null(), std::ptr::null_mut(), all);
             DrawMenuBar(self.window);
         }
     }
 
-    /// Relê as preferências, que podem ter mudado nesta janela ou em outra.
+    /// Reads the preferences again, which may have changed in this window or in another.
     fn reload(&self) {
         theme::follow_in_menus();
         if Palette::current() != self.palette.get() {
-            // O mesmo aviso que o Windows manda quando o tema é o dele, para a tela que estiver aberta por cima também trocar de roupa.
-            // SAFETY: as janelas são desta thread, e o aviso não leva endereço.
+            // The same notice Windows sends when the theme is its own, so that a screen open on top also changes clothes.
+            // SAFETY: the windows belong to this thread, and the notice carries no address.
             unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(theme_changed), 0) };
         }
         if let Some(saved) = Settings::load(SETTINGS) {
@@ -1103,7 +1103,7 @@ impl App {
             }
         }
         self.check_star();
-        // As pastas são da busca no computador, e a janela de uma lista mostra tudo o que há nela.
+        // The folders belong to the search on the computer, and the window of a list shows everything in it.
         if self.shelf.is_none() {
             self.leave_out(&excluded::load(SETTINGS).unwrap_or_default());
             if let Ok(folders) = network::load(SETTINGS) {
@@ -1121,7 +1121,7 @@ impl App {
     }
 
     fn with_dc(&self, window: HWND, draw: impl FnOnce(HDC)) {
-        // SAFETY: a folha é devolvida na mesma chamada.
+        // SAFETY: the device context is released in the same call.
         unsafe {
             let dc = GetDC(window);
             draw(dc);
@@ -1129,9 +1129,9 @@ impl App {
         }
     }
 
-    /// Desenha com uma das nossas letras e deixa a anterior de volta no lugar.
+    /// Draws with one of our fonts and puts the previous one back.
     fn with_font(&self, dc: HDC, which: usize, draw: impl FnOnce()) {
-        // SAFETY: a letra é nossa e está em uso enquanto a janela existir.
+        // SAFETY: the font is ours and is in use as long as the window exists.
         unsafe {
             let old = SelectObject(dc, self.fonts.get()[which]);
             draw();
@@ -1150,7 +1150,7 @@ impl App {
         }
     }
 
-    /// Os dois botões da ponta do campo, do jeito que aparecem: o da seta, que mostra as buscas guardadas, e o da estrela, que põe a busca nos favoritos.
+    /// The two buttons at the end of the field, the way they appear: the arrow one, which shows the saved searches, and the star one, which puts the search in the favorites.
     fn past_face(&self) -> RECT {
         let mut face = paint::inset(&self.field(), self.scale(TIGHT));
         face.left = face.right - self.scale(FIELD_BUTTON);
@@ -1167,7 +1167,7 @@ impl App {
         }
     }
 
-    /// Onde o clique vale para cada um: na altura toda do campo e até a beirada, para ninguém errar por pouco.
+    /// Where the click counts for each one: the whole height of the field and up to the edge, so that no one misses by a little.
     fn past_button(&self) -> RECT {
         RECT {
             left: self.past_face().left - self.scale(HAIR),
@@ -1183,7 +1183,7 @@ impl App {
         }
     }
 
-    /// A lupa, só um enfeite que diz para que serve o campo.
+    /// The magnifying glass, just a decoration that says what the field is for.
     fn lens(&self) -> RECT {
         let field = self.field();
         let left = field.left + self.scale(MARGIN);
@@ -1194,7 +1194,7 @@ impl App {
         }
     }
 
-    /// Acende o botão que está sob o mouse, e pede para saber quando ele sair.
+    /// Lights up the button under the mouse, and asks to be told when it leaves.
     fn feel(&self, spot: Spot) {
         let spot = spot.button();
         if self.hot.replace(spot) == spot {
@@ -1206,7 +1206,7 @@ impl App {
             hwndTrack: self.window,
             dwHoverTime: 0,
         };
-        // SAFETY: a janela é nossa, e as estruturas vivem durante as chamadas.
+        // SAFETY: the window is ours, and the structures live during the calls.
         unsafe {
             TrackMouseEvent(&mut track);
             for button in [self.past_button(), self.star_button()] {
@@ -1215,10 +1215,10 @@ impl App {
         }
     }
 
-    /// O que está sob o mouse agora. Um menu aberto fica com os avisos dele, e a janela não sabe para onde ele foi.
+    /// What is under the mouse now. An open menu keeps its notices to itself, and the window does not know where the mouse went.
     fn feel_again(&self) {
         let mut at = POINT::default();
-        // SAFETY: as chamadas só consultam e preenchem o ponto.
+        // SAFETY: the calls only query and fill in the point.
         let is_ours = unsafe {
             GetCursorPos(&mut at);
             let is_ours = WindowFromPoint(at) == self.window;
@@ -1253,17 +1253,17 @@ impl App {
         paint::symbol(dc, face, symbol, color);
     }
 
-    /// O que há no lugar do clique.
+    /// What is at the place of the click.
     fn spot(&self, l: LPARAM) -> Spot {
         let star = self.star.get().map(|_| self.star_button());
         spot(&self.field(), &self.past_button(), star.as_ref(), l)
     }
 
-    /// O controle do texto é mais baixo que o campo desenhado. Quem clica na borda dele também quer escrever.
+    /// The text control is shorter than the drawn field. Someone who clicks on its border also wants to type.
     fn click_text(&self, w: WPARAM, l: LPARAM) {
         let mut at = [unpacked(l)];
         let area = client_area(self.edit);
-        // SAFETY: as janelas são nossas, e o ponto vive durante a chamada.
+        // SAFETY: the windows are ours, and the point lives during the call.
         unsafe { MapWindowPoints(self.window, self.edit, at.as_mut_ptr(), 1) };
         let at = POINT {
             x: at[0].x.clamp(0, (area.right - 1).max(0)),
@@ -1276,7 +1276,7 @@ impl App {
         let p = self.palette.get();
         let area = client_area(self.window);
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the device context is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.window, &mut job);
             self.draw_pane(dc);
@@ -1320,7 +1320,7 @@ impl App {
         }
     }
 
-    /// A área abaixo da última linha. O tema do Windows risca as colunas até o fim dela.
+    /// The area below the last row. The Windows theme draws the column lines down to the end of it.
     fn draw_rest(&self, dc: HDC) {
         let total = self.view.borrow().total;
         let mut rest = client_area(self.list);
@@ -1343,7 +1343,7 @@ impl App {
         }
     }
 
-    /// O focinho e o motivo de a lista estar vazia.
+    /// The muzzle and the reason the list is empty.
     fn draw_empty(&self, dc: HDC) {
         let why = self.explanation();
         if why.is_empty() {
@@ -1358,7 +1358,7 @@ impl App {
         };
         self.with_font(dc, 1, || {
             let (margin, gap, tall) = (self.scale(MARGIN), self.scale(LARGE), paint::height(dc));
-            // Numa janela estreita, o porquê é o que não pode ficar cortado.
+            // In a narrow window, the reason is what cannot be cut off.
             let lines = paint::lines(dc, &units, area.right - margin * 2, 4);
             let deep = tall * lines.len() as i32;
             let top = ((area.bottom - side - gap - deep) * 2 / 5).max(gap);
@@ -1372,7 +1372,7 @@ impl App {
                 };
                 paint::text(dc, &line, units, &[], ink);
             }
-            // SAFETY: o ícone é criado, usado e apagado aqui.
+            // SAFETY: the icon is created, used and deleted here.
             unsafe {
                 let icon = load_icon(side);
                 let left = (area.right - side) / 2;
@@ -1398,7 +1398,7 @@ impl App {
         match draw.dwDrawStage {
             CDDS_PREPAINT => return (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as LRESULT,
             CDDS_POSTPAINT => {
-                // O que sobra à direita da última coluna.
+                // What is left to the right of the last column.
                 let header = draw.hdr.hwndFrom;
                 let mut last = RECT::default();
                 send(
@@ -1464,7 +1464,7 @@ impl App {
             if column == Some(Column::Size) {
                 area.left = area.left.max(area.right - wide);
             }
-            // A seta fica do lado de fora da ponta em que o texto se apoia.
+            // The arrow sits on the outer side of the end the text rests against.
             let left = if column == Some(Column::Size) {
                 area.left - gap - side
             } else {
@@ -1503,7 +1503,7 @@ impl App {
         };
         send(self.list, LVM_GETITEMRECT, at, (&raw mut area) as isize);
         let p = self.palette.get();
-        // O estado que vem no aviso diz que toda linha está escolhida quando a lista perde o foco.
+        // The state that comes in the notice says every row is selected when the list loses focus.
         let mask = LVIS_SELECTED | LVIS_FOCUSED;
         let state = send(self.list, LVM_GETITEMSTATE, at, mask as isize) as u32;
         let is_chosen = state & LVIS_SELECTED != 0;
@@ -1534,8 +1534,8 @@ impl App {
             bottom: row.bottom - 1,
             ..row
         };
-        // Com um item só, a cor da linha já diz onde o teclado está. Com vários, ou com Ctrl e setas, não.
-        // SAFETY: a chamada só consulta.
+        // With a single item, the color of the row already says where the keyboard is. With several, or with Ctrl and arrows, it does not.
+        // SAFETY: the call only queries.
         let has_focus = state & LVIS_FOCUSED != 0
             && unsafe { GetFocus() } == self.list
             && self.selection.borrow().items.only() != Some(at as u32);
@@ -1601,12 +1601,12 @@ impl App {
         CDRF_SKIPDEFAULT as LRESULT
     }
 
-    /// Desenha o ícone e empurra o começo do texto para depois dele.
+    /// Draws the icon and pushes the start of the text past it.
     fn draw_icon(&self, dc: HDC, cell: &mut RECT, row: &Row) {
         let images = self.images.get();
         let (mut wide, mut tall) = (0, 0);
         let icon = self.icon(row);
-        // SAFETY: a lista de ícones é do sistema e vale enquanto o programa existir.
+        // SAFETY: the icon list belongs to the system and is valid as long as the program exists.
         unsafe {
             ImageList_GetIconSize(images, &mut wide, &mut tall);
             if cell.left + wide <= cell.right {
@@ -1617,15 +1617,15 @@ impl App {
         cell.left += wide + self.scale(SMALL);
     }
 
-    /// Distância do começo da linha até o texto do nome.
+    /// Distance from the start of the row to the text of the name.
     fn name_start(&self) -> i32 {
         let (mut wide, mut tall) = (0, 0);
-        // SAFETY: a lista de ícones é do sistema e as medidas só são preenchidas.
+        // SAFETY: the icon list belongs to the system and the measures are only filled in.
         unsafe { ImageList_GetIconSize(self.images.get(), &mut wide, &mut tall) };
         self.scale(MARGIN) + wide + self.scale(SMALL)
     }
 
-    /// Usa a letra que a pessoa escolheu no Windows, um pouco maior no campo de busca.
+    /// Uses the font the user chose in Windows, a little larger in the search field.
     fn set_fonts(&self) {
         let dpi = self.dpi.get();
         let (small, big) = (
@@ -1651,12 +1651,12 @@ impl App {
         field::flatten(self.edit);
         self.dress_field();
         for font in old.into_iter().filter(|f| !f.is_null()) {
-            // SAFETY: a letra é nossa e já foi trocada em todos os controles.
+            // SAFETY: the font is ours and has already been replaced in all the controls.
             unsafe { DeleteObject(font) };
         }
     }
 
-    /// Onde a lista começa, abaixo do campo e dos filtros.
+    /// Where the list starts, below the field and the filters.
     fn list_top(&self) -> i32 {
         let under = if self.has_filters.get() {
             UNDER_FILTERS
@@ -1679,7 +1679,7 @@ impl App {
         let [tree, pane] = self.flanks();
         let list = (area.bottom - self.foot_height() - top).max(0);
         let left = self.lens().right + self.scale(SMALL);
-        // SAFETY: as janelas são nossas.
+        // SAFETY: the windows are ours.
         unsafe {
             MoveWindow(
                 self.edit,
@@ -1704,11 +1704,11 @@ impl App {
     }
 
     fn repaint_field(&self) {
-        // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+        // SAFETY: the window is ours and the rectangle lives during the call.
         unsafe { InvalidateRect(self.window, &self.field(), 0) };
     }
 
-    /// Cores dos controles que o próprio Windows desenha: o texto da busca e o rodapé.
+    /// Colors of the controls Windows itself draws: the search text and the status bar.
     fn color_control(&self, dc: HDC, control: HWND) -> LRESULT {
         let p = self.palette.get();
         let is_pane = control == self.pane.text_window();
@@ -1722,7 +1722,7 @@ impl App {
         if control == self.edit {
             self.typing.covered();
         }
-        // SAFETY: a folha é a do controle que está perguntando, e o pincel é do sistema.
+        // SAFETY: the device context is that of the control asking, and the brush belongs to the system.
         unsafe {
             SetTextColor(dc, front);
             SetBkColor(dc, back);
@@ -1771,7 +1771,7 @@ impl App {
                     self.focus_search();
                 }
             }
-            // Um menu, outra janela na frente ou esta mudando de lugar: a lista é de quem está digitando, e não acompanha.
+            // A menu, another window in front or this one moving: the list belongs to whoever is typing, and does not follow.
             WM_MOVE | WM_ENTERMENULOOP | WM_ACTIVATE => {
                 self.close_hints();
                 return None;
@@ -1787,11 +1787,11 @@ impl App {
                 self.go_quiet(is_hidden);
             }
             WM_SETFOCUS => {
-                // SAFETY: a janela é nossa.
+                // SAFETY: the window is ours.
                 unsafe { SetFocus(self.edit) };
             }
             WM_COPYDATA => {
-                // SAFETY: esta é a mensagem de onde ele tira o pedido.
+                // SAFETY: this is the message it takes the request from.
                 if let Some(start) = unsafe { Start::received(l) } {
                     self.asked_from_outside(start);
                     return Some(1);
@@ -1816,7 +1816,7 @@ impl App {
                 self.shell_message(message, w, l);
             }
             WM_DRAWITEM | WM_MEASUREITEM => {
-                // SAFETY: em cada um destes avisos `l` aponta para a estrutura que o método espera.
+                // SAFETY: in each of these notices `l` points to the structure the method expects.
                 let is_ours = unsafe {
                     if message == WM_DRAWITEM {
                         self.sheet().draw(&*(l as *const DRAWITEMSTRUCT))
@@ -1831,11 +1831,11 @@ impl App {
                 return Some(1);
             }
             WM_MENUCHAR => return self.shell_message(message, w, l),
-            // SAFETY: neste aviso `l` aponta para a estrutura que o método espera.
+            // SAFETY: in this notice `l` points to the structure the method expects.
             bar::DRAW_BAR => return unsafe { self.draw_bar(l) },
-            // SAFETY: como no aviso acima.
+            // SAFETY: as in the notice above.
             bar::DRAW_TITLE => return unsafe { self.draw_title(l) },
-            // O X e a barra de tarefas passam por aqui. O Sair, que é também o Alt+F4, e quem precisa que o programa termine mandam direto um WM_CLOSE.
+            // The X and the taskbar go through here. Quit, which is also Alt+F4, and whoever needs the program to end send a WM_CLOSE directly.
             WM_SYSCOMMAND if w as u32 & 0xFFF0 == SC_CLOSE && self.tuck_away() => {}
             WM_SYSCOMMAND if w as u32 & 0xFFF0 == SC_KEYMENU && self.menu_by_alt(w, l) => {}
             WM_DISPLAYCHANGE if self.is_full() => self.cover_screen(),
@@ -1863,7 +1863,7 @@ impl App {
                 self.pulled();
                 self.tree_pulled();
             }
-            // Um disco chegou ou saiu.
+            // A disk arrived or left.
             WM_DEVICECHANGE => {
                 self.reread_roots();
                 return None;
@@ -1880,10 +1880,10 @@ impl App {
                 return None;
             }
             WM_MOUSELEAVE => self.feel(Spot::Outside),
-            // As outras janelas perguntam a esta antes de escolher o seu cursor, e o delas já está certo.
+            // The other windows ask this one before choosing their cursor, and theirs is already right.
             WM_SETCURSOR if w as HWND == self.window && l as u32 & 0xFFFF == HTCLIENT => {
                 let mut at = POINT::default();
-                // SAFETY: a estrutura só é preenchida, e o cursor é do sistema.
+                // SAFETY: the structure is only filled in, and the cursor belongs to the system.
                 unsafe {
                     GetCursorPos(&mut at);
                     ScreenToClient(self.window, &mut at);
@@ -1905,7 +1905,7 @@ impl App {
                 return Some(self.color_control(w as HDC, l as HWND));
             }
             WM_GETMINMAXINFO => {
-                // SAFETY: nesta mensagem `l` aponta para a estrutura que o Windows vai ler.
+                // SAFETY: in this message `l` points to the structure Windows is going to read.
                 let info = unsafe { &mut *(l as *mut MINMAXINFO) };
                 info.ptMinTrackSize = POINT {
                     x: self.scale(LEAST_SIZE.0),
@@ -1932,7 +1932,7 @@ impl App {
                     self.arrange();
                     return Some(0);
                 }
-                // SAFETY: nesta mensagem `l` aponta para o retângulo sugerido pelo Windows.
+                // SAFETY: in this message `l` points to the rectangle suggested by Windows.
                 unsafe {
                     let to = *(l as *const RECT);
                     SetWindowPos(
@@ -1947,7 +1947,7 @@ impl App {
                 }
                 self.arrange();
             }
-            // SAFETY: nesta mensagem `l` aponta para um aviso válido durante a chamada.
+            // SAFETY: in this message `l` points to a notice valid during the call.
             WM_NOTIFY => return unsafe { self.notice(l) },
             _ => return None,
         }
@@ -1955,9 +1955,9 @@ impl App {
     }
 
     /// # Safety
-    /// `l` precisa ser o endereço que veio em um WM_NOTIFY.
+    /// `l` must be the address that came in a WM_NOTIFY.
     unsafe fn notice(&'static self, l: LPARAM) -> Option<LRESULT> {
-        // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira.
+        // SAFETY: every notice starts with an NMHDR, and its code says what the whole structure is.
         unsafe {
             let header = &*(l as *const NMHDR);
             if self.is_filter(header.hwndFrom) && header.code == NM_CUSTOMDRAW {
@@ -2016,7 +2016,7 @@ impl App {
         Some(0)
     }
 
-    /// Por que a lista está vazia.
+    /// Why the list is empty.
     fn explanation(&self) -> String {
         let kind = self.kind.get();
         let query = self.query.borrow();
@@ -2051,7 +2051,7 @@ impl App {
 
     fn search(&self) {
         self.stop_saying();
-        // SAFETY: o buffer tem o tamanho informado, contando o zero do fim.
+        // SAFETY: the buffer has the size given, counting the trailing zero.
         let text = unsafe {
             let mut units = vec![0; GetWindowTextLengthW(self.edit) as usize + 1];
             let len = GetWindowTextW(self.edit, units.as_mut_ptr(), units.len() as i32);
@@ -2059,7 +2059,7 @@ impl App {
         };
         let old = self.asked.replace(text.clone());
         if old != text {
-            // O resultado que está na tela ainda é o do texto anterior.
+            // The result on screen is still that of the previous text.
             let now = Instant::now();
             let left = self
                 .trail
@@ -2068,19 +2068,19 @@ impl App {
             self.remember(left);
         }
         if old.is_empty() != text.is_empty() {
-            // O campo só redesenha as letras que mudaram, e a dica precisa sumir ou voltar inteira.
-            // SAFETY: a janela é nossa, e o retângulo nulo quer dizer ela toda.
+            // The field only redraws the letters that changed, and the hint needs to disappear or come back whole.
+            // SAFETY: the window is ours, and the null rectangle means all of it.
             unsafe { InvalidateRect(self.edit, std::ptr::null(), 1) };
         }
         self.check_star();
-        // SAFETY: a janela é nossa e o texto termina em zero.
+        // SAFETY: the window is ours and the text ends in zero.
         unsafe { SetWindowTextW(self.window, self.caption(&text).as_ptr()) };
         self.name_tab();
         self.stop_sifting();
         let manners = self.manners.get();
         let parts = divide(&text, manners, &Calendar::now(Local::current().habits));
         let extra_order = self.extra_order.borrow().clone();
-        // Os que têm o mesmo valor ficam na ordem em que o serviço os entrega.
+        // The ones with the same value stay in the order the service hands them over.
         let (order, descending) = match extra_order {
             Some(_) => (Order::Name, false),
             None => self.order.get(),
@@ -2105,7 +2105,7 @@ impl App {
         self.follow_tree();
     }
 
-    /// O nome da janela na barra de tarefas. A de uma lista guardada diz também de que lista ela é.
+    /// The name of the window in the taskbar. That of a saved list also says which list it is.
     fn caption(&self, search: &str) -> Vec<u16> {
         let search = search.trim();
         match &self.shelf {
@@ -2115,7 +2115,7 @@ impl App {
         }
     }
 
-    /// Diz onde há exemplos: na tecla da ajuda ou, para quem a tirou, no menu.
+    /// Says where there are examples: on the help key or, for someone who removed it, in the menu.
     fn not_understood(&self, term: &str) -> String {
         let key = self.keys.borrow().first(Command::Help);
         let key = key.map(|key| key.short(text().space_bar));
@@ -2126,13 +2126,13 @@ impl App {
     }
 
     fn stop_sifting(&self) {
-        // SAFETY: a janela é nossa, e parar um relógio que não corre só faz a chamada falhar.
+        // SAFETY: the window is ours, and stopping a timer that is not running only makes the call fail.
         unsafe { KillTimer(self.window, FRESH) };
         self.is_due.set(false);
         self.sift.take();
     }
 
-    /// Começa a ler os arquivos, se o serviço achou uma lista que ainda ninguém peneirou, ou marca a hora de ler o que mudou nela.
+    /// Starts reading the files, if the service found a list no one has sifted yet, or sets the time to read what changed in it.
     fn sift(&self, view: &View) {
         let is_wanted = {
             let parts = self.parts.borrow();
@@ -2154,11 +2154,11 @@ impl App {
             let sift = sift.as_ref();
             (sift.map(Sift::stage), sift.map(Sift::cost))
         };
-        // Com o relógio já correndo ele não pode recomeçar, senão um disco que não para de mudar nunca seria lido.
+        // With the timer already running it cannot start over, otherwise a disk that never stops changing would never be read.
         if view.has_news && stage != Some(Stage::Going) && !self.is_due.replace(true) {
             let cost = cost.unwrap_or_default().as_millis() as u32;
             let wait = cost.saturating_mul(FRESH_COST).max(FRESH_AFTER);
-            // SAFETY: a janela é nossa.
+            // SAFETY: the window is ours.
             unsafe { SetTimer(self.window, FRESH, wait, None) };
         }
     }
@@ -2173,7 +2173,7 @@ impl App {
         };
         let target = self.window as isize;
         let notify = move || {
-            // SAFETY: a chamada só deixa um recado, e uma janela que já fechou não o recebe.
+            // SAFETY: the call only leaves a message, and a window that has already closed does not receive it.
             unsafe { PostMessageW(target as HWND, SIFTED, 0, 0) };
         };
         let sift = Sift::start(self.client.helper(), list, over, job, notify);
@@ -2181,7 +2181,7 @@ impl App {
     }
 
     fn sift_again(&self) {
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe { KillTimer(self.window, FRESH) };
         self.is_due.set(false);
         let view = self.client.view();
@@ -2190,7 +2190,7 @@ impl App {
         }
     }
 
-    /// Se a leitura que faz esta lista ainda não terminou. A que só confere o que mudou não conta, porque a lista de antes continua na tela.
+    /// Whether the reading that makes this list has not finished yet. The one that only checks what changed does not count, because the previous list stays on screen.
     fn is_growing(&self) -> bool {
         let is_first = |sift: &Sift| sift.stage() == Stage::Going && !sift.is_again;
         self.sift.borrow().as_ref().is_some_and(is_first)
@@ -2204,7 +2204,7 @@ impl App {
         }
     }
 
-    /// O que o rodapé diz enquanto os arquivos são lidos.
+    /// What the status bar says while the files are read.
     fn reading(&self) -> Option<String> {
         let sift = self.sift.borrow();
         let sift = sift.as_ref()?;
@@ -2217,7 +2217,7 @@ impl App {
         )
     }
 
-    /// O que ele diz sobre os que não deu para ler.
+    /// What it says about the ones that could not be read.
     fn left_unread(&self) -> Option<String> {
         let sift = self.sift.borrow();
         unread(text(), Local::current(), sift.as_ref()?.progress())
@@ -2247,7 +2247,7 @@ impl App {
             } else {
                 LVSICF_NOSCROLL | LVSICF_NOINVALIDATEALL
             };
-            // Diminuir a lista solta o que estava escolhido no fim dela, e isso não é a pessoa mudando de ideia.
+            // Shrinking the list lets go of what was selected at the end of it, and that is not the user changing their mind.
             self.applying.set(true);
             send(
                 self.list,
@@ -2266,7 +2266,7 @@ impl App {
             self.follow_choice(&view);
         }
         self.restore_tab();
-        // Cada clique também traz uma resposta, e ela não muda nenhuma linha.
+        // Each click also brings an answer, and it changes no row.
         let is_same = !is_new && old.list == view.list && old.rows == view.rows;
         if self.has_blank.replace(false) || !is_same || old.status != view.status {
             repaint(self.list);
@@ -2275,13 +2275,13 @@ impl App {
         self.follow_pane();
     }
 
-    /// Liga ou desliga o relógio das pastas de rede. Com a janela minimizada ninguém vai ver o que mudou nelas.
+    /// Turns the timer of the network folders on or off. With the window minimized no one is going to see what changed in them.
     fn watch_network(&self, is_hidden: bool) {
         let is_on = !is_hidden && self.rounds.has_folders();
         if self.is_watching.replace(is_on) == is_on {
             return;
         }
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe {
             if is_on {
                 SetTimer(self.window, AGAIN, ROUND_AFTER, None);
@@ -2294,14 +2294,14 @@ impl App {
         }
     }
 
-    /// Põe um aviso no rodapé por alguns segundos, ou até a pessoa buscar ou escolher outra coisa.
+    /// Puts a message in the status bar for a few seconds, or until the user searches or selects something else.
     fn say(&self, line: String) {
         self.hold(line);
-        // SAFETY: a janela é nossa. Com um aviso ainda na tela, a contagem recomeça.
+        // SAFETY: the window is ours. With a message still on screen, the count starts over.
         unsafe { SetTimer(self.window, QUIET, SAID_FOR, None) };
     }
 
-    /// O mesmo, sem prazo: quem começou uma coisa demorada avisa quando ela acabar.
+    /// The same, with no deadline: whoever started something slow says when it is over.
     fn hold(&self, line: String) {
         self.stop_saying();
         self.write_foot(line);
@@ -2311,22 +2311,22 @@ impl App {
 
     fn stop_saying(&self) {
         if self.is_saying.replace(false) {
-            // SAFETY: a janela é nossa.
+            // SAFETY: the window is ours.
             unsafe { KillTimer(self.window, QUIET) };
             self.follow_saying();
         }
     }
 
-    /// Acerta o rodapé.
+    /// Sets the status bar right.
     fn note(&self) {
         let view = self.view.borrow();
-        // Os atalhos novos mudam o disco, e a lista que vem com eles apagaria o aviso na mesma hora.
+        // New shortcuts change the disk, and the list that comes with them would erase the message right away.
         if self.is_saying.get() && view.status == Status::Ready {
             return;
         }
         let many = self.selection.borrow().items.len();
         let now = match view.status {
-            // O espaço dos escolhidos vem do serviço, logo depois do clique.
+            // The space of the selected ones comes from the service, right after the click.
             Status::Ready if many > 1 && view.revision != self.revision.get() => return,
             Status::Ready if many > 1 => {
                 summary_of_chosen(Local::current(), many, view.total, view.chosen_space)
@@ -2353,7 +2353,7 @@ impl App {
 
     fn write_foot(&self, line: String) {
         if *self.noted.borrow() != line {
-            // SAFETY: a janela é nossa e o texto termina em zero.
+            // SAFETY: the window is ours and the text ends in zero.
             unsafe { SetWindowTextW(self.foot, wide(&line).as_ptr()) };
             self.noted.replace(line);
         }
@@ -2362,18 +2362,18 @@ impl App {
     fn need(&self, from: i32, to: i32) {
         let (from, to) = (from.max(0) as u32, to.max(0) as u32 + 1);
         let view = self.seen(self.client.rows(from..to, PATIENCE));
-        // Outra lista tem outro tamanho e outras posições, e isso é assunto do aviso que já está a caminho.
+        // Another list has another size and other positions, and that is the business of the notice already on its way.
         if view.serial == self.view.borrow().serial && view.list == self.view.borrow().list {
             self.view.replace(view);
         }
     }
 
-    /// O texto de uma célula, para quem não olha o desenho: leitores de tela e a dica de nome cortado.
+    /// The text of a cell, for whoever does not look at the drawing: screen readers and the tooltip of a cut off name.
     fn fill(&self, item: &mut LVITEMW) {
         let at = item.iItem.max(0) as u32;
         if self.look.get().is_grid() && !self.is_telling.get() {
             if item.mask & LVIF_TEXT != 0 && item.cchTextMax > 0 && !item.pszText.is_null() {
-                // SAFETY: o controle informa o endereço do buffer dele, que tem ao menos um lugar.
+                // SAFETY: the control gives the address of its buffer, which has at least one slot.
                 unsafe { *item.pszText = 0 };
             }
             return;
@@ -2384,7 +2384,7 @@ impl App {
         let view = self.view.borrow();
         let row = view.row(at);
         if item.mask & LVIF_TEXT != 0 && item.cchTextMax > 0 && !item.pszText.is_null() {
-            // SAFETY: o controle informa o endereço e o tamanho do buffer dele.
+            // SAFETY: the control gives the address and the size of its buffer.
             let out =
                 unsafe { std::slice::from_raw_parts_mut(item.pszText, item.cchTextMax as usize) };
             let columns = self.columns.borrow();
@@ -2403,7 +2403,7 @@ impl App {
         }
     }
 
-    /// Ícone pelo tipo, sem abrir o arquivo: olhar um por um acordaria discos e baixaria coisas da nuvem.
+    /// Icon by type, without opening the file: looking at them one by one would wake disks and download things from the cloud.
     fn icon(&self, row: &Row) -> i32 {
         let dot = row.name.iter().rposition(|b| *b == b'.');
         let key = match (row.is_dir, dot) {
@@ -2423,7 +2423,7 @@ impl App {
         };
         example.push(0);
         let mut info = SHFILEINFOW::default();
-        // SAFETY: o exemplo termina em zero e a estrutura tem o tamanho informado.
+        // SAFETY: the example ends in zero and the structure has the size given.
         unsafe {
             SHGetFileInfoW(
                 example.as_ptr(),
@@ -2434,7 +2434,7 @@ impl App {
             );
         }
         let mut icons = self.icons.borrow_mut();
-        // Há arquivo cuja "extensão" é um número qualquer. Sem limite, rolar a lista inteira encheria a memória com elas.
+        // Some files have an "extension" that is an arbitrary number. Without a limit, scrolling the whole list would fill the memory with them.
         if icons.len() >= 2000 {
             icons.clear();
         }
@@ -2452,14 +2452,14 @@ impl App {
         u32::try_from(at).ok()
     }
 
-    /// De onde as setas partem: o último item em que se mexeu, se ele estiver escolhido.
+    /// Where the arrows start from: the last item touched, if it is selected.
     fn current(&self) -> Option<u32> {
         let selection = self.selection.borrow();
         let focus = selection.focus.filter(|at| selection.items.has(*at));
         focus.or_else(|| self.selected())
     }
 
-    /// Anda na lista sem tirar o cursor do campo de busca.
+    /// Moves through the list without taking the caret out of the search field.
     fn walk(&self, key: VIRTUAL_KEY) {
         let total = self.view.borrow().total;
         if total == 0 {
@@ -2478,18 +2478,18 @@ impl App {
         send(self.list, LVM_ENSUREVISIBLE, to as usize, 0);
     }
 
-    /// Estende a escolha a partir do campo de busca. Daí em diante quem anda é a lista, com o foco nela.
+    /// Extends the selection from the search field. From then on the list is the one that moves, with the focus on it.
     fn stretch(&self, message: &MSG) {
         self.settle();
         if self.selection.borrow().items.is_empty() {
             return self.walk(message.wParam as VIRTUAL_KEY);
         }
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe { SetFocus(self.list) };
         send(self.list, WM_KEYDOWN, message.wParam, message.lParam);
     }
 
-    /// Ordena por uma das colunas de sempre. Vindo de uma propriedade, a coluna começa pelo lado dela, e não pelo contrário do que tinha.
+    /// Sorts by one of the usual columns. Coming from a property, the column starts on its own side, and not on the opposite of what it had.
     fn sort_by(&self, order: (Order, bool)) {
         if self.extra_order.replace(None).is_none() {
             return self.set_order(order);
@@ -2506,13 +2506,13 @@ impl App {
         }
     }
 
-    /// Liga ou desliga um jeito de comparar.
+    /// Turns a way of comparing on or off.
     fn compare(&self, manner: Manner) {
         self.manners.set(self.manners.get().toggled(manner));
         self.search();
     }
 
-    /// Troca o que o campo diz sobre o tamanho ou a data, e deixa o cursor pronto para continuar a busca.
+    /// Replaces what the field says about the size or the date, and leaves the caret ready to continue the search.
     fn limit(&self, what: What, term: &str) {
         let mut text = terms::replaced(&self.asked.borrow(), what, term);
         if !text.is_empty() {
@@ -2521,7 +2521,7 @@ impl App {
         self.write(&text);
     }
 
-    /// Acrescenta ao campo o termo que procura dentro dos arquivos, com o cursor entre as aspas dele. Se já houver um, a pessoa só volta para o campo.
+    /// Appends to the field the term that searches inside the files, with the caret between its quotes. If there is one already, the user just goes back to the field.
     fn look_inside(&self) {
         let mut has_one = false;
         if let Some(wants) = &self.parts.borrow().wants {
@@ -2540,32 +2540,32 @@ impl App {
         send(self.edit, EM_SETSEL, at, at as isize);
     }
 
-    /// Troca o que está no campo de busca e deixa o cursor no fim. Diferente de trocar o texto do controle, isto pode ser desfeito com Ctrl+Z.
+    /// Replaces what is in the search field and leaves the caret at the end. Unlike replacing the text of the control, this can be undone with Ctrl+Z.
     fn write(&self, search: &str) {
         self.focus_search();
         self.rewrite(search);
     }
 
-    /// O mesmo, com o teclado continuando onde está.
+    /// The same, with the keyboard staying where it is.
     fn rewrite(&self, search: &str) {
         send(self.edit, EM_SETSEL, 0, -1);
         send(self.edit, EM_REPLACESEL, 1, wide(search).as_ptr() as isize);
     }
 
-    /// A busca que está na janela, como ela seria guardada.
+    /// The search that is in the window, as it would be saved.
     fn favorite(&self) -> Option<Favorite> {
         let search = self.manners.get().spelled(&self.asked.borrow());
         Favorite::new(&search, self.kind.get())
     }
 
-    /// Acerta a estrela com o que está na janela.
+    /// Sets the star according to what is in the window.
     fn check_star(&self) {
         let now = self.favorite().map(|this| {
             let all = favorites::load(SETTINGS).unwrap_or_default();
             all.iter().any(|old| old.is_same(&this))
         });
         if self.star.replace(now) != now {
-            // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+            // SAFETY: the window is ours and the rectangle lives during the call.
             unsafe { InvalidateRect(self.window, &self.star_button(), 0) };
         }
     }
@@ -2590,7 +2590,7 @@ impl App {
         self.show_search(&this.search, this.kind);
     }
 
-    /// Escreve uma busca que veio pronta.
+    /// Writes a search that came ready made.
     fn write_whole(&self, search: &str) {
         self.manners.set(self.manners.get().before(search));
         self.write(search);
@@ -2600,15 +2600,15 @@ impl App {
         let old = self.serial.get();
         self.mark_filter(kind);
         self.write_whole(text);
-        // Um campo que já estava vazio e continua vazio não avisa que mudou, e aí só o filtro é novo.
+        // A field that was already empty and stays empty does not say it changed, and then only the filter is new.
         if self.serial.get() == old {
             self.search();
         }
     }
 
-    /// Traz a janela para a frente. Devolve se é ela que fica com o teclado, e não outra tela aberta por cima, que ainda espera uma resposta.
+    /// Brings the window to the front. Returns whether it is the one that gets the keyboard, and not another screen open on top, which still waits for an answer.
     fn come_forward(&self) -> bool {
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe {
             if IsWindowEnabled(self.window) == 0 {
                 SetForegroundWindow(GetLastActivePopup(self.window));
@@ -2632,13 +2632,13 @@ impl App {
     }
 
     fn focus_search(&self) {
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe { SetFocus(self.edit) };
         send(self.edit, EM_SETSEL, 0, -1);
     }
 
     fn act(&self, action: Action) {
-        // Com uma busca a caminho, o que está na tela ainda é da anterior.
+        // With a search on its way, what is on screen still belongs to the previous one.
         if self.view.borrow().serial != self.serial.get() {
             return;
         }
@@ -2664,7 +2664,7 @@ impl App {
         if action == Action::Rename && rows.len() > 1 {
             self.rename_many(rows);
         } else if action == Action::Rename {
-            // A edição acontece na linha escolhida, que pode ter mudado enquanto um menu estava aberto.
+            // The editing happens on the selected row, which may have changed while a menu was open.
             let is_here = self.only.borrow().as_ref().is_some_and(|c| c.1 == rows[0]);
             warn_if(!is_here);
             if is_here {
@@ -2690,7 +2690,7 @@ impl App {
         }
     }
 
-    /// O Tab passa pelo campo de busca, pela barra de filtros, pela árvore de pastas, pela lista e pelo texto do painel. Dentro da barra andam as setas.
+    /// Tab goes through the search field, the filter bar, the folder tree, the list and the text of the pane. Inside the bar the arrows are what move.
     fn next_stop(&self, from: HWND, is_back: bool) {
         let mut stops = vec![self.edit];
         stops.extend(self.filter_stop());
@@ -2703,7 +2703,7 @@ impl App {
         let step = if is_back { stops.len() - 1 } else { 1 };
         let show = UIS_CLEAR | UISF_HIDEFOCUS << 16;
         send(self.window, WM_CHANGEUISTATE, show as usize, 0);
-        // SAFETY: a janela é nossa.
+        // SAFETY: the window is ours.
         unsafe { SetFocus(stops[(at + step) % stops.len()]) };
     }
 
@@ -2712,7 +2712,7 @@ impl App {
         range & 0xFFFF != range >> 16
     }
 
-    /// No texto do painel o Windows cuida das setas e do que está marcado. Os atalhos dos itens ficam de fora, para um Delete ali não apagar o arquivo.
+    /// In the text of the pane Windows takes care of the arrows and of what is marked. The item shortcuts are left out, so that a Delete there does not erase the file.
     fn pane_key(&self, message: &MSG) -> bool {
         let Some(pressed) = pressed(message) else {
             return false;
@@ -2720,7 +2720,7 @@ impl App {
         let is_ctrl = pressed.ctrl && !pressed.alt && !pressed.shift;
         match pressed.key {
             VK_TAB if !pressed.ctrl && !pressed.alt => self.next_stop(message.hwnd, pressed.shift),
-            // SAFETY: a janela é nossa.
+            // SAFETY: the window is ours.
             VK_ESCAPE => _ = unsafe { SetFocus(self.list) },
             VK_A if is_ctrl => self.select_pane_text(),
             _ if keys::is_text(pressed, true, false) => return false,
@@ -2736,7 +2736,7 @@ impl App {
         self.keys.borrow().command_of(pressed)
     }
 
-    /// Um comando pelo teclado. Uma ação sem nada escolhido fica com o primeiro da lista, e é ela que decide isso.
+    /// A command from the keyboard. An action with nothing selected takes the first of the list, and the action is what decides that.
     fn press(&self, command: Command) {
         if matches!(command, Command::Act(_)) || self.state(command).0 {
             self.run(command);
@@ -2745,7 +2745,7 @@ impl App {
         }
     }
 
-    /// Atalhos que valem em qualquer lugar da janela. Devolve se a tecla já foi atendida.
+    /// Shortcuts that work anywhere in the window. Returns whether the key has already been handled.
     fn key(&self, message: &MSG) -> bool {
         let in_edit = message.hwnd == self.edit;
         let in_filter = self.is_filter(message.hwnd);
@@ -2758,14 +2758,14 @@ impl App {
             return false;
         }
         if message.message == WM_CHAR && !in_edit && message.wParam > b' ' as usize {
-            // Começar a digitar com a lista em foco continua a busca.
-            // SAFETY: a janela é nossa.
+            // Starting to type with the list in focus continues the search.
+            // SAFETY: the window is ours.
             unsafe { SetFocus(self.edit) };
             send(self.edit, EM_SETSEL, i32::MAX as usize, i32::MAX as isize);
             send(self.edit, WM_CHAR, message.wParam, message.lParam);
             return true;
         }
-        // O que sobra são o Enter, o Tab e o espaço, com que a árvore só faria barulho.
+        // What is left are Enter, Tab and space, with which the tree would only make noise.
         if message.message == WM_CHAR && in_tree {
             return true;
         }
@@ -2779,7 +2779,7 @@ impl App {
             return self.tree_key(message, pressed);
         }
         let HotKey { ctrl, shift, .. } = pressed;
-        // O botão "Mais" abre a lista de filtros.
+        // The "More" button opens the list of filters.
         if pressed.key == VK_RETURN && message.hwnd == self.filters[filters::COUNT] {
             send(message.hwnd, BM_CLICK, 0, 0);
             return true;
@@ -2792,7 +2792,7 @@ impl App {
             return true;
         }
         if pressed.alt {
-            // AltGr chega como Ctrl+Alt e serve para digitar, não para atalho.
+            // AltGr arrives as Ctrl+Alt and is used for typing, not for shortcuts.
             let is_past = pressed.key == VK_DOWN && !ctrl;
             if is_past {
                 self.past_menu(true);
@@ -2811,7 +2811,7 @@ impl App {
             VK_APPS => self.menu_by_key(),
             VK_TAB => self.next_stop(message.hwnd, shift),
             VK_ESCAPE => {
-                // SAFETY: a janela é nossa e o texto é constante.
+                // SAFETY: the window is ours and the text is constant.
                 unsafe {
                     if GetWindowTextLengthW(self.edit) > 0 {
                         SetWindowTextW(self.edit, w!(""));
@@ -2834,7 +2834,7 @@ unsafe extern "system" fn theme_changed(window: HWND, _: LPARAM) -> BOOL {
     1
 }
 
-/// A tecla que acabou de descer, com as de apoio que estão apertadas junto.
+/// The key that has just gone down, with the modifier keys held along with it.
 fn pressed(message: &MSG) -> Option<HotKey> {
     matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN).then(|| HotKey {
         ctrl: is_down(VK_CONTROL),
@@ -2844,7 +2844,7 @@ fn pressed(message: &MSG) -> Option<HotKey> {
     })
 }
 
-/// O ponto que veio numa mensagem do mouse.
+/// The point that came in a mouse message.
 fn unpacked(l: LPARAM) -> POINT {
     POINT {
         x: l as i16 as i32,
@@ -2856,7 +2856,7 @@ fn packed(at: POINT) -> LPARAM {
     (at.y as u16 as isize) << 16 | at.x as u16 as isize
 }
 
-/// As partes do campo de busca.
+/// The parts of the search field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Spot {
     Past,
@@ -2866,7 +2866,7 @@ enum Spot {
 }
 
 impl Spot {
-    /// Só os botões respondem ao mouse.
+    /// Only the buttons respond to the mouse.
     fn button(self) -> Self {
         match self {
             Self::Past | Self::Star => self,
@@ -2875,7 +2875,7 @@ impl Spot {
     }
 }
 
-/// A cor do símbolo de um botão do campo. A estrela cheia continua âmbar com o mouse em cima, menos no alto contraste, em que o âmbar é a própria cor do fundo aceso.
+/// The color of the symbol of a button in the field. The filled star stays amber with the mouse on it, except in high contrast, where amber is the very color of the lit background.
 fn lit(p: &Palette, color: COLORREF, is_hot: bool) -> COLORREF {
     if is_hot && (color != p.accent || p.is_system) {
         p.on_chosen
@@ -2884,7 +2884,7 @@ fn lit(p: &Palette, color: COLORREF, is_hot: bool) -> COLORREF {
     }
 }
 
-/// Sem estrela à mostra, o lugar dela faz parte do texto.
+/// With no star showing, its place is part of the text.
 fn spot(field: &RECT, past: &RECT, star: Option<&RECT>, l: LPARAM) -> Spot {
     if !is_inside(field, l) {
         Spot::Outside
@@ -2897,7 +2897,7 @@ fn spot(field: &RECT, past: &RECT, star: Option<&RECT>, l: LPARAM) -> Spot {
     }
 }
 
-/// Se o ponto que veio numa mensagem do mouse está na área.
+/// Whether the point that came in a mouse message is in the area.
 fn is_inside(area: &RECT, l: LPARAM) -> bool {
     let POINT { x, y } = unpacked(l);
     (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y)
@@ -2905,12 +2905,12 @@ fn is_inside(area: &RECT, l: LPARAM) -> bool {
 
 fn client_area(window: HWND) -> RECT {
     let mut area = RECT::default();
-    // SAFETY: a estrutura só é preenchida.
+    // SAFETY: the structure is only filled in.
     unsafe { GetClientRect(window, &mut area) };
     area
 }
 
-/// A linha de baixo: quantos itens a busca achou, quanto eles ocupam e quantas pastas ficaram de fora. Sem essa última parte, um arquivo que não aparece pareceria não existir.
+/// The bottom line: how many items the search found, how much they take up and how many folders were left out. Without that last part, a file that does not show up would seem not to exist.
 fn summary(local: &Local, total: u32, space: u64, out: usize) -> String {
     let items = if total == 1 {
         text().item
@@ -2929,7 +2929,7 @@ fn summary(local: &Local, total: u32, space: u64, out: usize) -> String {
     line
 }
 
-/// O que está ligado para a busca inteira vai no fim da linha. Quem esqueceu de desligar precisa ver por que um arquivo não aparece.
+/// What is turned on for the whole search goes at the end of the line. Someone who forgot to turn it off needs to see why a file does not show up.
 fn with_manners(t: &Text, mut line: String, manners: Manners) -> String {
     for manner in manners.each() {
         line += &format!(" · {}", t.manners_on[manner as usize]);
@@ -2937,7 +2937,7 @@ fn with_manners(t: &Text, mut line: String, manners: Manners) -> String {
     line
 }
 
-/// Quantos arquivos já foram lidos, ou que a leitura parou. Reler só o que mudou não precisa de aviso.
+/// How many files have been read, or that the reading stopped. Reading again only what changed needs no message.
 fn reading(t: &Text, local: &Local, stage: Stage, is_again: bool, now: Progress) -> Option<String> {
     match stage {
         Stage::Broken => Some(t.look_failed.to_owned()),
@@ -2950,7 +2950,7 @@ fn reading(t: &Text, local: &Local, stage: Stage, is_again: bool, now: Progress)
     }
 }
 
-/// O que não deu para ler. Sem isto, um arquivo sem permissão pareceria não ter o texto.
+/// What could not be read. Without this, a file without permission would seem not to have the text.
 fn unread(t: &Text, local: &Local, now: Progress) -> Option<String> {
     let line = match now.unread {
         0 => return None,
@@ -2964,7 +2964,7 @@ fn unread(t: &Text, local: &Local, now: Progress) -> Option<String> {
     })
 }
 
-/// A linha de baixo com vários itens escolhidos.
+/// The bottom line with several items selected.
 fn summary_of_chosen(local: &Local, many: u32, total: u32, space: u64) -> String {
     let line = text()
         .chosen
@@ -2973,7 +2973,7 @@ fn summary_of_chosen(local: &Local, many: u32, total: u32, space: u64) -> String
     format!("{line} · {}", local.size(space))
 }
 
-/// O que o rodapé diz quando os atalhos ficam prontos.
+/// What the status bar says when the shortcuts are ready.
 fn linked(t: &Text, local: &Local, count: usize) -> String {
     if count == 1 {
         t.linked.to_owned()
@@ -2982,7 +2982,7 @@ fn linked(t: &Text, local: &Local, count: usize) -> String {
     }
 }
 
-/// O que o rodapé diz quando a lista está no arquivo.
+/// What the status bar says when the list is in the file.
 fn exported(t: &Text, local: &Local, count: usize) -> String {
     if count == 1 {
         t.exported.to_owned()
@@ -2991,13 +2991,13 @@ fn exported(t: &Text, local: &Local, count: usize) -> String {
     }
 }
 
-/// Passa os trechos de bytes do nome para as posições em UTF-16, que é como o texto é desenhado.
+/// Converts the byte ranges of the name into UTF-16 positions, which is how the text is drawn.
 fn in_units(name: &[u8], marks: &[Range<usize>]) -> Vec<Range<usize>> {
     let place = |at: usize| to_utf16(&name[..at]).len();
     marks.iter().map(|m| place(m.start)..place(m.end)).collect()
 }
 
-/// Copia o que couber e termina em zero, sem deixar metade de um emoji no fim.
+/// Copies what fits and ends in zero, without leaving half an emoji at the end.
 fn copy_units(units: &[u16], out: &mut [u16]) {
     let Some(room) = out.len().checked_sub(1) else {
         return;
@@ -3010,7 +3010,7 @@ fn copy_units(units: &[u16], out: &mut [u16]) {
     out[len] = 0;
 }
 
-/// Clicar de novo na mesma coluna inverte. Tamanho e data começam pelo maior e pelo mais novo, que é o que se procura.
+/// Clicking the same column again reverses it. Size and date start with the largest and the newest, which is what people look for.
 fn next_order(now: (Order, bool), clicked: Order) -> (Order, bool) {
     if now.0 == clicked {
         (clicked, !now.1)
@@ -3019,7 +3019,7 @@ fn next_order(now: (Order, bool), clicked: Order) -> (Order, bool) {
     }
 }
 
-/// `step` é quantos itens há de uma linha à outra: um na lista, uma fileira na grade.
+/// `step` is how many items there are from one line to the next: one in the list, a row in the grid.
 fn next_place(now: Option<u32>, key: VIRTUAL_KEY, step: u32, page: u32, total: u32) -> u32 {
     let last = total.saturating_sub(1);
     let Some(now) = now else { return 0 };
@@ -3028,7 +3028,7 @@ fn next_place(now: Option<u32>, key: VIRTUAL_KEY, step: u32, page: u32, total: u
         _ => page,
     };
     let is_down = matches!(key, VK_DOWN | VK_NEXT);
-    // Na primeira e na última fileira não há para onde ir, e pular para a ponta trocaria de coluna.
+    // On the first and last row there is nowhere to go, and jumping to the end would change columns.
     if is_down && now / step == last / step {
         now.min(last)
     } else if is_down {
@@ -3043,7 +3043,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lista_guardada_vazia_nao_fala_dos_discos() {
+    fn empty_saved_list_does_not_mention_the_disks() {
         for t in snout::text::BOTH {
             assert_eq!(empty_line(t, false, " "), t.nothing_there);
             assert_eq!(empty_line(t, false, "praia"), t.nothing);
@@ -3052,7 +3052,7 @@ mod tests {
     }
 
     #[test]
-    fn clique_na_coluna_inverte_ou_troca() {
+    fn click_on_a_column_reverses_or_switches() {
         let start = (Order::Name, false);
         assert_eq!(next_order(start, Order::Name), (Order::Name, true));
         assert_eq!(next_order(start, Order::Path), (Order::Path, false));
@@ -3066,7 +3066,7 @@ mod tests {
     }
 
     #[test]
-    fn janela_nova_nao_cobre_a_da_frente() {
+    fn new_window_does_not_cover_the_front_one() {
         let rect = |[left, top, right, bottom]: [i32; 4]| RECT {
             left,
             top,
@@ -3076,17 +3076,17 @@ mod tests {
         let screen = rect([0, 0, 1920, 1040]);
         let next = |front| cascade(rect(front), 32, screen);
         assert_eq!(next([100, 100, 1200, 760]), [132, 132, 1232, 792]);
-        // Sem lugar embaixo ou do lado, volta ao começo da tela nessa direção.
+        // With no room below or to the side, it goes back to the start of the screen in that direction.
         assert_eq!(next([100, 360, 1200, 1020]), [132, 0, 1232, 660]);
         assert_eq!(next([800, 100, 1900, 760]), [0, 132, 1100, 792]);
-        // Num monitor à esquerda do principal, continua nele.
+        // On a monitor to the left of the primary one, it stays on it.
         let left = rect([-1920, 0, 0, 1040]);
         let front = rect([-1110, 390, -10, 1040]);
         assert_eq!(cascade(front, 32, left), [-1920, 0, -820, 650]);
     }
 
     #[test]
-    fn setas_param_nas_pontas() {
+    fn arrows_stop_at_the_ends() {
         assert_eq!(next_place(None, VK_DOWN, 1, 10, 100), 0);
         assert_eq!(next_place(Some(0), VK_UP, 1, 10, 100), 0);
         assert_eq!(next_place(Some(0), VK_DOWN, 1, 10, 100), 1);
@@ -3095,22 +3095,22 @@ mod tests {
         assert_eq!(next_place(Some(50), VK_DOWN, 1, 10, 3), 2);
     }
 
-    /// Quatro colunas e dez itens: a última fileira tem só dois.
+    /// Four columns and ten items: the last row has only two.
     #[test]
-    fn setas_na_grade_andam_na_mesma_coluna() {
+    fn arrows_in_the_grid_stay_in_the_same_column() {
         let next = |now, key| next_place(Some(now), key, 4, 8, 10);
         assert_eq!(next(1, VK_DOWN), 5);
         assert_eq!(next(5, VK_UP), 1);
         assert_eq!(next(2, VK_UP), 2);
         assert_eq!(next(9, VK_DOWN), 9);
         assert_eq!(next(8, VK_NEXT), 8);
-        // Embaixo não há ninguém nesta coluna, e o último é o mais perto.
+        // There is no one below in this column, and the last one is the closest.
         assert_eq!(next(7, VK_DOWN), 9);
         assert_eq!(next(6, VK_PRIOR), 2);
         assert_eq!(next(9, VK_PRIOR), 1);
     }
     #[test]
-    fn grifo_em_utf16_conta_letras_e_emoji() {
+    fn utf16_highlight_counts_letters_and_emoji() {
         let name = "ação🎉x";
         let at = |part: &str| {
             let start = name.find(part).unwrap();
@@ -3121,7 +3121,7 @@ mod tests {
     }
 
     #[test]
-    fn clique_na_seta_do_campo_e_reconhecido() {
+    fn click_on_the_field_arrow_is_recognized() {
         let area = RECT {
             left: 100,
             top: 4,
@@ -3131,19 +3131,19 @@ mod tests {
         let at = |x: i16, y: i16| ((y as u16 as isize) << 16) | x as u16 as isize;
         assert!(is_inside(&area, at(100, 4)) && is_inside(&area, at(137, 41)));
         assert!(!is_inside(&area, at(138, 20)) && !is_inside(&area, at(120, 42)));
-        // Com o mouse preso e fora da janela, as posições são negativas.
+        // With the mouse captured and outside the window, the positions are negative.
         assert!(!is_inside(&area, at(-120, 20)) && !is_inside(&area, at(120, -20)));
     }
 
     #[test]
-    fn so_os_botoes_do_campo_acendem_com_o_mouse() {
+    fn only_the_field_buttons_light_up_under_the_mouse() {
         assert_eq!(Spot::Past.button(), Spot::Past);
         assert_eq!(Spot::Star.button(), Spot::Star);
         assert_eq!(Spot::Text.button(), Spot::Outside);
         for p in [theme::DARK, theme::LIGHT] {
             assert_eq!(lit(&p, p.muted, false), p.muted);
             assert_eq!(lit(&p, p.muted, true), p.on_chosen);
-            // A estrela de uma busca guardada não pode parecer apagada só porque o mouse passou.
+            // The star of a saved search cannot look unlit just because the mouse passed over.
             assert_eq!(lit(&p, p.accent, true), p.accent);
         }
         let high = Palette {
@@ -3154,7 +3154,7 @@ mod tests {
     }
 
     #[test]
-    fn campo_inteiro_serve_para_escrever_menos_a_seta_e_a_estrela() {
+    fn whole_field_is_for_typing_except_the_arrow_and_star() {
         let part = |left, right| RECT {
             left,
             top: 4,
@@ -3176,13 +3176,13 @@ mod tests {
     }
 
     #[test]
-    fn rodape_conta_os_itens_e_o_espaco() {
+    fn status_bar_counts_the_items_and_the_space() {
         let local = Local::current();
         let (one, many) = (text().item, text().items);
         assert_eq!(summary(local, 0, 0, 0), format!("0 {many}"));
         assert_eq!(summary(local, 1, 512, 0), format!("1 {one} · 512 B"));
         assert_eq!(summary(local, 20, 0, 0), format!("20 {many} · 0 B"));
-        // As pastas de fora aparecem até quando nada foi achado, que é quando mais interessa.
+        // The folders left out show up even when nothing was found, which is when they matter most.
         let (folder, folders) = (text().folder_out, text().folders_out);
         assert_eq!(summary(local, 0, 0, 1), format!("0 {many} · 1 {folder}"));
         let line = format!("1 {one} · 512 B · 2 {folders}");
@@ -3196,7 +3196,7 @@ mod tests {
     }
 
     #[test]
-    fn rodape_lembra_o_que_esta_ligado() {
+    fn status_bar_reminds_what_is_turned_on() {
         for t in snout::text::BOTH {
             let line = |manners| with_manners(t, "3".into(), manners);
             assert_eq!(line(Manners::NONE), "3");
@@ -3207,7 +3207,7 @@ mod tests {
     }
 
     #[test]
-    fn rodape_diz_quantos_arquivos_foram_lidos() {
+    fn status_bar_says_how_many_files_were_read() {
         for t in snout::text::BOTH {
             let local = Local::current();
             let now = |unread, is_lame| Progress {
@@ -3237,7 +3237,7 @@ mod tests {
     }
 
     #[test]
-    fn rodape_conta_os_atalhos_criados() {
+    fn status_bar_counts_the_shortcuts_created() {
         for t in snout::text::BOTH {
             assert_eq!(linked(t, Local::current(), 1), t.linked);
             let many = linked(t, Local::current(), 12);
@@ -3246,7 +3246,7 @@ mod tests {
     }
 
     #[test]
-    fn texto_cortado_nao_parte_um_emoji() {
+    fn cut_text_does_not_split_an_emoji() {
         let units = to_utf16("ab🎉".as_bytes());
         let mut out = [9; 4];
         copy_units(&units, &mut out);

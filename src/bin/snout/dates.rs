@@ -1,4 +1,4 @@
-//! As datas que o disco guarda de cada item: lê e muda.
+//! The dates the disk keeps for each item: reads and changes them.
 
 use crate::actions::with_zero;
 use snout::protocol::Row;
@@ -12,7 +12,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES,
 };
 
-/// Quando mudou, quando foi criado e quando foi aberto pela última vez. O disco conta de 100 em 100 nanossegundos desde 1601.
+/// When it was modified, when it was created and when it was last opened. The disk counts in units of 100 nanoseconds since 1601.
 pub type Dates = [Option<u64>; 3];
 
 fn place(row: &Row) -> PathBuf {
@@ -29,7 +29,7 @@ pub fn read(row: &Row) -> io::Result<[u64; 3]> {
     ])
 }
 
-/// Muda só as que vieram. O arquivo não é aberto para leitura, então um que está só na nuvem continua lá, e num atalho para outra pasta quem muda é ele, e não o que ele aponta.
+/// Changes only the ones given. The file is not opened for reading, so one that exists only in the cloud stays there, and on a shortcut to another folder the one changed is the shortcut, not what it points to.
 pub fn write(row: &Row, dates: Dates) -> io::Result<()> {
     let file = OpenOptions::new()
         .access_mode(FILE_WRITE_ATTRIBUTES)
@@ -54,7 +54,7 @@ fn moment(ticks: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH - Duration::from_secs(snout::build::EPOCH) + since(ticks)
 }
 
-/// O que não mudou: o primeiro, quantos foram e o motivo dele.
+/// What did not change: the first one, how many there were and its reason.
 #[derive(Debug)]
 pub struct Missed {
     pub name: String,
@@ -62,7 +62,7 @@ pub struct Missed {
     pub error: io::Error,
 }
 
-/// Quantos mudaram e, se algum não mudou, qual.
+/// How many changed and, if any did not, which.
 pub fn write_all(rows: &[Row], dates: Dates) -> (usize, Option<Missed>) {
     let mut missed: Option<Missed> = None;
     let mut done = 0;
@@ -99,12 +99,12 @@ mod tests {
     }
 
     #[test]
-    fn so_mudam_as_datas_pedidas() {
+    fn only_the_requested_dates_change() {
         let folder = std::env::temp_dir().join(format!("snout-datas-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("sub")).unwrap();
         let path = folder.join("ação.txt");
         std::fs::write(&path, "nada").unwrap();
-        // Uma marca de só leitura protege o que está dentro, e não as datas.
+        // A read-only mark protects the contents, not the dates.
         let mut locked = std::fs::metadata(&path).unwrap().permissions();
         locked.set_readonly(true);
         std::fs::set_permissions(&path, locked.clone()).unwrap();
@@ -125,7 +125,7 @@ mod tests {
         assert_eq!(read(&sub).unwrap()[0], AT + 7);
         #[expect(
             clippy::permissions_set_readonly_false,
-            reason = "o arquivo é do teste"
+            reason = "the file belongs to the test"
         )]
         locked.set_readonly(false);
         std::fs::set_permissions(&path, locked).unwrap();

@@ -1,4 +1,4 @@
-//! A base das telas que abrem por cima da janela de busca: cores, letras, teclado, mouse e os controles que elas têm em comum.
+//! The base of the screens that open on top of the search window: colors, fonts, keyboard, mouse and the controls they have in common.
 
 use super::{is_down, send};
 use snout::design::*;
@@ -26,13 +26,13 @@ use windows_sys::core::{PCWSTR, w};
 
 const STYLE: WINDOW_STYLE = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
 
-/// Onde começa o texto de cima. A linha é mais alta que a letra, e assim é a letra que fica à distância da borda.
+/// Where the top text starts. The line is taller than the letters, so this way the letters are what sit at that distance from the edge.
 pub const TOP: i32 = EDGE - TIGHT;
-/// O contorno de uma lista com estas linhas à vista.
+/// The outline of a list with these rows in view.
 pub const fn list_tall(rows: i32) -> i32 {
     ROW * rows + TIGHT * 2
 }
-/// Qual das letras usar.
+/// Which of the fonts to use.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Letter {
     Normal,
@@ -40,11 +40,11 @@ pub enum Letter {
     Symbol,
 }
 
-/// O que é de cada tela.
+/// What belongs to each screen.
 pub trait Screen: Sized {
     fn form(&self) -> &Form;
     fn arrange(&self);
-    /// Devolve se a tecla já foi atendida.
+    /// Returns whether the key has already been handled.
     fn key(&self, message: &MSG) -> bool;
     fn handle(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT>;
 }
@@ -58,24 +58,24 @@ pub struct Form {
     dpi: Cell<u32>,
     is_over: Cell<bool>,
     titles: RefCell<Vec<HWND>>,
-    /// As linhas que estão contando um problema, e por isso aparecem na cor do texto em vez de apagadas.
+    /// The lines that are reporting a problem, and so show up in the text color instead of dimmed.
     troubles: RefCell<Vec<HWND>>,
     lists: RefCell<Vec<HWND>>,
-    /// A linha que está sob o mouse, e em qual lista.
+    /// The row that is under the mouse, and in which list.
     hot: Cell<Option<(HWND, u32)>>,
-    /// O botão em âmbar, que é um só.
+    /// The amber button, of which there is only one.
     main: Cell<HWND>,
 }
 
 impl Form {
-    /// Cria a janela, ainda escondida e sem nada dentro. `T` é a tela que vai receber as mensagens.
+    /// Creates the window, still hidden and with nothing inside. `T` is the screen that is going to receive the messages.
     pub fn new<T: Screen>(
         class: PCWSTR,
         title: &str,
         owner: HWND,
         size: [i32; 2],
     ) -> io::Result<Self> {
-        // SAFETY: chamadas comuns da interface do Windows. Os textos vivem durante elas.
+        // SAFETY: ordinary calls of the Windows interface. The texts live during them.
         unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
             let description = WNDCLASSEXW {
@@ -87,7 +87,7 @@ impl Form {
                 lpszClassName: class,
                 ..Default::default()
             };
-            // Da segunda vez em diante a classe já existe, e a janela é criada do mesmo jeito.
+            // From the second time on the class already exists, and the window is created all the same.
             RegisterClassExW(&description);
             let window = create(class, title, STYLE, owner, 0);
             if window.is_null() {
@@ -124,25 +124,25 @@ impl Form {
         title
     }
 
-    /// Um botão comum do Windows, que nos chama na hora do desenho. É ele que percebe o mouse.
+    /// An ordinary Windows button, which calls us at drawing time. It is what notices the mouse.
     pub fn button(&self, words: &str, id: usize) -> HWND {
         self.child(w!("BUTTON"), words, BS_PUSHBUTTON as u32 | WS_TABSTOP, id)
     }
 
-    /// O botão principal, que é o que se espera que a pessoa aperte para sair da tela. Cada tela tem um.
+    /// The main button, which is what the user is expected to press to leave the screen. Each screen has one.
     pub fn main_button(&self, words: &str, id: usize) -> HWND {
         let button = self.button(words, id);
         let old = self.main.replace(button);
-        debug_assert!(old.is_null(), "dois botões principais na mesma tela");
+        debug_assert!(old.is_null(), "two main buttons in the same dialog");
         button
     }
 
-    /// Uma caixa que se marca sozinha com o clique. Quem pede precisa desenhá-la com `draw_tick`.
+    /// A box that checks itself on the click. Whoever asks for it has to draw it with `draw_tick`.
     pub fn tick(&self, words: &str, id: usize) -> HWND {
         self.child(w!("BUTTON"), words, BS_AUTOCHECKBOX as u32 | WS_TABSTOP, id)
     }
 
-    /// Uma lista. O leitor de tela dá a ela o nome do rótulo criado logo antes.
+    /// A list. The screen reader gives it the name of the label created right before.
     pub fn list(&self, id: usize) -> HWND {
         let style = LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT;
         let style = style as u32 | WS_TABSTOP | WS_VSCROLL;
@@ -170,10 +170,10 @@ impl Form {
         self.is_over.set(true);
     }
 
-    /// Põe a tela no lugar, com as letras e as cores, para ela poder ser preenchida.
+    /// Puts the screen in place, with the fonts and colors, so that it can be filled.
     pub fn prepare<T: Screen>(screen: &T) {
         let form = screen.form();
-        // SAFETY: a janela perde este endereço em `run`, antes de a tela sair da memória.
+        // SAFETY: the window loses this address in `run`, before the screen leaves memory.
         unsafe {
             let address = std::ptr::from_ref(screen) as isize;
             SetWindowLongPtrW(form.window, GWLP_USERDATA, address);
@@ -185,16 +185,16 @@ impl Form {
         screen.arrange();
     }
 
-    /// Mostra a tela, com o teclado em `first`, e só volta quando ela fecha.
+    /// Shows the screen, with the keyboard on `first`, and only returns when it closes.
     pub fn run<T: Screen>(screen: &T, first: HWND) {
         let form = screen.form();
-        // SAFETY: as janelas são nossas, todas desta thread. As letras só são apagadas depois de ninguém mais usar.
+        // SAFETY: the windows are ours, all of this thread. The fonts are only deleted after no one uses them anymore.
         unsafe {
             EnableWindow(form.owner, 0);
             ShowWindow(form.window, SW_SHOWNORMAL);
             SetFocus(first);
             pump(screen);
-            // Antes de fechar esta, senão o Windows passa a vez para a janela de outro programa.
+            // Before closing this one, otherwise Windows passes the turn to another program's window.
             EnableWindow(form.owner, 1);
             SetWindowLongPtrW(form.window, GWLP_USERDATA, 0);
             DestroyWindow(form.window);
@@ -204,7 +204,7 @@ impl Form {
         }
     }
 
-    /// As teclas que fazem o mesmo em todas as telas.
+    /// The keys that do the same on all screens.
     fn key(&self, message: &MSG) -> bool {
         if message.message != WM_KEYDOWN {
             return false;
@@ -224,7 +224,7 @@ impl Form {
         self.lists.borrow().contains(&window)
     }
 
-    /// Acende a linha da lista que está sob o mouse, coisa que este controle do Windows não faz sozinho.
+    /// Lights up the list row that is under the mouse, something this Windows control does not do by itself.
     fn feel(&self, message: &MSG) {
         let list = message.hwnd;
         if !self.is_list(list) {
@@ -246,7 +246,7 @@ impl Form {
             hwndTrack: list,
             dwHoverTime: 0,
         };
-        // SAFETY: a lista é nossa, e as estruturas vivem durante as chamadas.
+        // SAFETY: the list is ours, and the structures live during the calls.
         unsafe {
             TrackMouseEvent(&mut track);
             for (list, row) in [old, hot].into_iter().flatten() {
@@ -255,7 +255,7 @@ impl Form {
         }
     }
 
-    /// O contorno do foco só aparece para quem está usando o teclado, e a partir daqui está.
+    /// The focus outline only shows for someone who is using the keyboard, and from here on they are.
     pub fn show_focus(&self) {
         let show = UIS_CLEAR | UISF_HIDEFOCUS << 16;
         send(self.window, WM_CHANGEUISTATE, show as usize, 0);
@@ -263,26 +263,26 @@ impl Form {
 
     fn next(&self, is_back: bool) {
         self.show_focus();
-        // SAFETY: as chamadas só consultam e mudam o foco entre controles nossos.
+        // SAFETY: the calls only query and move the focus between our controls.
         unsafe { SetFocus(GetNextDlgTabItem(self.window, GetFocus(), is_back as i32)) };
     }
 
-    /// Conta o que aconteceu numa das linhas da tela.
+    /// Reports what happened on one of the lines of the screen.
     pub fn tell(&self, line: HWND, words: &str, is_trouble: bool) {
         let mut troubles = self.troubles.borrow_mut();
         troubles.retain(|other| *other != line);
         if is_trouble {
             troubles.push(line);
         }
-        // Escrever na linha já pergunta a cor dela.
+        // Writing on the line already asks for its color.
         drop(troubles);
-        // SAFETY: o controle é nosso e o texto termina em zero.
+        // SAFETY: the control is ours and the text ends in zero.
         unsafe { SetWindowTextW(line, wide(words).as_ptr()) };
     }
 
-    /// Acende ou apaga um controle. O foco não pode ficar num apagado, senão o teclado se perde, então vai para `instead`.
+    /// Enables or disables a control. The focus cannot stay on a disabled one, otherwise the keyboard gets lost, so it goes to `instead`.
     pub fn enable(&self, control: HWND, can: bool, instead: HWND) {
-        // SAFETY: os controles são nossos.
+        // SAFETY: the controls are ours.
         unsafe {
             if !can && GetFocus() == control {
                 SetFocus(instead);
@@ -291,12 +291,12 @@ impl Form {
         }
     }
 
-    /// Tudo o que depende da escala do monitor.
+    /// Everything that depends on the monitor scale.
     fn fit_dpi(&self) {
         let new = fonts(self.dpi.get());
         let old = self.fonts.replace(new);
         let titles = self.titles.borrow();
-        // SAFETY: as chamadas só andam pelos controles da tela, e as letras antigas são apagadas depois de trocadas.
+        // SAFETY: the calls only walk through the screen's controls, and the old fonts are deleted after being replaced.
         unsafe {
             let mut child = GetWindow(self.window, GW_CHILD);
             while !child.is_null() {
@@ -317,7 +317,7 @@ impl Form {
         }
     }
 
-    /// Veste a janela com as cores do tema em uso.
+    /// Dresses the window in the colors of the theme in use.
     fn dress(&self) {
         let p = Palette::current();
         self.palette.set(p);
@@ -326,13 +326,13 @@ impl Form {
             p.control(*list);
         }
         let all = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
-        // SAFETY: a janela é nossa, e as áreas nulas querem dizer ela toda.
+        // SAFETY: the window is ours, and the null areas mean all of it.
         unsafe { RedrawWindow(self.window, std::ptr::null(), std::ptr::null_mut(), all) };
     }
 
-    /// A altura da letra do texto, para acertar um campo no meio do contorno dele.
+    /// The height of the text letters, to center a field inside its outline.
     pub fn letter_height(&self) -> i32 {
-        // SAFETY: a folha é da nossa janela e volta para o Windows no fim.
+        // SAFETY: the device context belongs to our window and goes back to Windows at the end.
         unsafe {
             let dc = GetDC(self.window);
             let old = SelectObject(dc, self.font(Letter::Normal));
@@ -352,7 +352,7 @@ impl Form {
     }
 
     pub fn with_letter<T>(&self, dc: HDC, letter: Letter, job: impl FnOnce() -> T) -> T {
-        // SAFETY: a letra é nossa e existe enquanto a janela existir. A de antes volta para o lugar.
+        // SAFETY: the font is ours and exists as long as the window exists. The previous one goes back in place.
         unsafe {
             let old = SelectObject(dc, self.font(letter));
             let done = job();
@@ -361,15 +361,15 @@ impl Form {
         }
     }
 
-    /// Põe uma lista dentro do contorno dela, com folga para não cobrir os cantos redondos.
+    /// Puts a list inside its outline, with room so as not to cover the round corners.
     pub fn place_list(&self, list: HWND, area: &RECT) {
         let inside = paint::inset(area, self.scale(TIGHT));
         let (wide, tall) = (inside.right - inside.left, inside.bottom - inside.top);
-        // SAFETY: a lista é nossa.
+        // SAFETY: the list is ours.
         unsafe { MoveWindow(list, inside.left, inside.top, wide, tall, 0) };
     }
 
-    /// O contorno de uma lista. Quando ela está vazia e escondida, `empty` aparece no lugar.
+    /// The outline of a list. When it is empty and hidden, `empty` shows up in its place.
     pub fn draw_list_frame(&self, dc: HDC, area: &RECT, empty: Option<&[u16]>) {
         self.brush().frame(dc, area);
         if let Some(words) = empty {
@@ -385,7 +385,7 @@ impl Form {
         }
     }
 
-    /// O fundo de uma linha da lista, igual ao da janela de busca. Devolve onde escrever e se a linha está escolhida.
+    /// The background of a list row, the same as in the search window. Returns where to write and whether the row is selected.
     pub fn draw_row(&self, item: &DRAWITEMSTRUCT) -> (RECT, bool) {
         let (brush, dc, mut area) = (self.brush(), item.hDC, item.rcItem);
         let p = brush.palette;
@@ -408,13 +408,13 @@ impl Form {
         if is_chosen {
             brush.bar(dc, &body);
         }
-        // Na mesma linha do texto de um campo, que não tem a folga da lista.
+        // On the same line as the text of a field, which does not have the list's padding.
         area.left += self.scale(MARGIN - TIGHT);
         area.right -= self.scale(SMALL);
         (area, is_chosen)
     }
 
-    /// Uma caixa de marcar ou, numa escolha de uma só, a bolinha dela.
+    /// A check box or, in a single choice, its little circle.
     pub fn draw_tick(&self, draw: &NMCUSTOMDRAW, is_choice: bool) -> LRESULT {
         if !paint::is_time(draw) {
             return CDRF_DODEFAULT as LRESULT;
@@ -424,7 +424,7 @@ impl Form {
         let label = paint::label(window);
         let wide = self.with_letter(dc, Letter::Normal, || paint::width(dc, &label));
         paint::fill(dc, &area, brush.palette.back);
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let has_focus = unsafe { GetFocus() } == window && paint::shows_focus(self.window);
         let around = RECT {
             right: area.left + self.scale(TIGHT + BOX + SMALL) + wide + self.scale(SMALL),
@@ -456,9 +456,9 @@ impl Form {
         CDRF_SKIPDEFAULT as LRESULT
     }
 
-    /// As cores de um controle que o próprio Windows desenha.
+    /// The colors of a control that Windows itself draws.
     pub fn color(&self, dc: HDC, front: u32, back: u32) -> LRESULT {
-        // SAFETY: a folha é a do controle que perguntou, e o pincel é do sistema.
+        // SAFETY: the device context is that of the control that asked, and the brush belongs to the system.
         unsafe {
             SetTextColor(dc, front);
             SetBkColor(dc, back);
@@ -481,15 +481,15 @@ fn row_area(list: HWND, row: u32) -> RECT {
     area
 }
 
-/// A linha que está neste ponto do monitor, se houver uma.
+/// The row at this point of the monitor, if there is one.
 fn row_at(list: HWND, mut at: POINT) -> Option<u32> {
-    // SAFETY: as chamadas só consultam, e o ponto vive durante elas.
+    // SAFETY: the calls only query, and the point lives during them.
     unsafe {
         ScreenToClient(list, &mut at);
         if PtInRect(&super::client_area(list), at) == 0 {
             return None;
         }
-        // Abaixo da última linha a resposta ainda é ela.
+        // Below the last row the answer is still that row.
         let packed = (at.y as u16 as u32) << 16 | at.x as u16 as u32;
         let row = send(list, LB_ITEMFROMPOINT, 0, packed as isize) as u32 & 0xFFFF;
         (PtInRect(&row_area(list, row), at) != 0).then_some(row)
@@ -497,7 +497,7 @@ fn row_at(list: HWND, mut at: POINT) -> Option<u32> {
 }
 
 fn create(class: PCWSTR, title: &str, style: u32, parent: HWND, id: usize) -> HWND {
-    // SAFETY: o nome da classe é constante e o texto vive durante a chamada.
+    // SAFETY: the class name is constant and the text lives during the call.
     unsafe {
         CreateWindowExW(
             0,
@@ -519,11 +519,11 @@ fn create(class: PCWSTR, title: &str, style: u32, parent: HWND, id: usize) -> HW
 fn pump<T: Screen>(screen: &T) {
     let form = screen.form();
     let mut message = MSG::default();
-    // SAFETY: a estrutura só é preenchida e repassada.
+    // SAFETY: the structure is only filled in and passed on.
     unsafe {
         while !form.is_over.get() {
             if GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) <= 0 {
-                // O aviso de encerrar chega uma vez só, e a janela de busca também precisa dele.
+                // The notice to quit arrives only once, and the search window also needs it.
                 PostQuitMessage(0);
                 break;
             }
@@ -531,13 +531,13 @@ fn pump<T: Screen>(screen: &T) {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            // Depois do controle, que com a roda do mouse troca as linhas de lugar.
+            // After the control, which moves the rows around with the mouse wheel.
             form.feel(&message);
         }
     }
 }
 
-/// O que as telas respondem igual.
+/// What the screens answer alike.
 fn handle<T: Screen>(screen: &T, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     let form = screen.form();
     let p = form.palette.get();
@@ -548,7 +548,7 @@ fn handle<T: Screen>(screen: &T, message: u32, w: WPARAM, l: LPARAM) -> Option<L
         WM_CTLCOLORLISTBOX => return Some(form.color(w as HDC, p.text, p.back)),
         WM_CTLCOLOREDIT => return Some(form.color(w as HDC, p.text, p.field)),
         WM_NOTIFY => {
-            // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira. Aqui só os botões mandam este.
+            // SAFETY: every notice starts with an NMHDR, and its code says what the whole structure is. Here only the buttons send this one.
             unsafe {
                 let header = &*(l as *const NMHDR);
                 if header.code != NM_CUSTOMDRAW {
@@ -571,7 +571,7 @@ fn handle<T: Screen>(screen: &T, message: u32, w: WPARAM, l: LPARAM) -> Option<L
         WM_DPICHANGED => {
             form.dpi.set((w & 0xFFFF) as u32);
             form.fit_dpi();
-            // SAFETY: nesta mensagem `l` aponta para o retângulo sugerido pelo Windows.
+            // SAFETY: in this message `l` points to the rectangle suggested by Windows.
             unsafe {
                 let to = &*(l as *const RECT);
                 let (wide, tall) = (to.right - to.left, to.bottom - to.top);
@@ -591,7 +591,7 @@ unsafe extern "system" fn procedure<T: Screen>(
     w: WPARAM,
     l: LPARAM,
 ) -> LRESULT {
-    // SAFETY: o endereço guardado é o da tela entre `prepare` e o fim de `run`. Antes e depois disso, o valor é nulo.
+    // SAFETY: the stored address is that of the screen between `prepare` and the end of `run`. Before and after that, the value is null.
     unsafe {
         let screen = (GetWindowLongPtrW(window, GWLP_USERDATA) as *const T).as_ref();
         if let Some(screen) = screen {
@@ -604,7 +604,7 @@ unsafe extern "system" fn procedure<T: Screen>(
     }
 }
 
-/// A letra do texto, a mesma em negrito e a dos símbolos. Quem pede apaga depois.
+/// The text font, the same one in bold and the one of the symbols. Whoever asks deletes them afterwards.
 fn fonts(dpi: u32) -> [HFONT; 3] {
     [
         letter(dpi, SCREEN_TEXT, false),
@@ -612,7 +612,7 @@ fn fonts(dpi: u32) -> [HFONT; 3] {
         symbols(SYMBOL * dpi as i32 / 96),
     ]
 }
-/// Mede os textos como a tela os escreve, porque uma linha que não coubesse seria cortada sem ninguém perceber.
+/// Measures the texts as the screen writes them, because a line that did not fit would be cut off without anyone noticing.
 #[cfg(test)]
 pub struct Ruler {
     dc: HDC,
@@ -622,7 +622,7 @@ pub struct Ruler {
 #[cfg(test)]
 impl Ruler {
     pub fn new() -> Self {
-        // SAFETY: a folha é devolvida em `drop`.
+        // SAFETY: the device context is released in `drop`.
         let dc = unsafe { GetDC(std::ptr::null_mut()) };
         let fonts = fonts(96);
         Self { dc, fonts }
@@ -630,17 +630,17 @@ impl Ruler {
 
     pub fn fits(&self, line: &str, letter: Letter, room: i32) {
         let units = snout::fold::to_utf16(line.as_bytes());
-        // SAFETY: a letra existe até `drop`.
+        // SAFETY: the font exists until `drop`.
         unsafe { SelectObject(self.dc, self.fonts[letter as usize]) };
         let wide = paint::width(self.dc, &units);
-        assert!(wide <= room, "{line}: {wide} em {room}");
+        assert!(wide <= room, "{line}: {wide} in {room}");
     }
 }
 
 #[cfg(test)]
 impl Drop for Ruler {
     fn drop(&mut self) {
-        // SAFETY: a folha e as letras são desta régua, e a folha sai antes delas.
+        // SAFETY: the device context and the fonts belong to this ruler, and the device context goes out before them.
         unsafe {
             ReleaseDC(std::ptr::null_mut(), self.dc);
             for font in self.fonts {
@@ -656,16 +656,16 @@ mod tests {
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 
     #[test]
-    fn linha_sob_o_mouse_e_achada_e_o_vazio_nao_conta() {
+    fn row_under_the_mouse_is_found_and_empty_space_does_not_count() {
         const WIDE: i32 = 200;
         let style = (LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS) as u32 | WS_POPUP | WS_VSCROLL;
         let list = create(w!("LISTBOX"), "", style, std::ptr::null_mut(), 0);
-        // SAFETY: a lista é deste teste, e nem chega a aparecer.
+        // SAFETY: the list belongs to this test, and does not even get to show.
         unsafe { MoveWindow(list, 0, 0, WIDE, ROW * 4, 0) };
         send(list, LB_SETITEMHEIGHT, 0, ROW as isize);
         let at = |x, y| {
             let mut point = POINT { x, y };
-            // SAFETY: a chamada só faz a conta no ponto.
+            // SAFETY: the call only does the math on the point.
             unsafe { ClientToScreen(list, &mut point) };
             row_at(list, point)
         };
@@ -677,7 +677,7 @@ mod tests {
             [at(5, 0), at(5, ROW - 1), at(5, ROW)],
             [Some(0), Some(0), Some(1)]
         );
-        // Abaixo da última linha e fora da lista não há nada para acender.
+        // Below the last row and outside the list there is nothing to light up.
         assert_eq!(
             [at(5, ROW * 2), at(-1, 5), at(5, -1), at(WIDE, 5)],
             [None; 4]
@@ -687,7 +687,7 @@ mod tests {
         }
         send(list, LB_SETTOPINDEX, 7, 0);
         assert_eq!(at(5, ROW + 1), Some(8));
-        // SAFETY: a lista é deste teste.
+        // SAFETY: the list belongs to this test.
         unsafe { DestroyWindow(list) };
     }
 }

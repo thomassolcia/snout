@@ -1,8 +1,8 @@
-//! Uma lista guardada, respondendo como se fosse o serviço.
+//! A saved list, answering as if it were the service.
 //!
-//! Quem abre a lista é um programa da própria pessoa, com um motor igual ao do serviço e um canal em que só ela entra. Assim a busca, os filtros, as ordens e a seleção são os mesmos de sempre, e o serviço não lê arquivo de ninguém. O índice vai para um arquivo temporário, que some junto.
+//! What opens the list is a program of the user's own, with an engine just like the service's and a pipe only that user gets into. So the search, the filters, the sort orders and the selection are the same as always, and the service reads no one's files. The index goes to a temporary file, which goes away with it.
 //!
-//! Esse programa é sempre o `snout-cli`. A janela pede a ele, em vez de fazer sozinha, porque o motor aumentaria em um terço um programa que quase nunca o usaria.
+//! That program is always `snout-cli`. The window asks it, instead of doing it itself, because the engine would make a program that would almost never use it a third bigger.
 
 use crate::catalog::Catalog;
 use crate::efu;
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
-/// O que faz o `snout-cli` atender uma lista para a janela, em vez de buscar.
+/// What makes `snout-cli` serve a list to the window, instead of searching.
 pub const SERVE: &str = "--list";
 
 const NAME: &str = "snout-lista-";
@@ -32,7 +32,7 @@ impl Source for Shelf {
         let base = self.path.parent().unwrap_or(Path::new(""));
         efu::index(&efu::read(&self.path)?, &base.to_string_lossy(), index)?;
         self.is_fresh = true;
-        // O texto da lista e a montagem do índice passaram inteiros pela memória.
+        // The list's text and the building of the index went whole through memory.
         crate::memory::give_back();
         Ok(())
     }
@@ -51,7 +51,7 @@ pub struct Saved {
     pipe: String,
 }
 
-/// O que um programa que caiu não pôde apagar. Só o que é velho, porque outro pode estar escrevendo o dele agora, e nunca o de quem ainda está aberto.
+/// What a program that crashed could not delete. Only what is old, because another may be writing its own right now, and never that of one still open.
 fn sweep(folder: &Path) {
     let Ok(all) = std::fs::read_dir(folder) else {
         return;
@@ -71,7 +71,7 @@ fn sweep(folder: &Path) {
     }
 }
 
-/// Por que a lista não abriu.
+/// Why the list did not open.
 pub fn explain(path: &Path, error: &io::Error) -> String {
     if error.kind() != io::ErrorKind::InvalidData {
         let mut line = error.to_string();
@@ -83,7 +83,7 @@ pub fn explain(path: &Path, error: &io::Error) -> String {
 }
 
 impl Saved {
-    /// Confere se o arquivo é uma lista e começa a atender. A leitura dela continua depois, e até lá quem perguntar ouve que o índice está sendo feito.
+    /// Checks that the file is a list and starts serving. Its reading continues afterwards, and until then whoever asked is told that the index is being built.
     pub fn open(path: &Path) -> io::Result<Self> {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let path = std::path::absolute(path)?;
@@ -93,7 +93,7 @@ impl Saved {
         let folder = system::folder()?;
         sweep(&folder);
         let index = folder.join(format!("{name}.snout"));
-        // Um processo antigo pode ter tido este mesmo número.
+        // An old process may have had this same number.
         match std::fs::remove_file(&index) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
@@ -132,17 +132,17 @@ impl Drop for Saved {
     }
 }
 
-/// Uma lista atendida por outro processo, que termina quando isto sai de cena, mesmo que quem pediu caia.
+/// A list served by another process, which ends when this is dropped, even if the asker crashes.
 pub struct Lent {
     pipe: String,
     talk: Option<Talk>,
 }
 
 impl Lent {
-    /// `program` é o `snout-cli`. O erro é o mesmo que ele teve ao abrir a lista.
+    /// `program` is `snout-cli`. The error is the same one it got when opening the list.
     pub fn open(program: &Path, path: &Path) -> io::Result<Self> {
         let mut talk = Process::talk(program, SERVE, false)?;
-        // Se ele já tiver caído, a resposta que não vem conta o mesmo que este erro.
+        // If it has already crashed, the reply that does not come says the same as this error.
         _ = write_message(&mut talk.to, &system::spell(path));
         let answer = read_message(&mut talk.from, MAX_REPLY)?.unwrap_or_default();
         let (kind, rest) = answer.split_first().ok_or(io::ErrorKind::BrokenPipe)?;
@@ -173,7 +173,7 @@ impl Drop for Lent {
     }
 }
 
-/// O outro lado de [`Lent`]: atende até quem pediu soltar a entrada.
+/// The other side of [`Lent`]: serves until the asker lets go of the input.
 pub fn serve() -> io::Result<()> {
     let (mut from, mut to) = (io::stdin().lock(), io::stdout().lock());
     let path = read_message(&mut from, MAX_REPLY)?.ok_or(io::ErrorKind::InvalidInput)?;
@@ -181,7 +181,7 @@ pub fn serve() -> io::Result<()> {
         Ok(saved) => {
             write_message(&mut to, &[&[0], saved.pipe().as_bytes()].concat())?;
             to.flush()?;
-            // Nada mais chega por aqui. O que se espera é o fim.
+            // Nothing else arrives here. What is awaited is the end.
             from.read_to_end(&mut Vec::new())?;
         }
         Err(error) => {
@@ -192,7 +192,7 @@ pub fn serve() -> io::Result<()> {
     Ok(())
 }
 
-/// O que muda de um sistema para o outro.
+/// What changes from one system to another.
 #[cfg(windows)]
 mod system {
     use std::ffi::OsString;
@@ -208,15 +208,15 @@ mod system {
         format!(r"\\.\pipe\{name}")
     }
 
-    /// Um arquivo que alguém ainda tem aberto o Windows não apaga, e por isso não é preciso saber.
+    /// Windows does not delete a file someone still has open, so there is no need to know.
     pub fn is_running(_: &str) -> bool {
         false
     }
 
-    /// O canal some com quem o abriu.
+    /// The pipe goes away with whoever opened it.
     pub fn shut(_: &str) {}
 
-    /// Quem atendia vê a entrada fechar e apaga o que é dele.
+    /// Whoever was serving sees the input close and deletes what is theirs.
     pub fn clean(_: &str) {}
 
     pub fn spell(path: &Path) -> Vec<u8> {
@@ -231,7 +231,7 @@ mod system {
     }
 }
 
-/// O que muda de um sistema para o outro.
+/// What changes from one system to another.
 #[cfg(unix)]
 mod system {
     use crate::shelf;
@@ -242,21 +242,21 @@ mod system {
     use std::os::unix::fs::DirBuilderExt;
     use std::path::{Path, PathBuf};
 
-    /// O índice diz tudo o que há na lista, e a pasta de temporários é de todas as contas. Ela também costuma ficar na memória, que é o que o índice existe para poupar.
+    /// The index says everything there is in the list, and the temporary folder belongs to all accounts. It also tends to live in memory, which is what the index exists to spare.
     pub fn folder() -> io::Result<PathBuf> {
         let folder = shelf::cache();
         let made = DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&folder);
-        // A pasta do que se pode fazer de novo pode ser a de outra conta, ou estar num disco em que não se escreve.
+        // The folder for what can be made again may belong to another account, or be on a disk that cannot be written to.
         Ok(match made {
             Ok(()) if shelf::is_mine(&folder) => folder,
             _ => shelf::runtime(),
         })
     }
 
-    /// O nome de um canal não pode passar de uns cem bytes, e o desta pasta é sempre curto.
+    /// A socket's name cannot go past about a hundred bytes, and this folder's is always short.
     pub fn pipe(name: &str) -> String {
         shelf::runtime().join(name).to_string_lossy().into_owned()
     }
@@ -265,12 +265,12 @@ mod system {
         Path::new("/proc").join(owner).exists()
     }
 
-    /// O nome do canal continua no disco depois que ele fecha.
+    /// The socket's name stays on disk after it closes.
     pub fn shut(pipe: &str) {
         _ = fs::remove_file(pipe);
     }
 
-    /// Soltar o processo aqui é encerrá-lo na hora, e quem fica é que apaga o que era dele.
+    /// Letting go of the process here is killing it on the spot, and whoever stays is the one that deletes what was its own.
     pub fn clean(pipe: &str) {
         shut(pipe);
         if let (Some(name), Ok(folder)) = (Path::new(pipe).file_name(), folder()) {
@@ -295,11 +295,11 @@ mod tests {
     use crate::seek::seek;
     use crate::slash::test::back;
 
-    /// O formato do Everything traz a criação e os atributos, e as perguntas sobre eles valem numa lista como no computador.
+    /// Everything's format brings the creation date and the attributes, and questions about them work on a list as on the computer.
     #[test]
-    fn lista_guardada_responde_por_criacao_e_atributos() {
+    fn saved_list_answers_about_creation_and_attributes() {
         let path = std::env::temp_dir().join(format!("snout-datas-{}.efu", std::process::id()));
-        // 01/01/2020, 15/06/2024 e nada, em centenas de nanossegundos desde 1601.
+        // 01/01/2020, 15/06/2024 and nothing, in hundreds of nanoseconds since 1601.
         let rows = "Filename,Size,Date Modified,Date Created,Attributes\r\n\
                     X:\\a.txt,1,,132223536000000000,2\r\n\
                     X:\\b.txt,2,,133629120000000000,1\r\n\
@@ -335,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn lista_guardada_responde_como_o_servico_e_some_no_fim() {
+    fn saved_list_answers_like_the_service_and_goes_at_the_end() {
         let folder = std::env::temp_dir();
         let path = folder.join(format!("snout-guardada-{}.efu", std::process::id()));
         std::fs::write(&path, "nome\r\n").unwrap();
@@ -343,7 +343,7 @@ mod tests {
         let rows = "Filename,Size\r\nX:\\Fotos\\praia.jpg,10\r\nX:\\Fotos\\serra.jpg,5\r\n";
         std::fs::write(&path, rows).unwrap();
         let saved = Saved::open(&path).unwrap();
-        // Nada aqui abre arquivos, e o disco nem existe.
+        // Nothing here opens files, and the disk does not even exist.
         let find = |text: &str| {
             let search = Search {
                 text: text.to_owned(),
@@ -366,15 +366,15 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
-    /// Um dia depois ninguém mais espera por estes, a não ser quem ainda está com a lista aberta.
+    /// A day later no one is waiting for these anymore, except whoever still has the list open.
     #[cfg(unix)]
     #[test]
-    fn sobra_de_quem_caiu_sai_e_a_de_quem_esta_aberto_fica() {
+    fn crashed_leftovers_go_and_open_ones_stay() {
         let folder = std::env::temp_dir().join(format!("snout-sobras-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let old = SystemTime::now() - DAY * 2;
         let me = std::process::id();
-        // O sistema nunca dá o zero a ninguém.
+        // The system never gives zero to anyone.
         let names = [
             (format!("{NAME}0-0.snout"), old, false),
             (format!("{NAME}0-1.snout"), SystemTime::now(), true),

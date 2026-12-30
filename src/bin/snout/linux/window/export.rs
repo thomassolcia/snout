@@ -1,4 +1,4 @@
-//! A lista que vai para um arquivo: o que há nela, onde salvar e o que o rodapé diz enquanto ela sai.
+//! The list that goes to a file: what is in it, where to save and what the status bar says while it is written.
 
 use super::super::work;
 use super::*;
@@ -6,13 +6,13 @@ use crate::export::{self, Extra, Format, Kept, List, Trouble};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// O que a pessoa mandou exportar, como estava na hora.
+/// What the user asked to export, as it was at the time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parcel {
     pub list: List,
     pub extras: Vec<Extra>,
     pub count: u32,
-    /// O tipo escolhido na tela de salvar. O primeiro é o que já vem nela, e quem não mexeu nele escolhe pelo nome do arquivo.
+    /// The type picked in the save dialog. The first is the one it already comes with, and whoever didn't touch it picks by the file name.
     pub format: Format,
 }
 
@@ -24,7 +24,7 @@ impl Parcel {
         }
     }
 
-    /// O nome do arquivo com a extensão do tipo escolhido. Se já houver outro com esse nome fica o que a pessoa escreveu, que é o único que ela concordou em trocar.
+    /// The file name with the extension of the picked type. If there is already another with that name, what the user wrote stays, since it is the only one they agreed to replace.
     fn place(&self, path: PathBuf) -> PathBuf {
         let format = self.format_for(&path);
         if format == Format::of(&path) {
@@ -35,11 +35,11 @@ impl Parcel {
     }
 }
 
-/// Uma lista a caminho do arquivo.
+/// A list on its way to the file.
 pub struct Leaving {
     done: AtomicUsize,
     total: u32,
-    /// Só abrir cada arquivo atrás das colunas a mais demora o bastante para dar notícias e para se poder parar.
+    /// Just opening each file for the extra columns takes long enough to report progress and to be able to stop.
     is_long: bool,
     is_over: AtomicBool,
 }
@@ -61,15 +61,15 @@ impl Leaving {
     }
 }
 
-/// Uma pasta que existe e um nome dentro dela. Uma pasta no lugar do arquivo não serve.
+/// A folder that exists and a name inside it. A folder in place of the file doesn't do.
 pub fn suits(path: &Path) -> bool {
     path.is_absolute() && !path.is_dir() && path.parent().is_some_and(Path::is_dir)
 }
 
 impl Window {
-    /// Os itens escolhidos, se forem vários, ou a lista inteira.
+    /// The selected items, if there are several, or the whole list.
     pub(super) fn export(&mut self) {
-        // Com uma busca a caminho, o que está na tela ainda é da anterior.
+        // With a search on the way, what is on screen is still from the previous one.
         if self.view.serial != self.serial || self.view.total == 0 || self.leaving.is_some() {
             return;
         }
@@ -83,7 +83,7 @@ impl Window {
                 None => return,
             }
         } else if self.view.is_kept {
-            // Fazer a busca de novo leria todos os arquivos outra vez. As linhas saem da lista que está na tela.
+            // Running the search again would read all the files once more. The lines come from the list on screen.
             let (helper, list) = (self.client.helper(), self.view.list);
             let rows = move |range| helper.rows(list, range);
             (List::Kept(Kept::new(total, rows)), total)
@@ -99,7 +99,7 @@ impl Window {
         self.ask_folder(Errand::Save(Box::new(parcel)));
     }
 
-    /// As que estão na tela. A grade não tem colunas.
+    /// The ones on screen. The grid has no columns.
     fn shown_extras(&self) -> Vec<Extra> {
         if self.is_grid() {
             return Vec::new();
@@ -112,7 +112,7 @@ impl Window {
         .collect()
     }
 
-    /// Já se sabe onde salvar.
+    /// Where to save is already known.
     pub(super) fn save_list(&mut self, parcel: Parcel, path: PathBuf) {
         let (format, path) = (parcel.format_for(&path), parcel.place(path));
         self.list_folder = path.parent().map(Path::to_owned);
@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn tipo_escolhido_vale_mais_que_o_nome_sugerido() {
+    fn chosen_type_beats_the_suggested_name() {
         let folder = std::env::temp_dir().join(format!("snout-tipo-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let place = |format, name: &str| {
@@ -191,14 +191,14 @@ mod tests {
             (format, name)
         };
         let is = |format, name: &str| (format, name.to_owned());
-        // Quem não mexeu no tipo escolhe pelo nome.
+        // Whoever didn't touch the type picks by the name.
         assert_eq!(place(Format::Csv, "a.csv"), is(Format::Csv, "a.csv"));
         assert_eq!(place(Format::Csv, "a.txt"), is(Format::Paths, "a.txt"));
         assert_eq!(place(Format::Csv, "a"), is(Format::Csv, "a"));
-        // Quem mexeu fica com a extensão certa.
+        // Whoever did gets the right extension.
         assert_eq!(place(Format::Paths, "a.csv"), is(Format::Paths, "a.txt"));
         assert_eq!(place(Format::Efu, "a.efu"), is(Format::Efu, "a.efu"));
-        // Um arquivo que já existe não é trocado sem a pessoa saber.
+        // An existing file isn't replaced without the user knowing.
         std::fs::write(folder.join("b.txt"), "").unwrap();
         assert_eq!(place(Format::Paths, "b.csv"), is(Format::Paths, "b.csv"));
         assert!(suits(&folder.join("b.txt")) && suits(&folder.join("novo.csv")));

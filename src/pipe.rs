@@ -1,4 +1,4 @@
-//! O canal entre a janela e o serviço: um pipe com nome, que só existe dentro desta máquina.
+//! The pipe between the window and the service: a named pipe, which only exists inside this machine.
 
 use crate::build::hash;
 use crate::server::{Caller, Sight};
@@ -34,29 +34,29 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 
-/// Quem está usando o computador pode conversar, mas não criar outra ponta do canal: com isso um programa comum se passaria pelo serviço. Só o sistema, administradores e quem abriu o canal podem.
+/// Whoever is using the computer can talk, but not create another end of the pipe: with that an ordinary program could pass itself off as the service. Only the system, administrators and whoever opened the pipe can.
 const ACCESS: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12008b;;;IU)";
-/// O mesmo sem as outras pessoas, para o que só interessa a quem abriu o canal.
+/// The same without the other users, for what only concerns whoever opened the pipe.
 const PRIVATE: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)";
 const BUFFER: u32 = 64 << 10;
 
-/// Uma ponta do canal.
+/// One end of the channel.
 pub type Stream = File;
 
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Permissões de um objeto novo, a partir do texto em SDDL.
+/// Permissions of a new object, from the text in SDDL.
 pub struct Access(PSECURITY_DESCRIPTOR);
 
-// SAFETY: o descritor não muda depois de criado e só é liberado no `Drop`.
+// SAFETY: the descriptor does not change after being created and is only freed in `Drop`.
 unsafe impl Send for Access {}
 
 impl Access {
     pub fn new(sddl: &str) -> io::Result<Self> {
         let mut out: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        // SAFETY: o texto termina em zero e `out` recebe um bloco que o `Drop` libera.
+        // SAFETY: the text ends in zero and `out` receives a block that `Drop` frees.
         let ok = unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 wide(sddl).as_ptr(),
@@ -82,7 +82,7 @@ impl Access {
 
 impl Drop for Access {
     fn drop(&mut self) {
-        // SAFETY: o bloco veio do Windows em `new` e não é usado depois daqui.
+        // SAFETY: the block came from Windows in `new` and is not used after this.
         unsafe { LocalFree(self.0) };
     }
 }
@@ -90,17 +90,17 @@ impl Drop for Access {
 pub struct Listener {
     name: Vec<u16>,
     access: Access,
-    /// A próxima ponta já fica pronta antes de a atual ser entregue. Sem nenhuma aberta, o nome do canal ficaria livre para outro programa.
+    /// The next end is made ready before the current one is handed over. With none open, the pipe's name would be free for another program.
     next: File,
 }
 
 impl Listener {
-    /// Falha se o canal já existir, seja de outro serviço igual ou de um impostor.
+    /// Fails if the pipe already exists, whether from another service like this one or from an impostor.
     pub fn new(name: &str) -> io::Result<Self> {
         Self::with(name, ACCESS)
     }
 
-    /// Um canal em que ninguém mais do computador entra.
+    /// A pipe no one else on the computer gets into.
     pub fn private(name: &str) -> io::Result<Self> {
         Self::with(name, PRIVATE)
     }
@@ -112,18 +112,18 @@ impl Listener {
         Ok(Self { name, access, next })
     }
 
-    /// Espera uma janela chegar.
+    /// Waits for a window to arrive.
     pub fn accept(&mut self) -> io::Result<File> {
         loop {
-            // SAFETY: a ponta é válida, e sem estrutura de sobreposição a chamada espera.
+            // SAFETY: the end is valid, and without an overlapped structure the call waits.
             let ok = unsafe { ConnectNamedPipe(self.next.as_raw_handle(), std::ptr::null_mut()) };
             if ok == 0 {
                 let error = io::Error::last_os_error();
                 match error.raw_os_error().map(|e| e as u32) {
                     Some(ERROR_PIPE_CONNECTED) => {}
-                    // A janela chegou e já foi embora.
+                    // The window arrived and has already left.
                     Some(ERROR_NO_DATA) => {
-                        // SAFETY: a ponta é válida.
+                        // SAFETY: the end is valid.
                         unsafe { DisconnectNamedPipe(self.next.as_raw_handle()) };
                         continue;
                     }
@@ -138,7 +138,7 @@ impl Listener {
 
 fn create(name: &[u16], access: &Access, flags: u32) -> io::Result<File> {
     let attributes = access.attributes();
-    // SAFETY: o nome termina em zero e as permissões vivem durante a chamada.
+    // SAFETY: the name ends in zero and the permissions live during the call.
     let handle = unsafe {
         CreateNamedPipeW(
             name.as_ptr(),
@@ -154,30 +154,30 @@ fn create(name: &[u16], access: &Access, flags: u32) -> io::Result<File> {
     if handle == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: o identificador acabou de ser criado e ninguém mais é dono dele.
+    // SAFETY: the handle has just been created and no one else owns it.
     Ok(File::from(unsafe { OwnedHandle::from_raw_handle(handle) }))
 }
 
-/// Com que conta e com que direitos a outra ponta foi aberta. Quem diz é o próprio Windows, não ela.
+/// With which account and which rights the other end was opened. Windows itself says it, not that end.
 fn token(pipe: &File) -> Option<OwnedHandle> {
     let mut token = std::ptr::null_mut();
-    // SAFETY: o identificador é válido. Entre as duas chamadas esta thread se passa pela outra ponta, só para o Windows dizer quem ela é.
+    // SAFETY: the handle is valid. Between the two calls this thread impersonates the other end, only so Windows can say who it is.
     let ok = unsafe {
         if ImpersonateNamedPipeClient(pipe.as_raw_handle()) == 0 {
             return None;
         }
         let ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token);
-        // Continuar no lugar de outra pessoa seria pior do que parar.
+        // Carrying on as someone else would be worse than stopping.
         if RevertToSelf() == 0 {
             std::process::abort();
         }
         ok
     };
-    // SAFETY: o identificador acabou de ser criado e ninguém mais é dono dele.
+    // SAFETY: the handle has just been created and no one else owns it.
     (ok != 0).then(|| unsafe { OwnedHandle::from_raw_handle(token) })
 }
 
-/// Se quem tem este `token` pode ver o que há nesta pasta. A pasta é aberta só para ler as permissões dela, e uma que não abre nem para isso não é mostrada a ninguém.
+/// Whether whoever has this `token` can see what is in this folder. The folder is opened only to read its permissions, and one that does not open even for that is shown to no one.
 fn can_list(token: &OwnedHandle, folder: &str) -> bool {
     let far = folder
         .strip_prefix(r"\\")
@@ -192,7 +192,7 @@ fn can_list(token: &OwnedHandle, folder: &str) -> bool {
     };
     let what = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
     let (mut len, none) = (0, std::ptr::null_mut());
-    // SAFETY: a primeira chamada só diz o tamanho, e a segunda preenche um buffer que o tem.
+    // SAFETY: the first call only says the size, and the second fills a buffer that has it.
     let security = unsafe {
         GetKernelObjectSecurity(opened.as_raw_handle(), what, none, 0, &mut len);
         let mut security = vec![0u64; (len as usize).div_ceil(8)];
@@ -210,7 +210,7 @@ fn can_list(token: &OwnedHandle, folder: &str) -> bool {
     };
     let mut used = [0u64; 16];
     let (mut used_len, mut granted, mut is_fine) = (size_of_val(&used) as u32, 0, 0);
-    // SAFETY: as permissões vieram do Windows, o token é de quem se passa por alguém, e os tamanhos são os dos buffers.
+    // SAFETY: the permissions came from Windows, the token is an impersonation one, and the sizes are those of the buffers.
     let ok = unsafe {
         AccessCheck(
             security.as_ptr().cast_mut().cast(),
@@ -226,13 +226,13 @@ fn can_list(token: &OwnedHandle, folder: &str) -> bool {
     ok != 0 && is_fine != 0
 }
 
-/// Se esta pessoa abriu o programa como administrador. Ser do grupo não basta: sem a confirmação do Windows, o programa roda sem esse direito.
+/// Whether this user opened the program as administrator. Belonging to the group is not enough: without the Windows confirmation, the program runs without that right.
 fn is_admin(token: Option<&OwnedHandle>) -> bool {
     let mut group = [0u64; SECURITY_MAX_SID_SIZE.div_ceil(8) as usize];
     let (mut size, mut is_member) = (size_of_val(&group) as u32, 0);
     let token = token.map_or(std::ptr::null_mut(), AsRawHandle::as_raw_handle);
     let (none, group) = (std::ptr::null_mut(), group.as_mut_ptr().cast());
-    // SAFETY: o buffer tem o maior tamanho que o número de um grupo pode ter. Um token nulo quer dizer o deste programa.
+    // SAFETY: the buffer has the largest size a group's number can have. A null token means this program's.
     let ok = unsafe {
         CreateWellKnownSid(WinBuiltinAdministratorsSid, none, group, &mut size) != 0
             && CheckTokenMembership(token, group, &mut is_member) != 0
@@ -252,10 +252,10 @@ impl Caller for File {
 
     fn owner(&self) -> Option<u64> {
         let token = token(self)?;
-        // Cabe a maior conta que existe, de 68 bytes, depois da estrutura.
+        // The largest account there is, 68 bytes, fits after the structure.
         let mut out = [0u64; 16];
         let mut len = 0;
-        // SAFETY: o tamanho informado é o do buffer, que tem o alinhamento da estrutura. O ponteiro que ela traz aponta para dentro dele.
+        // SAFETY: the size passed is that of the buffer, which has the structure's alignment. The pointer it carries points inside it.
         unsafe {
             let ok = GetTokenInformation(
                 token.as_raw_handle(),
@@ -274,17 +274,17 @@ impl Caller for File {
     }
 }
 
-/// Entra no canal pelo lado da janela.
+/// Joins the pipe from the window's side.
 pub fn connect(name: &str) -> io::Result<File> {
     let mut tries = 0;
     loop {
         let result = File::options()
             .access_mode(GENERIC_READ | FILE_WRITE_DATA)
-            // O serviço pode saber quem somos, mas não agir em nosso nome.
+            // The service may know who we are, but not act on our behalf.
             .security_qos_flags(SECURITY_IDENTIFICATION)
             .open(name);
         match result {
-            // Entre atender uma janela e preparar a ponta seguinte passa um instante.
+            // Between serving a window and preparing the next end a moment goes by.
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && tries < 50 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(5));
@@ -299,15 +299,15 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
 
-    /// Quem não pode abrir uma pasta não pode saber por nós o que aconteceu nela, nem que seja o dono de outra.
+    /// Whoever cannot open a folder cannot learn through us what happened in it, even if they own another one.
     #[test]
-    fn pasta_fechada_nao_e_vista_por_quem_nao_pode() {
+    fn closed_folder_is_not_seen_by_who_may_not() {
         use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
         let base = std::env::temp_dir().join(format!("snout-vista-{}", std::process::id()));
         std::fs::create_dir_all(base.join("aberta")).unwrap();
         let closed = base.join("fechada");
         let access = Access::new("D:P(A;;GA;;;SY)(A;;0x130000;;;AU)").unwrap();
-        // SAFETY: o caminho termina em zero e as permissões vivem durante a chamada.
+        // SAFETY: the path ends in zero and the permissions live during the call.
         let ok = unsafe {
             CreateDirectoryW(
                 wide(closed.to_str().unwrap()).as_ptr(),
@@ -329,20 +329,20 @@ mod tests {
         assert!(!sees(&path("fechada")));
         assert!(!sees(&path("que não existe")));
         assert!(sees(&std::env::var("SystemDrive").unwrap()));
-        // Uma de cada vez, porque nem o teste pode olhar dentro da fechada.
+        // One at a time, because not even the test can look inside the closed one.
         for folder in [base.join("aberta"), closed, base] {
             std::fs::remove_dir(folder).unwrap();
         }
     }
 
     #[test]
-    fn duas_janelas_ao_mesmo_tempo_e_um_dono_so() {
+    fn two_windows_at_once_and_a_single_owner() {
         let name = format!(r"\\.\pipe\snout-teste-canal-{}", std::process::id());
         assert!(connect(&name).is_err());
         let mut listener = Listener::new(&name).unwrap();
         assert!(
             Listener::new(&name).is_err(),
-            "outro programa conseguiu abrir o mesmo canal"
+            "another program managed to open the same pipe"
         );
         std::thread::scope(|s| {
             s.spawn(|| {
@@ -351,7 +351,7 @@ mod tests {
                     std::thread::spawn(move || {
                         let mut byte = [0];
                         stream.read_exact(&mut byte).unwrap();
-                        // As duas são da mesma pessoa, e perguntar não muda a conversa.
+                        // Both belong to the same user, and asking does not change the conversation.
                         assert!(stream.owner().is_some());
                         assert_eq!(stream.owner(), stream.owner());
                         stream.write_all(&[byte[0] + 1]).unwrap();

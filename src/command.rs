@@ -1,6 +1,6 @@
-//! A linha de comando: o que se pede nela e como a lista sai de volta.
+//! The command line: what is asked in it and how the list comes back out.
 //!
-//! Os nomes das opções são os do `es.exe` do Everything onde ele tem uma igual, para quem já tem um script trocar só o programa. A mesma leitura serve para abrir a janela já com uma busca.
+//! The option names are those of Everything's `es.exe` where it has an equal one, so that someone who already has a script only swaps the program. The same parsing serves to open the window already with a search.
 
 use crate::attributes;
 use crate::calendar::moment;
@@ -21,7 +21,7 @@ use windows_sys::Win32::Globalization::WideCharToMultiByte;
 #[cfg(windows)]
 use windows_sys::Win32::System::Environment::GetCommandLineW;
 
-/// Como cada linha termina na saída.
+/// How each line ends in the output.
 pub const END: &str = if IS_UNIX { "\n" } else { "\r\n" };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -31,7 +31,7 @@ pub enum Format {
     Csv,
     Tsv,
     Json,
-    /// Uma lista de arquivos do Everything, que tem as colunas dela.
+    /// An Everything file list, which has its columns.
     Efu,
 }
 
@@ -46,10 +46,10 @@ pub enum Column {
     Modified,
     Created,
     Accessed,
-    /// Quando o Snout viu a última mudança.
+    /// When Snout saw the last change.
     Seen,
     Attributes,
-    /// Uma propriedade do arquivo, pelo nome que ela tem no Windows.
+    /// A property of the file, by the name it has on Windows.
     Field(String),
 }
 
@@ -59,7 +59,7 @@ pub enum Sort {
     Field(String),
 }
 
-/// O que mostrar.
+/// What to show.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Show {
     #[default]
@@ -70,7 +70,7 @@ pub enum Show {
     Version,
 }
 
-/// Onde a busca aparece quando já há uma janela aberta.
+/// Where the search shows up when there is already a window open.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Place {
     #[default]
@@ -81,51 +81,51 @@ pub enum Place {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wish {
-    /// Como ficaria no campo de busca.
+    /// How it would look in the search field.
     pub text: String,
-    /// Como ele é comparado, com o que as opções ligaram.
+    /// How it is compared, with what the options turned on.
     pub manners: Manners,
     pub kind: Option<Kind>,
-    /// E se é da maior para a menor.
+    /// And whether it is from largest to smallest.
     pub sort: Option<(Sort, bool)>,
     pub skip: u32,
     pub most: Option<u32>,
-    /// Vazia quer dizer as de sempre do formato.
+    /// Empty means the usual ones of the format.
     pub columns: Vec<Column>,
     pub format: Format,
     pub file: Option<PathBuf>,
     pub no_header: bool,
     pub is_utf8: bool,
-    /// Também o que está nas pastas que a pessoa deixou de fora.
+    /// Also what is in the folders the user left out.
     pub is_whole: bool,
     pub fails_empty: bool,
     pub show: Show,
     pub place: Place,
-    /// Uma lista guardada, para procurar nela e não no computador.
+    /// A saved list, to search in it and not on the computer.
     pub list: Option<PathBuf>,
 }
 
-/// O pedaço que não deu para entender.
+/// The piece that could not be understood.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Wrong {
     Option(String),
-    /// O valor que falta ou que não serve, e de que opção.
+    /// The value that is missing or doesn't serve, and of which option.
     Value(String),
 }
 
-/// Um pedaço da linha. As aspas dizem mais do que o programa costuma receber: é por elas que se sabe que `"nota fiscal"` é um trecho só.
+/// A piece of the line. The quotes say more than the program usually receives: it is by them that one knows `"nota fiscal"` is a single piece.
 #[derive(Debug, Default, PartialEq)]
 struct Word {
     raw: String,
     plain: String,
-    /// As aspas estão em volta dele inteiro.
+    /// The quotes are around the whole of it.
     is_quoted: bool,
 }
 
-/// A linha inteira, como o Windows a recebeu.
+/// The whole line, as Windows received it.
 #[cfg(windows)]
 pub fn line() -> String {
-    // SAFETY: o texto termina em zero e vive enquanto o processo viver.
+    // SAFETY: the text ends in zero and lives as long as the process lives.
     unsafe {
         let raw = GetCommandLineW();
         let len = (0..).take_while(|at| *raw.add(*at) != 0).count();
@@ -135,7 +135,7 @@ pub fn line() -> String {
 
 fn words(line: &str) -> Vec<Word> {
     let mut left = line.trim_start();
-    // O primeiro é o próprio programa, e nele a barra nunca escapa nada.
+    // The first one is the program itself, and in it the backslash never escapes anything.
     left = match left.strip_prefix('"') {
         Some(rest) => rest.split_once('"').map_or("", |parts| parts.1),
         None => left.find(char::is_whitespace).map_or("", |at| &left[at..]),
@@ -153,12 +153,12 @@ fn words(line: &str) -> Vec<Word> {
             let run = left[at..].iter().take_while(|c| **c == '"').count();
             let has_more = |after: usize| left.get(after).is_some_and(|c| !c.is_whitespace());
             if *c == '\\' && left.get(at + 1) == Some(&'"') && (!is_open || has_more(at + 2)) {
-                // Fora deste caso a barra é o fim de uma pasta, como em `"C:\Meus dados\"`.
+                // Outside this case the backslash is the end of a folder, as in `"C:\Meus dados\"`.
                 word.raw.push('"');
                 word.plain.push('"');
                 at += 2;
             } else if run > 0 {
-                // Aspas repetidas são as de quem as pôs dentro de outras, e valem por uma. Só duas sozinhas são um texto vazio.
+                // Repeated quotes are those of someone who put them inside others, and count as one. Only two on their own are an empty text.
                 turns += 1 + (run == 2 && !is_open && !has_more(at + 2)) as u32;
                 is_open = turns % 2 == 1;
                 word.raw.push('"');
@@ -177,7 +177,7 @@ fn words(line: &str) -> Vec<Word> {
 }
 
 impl Word {
-    /// Uma palavra que já veio separada, como o terminal do Linux as entrega. Ele tira as aspas, e só o espaço no meio diz que elas estavam ali.
+    /// A word that already came separated, as the Linux terminal hands them over. It removes the quotes, and only the space in the middle says they were there.
     fn whole(text: String) -> Self {
         Self {
             is_quoted: text.contains(char::is_whitespace),
@@ -186,7 +186,7 @@ impl Word {
         }
     }
 
-    /// O nome da opção, em minúsculas. As que começam por `/` são as do `dir`, que o `es` também aceita. No Linux a barra é o começo de um caminho.
+    /// The name of the option, in lowercase. Those starting with `/` are those of `dir`, which `es` also accepts. On Linux the slash is the start of a path.
     fn option(&self) -> Option<String> {
         let name = self.raw.strip_prefix("--").or(self.raw.strip_prefix('-'));
         let name = name.filter(|name| !name.is_empty()).map(str::to_lowercase);
@@ -213,7 +213,7 @@ impl Word {
         })
     }
 
-    /// O que ele é no campo de busca. O terminal obriga a pôr aspas em volta do que tem `|`, `<` ou `>`, e nome nenhum tem uma dessas letras: aí as aspas são só para ele. Com espaço no meio elas dizem que o trecho é um só, e o que vem antes do `:` fica do lado de fora.
+    /// What it is in the search field. The terminal forces quotes around whatever has `|`, `<` or `>`, and no name has any of those characters: then the quotes are just for the terminal. With a space in the middle they say the piece is a single one, and what comes before the `:` stays outside.
     fn term(&self) -> String {
         let plain = &self.plain;
         if !self.is_quoted {
@@ -225,14 +225,14 @@ impl Word {
         let start = plain.len() - plain.trim_start_matches('!').len();
         let is_other = |c: char| !c.is_alphanumeric() && c != '-' && c != '_';
         let name = plain[start..].find(is_other);
-        // Uma letra só é um disco.
+        // A single letter is a disk.
         let name = name.filter(|end| *end > 1 && plain[start + end..].starts_with(':'));
         let (head, rest) = plain.split_at(start + name.map_or(0, |end| end + 1));
         format!("{head}\"{rest}\"")
     }
 }
 
-/// As palavras que dizem um tipo, nas duas línguas.
+/// The words that name a type, in both languages.
 const KINDS: [(&str, Option<Kind>); 39] = [
     ("tudo", None),
     ("all", None),
@@ -275,7 +275,7 @@ const KINDS: [(&str, Option<Kind>); 39] = [
     ("resto", Some(Kind::Other)),
 ];
 
-/// O nome de cada tipo na saída, que é sempre o mesmo para um script poder contar com ele.
+/// The name of each type in the output, which is always the same so a script can rely on it.
 const KIND_NAMES: [&str; 9] = [
     "folder", "document", "picture", "video", "audio", "archive", "program", "code", "other",
 ];
@@ -318,7 +318,7 @@ fn column(word: &str) -> Option<Column> {
     })
 }
 
-/// A ordem, e se o normal dela é da maior para a menor, como no primeiro clique na coluna.
+/// The order, and whether its normal direction is from largest to smallest, as on the first click on the column.
 fn sort(word: &str) -> Option<(Sort, bool)> {
     let way = |end| word.strip_suffix(end);
     let (word, way) = match (way("-ascending"), way("-descending")) {
@@ -342,33 +342,33 @@ fn sort(word: &str) -> Option<(Sort, bool)> {
     Some((sort, way.unwrap_or(usual)))
 }
 
-/// A pasta escrita como uma exigência da busca. O caminho pode ser relativo ao lugar em que o terminal está.
+/// The folder written as a requirement of the search. The path can be relative to where the terminal is.
 fn inside(folder: &str) -> Option<String> {
     let folder = folder.trim_matches('"');
-    // Um `C:` sozinho seria a pasta em que o disco está, e não a raiz dele.
+    // A lone `C:` would be the folder the disk is in, and not its root.
     let is_disk = !IS_UNIX && folder.len() == 2 && folder.ends_with(':');
     let folder = if is_disk {
         format!("{folder}\\")
     } else {
         let whole = std::path::absolute(folder).ok()?;
-        // No índice do Linux nenhum caminho passa por um atalho, e a pasta de um `..` depende de para onde eles levam.
+        // In the Linux index no path goes through a symbolic link, and the folder of a `..` depends on where they lead.
         let real = std::fs::canonicalize(&whole).ok().filter(|_| cfg!(unix));
         real.unwrap_or(whole).to_str()?.to_owned()
     };
     Some(format!("\"{}{SLASH}\"", folder.trim_end_matches(SLASH)))
 }
 
-/// As letras do `dir`, como em `/ah-s`: oculto e que não é do sistema.
+/// The letters of `dir`, as in `/ah-s`: hidden and not a system one.
 fn attributes_of(letters: &str) -> String {
     format!("attrib:{}", letters.replace('-', "!"))
 }
 
-/// Lê a linha inteira, com o nome do programa no começo.
+/// Reads the whole line, with the program name at the start.
 pub fn read(line: &str) -> Result<Wish, Wrong> {
     read_words(words(line))
 }
 
-/// O mesmo com as palavras já separadas, sem o nome do programa.
+/// The same with the words already separated, without the program name.
 pub fn read_args(args: impl IntoIterator<Item = String>) -> Result<Wish, Wrong> {
     read_words(args.into_iter().map(Word::whole).collect())
 }
@@ -411,7 +411,7 @@ fn read_words(words: Vec<Word>) -> Result<Wish, Wrong> {
                 let folder = inside(&value()?.plain).ok_or_else(bad)?;
                 text.insert(0, format!("parent:{folder}"));
             }
-            // A expressão é só o valor dela, e o resto da linha continua a ser lido como sempre.
+            // The regular expression is only its value, and the rest of the line keeps being read as usual.
             "r" | "regex" => {
                 let value = value()?.plain;
                 text.push(Manners::NONE.with(Manner::Regex).spelled(&value));
@@ -476,7 +476,7 @@ fn read_words(words: Vec<Word>) -> Result<Wish, Wrong> {
         }
     }
     if !flags.is_empty() {
-        // Como no `es`, quem pede só o tamanho quer o tamanho de alguma coisa.
+        // As in `es`, someone who asks only for the size wants the size of something.
         let has_name = |c: &Column| matches!(c, Column::Path | Column::Name);
         if wish.columns.is_empty() && !flags.iter().any(has_name) {
             flags.push(Column::Path);
@@ -496,7 +496,7 @@ fn word_name(name: &str) -> String {
 }
 
 impl Wish {
-    /// As colunas que saem, com as de sempre no lugar de nenhuma.
+    /// The columns that come out, with the usual ones in place of none.
     pub fn shown(&self) -> Vec<Column> {
         if !self.columns.is_empty() {
             return self.columns.clone();
@@ -526,7 +526,7 @@ impl Column {
         }
     }
 
-    /// Quanto reservar no terminal, em letras, e se o texto encosta na direita.
+    /// How much to reserve in the terminal, in characters, and whether the text is flush right.
     fn room(&self) -> (usize, bool) {
         match self {
             Self::Size => (15, true),
@@ -540,12 +540,12 @@ impl Column {
     }
 }
 
-/// Sumiu do disco depois da busca. A raiz do Linux também não tem nome, mas é uma pasta.
+/// Vanished from disk after the search. The Linux root has no name either, but it is a folder.
 fn is_gone(row: &Row) -> bool {
     row.name.is_empty() && !row.is_dir
 }
 
-/// A lista sendo escrita.
+/// The list being written.
 pub struct Sheet<W> {
     out: W,
     columns: Vec<Column>,
@@ -555,7 +555,7 @@ pub struct Sheet<W> {
 }
 
 impl<W: Write> Sheet<W> {
-    /// Com `is_utf8` quem recebe a saída entende qualquer letra.
+    /// With `is_utf8` whoever receives the output understands any character.
     pub fn new(out: W, wish: &Wish, is_utf8: bool) -> io::Result<Self> {
         let mut sheet = Self {
             out,
@@ -577,14 +577,14 @@ impl<W: Write> Sheet<W> {
         Ok(sheet)
     }
 
-    /// Cada linha vai inteira de uma vez, porque quem troca de página de código não pode receber meia letra.
+    /// Each line goes whole at once, because someone who switches code pages must not receive half a character.
     fn write(&mut self, text: &str) -> io::Result<()> {
         self.out.write_all(text.as_bytes())
     }
 
     fn cells(&mut self, cells: &[String]) -> io::Result<()> {
         let line = if self.format == Format::Tsv {
-            // O tabulador não tem como ir dentro de uma célula.
+            // The tab character cannot go inside a cell.
             let cells = cells.iter().map(|c| c.replace(['\t', '\r', '\n'], " "));
             cells.collect::<Vec<_>>().join("\t")
         } else {
@@ -594,7 +594,7 @@ impl<W: Write> Sheet<W> {
         self.write(&format!("{line}{END}"))
     }
 
-    /// Mais um item. `facts` traz as propriedades pedidas, na ordem das colunas.
+    /// One more item. `facts` brings the requested properties, in the order of the columns.
     pub fn put(&mut self, row: &Row, facts: &[Fact]) -> io::Result<()> {
         if is_gone(row) {
             return Ok(());
@@ -603,7 +603,7 @@ impl<W: Write> Sheet<W> {
         if self.format == Format::Efu {
             return self.write(&efu::line(row));
         }
-        // No Linux um nome são bytes, que podem não formar texto. Sozinho na linha ele sai como é, para o programa seguinte achar o arquivo.
+        // On Linux a name is bytes, which may not form text. Alone on the line it goes out as it is, so the next program can find the file.
         if let ([column], Format::Text, true) = (&self.columns[..], self.format, IS_UNIX) {
             let raw = match column {
                 Column::Path => Some(row.path()),
@@ -668,7 +668,7 @@ impl<W: Write> Sheet<W> {
     }
 }
 
-/// O que há numa coluna de um item.
+/// What there is in a column of an item.
 enum Cell {
     Nothing,
     Text(String),
@@ -706,7 +706,7 @@ impl Cell {
                 let fact = fact();
                 match &fact.value {
                     Value::None => Self::Nothing,
-                    // O número das dimensões só serve para comparar e ordenar.
+                    // The number of the dimensions only serves to compare and sort.
                     Value::Number(_) if field == property::DIMENSIONS => {
                         Self::Text(fact.shown.clone())
                     }
@@ -718,7 +718,7 @@ impl Cell {
         }
     }
 
-    /// Para uma pessoa ler.
+    /// For a person to read.
     fn shown(&self) -> String {
         match self {
             Self::Number(_, shown) if !shown.is_empty() => shown.clone(),
@@ -726,7 +726,7 @@ impl Cell {
         }
     }
 
-    /// Para outro programa ler, sem unidade nem separador de milhar.
+    /// For another program to read, without unit or thousands separator.
     fn bare(&self) -> String {
         match self {
             Self::Nothing => String::new(),
@@ -749,10 +749,10 @@ impl Cell {
     }
 }
 
-/// Passa o texto para a página de código do terminal, que é a que o PowerShell e o `cmd` esperam de um programa cuja saída eles leem.
+/// Converts the text to the code page of the terminal, which is the one PowerShell and `cmd` expect from a program whose output they read.
 pub struct Coded<W> {
     pub out: W,
-    /// Zero ou 65001 deixam em UTF-8.
+    /// Zero or 65001 leave it in UTF-8.
     pub page: u32,
 }
 
@@ -787,9 +787,9 @@ impl<W: Write> Coded<W> {
     #[cfg(windows)]
     fn translate(&mut self, text: &[u8]) -> io::Result<()> {
         let units: Vec<u16> = String::from_utf8_lossy(text).encode_utf16().collect();
-        // Nenhuma página gasta mais de três bytes por unidade.
+        // No code page spends more than three bytes per unit.
         let mut out = vec![0u8; units.len() * 3];
-        // SAFETY: os dois tamanhos são os dos buffers, e nenhum dos dois precisa terminar em zero.
+        // SAFETY: both sizes are those of the buffers, and neither of the two needs to end in zero.
         let len = unsafe {
             WideCharToMultiByte(
                 self.page,
@@ -809,7 +809,7 @@ impl<W: Write> Coded<W> {
     }
 }
 
-/// Grava num arquivo que só aparece com o nome dele depois de inteiro.
+/// Writes to a file that only shows up under its name once it is complete.
 pub fn save(path: &Path, write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".{}.tmp", std::process::id()));
@@ -828,7 +828,7 @@ pub fn save(path: &Path, write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -
     result
 }
 
-/// O mesmo com os caminhos do Linux e com as palavras separadas pelo terminal dele.
+/// The same with Linux paths and with the words separated by its terminal.
 #[cfg(all(test, any(unix, snout_unix)))]
 mod slash_tests {
     use super::*;
@@ -839,7 +839,7 @@ mod slash_tests {
     }
 
     #[test]
-    fn palavras_chegam_sem_as_aspas() {
+    fn words_arrive_without_the_quotes() {
         for (words, wanted) in [
             (&["foto", "praia"][..], "foto praia"),
             (&["nota fiscal", "ext:pdf"], r#""nota fiscal" ext:pdf"#),
@@ -853,7 +853,7 @@ mod slash_tests {
             (&["-search", "ext:pdf contrato"], "ext:pdf contrato"),
             (&["-r", "^a b"], r#"regex:"^a b""#),
             (&["foto", "-ad"], "foto pasta:"),
-            // O que é opção do `dir` no Windows aqui é um caminho.
+            // What is a `dir` option on Windows is a path here.
             (&["/ad", "/o-s"], "/ad /o-s"),
         ] {
             assert_eq!(asked(words).text, wanted, "{words:?}");
@@ -866,7 +866,7 @@ mod slash_tests {
 
     #[cfg(unix)]
     #[test]
-    fn pasta_vira_uma_exigencia_da_busca() {
+    fn folder_becomes_a_search_requirement() {
         assert_eq!(
             asked(&["praia", "-path", "/nada/aqui"]).text,
             r#""/nada/aqui/" praia"#
@@ -895,7 +895,7 @@ mod slash_tests {
         let mut sheet = Sheet::new(&mut out, &asked(words), true).unwrap();
         for row in [
             row(b"", "", true),
-            // Sumiu do disco depois da busca.
+            // Vanished from disk after the search.
             Row::default(),
             row(b"etc", "", true),
             row(b"a\xE7\xE3o.txt", "/home/ana", false),
@@ -908,7 +908,7 @@ mod slash_tests {
     }
 
     #[test]
-    fn nome_que_nao_e_texto_sai_como_e() {
+    fn name_that_is_not_text_comes_out_as_is() {
         assert_eq!(written(&[]), b"/\n/etc\n/home/ana/a\xE7\xE3o.txt\n");
         assert_eq!(written(&["-name"]), b"\netc\na\xE7\xE3o.txt\n");
         let sheet = "path,type\n/,folder\n/etc,folder\n/home/ana/a\u{FFFD}\u{FFFD}o.txt,document\n";
@@ -922,7 +922,7 @@ mod slash_tests {
     }
 }
 
-/// As linhas e os caminhos daqui são os do Windows.
+/// The lines and paths here are those of Windows.
 #[cfg(all(test, not(any(unix, snout_unix))))]
 mod tests {
     use super::*;
@@ -932,16 +932,16 @@ mod tests {
     }
 
     #[test]
-    fn busca_chega_como_no_campo() {
+    fn search_arrives_as_in_the_field() {
         for (line, wanted) in [
             ("foto praia", "foto praia"),
             ("  foto   praia ", "foto praia"),
             (r#""nota fiscal" ext:pdf"#, r#""nota fiscal" ext:pdf"#),
             (r#"conteúdo:"nota fiscal""#, r#"conteúdo:"nota fiscal""#),
-            // O PowerShell põe as aspas em volta de tudo.
+            // PowerShell puts the quotes around everything.
             (r#""conteúdo:nota fiscal""#, r#"conteúdo:"nota fiscal""#),
             (r#""!nota fiscal""#, r#"!"nota fiscal""#),
-            // As aspas eram só para o terminal.
+            // The quotes were just for the terminal.
             (r#""foto|vídeo""#, "foto|vídeo"),
             (r#""tamanho:>1gb foto""#, "tamanho:>1gb foto"),
             (r#""*.jpg""#, "*.jpg"),
@@ -968,7 +968,7 @@ mod tests {
     }
 
     #[test]
-    fn pasta_vira_uma_exigencia_da_busca() {
+    fn folder_becomes_a_search_requirement() {
         assert_eq!(asked(r"praia -path C:\Fotos").text, r#""C:\Fotos\" praia"#);
         let line = r#"-path "D:\Meus dados\" x"#;
         assert_eq!(asked(line).text, r#""D:\Meus dados\" x"#);
@@ -981,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn opcoes_sao_entendidas() {
+    fn options_are_understood() {
         let wish = asked("-n 10 --offset 5 -sort size -filter imagens -JSON foto -no-result-error");
         assert_eq!(
             (wish.most, wish.skip, wish.fails_empty),
@@ -1039,7 +1039,7 @@ mod tests {
     }
 
     #[test]
-    fn colunas_pedidas_uma_a_uma_ou_numa_lista() {
+    fn columns_asked_one_by_one_or_in_a_list() {
         assert_eq!(asked("foto").shown(), [Column::Path]);
         assert_eq!(asked("foto -csv").shown().len(), 4);
         let sized = [Column::Size, Column::Modified, Column::Path];
@@ -1064,7 +1064,7 @@ mod tests {
         assert_eq!(asked("-dc -da -rc -attribs").shown(), index);
         let words = "criação,date-accessed,date-recently-changed,atributos,caminho";
         assert_eq!(asked(&format!("-columns {words}")).shown(), index);
-        // O nome do Windows para o que o índice já sabe não faz abrir arquivo nenhum.
+        // The Windows name for what the index already knows does not cause any file to be opened.
         let words = "system.datecreated,system.dateaccessed,rc,system.fileattributes,path";
         assert_eq!(asked(&format!("-columns {words}")).shown(), index);
         let sort = asked("-sort System.Size").sort;
@@ -1072,7 +1072,7 @@ mod tests {
     }
 
     #[test]
-    fn jeitos_de_comparar_sao_os_do_es() {
+    fn comparison_options_are_those_of_es() {
         for (line, wanted) in [
             ("-i", Manner::Case),
             ("-case", Manner::Case),
@@ -1092,7 +1092,7 @@ mod tests {
     }
 
     #[test]
-    fn o_que_nao_da_para_entender_e_dito() {
+    fn what_cannot_be_understood_is_reported() {
         let wrong = |line: &str| read(&format!("x {line}")).unwrap_err();
         assert_eq!(wrong("-nada foto"), Wrong::Option("-nada".into()));
         for (line, name) in [
@@ -1122,7 +1122,7 @@ mod tests {
         };
         vec![
             row("ação, 1.JPG", r"C:\Fotos", false, 1536),
-            // Sumiu do disco depois da busca.
+            // Vanished from disk after the search.
             Row::default(),
             row("D:", "", true, 9),
         ]
@@ -1141,7 +1141,7 @@ mod tests {
     }
 
     #[test]
-    fn lista_sai_em_cada_formato() {
+    fn list_comes_out_in_each_format() {
         assert_eq!(written("", &[]), "C:\\Fotos\\ação, 1.JPG\r\nD:\\\r\n");
         assert_eq!(
             written("-size", &[]),
@@ -1175,7 +1175,7 @@ mod tests {
     }
 
     #[test]
-    fn propriedade_sai_com_o_tipo_dela() {
+    fn property_comes_out_with_its_type() {
         let facts = [
             Fact {
                 value: Value::Number(1920.0),
@@ -1212,9 +1212,9 @@ mod tests {
         assert!(json.contains("a\\u00e7\\u00e3o"), "{json}");
     }
 
-    /// Por dentro as dimensões são um número só, com um resto que ninguém pediu para ver.
+    /// Inside, the dimensions are a single number, with a remainder nobody asked to see.
     #[test]
-    fn dimensoes_saem_como_se_escreve() {
+    fn dimensions_come_out_as_they_are_written() {
         let facts = [Fact {
             value: Value::Number(property::area(48.0, 32.0)),
             shown: "48 x 32".into(),
@@ -1229,7 +1229,7 @@ mod tests {
     }
 
     #[test]
-    fn saida_segue_a_pagina_de_codigo() {
+    fn output_follows_the_code_page() {
         let coded = |page, text: &str| {
             let mut out = Coded {
                 out: Vec::new(),
@@ -1246,7 +1246,7 @@ mod tests {
     }
 
     #[test]
-    fn arquivo_so_aparece_inteiro() {
+    fn file_only_shows_up_complete() {
         let path = std::env::temp_dir().join(format!("snout-linha-{}.csv", std::process::id()));
         std::fs::write(&path, "antes").unwrap();
         let failed = save(&path, |out| {

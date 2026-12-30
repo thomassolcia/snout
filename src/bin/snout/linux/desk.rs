@@ -1,6 +1,6 @@
-//! O que se pede ao resto da área de trabalho da pessoa: mostrar um arquivo na pasta dele, dizer as propriedades e contar qual é o tema e se alguém lê a tela.
+//! What is asked of the rest of the user's desktop: showing a file in its folder, giving its properties, and telling which theme is on and whether anyone is reading the screen.
 //!
-//! Sem ninguém do outro lado, a janela continua funcionando, e cada pedido tem um jeito mais simples de ser atendido.
+//! With nobody on the other side, the window keeps working, and each request has a simpler way of being served.
 
 use super::bus::{Bus, Kind, Message, Value, options};
 use super::line;
@@ -32,30 +32,30 @@ const READER: (&str, &str, &str) = (
     "org.freedesktop.DBus.Properties",
 );
 const STATUS: &str = "org.a11y.Status";
-/// Quem mostra a tela de escolher uma pasta. A resposta chega depois, de um lugar que acaba com o nome que demos ao pedido.
+/// Who shows the screen for choosing a folder. The answer arrives later, from a place that ends with the name we gave the request.
 const CHOOSER: &str = "org.freedesktop.portal.FileChooser";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const LOOKS: &str = "org.freedesktop.appearance";
 const SCHEME: &str = "color-scheme";
 const DARK: u32 = 1;
 
-/// Para que é a pasta que se pergunta, ou o arquivo.
+/// What the folder being asked for is for, or the file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Errand {
     Carry {
         rows: Vec<Row>,
         is_move: bool,
     },
-    /// Uma pasta que não aparece mais nas buscas.
+    /// A folder that no longer shows up in searches.
     LeaveOut,
-    /// Onde salvar a lista. Aqui o que se escolhe é um arquivo.
+    /// Where to save the list. Here what is chosen is a file.
     Save(Box<Parcel>),
-    /// Qual lista guardada abrir.
+    /// Which saved list to open.
     List,
 }
 
 impl Errand {
-    /// O título de quem pergunta e o que o botão dele diz.
+    /// The title of the question and what its button says.
     pub fn words(&self) -> (String, &'static str) {
         let t = text();
         let items = |count: u64| {
@@ -82,42 +82,42 @@ impl Errand {
     }
 }
 
-/// O que ainda espera resposta.
+/// What is still waiting for an answer.
 enum Wait {
     Scheme,
-    /// Se há quem pergunte a pasta. O número diz de qual pedido é.
+    /// Whether there is someone to ask for the folder. The number says which request it is.
     Chooser(u32),
     Reveal(Vec<Row>),
     About(Vec<Row>),
-    /// Se há quem leia a tela, e onde.
+    /// Whether there is someone reading the screen, and where.
     Status,
     Address,
-    /// Se há alguém esperando a tecla ou mostrando o ícone.
+    /// Whether someone is waiting for the shortcut or showing the icon.
     Waiter,
-    /// Se o ícone está na tela, e depois quantas janelas há.
+    /// Whether the icon is on screen, and then how many windows there are.
     Icon,
     Sisters,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Told {
-    /// Se o sistema está no tema escuro.
+    /// Whether the system is in the dark theme.
     Dark(bool),
-    /// Onde encontrar o leitor de tela, ou que ele foi desligado.
+    /// Where to find the screen reader, or that it was turned off.
     Reader(Option<String>),
-    /// Alguém pediu esta janela, ou o fim de todas.
+    /// Someone asked for this window, or for the end of them all.
     Called(Called),
-    /// Ninguém espera a tecla nem mostra o ícone.
+    /// Nobody is waiting for the shortcut or showing the icon.
     Alone,
-    /// Se esta janela, que ia fechar, pode ser guardada no ícone.
+    /// Whether this window, which was about to close, can be put away in the tray icon.
     Tuck(bool),
-    /// Quem mostra o ícone entrou ou saiu.
+    /// Whoever shows the icon came or went.
     Waiter(bool),
-    /// Ninguém mostrou estes itens.
+    /// Nobody showed these items.
     Unrevealed(Vec<Row>),
-    /// Ninguém disse as propriedades destes.
+    /// Nobody gave the properties of these.
     Unexplained(Vec<Row>),
-    /// A pasta que a pessoa escolheu, ou ninguém para perguntar a ela.
+    /// The folder the user chose, or nobody to ask them.
     Folder(Errand, PathBuf),
     Unasked(Errand),
 }
@@ -125,11 +125,11 @@ pub enum Told {
 pub struct Desk {
     bus: Bus,
     waits: HashMap<u32, Wait>,
-    /// Se o sistema pede para falar com ele, e se há um leitor de tela. Basta um dos dois.
+    /// Whether the system asks to be talked to, and whether there is a screen reader. Either one is enough.
     ears: [bool; 2],
-    /// Se já ouve quem mostra o ícone entrar e sair.
+    /// Whether it is already watching whoever shows the icon come and go.
     minds_waiter: bool,
-    /// As pastas que estão sendo escolhidas, e quantas já foram pedidas.
+    /// The folders being chosen, and how many have been asked for.
     errands: HashMap<u32, Errand>,
     asked: u32,
 }
@@ -141,8 +141,8 @@ const BUS: (&str, &str, &str) = (
 );
 
 impl Desk {
-    /// Pergunta o tema já na entrada, e fica ouvindo as mudanças dele.
-    /// Só a janela da busca no computador atende quem chama o Snout de fora.
+    /// Asks for the theme right at the start, and keeps listening for its changes.
+    /// Only the window of the search on the computer answers whoever calls Snout from outside.
     pub fn open(is_called: bool) -> Option<Self> {
         Self::over(Bus::session().ok()?, is_called)
     }
@@ -161,13 +161,13 @@ impl Desk {
             READER.1
         );
         bus.follow(&rule).ok()?;
-        // Quem liga o leitor de tela com o Snout já aberto traz junto o serviço que responde isto.
+        // Someone who turns the screen reader on with Snout already open also brings along the service that answers this.
         let rule = format!(
             "type='signal',member='NameOwnerChanged',arg0='{}'",
             READER.0
         );
         bus.follow(&rule).ok()?;
-        // Quem pede uma janela fala com a mais antiga. Quando ela fecha, a seguinte da fila herda o nome.
+        // Whoever asks for a window talks to the oldest one. When it closes, the next in line inherits the name.
         if is_called {
             bus.own(APP, 0).ok()?;
         }
@@ -187,14 +187,14 @@ impl Desk {
         Some(this)
     }
 
-    /// Pergunta se há alguém esperando. Só vem resposta se não houver.
+    /// Asks whether there is someone waiting. An answer only comes if there is not.
     pub fn seek_waiter(&mut self) {
         let asked = self.bus.call(BUS, "NameHasOwner", vec![WAITER.into()]);
         self.waits
             .extend(asked.ok().map(|serial| (serial, Wait::Waiter)));
     }
 
-    /// Pergunta se dá para guardar a janela no ícone: ele precisa estar na tela, e ela precisa ser a última. Devolve se há a quem perguntar.
+    /// Asks whether the window can be put away in the icon: the icon has to be on screen, and the window has to be the last one. Returns whether there is someone to ask.
     pub fn seek_icon(&mut self) -> bool {
         let asked = self.bus.ask((WAITER, APP_PATH, APP_FACE), HAS_ICON, vec![]);
         let is_asked = asked.is_ok();
@@ -203,9 +203,9 @@ impl Desk {
         is_asked
     }
 
-    /// Atende por mais um nome enquanto a janela está guardada, para quem abre o Snout de novo saber que ela existe.
+    /// Answers to one more name while the window is put away, so whoever opens Snout again knows it exists.
     pub fn tuck(&mut self, is_away: bool) {
-        // Se a conversa caiu, a próxima leitura é que conta.
+        // If the conversation dropped, the next read is what tells.
         if !is_away {
             _ = self.bus.disown(TUCKED);
             return;
@@ -223,7 +223,7 @@ impl Desk {
             .extend(asked.ok().map(|serial| (serial, Wait::Status)));
     }
 
-    /// Junta o que mudou. Quando alguém começa a ler a tela, falta ainda saber onde ele atende.
+    /// Puts together what changed. When someone starts reading the screen, it is still missing where they can be reached.
     fn listen(&mut self, status: &Value) -> Option<Told> {
         let was = self.ears.contains(&true);
         for (ear, name) in self
@@ -263,7 +263,7 @@ impl Desk {
         }
     }
 
-    /// Mostra os itens nas pastas deles, já escolhidos. Devolve os que ninguém vai mostrar.
+    /// Shows the items in their folders, already selected. Returns those nobody is going to show.
     pub fn reveal(&mut self, rows: Vec<Row>) -> Option<Told> {
         self.files("ShowItems", rows, Wait::Reveal)
     }
@@ -272,7 +272,7 @@ impl Desk {
         self.files("ShowItemProperties", rows, Wait::About)
     }
 
-    /// Pede a pasta, ou o arquivo, na tela que o sistema tem para isso, a mesma dos outros programas. Devolve o pedido se não há quem o ouça.
+    /// Asks for the folder, or the file, on the screen the system has for this, the same as other programs. Returns the request if there is nobody to hear it.
     pub fn seek(
         &mut self,
         [title, label]: [&str; 2],
@@ -285,7 +285,7 @@ impl Desk {
             let rule = format!("type='signal',interface='{REQUEST}',member='Response'");
             _ = self.bus.follow(&rule);
         }
-        // Um caminho não precisa ser texto, e vai em bytes, com um zero no fim.
+        // A path does not have to be text, and goes as bytes, with a zero at the end.
         let start = start.as_os_str().as_bytes().iter().chain(&[0]);
         let start = start.map(|byte| Value::Byte(*byte)).collect();
         let common = [
@@ -305,7 +305,7 @@ impl Desk {
                 )
             }
             Errand::List => {
-                // Quem compara o nome liga para as maiúsculas, e uma lista do Windows pode vir com elas.
+                // Whoever compares the name cares about case, and a Windows list may come with capitals.
                 let lists = named(text().list_types, "*.[eE][fF][uU]");
                 let only = Value::List(lists.kind(), vec![lists]);
                 (
@@ -331,7 +331,7 @@ impl Desk {
         }
     }
 
-    /// A pessoa escolheu a pasta, ou desistiu.
+    /// The user chose the folder, or gave up.
     fn hear_folder(&mut self, message: &Message) -> Option<Told> {
         let is_it = |number: &&u32| message.path.ends_with(&folder_token(**number));
         let number = *self.errands.keys().find(is_it)?;
@@ -345,13 +345,13 @@ impl Desk {
                 let found = message.body.get(1)?.get("uris")?.list().first()?;
                 Some(Told::Folder(errand, path_in(found.text()?)?))
             }
-            // Fechou sem escolher.
+            // Closed without choosing.
             1 => None,
             _ => Some(Told::Unasked(errand)),
         }
     }
 
-    /// Lê o que chegou. Um erro quer dizer que não há mais ninguém do outro lado.
+    /// Reads what arrived. An error means there is nobody on the other side anymore.
     pub fn read(&mut self) -> std::io::Result<Vec<Told>> {
         let all = self.bus.read()?;
         Ok(all
@@ -386,7 +386,7 @@ impl Desk {
                 }
                 Wait::Icon => Some(Told::Tuck(false)),
                 Wait::Sisters => Some(Told::Tuck(message.body.first()?.list().len() == 1)),
-                // Podem ter desligado o leitor enquanto a resposta vinha.
+                // The reader may have been turned off while the answer was on its way.
                 Wait::Address => self
                     .ears
                     .contains(&true)
@@ -422,7 +422,7 @@ impl Desk {
         }
     }
 
-    /// Todos os pedidos que ficaram sem resposta, para quando a conversa cai.
+    /// All the requests left without an answer, for when the conversation drops.
     pub fn leftovers(&mut self) -> Vec<Told> {
         let waits = std::mem::take(&mut self.waits);
         let errands = std::mem::take(&mut self.errands);
@@ -432,13 +432,13 @@ impl Desk {
     }
 }
 
-/// O nome que a tela de salvar já traz.
+/// The name the save screen already brings.
 pub fn file_name() -> String {
     let (extension, _) = Format::ALL[0].words(text());
     format!("{}.{extension}", text().export_name)
 }
 
-/// Um tipo de arquivo, como a tela de salvar o espera: o nome e os jeitos de reconhecer, em que zero é pelo nome do arquivo.
+/// A file type, as the save screen expects it: the name and the ways to recognize it, in which zero means by the file name.
 fn filter(format: Format) -> Value {
     let (extension, label) = format.words(text());
     named(label, &format!("*.{extension}"))
@@ -462,7 +462,7 @@ fn folder_token(number: u32) -> String {
     format!("snout_folder_{number}")
 }
 
-/// Quem não escolheu nenhum fica com o claro, que é o que esses sistemas mostram.
+/// Someone who chose neither gets the light one, which is what those systems show.
 fn dark(value: &Value) -> Option<Told> {
     value.uint().map(|scheme| Told::Dark(scheme == DARK))
 }
@@ -482,7 +482,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tema_chega_dentro_de_quantas_caixas_vierem() {
+    fn theme_arrives_inside_any_number_of_boxes() {
         let one = |n| Value::Uint(n);
         assert_eq!(dark(&any(any(one(1)))), Some(Told::Dark(true)));
         assert_eq!(dark(&any(one(2))), Some(Told::Dark(false)));
@@ -491,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn janela_atende_quem_a_chama_e_recusa_o_resto() {
+    fn window_answers_whoever_calls_it_and_refuses_the_rest() {
         let (bus, other) = Bus::pipe();
         let mut desk = Desk::over(bus, true).unwrap();
         let mut system = Bus::over(other);
@@ -509,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn pasta_e_pedida_ao_sistema_e_volta_como_caminho() {
+    fn folder_is_asked_of_the_system_and_comes_back_as_a_path() {
         let (bus, other) = Bus::pipe();
         let mut desk = Desk::over(bus, true).unwrap();
         let mut system = Bus::over(other);
@@ -551,12 +551,12 @@ mod tests {
                 ..Message::default()
             }
         };
-        // As respostas podem vir fora de ordem.
+        // The answers may come out of order.
         let told = desk.hear(&response(&second, 0, &["file:///a%20b/%C3%A7"]));
         assert_eq!(told, Some(Told::Folder(errand(true), "/a b/ç".into())));
         assert_eq!(desk.hear(&response(&first, 1, &[])), None);
         assert_eq!(desk.hear(&response(&first, 0, &["file:///x"])), None);
-        // Um sistema sem essa tela responde com um erro, ou aceita o pedido e depois diz que não deu.
+        // A system without this screen answers with an error, or accepts the request and then says it failed.
         let asked = ask(&mut desk, false);
         let told = desk.hear(&response(&asked, 2, &[]));
         assert_eq!(told, Some(Told::Unasked(errand(false))));
@@ -572,11 +572,11 @@ mod tests {
     }
 
     #[test]
-    fn lista_e_um_arquivo_que_ja_existe() {
+    fn list_is_a_file_that_already_exists() {
         let (bus, other) = Bus::pipe();
         let mut desk = Desk::over(bus, false).unwrap();
         let mut system = Bus::over(other);
-        // A janela de uma lista não é a que aparece quando alguém chama o Snout de fora.
+        // The window of a list is not the one that appears when someone calls Snout from outside.
         let asked = system.read().unwrap();
         assert!(!asked.iter().any(|one| one.member == "RequestName"));
         let (title, label) = Errand::List.words();
@@ -593,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn arquivo_e_pedido_com_o_nome_e_os_tipos() {
+    fn file_is_requested_with_the_name_and_the_types() {
         let (bus, other) = Bus::pipe();
         let mut desk = Desk::over(bus, true).unwrap();
         let mut system = Bus::over(other);
@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(filters.len(), Format::ALL.len());
         let patterns = filters[1].list()[1].list()[0].list();
         assert_eq!(patterns, [Value::Uint(0), "*.txt".into()]);
-        // O tipo escolhido volta junto com o arquivo.
+        // The chosen type comes back with the file.
         let token = how.get("handle_token").and_then(Value::text).unwrap();
         let link = Value::List("s".to_owned(), vec!["file:///casa/a.csv".into()]);
         let response = Message {
@@ -648,9 +648,9 @@ mod tests {
         ])
     }
 
-    /// Ligar um leitor de tela com a janela aberta precisa bastar, e desligar também.
+    /// Turning a screen reader on with the window open has to be enough, and so does turning it off.
     #[test]
-    fn leitor_de_tela_pode_chegar_e_ir_embora_a_qualquer_hora() {
+    fn screen_reader_can_come_and_go_at_any_time() {
         let (bus, other) = Bus::pipe();
         let mut desk = Desk::over(bus, true).unwrap();
         let mut system = Bus::over(other);
@@ -672,7 +672,7 @@ mod tests {
             ..Message::default()
         };
         let changed = |is_on| signal("PropertiesChanged", vec![STATUS.into(), status(is_on)]);
-        // Ninguém lê a tela ao abrir, e então nem se pergunta onde.
+        // Nobody is reading the screen on opening, so it does not even ask where.
         let first = reply(find(&asked, "GetAll"), status(false));
         assert_eq!(desk.hear(&first), None);
         assert_eq!(desk.hear(&changed(true)), None);
@@ -680,16 +680,16 @@ mod tests {
         let place = reply(find(&asked, "GetAddress"), "unix:path=/x".into());
         let found = Told::Reader(Some("unix:path=/x".to_owned()));
         assert_eq!(desk.hear(&place), Some(found));
-        // Dizer de novo o que já se sabe não abre outra conversa.
+        // Saying again what is already known does not open another conversation.
         assert_eq!(desk.hear(&changed(true)), None);
         assert_eq!(desk.hear(&changed(false)), Some(Told::Reader(None)));
-        // Desligado antes de a resposta chegar.
+        // Turned off before the answer arrived.
         assert_eq!(desk.hear(&changed(true)), None);
         let asked = system.read().unwrap();
         assert_eq!(desk.hear(&changed(false)), Some(Told::Reader(None)));
         let late = reply(find(&asked, "GetAddress"), "unix:path=/x".into());
         assert_eq!(desk.hear(&late), None);
-        // O serviço que sabe disso pode nem existir ainda quando a janela abre.
+        // The service that knows this may not even exist yet when the window opens.
         let name = |new: &str| vec![READER.0.into(), "".into(), new.into()];
         assert_eq!(desk.hear(&signal("NameOwnerChanged", name(":1.9"))), None);
         let asked = system.read().unwrap();

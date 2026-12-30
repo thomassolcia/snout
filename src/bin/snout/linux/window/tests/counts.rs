@@ -1,4 +1,4 @@
-//! Quantas vezes cada item foi aberto, do lado da janela. O arquivo em que isso fica tem os testes dele na biblioteca.
+//! How many times each item was opened, on the window's side. The file this is kept in has its tests in the library.
 
 use super::*;
 
@@ -8,14 +8,14 @@ fn count(stage: &Stage, at: u32) -> u32 {
 }
 
 #[test]
-fn abrir_conta_e_so_o_que_foi_aberto() {
+fn opening_counts_and_only_what_was_opened() {
     let mut stage = Stage::new("contar", 10);
     stage.click(stage.row(1));
     assert_eq!(count(&stage, 1), 0);
     stage.key(key::ENTER);
     stage.key(key::ENTER);
     stage.with(key::SHIFT, key::DOWN);
-    // Dois escolhidos vêm do serviço, que aqui não existe, e por isso são postos à mão.
+    // Two selected items come from the service, which doesn't exist here, and so they are put in by hand.
     let rows: Vec<Row> = [1, 2]
         .map(|at| stage.window.view.row(at).unwrap().clone())
         .to_vec();
@@ -29,7 +29,7 @@ fn abrir_conta_e_so_o_que_foi_aberto() {
     stage.window.run(Command::KeepRuns);
     assert_eq!(can(&stage, Command::KeepRuns), (true, false));
     stage.window.go(Action::Open, rows);
-    assert_eq!(count(&stage, 1), 3, "a contagem estava desligada");
+    assert_eq!(count(&stage, 1), 3, "counting was off");
     assert_eq!(can(&stage, Command::ClearRuns), (true, false));
     stage.window.run(Command::ClearRuns);
     assert_eq!(count(&stage, 1), 0);

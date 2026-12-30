@@ -1,6 +1,6 @@
-//! Quantas vezes cada item foi aberto pelo Snout, e quando foi a última.
+//! How many times each item was opened through Snout, and when the last time was.
 //!
-//! Fica no registro da pessoa, um valor por caminho, e não no índice, que é de todo mundo do computador. Assim cada abertura grava só o que mudou, duas janelas não atropelam uma à outra, e quem quiser saber de um item não lê os outros.
+//! It is kept in the user's registry, one value per path, and not in the index, which belongs to everyone on the computer. This way each opening writes only what changed, two windows do not step on each other, and whoever wants to know about one item does not read the others.
 
 use crate::fold::{to_utf16, utf16_into};
 use crate::pipe::wide;
@@ -17,20 +17,20 @@ use windows_sys::Win32::System::Registry::{
     RegQueryInfoKeyW, RegSetKeyValueW,
 };
 
-/// Dentro da chave das preferências, que o desinstalador apaga inteira.
+/// Inside the preferences key, which the uninstaller deletes whole.
 const FOLDER: &str = "Opened";
-/// Só existe se a pessoa pediu para não contar.
+/// Only exists if the user asked not to count.
 const OFF: &str = "KeepOpened";
-/// De quantos itens a conta é guardada. Passando disso saem os que ficaram mais tempo sem abrir.
+/// How many items the count is kept for. Beyond that, the ones that went longest without being opened are dropped.
 const MOST: usize = 5000;
 const SPARE: usize = 500;
-/// O maior nome que um valor do registro pode ter.
+/// The longest name a registry value can have.
 const LONGEST: usize = 16_383;
 
-/// Somar é ler e gravar, e as janelas deste processo fazem isso cada uma na sua thread.
+/// Adding is reading and writing, and the windows of this process do it each on its own thread.
 static CHANGING: Mutex<()> = Mutex::new(());
 
-/// A chave em que ficam as contas da pessoa.
+/// The key where the user's counts are kept.
 pub fn home() -> String {
     crate::setup::SETTINGS.to_owned()
 }
@@ -38,7 +38,7 @@ pub fn home() -> String {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Run {
     pub count: u32,
-    /// Em segundos desde 1970.
+    /// In seconds since 1970.
     pub last: u64,
 }
 
@@ -63,7 +63,7 @@ fn folder(key: &str) -> Vec<u16> {
     wide(&format!(r"{key}\{FOLDER}"))
 }
 
-/// O caminho como nome de um valor. `None` se não couber num.
+/// The path as a value's name. `None` if it does not fit in one.
 fn name(path: &[u8]) -> Option<Vec<u16>> {
     let mut name = to_utf16(path);
     let fits = !name.is_empty() && name.len() <= LONGEST && !name.contains(&0);
@@ -77,7 +77,7 @@ pub fn get(key: &str, path: &[u8]) -> Run {
     };
     let mut raw = [0; 12];
     let mut size = raw.len() as u32;
-    // SAFETY: os textos terminam em zero, e um valor maior que o espaço dá erro em vez de transbordar.
+    // SAFETY: the texts end in zero, and a value bigger than the space gives an error instead of overflowing.
     let result = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -98,7 +98,7 @@ fn set(key: &str, path: &[u8], run: Run) -> io::Result<()> {
         return Ok(());
     };
     let data = run.encode();
-    // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
+    // SAFETY: the texts end in zero and the data has the size passed.
     check(unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -113,12 +113,12 @@ fn set(key: &str, path: &[u8], run: Run) -> io::Result<()> {
 
 fn forget(key: &str, path: &[u8]) {
     if let Some(name) = name(path) {
-        // SAFETY: os textos terminam em zero.
+        // SAFETY: the texts end in zero.
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, folder(key).as_ptr(), name.as_ptr()) };
     }
 }
 
-/// Conta mais uma abertura de cada um, se a pessoa não desligou a contagem.
+/// Counts one more opening of each, if the user has not turned counting off.
 pub fn add<'a>(key: &str, paths: impl IntoIterator<Item = &'a [u8]>) -> io::Result<()> {
     if !is_on(key) {
         return Ok(());
@@ -140,18 +140,18 @@ pub fn add<'a>(key: &str, paths: impl IntoIterator<Item = &'a [u8]>) -> io::Resu
     Ok(())
 }
 
-/// O item mudou de nome, e a conta vai com ele.
+/// The item was renamed, and the count goes with it.
 pub fn rename(key: &str, from: &[u8], to: &[u8]) {
     let _alone = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
     let run = get(key, from);
     if run != Run::default() {
-        // Tirar vem antes, porque para o registro só mudar maiúsculas dá no mesmo nome.
+        // Removing comes first, because to the registry changing only the case gives the same name.
         forget(key, from);
         _ = set(key, to, run);
     }
 }
 
-/// Vários ao mesmo tempo, que podem estar trocando de nome entre si.
+/// Several at once, which may be swapping names with each other.
 pub fn rename_many<'a>(key: &str, moves: impl Iterator<Item = &'a (Vec<u8>, Vec<u8>)>) {
     let _alone = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
     let known = moves.map(|(old, new)| (get(key, old), old, new));
@@ -168,14 +168,14 @@ struct Key(HKEY);
 
 impl Drop for Key {
     fn drop(&mut self) {
-        // SAFETY: a chave foi aberta por nós e é fechada uma vez só.
+        // SAFETY: the key was opened by us and is closed only once.
         unsafe { RegCloseKey(self.0) };
     }
 }
 
 fn open(key: &str) -> Option<Key> {
     let mut out = std::ptr::null_mut();
-    // SAFETY: o texto termina em zero e a chave devolvida passa a ser nossa.
+    // SAFETY: the text ends in zero and the returned key becomes ours.
     let result = unsafe {
         RegOpenKeyExW(
             HKEY_CURRENT_USER,
@@ -193,7 +193,7 @@ fn how_many(key: &str) -> usize {
         return 0;
     };
     let (mut count, none) = (0, std::ptr::null_mut());
-    // SAFETY: só a quantidade de valores é pedida, e o resto pode ser nulo.
+    // SAFETY: only the number of values is requested, and the rest may be null.
     unsafe {
         RegQueryInfoKeyW(
             open.0,
@@ -213,7 +213,7 @@ fn how_many(key: &str) -> usize {
     count as usize
 }
 
-/// Tudo o que já foi aberto, pelo caminho como ele foi gravado.
+/// Everything that has been opened, by the path as it was written.
 pub fn all(key: &str) -> HashMap<Vec<u8>, Run> {
     let mut out = HashMap::new();
     let Some(open) = open(key) else {
@@ -223,7 +223,7 @@ pub fn all(key: &str) -> HashMap<Vec<u8>, Run> {
     for at in 0.. {
         let (mut long, mut raw) = (name.len() as u32, [0u8; 12]);
         let mut size = raw.len() as u32;
-        // SAFETY: os dois espaços têm o tamanho informado, e um valor maior dá erro em vez de transbordar.
+        // SAFETY: both spaces have the size passed, and a bigger value gives an error instead of overflowing.
         let result = unsafe {
             RegEnumValueW(
                 open.0,
@@ -244,7 +244,7 @@ pub fn all(key: &str) -> HashMap<Vec<u8>, Run> {
                     out.insert(path, run);
                 }
             }
-            // Alguém escreveu ali uma coisa que não é nossa.
+            // Someone wrote something there that is not ours.
             ERROR_MORE_DATA => {}
             ERROR_NO_MORE_ITEMS => break,
             _ => break,
@@ -258,17 +258,17 @@ pub fn is_empty(key: &str) -> bool {
 }
 
 pub fn clear(key: &str) -> io::Result<()> {
-    // SAFETY: o texto termina em zero.
+    // SAFETY: the text ends in zero.
     match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, folder(key).as_ptr()) } {
         ERROR_FILE_NOT_FOUND => Ok(()),
         result => check(result),
     }
 }
 
-/// Se as aberturas são contadas, que é o que acontece até alguém desligar.
+/// Whether openings are counted, which is the case until someone turns it off.
 pub fn is_on(key: &str) -> bool {
     let (mut value, mut size) = (1u32, 4u32);
-    // SAFETY: os textos terminam em zero e o número tem o tamanho informado.
+    // SAFETY: the texts end in zero and the number has the size passed.
     let result = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -285,7 +285,7 @@ pub fn is_on(key: &str) -> bool {
 
 pub fn turn(key: &str, is_on: bool) -> io::Result<()> {
     let value = is_on as u32;
-    // SAFETY: os textos terminam em zero e os dados têm quatro bytes.
+    // SAFETY: the texts end in zero and the data has four bytes.
     check(unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -323,16 +323,16 @@ mod tests {
 
     impl Drop for TestKey {
         fn drop(&mut self) {
-            // SAFETY: o nome termina em zero e a chave é só deste teste.
+            // SAFETY: the name ends in zero and the key belongs to this test alone.
             unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(&self.0).as_ptr()) };
         }
     }
 
     #[test]
-    fn cada_abertura_conta_e_fica_com_o_item() {
+    fn each_opening_counts_and_stays_with_the_item() {
         let key = TestKey::new("aberturas");
         let key = &key.0;
-        // O último tem metade de um par, que o Windows aceita num nome e o UTF-8 não.
+        // The last one has half of a pair, which Windows accepts in a name and UTF-8 does not.
         let paths: [&[u8]; 3] = [
             r"C:\ação 🎉.txt".as_bytes(),
             b"D:\\",
@@ -352,7 +352,7 @@ mod tests {
         rename(key, paths[0], b"C:\\b.txt");
         assert_eq!(get(key, paths[0]), Run::default());
         assert_eq!(get(key, b"C:\\b.txt").count, 2);
-        // Para o registro, maiúsculas e minúsculas são o mesmo nome.
+        // To the registry, uppercase and lowercase are the same name.
         rename(key, b"C:\\b.txt", b"C:\\B.TXT");
         assert_eq!(get(key, b"C:\\B.TXT").count, 2);
         let moves = [("B.TXT", "c"), ("c", "B.TXT"), ("x", "y")];
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn janelas_diferentes_nao_perdem_a_conta() {
+    fn different_windows_do_not_lose_the_count() {
         const TIMES: u32 = 200;
         let key = TestKey::new("aberturas-juntas");
         let key = &key.0;
@@ -387,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn desligada_nao_guarda_mais_nada() {
+    fn turned_off_keeps_nothing_more() {
         let key = TestKey::new("sem-aberturas");
         let key = &key.0;
         assert!(is_on(key));
@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn lista_cheia_solta_os_que_ficaram_mais_tempo_sem_abrir() {
+    fn full_list_drops_the_ones_longest_unopened() {
         let key = TestKey::new("muitas-aberturas");
         let key = &key.0;
         let path = |n: usize| format!(r"C:\{n}").into_bytes();
@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(get(key, &path(0)), Run::default());
         assert_eq!(get(key, &path(MOST)).count, 1);
         assert_eq!(get(key, &path(MOST - 1)).count, 9);
-        // Longo demais para o registro: não dá erro e não é contado.
+        // Too long for the registry: it gives no error and is not counted.
         let long = vec![b'a'; LONGEST + 1];
         add(key, [&long[..]]).unwrap();
         assert_eq!(get(key, &long), Run::default());

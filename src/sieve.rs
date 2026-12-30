@@ -1,6 +1,6 @@
-//! A peneira: um processo da própria pessoa que passa pelo que a busca já achou e diz quais arquivos ficam e em que ordem, abrindo cada um.
+//! The sieve: a process of the user's own that goes through what the search already found and says which files stay and in what order, opening each one.
 //!
-//! São dois papéis, os dois feitos pelo mesmo programa. O primeiro recebe as linhas pela entrada, lê os arquivos em várias threads e conta o que achou pela saída. O que depende de um leitor que não é nosso, como o texto de um PDF ou o artista de uma música, ele passa a ajudantes presos, um por thread: um arquivo estragado derruba só o ajudante, e o que demora demais é encerrado. Quando a leitura acaba os dois terminam, e nada do que ela usou fica com a janela.
+//! There are two roles, both played by the same program. The first receives the rows on its input, reads the files on several threads and reports what it found on its output. What depends on a reader that isn't ours, such as the text of a PDF or the artist of a song, it passes to held helpers, one per thread: a damaged file takes down only the helper, and one that takes too long is killed. When the reading ends both finish, and nothing it used stays with the window.
 
 use crate::calendar::{Calendar, Habits};
 use crate::content::{Sight, can_read, find, find_inside};
@@ -18,39 +18,39 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// O que o programa recebe para ser a peneira e para ser um ajudante dela.
+/// What the program receives to be the sieve and to be one of its helpers.
 pub const SIEVE: &str = "--sieve";
 pub const HAND: &str = "--hand";
 
-/// Quantas linhas cada thread pega por vez, e quantas threads no máximo.
+/// How many rows each thread takes at a time, and how many threads at most.
 const LOT: usize = 16;
 const THREADS: usize = 8;
-/// De quanto em quanto tempo o andamento é contado.
+/// How often the progress is reported.
 const TICK: Duration = Duration::from_millis(100);
-/// Quanto um ajudante pode levar com um arquivo, e quanto para começar.
+/// How long a helper may take with a file, and how long to start.
 const PATIENCE: Duration = Duration::from_secs(30);
 const START: Duration = Duration::from_secs(10);
-/// De quanto em quanto tempo a lista ordenada é contada, e quantas vezes o que contá-la custa.
+/// How often the sorted list is reported, and how many times what reporting it costs.
 const RANK: Duration = Duration::from_secs(1);
 const RANK_COST: u32 = 20;
-/// O que se pede a um ajudante: textos dentro de um documento, propriedades de um arquivo ou, no Windows, a lista das que existem.
+/// What is asked of a helper: texts inside a document, properties of a file or, on Windows, the list of the ones that exist.
 const TEXTS: u8 = 1;
 const FACTS: u8 = 2;
 #[cfg(windows)]
 const NAMES: u8 = 3;
-/// Depois de tantos ajudantes seguidos que nem começaram, ninguém mais tenta. Sem isto, uma pasta com dez mil PDFs abriria dez mil processos à toa.
+/// After this many helpers in a row that didn't even start, nobody tries anymore. Without this, a folder with ten thousand PDFs would open ten thousand processes for nothing.
 const TRIES: u32 = 3;
 
-/// O que fazer com as linhas que vão chegar.
+/// What to do with the rows that are going to arrive.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Job {
-    /// O texto do campo de busca. O que nele o índice já respondeu não conta.
+    /// The text of the search field. What in it the index has already answered doesn't count.
     pub text: String,
-    /// Como ele é comparado.
+    /// How it is compared.
     pub manners: Manners,
-    /// Como a pessoa escreve as datas.
+    /// How the user writes dates.
     pub habits: Habits,
-    /// A propriedade que ordena a lista, e se é da maior para a menor.
+    /// The property that sorts the list, and whether it goes from largest to smallest.
     pub order: Option<(String, bool)>,
 }
 
@@ -81,17 +81,17 @@ impl Job {
     }
 }
 
-/// O que a peneira conta enquanto trabalha.
+/// What the sieve reports while it works.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Told {
-    /// Quantas linhas foram olhadas desde a última vez, e quantas delas não deu para ler.
+    /// How many rows were looked at since last time, and how many of them couldn't be read.
     pub seen: u32,
     pub unread: u32,
-    /// Alguma ficou sem ler porque o ajudante nem começou, e não por culpa do arquivo.
+    /// Some went unread because the helper didn't even start, and not through any fault of the file.
     pub is_lame: bool,
-    /// `places` traz todas as que ficam até agora, na ordem pedida, e não só as novas.
+    /// `places` brings all the ones that stay so far, in the requested order, and not only the new ones.
     pub is_ranked: bool,
-    /// As que ficam, contando desde a primeira que chegou.
+    /// The ones that stay, counting from the first that arrived.
     pub places: Vec<u32>,
 }
 
@@ -123,18 +123,18 @@ impl Told {
     }
 }
 
-/// Quem está com um ajudante, e até quando ele tem para responder.
+/// Who is with a helper, and how long it has to answer.
 #[derive(Default)]
 struct Watch {
     waits: Mutex<Vec<(Instant, Grip)>>,
-    /// Quantos ajudantes seguidos não começaram.
+    /// How many helpers in a row didn't start.
     failed: AtomicU32,
     is_over: Mutex<bool>,
     ended: Condvar,
 }
 
 impl Watch {
-    /// O que ele responder a `question` dentro do prazo. Sem pergunta, é o sinal de que começou.
+    /// What it answers to `question` within the time limit. With no question, it is the sign that it started.
     fn ask(&self, talk: &mut Talk, question: Option<&[u8]>, wait: Duration) -> Option<Vec<u8>> {
         let process = talk.process.grip();
         self.waits
@@ -147,7 +147,7 @@ impl Watch {
         answer.ok().flatten()
     }
 
-    /// Ninguém mais quer as respostas que estão por vir.
+    /// Nobody wants the answers still to come anymore.
     fn cut(&self) {
         let now = Instant::now();
         self.waits
@@ -157,7 +157,7 @@ impl Watch {
             .for_each(|w| w.0 = now);
     }
 
-    /// Encerra os que passaram do prazo, até o trabalho acabar.
+    /// Kills the ones that went past the limit, until the work is done.
     fn guard(&self, mut tick: impl FnMut()) {
         let mut is_over = self.is_over.lock().unwrap();
         while !*is_over {
@@ -165,7 +165,7 @@ impl Watch {
             tick();
             let now = Instant::now();
             for wait in self.waits.lock().unwrap().iter().filter(|w| w.0 <= now) {
-                // SAFETY: quem espera por este processo só o solta depois de tirá-lo daqui, e para isso precisa da mesma trava.
+                // SAFETY: whoever waits for this process only releases it after taking it out of here, and needs the same lock for that.
                 unsafe { process::cut(wait.1) };
             }
         }
@@ -177,21 +177,21 @@ impl Watch {
     }
 }
 
-/// O ajudante de uma thread, que só nasce quando aparece trabalho para ele.
+/// A thread's helper, which is only born when there is work for it.
 struct Hand<'a> {
     program: &'a Path,
     watch: &'a Watch,
     talk: Option<Talk>,
     is_lame: bool,
-    /// As aberturas de todos, para quem vai olhar muitos. Sem elas, cada item é perguntado ao registro.
+    /// The open counts of all items, for whoever is going to look at many. Without them, each item is asked of the registry.
     runs: Option<&'a HashMap<Vec<u8>, Run>>,
-    /// No Linux elas estão num arquivo só, e perguntar por um item já lê os outros. Vale guardar todos enquanto isto durar.
+    /// On Linux they are in a single file, and asking about one item already reads the others. It is worth keeping them all for as long as this lasts.
     #[cfg(unix)]
     read: std::cell::OnceCell<HashMap<Vec<u8>, Run>>,
 }
 
 impl Hand<'_> {
-    /// `None` se ele caiu ou passou de `wait`. O próximo arquivo encontra outro no lugar.
+    /// `None` if it crashed or went past `wait`. The next file finds another in its place.
     fn ask(&mut self, question: &[u8], wait: Duration) -> Option<Vec<u8>> {
         let mut talk = match self.talk.take() {
             Some(talk) => talk,
@@ -236,7 +236,7 @@ impl Hand<'_> {
     }
 }
 
-/// O caminho de uma linha do jeito deste sistema. No Linux um nome pode não ser texto, e trocar o que não for daria no nome de outro arquivo.
+/// A row's path the way of this system. On Linux a name may not be text, and replacing what isn't would give the name of another file.
 fn path_of(raw: Vec<u8>) -> PathBuf {
     #[cfg(windows)]
     return String::from_utf8_lossy(&raw).into_owned().into();
@@ -244,12 +244,12 @@ fn path_of(raw: Vec<u8>) -> PathBuf {
     return <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(raw).into();
 }
 
-/// O que se sabe de um arquivo, exigência por exigência.
+/// What is known about a file, requirement by requirement.
 struct Case<'a> {
     path: PathBuf,
     row: &'a Row,
     known: Vec<(&'a Want, Known)>,
-    /// As propriedades já lidas, para a ordem não ler de novo.
+    /// The properties already read, so the sorting doesn't read them again.
     facts: Vec<(&'a str, Fact)>,
 }
 
@@ -270,7 +270,7 @@ impl<'a> Case<'a> {
         })
     }
 
-    /// Procura de uma vez todos os textos pedidos com este alfabeto.
+    /// Searches at once for all the texts requested with this alphabet.
     fn read(&mut self, coding: Coding, hand: &mut Hand) {
         let mut slots = Vec::new();
         let mut texts: Vec<&Needle> = Vec::new();
@@ -286,7 +286,7 @@ impl<'a> Case<'a> {
         if slots.is_empty() {
             return;
         }
-        // De uma pasta não se diz nem que ela tem o texto, nem que não tem.
+        // Of a folder nothing is said, neither that it has the text nor that it doesn't.
         let found = if self.row.is_dir {
             None
         } else {
@@ -305,7 +305,7 @@ impl<'a> Case<'a> {
         }
     }
 
-    /// Lê as propriedades de que as exigências dependem: as somas, que precisam do arquivo inteiro, ou as outras.
+    /// Reads the properties the requirements depend on: the checksums, which need the whole file, or the others.
     fn measure(&mut self, is_sums: bool, hand: &mut Hand) {
         let mut fields: Vec<&str> = Vec::new();
         for (want, _) in &self.known {
@@ -340,7 +340,7 @@ impl<'a> Case<'a> {
             .extend(fields.into_iter().zip(facts.into_iter().flatten()));
     }
 
-    /// Onde este arquivo fica na ordem pedida. O que não dá para ler vai para o fim, com os que não têm a propriedade.
+    /// Where this file goes in the requested order. What can't be read goes to the end, with the ones that don't have the property.
     fn rank(&mut self, field: &str, hand: &mut Hand) -> Value {
         if let Some(at) = self.facts.iter().position(|fact| fact.0 == field) {
             return self.facts.swap_remove(at).1.value;
@@ -353,7 +353,7 @@ impl<'a> Case<'a> {
     }
 }
 
-/// O que um ajudante leva com as somas de um arquivo deste tamanho, num disco bem lento.
+/// What a helper takes with the checksums of a file of this size, on a very slow disk.
 fn wait_for(fields: &[&str], size: u64) -> Duration {
     if fields.iter().any(|field| property::is_sum(field)) {
         PATIENCE + Duration::from_secs(size / (10 << 20))
@@ -362,7 +362,7 @@ fn wait_for(fields: &[&str], size: u64) -> Duration {
     }
 }
 
-/// As propriedades pedidas, na mesma ordem. `None` se não deu para ler o arquivo.
+/// The requested properties, in the same order. `None` if the file couldn't be read.
 fn facts(path: &Path, row: &Row, fields: &[&str], hand: &mut Hand) -> Option<Vec<Fact>> {
     let may_have = |field: &&&str| {
         !property::is_run(field) && property::may_have(field, &row.name, row.is_dir)
@@ -398,7 +398,7 @@ fn ask_facts(path: &Path, fields: &[&str]) -> Option<Vec<u8>> {
     Some(question)
 }
 
-/// Uma resposta vazia diz que o arquivo não pôde ser lido.
+/// An empty answer says the file couldn't be read.
 fn read_facts(answer: &[u8], count: usize) -> Option<Vec<Fact>> {
     let mut from = Reader(answer);
     (0..count).map(|_| Fact::decode(&mut from)).collect()
@@ -419,7 +419,7 @@ fn ask_inside(path: &Path, texts: &[&Needle], hand: &mut Hand) -> Option<Vec<boo
     (found.len() == texts.len()).then_some(found)
 }
 
-/// Se este arquivo fica. O que é mais rápido de saber vem antes, porque muitas vezes já decide.
+/// Whether this file stays. What is faster to know comes first, because it often settles it.
 fn judge(case: &mut Case, expr: &Expr, hand: &mut Hand) -> Known {
     case.measure(false, hand);
     let now = case.judge(expr);
@@ -443,7 +443,7 @@ fn judge(case: &mut Case, expr: &Expr, hand: &mut Hand) -> Known {
     case.judge(expr)
 }
 
-/// As linhas que ainda ninguém pegou.
+/// The rows nobody has taken yet.
 struct Queue<F> {
     next: F,
     rows: VecDeque<Row>,
@@ -451,7 +451,7 @@ struct Queue<F> {
 }
 
 impl<F: FnMut() -> Option<Vec<Row>>> Queue<F> {
-    /// Um punhado delas, com o número da primeira.
+    /// A handful of them, with the number of the first.
     fn take(&mut self) -> Option<(u32, Vec<Row>)> {
         while self.rows.is_empty() {
             self.rows.extend((self.next)()?);
@@ -463,7 +463,7 @@ impl<F: FnMut() -> Option<Vec<Row>>> Queue<F> {
     }
 }
 
-/// Passa por todas as linhas que `next` entregar. `program` é quem serve de ajudante. `tell` recebe o andamento e devolve se é para continuar, e às vezes é chamado sem novidade nenhuma, para quem ouve ter quando mostrar o que já recebeu.
+/// Goes through all the rows `next` hands over. `program` is who serves as the helper. `tell` receives the progress and returns whether to continue, and is sometimes called with nothing new, so the listener has a chance to show what it already received.
 pub fn run(
     job: &Job,
     program: &Path,
@@ -521,7 +521,7 @@ pub fn run(
             for (at, row) in (first..).zip(&lot) {
                 let mut case = Case::new(row, &wants);
                 let known = match &expr {
-                    // Quem sumiu do disco vem sem nome.
+                    // What vanished from the disk comes without a name.
                     _ if row.name.is_empty() => Known::No,
                     Some(expr) => judge(&mut case, expr, &mut hand),
                     None => Known::Yes,
@@ -549,7 +549,7 @@ pub fn run(
             say(&told);
         }
     };
-    // Enquanto a leitura anda, a lista é ordenada de novo só de vez em quando: com muitos itens isso custa, e do outro lado também.
+    // While the reading goes on, the list is sorted again only now and then: with many items that costs, and on the other side too.
     let mut next_rank = Instant::now() + RANK;
     let tick = || {
         say(&Told::default());
@@ -581,7 +581,7 @@ pub fn run(
     }
 }
 
-/// As linhas que ficam, com o valor que as ordena.
+/// The rows that stay, with the value that sorts them.
 #[derive(Default)]
 struct Ranks {
     sorted: Vec<(u32, Value)>,
@@ -589,7 +589,7 @@ struct Ranks {
 }
 
 impl Ranks {
-    /// Todas elas na ordem, se entrou alguma desde a última vez. As de mesmo valor ficam como estavam na lista.
+    /// All of them in order, if any came in since last time. The ones with the same value stay as they were in the list.
     fn told(&mut self, is_descending: bool) -> Option<Told> {
         if self.new.is_empty() {
             return None;
@@ -607,7 +607,7 @@ impl Ranks {
     }
 }
 
-/// As propriedades de um arquivo de cada vez, para as colunas da janela. `next` entrega o seguinte e `tell` recebe o que há para mostrar, na ordem dos campos, ou `None` se não deu para ler. O ajudante só dura enquanto isto não volta, e `is_over` o encerra no meio de um arquivo que ninguém mais quer.
+/// The properties of one file at a time, for the window's columns. `next` hands over the following one and `tell` receives what there is to show, in the order of the fields, or `None` if it couldn't be read. The helper only lasts while this doesn't return, and `is_over` kills it in the middle of a file nobody wants anymore.
 pub fn look_up(
     program: &Path,
     mut next: impl FnMut() -> Option<(Row, Vec<String>)>,
@@ -641,7 +641,7 @@ pub fn look_up(
     });
 }
 
-/// Toda propriedade que pode virar coluna neste Windows, com o nome que a pessoa conhece. Também passa por um ajudante, porque a lista traz para a memória bibliotecas que só servem para ela.
+/// Every property that can become a column on this Windows, with the name the user knows. It also goes through a helper, because the list brings into memory libraries that serve only it.
 #[cfg(windows)]
 pub fn all_fields(program: &Path) -> Option<Vec<(String, String)>> {
     let watch = Watch::default();
@@ -671,7 +671,7 @@ pub fn all_fields(program: &Path) -> Option<Vec<(String, String)>> {
     })
 }
 
-/// O processo da peneira.
+/// The sieve process.
 pub fn sieve() -> io::Result<()> {
     process::become_sieve();
     let mut from = process::standard(io::stdin())?;
@@ -688,7 +688,7 @@ pub fn sieve() -> io::Result<()> {
     Ok(())
 }
 
-/// O processo de um ajudante, que responde sobre um arquivo de cada vez.
+/// A helper process, which answers about one file at a time.
 pub fn hand() -> io::Result<()> {
     process::become_hand();
     let mut from = process::standard(io::stdin())?;
@@ -737,9 +737,9 @@ fn answer(question: &[u8]) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    /// As aberturas não dependem de abrir o arquivo, e por isso valem até para uma pasta ou para o que já não existe.
+    /// The open counts don't depend on opening the file, and so they hold even for a folder or for what no longer exists.
     #[test]
-    fn aberturas_sao_respondidas_sem_ajudante() {
+    fn open_counts_are_answered_without_a_helper() {
         let row = |name: &str, is_dir| Row {
             name: name.into(),
             folder: b"C:".to_vec(),
@@ -786,7 +786,7 @@ mod tests {
     }
 
     #[test]
-    fn recados_passam_inteiros() {
+    fn messages_get_through_whole() {
         for order in [None, Some(("System.Title".to_owned(), true))] {
             let job = Job {
                 text: "foto conteúdo:\"ação 🎉\"".into(),
@@ -841,9 +841,9 @@ mod tests {
         all
     }
 
-    /// Um ajudante que termina com erro logo de cara não pode segurar a leitura, nem passar por um arquivo sem o texto. Quem faz o papel dele é o programa destes testes, que não conhece o argumento e sai.
+    /// A helper that ends with an error right away can't hold up the reading, nor pass for a file without the text. Its part is played by the program of these tests, which doesn't know the argument and exits.
     #[test]
-    fn ajudante_que_nao_comeca_nao_trava_nem_passa_por_vazio() {
+    fn helper_that_does_not_start_neither_hangs_nor_reads_as_empty() {
         let folder = std::env::temp_dir().join(format!("snout-manco-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.pdf"), b"%PDF").unwrap();
@@ -860,15 +860,15 @@ mod tests {
         let told = sifted_by(&hand, "content:nota", rows);
         assert_eq!((told.seen, told.unread), (501, 500));
         assert!(told.is_lame);
-        assert_eq!(told.places, [500], "o resto continua sendo lido");
+        assert_eq!(told.places, [500], "the rest is still being read");
         assert!(start.elapsed() < START, "{:?}", start.elapsed());
-        // Sem nenhum documento desses, ninguém sente falta do ajudante.
+        // With none of those documents, nobody misses the helper.
         assert!(!sifted_by(&hand, "content:nota", vec![row("a.txt")]).is_lame);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
-    fn fica_quem_tem_o_texto() {
+    fn what_has_the_text_stays() {
         let folder = std::env::temp_dir().join(format!("snout-peneira-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let place = folder.to_str().unwrap().as_bytes();
@@ -892,7 +892,7 @@ mod tests {
             is_dir,
             ..Default::default()
         };
-        // Um que sumiu depois da busca, um que não abre, um que precisava de ajudante e uma pasta.
+        // One that vanished after the search, one that doesn't open, one that needed a helper and a folder.
         rows.push(Row::default());
         rows.push(odd("nao existe.txt", false));
         std::fs::write(folder.join("a.pdf"), b"%PDF").unwrap();
@@ -907,7 +907,7 @@ mod tests {
             sifted("!conteúdo:\"par true\"", rows.clone()),
             (104, 2, rest)
         );
-        // Um lado do | só o serviço sabe responder.
+        // One side of the | only the service can answer.
         let mixed = "nota|content:\"nota 7 \"";
         assert_eq!(sifted(mixed, rows.clone()), (0, 0, vec![]));
         let (_, _, found) = sifted("nota content:\"nota 7 \"|content:\"nota 9 \"", rows);
@@ -916,7 +916,7 @@ mod tests {
     }
 
     #[test]
-    fn para_quando_ninguem_mais_quer_ouvir() {
+    fn stops_when_nobody_wants_to_listen_anymore() {
         let mut given = 0;
         let next = || {
             given += 1;

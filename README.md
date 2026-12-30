@@ -1,128 +1,138 @@
 <p align="center">
-  <img src="assets/snout.png" width="128" alt="A logo do Snout, um focinho de gato âmbar com as bochechas claras">
+  <img src="assets/snout.png" width="128" alt="The Snout logo, an amber cat snout with light cheeks">
 </p>
 
 <h1 align="center">Snout</h1>
 
 <p align="center">
-  <b>Busca instantânea de arquivos no Windows e no Linux, com pouca memória.</b>
+  <b>Instant file search for Windows and Linux that uses very little memory.</b>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/vers%C3%A3o-0.1.0-f2b33d?style=flat-square&labelColor=4a4640" alt="Versão 0.1.0">
+  <img src="https://img.shields.io/badge/version-0.1.0-f2b33d?style=flat-square&labelColor=4a4640" alt="Version 0.1.0">
   <img src="https://img.shields.io/badge/Windows-11-f2b33d?style=flat-square&labelColor=4a4640" alt="Windows 11">
-  <img src="https://img.shields.io/badge/Linux-Wayland_e_X11-f2b33d?style=flat-square&labelColor=4a4640" alt="Linux, no Wayland e no X11">
-  <img src="https://img.shields.io/badge/feito_em-Rust-f2b33d?style=flat-square&labelColor=4a4640" alt="Feito em Rust">
-  <img src="https://img.shields.io/badge/mem%C3%B3ria_da_janela-4%2C4_MB-f2b33d?style=flat-square&labelColor=4a4640" alt="Memória da janela: 4,4 MB">
+  <img src="https://img.shields.io/badge/Linux-Wayland_and_X11-f2b33d?style=flat-square&labelColor=4a4640" alt="Linux, on Wayland and X11">
+  <img src="https://img.shields.io/badge/made_in-Rust-f2b33d?style=flat-square&labelColor=4a4640" alt="Made in Rust">
+  <img src="https://img.shields.io/badge/window_memory-4.4_MB-f2b33d?style=flat-square&labelColor=4a4640" alt="Memory of the window: 4.4 MB">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL_3.0-f2b33d?style=flat-square&labelColor=4a4640" alt="License: GPL 3.0"></a>
 </p>
 
 <p align="center">
-  <a href="#instalar">Instalar</a> ·
-  <a href="#buscar">Buscar</a> ·
-  <a href="#como-funciona">Como funciona</a> ·
-  <a href="#desenvolver">Desenvolver</a> ·
-  <a href="#documentação">Documentação</a>
+  <a href="#install">Install</a> ·
+  <a href="#search">Search</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#develop">Develop</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="README.pt-BR.md">Português</a>
 </p>
 
 <p align="center">
-  <img src="docs/janela.png" alt="A janela do Snout procurando por &quot;vi&quot; numa pasta de demonstração">
+  <img src="docs/window.png" alt="The Snout window searching for &quot;in&quot; in a demonstration folder">
 </p>
 
-O Snout procura em todos os discos do computador e refaz a lista a cada letra digitada. A ideia é ter o que o [Everything](https://www.voidtools.com) faz de melhor gastando o mínimo de memória possível, e com a minha cara. É um projeto à parte, escrito do zero em Rust e sem ligação com a voidtools.
+Snout looks through every disk of the computer and redoes the list at each letter you type. The idea is to have what [Everything](https://www.voidtools.com) does best while using as little memory as possible, with a look of its own. It is a separate project, written from scratch in Rust and not affiliated with voidtools.
 
-O nome é focinho em inglês: ele fareja o arquivo e aponta onde está.
+A snout is what an animal sniffs with: this one finds the file and points at it.
 
-## O que ele faz
+## What it does
 
-- Acha por nome, pasta, extensão, tamanho, data e atributos, com curingas, "ou", "não" e expressões regulares.
-- Lê o texto dentro de PDFs, documentos do Office e código, e os dados de fotos, músicas e vídeos.
-- Encontra arquivos repetidos e pastas vazias.
-- Mostra os resultados em lista ou em miniaturas, com um painel para ver o arquivo sem abrir.
-- Renomeia, copia, move e exclui, um item ou vários de uma vez.
-- Guarda buscas favoritas e recentes, e abre várias em abas.
-- Também responde no terminal e, se você ligar, no navegador.
+- Finds by name, folder, extension, size, date and attributes, with wildcards, "or", "not" and regular expressions.
+- Reads the text inside PDFs, Office documents and code, and the details of photos, songs and videos.
+- Finds duplicate files and empty folders.
+- Shows the results as a list or as thumbnails, with a pane to see a file without opening it.
+- Renames, copies, moves and deletes, one item or many at once.
+- Keeps favorite and recent searches, and opens several in tabs.
+- Also answers in the terminal and, if you turn it on, in the browser.
 
-![As fotos da pasta de demonstração em miniaturas](docs/janela-grade.png)
+![The photos of the demonstration folder as thumbnails](docs/grid.png)
 
-Cada função está explicada em [docs/recursos.md](docs/recursos.md).
+The interface is in English and Portuguese, following the system. Each feature is explained in [docs/features.md](docs/features.md).
 
-## Perto do Everything
+## Next to Everything
 
-Medi os dois no meu computador, com cerca de 800 mil arquivos no Snout e 930 mil na lista do Everything 1.5. A memória soma o serviço e a janela aberta.
+I measured the two on my computer, with about 800,000 files in Snout and 930,000 in the list of Everything 1.5. The memory adds up the service and the open window.
 
 | | Snout | Everything |
 |---|---|---|
-| Memória privada | 6,3 a 8,1 MB | 90,4 a 168,6 MB |
-| Busca por nome | 2,5 a 2,8 ms | 1,7 a 3,1 ms |
-| Busca por caminho | 7,4 a 7,9 ms | 1,3 a 3,0 ms |
-| Expressão regular | 7,1 a 8,0 ms | 13 a 42 ms |
+| Private memory | 6.3 to 8.1 MB | 90.4 to 168.6 MB |
+| Search by name | 2.5 to 2.8 ms | 1.7 to 3.1 ms |
+| Search by path | 7.4 to 7.9 ms | 1.3 to 3.0 ms |
+| Regular expression | 7.1 to 8.0 ms | 13 to 42 ms |
 
-O Everything ganha nas buscas por caminho, tamanho e data. O Snout abre mão de alguns milissegundos para não guardar mais listas na memória. As condições e os outros números estão em [docs/medidas.md](docs/medidas.md).
+Everything wins in searches by path, size and date. Snout gives up a few milliseconds so as not to keep more lists in memory. The conditions and the other numbers are in [docs/measurements.md](docs/measurements.md).
 
-## Instalar
+## Install
 
-Ainda não há versão pronta para baixar. No Windows, para gerar o instalador é preciso ter o Rust estável com as ferramentas de compilação da Microsoft:
+There is no version ready to download yet. On Windows, to build the installer you need stable Rust with the Microsoft build tools:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File empacotar.ps1
+powershell -ExecutionPolicy Bypass -File package.ps1
 ```
 
-No fim o script mostra onde ficou o `snout-setup.exe`, um arquivo de 5 MB com tudo dentro. Ele pede administrador uma vez, para registrar o serviço que lê os discos, e o Snout aparece no menu Iniciar. Para remover, use a lista de aplicativos do Windows.
+At the end the script shows where `snout-setup.exe` is, a 5 MB file with everything inside. It asks for an administrator once, to register the service that reads the disks, and Snout shows up in the Start menu. To remove it, use the Windows list of apps.
 
-No Linux, `sh empacotar.sh` gera um `.deb`, para Ubuntu, Debian e parecidos, e um `.tar.gz` para os outros. O que precisa estar instalado antes, e como instalar e remover, está em [docs/linux.md](docs/linux.md#instalar).
+On Linux, `sh package.sh` builds a `.deb`, for Ubuntu, Debian and the like, and a `.tar.gz` for the others. What has to be installed first, and how to install and remove it, is in [docs/linux.md](docs/linux.md#installing).
 
-## Buscar
+## Search
 
-| Escrevendo | Acha |
+| Typing | Finds |
 |---|---|
-| `foto praia` | nomes com os dois pedaços, em qualquer ordem |
-| `"nota fiscal"` | o trecho inteiro, com o espaço |
-| `fotos\praia` | olha também a pasta |
-| `*.jpg` ou `ext:jpg;png` | pela extensão |
-| `foto\|vídeo` | um ou outro |
-| `!backup` | tira o que tem isso no nome |
-| `tamanho:>1gb` | pelo tamanho |
-| `data:hoje` | pela data em que foi modificado |
-| `conteúdo:"nota fiscal"` | pelo texto dentro do arquivo |
-| `repetidos:` | os que têm outro com o mesmo nome e tamanho |
+| `beach photo` | names with both pieces, in any order |
+| `"tax return"` | the whole phrase, with the space |
+| `photos\beach` | looks at the folder too |
+| `*.jpg` or `ext:jpg;png` | by extension |
+| `photo\|video` | either one |
+| `!backup` | leaves out what has this in the name |
+| `size:>1gb` | by size |
+| `date:today` | by the date it was modified |
+| `content:"tax return"` | by the text inside the file |
+| `repeated:` | the ones that have another with the same name and size |
 
-Os termos se juntam: `imagem: tamanho:>5mb data:2024 !backup`. F1 mostra mais exemplos, que funcionam com um clique. A linguagem completa está em [docs/busca.md](docs/busca.md), com os nomes em inglês do Everything, e as teclas em [docs/teclas.md](docs/teclas.md).
+The terms add up: `picture: size:>5mb date:2024 !backup`. F1 shows more examples, which work with a click. The whole language is in [docs/search.md](docs/search.md), with the names Everything uses, and the keys are in [docs/shortcuts.md](docs/shortcuts.md).
 
-## Como funciona
+## How it works
 
-Um serviço lê a tabela de arquivos do NTFS direto do disco, o que leva cerca de um segundo, e depois acompanha as mudanças pelo diário do próprio Windows. A janela é outro programa, sem privilégio nenhum: ela pergunta ao serviço e recebe só as linhas que estão na tela. Por isso gasta o mesmo com dez ou com setecentos mil resultados.
+A service reads the NTFS file table straight from the disk, which takes about a second, and then follows the changes through the journal Windows itself keeps. The window is another program, with no privileges at all: it asks the service and receives only the rows that are on screen. That is why it uses the same with ten or with seven hundred thousand results.
 
-O índice guarda cada nome uma vez só e fica num arquivo que o Windows pode tirar da memória quando outro programa precisar. As decisões por trás disso estão em [docs/como-funciona.md](docs/como-funciona.md).
+The index stores each name only once, in a file that Windows can take out of memory when another program needs it. The decisions behind this are in [docs/how-it-works.md](docs/how-it-works.md).
 
-## Bom saber
+## Good to know
 
-- No Windows só foi testado no 11. No [Linux](docs/linux.md) ele faz quase tudo o que faz no Windows ([o que fica de fora](docs/linux.md#limites)), mas só rodou em telas virtuais.
-- Em pendrives FAT32 ou exFAT e em pastas de rede não há diário para acompanhar. Uma mudança pode levar 15 segundos para aparecer no pendrive, e um minuto na rede.
-- No Windows, qualquer usuário do computador vê os nomes dos arquivos dos outros. O conteúdo continua protegido. No Linux cada um só vê o que pode abrir.
-- O instalador não tem assinatura digital. Se ele vier da internet, o Windows avisa antes de abrir.
+- On Windows it was only tested on 11. On [Linux](docs/linux.md) it does almost everything it does on Windows ([what is left out](docs/linux.md#limits)), but it has only run on virtual screens.
+- FAT32 or exFAT USB sticks and network folders have no journal to follow. A change can take 15 seconds to show up on the stick, and a minute on the network.
+- On Windows, any user of the computer sees the names of the files of the others. The contents stay protected. On Linux each one only sees what they can open.
+- The installer has no digital signature. If it comes from the internet, Windows warns before opening it.
 
-A lista inteira está em [docs/limites.md](docs/limites.md).
+The whole list is in [docs/limits.md](docs/limits.md).
 
-## Desenvolver
+## Develop
 
 ```powershell
 cargo test
-cargo run --example pasta -- C:\alguma\pasta
+cargo run --example folder -- C:\some\folder
 cargo run
 ```
 
-O exemplo `pasta` faz o papel do serviço com uma pasta comum, sem administrador, e precisa ficar aberto num terminal enquanto a janela roda em outro. Se o Snout estiver instalado, pare antes o serviço `snout`, porque os dois usam o mesmo canal. O que cada teste cobre, e o que só foi conferido à mão, está em [docs/desenvolver.md](docs/desenvolver.md).
+The `folder` example plays the part of the service with an ordinary folder, without administrator, and has to stay open in one terminal while the window runs in another. If Snout is installed, stop the `snout` service first, because the two use the same pipe. What each test covers, and what was only checked by hand, is in [docs/development.md](docs/development.md).
 
-## Documentação
+If you want to report a problem or change something, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
-| Página | O que tem |
+## Documentation
+
+| Page | What is in it |
 |---|---|
-| [O que o Snout faz](docs/recursos.md) | cada função e o porquê das escolhas |
-| [A linguagem de busca](docs/busca.md) | tudo o que o campo entende |
-| [Teclas](docs/teclas.md) | os atalhos de fábrica |
-| [Como funciona](docs/como-funciona.md) | o índice, o serviço, a janela e o instalador |
-| [Memória e velocidade](docs/medidas.md) | as medições ao lado do Everything |
-| [Limites conhecidos](docs/limites.md) | o que ele ainda não faz |
-| [No Linux](docs/linux.md) | como instalar, o que já funciona e as medidas |
-| [Para desenvolver](docs/desenvolver.md) | como rodar e testar |
-| [O visual](docs/design.md) | cores, medidas e regras das telas |
+| [What Snout does](docs/features.md) | each feature and the reasons behind the choices |
+| [The search language](docs/search.md) | everything the field understands |
+| [Shortcuts](docs/shortcuts.md) | the keys it comes with |
+| [How it works](docs/how-it-works.md) | the index, the service, the window and the installer |
+| [Memory and speed](docs/measurements.md) | the measurements next to Everything |
+| [Known limits](docs/limits.md) | what it does not do yet |
+| [On Linux](docs/linux.md) | how to install it, what already works and the measurements |
+| [For developers](docs/development.md) | how to run and test |
+| [The look](docs/design.md) | colors, measures and rules of the screens |
+
+The same pages are [in Portuguese](README.pt-BR.md#documentação).
+
+## License
+
+Snout is free software, under the [GNU GPL 3.0](LICENSE) or any later version: you can use, study, change and share it, and whoever distributes a changed version has to share its code too.

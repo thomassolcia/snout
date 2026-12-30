@@ -1,6 +1,6 @@
-//! A tela dos discos: quais estão na busca, tirar um inteiro, pôr de volta e ler todos de novo.
+//! The disks dialog: which are in the search, take one out entirely, put it back and read them all again.
 //!
-//! Quem sabe como eles estão é o serviço, e ele é perguntado de segundo em segundo enquanto a tela está aberta.
+//! The service is the one who knows how they are, and it is asked every second while the dialog is open.
 
 use super::super::drives::Ended;
 use super::super::form::{Form, Item, List, Part, Purpose};
@@ -9,13 +9,13 @@ use super::*;
 use crate::drives::{self, Drive, turn};
 use snout::protocol::Alter;
 
-/// De quanto em quanto tempo perguntar como os discos estão.
+/// How often to ask how the disks are.
 const LOOK: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct Disks {
     all: Vec<Drive>,
-    /// O que foi pedido ao administrador e ainda não acabou.
+    /// What was asked of the administrator and hasn't finished yet.
     asked: Option<Alter>,
 }
 
@@ -89,7 +89,7 @@ impl Window {
         form.is_some_and(|form| matches!(form.purpose, Purpose::Drives(_)))
     }
 
-    /// Chegou a resposta do serviço, ou ninguém respondeu.
+    /// The answer from the service arrived, or nobody answered.
     pub(super) fn told_drives(&mut self, told: Option<Vec<Drive>>) {
         let Some(form) = self.drives() else { return };
         let Purpose::Drives(disks) = &mut form.purpose else {
@@ -115,13 +115,13 @@ impl Window {
         let has_any = panel
             .as_form()
             .is_some_and(|form| !form.list.items.is_empty());
-        // A lista nasce vazia, e o teclado só pode ir para ela agora.
+        // The list starts empty, and only now can the keyboard go to it.
         if is_first && has_any && panel.pointed() == panel.main() {
             panel.point_to(Place::List);
         }
     }
 
-    /// Acerta os botões com o disco escolhido e com o que estiver em andamento.
+    /// Adjusts the buttons to the selected disk and to whatever is in progress.
     pub(super) fn check_drives(&mut self) {
         let t = text();
         let Some(form) = self.drives() else { return };
@@ -146,7 +146,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Tira o disco escolhido da busca ou o põe de volta.
+    /// Takes the selected disk out of the search or puts it back.
     pub(super) fn turn_drive(&mut self) {
         let at = self.drives().and_then(|form| form.list.at);
         if let Some(next) = self.disks().and_then(|disks| disks.next(at)) {
@@ -154,7 +154,7 @@ impl Window {
         }
     }
 
-    /// O Del só tira. Num disco que já está fora ele não faz nada.
+    /// Del only takes out. On a disk that is already out it does nothing.
     pub(super) fn drop_drive(&mut self) {
         let at = self.drives().and_then(|form| form.list.at);
         let next = self.disks().and_then(|disks| disks.next(at));
@@ -181,12 +181,12 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// O que se pediu ao administrador acabou, mesmo que a tela já tenha fechado.
+    /// What was asked of the administrator has finished, even if the dialog is already closed.
     pub(super) fn altered(&mut self, ended: Ended) {
         let t = text();
         let what = self.disks().and_then(|disks| disks.asked.take());
         if ended == Ended::Done {
-            // A lista atrás ainda tem, ou ainda não tem, o que mudou.
+            // The list behind still has, or doesn't have yet, what changed.
             self.client.hurry();
             self.search();
         }
@@ -203,7 +203,7 @@ impl Window {
             }
             Ended::Failed(number) => {
                 let line = match number {
-                    // Não há ninguém no canal do serviço.
+                    // There is nobody on the service's socket.
                     libc::ENOENT | libc::ECONNREFUSED => t.offline.to_owned(),
                     number => actions::reason(number, ""),
                 };

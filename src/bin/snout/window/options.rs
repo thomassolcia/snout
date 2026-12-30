@@ -1,8 +1,8 @@
-//! A tela de opções.
+//! The options screen.
 //!
-//! Não há um botão de confirmar: cada mudança já vale, e a janela de busca atrás mostra o efeito na hora.
+//! There is no confirm button: each change applies at once, and the search window behind shows the effect right away.
 //!
-//! Tudo numa folha só não caberia num monitor pequeno e seria uma parede de caixas, então ela é dividida em partes, com a lista delas à esquerda. Uma opção nova entra em [`PARTS`], e a tela cresce sozinha se precisar.
+//! Everything on a single sheet would not fit on a small monitor and would be a wall of boxes, so it is split into parts, with their list on the left. A new option goes into [`PARTS`], and the screen grows by itself if needed.
 
 use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::menu::{self, Command};
@@ -33,16 +33,16 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Um bloco de uma parte. Os títulos são os textos dos menus, quando já há um que serve.
+/// A block of a part. The titles are the menu texts, when there is already one that fits.
 enum Block {
-    /// A combinação que abre o Snout de qualquer lugar.
+    /// The shortcut that opens Snout from anywhere.
     Key,
     Folders(Which),
-    /// Coisas que se ligam e desligam, uma por linha. Cada uma faz o mesmo que a linha do menu.
+    /// Things that are turned on and off, one per line. Each does the same as the menu line.
     Boxes(fn(&Text) -> &'static str, &'static [Command]),
-    /// Uma escolha entre várias, lado a lado.
+    /// A choice among several, side by side.
     Choice(fn(&Text) -> &'static str, &'static [Command]),
-    /// O que tem uma tela só para si, com uma linha que diz o que há nela e o botão que a abre.
+    /// What has a screen of its own, with a line that says what is in it and the button that opens it.
     Another(Another),
 }
 
@@ -57,7 +57,7 @@ impl Another {
     #[cfg(test)]
     const ALL: [Self; 3] = [Self::Shortcuts, Self::Drives, Self::Web];
 
-    /// O título, o que há na tela e o que o botão diz.
+    /// The title, what is on the screen and what the button says.
     fn words(self, t: &Text) -> [&'static str; 3] {
         match self {
             Self::Shortcuts => [t.shortcuts_title, t.shortcuts_about, t.shortcuts_change],
@@ -74,7 +74,7 @@ impl Another {
         }
     }
 
-    /// O que abre a mesma tela pelo menu.
+    /// What opens the same screen from the menu.
     #[cfg(test)]
     fn command(self) -> Command {
         match self {
@@ -85,7 +85,7 @@ impl Another {
     }
 }
 
-/// O que há em cada parte, na ordem de `Text::parts`.
+/// What is in each part, in the order of `Text::parts`.
 const PARTS: [&[Block]; 6] = [
     &[
         Block::Key,
@@ -176,11 +176,11 @@ const PARTS: [&[Block]; 6] = [
     ],
 ];
 
-/// Medidas em pixels de uma tela a 100%. Cada bloco começa onde o de cima acaba: um título, uma explicação, o controle e o que aconteceu com ele.
+/// Measures in pixels of a screen at 100%. Each block starts where the one above ends: a title, an explanation, the control and what happened to it.
 const WIDTH: i32 = PARTS_WIDE + OPTIONS_WIDE;
 const LEFT: i32 = PARTS_WIDE + EDGE;
 const ROOM: i32 = OPTIONS_WIDE - EDGE * 2;
-/// Dentro de um bloco: onde começa o controle, a lista de pastas e o que se diz delas.
+/// Inside a block: where the control, the folder list and what is said about them start.
 const INSIDE: i32 = TITLE + LINE + TIGHT;
 const LIST_TALL: i32 = list_tall(4);
 const LISTS_NEWS: i32 = INSIDE + LIST_TALL + TIGHT;
@@ -214,25 +214,25 @@ const fn tallest() -> i32 {
     most
 }
 
-/// Os botões ao lado de uma lista não passam dela. A tela inteira cabe num monitor de 1080 linhas a 150%, com a barra de tarefas e o título.
+/// The buttons beside a list do not go past it. The whole screen fits on a 1080 line monitor at 150%, with the taskbar and the title.
 const _: () = {
     assert!(BUTTON * 2 + SMALL <= LIST_TALL);
     assert!(HEIGHT * 3 / 2 <= 1080 - 120);
 };
 
-/// Número de cada controle nos avisos do Windows.
+/// Number of each control in the Windows notices.
 const KEY: usize = 1;
 const FORGET: usize = 2;
 const CLOSE: usize = 3;
-/// A lista, o botão de pôr e o de tirar, primeiro da parte de cima.
+/// The list, the add button and the remove one, the upper part first.
 const LISTS: [[usize; 3]; 2] = [[4, 5, 6], [7, 8, 9]];
 const PARTS_LIST: usize = 10;
 const SHORTCUTS: usize = 11;
-/// Abre a tela dos discos.
+/// Opens the disks screen.
 const DRIVES: usize = 12;
 const WEB: usize = 13;
 const FIRST_SWITCH: usize = 20;
-/// Cada lista de pastas, na ordem em que aparecem.
+/// Each folder list, in the order they appear.
 #[derive(Clone, Copy, PartialEq)]
 enum Which {
     Out,
@@ -275,7 +275,7 @@ impl Which {
         }
     }
 
-    /// Põe a pasta na lista. Devolve a posição dela, se estiver lá, e o que dizer.
+    /// Puts the folder in the list. Returns its position, if it is there, and what to say.
     fn put(self, folder: &Path, t: &Text) -> io::Result<(Option<usize>, String, bool)> {
         let full = |most: usize| t.without_full.replace('*', &most.to_string());
         let (at, line, is_trouble) = match self {
@@ -296,16 +296,16 @@ impl Which {
     }
 }
 
-/// Uma lista de pastas e o que há em volta dela.
+/// A folder list and what is around it.
 struct Folders {
     which: Which,
     part: usize,
-    /// O contorno da lista, que também guarda o lugar dela quando está vazia.
+    /// The outline of the list, which also holds its place when it is empty.
     area: [i32; 4],
     list: HWND,
     add: HWND,
     take: HWND,
-    /// O que aconteceu com a última mudança.
+    /// What happened with the last change.
     news: HWND,
     all: RefCell<Vec<String>>,
 }
@@ -329,21 +329,21 @@ impl Folders {
     }
 }
 
-/// Uma caixa de marcar ou uma bolinha.
+/// A check box or a radio button.
 struct Switch {
     window: HWND,
     command: Command,
     is_choice: bool,
 }
 
-/// Um controle, a parte em que ele aparece e o lugar dele: esquerda, topo, largura e altura.
+/// A control, the part it appears in and its place: left, top, width and height.
 struct Placed {
     window: HWND,
     part: usize,
     area: [i32; 4],
 }
 
-/// Cria os controles de cima para baixo. A ordem de criação é a do Tab, e o leitor de tela dá a cada lista o nome do rótulo que vem antes dela.
+/// Creates the controls from top to bottom. The order of creation is that of Tab, and the screen reader gives each list the name of the label that comes before it.
 struct Maker<'a> {
     form: &'a Form,
     part: usize,
@@ -377,7 +377,7 @@ impl Maker<'_> {
         self.put(self.form.button(words, id), area)
     }
 
-    /// O campo, o botão que tira a combinação e a linha que conta o que aconteceu com ela.
+    /// The field, the button that removes the shortcut and the line that tells what happened to it.
     fn key(&mut self, t: &Text) -> [HWND; 3] {
         self.title(t.key_title);
         self.line(t.key_note, TITLE);
@@ -431,7 +431,7 @@ impl Maker<'_> {
             } else {
                 (0, ROW * at)
             };
-            // Quem troca a marca é a tela, que pergunta à janela como ficou. As setas também são dela.
+            // The screen is what changes the mark, asking the window how it turned out. The arrows are also its job.
             let kind = if is_choice {
                 BS_RADIOBUTTON
             } else {
@@ -442,7 +442,7 @@ impl Maker<'_> {
             let window = self
                 .form
                 .child(w!("BUTTON"), &label, kind as u32 | WS_TABSTOP, id);
-            // Um pouco para fora, porque o contorno do foco passa em volta da caixa, e é a caixa que se alinha com o resto.
+            // A little outward, because the focus outline goes around the box, and it is the box that lines up with the rest.
             let area = [LEFT - TIGHT + right, self.top + TITLE + down, wide, ROW];
             self.put(window, area);
             self.switches.push(Switch {
@@ -457,10 +457,10 @@ impl Maker<'_> {
 struct Options<'a> {
     app: &'a App,
     form: Form,
-    /// A lista das partes, e qual está à mostra.
+    /// The list of parts, and which one is showing.
     parts: HWND,
     part: Cell<usize>,
-    /// O campo que recebe a combinação, o botão que a tira e o que aconteceu com ela.
+    /// The field that receives the shortcut, the button that removes it and what happened to it.
     key: HWND,
     forget: HWND,
     key_news: HWND,
@@ -469,7 +469,7 @@ struct Options<'a> {
     placed: Vec<Placed>,
     close: HWND,
 }
-/// Por que a combinação não serve, para mostrar abaixo do campo.
+/// Why the shortcut will not do, to show below the field.
 fn reason(t: &Text, flaw: &Flaw, name: &str) -> String {
     match flaw {
         Flaw::Key => t.key_wrong.to_owned(),
@@ -480,16 +480,16 @@ fn reason(t: &Text, flaw: &Flaw, name: &str) -> String {
 }
 
 impl App {
-    /// Abre a tela e só volta quando ela fecha.
+    /// Opens the screen and only returns when it closes.
     pub fn options(&self) {
         if self.shelf.is_some() {
-            // As pastas que ela muda são as do computador, e esta janela só tem uma lista.
+            // The folders it changes are those of the computer, and this window only has a list.
             return super::warn_if(true);
         }
         super::warn_if(Options::show(self).is_err());
     }
 
-    /// Relê as pastas que ficam de fora e, se mudaram, refaz a busca.
+    /// Reads again the folders left out and, if they changed, redoes the search.
     pub fn leave_out(&self, folders: &[String]) {
         if *self.without.borrow() != folders {
             self.without.replace(folders.to_vec());
@@ -498,7 +498,7 @@ impl App {
         }
     }
 
-    /// Passa a acompanhar estas pastas de rede. As que saíram somem da busca na mesma rodada.
+    /// Starts following these network folders. The ones that left disappear from the search in the same round.
     pub fn share(&self, folders: &[String]) {
         if self.rounds.change(folders) {
             self.watch_network(false);
@@ -518,7 +518,7 @@ impl<'a> Options<'a> {
             app.window,
             [WIDTH, HEIGHT],
         )?;
-        // Um rótulo sem tamanho, de onde o leitor de tela tira o nome da lista.
+        // A label with no size, where the screen reader takes the name of the list from.
         form.line(t.parts_list);
         let parts = form.list(PARTS_LIST);
         for name in t.parts {
@@ -572,11 +572,11 @@ impl<'a> Options<'a> {
         Ok(())
     }
 
-    /// Mostra uma parte e esconde as outras. O que está escondido também sai do caminho do Tab.
+    /// Shows one part and hides the others. What is hidden also gets out of the way of Tab.
     fn show_part(&self, part: usize) {
         self.part.set(part);
         let how = |is_here: bool| if is_here { SW_SHOWNA } else { SW_HIDE };
-        // SAFETY: os controles são nossos.
+        // SAFETY: the controls are ours.
         unsafe {
             for placed in &self.placed {
                 ShowWindow(placed.window, how(placed.part == part));
@@ -588,7 +588,7 @@ impl<'a> Options<'a> {
         }
         super::repaint(self.form.window);
     }
-    /// Uma tecla com o campo da combinação em foco. Devolve se ela já foi atendida.
+    /// A key with the shortcut field in focus. Returns whether it has been handled.
     fn catch(&self, message: u32, key: VIRTUAL_KEY, l: LPARAM) -> bool {
         match press::read(message, key, l) {
             Press::Pass => return false,
@@ -599,7 +599,7 @@ impl<'a> Options<'a> {
             }
             Press::Clear => self.change_key(None),
             Press::Held(line) => {
-                // SAFETY: o campo é nosso e o texto termina em zero.
+                // SAFETY: the field is ours and the text ends in zero.
                 unsafe { SetWindowTextW(self.key, wide(&line).as_ptr()) };
             }
             Press::Key(key) => self.try_key(key),
@@ -627,13 +627,13 @@ impl<'a> Options<'a> {
         }
     }
 
-    /// Escreve no campo a combinação que está valendo.
+    /// Writes in the field the shortcut that is in effect.
     fn write_key(&self) {
         let now = hotkey::load(SETTINGS);
         let line = now.map_or(text().key_none.to_owned(), |key| key.name(text().space_bar));
-        // SAFETY: os controles são nossos e o texto termina em zero.
+        // SAFETY: the controls are ours and the text ends in zero.
         unsafe {
-            // Nesta ordem, porque a cor do campo depende de o botão estar aceso.
+            // In this order, because the color of the field depends on whether the button is enabled.
             EnableWindow(self.forget, now.is_some() as i32);
             SetWindowTextW(self.key, wide(&line).as_ptr());
         }
@@ -656,7 +656,7 @@ impl<'a> Options<'a> {
         self.form.tell(self.key_news, line, is_trouble);
     }
 
-    /// Mostra as pastas guardadas, com esta escolhida.
+    /// Shows the saved folders, with this one selected.
     fn show_folders(&self, folders: &Folders, chosen: Option<usize>) {
         let (all, trouble) = match folders.which.load() {
             Ok(all) => (all, String::new()),
@@ -673,7 +673,7 @@ impl<'a> Options<'a> {
         }
         match folders.which {
             Which::Out => self.app.leave_out(&all),
-            // Uma lista que não deu para ler não quer dizer que as pastas saíram.
+            // A list that could not be read does not mean the folders are gone.
             Which::Network if trouble.is_empty() => self.app.share(&all),
             Which::Network => {}
         }
@@ -717,7 +717,7 @@ impl<'a> Options<'a> {
         }
     }
 
-    /// Acerta todas as marcas, porque uma opção pode mudar outra.
+    /// Sets all the marks, because one option may change another.
     fn mark(&self) {
         for switch in &self.switches {
             let (can, is_on) = self.app.state(switch.command);
@@ -726,7 +726,7 @@ impl<'a> Options<'a> {
         }
     }
 
-    /// As setas andam pelas bolinhas de uma escolha, e já escolhem.
+    /// The arrows move through the radio buttons of a choice, and choose right away.
     fn step(&self, from: HWND, by: isize) -> bool {
         let Some(at) = self.switches.iter().position(|s| s.window == from) else {
             return false;
@@ -742,7 +742,7 @@ impl<'a> Options<'a> {
             .and_then(|at| self.switches.get(at));
         if let Some(next) = next.filter(is_near) {
             self.form.show_focus();
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { SetFocus(next.window) };
             self.choose(next.command);
         }
@@ -755,10 +755,10 @@ impl<'a> Options<'a> {
     }
     fn clicked(&self, id: usize) {
         match id {
-            // SAFETY: o campo é nosso.
+            // SAFETY: the field is ours.
             KEY => unsafe { _ = SetFocus(self.key) },
             FORGET => {
-                // SAFETY: o campo é nosso, e o botão vai ficar apagado.
+                // SAFETY: the field is ours, and the button is going to be disabled.
                 unsafe { SetFocus(self.key) };
                 self.change_key(None);
             }
@@ -779,7 +779,7 @@ impl<'a> Options<'a> {
             _ => {
                 let switch = self.switches.get(id.wrapping_sub(FIRST_SWITCH));
                 if let Some(switch) = switch {
-                    // Uma bolinha também avisa quando só recebe o teclado.
+                    // A radio button also notifies when it only receives the keyboard.
                     let is_on = self.app.state(switch.command).1;
                     if !(switch.is_choice && is_on) {
                         self.choose(switch.command);
@@ -791,7 +791,7 @@ impl<'a> Options<'a> {
     fn paint(&self) {
         let (p, s) = (self.form.palette.get(), |n| self.form.scale(n));
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the device context is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, p.back);
@@ -814,7 +814,7 @@ impl<'a> Options<'a> {
             EndPaint(self.form.window, &job);
         }
     }
-    /// Uma linha da lista das partes ou de uma das de pastas.
+    /// A row of the list of parts or of one of the folder lists.
     fn draw_line(&self, item: &DRAWITEMSTRUCT) {
         let at = item.itemID as usize;
         let mut lists = self.folders.iter();
@@ -841,7 +841,7 @@ impl Screen for Options<'_> {
     fn arrange(&self) {
         let s = |n| self.form.scale(n);
         let place = |window, left, top, wide, tall| {
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { MoveWindow(window, left, top, wide, tall, 0) };
         };
         for placed in &self.placed {
@@ -852,7 +852,7 @@ impl Screen for Options<'_> {
             self.form
                 .place_list(folders.list, &folders.area(&self.form));
         }
-        // A última linha da lista tem um risco embaixo, e por isso ela sobra um pouco.
+        // The last row of the list has a line below it, so the list has a little to spare.
         let (wide, tall) = (PARTS_WIDE - SMALL * 2, ROW * PARTS.len() as i32);
         place(self.parts, s(SMALL), s(TOP), s(wide), s(tall));
         let (left, top) = (LEFT + ROOM - BUTTON_WIDTH, HEIGHT - EDGE - BUTTON);
@@ -881,7 +881,7 @@ impl Screen for Options<'_> {
 
     fn handle(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         match message {
-            // O seletor já apaga esta janela quando aparece, mas até lá passa um instante.
+            // The picker already dims this window when it appears, but until then an instant passes.
             WM_COMMAND | WM_CLOSE if self.app.is_asking() => {}
             WM_COMMAND => match (w & 0xFFFF, (w >> 16) as u32) {
                 (PARTS_LIST, LBN_SELCHANGE) => {
@@ -902,12 +902,12 @@ impl Screen for Options<'_> {
 
             WM_PAINT => self.paint(),
             WM_DRAWITEM => {
-                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar, que aqui é sempre uma linha de uma lista.
+                // SAFETY: in this message `l` points to the description of what to draw, which here is always a row of a list.
                 self.draw_line(unsafe { &*(l as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
             WM_NOTIFY => {
-                // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira.
+                // SAFETY: every notice starts with an NMHDR, and its code says what the whole structure is.
                 unsafe {
                     let header = &*(l as *const NMHDR);
                     if header.code != NM_CUSTOMDRAW {
@@ -915,7 +915,7 @@ impl Screen for Options<'_> {
                     }
                     let draw = &*(l as *const NMCUSTOMDRAW);
                     if header.hwndFrom == self.key {
-                        // O botão ao lado só fica aceso com uma combinação valendo.
+                        // The button beside it is only enabled with a shortcut in effect.
                         let is_set = IsWindowEnabled(self.forget) != 0;
                         return Some(self.form.draw_keys(draw, is_set));
                     }
@@ -942,9 +942,9 @@ mod tests {
         key: VK_SPACE,
     };
 
-    /// Uma linha que não coubesse seria cortada sem ninguém perceber.
+    /// A line that did not fit would be cut off without anyone noticing.
     #[test]
-    fn textos_cabem_na_tela() {
+    fn texts_fit_on_the_screen() {
         let ruler = Ruler::new();
         let fits = |line: &str, room| ruler.fits(line, Letter::Normal, room);
         for t in BOTH {
@@ -1000,15 +1000,15 @@ mod tests {
         }
     }
 
-    /// Uma opção que só existisse nesta tela não teria como ser achada por quem procura nos menus.
+    /// An option that only existed on this screen could not be found by someone looking in the menus.
     #[test]
-    fn cada_opcao_aparece_uma_vez_e_tambem_nos_menus() {
+    fn each_option_appears_once_and_also_in_the_menus() {
         let mut seen = Vec::new();
         for block in PARTS.into_iter().flatten() {
             if let Block::Boxes(_, all) | Block::Choice(_, all) = block {
                 for command in *all {
                     assert!(menu::is_listed(*command), "{command:?}");
-                    assert!(!seen.contains(command), "{command:?} aparece duas vezes");
+                    assert!(!seen.contains(command), "{command:?} shows up twice");
                     seen.push(*command);
                 }
             }
@@ -1019,7 +1019,7 @@ mod tests {
         }
     }
     #[test]
-    fn motivo_diz_a_combinacao_e_nao_deixa_marcas() {
+    fn reason_names_the_shortcut_and_leaves_no_marks() {
         for t in BOTH {
             for flaw in [Flaw::Key, Flaw::Few, Flaw::Types("₢".into()), Flaw::Taken] {
                 let line = reason(t, &flaw, "Ctrl + C");

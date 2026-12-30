@@ -1,6 +1,6 @@
-//! O índice gravado em disco e mapeado em memória.
+//! The index written to disk and mapped into memory.
 //!
-//! Os itens ficam ordenados por nome, então a posição de um item já diz a ordem alfabética dele e itens de mesmo nome são vizinhos. As pastas têm uma numeração própria, menor, usada para apontar o pai de cada item. Como o arquivo é só mapeado, o Windows pode tirar as páginas da memória quando precisar e ler de novo depois.
+//! The items are sorted by name, so the position of an item already tells its alphabetical order and items with the same name are neighbors. The folders have their own, smaller numbering, used to point to the parent of each item. Since the file is only mapped, Windows can drop the pages from memory when it needs to and read them again later.
 
 use crate::bits::{BitVec, BitVecBuf, Packed, PackedBuf};
 use crate::build::{Data, Moment};
@@ -12,13 +12,13 @@ use std::io::{self, BufWriter, Write};
 use std::ops::Range;
 use std::path::Path;
 
-/// O número do fim muda com o formato. O do Linux é outro porque lá as pastas dizem se são abertas a todos, e um índice de antes disso mostraria tudo a qualquer conta.
+/// The number at the end changes with the format. The Linux one is different because there the folders say whether they are open to everyone, and an index from before that would show everything to any account.
 const MAGIC: [u8; 8] = if IS_UNIX {
     *b"SNOUT\0\0\x03"
 } else {
     *b"SNOUT\0\0\x02"
 };
-/// Quantidade de blocos crus no arquivo, contando a lista de volumes.
+/// Number of raw blocks in the file, counting the list of volumes.
 const RAWS: usize = 36;
 
 #[repr(C)]
@@ -26,20 +26,20 @@ const RAWS: usize = 36;
 pub struct VolumeInfo {
     pub serial: u64,
     pub journal: u64,
-    /// Ponto do diário a partir do qual as mudanças ainda não estão neste índice.
+    /// Point of the journal from which on the changes are not in this index yet.
     pub next_usn: i64,
-    /// Pasta raiz. Na montagem é a posição do item; no arquivo, o número da pasta.
+    /// Root folder. While building it is the position of the item; in the file, the number of the folder.
     pub root: u32,
     pub first_record: u32,
     pub records: u32,
     pub letter: u32,
 }
 
-/// No lugar da letra, marca uma pasta de rede. Nela `serial` diz de quem ela é e `next_usn` qual é a pasta.
+/// In place of the letter, marks a network folder. In it `serial` says whose it is and `next_usn` which folder it is.
 pub const SHARED: u32 = u32::MAX;
 
 impl VolumeInfo {
-    /// A pasta `folder`, que `owner` pediu para ter na busca. Só essa pessoa a enxerga.
+    /// The folder `folder`, which `owner` asked to have in the search. Only that user sees it.
     pub fn shared(owner: u64, folder: u64) -> Self {
         Self {
             serial: owner,
@@ -49,7 +49,7 @@ impl VolumeInfo {
         }
     }
 
-    /// O dono e a pasta, se for uma pasta de rede.
+    /// The owner and the folder, if it is a network folder.
     pub fn sharing(&self) -> Option<(u64, u64)> {
         (self.letter == SHARED).then_some((self.serial, self.next_usn as u64))
     }
@@ -69,10 +69,10 @@ pub enum Section<'a> {
     Packed(&'a PackedBuf),
 }
 
-/// Tipos sem ponteiro nem preenchimento, que podem ser lidos direto do arquivo.
+/// Types without pointers or padding, which can be read straight from the file.
 ///
 /// # Safety
-/// Qualquer sequência de bytes precisa ser um valor válido do tipo.
+/// Any sequence of bytes must be a valid value of the type.
 unsafe trait Plain: Copy {}
 unsafe impl Plain for u8 {}
 unsafe impl Plain for u32 {}
@@ -80,11 +80,11 @@ unsafe impl Plain for u64 {}
 unsafe impl Plain for VolumeInfo {}
 
 fn as_bytes<T: Plain>(items: &[T]) -> &[u8] {
-    // SAFETY: `Plain` garante que não há bytes não inicializados.
+    // SAFETY: `Plain` guarantees there are no uninitialized bytes.
     unsafe { std::slice::from_raw_parts(items.as_ptr().cast(), size_of_val(items)) }
 }
 
-/// Grava em um arquivo ao lado e troca no fim, para nunca deixar um índice pela metade.
+/// Writes to a file alongside and swaps at the end, so as never to leave an index half done.
 pub fn write_file(
     path: &Path,
     header: Header,
@@ -142,7 +142,7 @@ pub struct View<'a> {
     pub record_folder: Packed<'a>,
     pub created: Packed<'a>,
     pub accessed: Packed<'a>,
-    /// A posição de cada combinação em `kinds`.
+    /// The position of each combination in `kinds`.
     pub attributes: Packed<'a>,
     pub kinds: &'a [u32],
     pub seen: Packed<'a>,
@@ -150,7 +150,7 @@ pub struct View<'a> {
 }
 
 pub struct Index {
-    // O mapa precisa viver tanto quanto a visão. Ela só sai daqui presa ao tempo de vida de `&self`.
+    // The map must live as long as the view. It only leaves here tied to the lifetime of `&self`.
     view: View<'static>,
     map: Map,
 }
@@ -177,7 +177,7 @@ impl<'a> Raws<'a> {
     fn slice<T: Plain>(&self, i: usize, min: usize) -> Option<&'a [T]> {
         let (at, len, _) = self.entry(i)?;
         let bytes = self.file.get(at..at.checked_add(len)?)?;
-        // SAFETY: `Plain` aceita quaisquer bytes, e `align_to` cuida do alinhamento.
+        // SAFETY: `Plain` accepts any bytes, and `align_to` takes care of alignment.
         let (before, items, after) = unsafe { bytes.align_to::<T>() };
         (before.is_empty() && after.is_empty() && items.len() >= min).then_some(items)
     }
@@ -211,7 +211,7 @@ impl<'a> Raws<'a> {
         let count = |k: usize| -> Option<usize> {
             let bytes = self.file.get(8 + k * 8..16 + k * 8)?;
             let n = u64::from_le_bytes(bytes.try_into().ok()?);
-            // O bit de cima das referências separa itens do índice e itens recentes.
+            // The top bit of the references separates items of the index from recent items.
             (n < 1 << 31).then_some(n as usize)
         };
         let (items, names, folders) = (count(0)?, count(1)?, count(2)?);
@@ -237,7 +237,7 @@ impl<'a> Raws<'a> {
             attributes: self.packed(28, items)?,
             kinds: self.slice(31, 0)?,
             seen: self.packed(32, items)?,
-            // Sem disco nenhum na busca o índice fica vazio, e continua valendo.
+            // With no disk at all in the search the index is empty, and is still valid.
             volumes: self.slice(35, (items > 0) as usize)?,
         })
     }
@@ -252,7 +252,7 @@ impl Index {
                 "the index file is invalid or outdated",
             )
         })?;
-        // SAFETY: os bytes mapeados não mudam de lugar e só são liberados junto com `Self`.
+        // SAFETY: the mapped bytes do not move and are only released together with `Self`.
         let view = unsafe { std::mem::transmute::<View<'_>, View<'static>>(view) };
         Ok(Self { view, map })
     }
@@ -329,7 +329,7 @@ impl View<'_> {
         })
     }
 
-    /// Quem está nesta pasta com um nome que só difere deste nas maiúsculas e nos acentos.
+    /// What is in this folder with a name that differs from this one only in case and accents.
     pub fn alike(&self, folder: usize, name: &[u8]) -> impl Iterator<Item = usize> {
         let items = self
             .names

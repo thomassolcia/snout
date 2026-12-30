@@ -1,4 +1,4 @@
-//! Um disco de mentira que muda sem parar, com os avisos que o Linux daria, e o catálogo correndo atrás.
+//! A fake disk that changes nonstop, with the notifications Linux would send, and the catalog running after it.
 
 use super::*;
 use crate::attributes::SHUT;
@@ -7,7 +7,7 @@ use crate::simulation::temp_index;
 use crate::slash::SLASH;
 use std::collections::{BTreeMap, VecDeque};
 
-/// Uma pasta da raiz que faz o papel de um lugar que fica de fora, como `/proc`. Ela aparece, e o que há nela não.
+/// A folder of the root that plays the part of a place that is left out, like `/proc`. It shows up, and what is in it does not.
 const OUTSIDE: &str = "fora";
 pub const ROOT: Key = 0;
 
@@ -24,21 +24,21 @@ pub struct World {
     clock: u32,
     seed: u64,
     pub notes: Vec<Note>,
-    /// Quantas vezes em mil o disco muda enquanto alguém olha para ele.
+    /// How many times in a thousand the disk changes while someone is looking at it.
     pub restless: usize,
-    /// Quantas pastas foram lidas.
+    /// How many folders have been read.
     pub listed: usize,
-    /// Pastas em que um disco foi montado ou desmontado. O sistema não avisa o que há de novo nelas, só que a lista de discos mudou.
+    /// Folders where a disk was mounted or unmounted. The system does not say what is new in them, only that the list of disks changed.
     pub turned: Vec<Key>,
-    /// Pastas em que o disco montado não dá avisos.
+    /// Folders where the mounted disk does not send notifications.
     pub silent: Vec<Vec<u8>>,
-    /// Pastas em que há um disco que o administrador pode tirar.
+    /// Folders that hold a disk the administrator can take out.
     pub disks: Vec<Key>,
-    /// Pastas que ficam de fora da busca.
+    /// Folders that are left out of the search.
     closed: Vec<Key>,
-    /// Pastas que só uma conta pode abrir, e qual.
+    /// Folders that only one account can open, and which account.
     owners: BTreeMap<Key, u32>,
-    /// Para este disco `a` e `A` são o mesmo nome, como num pendrive. O aviso traz o nome como foi digitado, e não como está escrito.
+    /// To this disk `a` and `A` are the same name, as on a USB stick. The notification brings the name as it was typed, not as it is written.
     pub is_loose: bool,
     pub is_lost: bool,
 }
@@ -73,14 +73,14 @@ impl World {
         (self.seed >> 11) as usize % below
     }
 
-    /// O relógio anda devagar, para várias coisas acontecerem no mesmo segundo.
+    /// The clock runs slowly, so several things happen in the same second.
     fn tick(&mut self) -> u32 {
         self.clock += (self.random(3) == 0) as u32;
         self.clock
     }
 
     fn note(&mut self, note: Note) {
-        // O sistema junta um aviso com o que já está na fila sobre o mesmo nome, no lugar do primeiro.
+        // The system merges a notification with the one already in the queue about the same name, in the first one's place.
         if let Note::Touched { spot, is_other } = &note {
             for old in &mut self.notes {
                 if let Note::Touched {
@@ -103,7 +103,7 @@ impl World {
         self.note(Note::Touched { spot, is_other });
     }
 
-    /// Como alguém digitou este nome.
+    /// The way someone typed this name.
     fn typed(&mut self, name: &str) -> String {
         if !self.is_loose || name.len() != 1 || self.random(3) > 0 {
             name.to_owned()
@@ -250,12 +250,12 @@ impl World {
         }
         let mut kept = name.to_owned();
         if let Some(taken) = taken {
-            // Só um arquivo passa por cima de um arquivo, e uma pasta por cima de uma vazia.
+            // Only a file goes over a file, and a folder over an empty one.
             let is_same = self.nodes[&taken].fact.is_dir == self.nodes[&at].fact.is_dir;
             if taken <= 1 || !is_same || !self.children(taken).is_empty() {
                 return;
             }
-            // Quem passa por cima fica com o nome como já estava escrito.
+            // Whatever goes over keeps the name as it was already written.
             kept = self.nodes.remove(&taken).unwrap().name;
         }
         let node = self.nodes.get_mut(&at).unwrap();
@@ -274,7 +274,7 @@ impl World {
         self.note(Note::Renamed { from, to });
     }
 
-    /// Outro disco aparece no lugar desta pasta, com a mesma data de criação, como em quem não a guarda.
+    /// Another disk shows up in place of this folder, with the same creation date, as with one that does not keep it.
     pub fn turn(&mut self, at: Key) {
         let (parent, name) = (self.nodes[&at].parent, self.nodes[&at].name.clone());
         let created = self.nodes[&at].fact.data.created;
@@ -303,7 +303,7 @@ impl World {
         closed.all(|closed| at == *closed || !self.is_within(at, *closed))
     }
 
-    /// Deixa uma pasta para uma conta só, ou para todas.
+    /// Leaves a folder to a single account, or to all of them.
     pub fn shut(&mut self, folder: Key, owner: Option<u32>) {
         let attributes = &mut self.nodes.get_mut(&folder).unwrap().fact.data.attributes;
         *attributes = *attributes & !SHUT | owner.map_or(0, |_| SHUT);
@@ -312,7 +312,7 @@ impl World {
         self.touch(folder, ".", false);
     }
 
-    /// Se esta conta consegue ver o que há numa pasta. Para isso ela precisa passar por todas as de cima.
+    /// Whether this account can see what is in a folder. For that it has to get through all the ones above.
     fn is_open(&self, mut folder: Key, who: u32) -> bool {
         loop {
             if self.owners.get(&folder).is_some_and(|owner| *owner != who) {
@@ -325,13 +325,13 @@ impl World {
         }
     }
 
-    /// O que o sistema responderia a esta conta.
+    /// What the system would answer to this account.
     pub fn can_open(&self, path: &[u8], who: u32) -> bool {
         self.at(path)
             .is_some_and(|folder| self.is_open(folder, who))
     }
 
-    /// Os caminhos que esta conta pode saber que existem, ou todos.
+    /// The paths this account may know exist, or all of them.
     pub fn seen_by(&self, who: Option<u32>) -> Vec<String> {
         let shown = self.nodes.iter().filter(|(at, _)| self.is_shown(**at));
         let seen = shown.filter(|(_, node)| who.is_none_or(|who| self.is_open(node.parent, who)));
@@ -344,7 +344,7 @@ impl World {
         self.closed.push(folder);
     }
 
-    /// Onde estão os discos, e quais entram na busca.
+    /// Where the disks are, and which ones go into the search.
     pub fn mounted(&self) -> Vec<(Vec<u8>, bool)> {
         let disks = self.disks.iter();
         let about = |at: &Key| Some((self.path_of(*at)?.into_bytes(), !self.closed.contains(at)));
@@ -373,14 +373,14 @@ impl World {
         own + inside.map(|at| self.size(at)).sum::<u64>()
     }
 
-    /// O que uma busca vazia precisa mostrar.
+    /// What an empty search needs to show.
     pub fn rows(&self) -> Vec<(String, bool, Data)> {
         let shown = self.nodes.iter().filter(|(at, _)| self.is_shown(**at));
         let row = |(at, node): (&Key, &Node)| {
             let mut data = node.fact.data;
             data.size = self.size(*at);
             if *at == 1 {
-                // Do que está de fora não vem aviso, e esta data muda com o que há lá dentro.
+                // No notification comes from what is left out, and this date changes with what is in there.
                 data.modified = 0;
             }
             (self.path_of(*at).unwrap(), node.fact.is_dir, data)
@@ -396,7 +396,7 @@ impl Disk for World {
         self.stir();
         let mut path = self.path_of(folder)?;
         if self.is_loose && (self.clock as usize + folder).is_multiple_of(3) {
-            // Alguém chegou à pasta escrevendo o caminho de outro jeito, e o sistema guardou assim.
+            // Someone got to the folder by writing the path another way, and the system kept it that way.
             path = path.replace("a", "A").replace("forA", OUTSIDE);
         }
         Some(if path.is_empty() {
@@ -448,7 +448,7 @@ impl Disk for World {
     }
 }
 
-/// Quem percorre o disco por fora, com as leituras chegando depois de feitas.
+/// Whoever walks the disk from outside, with the reads arriving after they are done.
 struct Walk {
     work: Vec<(u32, Vec<u8>)>,
     next: u32,
@@ -512,7 +512,7 @@ pub fn rows(catalog: &Catalog) -> Vec<(String, bool, Data)> {
     rows
 }
 
-/// O que faz o papel do serviço: o catálogo, a fila e a leitura em andamento.
+/// What plays the part of the service: the catalog, the queue and the read in progress.
 struct Service {
     catalog: Option<Catalog>,
     trail: Trail,
@@ -532,7 +532,7 @@ impl Service {
         service
     }
 
-    /// Lê tudo de novo. O que muda durante a leitura fica na fila.
+    /// Reads everything again. What changes during the read stays in the queue.
     fn scan(&mut self, world: &mut World) {
         world.notes.clear();
         (self.catalog, self.walk) = (None, None);
@@ -547,7 +547,7 @@ impl Service {
         self.catalog = Some(catalog);
     }
 
-    /// Grava o índice, o que troca a numeração.
+    /// Saves the index, which changes the numbering.
     fn merge(&mut self) {
         let catalog = self.catalog.take().unwrap();
         let left = self.trail.leave(&catalog);
@@ -590,7 +590,7 @@ impl Service {
         self.trail.want(self.catalog.as_ref().unwrap(), &[BYTE]);
     }
 
-    /// Um passo da comparação. `false` se não há nenhuma nem precisa haver.
+    /// One step of the comparison. `false` if there is none and none is needed.
     fn audit(&mut self, world: &mut World) -> bool {
         let catalog = self.catalog.as_mut().unwrap();
         let Some(walk) = &mut self.walk else {
@@ -611,7 +611,7 @@ impl Service {
         true
     }
 
-    /// Deixa tudo em dia com o disco parado e confere.
+    /// Brings everything up to date with the disk standing still, and checks.
     fn finish(&mut self, world: &mut World, context: &str) {
         let restless = std::mem::take(&mut world.restless);
         self.visit(world);
@@ -626,7 +626,7 @@ impl Service {
             let path = String::from_utf8_lossy(folder);
             let catalog = self.catalog.as_ref().unwrap();
             let is_known = catalog.folder_of(folder).is_some();
-            assert!(is_known, "{context}: ainda fala de {path}");
+            assert!(is_known, "{context}: still speaks of {path}");
         }
         world.restless = restless;
     }
@@ -640,9 +640,9 @@ impl Drop for Service {
 }
 
 #[test]
-fn catalogo_acompanha_os_avisos() {
-    // Para passar a noite com outras, `SEMENTES=1000-90000`.
-    let seeds = std::env::var("SEMENTES").map_or(1..401, |all| {
+fn catalog_follows_the_notifications() {
+    // To run overnight with others, `SEEDS=1000-90000`.
+    let seeds = std::env::var("SEEDS").map_or(1..401, |all| {
         let (from, to) = all.split_once('-').unwrap();
         from.parse().unwrap()..to.parse().unwrap()
     });
@@ -670,7 +670,7 @@ fn catalogo_acompanha_os_avisos() {
                         let catalog = service.catalog.as_ref().unwrap();
                         service.trail.want(catalog, &[BYTE]);
                     }
-                    // A fila se perdeu, e só uma leitura inteira diz o que havia nela.
+                    // The queue was lost, and only a full read tells what was in it.
                     10 if world.random(4) == 0 => {
                         world.notes.clear();
                         service.start_over();
@@ -689,7 +689,7 @@ fn catalogo_acompanha_os_avisos() {
                 }
             }
             if round % 3 == 2 {
-                service.finish(&mut world, &format!("{seed}, rodada {round}"));
+                service.finish(&mut world, &format!("{seed}, round {round}"));
             }
         }
     }
@@ -702,9 +702,9 @@ fn found(catalog: &Catalog, path: &str) -> Option<u32> {
     items.find(|item| catalog.path(*item) == path.as_bytes())
 }
 
-/// Num pendrive em FAT, trocar `foto` por `Foto` deixava os dois na busca, porque o disco responde que ainda há um `foto`.
+/// On a FAT USB stick, renaming `foto` to `Foto` left both in the search, because the disk answers that there is still a `foto`.
 #[test]
-fn disco_que_nao_separa_maiusculas_nao_deixa_nome_repetido() {
+fn case_insensitive_disk_leaves_no_repeated_name() {
     let mut world = World::new(7);
     world.is_loose = true;
     let photo = world.make(ROOT, "foto", false);
@@ -714,7 +714,7 @@ fn disco_que_nao_separa_maiusculas_nao_deixa_nome_repetido() {
     world.rename(photo, ROOT, "meio", None);
     world.rename(photo, ROOT, "Foto", None);
     service.finish(&mut world, "troca de maiúsculas");
-    // Quem apaga pelo terminal pode ter digitado de outro jeito.
+    // Whoever deletes from the terminal may have typed it differently.
     let spot = Spot {
         folder: ROOT,
         name: b"FOTO".to_vec(),
@@ -728,9 +728,9 @@ fn disco_que_nao_separa_maiusculas_nao_deixa_nome_repetido() {
     assert_eq!(found(service.catalog(), "/Foto"), None);
 }
 
-/// Ler de novo uma pasta enorme a cada troca de nome pesaria no disco e perderia o que está escolhido na janela.
+/// Rereading a huge folder on every rename would be heavy on the disk and lose what is selected in the window.
 #[test]
-fn pasta_que_troca_de_nome_nao_e_lida_de_novo() {
+fn renamed_folder_is_not_read_again() {
     let mut world = World::new(1);
     let old = world.make(ROOT, "antes", true);
     let inside = world.make(old, "dentro", true);
@@ -751,16 +751,16 @@ fn pasta_que_troca_de_nome_nao_e_lida_de_novo() {
     let renamed: Vec<_> = catalog.renamed_since(version).collect();
     assert_eq!(renamed, [(item, new)]);
     assert_eq!(found(catalog, "/outra/depois/dentro/x"), Some(file));
-    // De volta para onde estava, e agora ela já está entre os recentes.
+    // Back where it was, and now it is already among the recent ones.
     world.rename(old, ROOT, "antes", None);
     service.finish(&mut world, "voltou");
     assert_eq!(world.listed, 0);
     assert_eq!(found(service.catalog(), "/antes"), Some(new));
 }
 
-/// Muitos editores gravam noutro arquivo e o põem no lugar do antigo. Para quem o tem escolhido na janela, continua o mesmo.
+/// Many editors save to another file and put it in place of the old one. To whoever has it selected in the window, it is still the same.
 #[test]
-fn arquivo_salvo_por_cima_continua_o_mesmo() {
+fn file_saved_over_stays_the_same() {
     let mut world = World::new(1);
     let old = world.make(ROOT, "carta.txt", false);
     let mut service = Service::new(&mut world);
@@ -778,9 +778,9 @@ fn arquivo_salvo_por_cima_continua_o_mesmo() {
     assert!(catalog.is_same(item, version));
 }
 
-/// Uma pasta apagada de uma vez pode chegar como um aviso só, e o que havia nela não fica na busca.
+/// A folder deleted in one go may arrive as a single notification, and what was in it does not stay in the search.
 #[test]
-fn apagar_uma_pasta_leva_o_que_havia_nela() {
+fn deleting_a_folder_takes_what_was_in_it() {
     let mut world = World::new(1);
     let top = world.make(ROOT, "obra", true);
     let mut service = Service::new(&mut world);
@@ -797,9 +797,9 @@ fn apagar_uma_pasta_leva_o_que_havia_nela() {
     assert_eq!(rows(service.catalog()).len(), 2);
 }
 
-/// Quem lê a raiz vê uma pasta com um nome, e quando chega a vez de ler a pasta o nome já é de outra.
+/// Whoever reads the root sees a folder with one name, and by the time it is the folder's turn to be read the name already belongs to another.
 #[test]
-fn nome_que_passa_para_outra_pasta_durante_a_primeira_leitura() {
+fn name_passing_to_another_folder_during_first_read() {
     let mut world = World::new(1);
     let old = world.make(ROOT, "obra", true);
     world.make(old, "antiga", false);

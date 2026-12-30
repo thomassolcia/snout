@@ -5,7 +5,7 @@ fn way(path: &str) -> Vec<u8> {
     path.replace('/', &SLASH.to_string()).into_bytes()
 }
 
-/// As mudanças, da mais antiga para a mais nova, como quem vê tudo as recebe.
+/// The changes, from the oldest to the newest, as someone who sees everything receives them.
 fn told(diary: &Diary) -> Vec<String> {
     let text = |raw: &[u8]| String::from_utf8(raw.to_vec()).unwrap().replace(SLASH, "/");
     let news = diary.latest().tell("", &[], usize::MAX, |_| true);
@@ -23,7 +23,7 @@ fn told(diary: &Diary) -> Vec<String> {
     news.iter().rev().map(line).collect()
 }
 
-/// Escreve o que acontece como quem conta uma história.
+/// Writes what happens like someone telling a story.
 #[derive(Default)]
 struct Story {
     diary: Diary,
@@ -65,7 +65,7 @@ impl Story {
     }
 }
 
-/// Um caminho que acaba em barra é de uma pasta.
+/// A path ending in a slash is that of a folder.
 fn split(path: &str) -> (Vec<u8>, bool) {
     let bare = path.strip_suffix('/');
     (way(bare.unwrap_or(path)), bare.is_some())
@@ -81,7 +81,7 @@ fn item(path: &str, created: u32) -> Item {
 }
 
 #[test]
-fn cada_mudanca_e_contada_como_foi() {
+fn each_change_is_told_as_it_was() {
     Story::new()
         .born("/casa/nota.txt")
         .wait(100)
@@ -101,7 +101,7 @@ fn cada_mudanca_e_contada_como_foi() {
 }
 
 #[test]
-fn temporario_nao_deixa_nada() {
+fn temporary_leaves_nothing() {
     Story::new()
         .born("/casa/~$nota")
         .wait(59)
@@ -112,7 +112,7 @@ fn temporario_nao_deixa_nada() {
         .wait(61)
         .gone("/casa/nota")
         .is(&["Created /casa:nota", "Deleted /casa:nota"]);
-    // Um download só tem o nome dele quando termina.
+    // A download only has its name when it finishes.
     Story::new()
         .born("/casa/.pedaco")
         .wait(3)
@@ -125,10 +125,10 @@ fn temporario_nao_deixa_nada() {
         .is(&[]);
 }
 
-/// Os três jeitos de um programa salvar sem estragar o original se faltar luz no meio.
+/// The three ways a program saves without ruining the original if the power goes out halfway.
 #[test]
-fn salvar_nao_e_mudanca() {
-    // O original sai do lugar, o novo entra e o antigo é apagado.
+fn saving_is_not_a_change() {
+    // The original leaves its place, the new one comes in and the old one is deleted.
     Story::new()
         .moved("/casa/nota", "/casa/nota~")
         .born("/casa/nota")
@@ -136,17 +136,17 @@ fn salvar_nao_e_mudanca() {
         .wait(1)
         .gone("/casa/nota~")
         .is(&[])
-        // Daqui em diante o novo é o original.
+        // From here on the new one is the original.
         .wait(1)
         .gone("/casa/nota")
         .is(&["Deleted /casa:nota"]);
-    // O novo é gravado ao lado, o original é apagado e o novo passa para o lugar dele.
+    // The new one is written alongside, the original is deleted and the new one moves into its place.
     Story::new()
         .born("/casa/nota.tmp")
         .gone("/casa/nota")
         .moved("/casa/nota.tmp", "/casa/nota")
         .is(&[]);
-    // O novo é posto por cima.
+    // The new one is put on top.
     let mut story = Story::new();
     story.born("/casa/nota.tmp");
     story.diary.start_pair();
@@ -156,7 +156,7 @@ fn salvar_nao_e_mudanca() {
     let there = item("/casa/nota", story.now);
     story.diary.end_pair(Some(there), story.now);
     story.is(&[]);
-    // Quem apaga e só depois faz outro com o mesmo nome não está salvando.
+    // Someone who deletes and only then makes another with the same name is not saving.
     Story::new()
         .gone("/casa/nota")
         .wait(6)
@@ -164,9 +164,9 @@ fn salvar_nao_e_mudanca() {
         .is(&["Deleted /casa:nota", "Created /casa:nota"]);
 }
 
-/// Às vezes o disco já mudou de novo quando o aviso é lido, e os dois lados aparecem separados.
+/// Sometimes the disk has already changed again when the notification is read, and the two sides show up apart.
 #[test]
-fn dois_lados_separados_sao_uma_mudanca_so() {
+fn two_separate_sides_are_a_single_change() {
     let mut story = Story::new();
     let mut pair = |from: Option<&str>, to: Option<&str>, there: Option<&str>| {
         story.diary = Diary::default();
@@ -181,12 +181,12 @@ fn dois_lados_separados_sao_uma_mudanca_so() {
     let (a, b) = (Some("/casa/a"), Some("/casa/b"));
     let renamed = "Renamed /casa:b < /casa:a";
     assert_eq!(pair(a, b, None), [renamed]);
-    // Tomou o lugar de outro.
+    // Took the place of another.
     assert_eq!(pair(a, None, b), [renamed]);
     assert_eq!(pair(a, None, None), ["Deleted /casa:a"]);
     assert_eq!(pair(None, b, None), ["Created /casa:b"]);
     assert_eq!(pair(None, None, None), [""; 0]);
-    // Outro já ocupou o nome que ficou vago, e quem está no destino é um terceiro.
+    // Another has already taken the name that became vacant, and what is at the destination is a third one.
     let mut story = Story::new();
     story.diary.start_pair();
     story.gone("/casa/a").wait(1).born("/casa/a");
@@ -201,9 +201,9 @@ fn dois_lados_separados_sao_uma_mudanca_so() {
     story.diary.turn_pair();
     story.born("/casa/b");
     story.diary.end_pair(None, story.now);
-    // É o mesmo que salvar com uma cópia do original ao lado.
+    // It is the same as saving with a copy of the original alongside.
     story.is(&[]);
-    // A pasta de destino acabou de nascer e só depois é lida. O que havia nela já foi contado.
+    // The destination folder has just been born and is only read later. What was in it has already been counted.
     let mut story = Story::new();
     story
         .moved("/casa/a", "/casa/nova/a")
@@ -213,7 +213,7 @@ fn dois_lados_separados_sao_uma_mudanca_so() {
 }
 
 #[test]
-fn pasta_que_muda_leva_o_que_se_sabe_dela() {
+fn folder_that_moves_takes_what_is_known_about_it() {
     let mut story = Story::new();
     story
         .born("/casa/2024/junho.txt")
@@ -229,7 +229,7 @@ fn pasta_que_muda_leva_o_que_se_sabe_dela() {
         .moved("/arquivo/2024/junho.txt", "/casa/junho.txt")
         .wait(100)
         .gone("/arquivo/2024/")
-        // Quem saiu dela a tempo continua, sem dizer de onde veio.
+        // What left it in time stays, without saying where it came from.
         .is(&[
             "Created /casa/20:outro.txt",
             "Moved /arquivo:2024 < /casa:2024",
@@ -239,7 +239,7 @@ fn pasta_que_muda_leva_o_que_se_sabe_dela() {
 }
 
 #[test]
-fn programas_nao_tomam_o_lugar_da_pessoa() {
+fn programs_do_not_take_the_place_of_the_user() {
     let mut story = Story::new();
     story.born("/casa/ana/foto.jpg");
     for at in 0..5_000 {
@@ -257,9 +257,9 @@ fn programas_nao_tomam_o_lugar_da_pessoa() {
     assert_eq!(told(diary).last().unwrap(), "Created /casa/ana:4999");
 }
 
-/// Quando ninguém pergunta nada o serviço dorme alguns segundos, e lê os avisos todos juntos. A hora de quem nasceu vem do disco, e a de quem saiu é a da leitura.
+/// When nobody asks anything the service sleeps a few seconds, and reads the notifications all together. The time of what was born comes from the disk, and that of what left is the time of the read.
 #[test]
-fn ordem_e_a_dos_avisos_mesmo_com_o_servico_atrasado() {
+fn order_is_that_of_the_notifications_even_with_a_late_service() {
     let mut story = Story::new();
     let now = story.now;
     story.diary.gone(item("/casa/velho", 0), now);
@@ -276,7 +276,7 @@ fn ordem_e_a_dos_avisos_mesmo_com_o_servico_atrasado() {
 
 #[test]
 #[cfg(any(unix, snout_unix))]
-fn lixeira_tem_as_palavras_dela() {
+fn trash_has_its_own_words() {
     let trash = "/casa/ana/.local/share/Trash";
     let mut story = Story::new();
     story
@@ -287,11 +287,11 @@ fn lixeira_tem_as_palavras_dela() {
         .moved(&format!("{trash}/files/nota"), "/casa/ana/nota")
         .gone(&format!("{trash}/info/nota.trashinfo"))
         .is(&["Trashed /casa/ana:nota", "Restored /casa/ana:nota"]);
-    assert_eq!(story.diary.all.len(), 2, "o bilhete ocupou lugar");
+    assert_eq!(story.diary.all.len(), 2, "the note took up room");
 }
 
 #[test]
-fn diario_vai_para_o_disco_e_volta() {
+fn journal_goes_to_disk_and_back() {
     let mut story = Story::new();
     story
         .born("/casa/ação.txt")
@@ -307,7 +307,7 @@ fn diario_vai_para_o_disco_e_volta() {
     let back = Diary::read(&raw, created).unwrap();
     assert_eq!(back.all, story.diary.all);
     assert_eq!(back.busy, story.diary.busy);
-    // Uma das pastas agora é outra, e o que havia nela não se conta.
+    // One of the folders is now another, and what was in it is not told.
     let other = way("/outra");
     let changed = |folder: &[u8]| {
         Some(if folder == other {
@@ -327,7 +327,7 @@ fn diario_vai_para_o_disco_e_volta() {
         ]
     );
     assert!(told(&Diary::read(&raw, |_| None).unwrap()).is_empty());
-    // Um arquivo cortado ou estragado não derruba o serviço.
+    // A cut or broken file does not crash the service.
     for end in 0..raw.len() {
         _ = Diary::read(&raw[..end], created);
     }

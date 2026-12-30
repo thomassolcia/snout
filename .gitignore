@@ -1,10 +1,3 @@
 /target
 /.cargo/config.toml
 *.snout
-
-# Saidas da analise do Everything: ajudam a consultar, mas nao fazem parte do codigo.
-/analise.cany
-/ghidra
-/pseudo
-/everything-ghidra.c
-

@@ -1,13 +1,13 @@
-//! Os itens escolhidos numa lista, guardados como trechos de posições.
+//! The items selected in a list, kept as ranges of positions.
 //!
-//! "Do 10 ao 500" ocupa o mesmo que "só o 10", então escolher a lista inteira não pesa. Posição só faz sentido junto do número da lista a que ela pertence: quando a lista muda, quem diz para onde cada item foi é o serviço.
+//! "From 10 to 500" takes the same room as "only 10", so selecting the whole list costs nothing. A position only makes sense together with the number of the list it belongs to: when the list changes, it is the service that says where each item went.
 
 use std::ops::Range;
 
-/// Mais trechos que isto não atravessam o canal. Só se chega perto com dezenas de milhares de escolhas alternadas.
+/// More ranges than this don't fit through the channel. One only gets close with tens of thousands of alternating selections.
 pub const MAX_RANGES: usize = 1 << 16;
 
-/// Trechos em ordem, sem se encostar nem se cruzar.
+/// Ranges in order, neither touching nor crossing each other.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chosen(Vec<Range<u32>>);
 
@@ -20,7 +20,7 @@ impl From<Range<u32>> for Chosen {
 }
 
 impl Chosen {
-    /// `None` se os trechos não estiverem na forma que os outros métodos esperam.
+    /// `None` if the ranges are not in the form the other methods expect.
     pub fn new(ranges: Vec<Range<u32>>) -> Option<Self> {
         let is_apart = ranges.windows(2).all(|pair| pair[0].end < pair[1].start);
         let has_items = ranges.iter().all(|r| r.start < r.end);
@@ -44,7 +44,7 @@ impl Chosen {
         self.0.get(next).is_some_and(|r| r.start <= at)
     }
 
-    /// A posição, quando há uma só.
+    /// The position, when there is only one.
     pub fn only(&self) -> Option<u32> {
         match self.0[..] {
             [Range { start, end }] if end - start == 1 => Some(start),
@@ -57,7 +57,7 @@ impl Chosen {
             return;
         }
         if is_on {
-            // Os que só encostam também entram, para virar um trecho só.
+            // Those that only touch also go in, to become a single range.
             let first = self.0.partition_point(|r| r.end < range.start);
             let last = self.0.partition_point(|r| r.start <= range.end);
             let whole = match self.0.get(first..last) {
@@ -80,7 +80,7 @@ impl Chosen {
         }
     }
 
-    /// Acrescenta uma posição depois de todas as outras.
+    /// Adds a position after all the others.
     pub fn push(&mut self, at: u32) {
         match self.0.last_mut() {
             Some(last) if last.end == at => last.end += 1,
@@ -88,7 +88,7 @@ impl Chosen {
         }
     }
 
-    /// O que está aqui e não em `other`.
+    /// What is here and not in `other`.
     pub fn without(&self, other: &Self) -> Self {
         let mut out = Vec::new();
         let mut next = 0;
@@ -112,7 +112,7 @@ impl Chosen {
     }
 }
 
-/// O que está escolhido na janela, com as posições de onde partem as setas e o clique com Shift.
+/// What is selected in the window, with the positions where the arrows and the Shift click start from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Selection {
     pub items: Chosen,
@@ -131,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn escolhas_ao_acaso_batem_com_uma_lista_simples() {
+    fn random_selections_match_a_plain_list() {
         let mut seed = 7u64;
         let mut random = |limit: u32| {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
@@ -157,7 +157,7 @@ mod tests {
             let without = chosen.without(&old.0);
             assert_eq!(plain(&without), only);
             assert!(Chosen::new(without.0).is_some());
-            // De vez em quando compara com uma escolha bem diferente, e não com a vizinha.
+            // From time to time it compares with a very different selection, and not with the neighboring one.
             if random(4) == 0 {
                 old = (chosen, wanted);
             }
@@ -165,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn trechos_fora_de_forma_sao_recusados() {
+    fn malformed_ranges_are_refused() {
         assert!(Chosen::new(vec![0..2, 5..6]).is_some());
         for bad in [
             vec![3..3, 7..8],

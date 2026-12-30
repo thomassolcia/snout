@@ -1,4 +1,4 @@
-//! O que a tela de renomear vários diz de cada nome, e a troca de todos eles. As regras dos nomes estão em `batch.rs`, que é dos dois sistemas.
+//! What the screen for renaming several items says about each name, and the change of all of them. The rules for names are in `batch.rs`, which belongs to both systems.
 
 use super::form::{Item, State};
 use super::screen::{News, Post};
@@ -12,21 +12,21 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-/// Mais itens que isto não daria para conferir a cada letra.
+/// More items than this could not be rechecked on each letter.
 pub const MOST: usize = 5000;
 
-/// Por que nenhum mudou.
+/// Why none changed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Failure {
-    /// O item em que parou e o nome que ele teria.
+    /// The item where it stopped and the name it would have had.
     pub name: String,
     pub to: String,
     pub error: i32,
-    /// Os que já tinham mudado voltaram a se chamar como antes.
+    /// The ones that had already changed went back to their old names.
     pub is_undone: bool,
 }
 
-/// Quantos mudaram, ou por que nenhum mudou.
+/// How many changed, or why none did.
 pub type Reply = Result<usize, Failure>;
 
 fn place(path: &[u8]) -> &Path {
@@ -41,12 +41,12 @@ fn moved(row: &Row, name: &str) -> Vec<u8> {
     new.path()
 }
 
-/// O que há de errado com cada nome novo.
+/// What is wrong with each new name.
 pub fn flaws(rows: &[Row], names: &[String]) -> Vec<Option<Flaw>> {
     let exists = |path: &[u8]| fs::symlink_metadata(place(path)).is_ok();
     let mut out = batch::check(rows, names, exists);
     for (flaw, (row, name)) in out.iter_mut().zip(rows.iter().zip(names)) {
-        // Num pendrive, `Foto` e `foto` são o mesmo arquivo, e quem está no lugar é ele mesmo.
+        // On a USB stick, `Foto` and `foto` are the same file, and what is in the place is itself.
         let is_itself = || actions::is_same(place(&row.path()), place(&moved(row, name)));
         if *flaw == Some(Flaw::Taken) && is_itself() {
             *flaw = None;
@@ -67,7 +67,7 @@ fn why(flaw: Flaw) -> String {
     }
 }
 
-/// As linhas da lista: o nome de agora e o que ele vai ser.
+/// The lines of the list: the current name and what it is going to be.
 pub fn items(rows: &[Row], names: Vec<String>, flaws: &[Option<Flaw>]) -> Vec<Item> {
     let item = |((row, name), flaw): ((&Row, String), &Option<Flaw>)| Item {
         name: line::shown(&row.name),
@@ -82,7 +82,7 @@ pub fn items(rows: &[Row], names: Vec<String>, flaws: &[Option<Flaw>]) -> Vec<It
     rows.iter().zip(names).zip(flaws).map(item).collect()
 }
 
-/// O que não deu para entender do que está escrito.
+/// What could not be understood in what is written.
 pub fn unread(wrong: &Wrong) -> String {
     match wrong {
         Wrong::Piece(piece) => text().rename_piece.replace('*', piece),
@@ -90,7 +90,7 @@ pub fn unread(wrong: &Wrong) -> String {
     }
 }
 
-/// O problema da linha escolhida ou o primeiro que houver e, sem nenhum, quantos nomes vão mudar.
+/// The problem of the chosen line or the first there is and, with none, how many names are going to change.
 pub fn news(items: &[Item], chosen: Option<usize>) -> (String, bool) {
     let t = text();
     let wrong = |item: &Item| match &item.state {
@@ -116,7 +116,7 @@ pub fn news(items: &[Item], chosen: Option<usize>) -> (String, bool) {
     (line, false)
 }
 
-/// Põe os nomes novos em todos ou em nenhum: se um não der, os que já mudaram voltam. As aberturas contadas em `home` vão junto.
+/// Applies the new names to all or none: if one fails, those that already changed go back. The opens counted in `home` go along.
 pub fn start(rows: Vec<Row>, names: Vec<String>, home: &str, post: &Post) {
     let (home, post) = (home.to_owned(), post.clone());
     work::begin(move || {
@@ -148,11 +148,11 @@ fn change(rows: &[Row], names: &[String]) -> Reply {
     for (done, step) in steps.iter().enumerate() {
         let Err(error) = run(step) else { continue };
         let mut first = step;
-        // Se parou num nome provisório, quem interessa é o item que estava nele.
+        // If it stopped on a temporary name, the one that matters is the item that had it.
         while let Some(before) = steps[..done].iter().find(|one| one.target() == first.path) {
             first = before;
         }
-        // Um que não possa voltar não segura os outros.
+        // One that cannot go back does not hold up the others.
         let back = steps[..done].iter().rev().map(|step| run(&step.back()));
         let is_undone = back.filter(Result::is_err).count() == 0;
         let name = first.path.rsplit(|b| *b == b'/').next().unwrap_or(&[]);
@@ -187,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn trocas_de_lugar_chegam_ao_disco() {
+    fn swaps_reach_the_disk() {
         let room = Room::new("nomes");
         for name in ["a", "b", "c", "ç d", "pasta/a", "pasta/b"] {
             room.put(name, name);
@@ -221,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn se_um_nao_da_todos_voltam() {
+    fn if_one_fails_all_go_back() {
         let room = Room::new("nomes-voltam");
         for name in ["a", "b", "c", "dono"] {
             room.put(name, name);
@@ -237,13 +237,13 @@ mod tests {
         for name in ["a", "b", "c", "dono"] {
             assert_eq!(read(&room, name), name);
         }
-        // Numa pasta trancada nada muda, e o motivo é outro.
+        // In a locked folder nothing changes, and the reason is another.
         room.put("cofre/x", "x");
         let safe = room.0.join("cofre");
         fs::set_permissions(&safe, fs::Permissions::from_mode(0o500)).unwrap();
         let failed = change(&room, &[("cofre/x", "y"), ("a", "z")]);
         fs::set_permissions(&safe, fs::Permissions::from_mode(0o700)).unwrap();
-        // SAFETY: a chamada só diz quem está rodando o teste. Para o administrador não há pasta trancada.
+        // SAFETY: the call only says who is running the test. For the administrator there is no locked folder.
         if unsafe { libc::geteuid() } != 0 {
             let failure = failed.unwrap_err();
             assert_eq!((failure.error, failure.is_undone), (libc::EACCES, true));
@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn linhas_dizem_o_que_muda_e_o_que_impede() {
+    fn lines_say_what_changes_and_what_prevents_it() {
         let room = Room::new("nomes-linhas");
         for name in ["a", "b", "c", "dono"] {
             room.put(name, name);
@@ -278,7 +278,7 @@ mod tests {
         let [first, last] = [None, Some(2)].map(|chosen| news(&bad, chosen));
         assert!(first.1 && first.0.contains(t.flaw_taken), "{}", first.0);
         assert!(last.0.contains(&why(Flaw::Letter('/'))), "{}", last.0);
-        // Um nome com os sinais que os textos usam aparece inteiro.
+        // A name with the symbols the texts use shows whole.
         let odd = Item {
             name: "a*#".to_owned(),
             state: State::Wrong("motivo".to_owned()),

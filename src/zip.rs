@@ -1,15 +1,15 @@
-//! O bastante de ZIP para ler o texto de um documento do Word, do Excel, do PowerPoint ou do LibreOffice, que por dentro são arquivos ZIP com páginas em XML.
+//! Enough of ZIP to read the text of a Word, Excel, PowerPoint or LibreOffice document, which inside are ZIP files with XML pages.
 //!
-//! Este Windows não traz leitor para eles, e usar o de outro programa seria rodar código de fora com o arquivo de qualquer um. Aqui tudo passa em pedaços pequenos: um arquivo feito para crescer sem fim ao ser aberto não ocupa memória.
+//! This Windows brings no reader for them, and using another program's would be running outside code on anyone's file. Here everything passes through in small pieces: a file made to grow without end when opened doesn't take up memory.
 
 use std::io::{self, Read, Seek, SeekFrom};
 
-/// O fim do arquivo é procurado neste tanto dele, porque pode haver um comentário depois.
+/// The end of the file is searched for in this much of it, because there may be a comment after.
 const TAIL: u64 = 66_000;
-/// Partes de um documento, e quanto o índice delas pode ocupar.
+/// Parts of a document, and how much their index can take.
 const MAX_PARTS: usize = 20_000;
 const MAX_INDEX: u64 = 16 << 20;
-/// Quanto uma parte pode ter depois de aberta.
+/// How much a part can have once opened.
 const MAX_SIZE: u64 = 1 << 30;
 
 pub struct Part {
@@ -31,7 +31,7 @@ fn broken() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
 
-/// O que há dentro do arquivo.
+/// What is inside the file.
 pub fn parts(file: &mut (impl Read + Seek)) -> io::Result<Vec<Part>> {
     let len = file.seek(SeekFrom::End(0))?;
     file.seek(SeekFrom::Start(len.saturating_sub(TAIL)))?;
@@ -67,7 +67,7 @@ pub fn parts(file: &mut (impl Read + Seek)) -> io::Result<Vec<Part>> {
     Ok(out)
 }
 
-/// Abre uma parte e entrega o conteúdo em pedaços. `see` devolve se é para continuar.
+/// Opens a part and hands over the contents in pieces. `see` returns whether to continue.
 pub fn open(
     file: &mut (impl Read + Seek),
     part: &Part,
@@ -98,23 +98,23 @@ pub fn open(
     }
 }
 
-/// O quanto uma repetição pode olhar para trás, e de quanto em quanto o que foi aberto é entregue.
+/// How far back a repeat can look, and how often what was opened is handed over.
 const WINDOW: usize = 32 << 10;
 const FLUSH: usize = 64 << 10;
 
-/// Os bits na ordem do formato, do menor para o maior de cada byte.
+/// The bits in the order of the format, from the lowest to the highest of each byte.
 struct Bits<'a, R> {
     from: &'a mut R,
     piece: Vec<u8>,
     at: usize,
     held: u64,
     count: u32,
-    /// Quantos zeros foram inventados depois do fim. Um código curto no fim do arquivo é lido com folga.
+    /// How many zeros were made up after the end. A short code at the end of the file is read with slack.
     extra: u32,
 }
 
 impl<R: Read> Bits<'_, R> {
-    /// Garante `want` bits à mão, até 32.
+    /// Guarantees `want` bits at hand, up to 32.
     fn fill(&mut self, want: u32) -> io::Result<()> {
         while self.count < want {
             if self.at == self.piece.len() {
@@ -154,10 +154,10 @@ impl<R: Read> Bits<'_, R> {
 }
 
 const LONGEST: usize = 15;
-/// Os códigos até este tamanho são achados numa consulta só.
+/// Codes up to this length are found in a single lookup.
 const QUICK: usize = 9;
 
-/// Uma tabela de códigos: quantos há de cada tamanho e o que cada um quer dizer.
+/// A code table: how many there are of each length and what each one means.
 struct Codes {
     quick: Vec<(u16, u8)>,
     counts: [u16; LONGEST + 1],
@@ -292,7 +292,7 @@ const DISTANCES: [(u16, u8); 30] = [
     (24577, 13),
 ];
 
-/// As duas tabelas de um bloco que traz as próprias.
+/// The two tables of a block that brings its own.
 fn read_codes(bits: &mut Bits<impl Read>) -> io::Result<(Codes, Codes)> {
     const ORDER: [usize; 19] = [
         16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
@@ -320,7 +320,7 @@ fn read_codes(bits: &mut Bits<impl Read>) -> io::Result<(Codes, Codes)> {
     Ok((Codes::new(&all[..words])?, Codes::new(&all[words..])?))
 }
 
-/// Desfaz a compactação, sem guardar mais do que as repetições precisam ver.
+/// Undoes the compression, without keeping more than the repeats need to see.
 fn inflate(from: &mut impl Read, mut see: impl FnMut(&[u8]) -> bool) -> io::Result<()> {
     let mut bits = Bits {
         from,
@@ -331,7 +331,7 @@ fn inflate(from: &mut impl Read, mut see: impl FnMut(&[u8]) -> bool) -> io::Resu
         extra: 0,
     };
     let mut out: Vec<u8> = Vec::with_capacity(WINDOW + FLUSH * 2);
-    // Quanto de `out` já foi entregue, e quanto já passou por aqui.
+    // How much of `out` has already been handed over, and how much has already passed through here.
     let (mut given, mut total) = (0, 0u64);
     loop {
         let is_last = bits.take(1)? == 1;
@@ -399,7 +399,7 @@ fn inflate(from: &mut impl Read, mut see: impl FnMut(&[u8]) -> bool) -> io::Resu
 pub(crate) mod tests {
     use super::*;
 
-    /// Um ZIP com estas partes. A compactação é a do próprio PowerShell nos arquivos de `tests`; aqui elas vão inteiras.
+    /// A ZIP with these parts. The compression is PowerShell's own in the files of `tests`; here they go whole.
     pub fn stored(parts: &[(&str, &[u8])]) -> Vec<u8> {
         let (mut out, mut index) = (Vec::new(), Vec::new());
         for (name, data) in parts {
@@ -439,22 +439,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn cada_tipo_de_bloco_volta_como_era() {
-        // Os três feitos pelo compactador do .NET: sem compactar, com a tabela fixa e com a do próprio bloco.
+    fn each_block_type_comes_back_as_it_was() {
+        // The three made by the .NET compressor: uncompressed, with the fixed table and with the block's own.
         let plain = b"\x01\x05\0\xFA\xFFsnout";
         assert_eq!(all(plain).unwrap(), b"snout");
         let fixed = b"\x2B\xCE\xCB\x2F\x2D\x29\x46\x25\x00";
         assert_eq!(all(fixed).unwrap(), b"snoutsnoutsnoutsnout");
         let (packed, wanted) = (
-            include_bytes!("../tests/repetido.deflate"),
+            include_bytes!("../tests/repeated.deflate"),
             (0..8000).map(|n| format!("linha {n} de {}\n", n * n)),
         );
         assert_eq!(all(packed).unwrap(), wanted.collect::<String>().as_bytes());
     }
 
     #[test]
-    fn arquivo_estragado_da_erro_e_nao_trava() {
-        let packed = include_bytes!("../tests/repetido.deflate");
+    fn damaged_file_errors_and_does_not_hang() {
+        let packed = include_bytes!("../tests/repeated.deflate");
         for at in (0..2000).step_by(7) {
             let mut bad = packed[..4000].to_vec();
             bad[at] ^= 0x5A;
@@ -479,7 +479,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn partes_sao_achadas_mesmo_com_um_comentario_no_fim() {
+    fn parts_are_found_even_with_a_comment_at_the_end() {
         let mut raw = stored(&[("a.xml", b"primeira"), ("pasta/b.xml", b"segunda")]);
         raw.extend(b"um comentario");
         let mut file = io::Cursor::new(raw);

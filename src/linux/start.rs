@@ -1,4 +1,4 @@
-//! O que o ambiente abre sozinho quando a pessoa entra na sessão: um arquivo para cada parte do Snout que espera por alguma coisa.
+//! What the desktop environment opens on its own when the user logs in: one file for each part of Snout that waits for something.
 
 use std::fs;
 use std::io;
@@ -11,11 +11,11 @@ fn place(name: &str) -> Option<PathBuf> {
     Some(base.join("autostart").join(format!("{name}.desktop")))
 }
 
-/// Um argumento como esse arquivo o escreve.
+/// An argument as that file writes it.
 fn argument(text: &str) -> String {
     let mut out = String::from('"');
     for c in text.chars() {
-        // A barra some duas vezes: uma ao ler o arquivo e outra ao separar os argumentos.
+        // The backslash disappears twice: once when the file is read and again when the arguments are split.
         match c {
             '"' | '`' | '$' => out.extend(['\\', '\\', c]),
             '\\' => out.push_str(r"\\\\"),
@@ -26,7 +26,7 @@ fn argument(text: &str) -> String {
     out + "\""
 }
 
-/// Com `TryExec`, quem removeu o Snout não ganha um erro ao entrar na sessão.
+/// With `TryExec`, someone who removed Snout does not get an error when logging in.
 fn text(program: &str, word: &str) -> String {
     let path = program.replace('\\', r"\\");
     let program = argument(program);
@@ -35,7 +35,7 @@ fn text(program: &str, word: &str) -> String {
     )
 }
 
-/// Faz o ambiente abrir `program` com a palavra `word` nas próximas vezes ou, sem programa, deixar de abrir. `name` é o do arquivo.
+/// Makes the desktop environment open `program` with the word `word` from now on or, without a program, stop opening it. `name` is the file's name.
 pub fn save(name: &str, program: Option<&str>, word: &str) -> io::Result<()> {
     let path = place(name).ok_or(io::ErrorKind::NotFound)?;
     let Some(program) = program else {
@@ -55,7 +55,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arquivo_de_inicio_aceita_qualquer_pasta() {
+    fn autostart_file_accepts_any_folder() {
         let text = text(r#"/a b/50%/d"$\x"#, "--wait");
         assert!(text.contains(r#"Exec="/a b/50%%/d\\"\\$\\\\x" --wait"#));
         assert!(text.contains(r#"TryExec=/a b/50%/d"$\\x"#));

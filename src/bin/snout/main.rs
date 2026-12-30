@@ -1,4 +1,4 @@
-//! A janela do Snout. Ela pergunta tudo ao serviço, e por isso roda sem administrador. Arquivo mesmo ela só abre para as miniaturas da grade e para o painel de visualização, com as permissões de quem está usando. Quem lê o conteúdo de muitos é um processo à parte, com as mesmas permissões.
+//! Snout's window. It asks the service for everything, and so runs without administrator rights. Actual files it only opens for the grid thumbnails and the preview pane, with the permissions of whoever is using it. A separate process, with the same permissions, is what reads the content of many.
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
@@ -67,13 +67,13 @@ fn main() -> std::process::ExitCode {
     let result = match args.next().as_deref() {
         Some("--uninstall") => uninstall::run(),
         Some(picker::ARGUMENT) => {
-            // Um ExitCode só vai até 255, e os erros do Windows passam disso.
+            // An ExitCode only goes up to 255, and Windows errors go past that.
             std::process::exit(picker::ask(args).map_or_else(|e| setup::code(&e), |()| 0))
         }
         Some(pdf::ARGUMENT) => pdf::answer(args),
         Some(sieve::SIEVE) => sieve::sieve(),
         Some(sieve::HAND) => sieve::hand(),
-        // Quem o abriu espera para saber por que não deu, e quase sempre é a porta.
+        // Whoever opened it is waiting to know why it didn't work, and it is almost always the port.
         Some(web::ARGUMENT) => {
             std::process::exit(web::run().map_or_else(|e| setup::code(&e), |()| 0))
         }
@@ -81,7 +81,7 @@ fn main() -> std::process::ExitCode {
         Some("--new") => window::run(start::Start::window()),
         Some("--options") => window::run(start::Start::options()),
         _ => {
-            // Uma opção que ele não conhece não pode impedir a janela de abrir.
+            // An option it doesn't know can't keep the window from opening.
             let mut wish = command::read(&command::line()).unwrap_or_default();
             match asked::list(&mut wish) {
                 Some(path) => window::show_list(&path, asked::start(wish)),
@@ -108,5 +108,5 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
-    eprintln!("o Snout só funciona no Windows e no Linux");
+    eprintln!("Snout only works on Windows and Linux");
 }

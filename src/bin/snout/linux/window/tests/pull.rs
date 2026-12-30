@@ -1,4 +1,4 @@
-//! O que se arrasta na lista: o retângulo e os arquivos.
+//! What is dragged in the list: the rectangle and the files.
 
 use super::super::super::canvas::Area;
 use super::*;
@@ -9,7 +9,7 @@ fn flat(stage: &Stage) -> Vec<u32> {
     ranges.iter().flat_map(|range| range.clone()).collect()
 }
 
-/// Um ponto da janela, em pontos da tela.
+/// A point of the window, in screen pixels.
 fn go(stage: &mut Stage, (x, y): (i32, i32)) {
     stage.point(Area::new(x, y, 0, 0));
 }
@@ -27,7 +27,7 @@ fn hold(stage: &mut Stage, bit: u32) {
     stage.hear(News::Hold([bit, 0, 0, 0]));
 }
 
-/// Um lugar da linha `at` que não é o nome: o começo da coluna da pasta.
+/// A spot of line `at` that isn't the name: the start of the folder column.
 fn aside(stage: &Stage, at: i32) -> (i32, i32) {
     let (_, folder) = stage.window.places.columns[1];
     let row = stage.row(at);
@@ -40,17 +40,17 @@ fn on_name(stage: &Stage, at: i32) -> (i32, i32) {
 }
 
 #[test]
-fn retangulo_escolhe_as_linhas_que_toca() {
+fn rectangle_selects_the_lines_it_touches() {
     let mut stage = Stage::new("retangulo", 10);
     let (from, to) = (aside(&stage, 6), aside(&stage, 3));
     press(&mut stage, from);
     assert_eq!(flat(&stage), [6]);
-    // Um tremor da mão ainda é um clique.
+    // A shake of the hand is still a click.
     go(&mut stage, (from.0 + 2, from.1 - 2));
     assert!(!stage.window.is_framing());
     go(&mut stage, to);
     assert_eq!(flat(&stage), [3, 4, 5, 6]);
-    // As setas partem do lado em que o mouse está, e o Shift, do outro.
+    // The arrows start from the side the mouse is on, and Shift from the other.
     let now = &stage.window.choice.now;
     assert_eq!((now.focus, now.anchor), (Some(3), Some(6)));
     let back = aside(&stage, 5);
@@ -60,12 +60,12 @@ fn retangulo_escolhe_as_linhas_que_toca() {
     assert!(!stage.window.is_framing());
     assert_eq!(flat(&stage), [5, 6]);
     go(&mut stage, to);
-    assert_eq!(flat(&stage), [5, 6], "o botão já subiu");
+    assert_eq!(flat(&stage), [5, 6], "the button has already come up");
     assert!(stage.wishes().iter().all(|w| !matches!(w, Wish::Drag(..))));
 }
 
 #[test]
-fn retangulo_que_comeca_no_vazio_solta_o_que_havia() {
+fn rectangle_starting_on_blank_drops_the_old_selection() {
     let mut stage = Stage::new("retangulo-vazio", 4);
     let name = stage.row(0);
     stage.click(name);
@@ -81,7 +81,7 @@ fn retangulo_que_comeca_no_vazio_solta_o_que_havia() {
 }
 
 #[test]
-fn ctrl_troca_de_lado_e_shift_soma() {
+fn ctrl_switches_sides_and_shift_adds() {
     let mut stage = Stage::new("retangulo-teclas", 10);
     let (from, to) = (aside(&stage, 1), aside(&stage, 3));
     press(&mut stage, from);
@@ -94,12 +94,12 @@ fn ctrl_troca_de_lado_e_shift_soma() {
     assert_eq!(flat(&stage), [1, 2, 3, 5]);
     go(&mut stage, to);
     assert_eq!(flat(&stage), [1, 2, 4, 5]);
-    // Voltar devolve o que estava escolhido.
+    // Going back returns what was selected.
     let back = aside(&stage, 5);
     go(&mut stage, back);
     assert_eq!(flat(&stage), [1, 2, 3, 5]);
     release(&mut stage);
-    // No vazio, com a tecla segurada, nada se perde.
+    // On blank space, with the key held, nothing is lost.
     let (from, to) = (aside(&stage, 12), aside(&stage, 9));
     press(&mut stage, from);
     assert_eq!(flat(&stage), [1, 2, 3, 5]);
@@ -116,14 +116,14 @@ fn ctrl_troca_de_lado_e_shift_soma() {
 }
 
 #[test]
-fn retangulo_na_grade_pega_so_as_colunas_dele() {
+fn rectangle_in_the_grid_takes_only_its_columns() {
     let mut stage = Stage::new("retangulo-grade", 100);
     stage.with(key::BOTH, key::THREE);
     assert_eq!(stage.window.settings.look, Look::Medium);
     stage.draw();
     let columns = stage.window.places.flow.columns;
     assert!(columns > 3);
-    // Entre o primeiro e o segundo item da fileira de cima, até o meio do terceiro da de baixo.
+    // Between the first and the second item of the top row, down to the middle of the third of the bottom one.
     let (first, second) = (stage.window.item_area(0), stage.window.item_area(1));
     let gap = (first.right() + second.x) / 2;
     let last = stage.window.item_area(columns + 2);
@@ -135,7 +135,7 @@ fn retangulo_na_grade_pega_so_as_colunas_dele() {
 }
 
 #[test]
-fn lista_rola_com_o_mouse_fora_dela() {
+fn list_scrolls_with_the_mouse_outside_it() {
     let mut stage = Stage::new("retangulo-rola", 200);
     let from = aside(&stage, 2);
     press(&mut stage, from);
@@ -150,16 +150,16 @@ fn lista_rola_com_o_mouse_fora_dela() {
     assert!(flat(&stage).len() > many);
     assert_eq!(flat(&stage).last(), Some(&199));
     assert_eq!(flat(&stage)[0], 2);
-    // No fim da lista não há mais o que rolar, e a janela pode dormir.
+    // At the end of the list there is nothing more to scroll, and the window can sleep.
     let due = stage.window.pull.as_ref().and_then(Pull::due);
     assert_eq!(due, None);
-    // De volta para dentro ela para.
+    // Back inside it stops.
     let list = stage.window.places.list;
     go(&mut stage, (from.0, list.y - 5));
     assert!(stage.window.pull.as_ref().and_then(Pull::due).is_some());
     go(&mut stage, (from.0, list.y + 50));
     assert_eq!(stage.window.pull.as_ref().and_then(Pull::due), None);
-    // A roda também leva o retângulo junto.
+    // The wheel also takes the rectangle along.
     let before = flat(&stage);
     stage.hear(News::Wheel(-6.0));
     assert_ne!(flat(&stage), before);
@@ -167,7 +167,7 @@ fn lista_rola_com_o_mouse_fora_dela() {
 }
 
 #[test]
-fn retangulo_aparece_na_cor_da_escolha_e_some() {
+fn rectangle_shows_in_the_selection_color_and_goes_away() {
     let mut stage = Stage::new("retangulo-cor", 3);
     let accent = 0xFF00_0000 | stage.window.palette().accent;
     let (x, y) = aside(&stage, 9);
@@ -199,7 +199,7 @@ fn dragged(stage: &mut Stage) -> Vec<Clip> {
 }
 
 #[test]
-fn nome_leva_o_arquivo_e_o_resto_da_linha_nao() {
+fn name_drags_the_file_and_the_rest_of_the_line_does_not() {
     let mut stage = Stage::new("levar", 10);
     let (from, to) = (on_name(&stage, 2), on_name(&stage, 5));
     press(&mut stage, from);
@@ -211,12 +211,12 @@ fn nome_leva_o_arquivo_e_o_resto_da_linha_nao() {
     assert_eq!(clips.len(), 1);
     assert_eq!(clips[0].files, [b"/fotos/praia/foto 2.jpg".to_vec()]);
     assert!(!clips[0].is_cut);
-    // Quem segue o mouse agora é o sistema, e a janela não fica achando que o botão está apertado.
+    // The system is the one following the mouse now, and the window doesn't go on thinking the button is down.
     assert_eq!(stage.window.pressed, Spot::Nothing);
     assert_eq!(flat(&stage), [2]);
     go(&mut stage, from);
     assert!(dragged(&mut stage).is_empty());
-    // A linha já está escolhida, e então vale em qualquer lugar dela. Passou o tempo de um clique duplo.
+    // The line is already selected, so anywhere on it counts. The time of a double click has passed.
     stage.window.click = None;
     let from = aside(&stage, 2);
     press(&mut stage, from);
@@ -225,7 +225,7 @@ fn nome_leva_o_arquivo_e_o_resto_da_linha_nao() {
 }
 
 #[test]
-fn clique_num_de_varios_so_vale_quando_o_botao_sobe() {
+fn click_on_one_of_several_only_counts_when_released() {
     let mut stage = Stage::new("levar-varios", 10);
     let (from, to) = (aside(&stage, 1), aside(&stage, 3));
     press(&mut stage, from);
@@ -238,9 +238,9 @@ fn clique_num_de_varios_so_vale_quando_o_botao_sobe() {
     assert_eq!(flat(&stage), [2]);
 }
 
-/// Trocar a busca no meio do arraste não pode escolher itens que a pessoa nem viu.
+/// Changing the search in the middle of the drag can't select items the user never even saw.
 #[test]
-fn outra_busca_acaba_com_o_retangulo() {
+fn another_search_ends_the_rectangle() {
     let mut stage = Stage::new("retangulo-busca", 10);
     let (from, to) = (aside(&stage, 1), aside(&stage, 3));
     press(&mut stage, from);

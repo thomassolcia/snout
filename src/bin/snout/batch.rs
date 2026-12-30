@@ -1,6 +1,6 @@
-//! Dar nome novo a vários itens de uma vez: o que cada um vai se chamar, o que impede, e em que ordem fazer as trocas.
+//! Renaming several items at once: what each one will be called, what prevents it, and in what order to do the changes.
 //!
-//! O modelo usa `<` e `>` em volta das partes que mudam de um item para outro, porque são letras que o Windows não aceita em nome nenhum. No Linux elas valem num nome, mas quase ninguém as usa, e o modelo é o mesmo nos dois.
+//! The template uses `<` and `>` around the parts that change from one item to another, because Windows accepts them in no name. On Linux they are valid in a name, but almost nobody uses them, and the template is the same on both.
 
 use crate::captures::Regex;
 use snout::build::EPOCH;
@@ -12,13 +12,13 @@ use snout::slash::{self, IS_UNIX, SLASH};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// O que o sistema não aceita em nome de arquivo.
+/// What the system does not accept in a file name.
 pub const FORBIDDEN: &str = if IS_UNIX { "/\0" } else { "\\/:*?\"<>|" };
-/// O maior nome que o disco guarda: no NTFS em unidades de UTF-16, no Linux em bytes.
+/// The longest name the disk keeps: on NTFS in UTF-16 units, on Linux in bytes.
 const LONGEST: usize = 255;
-/// Uma expressão pode ser aceita e ainda assim levar uma eternidade em milhares de nomes.
+/// An expression can be accepted and still take forever on thousands of names.
 const PATIENCE: Duration = Duration::from_secs(1);
-/// Com uma numeração maior que isto o nome seria quase só zeros.
+/// With numbering wider than this the name would be almost all zeros.
 const WIDEST: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,15 +26,15 @@ enum Case {
     Same,
     Upper,
     Lower,
-    /// A primeira letra de cada palavra, ou só a do começo.
+    /// The first letter of each word, or only the one at the start.
     Title,
     Sentence,
 }
 
-/// Que parte de um texto usar, e com que letras.
+/// Which part of a text to use, and with which casing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shape {
-    /// Da letra tal até a letra tal, contando de 1. Negativo conta do fim.
+    /// From one letter to another, counting from 1. Negative counts from the end.
     part: Option<(i32, i32)>,
     case: Case,
 }
@@ -67,7 +67,7 @@ impl Shape {
                         is_first = false;
                     } else {
                         out.extend(c.to_lowercase());
-                        // O apóstrofo faz parte da palavra.
+                        // The apostrophe is part of the word.
                         let ends = !c.is_alphanumeric() && !matches!(c, '\'' | '’');
                         is_first |= self.case == Case::Title && ends;
                     }
@@ -99,7 +99,7 @@ enum Piece {
     Time(Time),
 }
 
-/// As partes, nas duas línguas. A primeira de cada par é a que a tela escreve.
+/// The parts, in both languages. The first of each pair is the one the screen writes.
 const WORDS: [(&str, &str, Piece); 10] = [
     ("nome", "name", Piece::Name(PLAIN)),
     ("ext", "ext", Piece::Extension(PLAIN)),
@@ -124,7 +124,7 @@ const CASES: [(&str, &str, Case); 4] = [
 ];
 
 impl Piece {
-    /// O que está entre `<` e `>`.
+    /// What is between `<` and `>`.
     fn read(text: &str) -> Option<Self> {
         let text = String::from_utf8(folded(text.as_bytes())).ok()?;
         let text = text.trim();
@@ -155,7 +155,7 @@ impl Piece {
     }
 }
 
-/// `3`, `1-3`, `4-` ou `-3`, que são as três últimas.
+/// `3`, `1-3`, `4-` or `-3`, which is the last three.
 fn read_part(text: &str) -> Option<(i32, i32)> {
     let number = |t: &str| t.parse::<u16>().ok().filter(|n| *n > 0).map(i32::from);
     match text.split_once('-') {
@@ -166,18 +166,18 @@ fn read_part(text: &str) -> Option<(i32, i32)> {
     }
 }
 
-/// O que a pessoa pediu, como ela escreveu.
+/// What the user asked for, as they wrote it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recipe {
     pub template: String,
     pub find: String,
     pub with: String,
     pub is_regex: bool,
-    /// A troca olha também a extensão.
+    /// The replacement also looks at the extension.
     pub is_whole: bool,
 }
 
-/// O que não deu para entender.
+/// What could not be understood.
 #[derive(Debug, PartialEq)]
 pub enum Wrong {
     Piece(String),
@@ -210,7 +210,7 @@ fn template(text: &str) -> Result<Vec<Piece>, Wrong> {
     Ok(out)
 }
 
-/// O nome sem a extensão, e ela. O ponto de uma pasta faz parte do nome, e em `.gitignore` não sobraria nada.
+/// The name without the extension, and the extension. The dot in a folder is part of the name, and in `.gitignore` nothing would be left.
 fn split(name: &str, is_dir: bool) -> (&str, &str) {
     let extension = extension(name.as_bytes()).len();
     let end = name.len() - extension;
@@ -221,13 +221,13 @@ fn split(name: &str, is_dir: bool) -> (&str, &str) {
     }
 }
 
-/// Sem ligar para maiúsculas nem acentos, como na busca.
+/// Ignoring case and accents, as in the search.
 fn replace(text: &str, find: &[u8], with: &str) -> String {
     let (plain, places) = folded_with_places(text.as_bytes());
     let (mut out, mut from) = (String::new(), 0);
     for at in memchr::memmem::find_iter(&plain, find) {
         let (start, end) = (places[at], places[at + find.len()]);
-        // Uma letra só que vira duas, como o ß, pode ter ficado pela metade.
+        // A single letter that becomes two, such as ß, may have been left cut in half.
         if start < from || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
             continue;
         }
@@ -238,7 +238,7 @@ fn replace(text: &str, find: &[u8], with: &str) -> String {
     out + &text[from..]
 }
 
-/// O nome que vale: o Windows ignora espaço e ponto no fim, e com eles o nome pareceria outro. No Linux eles fazem parte do nome.
+/// The name that counts: Windows ignores spaces and dots at the end, and with them the name would look like a different one. On Linux they are part of the name.
 pub fn tidy(name: &str) -> &str {
     if IS_UNIX {
         return name;
@@ -247,7 +247,7 @@ pub fn tidy(name: &str) -> &str {
 }
 
 impl Recipe {
-    /// O nome novo de cada um, na ordem em que vieram, que é a da numeração.
+    /// The new name of each one, in the order they came, which is the numbering order.
     pub fn names(&self, rows: &[Row]) -> Result<Vec<String>, Wrong> {
         let pieces = template(&self.template)?;
         let find = if self.find.is_empty() {
@@ -259,7 +259,7 @@ impl Recipe {
         };
         let has_extension = pieces.iter().any(|p| matches!(p, Piece::Extension(_)));
         let name = |(at, row): (usize, &Row)| {
-            // Um nome que nem é texto fica como está, porque escrevê-lo de novo o estragaria.
+            // A name that is not even text stays as it is, because writing it again would damage it.
             let Ok(old) = str::from_utf8(&row.name) else {
                 return String::from_utf8_lossy(&row.name).into_owned();
             };
@@ -285,7 +285,7 @@ impl Recipe {
             if !has_extension && !extension.is_empty() {
                 out = format!("{out}.{extension}");
             }
-            // O ponto era para a extensão que ele não tem.
+            // The dot was meant for the extension it does not have.
             if extension.is_empty() && matches!(pieces.last(), Some(Piece::Extension(_))) {
                 out.truncate(out.strip_suffix('.').unwrap_or(&out).len());
             }
@@ -312,7 +312,7 @@ impl Piece {
             Self::Folder(shape) => {
                 let folder = String::from_utf8_lossy(&row.folder);
                 let mut name = folder.rsplit(SLASH).next().unwrap_or("");
-                // Num disco do Windows não há nome de pasta, só a letra.
+                // On a Windows disk there is no folder name, only the letter.
                 if !IS_UNIX {
                     name = name.trim_end_matches(':');
                 }
@@ -341,17 +341,17 @@ impl Piece {
     }
 }
 
-/// O que impede um nome de valer.
+/// What keeps a name from being valid.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Flaw {
     Empty,
     Letter(char),
-    /// `CON`, `NUL` e os outros que o Windows guarda para aparelhos. No Linux, os que querem dizer a própria pasta e a de cima.
+    /// `CON`, `NUL` and the others Windows reserves for devices. On Linux, the ones that mean the folder itself and the one above.
     Reserved,
     TooLong,
-    /// Dois dos escolhidos ficariam iguais.
+    /// Two of the chosen ones would end up the same.
     Twice,
-    /// Já é de um item que não está entre os escolhidos.
+    /// It already belongs to an item that is not among the chosen ones.
     Taken,
 }
 
@@ -388,12 +388,12 @@ fn flaw_of(name: &str) -> Option<Flaw> {
     }
 }
 
-/// Se este nome é outro. Um que nem é texto nunca muda, porque o que [`Recipe::names`] devolve para ele só serve para mostrar.
+/// Whether this name is a different one. One that is not even text never changes, because what [`Recipe::names`] returns for it is only for display.
 pub fn is_changed(row: &Row, name: &str) -> bool {
     str::from_utf8(&row.name).is_ok_and(|old| old != name)
 }
 
-/// Um caminho como o sistema o compara. Para o Windows, dois nomes que só diferem em maiúsculas são o mesmo.
+/// A path as the system compares it. To Windows, two names that differ only in case are the same.
 fn key(row: &Row, name: &[u8]) -> Vec<u8> {
     let path = Row {
         name: name.to_vec(),
@@ -406,7 +406,7 @@ fn key(row: &Row, name: &[u8]) -> Vec<u8> {
     String::from_utf8_lossy(&path).to_lowercase().into_bytes()
 }
 
-/// O que há de errado com cada nome novo. `exists` diz se já há algo no disco com aquele caminho.
+/// What is wrong with each new name. `exists` says whether there is already something on disk at that path.
 pub fn check(rows: &[Row], names: &[String], exists: impl Fn(&[u8]) -> bool) -> Vec<Option<Flaw>> {
     let mut wanted: HashMap<Vec<u8>, u32> = HashMap::new();
     let mut leaving = HashSet::new();
@@ -436,7 +436,7 @@ pub fn check(rows: &[Row], names: &[String], exists: impl Fn(&[u8]) -> bool) -> 
     rows.iter().zip(names).map(flaw).collect()
 }
 
-/// Uma troca de nome: o caminho naquele momento e o nome que ele passa a ter.
+/// A rename: the path at that moment and the name it takes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub path: Vec<u8>,
@@ -455,14 +455,14 @@ impl Step {
         }
     }
 
-    /// Onde o item fica depois desta troca.
+    /// Where the item is after this change.
     pub fn target(&self) -> Vec<u8> {
         let end = self.path.iter().rposition(|b| *b == slash::BYTE);
         let folder = end.map_or(&[][..], |end| &self.path[..=end]);
         [folder, &self.name].concat()
     }
 
-    /// A troca que desfaz esta.
+    /// The change that undoes this one.
     pub fn back(&self) -> Self {
         let end = self.path.iter().rposition(|b| *b == slash::BYTE);
         Self {
@@ -472,12 +472,12 @@ impl Step {
     }
 }
 
-/// As trocas numa ordem em que nenhuma esbarra no nome que outra ainda vai largar. Quando dois ou mais querem o lugar um do outro, um deles passa por um nome provisório, que sai de `spare`.
+/// The changes in an order where none runs into a name another has yet to give up. When two or more want each other's place, one of them goes through a temporary name, which comes from `spare`.
 pub fn steps(rows: &[Row], names: &[String], mut spare: impl FnMut() -> String) -> Vec<Step> {
     let depth = |row: &Row| row.folder.iter().filter(|b| **b == slash::BYTE).count();
     let changed = |at: &usize| is_changed(&rows[*at], &names[*at]);
     let mut left: Vec<usize> = (0..rows.len()).filter(changed).collect();
-    // O que está dentro vem antes da pasta, senão o caminho dele já seria outro.
+    // What is inside comes before the folder, otherwise its path would already be different.
     left.sort_by_key(|at| std::cmp::Reverse(depth(&rows[*at])));
     let mut out = Vec::new();
     for group in left.chunk_by(|a, b| depth(&rows[*a]) == depth(&rows[*b])) {
@@ -519,7 +519,7 @@ mod tests {
     use super::*;
     use snout::calendar::day;
 
-    /// Os caminhos destes testes são escritos como no Windows. No Linux eles perdem a letra do disco e trocam de barra.
+    /// The paths in these tests are written as on Windows. On Linux they lose the disk letter and swap the slashes.
     fn way(path: &str) -> String {
         if IS_UNIX {
             path.trim_start_matches("C:").replace('\\', "/")
@@ -533,7 +533,7 @@ mod tests {
             folder: way(folder).into(),
             name: name.into(),
             is_dir,
-            // Meio-dia, para o fuso não trocar o dia.
+            // Noon, so the time zone does not change the day.
             modified: (day(2024, 6, 5).unwrap() * 86_400 + 43_200) as u32,
             ..Default::default()
         }
@@ -545,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn modelo_monta_o_nome_com_as_partes() {
+    fn template_builds_the_name_from_the_parts() {
         let rows = files(&["férias NO mar.JPG", "b.tar.gz", "LEIAME"]);
         for (template, wanted) in [
             ("<nome>", ["férias NO mar.JPG", "b.tar.gz", "LEIAME"]),
@@ -602,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn troca_mexe_so_no_que_foi_pedido() {
+    fn replacement_only_changes_what_was_asked() {
         let rows = files(&["Ação (1).jpeg", "ação ação.jpeg", "v1.2"]);
         let names = |find: &str, with: &str, is_regex, is_whole| {
             let recipe = Recipe {
@@ -639,9 +639,9 @@ mod tests {
         assert_eq!(names("(", "", false, false).unwrap()[0], "Ação 1).jpeg");
     }
 
-    /// O Windows aceita num nome metade de um par de UTF-16, que não é letra nenhuma. Escrever o nome de novo trocaria essa metade por outra coisa.
+    /// Windows accepts in a name half of a UTF-16 pair, which is not a letter at all. Writing the name again would replace that half with something else.
     #[test]
-    fn nome_que_nao_e_texto_fica_como_esta() {
+    fn name_that_is_not_text_stays_as_is() {
         let mut rows = files(&["a.txt", "?", "c.txt"]);
         rows[1].name = b"b\xED\xA0\x80.txt".to_vec();
         for template in ["<nome>", "foto <1>", "<nome:maiusculas>"] {
@@ -659,8 +659,8 @@ mod tests {
     }
 
     #[test]
-    fn nome_que_nao_vale_diz_por_que() {
-        // O que só um dos sistemas recusa.
+    fn invalid_name_says_why() {
+        // What only one of the systems refuses.
         let [there, here] = [!IS_UNIX, IS_UNIX].map(|is_it| move |flaw| is_it.then_some(flaw));
         for (name, wanted) in [
             ("a.txt", None),
@@ -683,22 +683,22 @@ mod tests {
     }
 
     #[test]
-    fn conflito_conta_o_disco_e_os_outros_escolhidos() {
+    fn conflict_counts_the_disk_and_the_other_chosen_ones() {
         let rows = files(&["a.txt", "b.txt", "c.txt", "d.txt"]);
         let there = |path: &[u8]| {
             let path = path.rsplit(|b| *b == slash::BYTE).next().unwrap();
             path == b"e.txt" || path == b"B.txt"
         };
-        // No Linux, maiúsculas diferentes são nomes diferentes.
+        // On Linux, different capitals make different names.
         let twice = (!IS_UNIX).then_some(Flaw::Twice);
         let check = |names: [&str; 4]| super::check(&rows, &names.map(str::to_owned), there);
-        // Trocar de lugar com outro escolhido não é conflito, nem só mudar as maiúsculas.
+        // Swapping places with another chosen item is not a conflict, and neither is only changing the case.
         assert_eq!(check(["b.txt", "a.txt", "c.txt", "D.txt"]), [None; 4]);
         assert_eq!(
             check(["e.txt", "b.txt", "x.txt", "X.TXT"]),
             [Some(Flaw::Taken), None, twice, twice]
         );
-        // O dono do nome está entre os escolhidos, mas não vai sair dele.
+        // The owner of the name is among the chosen ones, but is not going to leave it.
         assert_eq!(
             check(["c.txt", "b.txt", "c.txt", "d.txt"])[0],
             Some(Flaw::Twice)
@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(check(["B.txt", "z.txt", "c.txt", "d.txt"])[0], taken);
     }
 
-    /// Um disco de faz de conta, que recusa o mesmo que o de verdade.
+    /// A pretend disk, which refuses the same things as the real one.
     fn play(rows: &[Row], names: &[String]) {
         let mut disk: HashMap<String, usize> = HashMap::new();
         let lower = |path: &[u8]| {
@@ -729,9 +729,11 @@ mod tests {
         });
         let run = |disk: &mut HashMap<String, usize>, step: &Step| {
             let (from, to) = (lower(&step.path), lower(&step.target()));
-            let item = disk.remove(&from).unwrap_or_else(|| panic!("{from} sumiu"));
-            assert!(!disk.contains_key(&to), "{from} esbarrou em {to}");
-            // O que está dentro de uma pasta vai com ela.
+            let item = disk
+                .remove(&from)
+                .unwrap_or_else(|| panic!("{from} is gone"));
+            assert!(!disk.contains_key(&to), "{from} bumped into {to}");
+            // What is inside a folder goes with it.
             let (inside, new) = (format!("{from}{SLASH}"), format!("{to}{SLASH}"));
             let moved: Vec<_> = disk
                 .extract_if(|path, _| path.starts_with(&inside))
@@ -755,14 +757,14 @@ mod tests {
     }
 
     #[test]
-    fn trocas_em_cadeia_e_em_roda_nao_se_atropelam() {
+    fn chained_and_circular_changes_do_not_collide() {
         let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
         let rows = files(&["a", "b", "c", "d", "e"]);
         play(&rows, &names(&["b", "a", "c", "d", "e"]));
         play(&rows, &names(&["b", "c", "d", "e", "f"]));
         play(&rows, &names(&["b", "c", "a", "e", "d"]));
         play(&rows, &names(&["A", "b", "C", "x", "y"]));
-        // Uma pasta e o que há dentro dela, trocando com outra pasta.
+        // A folder and what is inside it, swapping with another folder.
         let rows = [
             row(r"C:\", "x", true),
             row(r"C:\x", "1", false),
@@ -779,7 +781,7 @@ mod tests {
             ..r
         });
         play(&rows, &names(&["y", "2", "1", "x", "z"]));
-        // Todas as ordens possíveis de quatro nomes, e cada uma com um que sai para um nome novo.
+        // Every possible order of four names, each with one that leaves for a new name.
         let rows = files(&["0", "1", "2", "3"]);
         for code in 0..5usize.pow(4) {
             let order: Vec<usize> = (0..4).map(|n| code / 5usize.pow(n) % 5).collect();

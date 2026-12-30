@@ -1,18 +1,18 @@
-//! Como um termo é comparado: o que conta como igual, onde ele precisa começar e acabar e se olha o nome ou o caminho.
+//! How a term is compared: what counts as equal, where it has to start and end and whether it looks at the name or the path.
 //!
-//! Cada palavra daqui vale para um termo só, ou para um grupo inteiro, e várias podem vir juntas, como em `arquivo:maiusculas:Foto`.
+//! Each of the words here applies to a single term, or to a whole group, and several can come together, as in `arquivo:maiusculas:Foto`.
 
 use crate::fold::Form;
 use crate::kind::Kind;
 use crate::phrase;
 use crate::regex::{Edges, Look};
 
-/// Uma beirada do termo.
+/// One edge of the term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
-    /// O começo ou o fim do nome, ou do caminho.
+    /// The start or the end of the name, or of the path.
     Name,
-    /// O começo ou o fim de uma palavra.
+    /// The start or the end of a word.
     Word,
 }
 
@@ -23,20 +23,20 @@ pub struct How {
     pub ascii: bool,
     pub start: Option<Edge>,
     pub end: Option<Edge>,
-    /// Sem dizer nada, quem decide é o próprio termo: com uma `\` ou um `:`, ele é um caminho.
+    /// When nothing is said, the term itself decides: with a `\` or a `:`, it is a path.
     pub path: Option<bool>,
     pub regex: bool,
-    /// Só pastas, ou só arquivos.
+    /// Only folders, or only files.
     pub only_folders: Option<bool>,
-    /// Só os itens deste tipo.
+    /// Only items of this type.
     pub kind: Option<Kind>,
-    /// Só as raízes dos discos.
+    /// Only the roots of the disks.
     pub is_root: bool,
-    /// Só as pastas sem nada dentro.
+    /// Only the folders with nothing inside.
     pub is_empty: bool,
 }
 
-/// Um jeito de comparar que a pessoa liga no menu, para a busca inteira.
+/// A way of comparing that the user turns on in the menu, for the whole search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Manner {
     Case,
@@ -47,7 +47,7 @@ pub enum Manner {
 }
 
 impl Manner {
-    /// Cada um na posição do seu bit, que é o que vai pelo canal e fica guardado no registro.
+    /// Each one at the position of its bit, which is what goes through the channel and is stored in the registry.
     pub const ALL: [Self; 5] = [
         Self::Case,
         Self::Accents,
@@ -56,7 +56,7 @@ impl Manner {
         Self::Regex,
     ];
 
-    /// A palavra que faz o mesmo no texto da busca.
+    /// The word that does the same in the search text.
     fn word(self) -> &'static str {
         match self {
             Self::Case => "case:",
@@ -68,14 +68,14 @@ impl Manner {
     }
 }
 
-/// Os que estão ligados, um bit para cada.
+/// The ones that are on, one bit for each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Manners(u8);
 
 impl Manners {
     pub const NONE: Self = Self(0);
 
-    /// `None` se houver algum que esta versão não conhece.
+    /// `None` if there is any that this version doesn't know.
     pub fn new(bits: u8) -> Option<Self> {
         (bits >> Manner::ALL.len() == 0).then_some(Self(bits))
     }
@@ -92,7 +92,7 @@ impl Manners {
         Self(self.0 | 1 << manner as u8)
     }
 
-    /// Com este ligado, se estava desligado, e o contrário.
+    /// With this one turned on if it was off, and the other way round.
     pub fn toggled(self, manner: Manner) -> Self {
         Self(self.0 ^ 1 << manner as u8)
     }
@@ -101,7 +101,7 @@ impl Manners {
         Manner::ALL.into_iter().filter(move |m| self.has(*m))
     }
 
-    /// O que continua ligado quando chega uma busca pronta, de um favorito, de um exemplo ou de fora. O que ela precisa já está escrito nela, e o que estivesse ligado mudaria o que ela acha. Uma vazia ainda vai ser escrita, e fica com o jeito de antes.
+    /// What stays on when a ready-made search arrives, from a favorite, from an example or from outside. What it needs is already written in it, and whatever was on would change what it finds. An empty one is still going to be written, and keeps the previous settings.
     pub fn before(self, search: &str) -> Self {
         if search.trim().is_empty() {
             self
@@ -123,7 +123,7 @@ impl Manners {
         }
     }
 
-    /// Uma busca que acha com o menu todo desligado o mesmo que `text` acha com estes ligados.
+    /// A search that finds with the whole menu off the same thing `text` finds with these on.
     pub fn spelled(self, text: &str) -> String {
         if self.0 == 0 || text.trim().is_empty() {
             return text.to_owned();
@@ -139,7 +139,7 @@ impl Manners {
     }
 }
 
-/// O que uma palavra muda em [`How`].
+/// What a word changes in [`How`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Twist {
     Case,
@@ -240,7 +240,7 @@ impl Twist {
 }
 
 impl How {
-    /// Aplica a palavra, escrita em minúsculas e sem acento. `None` se ela não for daqui.
+    /// Applies the word, written in lowercase and without accents. `None` if it is not one of these.
     pub(crate) fn twist(&mut self, name: &str) -> Option<Twist> {
         let find = |name: &str| NAMES.iter().find(|n| n.0 == name).map(|n| n.1);
         let (twist, is_on) = match find(name) {
@@ -250,7 +250,7 @@ impl How {
                     .strip_prefix("no")
                     .or_else(|| name.strip_prefix("sem"))?;
                 let twist = find(rest)?;
-                // Não querer uma coisa destas se diz com `!`.
+                // Not wanting one of these things is said with `!`.
                 if !twist.can_be_off() {
                     return None;
                 }
@@ -279,12 +279,12 @@ impl How {
         Some(twist)
     }
 
-    /// Já pede alguma coisa mesmo sem nada escrito depois.
+    /// Already asks for something even with nothing written after it.
     pub(crate) fn asks(&self) -> bool {
         self.only_folders.is_some() || self.kind.is_some() || self.is_root || self.is_empty
     }
 
-    /// As palavras que pedem o mesmo que ele pede, sem as que só mudam a comparação.
+    /// The words that ask for the same as it asks, without those that only change the comparison.
     pub(crate) fn asking(&self) -> String {
         let mut out = String::new();
         let mut ask = |wanted: Twist| {
@@ -308,7 +308,7 @@ impl How {
         out
     }
 
-    /// O que continua valendo para o que uma pasta tem dentro.
+    /// What still applies to what a folder has inside.
     pub(crate) fn inside(self) -> Self {
         Self {
             only_folders: None,
@@ -319,7 +319,7 @@ impl How {
         }
     }
 
-    /// A forma em que os nomes são comparados com o termo.
+    /// The form in which names are compared with the term.
     pub fn form(&self) -> Form {
         match (self.ascii, self.case) {
             (true, false) => Form::Ascii,
@@ -328,7 +328,7 @@ impl How {
         }
     }
 
-    /// Onde um termo escrito assim precisa começar e acabar. Com um curinga ele vale pelo nome inteiro, a menos que se peça outra coisa.
+    /// Where a term written this way has to start and end. With a wildcard it applies to the whole name, unless something else is asked for.
     pub fn edges(&self, has_wildcard: bool, is_path: bool) -> Edges {
         let has_side = self.start != self.end || self.start == Some(Edge::Name);
         if has_wildcard && !has_side {
@@ -358,7 +358,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn jeitos_vao_e_voltam_pelos_bits() {
+    fn options_round_trip_through_the_bits() {
         for bits in 0..32 {
             let manners = Manners::new(bits).unwrap();
             assert_eq!(manners.bits(), bits);
@@ -373,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn busca_guardada_diz_o_que_estava_ligado() {
+    fn saved_search_says_what_was_on() {
         let spelled = |manners: &[Manner], text: &str| {
             let on = manners.iter().fold(Manners::NONE, |all, m| all.toggled(*m));
             on.spelled(text)
@@ -392,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn busca_pronta_nao_herda_o_que_estava_ligado() {
+    fn ready_made_search_does_not_inherit_what_was_on() {
         let on = Manners::NONE.toggled(Manner::Regex);
         assert_eq!(on.before(r"c:\fotos\"), Manners::NONE);
         assert_eq!(on.before(&on.spelled("^a b")), Manners::NONE);
@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn o_que_um_termo_pede_volta_a_ser_escrito() {
+    fn what_a_term_asks_is_written_back() {
         for (name, twist) in NAMES {
             let mut how = How::default();
             how.twist(name);
@@ -416,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn palavra_com_no_ou_sem_desliga() {
+    fn word_with_no_or_without_turns_off() {
         let read = |names: &[&str]| {
             let mut how = How::default();
             let known = names.iter().all(|name| how.twist(name).is_some());

@@ -1,8 +1,8 @@
-//! Em que unidade a coluna do tamanho escreve. Quem sabe escrever cada uma no jeito da pessoa é o `format.rs`, no Windows, e o `line.rs` da janela, no Linux.
+//! In which unit the size column writes. What knows how to write each one the user's way is `format.rs`, on Windows, and the window's `line.rs`, on Linux.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// O rodapé, as dicas e os avisos ficam sempre na automática, porque ali o que importa é ler de relance.
+/// The status bar, the tooltips and the notices are always automatic, because what matters there is reading at a glance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Units {
     Automatic,
@@ -15,7 +15,7 @@ impl Units {
     pub const ALL: [Self; 4] = [Self::Automatic, Self::Bytes, Self::Kilo, Self::Mega];
 }
 
-/// A que vale agora, a mesma para todas as janelas do processo.
+/// The one in effect now, the same for all the windows of the process.
 static LISTED: AtomicU8 = AtomicU8::new(0);
 
 pub fn list_in(units: Units) {

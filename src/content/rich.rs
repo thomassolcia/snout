@@ -1,12 +1,12 @@
-//! O texto de um RTF, sem as marcas dele.
+//! The text of an RTF, without its markup.
 
 use super::widen;
 use crate::fold::{push_code, utf16_into};
 
-/// Quantos grupos um dentro do outro. Um documento de verdade não chega perto disto.
+/// How many groups one inside another. A real document doesn't come close to this.
 const DEEP: usize = 1000;
 
-/// O que fica nestes grupos não é texto do documento.
+/// What is in these groups is not text of the document.
 const HIDDEN: [&[u8]; 12] = [
     b"fonttbl",
     b"colortbl",
@@ -25,22 +25,22 @@ const HIDDEN: [&[u8]; 12] = [
 #[derive(Clone, Copy)]
 struct Group {
     is_hidden: bool,
-    /// Quantas letras comuns vêm depois de uma em Unicode, para os programas que não a conhecem.
+    /// How many ordinary characters come after a Unicode one, for programs that don't know it.
     spare: usize,
 }
 
-/// Lê aos pedaços. O estado atravessa a divisa entre eles.
+/// Reads in pieces. The state carries across the boundary between them.
 pub struct Rich {
-    /// A marca que está sendo lida, a partir da barra.
+    /// The control word being read, from the backslash on.
     held: Vec<u8>,
     is_mark: bool,
     group: Group,
     outer: Vec<Group>,
-    /// Quantas letras ainda pular.
+    /// How many characters are still to be skipped.
     skip: usize,
-    /// Quantos bytes de uma figura ainda vêm.
+    /// How many bytes of a picture are still to come.
     raw: usize,
-    /// A primeira metade de uma letra que não coube num número só.
+    /// The first half of a character that did not fit in a single number.
     half: Option<u16>,
 }
 
@@ -88,13 +88,13 @@ impl Rich {
                 self.group = self.outer.pop().unwrap_or(self.group);
                 self.skip = 0;
             }
-            // As quebras do arquivo não são as do texto.
+            // The line breaks of the file are not those of the text.
             b'\r' | b'\n' => {}
             _ => self.letter(byte, out),
         }
     }
 
-    /// Uma letra no alfabeto antigo.
+    /// A character in the legacy encoding.
     fn letter(&mut self, byte: u8, out: &mut Vec<u8>) {
         if self.skip > 0 {
             self.skip -= 1;
@@ -111,7 +111,7 @@ impl Rich {
         }
     }
 
-    /// Mais um byte da marca. Devolve `false` se ela acabou antes dele, e ele ainda precisa ser lido.
+    /// One more byte of the control word. Returns `false` if it ended before this byte, which still needs to be read.
     fn mark(&mut self, byte: u8, out: &mut Vec<u8>) -> bool {
         let len = self.held.len();
         if self.held.first() == Some(&b'\'') {
@@ -135,7 +135,7 @@ impl Rich {
                 b'~' => self.say(b" ", out),
                 b'_' => self.say(b"-", out),
                 b'\r' | b'\n' => self.say(b"\n", out),
-                // O que vem depois só interessa a quem conhece a marca.
+                // What comes next only matters to whoever knows the control word.
                 b'*' => self.group.is_hidden = true,
                 _ => {}
             }
@@ -152,7 +152,7 @@ impl Rich {
         }
         self.is_mark = false;
         self.word(out);
-        // O espaço que fecha a marca é dela.
+        // The space that closes the control word belongs to it.
         byte == b' '
     }
 
@@ -179,7 +179,7 @@ impl Rich {
         }
     }
 
-    /// Metade de uma letra, ou uma inteira.
+    /// Half of a character, or a whole one.
     fn unit(&mut self, unit: u16, out: &mut Vec<u8>) {
         let first = self.half.take();
         if self.group.is_hidden {
@@ -204,33 +204,33 @@ mod tests {
             raw.chunks(size).for_each(|piece| rich.see(piece, &mut out));
             String::from_utf8(out).unwrap()
         };
-        // Onde os pedaços acabam não pode mudar nada.
+        // Where the pieces end must not change anything.
         let whole = read(raw.len().max(1));
         (1..5).for_each(|size| assert_eq!(read(size), whole));
         whole
     }
 
     #[test]
-    fn sobra_so_o_texto() {
+    fn only_the_text_is_left() {
         let raw = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Helvetica;}}{\*\generator Riched20;}
 Carta para a {\b diretoria} da empresa\par\tab Fim}";
         assert_eq!(text(raw), "Carta para a diretoria da empresa\n Fim");
     }
 
     #[test]
-    fn letras_de_fora_do_ingles() {
+    fn letters_from_outside_english() {
         assert_eq!(text(br"{\rtf1 a\'e7\'e3o \{sim\}}"), "ação {sim}");
-        // Depois de cada letra em Unicode vem a que os programas antigos mostrariam no lugar dela.
+        // After each Unicode character comes the one old programs would show in its place.
         assert_eq!(text(br"{\rtf1 a\u231?\u227?o}"), "ação");
         assert_eq!(text(br"{\rtf1\uc2 \u231\'63\'2co}"), "ço");
         assert_eq!(text(br"{\rtf1\uc0 \u-10180 \u-8447 !}"), "🌁!");
     }
 
     #[test]
-    fn figura_nao_e_texto() {
+    fn picture_is_not_text() {
         let raw = br"{\rtf1 antes{\pict\wmetafile8 0102abcd}{\bin5 }}}}}depois\par}";
         assert_eq!(text(raw), "antesdepois\n");
-        // Um arquivo quebrado não derruba a leitura.
+        // A broken file does not crash the reading.
         for odd in [
             &b"}}}}\\"[..],
             b"\\'z",

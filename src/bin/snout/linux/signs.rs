@@ -1,25 +1,25 @@
-//! Os símbolos e o ícone, desenhados aqui. No Windows eles vêm de uma fonte do sistema, que no Linux não existe.
+//! The symbols and the icon, drawn here. On Windows they come from a system font, which doesn't exist on Linux.
 //!
-//! Cada símbolo é uma linha de texto sobre uma folha de 16 por 16. As letras são as de um caminho de SVG, com três a mais: `C x y r` é um círculo, `A x y r de até` um pedaço dele, em graus, e `D x y r` um ponto cheio. Um `F` no fim preenche a figura.
+//! Each symbol is a line of text on a 16 by 16 sheet. The letters are those of an SVG path, with three more: `C x y r` is a circle, `A x y r from to` a piece of one, in degrees, and `D x y r` a solid dot. An `F` at the end fills the shape.
 
 use super::canvas::{Area, Canvas};
 use snout::design::{CHECK, DOT, DOWN, NEXT, SEARCH, STAR, STAR_FULL, UP, sign::*};
 
 const SIDE: f32 = 16.0;
-/// A grossura do traço, na mesma folha.
+/// The thickness of the stroke, on the same sheet.
 const INK: f32 = 1.1;
 
-/// O símbolo de um arquivo que não é de nenhum tipo conhecido. O Windows não tem um número para ele.
+/// The symbol of a file that isn't of any known type. Windows has no number for it.
 pub const FILE: u16 = 1;
-/// Os botões da nossa moldura.
+/// The buttons of our frame.
 pub const MOST: u16 = 2;
 pub const LESS: u16 = 3;
 pub const LEAST: u16 = 4;
-/// Uma pasta de fora. No Windows ela não aparece em menu nenhum.
+/// A folder left out. On Windows it doesn't show in any menu.
 pub const WITHOUT: u16 = 5;
-/// A pasta da pessoa, na árvore.
+/// The user's home folder, in the tree.
 pub const HOME: u16 = 6;
-/// Um globo, para a busca pelo navegador.
+/// A globe, for search through the browser.
 pub const WEB: u16 = 7;
 
 fn drawing(symbol: u16) -> &'static str {
@@ -209,7 +209,7 @@ enum Stroke {
 }
 
 impl Stroke {
-    /// A distância até o meio do traço, que tem `ink` de grossura. A de um ponto cheio desconta metade dela, para ele não crescer junto.
+    /// The distance to the middle of the stroke, which is `ink` thick. That of a solid dot takes off half of it, so the dot doesn't grow along with it.
     fn distance(&self, x: f32, y: f32, ink: f32) -> f32 {
         match *self {
             Self::Line(from, to) => {
@@ -239,7 +239,7 @@ impl Stroke {
     }
 }
 
-/// Os traços e, se a figura for cheia, as linhas dela.
+/// The strokes and, if the shape is filled, its lines.
 fn read(drawing: &str) -> (Vec<Stroke>, bool) {
     let mut words = drawing.split_ascii_whitespace();
     let (mut out, mut is_full) = (Vec::new(), false);
@@ -279,20 +279,20 @@ fn read(drawing: &str) -> (Vec<Stroke>, bool) {
     (out, is_full)
 }
 
-/// Desenha um símbolo no meio de `area`, com `side` de lado.
+/// Draws a symbol in the middle of `area`, `side` on a side.
 pub fn sign(canvas: &mut Canvas, area: Area, side: i32, symbol: u16, color: u32) {
-    // Um traço mais fino que um ponto da tela ficaria apagado.
+    // A stroke thinner than a screen pixel would look faded.
     let thick = (INK * side as f32 / SIDE).max(1.0);
     trace(canvas, area, side, symbol, color, (INK, thick));
 }
 
-/// O mesmo símbolo com o traço de `thick` pontos. Grande como uma miniatura, o de sempre pareceria feito a pincel.
+/// The same symbol with a stroke of `thick` pixels. As big as a thumbnail, the usual one would look painted with a brush.
 pub fn fine(canvas: &mut Canvas, area: Area, side: i32, symbol: u16, thick: i32, color: u32) {
     let ink = thick as f32 * SIDE / side as f32;
     trace(canvas, area, side, symbol, color, (ink, thick as f32));
 }
 
-/// `ink` é a grossura do traço na folha de 16 por 16, e `thick` na tela.
+/// `ink` is the thickness of the stroke on the 16 by 16 sheet, and `thick` on the screen.
 fn trace(
     canvas: &mut Canvas,
     area: Area,
@@ -324,11 +324,11 @@ fn trace(
     });
 }
 
-/// O ícone do Snout é o mesmo arquivo de que saem os outros tamanhos dele.
+/// Snout's icon is the same file its other sizes come from.
 const ICON: &str = include_str!("../../../../assets/snout.svg");
 const ICON_SIDE: f32 = 512.0;
 
-/// O focinho, com `side` de lado. Com uma cor só ele perde o fundo, que é como aparece numa lista vazia.
+/// The snout, `side` on a side. With a single color it loses the background, which is how it shows in an empty list.
 pub fn icon(canvas: &mut Canvas, (left, top): (i32, i32), side: i32, only: Option<u32>) {
     let scale = side as f32 / ICON_SIDE;
     let parts = ICON.split("<path ").skip(1);
@@ -343,7 +343,7 @@ pub fn icon(canvas: &mut Canvas, (left, top): (i32, i32), side: i32, only: Optio
         let color = u32::from_str_radix(color, 16).unwrap_or(0);
         let color = match only {
             None => color,
-            // O fundo e as bochechas são o que dá a cor.
+            // The background and the cheeks are what give it color.
             Some(_) if at < 2 => continue,
             Some(color) => color,
         };
@@ -355,7 +355,7 @@ pub fn icon(canvas: &mut Canvas, (left, top): (i32, i32), side: i32, only: Optio
     }
 }
 
-/// Um caminho de SVG só com `M`, `L`, `C` e `Z`, em linhas retas curtas o bastante para o tamanho em que ele vai aparecer.
+/// An SVG path with only `M`, `L`, `C` and `Z`, in straight lines short enough for the size at which it will show.
 fn outline(path: &str, side: i32) -> Vec<[(f32, f32); 2]> {
     let mut text = String::new();
     for c in path.chars() {
@@ -432,13 +432,13 @@ mod tests {
         dots
     }
 
-    /// Os que esta parte sabe desenhar.
+    /// The ones this part knows how to draw.
     pub fn known() -> impl Iterator<Item = u16> {
         (1..=u16::MAX).filter(|symbol| has(*symbol))
     }
 
     #[test]
-    fn todo_simbolo_cabe_na_folha_e_aparece() {
+    fn every_symbol_fits_the_sheet_and_shows() {
         assert!(known().count() > 40);
         for symbol in known() {
             for (side, margin) in [(16, 1), (24, 2), (32, 2)] {
@@ -452,7 +452,7 @@ mod tests {
                     let is_edge = x == 0 || y == 0 || x == whole - 1 || y == whole - 1;
                     assert!(
                         !is_edge || *dot == BACK,
-                        "{symbol:#x} passa da folha em {x} {y}"
+                        "{symbol:#x} goes past the sheet at {x} {y}"
                     );
                 }
             }
@@ -460,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn cada_simbolo_tem_um_desenho_so_dele() {
+    fn each_symbol_has_a_drawing_of_its_own() {
         let all: Vec<u16> = known().collect();
         for (at, symbol) in all.iter().enumerate() {
             let twin = all[at + 1..]
@@ -471,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn icone_sai_do_arquivo_com_as_quatro_partes() {
+    fn icon_comes_out_of_the_file_with_its_four_parts() {
         for side in [16, 32, 64] {
             let dots = drawn(side, |canvas| icon(canvas, (0, 0), side, None));
             let has = |color: u32| dots.contains(&(BACK | color));

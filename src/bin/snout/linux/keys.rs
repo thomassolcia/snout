@@ -1,4 +1,4 @@
-//! O teclado: o gerenciador de janelas manda o número da tecla e o desenho do teclado, e o xkbcommon diz que letra é.
+//! The keyboard: the window manager sends the key number and the keyboard layout, and xkbcommon says which letter it is.
 
 use super::screen::Board;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -59,7 +59,7 @@ unsafe extern "C" {
 }
 
 const EFFECTIVE: c_int = 1 << 3;
-/// Os acentos soltos e a tecla de compor.
+/// The dead keys and the compose key.
 const DEAD: std::ops::RangeInclusive<u32> = 0xFE50..=0xFE93;
 const COMPOSE: u32 = 0xFF20;
 
@@ -67,13 +67,13 @@ pub struct Keys {
     context: *mut c_void,
     keymap: *mut c_void,
     state: *mut c_void,
-    /// A tabela dos acentos ocupa memória, e só entra quando alguém aperta o primeiro.
+    /// The accent table takes memory, and is only loaded when someone presses the first one.
     accents: *mut c_void,
 }
 
-/// O sinal que uma tecla escreve, seja de que alfabeto for.
+/// The character a key types, from whatever alphabet.
 pub fn letter(sym: u32) -> Option<char> {
-    // SAFETY: a chamada só faz contas com o número.
+    // SAFETY: the call only does math on the number.
     let code = unsafe { xkb_keysym_to_utf32(sym) };
     char::from_u32(code).filter(|c| code != 0 && !c.is_control())
 }
@@ -84,11 +84,11 @@ pub struct Pressed {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
-    /// A tecla do Windows, que no Linux se chama Super.
+    /// The Windows key, which on Linux is called Super.
     pub logo: bool,
 }
 
-/// O desenho do teclado que veio num arquivo dividido com outros programas. A posição de leitura dele pode estar em qualquer lugar.
+/// The keyboard layout that came in a file shared with other programs. Its read position may be anywhere.
 fn read(file: OwnedFd, len: u32) -> Option<CString> {
     let mut raw = vec![0; len.min(16 << 20) as usize];
     File::from(file).read_exact_at(&mut raw, 0).ok()?;
@@ -99,7 +99,7 @@ fn read(file: OwnedFd, len: u32) -> Option<CString> {
 impl Keys {
     pub fn new() -> Self {
         Self {
-            // SAFETY: a chamada só recebe opções.
+            // SAFETY: the call only gets options.
             context: unsafe { xkb_context_new(0) },
             keymap: null_mut(),
             state: null_mut(),
@@ -108,7 +108,7 @@ impl Keys {
     }
 
     pub fn learn(&mut self, board: Board) {
-        // SAFETY: cada texto termina em zero e vive durante a chamada.
+        // SAFETY: each text is zero-terminated and lives during the call.
         let keymap = unsafe {
             match board {
                 Board::File(file, len) => {
@@ -117,7 +117,7 @@ impl Keys {
                 }
                 Board::Names(names) => {
                     let names = names.map(|name| CString::new(name).unwrap_or_default());
-                    // Um nome vazio quer dizer o de fábrica, e nas opções, nenhuma.
+                    // An empty name means the default one, and in the options, none.
                     let names = names.each_ref().map(|name| name.as_ptr());
                     xkb_keymap_new_from_names(self.context, &names, 0)
                 }
@@ -126,7 +126,7 @@ impl Keys {
         if keymap.is_null() {
             return;
         }
-        // SAFETY: o teclado de antes só é solto depois de o novo existir.
+        // SAFETY: the previous keyboard is only released after the new one exists.
         unsafe {
             xkb_state_unref(self.state);
             xkb_keymap_unref(self.keymap);
@@ -136,26 +136,26 @@ impl Keys {
 
     pub fn hold(&mut self, [depressed, latched, locked, group]: [u32; 4]) {
         if !self.state.is_null() {
-            // SAFETY: o estado existe.
+            // SAFETY: the state exists.
             unsafe {
                 xkb_state_update_mask(self.state, depressed, latched, locked, 0, 0, group);
             }
         }
     }
 
-    /// Se o Ctrl e o Shift estão apertados.
+    /// Whether Ctrl and Shift are pressed.
     pub fn held(&self) -> (bool, bool) {
         (self.is_on(c"Control"), self.is_on(c"Shift"))
     }
 
     fn is_on(&self, name: &CStr) -> bool {
-        // SAFETY: o estado existe, e o nome acaba em zero.
+        // SAFETY: the state exists, and the name ends in zero.
         !self.state.is_null()
             && unsafe { xkb_state_mod_name_is_active(self.state, name.as_ptr(), EFFECTIVE) } > 0
     }
 
     pub fn repeats(&self, key: u32) -> bool {
-        // SAFETY: o teclado existe.
+        // SAFETY: the keyboard exists.
         !self.keymap.is_null() && unsafe { xkb_keymap_key_repeats(self.keymap, key + 8) } != 0
     }
 
@@ -164,7 +164,7 @@ impl Keys {
             return None;
         }
         let mut out = [0u8; 64];
-        // SAFETY: o estado existe e cada texto recebe o tamanho do espaço. O número da tecla no X é o do Linux mais 8.
+        // SAFETY: the state exists and each text gets the size of the buffer. The key number in X is the Linux one plus 8.
         unsafe {
             let sym = xkb_state_key_get_one_sym(self.state, key + 8);
             let ((ctrl, shift), alt) = (self.held(), self.is_on(c"Mod1"));
@@ -182,7 +182,7 @@ impl Keys {
             if !self.accents.is_null() {
                 xkb_compose_state_feed(self.accents, sym);
                 match xkb_compose_state_get_status(self.accents) {
-                    // Falta a letra que vai levar o acento.
+                    // The letter that will take the accent is still missing.
                     1 => return None,
                     2 => {
                         len = xkb_compose_state_get_utf8(self.accents, out.as_mut_ptr(), 64);
@@ -216,20 +216,20 @@ impl Keys {
         }
     }
 
-    /// A letra que vale para um atalho. Num teclado grego ou russo ela vem do outro idioma que a pessoa tem.
+    /// The letter that counts for a shortcut. On a Greek or Russian keyboard it comes from the other language the user has.
     fn latin(&self, key: u32, sym: u32) -> u32 {
         const LATIN: std::ops::RangeInclusive<u32> = 0x20..=0x7E;
-        // Num atalho vale o número escrito na tecla, com Shift ou sem. Num teclado francês é o Shift que o escreve, e nos outros é ele que o troca por um sinal.
+        // In a shortcut what counts is the number written on the key, with Shift or without. On a French keyboard Shift is what types it, and on the others it is what swaps it for a symbol.
         if let Some(digit) = self.digit(key) {
             return digit;
         }
-        // As teclas que não são letras têm números altos, iguais em todo teclado.
+        // The keys that are not letters have high numbers, the same on every keyboard.
         if LATIN.contains(&sym) || (0xFE00..=0xFFFF).contains(&sym) {
             return sym;
         }
         for layout in 0..4 {
             let mut all = std::ptr::null();
-            // SAFETY: o teclado existe, e a lista tem o tamanho que a chamada devolve.
+            // SAFETY: the keyboard exists, and the list has the size the call returns.
             unsafe {
                 let count = xkb_keymap_key_get_syms_by_level(self.keymap, key, layout, 0, &mut all);
                 if count > 0 && LATIN.contains(&*all) {
@@ -242,7 +242,7 @@ impl Keys {
 
     fn digit(&self, key: u32) -> Option<u32> {
         const DIGITS: std::ops::RangeInclusive<u32> = 0x30..=0x39;
-        // SAFETY: o teclado e o estado existem, e a lista tem o tamanho que a chamada devolve.
+        // SAFETY: the keyboard and the state exist, and the list has the size the call returns.
         unsafe {
             let layout = xkb_state_key_get_layout(self.state, key);
             (0..2).find_map(|level| {

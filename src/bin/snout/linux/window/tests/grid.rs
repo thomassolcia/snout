@@ -1,4 +1,4 @@
-//! A grade de miniaturas.
+//! The thumbnail grid.
 
 use super::super::super::canvas::Area;
 use super::super::super::pictures::Pictures;
@@ -6,7 +6,7 @@ use super::super::super::png::tests::plain;
 use super::*;
 use crate::cells::Look;
 
-/// Uma grade com `total` itens.
+/// A grid with `total` items.
 fn grid(name: &str, total: u32) -> Stage {
     let mut stage = Stage::new(name, total);
     stage.with(key::BOTH, key::THREE);
@@ -20,7 +20,7 @@ fn columns(stage: &Stage) -> u32 {
 }
 
 #[test]
-fn numero_com_ctrl_e_shift_troca_o_jeito_e_sem_shift_o_filtro() {
+fn number_with_ctrl_shift_changes_view_without_shift_filter() {
     let mut stage = Stage::new("teclas-grade", 100);
     stage.with(key::BOTH, key::TWO);
     assert_eq!(
@@ -32,7 +32,7 @@ fn numero_com_ctrl_e_shift_troca_o_jeito_e_sem_shift_o_filtro() {
     stage.with(key::CTRL, key::TWO);
     assert_eq!(stage.window.settings.look, Look::Details);
     assert_eq!(stage.window.kind, Some(Kind::Folder));
-    // Num teclado francês o número só sai com Shift, e o atalho é o da mesma tecla.
+    // On a French keyboard the number only comes out with Shift, and the shortcut is that of the same key.
     let names = ["evdev", "pc105", "fr", "", ""].map(str::to_owned);
     stage.hear(News::Board(Board::Names(names)));
     stage.with(key::CTRL, key::THREE);
@@ -42,7 +42,7 @@ fn numero_com_ctrl_e_shift_troca_o_jeito_e_sem_shift_o_filtro() {
 }
 
 #[test]
-fn grade_nao_sai_do_lugar_dela() {
+fn grid_stays_in_its_place() {
     let mut stage = grid("medidas", 1000);
     for zoom in [120, 150, 240] {
         stage.hear(News::Zoom(zoom));
@@ -60,7 +60,7 @@ fn grade_nao_sai_do_lugar_dela() {
                 for (at, area) in &areas {
                     assert_eq!(area.meet(&across), *area, "{look:?} {at} a {zoom}");
                     let name = window.name_area(*at);
-                    assert_eq!(name.meet(area), name, "o nome de {at} sai da célula");
+                    assert_eq!(name.meet(area), name, "the name of {at} leaves the cell");
                     let over = areas.iter().filter(|(_, other)| other.meet(area).h > 0);
                     assert_eq!(over.filter(|(_, other)| other.meet(area).w > 0).count(), 1);
                 }
@@ -70,12 +70,12 @@ fn grade_nao_sai_do_lugar_dela() {
 }
 
 #[test]
-fn setas_andam_nas_fileiras_da_grade() {
+fn arrows_move_along_the_grid_rows() {
     let mut stage = grid("setas-grade", 1000);
     let columns = columns(&stage);
     assert!(columns > 3);
     let only = |stage: &Stage| stage.window.choice.now.items.only();
-    // Com o cursor no campo, as setas para os lados são do texto.
+    // With the caret in the field, the side arrows belong to the text.
     stage.key(key::DOWN);
     stage.key(key::RIGHT);
     assert_eq!(only(&stage), Some(0));
@@ -100,7 +100,7 @@ fn setas_andam_nas_fileiras_da_grade() {
 }
 
 #[test]
-fn clique_entre_dois_itens_nao_escolhe_nenhum() {
+fn click_between_two_items_selects_neither() {
     let mut stage = grid("clique-grade", 1000);
     let area = stage.window.item_area(columns(&stage) + 2);
     stage.click(area);
@@ -110,14 +110,14 @@ fn clique_entre_dois_itens_nao_escolhe_nenhum() {
     );
     stage.click(Area::new(area.right(), area.y, 2, 40));
     assert!(stage.window.choice.is_empty());
-    // Do lado direito sobra lugar, mas não há item ali.
+    // On the right side there is room left, but no item there.
     stage.fill(2);
     stage.click(stage.window.item_area(5));
     assert!(stage.window.choice.is_empty());
 }
 
 #[test]
-fn mudar_o_jeito_ou_o_tamanho_deixa_a_vista_onde_estava() {
+fn changing_view_or_size_keeps_the_view_where_it_was() {
     let mut stage = Stage::new("vista", 1000);
     let row = f64::from(stage.window.row());
     stage.window.top = 400.0 * row;
@@ -131,14 +131,14 @@ fn mudar_o_jeito_ou_o_tamanho_deixa_a_vista_onde_estava() {
     assert!(seen(&stage).contains(&400));
     stage.hear(News::Zoom(240));
     assert!(seen(&stage).contains(&400));
-    // O item em que o teclado está vem junto.
+    // The item the keyboard is on comes along.
     stage.window.choice.only_at(3);
     stage.window.run(Command::As(Look::Details));
     assert!(seen(&stage).contains(&3));
 }
 
 #[test]
-fn roda_com_ctrl_passa_do_maior_texto_para_a_grade_e_volta() {
+fn ctrl_wheel_goes_from_largest_text_to_grid_and_back() {
     let mut stage = Stage::new("roda-grade", 1000);
     stage.hear(News::Hold([4, 0, 0, 0]));
     let mut all = Vec::new();
@@ -160,7 +160,7 @@ fn roda_com_ctrl_passa_do_maior_texto_para_a_grade_e_volta() {
 }
 
 #[test]
-fn dica_aparece_quando_o_mouse_para_e_some_quando_ele_sai() {
+fn tooltip_shows_when_mouse_rests_and_hides_when_it_leaves() {
     let mut stage = grid("dica", 1000);
     let item = stage.window.item_area(1);
     stage.point(item);
@@ -171,12 +171,12 @@ fn dica_aparece_quando_o_mouse_para_e_some_quando_ele_sai() {
     stage.window.tick(false);
     assert!(stage.window.tip.unwrap().is_on && stage.window.is_dirty);
     assert!(stage.draw() != without);
-    // Andar um pouco no mesmo item não a tira.
+    // Moving a little on the same item doesn't remove it.
     stage.point(Area::new(item.x + 9, item.y + 9, 0, 0));
     assert!(stage.window.tip.unwrap().is_on);
     stage.point(Area::new(item.x, stage.window.places.foot.y + 4, 2, 2));
     assert!(stage.window.tip.is_none());
-    // Nos detalhes a pasta já está na lista.
+    // In the details view the folder is already in the list.
     stage.window.run(Command::As(Look::Details));
     stage.draw();
     stage.point(stage.row(2));
@@ -184,7 +184,7 @@ fn dica_aparece_quando_o_mouse_para_e_some_quando_ele_sai() {
 }
 
 #[test]
-fn dica_traz_o_que_a_grade_nao_mostra() {
+fn tooltip_brings_what_the_grid_does_not_show() {
     let row = Row {
         name: "praia.jpg".into(),
         folder: "/home/ana/fotos".into(),
@@ -202,7 +202,7 @@ fn dica_traz_o_que_a_grade_nao_mostra() {
 }
 
 #[test]
-fn nome_trocado_na_grade_fica_embaixo_da_miniatura() {
+fn renaming_in_the_grid_stays_below_the_thumbnail() {
     let mut stage = grid("nome-grade", 100);
     let row = stage.window.view.row(2).unwrap().clone();
     stage.window.choice.only_at(2);
@@ -216,21 +216,21 @@ fn nome_trocado_na_grade_fica_embaixo_da_miniatura() {
 }
 
 #[test]
-fn colunas_nao_mudam_com_a_grade_na_tela() {
+fn columns_do_not_change_with_the_grid_on_screen() {
     let mut stage = grid("colunas-grade", 10);
     assert!(!stage.window.state(Command::Show(2)).0);
     stage.window.run(Command::As(Look::Details));
     assert!(stage.window.state(Command::Show(2)).0);
 }
 
-/// Da pasta que todos os programas dividem até os pontos da tela.
+/// From the folder all programs share to the pixels on screen.
 #[test]
-fn miniatura_pronta_aparece_no_lugar_do_simbolo() {
+fn ready_thumbnail_appears_in_place_of_the_symbol() {
     let mut stage = Stage::new("miniatura", 0);
     let folder = std::env::temp_dir().join(format!("snout-grade-{}", std::process::id()));
     _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    // Uma miniatura é a miniatura dela mesma, e não precisa de ninguém que a faça.
+    // A thumbnail is the thumbnail of itself, and needs nobody to make it.
     std::fs::write(folder.join("a.png"), plain(300, 300, [1, 200, 3, 255])).unwrap();
     std::fs::write(folder.join("b.png"), "nada").unwrap();
     stage.window.pictures = Some(Arc::new(Pictures::at(folder.clone())));
@@ -254,7 +254,7 @@ fn miniatura_pronta_aparece_no_lugar_do_simbolo() {
         stage.hear(News::Pictured);
     }
     assert_eq!(has_green(&stage.draw()), 96 * 96);
-    // Fora da grade ninguém as usa, e com outra ampliação elas têm outro tamanho.
+    // Outside the grid nobody uses them, and at another scaling they have another size.
     stage.window.run(Command::As(Look::Details));
     assert!(stage.window.thumbs.is_none());
     std::fs::remove_dir_all(folder).unwrap();

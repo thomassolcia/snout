@@ -1,4 +1,4 @@
-//! Os programas instalados que abrem um arquivo. Cada um se descreve num arquivo `.desktop`, e o tipo de cada arquivo sai do nome dele, pela mesma lista que o gerenciador de arquivos usa.
+//! The installed programs that open a file. Each one describes itself in a `.desktop` file, and the type of each file comes from its name, by the same list the file manager uses.
 
 use super::makers::data_folders;
 use super::screen::link;
@@ -13,9 +13,9 @@ use std::process::Command;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Program {
     pub name: String,
-    /// O que abre este tipo de arquivo quando ninguém escolhe outro.
+    /// What opens this type of file when nobody chooses another.
     pub is_usual: bool,
-    /// Se ele diz que conhece o tipo do arquivo.
+    /// Whether it says it knows the type of the file.
     pub is_known: bool,
     exec: Vec<String>,
     icon: String,
@@ -24,7 +24,7 @@ pub struct Program {
     needs_terminal: bool,
 }
 
-/// Um grupo do arquivo, com o valor de cada chave.
+/// A group of the file, with the value of each key.
 fn group<'a>(text: &'a str, name: &str) -> HashMap<&'a str, &'a str> {
     let mut lines = text.lines().map(str::trim);
     let is_it = |line: &str| line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) == Some(name);
@@ -46,7 +46,7 @@ fn list(value: &str) -> impl Iterator<Item = &str> {
         .filter(|one| !one.is_empty())
 }
 
-/// Um texto de volta do jeito que o arquivo o escreve.
+/// A text back from the way the file writes it.
 fn plain(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut letters = value.chars();
@@ -68,7 +68,7 @@ fn plain(value: &str) -> String {
     out
 }
 
-/// O comando em palavras. Dentro das aspas, a barra guarda a letra que vem depois dela.
+/// The command in words. Inside quotes, the backslash keeps the character that comes after it.
 fn words(line: &str) -> Vec<String> {
     let (mut out, mut word) = (Vec::new(), None::<String>);
     let (mut is_in, mut letters) = (false, line.chars());
@@ -87,7 +87,7 @@ fn words(line: &str) -> Vec<String> {
     out
 }
 
-/// Os nomes do idioma da pessoa nestes arquivos, do mais exato para o mais geral: `pt_BR` e `pt`.
+/// The names of the user's language in these files, from the most exact to the most general: `pt_BR` and `pt`.
 fn languages() -> Vec<String> {
     let of = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
     let all = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(of);
@@ -100,16 +100,16 @@ fn languages() -> Vec<String> {
     out
 }
 
-/// O que os arquivos do sistema dizem dos tipos.
+/// What the system files say about types.
 #[derive(Default)]
 struct Kinds {
-    /// Do que mais vale para o que menos vale: o peso, o tipo e o padrão do nome.
+    /// From what counts most to what counts least: the weight, the type and the name pattern.
     globs: String,
     parents: String,
     aliases: String,
 }
 
-/// Se um nome segue um padrão com `*`, `?` e `[…]`.
+/// Whether a name follows a pattern with `*`, `?` and `[…]`.
 fn fits(name: &[u8], pattern: &[u8]) -> bool {
     match pattern {
         [] => name.is_empty(),
@@ -149,7 +149,7 @@ impl Kinds {
         }
     }
 
-    /// O tipo de um arquivo pelo nome. Vale o padrão de maior peso e, entre iguais, o mais comprido.
+    /// The type of a file by its name. The pattern with the greatest weight wins and, among equals, the longest.
     fn of(&self, name: &[u8]) -> Option<&str> {
         let small = name.to_ascii_lowercase();
         let mut best: Option<((u32, usize), &str)> = None;
@@ -177,7 +177,7 @@ impl Kinds {
         best.map(|(_, kind)| kind)
     }
 
-    /// O tipo e os mais gerais de que ele é um caso, na ordem: um `.svg` é também um XML, e um XML é um texto.
+    /// The type and the more general ones it is a case of, in order: an `.svg` is also XML, and XML is text.
     fn with_parents(&self, kind: &str) -> Vec<String> {
         let mut out = vec![kind.to_owned()];
         let mut at = 0;
@@ -199,7 +199,7 @@ impl Kinds {
         out
     }
 
-    /// Os outros nomes destes tipos. Um programa antigo pode dizer que abre `application/x-pdf`.
+    /// The other names of these types. An old program may say it opens `application/x-pdf`.
     fn with_aliases(&self, kinds: &[String]) -> HashSet<String> {
         let mut out: HashSet<String> = kinds.iter().cloned().collect();
         for (alias, kind) in self.aliases.lines().filter_map(|l| l.split_once(' ')) {
@@ -211,7 +211,7 @@ impl Kinds {
     }
 }
 
-/// O que as pessoas e o sistema decidiram sobre um tipo, do arquivo que mais vale para o que menos vale.
+/// What people and the system decided about a type, from the file that counts most to the one that counts least.
 struct Choices {
     usual: Vec<String>,
     added: HashSet<String>,
@@ -225,7 +225,7 @@ impl Choices {
             added: HashSet::new(),
             removed: HashSet::new(),
         };
-        // O tipo exato vale mais que o geral, em qualquer arquivo.
+        // The exact type counts more than the general one, in any file.
         for kind in kinds {
             for text in texts {
                 let of = |name| group(text, name).get(kind.as_str()).copied().unwrap_or("");
@@ -247,7 +247,7 @@ impl Choices {
     }
 }
 
-/// Os arquivos em que essas escolhas ficam. Um ambiente pode ter os dele, com o nome dele na frente.
+/// The files these choices are in. A desktop environment may have its own, with its name in front.
 fn choice_files(data: &[PathBuf]) -> Vec<PathBuf> {
     let of = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
     let own = of("XDG_CONFIG_HOME").map(PathBuf::from);
@@ -267,7 +267,7 @@ fn choice_files(data: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-/// Os arquivos `.desktop` de uma pasta e das de dentro, com o nome pelo qual o resto do sistema os conhece.
+/// The `.desktop` files of a folder and of those inside it, with the name by which the rest of the system knows them.
 fn entries(folder: &Path, before: &str, deep: u32, out: &mut Vec<(String, PathBuf)>) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let (path, name) = (entry.path(), entry.file_name());
@@ -281,7 +281,7 @@ fn entries(folder: &Path, before: &str, deep: u32, out: &mut Vec<(String, PathBu
 }
 
 impl Program {
-    /// Um programa que abre arquivos, ou nada. `kinds` são os tipos do arquivo, com os outros nomes deles.
+    /// A program that opens files, or nothing. `kinds` are the types of the file, with their other names.
     fn read(
         text: &str,
         place: &Path,
@@ -305,7 +305,7 @@ impl Program {
         let is_here = |name: &str| list(of(name)).any(|one| desktops.split(':').any(|d| d == one));
         let is_foreign = !of("OnlyShowIn").is_empty() && !is_here("OnlyShowIn");
         let is_hidden = of("NoDisplay") == "true" || is_foreign || is_here("NotShowIn");
-        // O que não aparece no menu de programas só interessa se foi feito para este tipo.
+        // What does not show in the application menu only matters if it was made for this type.
         if !is_known && (is_hidden || !takes_files) {
             return None;
         }
@@ -328,7 +328,7 @@ impl Program {
         })
     }
 
-    /// Cada palavra do comando com o arquivo no lugar das marcas.
+    /// Each word of the command with the file in place of the field codes.
     fn line(&self, path: &[u8]) -> Vec<OsString> {
         let mut out: Vec<OsString> = Vec::new();
         let mut has_file = false;
@@ -352,7 +352,7 @@ impl Program {
                     Some(b'c') => made.extend_from_slice(self.name.as_bytes()),
                     Some(b'k') => made.extend_from_slice(self.place.as_os_str().as_bytes()),
                     Some(b'%') => made.push(b'%'),
-                    // As outras marcas são antigas e não valem mais nada.
+                    // The other field codes are old and mean nothing anymore.
                     _ => continue,
                 }
                 is_only_code = false;
@@ -370,7 +370,7 @@ impl Program {
         out
     }
 
-    /// O comando pronto para abrir o arquivo. `terminal` é quem mostra os programas que só têm texto.
+    /// The command ready to open the file. `terminal` is what shows the programs that only have text.
     pub fn command(&self, path: &[u8], terminal: Option<(PathBuf, &str)>) -> Option<Command> {
         let mut line = self.line(path).into_iter();
         let mut command = match terminal.filter(|_| self.needs_terminal) {
@@ -397,14 +397,14 @@ fn is_there(name: &str) -> bool {
     super::actions::find(name).is_some()
 }
 
-/// O tipo de um arquivo que o nome não diz qual é: um texto, ou qualquer coisa.
+/// The type of a file whose name does not say which it is: text, or anything.
 fn kind_inside(path: &Path) -> &'static str {
     use std::io::Read;
     let mut start = Vec::new();
     let is_read = fs::File::open(path).and_then(|file| file.take(1024).read_to_end(&mut start));
     let is_text = |start: &[u8]| match str::from_utf8(start) {
         Ok(text) => !text.contains('\0'),
-        // A leitura pode ter partido a última letra.
+        // The read may have split the last character.
         Err(error) => error.error_len().is_none() && !start.contains(&0),
     };
     if is_read.is_ok() && is_text(&start) {
@@ -414,7 +414,7 @@ fn kind_inside(path: &Path) -> &'static str {
     }
 }
 
-/// Os que abrem este arquivo: primeiro o de sempre, depois os que conhecem o tipo dele, e então os outros, cada grupo pela ordem do nome.
+/// Those that open this file: first the usual one, then those that know its type, and then the others, each group in name order.
 pub fn find(path: &[u8]) -> Vec<Program> {
     let data = data_folders();
     let kinds = Kinds::read(&data);
@@ -444,7 +444,7 @@ fn sorted(
     let mut seen = HashSet::new();
     let mut all: Vec<(String, Program)> = Vec::new();
     for (id, path) in found {
-        // O da pessoa vem antes do que o sistema tem com o mesmo nome, e fica no lugar dele.
+        // The user's one comes before what the system has with the same name, and takes its place.
         if !seen.insert(id.clone()) {
             continue;
         }
@@ -452,7 +452,7 @@ fn sorted(
             continue;
         };
         let is_added = choices.added.contains(&id) || choices.usual.contains(&id);
-        // Quem a pessoa ligou a este tipo vale mesmo sem dizer que o conhece.
+        // One the user linked to this type counts even without saying it knows it.
         let program = Program::read(&text, &path, kinds, &languages);
         if let Some(mut program) = program {
             program.is_known |= is_added;
@@ -469,7 +469,7 @@ fn sorted(
     }
     let mut all: Vec<Program> = all.into_iter().map(|(_, program)| program).collect();
     all.sort_by_cached_key(|one| (!one.is_usual, !one.is_known, folded(one.name.as_bytes())));
-    // Há programas com dois arquivos iguais em tudo, um para o menu e outro para abrir.
+    // Some programs have two files equal in everything, one for the menu and another for opening.
     all.dedup_by(|a, b| a.name == b.name && a.exec == b.exec);
     all
 }
@@ -490,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn tipo_do_arquivo_sai_do_nome() {
+    fn file_type_comes_from_the_name() {
         let kinds = kinds();
         for (name, kind) in [
             ("a.tar.gz", Some("application/x-especial")),
@@ -499,7 +499,7 @@ mod tests {
             ("FOTO.SVG", Some("image/svg+xml")),
             ("libx.so.6", Some("application/x-sharedlib")),
             ("libx.so.x", None),
-            // Um padrão que faz questão das maiúsculas só vale com elas.
+            // A pattern that insists on capitals only matches with them.
             ("a.C", Some("text/x-c")),
             ("a.c", Some("text/x-csrc")),
             ("makefile.bak", None),
@@ -515,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn padrao_de_nome_e_entendido() {
+    fn name_pattern_is_understood() {
         for (name, pattern, is_it) in [
             ("a1", "a[0-9]", true),
             ("ax", "a[0-9]", false),
@@ -540,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn comando_leva_o_arquivo_no_lugar_da_marca() {
+    fn command_takes_the_file_in_place_of_the_field_code() {
         let line = |exec: &str| {
             let line = program(exec).line("/a b/ç.png".as_bytes());
             let line = line.into_iter().map(|word| word.into_string().unwrap());
@@ -555,7 +555,7 @@ mod tests {
             line("um --arquivo=%f %m -x"),
             ["um", "--arquivo=/a b/ç.png", "-x"]
         );
-        // Quem não diz onde vai o arquivo o recebe no fim.
+        // One that does not say where the file goes gets it at the end.
         assert_eq!(line("um 100%%"), ["um", "100%", "/a b/ç.png"]);
         assert_eq!(line("um %i %c %f")[1..4], ["--icon", "um", "Um só"]);
         let spaced = r#""/opt/Um Programa/um" "\\$x" %f"#;
@@ -563,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn programa_de_texto_abre_dentro_de_um_terminal() {
+    fn text_program_opens_inside_a_terminal() {
         let mut vi = program("vi %f");
         vi.needs_terminal = true;
         assert!(vi.command(b"/a", None).is_none());
@@ -586,7 +586,7 @@ mod tests {
     }
 
     #[test]
-    fn o_de_sempre_vem_primeiro_e_o_que_nao_abre_arquivos_nao_vem() {
+    fn usual_one_comes_first_and_non_openers_do_not_come() {
         let room = Room::new("programas");
         let put = |id: &str, more: &str| {
             let text = format!("[Desktop Entry]\nType=Application\n{more}\n");
@@ -638,13 +638,13 @@ mod tests {
     }
 
     #[test]
-    fn arquivo_sem_extensao_e_olhado_por_dentro() {
+    fn file_without_extension_is_looked_at_inside() {
         let room = Room::new("dentro");
         assert_eq!(kind_inside(&room.put("a", "olá\n")), "text/plain");
         let raw = room.put("b", "");
         fs::write(&raw, [0x7F, b'E', 0, 1]).unwrap();
         assert_eq!(kind_inside(&raw), "application/octet-stream");
-        // Uma letra partida no fim da leitura não faz o texto deixar de ser texto.
+        // A character split at the end of the read does not make the text stop being text.
         fs::write(&raw, "a".to_owned() + &"ç".repeat(600)).unwrap();
         assert_eq!(kind_inside(&raw), "text/plain");
         assert_eq!(kind_inside(Path::new("/nada")), "application/octet-stream");

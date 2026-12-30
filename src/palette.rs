@@ -1,4 +1,4 @@
-//! As cores do Snout, na versão escura e na clara, e a escolha entre elas. São as mesmas em todos os sistemas, e só muda a ordem em que cada um lê o vermelho, o verde e o azul.
+//! Snout's colors, in the dark and light versions, and the choice between them. They are the same on every system, and only the order in which each one reads red, green and blue changes.
 
 use crate::prefs;
 use std::io;
@@ -6,27 +6,27 @@ use std::io;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub is_dark: bool,
-    /// Alto contraste: quem escolhe as cores é a pessoa, e o Snout só obedece.
+    /// High contrast: the user chooses the colors, and Snout just obeys.
     pub is_system: bool,
     pub back: u32,
     pub field: u32,
     pub text: u32,
     pub muted: u32,
-    /// O texto do que está apagado.
+    /// The text of what is disabled.
     pub off: u32,
     pub line: u32,
     pub accent: u32,
-    /// Botão principal e o texto dele.
+    /// Main button and its text.
     pub button: u32,
     pub on_button: u32,
     pub pressed: u32,
-    /// Grifo do trecho buscado. É mais fraco que o destaque porque aparece em todas as linhas.
+    /// Highlight of the stretch searched for. It is weaker than the accent because it shows up on every row.
     pub mark: u32,
     pub on_mark: u32,
-    /// Texto marcado num campo.
+    /// Text selected in a field.
     pub select: u32,
     pub on_select: u32,
-    /// O fundo de uma linha sim, outra não, para quem escolheu assim.
+    /// The background of every other row, for whoever chose it that way.
     pub stripe: u32,
     pub hover: u32,
     pub chosen: u32,
@@ -34,7 +34,7 @@ pub struct Palette {
     pub muted_on_chosen: u32,
 }
 
-/// De `0xRRGGBB` para a ordem em que o sistema lê a cor. O Windows põe o azul na frente.
+/// From `0xRRGGBB` to the order in which the system reads the color. Windows puts blue first.
 pub const fn rgb(hex: u32) -> u32 {
     if cfg!(windows) {
         (hex & 0xFF) << 16 | hex & 0xFF00 | hex >> 16
@@ -91,10 +91,10 @@ pub const LIGHT: Palette = Palette {
     muted_on_chosen: rgb(0x655E52),
 };
 
-/// De onde vêm as cores. O alto contraste do sistema passa na frente de qualquer escolha.
+/// Where the colors come from. The system's high contrast overrides any choice.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Theme {
-    /// O que o sistema estiver usando, mesmo que mude com o Snout aberto.
+    /// Whatever the system is using, even if it changes while Snout is open.
     Windows,
     Light,
     Dark,

@@ -1,14 +1,14 @@
-//! As contas da grade de miniaturas, iguais no Windows e no Linux.
+//! The math of the thumbnail grid, the same on Windows and Linux.
 
 use snout::design::{SMALL, TIGHT};
 #[cfg(windows)]
 use std::ops::Range;
 
-/// Folga em volta do que há na célula, e entre uma célula e outra.
+/// Padding around what is in the cell, and between one cell and another.
 pub const INSIDE: i32 = SMALL;
 pub const BETWEEN: i32 = TIGHT;
 
-/// Como a lista mostra os itens.
+/// How the list shows the items.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Look {
     #[default]
@@ -18,7 +18,7 @@ pub enum Look {
     Huge,
 }
 
-/// O lado da miniatura e o do ícone de quem não tem uma, em pixels deste monitor.
+/// The side of the thumbnail and that of the icon for items without one, in this monitor's pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sides {
     pub picture: i32,
@@ -32,7 +32,7 @@ impl Look {
         self != Self::Details
     }
 
-    /// O lado da miniatura e o do ícone, a 100%.
+    /// The side of the thumbnail and of the icon, at 100%.
     pub fn sides(self) -> Sides {
         let (picture, icon) = match self {
             Self::Details | Self::Medium => (96, 64),
@@ -42,7 +42,7 @@ impl Look {
         Sides { picture, icon }
     }
 
-    /// O tamanho vizinho, para a roda do mouse.
+    /// The neighboring size, for the mouse wheel.
     pub fn next(self, is_larger: bool) -> Self {
         let at = self as usize;
         let to = if is_larger {
@@ -54,21 +54,21 @@ impl Look {
     }
 }
 
-/// As medidas da grade, em pixels deste monitor.
+/// The measures of the grid, in this monitor's pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cells {
     pub columns: u32,
-    /// De um item ao seguinte, na linha e na coluna.
+    /// From one item to the next, in the row and in the column.
     pub wide: i32,
     pub tall: i32,
-    /// A altura do que se vê de um item. O resto até `tall` é intervalo.
+    /// The height of what is seen of an item. The rest up to `tall` is spacing.
     pub body: i32,
     pub picture: i32,
     pub line: i32,
 }
 
 impl Cells {
-    /// `room` é a largura da lista, e `line` a altura de uma linha de texto. As colunas dividem entre si o que sobra dos lados.
+    /// `room` is the width of the list, and `line` the height of a line of text. The columns share what is left over on the sides.
     pub fn new(sides: Sides, room: i32, line: i32, scale: impl Fn(i32) -> i32) -> Self {
         let least = sides.picture + scale(INSIDE + BETWEEN) * 2;
         let columns = (room / least).max(1);
@@ -83,7 +83,7 @@ impl Cells {
         }
     }
 
-    /// Os itens que aparecem com a lista rolada até `top`. No Linux a rolagem passa do que cabe num `i32`, e quem faz esta conta e a de baixo é o `linux/roll.rs`.
+    /// The items that show with the list scrolled to `top`. On Linux the scrolling goes past what fits in an `i32`, and `linux/roll.rs` is what does this math and the one below.
     #[cfg(windows)]
     pub fn visible(&self, top: i32, tall: i32, total: u32) -> Range<u32> {
         let row = |y: i32| (y.max(0) / self.tall) as u32;
@@ -91,7 +91,7 @@ impl Cells {
         row(top).saturating_mul(self.columns).min(total)..end.min(total)
     }
 
-    /// Quantos itens passam em uma página, sem perder a fileira de vista.
+    /// How many items go by in one page, without losing sight of the row.
     #[cfg(windows)]
     pub fn page(&self, tall: i32) -> u32 {
         (tall / self.tall).max(1) as u32 * self.columns
@@ -103,20 +103,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn colunas_dividem_a_largura_e_nunca_somem() {
+    fn columns_share_the_width_and_never_disappear() {
         let sides = Look::Medium.sides();
         for room in [0, 50, 120, 383, 1084, 2543] {
             let cells = Cells::new(sides, room, 15, |n| n);
             assert!(cells.columns >= 1);
             let used = cells.columns as i32 * cells.wide;
             assert!(used <= room.max(cells.wide), "{room}: {used}");
-            // O controle do Windows refaz esta divisão, e tem de chegar ao mesmo número de colunas.
+            // The Windows control redoes this division, and has to reach the same number of columns.
             assert_eq!((room / cells.wide).max(1), cells.columns as i32, "{room}");
         }
     }
 
     #[test]
-    fn roda_do_mouse_para_nas_pontas() {
+    fn mouse_wheel_stops_at_the_ends() {
         assert_eq!(Look::Details.next(false), Look::Details);
         assert_eq!(Look::Details.next(true), Look::Medium);
         assert_eq!(Look::Large.next(true), Look::Huge);

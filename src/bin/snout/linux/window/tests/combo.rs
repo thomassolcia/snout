@@ -1,4 +1,4 @@
-//! A escolha da tecla que abre o Snout de qualquer lugar.
+//! The choice of the key that opens Snout from anywhere.
 
 use super::super::super::outside::{Outcome, Outside, Report, Swap};
 use super::*;
@@ -43,7 +43,7 @@ fn done(key: Outcome) -> Report {
 }
 
 #[test]
-fn combinacao_apertada_na_tela_e_a_escolhida() {
+fn combination_pressed_in_the_dialog_is_the_chosen_one() {
     let t = text();
     let mut stage = Stage::new("combo-escolhida", 3);
     stage.window.run(Command::HotKey);
@@ -51,7 +51,7 @@ fn combinacao_apertada_na_tela_e_a_escolhida() {
     assert_eq!(shown(&stage), t.key_none);
     assert!(notes(&stage).starts_with(t.key_hint));
     stage.wishes();
-    // As teclas que só acompanham as outras ainda não dizem nada.
+    // The keys that only accompany the others don't say anything yet.
     stage.key(LOGO);
     assert!(notes(&stage).starts_with(t.key_hint));
     hold(&mut stage, CTRL_ALT, S);
@@ -60,7 +60,7 @@ fn combinacao_apertada_na_tela_e_a_escolhida() {
     };
     assert_eq!(combo.short("Space"), "Ctrl+Alt+S");
     assert_eq!(shown(&stage), "Ctrl + Alt + S");
-    // Com o Shift a letra chega maiúscula, e a tecla é a mesma.
+    // With Shift the letter arrives in uppercase, and the key is the same.
     hold(&mut stage, SUPER | 1, S);
     let Swap::Key(Some(combo)) = swaps(&mut stage)[0] else {
         panic!()
@@ -69,7 +69,7 @@ fn combinacao_apertada_na_tela_e_a_escolhida() {
 }
 
 #[test]
-fn combinacao_que_nao_serve_diz_por_que_e_nao_troca_nada() {
+fn unfit_combination_says_why_and_changes_nothing() {
     let t = text();
     let mut stage = Stage::new("combo-recusada", 3);
     stage.window.run(Command::HotKey);
@@ -86,7 +86,7 @@ fn combinacao_que_nao_serve_diz_por_que_e_nao_troca_nada() {
     assert!(notes(&stage).starts_with(t.key_wrong));
     assert!(swaps(&mut stage).is_empty());
     assert_eq!(shown(&stage), t.key_none);
-    // O Esc e o Tab sozinhos continuam sendo da tela.
+    // Esc and Tab alone still belong to the dialog.
     stage.key(TAB);
     assert!(stage.window.panel.is_some());
     stage.key(key::ESC);
@@ -94,7 +94,7 @@ fn combinacao_que_nao_serve_diz_por_que_e_nao_troca_nada() {
 }
 
 #[test]
-fn resposta_do_ambiente_aparece_mesmo_com_a_tela_fechada() {
+fn desktop_answer_shows_even_with_the_dialog_closed() {
     let t = text();
     let mut stage = Stage::new("combo-resposta", 3);
     stage.window.run(Command::HotKey);
@@ -108,12 +108,12 @@ fn resposta_do_ambiente_aparece_mesmo_com_a_tela_fechada() {
     stage.window.panel = None;
     stage.hear(News::Outside(swap, done(Outcome::Taken)));
     assert_eq!(notes(&stage), taken);
-    // Sem tecla nenhuma, não há processo de que falar.
+    // With no key at all, there is no process to talk about.
     stage.window.panel = None;
     stage.window.run(Command::HotKey);
     stage.hear(News::Outside(swap, done(Outcome::Lost)));
     assert_eq!(notes(&stage), t.key_lost);
-    // A que deu certo só aparece para quem ainda está na tela.
+    // One that worked only shows to whoever is still on the dialog.
     stage.window.panel = None;
     stage.hear(News::Outside(swap, done(Outcome::Done)));
     assert!(stage.window.panel.is_none());
@@ -125,7 +125,7 @@ fn resposta_do_ambiente_aparece_mesmo_com_a_tela_fechada() {
     stage.window.run(Command::HotKey);
     stage.draw();
     assert_eq!(shown(&stage), "Ctrl + Alt + S");
-    // E dá para ficar sem nenhuma, pelo botão.
+    // And it is possible to have none, through the button.
     stage.key(TAB);
     stage.key(key::ENTER);
     assert_eq!(swaps(&mut stage), [Swap::Key(None)]);
@@ -133,7 +133,7 @@ fn resposta_do_ambiente_aparece_mesmo_com_a_tela_fechada() {
 }
 
 #[test]
-fn icone_liga_pelo_menu_e_avisa_quando_nao_ha_onde_aparecer() {
+fn icon_turns_on_from_the_menu_and_warns_when_it_cannot_show() {
     let mut stage = Stage::new("combo-icone", 3);
     assert_eq!(
         stage.window.state(Command::Taste(Taste::Icon)),
@@ -164,7 +164,7 @@ fn icone_liga_pelo_menu_e_avisa_quando_nao_ha_onde_aparecer() {
 }
 
 #[test]
-fn chamado_de_fora_poe_a_janela_na_frente_sem_menu_nenhum() {
+fn call_from_outside_brings_the_window_forward_with_no_menu() {
     use super::super::super::desk::Told;
     use super::super::super::wait::Called;
     let mut stage = Stage::new("combo-chamado", 3);
@@ -190,12 +190,12 @@ fn chamado_de_fora_poe_a_janela_na_frente_sem_menu_nenhum() {
     assert!(stage.window.menus.is_empty());
     assert_eq!(rises(&mut stage), [Some("abc".to_owned())]);
     assert!(stage.window.rest().is_some_and(|rest| rest <= RISE));
-    // O ambiente que atendeu a senha não precisa de mais nada.
+    // A desktop that honored the pass needs nothing else.
     stage.hear(state(true));
     late();
     stage.window.tick(false);
     assert!(rises(&mut stage).is_empty());
-    // O que só marcou a janela como urgente, sim.
+    // One that only marked the window as urgent does.
     stage.hear(state(false));
     stage.window.hear(rise());
     rises(&mut stage);
@@ -204,7 +204,7 @@ fn chamado_de_fora_poe_a_janela_na_frente_sem_menu_nenhum() {
     assert_eq!(rises(&mut stage), [None]);
     stage.window.tick(false);
     assert!(rises(&mut stage).is_empty());
-    // Quem já está na frente não é refeita à toa.
+    // A window that is already in front isn't remade for nothing.
     stage.hear(state(true));
     stage.window.hear(rise());
     late();

@@ -1,4 +1,4 @@
-//! As linhas escolhidas como texto, do jeito que uma planilha cola: uma coluna em cada tabulação.
+//! The selected rows as text, the way a spreadsheet pastes it: one column at each tab character.
 
 use super::{App, Column};
 use crate::actions;
@@ -9,7 +9,7 @@ impl App {
     pub fn copy_table(&self, rows: &[Row]) -> io::Result<()> {
         let extras = self.extras.borrow();
         let titles: Vec<String> = extras.iter().map(|e| e.title().to_owned()).collect();
-        // Uma coluna que só foi lida em parte sairia com buracos, como se o arquivo não tivesse aquele dado.
+        // A column that was only partly read would come out with holes, as if the file didn't have that data.
         let texts: Option<Vec<_>> = rows.iter().map(|row| self.gather.known(row)).collect();
         let texts = texts.filter(|_| !titles.is_empty());
         let extras = texts.as_deref().map(|texts| (&titles[..], texts));
@@ -18,7 +18,7 @@ impl App {
     }
 }
 
-/// Um nome pode ter letras que o Rust não aceita em `String`, então tudo anda em bytes.
+/// A name can have characters that Rust doesn't accept in a `String`, so everything travels as bytes.
 fn table(columns: &[Column], rows: &[Row], extras: Option<(&[String], &[Vec<String>])>) -> Vec<u8> {
     let cell = |column: &Column, row: &Row| match column {
         Column::Name => row.name.clone(),
@@ -53,7 +53,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn linhas_saem_com_as_colunas_da_lista() {
+    fn rows_come_out_with_the_columns_of_the_list() {
         let row = |name: &str| Row {
             name: name.into(),
             folder: r"C:\fotos".into(),
@@ -70,7 +70,7 @@ mod tests {
             format!("{head}\r\npraia sul.jpg\tC:\\fotos\t512 B\r\nb.jpg\tC:\\fotos\t512 B")
         );
         let titles = ["Largura".to_owned(), "Altura".to_owned()];
-        // Quem não tem propriedade nenhuma vem com a lista vazia.
+        // Whatever has no property at all comes with an empty list.
         let texts = [vec!["1920".to_owned(), "1080".to_owned()], Vec::new()];
         let all = text(Some((&titles, &texts)));
         let lines: Vec<_> = all.lines().collect();

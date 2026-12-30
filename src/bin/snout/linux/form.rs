@@ -1,4 +1,4 @@
-//! O que há numa tela em que se escreve, marca ou escolhe: a pasta de destino, os nomes novos, as datas. Quem a desenha é o `panel.rs`, e o que cada uma faz está em `window/forms.rs`.
+//! What there is on a screen where something is typed, checked or chosen: the destination folder, the new names, the dates. `panel.rs` draws it, and what each one does is in `window/forms.rs`.
 
 use super::desk::Errand;
 use super::field::Field;
@@ -13,9 +13,9 @@ use std::ops::Range;
 pub struct Input {
     pub title: &'static str,
     pub field: Field,
-    /// Um botão ao lado do campo.
+    /// A button beside the field.
     pub side: Option<(&'static str, Answer)>,
-    /// A largura dele, se não for a da tela.
+    /// Its width, if not that of the screen.
     pub wide: Option<i32>,
 }
 
@@ -34,7 +34,7 @@ impl Input {
 pub struct Check {
     pub label: String,
     pub is_on: bool,
-    /// Se ele depende de outra coisa que falta, e por isso não muda agora.
+    /// Whether it depends on something else that is missing, and so does not change now.
     pub is_off: bool,
 }
 
@@ -48,55 +48,55 @@ impl Check {
     }
 }
 
-/// O que a segunda metade de uma linha é da primeira.
+/// What the second half of a line is to the first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum State {
-    /// Uma explicação.
+    /// An explanation.
     #[default]
     About,
-    /// O nome que ela vai ter.
+    /// The name it will have.
     Next,
-    /// O mesmo nome.
+    /// The same name.
     Same,
-    /// Um nome que não vale, e por quê.
+    /// A name that is not valid, and why.
     Wrong(String),
 }
 
-/// Uma linha da lista: o que ela é e, na outra metade, o que se sabe dela.
+/// A line of the list: what it is and, in the other half, what is known about it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
     pub name: String,
     pub more: String,
     pub state: State,
-    /// Nas pontas da linha, na lista do que mudou por último: o que houve e quando.
+    /// At the ends of the line, in the list of what changed last: what happened and when.
     pub edges: Option<(&'static str, String)>,
-    /// O sistema de arquivos de um disco e como ele está, na ponta direita.
+    /// The file system of a disk and how it is doing, at the right end.
     pub ends: Option<(String, &'static str)>,
-    /// Se ela fica apagada, como um disco que saiu da busca.
+    /// Whether it is dimmed, like a disk that left the search.
     pub is_faint: bool,
-    /// O atalho de um comando, na ponta direita, e se foi a pessoa que o escolheu.
+    /// The shortcut of a command, at the right end, and whether the user was the one who chose it.
     pub key: Option<String>,
     pub is_own: bool,
-    /// Se está marcada, nas listas em que cada linha é uma caixa.
+    /// Whether it is checked, in the lists where each line is a checkbox.
     pub check: Option<bool>,
-    /// O símbolo da frente, e se a linha é de uma que está acima dela.
+    /// The symbol in front, and whether the line belongs to one above it.
     pub sign: u16,
     pub is_inside: bool,
-    /// O que um leitor de tela diz, onde o nome sozinho não basta.
+    /// What a screen reader says, where the name alone is not enough.
     pub spoken: Option<String>,
 }
 
 #[derive(Default)]
 pub struct List {
     pub items: Vec<Item>,
-    /// A escolhida, nas telas em que se escolhe uma.
+    /// The chosen one, on the screens where one is chosen.
     pub at: Option<usize>,
     pub can_choose: bool,
-    /// Os botões ao lado dela, de cima para baixo.
+    /// The buttons beside it, from top to bottom.
     pub beside: Vec<(&'static str, Answer)>,
-    /// O que aparece no lugar dela quando está vazia.
+    /// What appears in its place when it is empty.
     pub empty: &'static str,
-    /// A primeira que aparece e quantas cabem.
+    /// The first one shown and how many fit.
     pub top: usize,
     pub room: usize,
 }
@@ -107,14 +107,14 @@ impl List {
         self.top = self.top.saturating_add_signed(by).min(last);
     }
 
-    /// Aponta outra linha, sem sair da lista, e rola até ela aparecer.
+    /// Points at another line, without leaving the list, and scrolls until it shows.
     pub fn point(&mut self, to: usize) {
         let Some(last) = self.items.len().checked_sub(1) else {
             return self.at = None;
         };
         let to = to.min(last);
         self.at = self.can_choose.then_some(to);
-        // Antes de a tela ser montada ainda não se sabe quantas cabem.
+        // Before the screen is laid out it is not yet known how many fit.
         self.top = self
             .top
             .clamp((to + 1).saturating_sub(self.room.max(1)), to);
@@ -129,7 +129,7 @@ impl List {
         }
     }
 
-    /// Troca o que há nela, com a mesma linha apontada se ela ainda existir.
+    /// Replaces what is in it, with the same line pointed at if it still exists.
     pub fn fill(&mut self, items: Vec<Item>) {
         self.items = items;
         self.roll(0);
@@ -140,29 +140,29 @@ impl List {
     }
 }
 
-/// O que vem depois do título, de cima para baixo.
+/// What comes after the title, from top to bottom.
 pub enum Part {
     Line(String),
-    /// O mesmo, em segundo plano.
+    /// The same, in the background.
     Note(String),
     Input(usize),
-    /// Dois campos, um ao lado do outro.
+    /// Two fields, side by side.
     Pair(usize, usize),
-    /// Duas caixas, lado a lado se couberem.
+    /// Two checkboxes, side by side if they fit.
     Checks(usize, usize),
     Check(usize),
     List,
-    /// O campo que recebe uma combinação de teclas, com o nome de quem ela é.
+    /// The field that receives a shortcut, with the name of whose it is.
     Catch,
     News,
 }
 
-/// As Opções: uma folha por parte, e uma só à mostra.
+/// The Options: one page per part, and only one shown.
 #[derive(Default)]
 pub struct Sheets {
     pub at: usize,
     pub all: Vec<Sheet>,
-    /// O comando de cada caixa e de cada bolinha, na ordem de `Form::checks`.
+    /// The command of each checkbox and radio button, in the order of `Form::checks`.
     pub commands: Vec<Command>,
 }
 
@@ -171,12 +171,12 @@ pub struct Sheet {
     pub blocks: Vec<Block>,
 }
 
-/// Um pedaço de uma folha, com o título dele e quais das caixas são suas.
+/// A piece of a page, with its title and which checkboxes are its own.
 pub enum Block {
     Boxes(String, Range<usize>),
-    /// Uma escolha entre várias.
+    /// A choice among several.
     Choice(String, Range<usize>),
-    /// O que tem uma tela só para si.
+    /// What has a screen of its own.
     Another {
         title: String,
         line: String,
@@ -193,41 +193,41 @@ impl Block {
     }
 }
 
-/// Para que é a tela.
+/// What the screen is for.
 pub enum Purpose {
-    /// Uma pasta, escrita à mão onde o sistema não tem quem pergunte.
+    /// A folder, typed by hand where the system has nobody to ask for it.
     Into(Errand),
-    /// Um programa para abrir um arquivo, dos que há no computador.
+    /// A program to open a file with, among those on the computer.
     With {
         path: Vec<u8>,
         all: Vec<Program>,
     },
-    /// As datas, com o que estava escrito quando a tela abriu.
+    /// The dates, with what was written when the screen opened.
     Dates {
         rows: Vec<Row>,
         before: [String; 2],
     },
-    /// Os nomes de vários itens. `is_read` diz se deu para entender o que está escrito.
+    /// The names of several items. `is_read` says whether what is written could be understood.
     Many {
         rows: Vec<Row>,
         is_read: bool,
     },
-    /// As pastas fora da busca, com o caminho inteiro de cada uma.
+    /// The folders left out of the search, with the full path of each one.
     Without(Vec<String>),
-    /// O que mudou por último, e as palavras da última pergunta feita ao serviço.
+    /// What changed last, and the words of the last question asked of the service.
     Latest {
         news: Vec<News>,
         words: String,
     },
-    /// As teclas dos comandos.
+    /// The shortcuts of the commands.
     Shortcuts(Board),
-    /// As colunas com o que cada arquivo diz de si.
+    /// The columns with what each file says about itself.
     Columns(Chooser),
-    /// Os favoritos, com o nome, a ordem e a pasta de cada um.
+    /// The favorites, with the name, order and folder of each one.
     Organize(Shown),
-    /// Os discos do índice.
+    /// The disks of the index.
     Drives(Disks),
-    /// A busca pelo navegador.
+    /// Search through the browser.
     Web(Site),
     Options(Sheets),
 }
@@ -240,11 +240,11 @@ pub struct Form {
     pub inputs: Vec<Input>,
     pub checks: Vec<Check>,
     pub list: List,
-    /// O que há para dizer sobre o que está escrito, e se é um problema.
+    /// What there is to say about what is written, and whether it is a problem.
     pub news: (String, bool),
-    /// Se já dá para apertar o botão principal.
+    /// Whether the main button can be pressed yet.
     pub can: bool,
-    /// Da direita para a esquerda, a partir do principal.
+    /// From right to left, starting with the main one.
     pub buttons: Vec<(String, Answer)>,
 }
 
@@ -273,7 +273,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lista_rola_ate_a_linha_apontada() {
+    fn list_scrolls_to_the_pointed_line() {
         let mut list = List {
             can_choose: true,
             room: 4,
@@ -295,7 +295,7 @@ mod tests {
         assert_eq!((list.at, list.top), (Some(1), 0));
         list.fill(Vec::new());
         assert_eq!((list.at, list.top), (None, 0));
-        // Onde não se escolhe nada, as setas só rolam.
+        // Where nothing is chosen, the arrows only scroll.
         list.can_choose = false;
         list.fill(vec![Item::default(); 10]);
         list.step(3);

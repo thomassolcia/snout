@@ -1,11 +1,11 @@
-//! O que cada tecla faz, conforme o lugar em que o teclado está.
+//! What each key does, according to where the keyboard is.
 
 use super::*;
 
 pub(super) use super::super::strokes::sym;
 use super::super::strokes::{Stroke, common};
 
-/// A combinação escrita como nos menus.
+/// The combination written as in the menus.
 pub(super) fn spelled(key: &Pressed) -> String {
     Stroke::of(key).map_or_else(String::new, Stroke::short)
 }
@@ -23,7 +23,7 @@ impl Window {
         };
         self.is_dirty = true;
         self.tip = None;
-        // Um menu pode ter saído de uma tela, e fica por cima dela.
+        // A menu may have come out of a dialog, and it stays on top of it.
         if !self.menus.is_empty() {
             self.key_in_menu(&pressed);
         } else if self.panel.is_some() {
@@ -67,7 +67,7 @@ impl Window {
         }
     }
 
-    /// O próximo título da barra, dando a volta.
+    /// The next title of the bar, wrapping around.
     pub(super) fn beside(at: usize, is_right: bool) -> usize {
         let count = menu::BAR.len();
         if is_right {
@@ -129,7 +129,7 @@ impl Window {
         }
     }
 
-    /// O teclado está num título da barra, ainda sem menu aberto.
+    /// The keyboard is on a title of the bar, with no menu open yet.
     pub(super) fn key_in_bar(&mut self, key: &Pressed) {
         let Some(at) = self.title_at else { return };
         self.has_menu_keys = true;
@@ -151,7 +151,7 @@ impl Window {
         }
     }
 
-    /// Abre o menu da barra que tem esta letra.
+    /// Opens the menu of the bar that has this letter.
     pub(super) fn open_by_letter(&mut self, sym: u32) -> bool {
         let letter = char::from_u32(sym).and_then(|c| c.to_lowercase().next());
         let has = |title: &str| {
@@ -169,13 +169,13 @@ impl Window {
 
     pub(super) fn key_in_window(&mut self, key: &Pressed) {
         let rows = self.places.list.h / self.places.flow.high.max(1);
-        // Nos detalhes uma linha da página anterior continua à vista. Na grade, com poucas fileiras, isso seria metade do caminho.
+        // In the details view one line of the previous page stays in view. In the grid, with few rows, that would be half the way.
         let page = i64::from(if self.is_grid() { rows } else { rows - 1 }.max(1));
         let is_in_list = self.focus == Focus::List;
         if self.key_in_hints(key) {
             return;
         }
-        // Uma tecla que a pessoa deu a um comando vem antes do que ela faria sozinha. As que são da janela e as de escrever nunca são de um.
+        // A key the user gave a command comes before what it would do on its own. Those of the window and the typing ones never belong to a command.
         if let Some(command) = self.command_in_window(key) {
             return self.run(command);
         }
@@ -216,7 +216,7 @@ impl Window {
         if self.key_in_field(key) {
             return;
         }
-        // Nos filtros não há o que marcar, e quem aperta isto quer o que está escrito.
+        // In the filters there is nothing to select, and whoever presses this wants what is typed.
         if spelled(key) == "Ctrl+A" && !is_in_list {
             return self.edit(Typing::All);
         }
@@ -232,7 +232,7 @@ impl Window {
         }
     }
 
-    /// O comando desta tecla, se ela não for do texto que está em foco.
+    /// The command of this key, if it doesn't belong to the text in focus.
     fn command_in_window(&self, key: &Pressed) -> Option<Command> {
         let stroke = Stroke::of(key)?;
         let command = self.strokes.command_of(stroke)?;
@@ -244,18 +244,18 @@ impl Window {
         if !is_in_list && stroke.is_text(has_mark, false) {
             return None;
         }
-        // Excluir só vale com o teclado na lista. Nos filtros, uma tecla distraída apagaria um arquivo.
+        // Deleting only works with the keyboard on the list. In the filters, a stray key would erase a file.
         let is_risky = matches!(command, Command::Act(Action::Delete | Action::Erase));
-        // Na árvore elas falariam do que está escolhido na lista, e não da pasta marcada ali.
+        // In the tree they would be about what is selected in the list, not about the folder marked there.
         if self.focus == Focus::Folders && matches!(command, Command::Act(_)) {
             return None;
         }
-        // As ações dizem sozinhas por que não dá, e o resto apagado no menu também fica apagado aqui.
+        // The actions say by themselves why they can't run, and the rest that is grayed out in the menu is also disabled here.
         let can = matches!(command, Command::Act(_)) || self.state(command).0;
         (can && self.has(command) && (is_in_list || !is_risky)).then_some(command)
     }
 
-    /// As teclas de quem está escrevendo. Escrever leva para o campo, de onde quer que se esteja.
+    /// The keys of whoever is typing. Typing leads to the field, from wherever you are.
     pub(super) fn key_in_field(&mut self, key: &Pressed) -> bool {
         if !key.text.is_empty() && !(key.sym == sym::SPACE && self.focus == Focus::List) {
             self.focus = Focus::Field;
@@ -264,12 +264,12 @@ impl Window {
             self.wrote();
             return true;
         }
-        // Apagar também é digitar, e o que ficou pode ser o começo de outra busca.
+        // Deleting is typing too, and what is left may be the start of another search.
         self.hints.is_typing = key.sym == sym::BACK;
         self.focus == Focus::Field && self.key_in_text(key)
     }
 
-    /// As teclas que andam, apagam e copiam, no campo em que se escreve.
+    /// The keys that move, delete and copy, in the field being typed in.
     pub(super) fn key_in_text(&mut self, key: &Pressed) -> bool {
         let field = self.pen_mut();
         let has_mark = !field.marked().is_empty();
@@ -280,7 +280,7 @@ impl Window {
             sym::BACK if key.ctrl => field.erase(field.word()),
             sym::BACK => field.erase(field.before()),
             sym::DEL => field.erase(field.after()),
-            // Com um trecho marcado, copiar é dele. Sem nenhum, é do item escolhido na lista.
+            // With a piece selected, copying belongs to it. With none, to the item selected in the list.
             _ => {
                 let typing = match spelled(key).as_str() {
                     "Ctrl+Z" => Typing::Undo,
@@ -297,7 +297,7 @@ impl Window {
         true
     }
 
-    /// O menu do botão direito, pedido pelo teclado.
+    /// The right-button menu, asked for from the keyboard.
     pub(super) fn key_menu(&mut self) {
         self.has_menu_keys = true;
         match self.focus {
@@ -364,7 +364,7 @@ impl Window {
         self.only_kind(to.checked_sub(1).map(|at| Kind::ALL[at]));
     }
 
-    /// Limpa a busca, depois o filtro, e por fim fecha a aba, que pode ser a última.
+    /// Clears the search, then the filter, and finally closes the tab, which may be the last one.
     pub(super) fn escape(&mut self) {
         if !self.field.text.is_empty() {
             self.write("");

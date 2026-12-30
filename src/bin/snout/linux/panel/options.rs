@@ -1,4 +1,4 @@
-//! Como as Opções se arrumam: as partes à esquerda, sempre à mostra, e à direita o que há na escolhida.
+//! How the Options are laid out: the parts on the left, always shown, and on the right what is in the chosen one.
 
 use super::super::brush::{Brush, Ink};
 use super::super::canvas::Area;
@@ -26,7 +26,7 @@ impl Panel {
         self.sheets().is_some()
     }
 
-    /// A parte escolhida, e quantas há.
+    /// The chosen part, and how many there are.
     pub fn section(&self) -> Option<(usize, usize)> {
         self.sheets().map(|sheets| (sheets.at, sheets.all.len()))
     }
@@ -40,7 +40,7 @@ impl Panel {
         }
     }
 
-    /// Devolve a altura da parte mais alta, que é a da tela, e a da que está à mostra. Assim ela não muda de tamanho de uma parte para a outra.
+    /// Returns the height of the tallest part, which is that of the screen, and that of the one shown. That way it does not change size from one part to another.
     pub(super) fn lay_options(&mut self, letters: &mut Letters, zoom: u32) -> (i32, i32) {
         let s = |value: i32| px(zoom, value);
         let What::Form(form) = std::mem::replace(&mut self.what, What::Help(None)) else {
@@ -83,7 +83,7 @@ impl Panel {
         (most + s(SMALL), mine + s(SMALL))
     }
 
-    /// Devolve onde o bloco acaba.
+    /// Returns where the block ends.
     fn lay_block(
         &mut self,
         form: &Form,
@@ -138,7 +138,7 @@ impl Panel {
                 self.put_spot(Place::Button, button, area, Answer::Open(*command));
                 self.explain(&format!("{title}. {line}"));
                 let lines = letters.wrap(line, size, room as f32);
-                // Uma linha só fica no meio da altura do botão, e várias começam junto dele.
+                // A single line sits at mid-height of the button, and several start along with it.
                 let high = if lines.len() > 1 { s(LINE) } else { s(BUTTON) };
                 let below = area.below();
                 for line in lines {
@@ -157,14 +157,14 @@ impl Panel {
         y
     }
 
-    /// O que quem ouve a janela precisa saber de um botão que sozinho não diz a que veio.
+    /// What whoever listens to the window needs to know about a button that does not say by itself what it is for.
     fn explain(&mut self, line: &str) {
         if let Some(spot) = self.spots.last_mut() {
             spot.meaning = Some((line.to_owned(), Area::default()));
         }
     }
 
-    /// As bolinhas de uma mesma escolha, em volta desta.
+    /// The radio buttons of the same choice, around this one.
     pub fn beside(&self, at: usize, by: isize) -> Option<usize> {
         let Some(Place::Radio(check)) = self.kind(at) else {
             return None;
@@ -179,7 +179,7 @@ impl Panel {
         is_near.then(|| at.checked_add_signed(by)).flatten()
     }
 
-    /// Numa lista de partes e numa escolha entre várias, o Tab só para no que está valendo, e as setas trocam.
+    /// In a list of parts and in a choice among several, Tab only stops on the one in effect, and the arrows switch.
     pub(super) fn is_passed(&self, at: usize) -> bool {
         let is_on = |check: usize| {
             let form = self.as_form();
@@ -192,7 +192,7 @@ impl Panel {
         }
     }
 
-    /// As partes, e o risco que as separa do que há em cada uma.
+    /// The parts, and the line that separates them from what is in each one.
     pub(super) fn draw_section(
         &self,
         b: &mut Brush,

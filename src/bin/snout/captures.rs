@@ -1,8 +1,8 @@
-//! Expressões regulares para trocar partes de um nome, com os grupos que a troca pode usar de volta.
+//! Regular expressions to replace parts of a name, with the groups the replacement can use again.
 //!
-//! A expressão é da própria pessoa e os textos são nomes de arquivo, então aqui se tenta um caminho de cada vez, do jeito comum, com um limite de tentativas para uma expressão infeliz não travar a janela.
+//! The expression is the user's own and the texts are file names, so here one path is tried at a time, the ordinary way, with a limit on attempts so an unlucky expression does not freeze the window.
 
-/// Quantas tentativas cada nome pode gastar.
+/// How many attempts each name can spend.
 const PATIENCE: u32 = 200_000;
 const MAX_REPEAT: u32 = 1000;
 const MAX_DEPTH: usize = 30;
@@ -20,7 +20,7 @@ enum Node {
     Start,
     End,
     Edge(bool),
-    /// O número do grupo, se for um que guarda o que achou.
+    /// The group number, if it is one that keeps what it found.
     Group(Box<Node>, Option<usize>),
     All(Vec<Node>),
     Either(Vec<Node>),
@@ -35,7 +35,7 @@ enum Node {
 #[derive(Debug)]
 enum Part {
     Range(char, char),
-    /// `\d`, `\w` e `\s`, e os contrários deles.
+    /// `\d`, `\w` and `\s`, and their opposites.
     Class(char),
 }
 
@@ -104,7 +104,7 @@ impl Parser<'_> {
             '$' => Node::End,
             '(' => {
                 let group = if self.eat('?') {
-                    // Só o grupo que não guarda nada.
+                    // Only the group that keeps nothing.
                     self.eat(':').then_some(None)?
                 } else {
                     self.groups += 1;
@@ -167,7 +167,7 @@ impl Parser<'_> {
             Some('*') => (0, u32::MAX),
             Some('+') => (1, u32::MAX),
             Some('?') => (0, 1),
-            // Uma chave que não é repetição vale por ela mesma, porque é comum em nome de arquivo.
+            // A brace that is not a repetition stands for itself, because it is common in file names.
             Some('{') => match self.count() {
                 Some(count) => count,
                 None => return Some(node),
@@ -187,7 +187,7 @@ impl Parser<'_> {
         })
     }
 
-    /// `{2}`, `{2,}` ou `{2,5}`, parando antes da chave que fecha.
+    /// `{2}`, `{2,}` or `{2,5}`, stopping before the closing brace.
     fn count(&mut self) -> Option<(u32, u32)> {
         let inside: String = self
             .text
@@ -209,7 +209,7 @@ impl Parser<'_> {
     }
 }
 
-/// O que se leva de uma tentativa para a seguinte.
+/// What is carried from one attempt to the next.
 struct Walk<'a> {
     text: &'a [char],
     groups: Vec<Span>,
@@ -222,7 +222,7 @@ fn same(a: char, b: char) -> bool {
     a == b || a.to_lowercase().eq(b.to_lowercase())
 }
 
-/// Se o texto a partir de `at` serve para `node`, e o que vem depois dele serve para `next`.
+/// Whether the text from `at` on matches `node`, and what comes after it matches `next`.
 fn walk(node: &Node, state: &mut Walk, at: usize, next: Next) -> bool {
     if state.left == 0 {
         return false;
@@ -286,7 +286,7 @@ fn walk_again(repeat: &Node, done: u32, state: &mut Walk, at: usize, next: Next)
     }
     let goes_on = done < *most
         && walk(node, state, at, &mut |state, end| {
-            // Uma volta que não andou se repetiria para sempre.
+            // A round that did not advance would repeat forever.
             (end > at || !is_enough) && walk_again(repeat, done + 1, state, end, next)
         });
     goes_on || (is_enough && !*is_lazy && next(state, at))
@@ -299,7 +299,7 @@ pub struct Regex {
 }
 
 impl Regex {
-    /// `None` se a expressão está errada ou usa o que não existe aqui, como `\1` e `(?=`.
+    /// `None` if the expression is wrong or uses something that does not exist here, such as `\1` and `(?=`.
     pub fn new(text: &str) -> Option<Self> {
         let mut parser = Parser {
             text: text.chars().peekable(),
@@ -313,7 +313,7 @@ impl Regex {
         })
     }
 
-    /// Onde a expressão aparece primeiro a partir de `from`: o trecho todo e depois cada grupo.
+    /// Where the expression first appears from `from` on: the whole match and then each group.
     fn find(&self, state: &mut Walk, from: usize) -> Option<Vec<Span>> {
         for at in from..=state.text.len() {
             state.groups = vec![None; self.groups + 1];
@@ -329,7 +329,7 @@ impl Regex {
         None
     }
 
-    /// Troca todas as vezes em que ela aparece. Em `with`, `$1` é o primeiro grupo, `$0` é o trecho todo e `$$` é um cifrão.
+    /// Replaces every occurrence. In `with`, `$1` is the first group, `$0` is the whole match and `$$` is a dollar sign.
     pub fn replace(&self, text: &str, with: &str) -> String {
         let letters: Vec<char> = text.chars().collect();
         let mut state = Walk {
@@ -361,7 +361,7 @@ impl Regex {
             }
             from = end;
             if start == end {
-                // Um trecho vazio não anda sozinho.
+                // An empty match does not advance by itself.
                 let Some(letter) = letters.get(end) else {
                     return out;
                 };
@@ -379,7 +379,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn grupos_voltam_no_lugar_pedido() {
+    fn groups_come_back_where_asked() {
         for (find, with, text, wanted) in [
             (r"(\d+)-(\w+)", "$2 $1", "12-praia", "praia 12"),
             ("o", "0", "foto novo", "f0t0 n0v0"),
@@ -402,12 +402,12 @@ mod tests {
             ("[]]", "-", "a]b", "a-b"),
         ] {
             let regex = Regex::new(find).unwrap_or_else(|| panic!("{find}"));
-            assert_eq!(regex.replace(text, with), wanted, "{find} em {text}");
+            assert_eq!(regex.replace(text, with), wanted, "{find} in {text}");
         }
     }
 
     #[test]
-    fn expressao_errada_e_recusada() {
+    fn wrong_expression_is_refused() {
         for wrong in [
             "(", ")", "(a", "a)", "[a", "*a", "+", "a**", r"\", r"(a)\1", "(?=a)", "[z-a]",
             "a{3,2}", "a{2000}",
@@ -417,9 +417,9 @@ mod tests {
         assert!(Regex::new(&"(".repeat(5000)).is_none());
     }
 
-    /// Esta levaria séculos.
+    /// This one would take centuries.
     #[test]
-    fn expressao_infeliz_desiste_em_vez_de_travar() {
+    fn unlucky_expression_gives_up_instead_of_freezing() {
         let start = std::time::Instant::now();
         let name = "a".repeat(200);
         let regex = Regex::new("(a+)+b").unwrap();

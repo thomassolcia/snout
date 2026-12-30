@@ -1,9 +1,9 @@
-//! Os atributos de um arquivo, como `oculto` ou `somente leitura`, e as letras com que o Windows os mostra.
+//! The attributes of a file, such as `oculto` or `somente leitura`, and the letters Windows shows them with.
 
 const DIRECTORY: u32 = 0x10;
 const NORMAL: u32 = 0x80;
 
-/// A letra que o Explorer usa para cada um, na ordem em que ele as mostra, e os nomes que a busca também entende. O `P` vale para os dois que ele mostra assim.
+/// The letter Explorer uses for each one, in the order it shows them, and the names the search also understands. The `P` stands for both that it shows that way.
 const ALL: [(char, u32, &str, &str); 19] = [
     ('R', 0x1, "somenteleitura", "readonly"),
     ('H', 0x2, "oculto", "hidden"),
@@ -26,7 +26,7 @@ const ALL: [(char, u32, &str, &str); 19] = [
     ('M', 0x4_0000, "nuvem", "recall"),
 ];
 
-/// Os que o índice guarda. Ser pasta ele já sabe, e `normal` é não ter nenhum.
+/// The ones the index keeps. It already knows whether something is a folder, and `normal` is having none.
 pub const KEPT: u32 = {
     let (mut out, mut at) = (0, 0);
     while at < ALL.len() {
@@ -36,11 +36,11 @@ pub const KEPT: u32 = {
     out & !(DIRECTORY | NORMAL)
 };
 
-/// Uma pasta que nem todo mundo do computador pode abrir. É uma anotação que só o índice do Linux tem, e que não sai do serviço.
+/// A folder that not everyone on the computer can open. It is a note that only the Linux index has, and it does not leave the service.
 pub const SHUT: u32 = 1 << 31;
 const _: () = assert!(SHUT & (KEPT | DIRECTORY | NORMAL) == 0);
 
-/// Com os que não são guardados de volta ao lugar.
+/// With the ones that are not kept put back in place.
 pub fn full(kept: u32, is_dir: bool) -> u32 {
     match (kept, is_dir) {
         (kept, true) => kept | DIRECTORY,
@@ -49,7 +49,7 @@ pub fn full(kept: u32, is_dir: bool) -> u32 {
     }
 }
 
-/// Como em `RHS`.
+/// As in `RHS`.
 pub fn letters(kept: u32, is_dir: bool) -> String {
     let full = full(kept, is_dir);
     let mut out = String::new();
@@ -61,15 +61,15 @@ pub fn letters(kept: u32, is_dir: bool) -> String {
     out
 }
 
-/// O que um `atributos:` pede: qualquer uma das alternativas.
+/// What an `atributos:` asks for: any one of the alternatives.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wanted(Vec<Choice>);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Choice {
-    /// De cada um destes, algum dos bits precisa estar ligado.
+    /// Of each of these, one of the bits has to be set.
     with: Vec<u32>,
-    /// E nenhum destes.
+    /// And none of these.
     without: u32,
 }
 
@@ -82,7 +82,7 @@ impl Wanted {
     }
 }
 
-/// Lê o valor de um `atributos:`, já em minúsculas e sem acento: letras como em `rh`, nomes ou um número como o do Windows, separados por `;` quando basta um. Um `!` antes de uma letra ou de um nome pede que ele não esteja lá. O primeiro `None` quer dizer que não deu para entender, e o de dentro que ainda falta o valor.
+/// Reads the value of an `atributos:`, already lowercase and without accents: letters as in `rh`, names, or a number like the Windows one, separated by `;` when one is enough. A `!` before a letter or a name asks for it not to be there. The first `None` means it could not be understood, and the inner one that the value is still missing.
 pub fn wanted(value: &str) -> Option<Option<Wanted>> {
     let parts = value.split([';', ',']).filter(|part| !part.is_empty());
     let all: Vec<Choice> = parts.map(choice).collect::<Option<_>>()?;
@@ -137,7 +137,7 @@ fn choice(part: &str) -> Option<Choice> {
         }
         let same = ALL.iter().filter(|a| a.0.eq_ignore_ascii_case(&letter));
         let bits = same.fold(0, |all, a| all | a.1);
-        // Letra repetida é sinal de uma palavra que não se conhece, como em `ocultos`.
+        // A repeated letter is a sign of an unknown word, as in `ocultos`.
         if bits == 0 || seen & bits != 0 {
             return None;
         }
@@ -158,7 +158,7 @@ mod tests {
     const A: u32 = 0x20;
 
     #[test]
-    fn letras_na_ordem_do_explorer() {
+    fn letters_in_explorer_order() {
         for (kept, is_dir, wanted) in [
             (0, false, "N"),
             (0, true, "D"),
@@ -174,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn valores_escritos_de_varios_jeitos() {
+    fn values_written_in_several_ways() {
         for (text, has, has_not) in [
             ("h", &[(H, false), (H | A, true)][..], &[(A, false)][..]),
             ("rh", &[(R | H, false)], &[(R, false), (H, false)]),

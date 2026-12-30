@@ -1,6 +1,6 @@
-//! A tela de ajuda: exemplos de busca, separados pelo que a pessoa quer fazer.
+//! The help screen: search examples, grouped by what the user wants to do.
 //!
-//! Cada exemplo é um botão que o escreve no campo de busca. Ver a lista mudar ensina mais do que a explicação ao lado.
+//! Each example is a button that writes it in the search field. Seeing the list change teaches more than the explanation beside it.
 
 use super::App;
 use super::form::{Form, Letter, Screen, TOP};
@@ -21,19 +21,19 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Medidas em pixels de uma tela a 100%. Os grupos ficam em duas colunas, e o último, que junta vários termos, ocupa a largura toda.
+/// Measures in pixels of a screen at 100%. The groups are in two columns, and the last one, which combines several terms, takes the whole width.
 const WIDTH: i32 = HELP_WIDE;
 const ROOM: i32 = WIDTH - EDGE * 2;
 const COLUMN: i32 = (ROOM - EDGE) / 2;
 const LESSONS_TOP: i32 = TOP + LINE * 2 + LARGE;
-/// De um exemplo ao seguinte, com uma folga para os contornos não se encostarem.
+/// From one example to the next, with some room so the outlines do not touch.
 const STEP: i32 = ROW + TIGHT;
 
-/// Número de cada controle nos avisos do Windows.
+/// Number of each control in the Windows notices.
 const CLOSE: usize = 1;
 const FIRST: usize = 2;
 
-/// O canto de cima e a largura de cada parte.
+/// The top corner and the width of each part.
 type Place = [i32; 3];
 
 #[derive(Default)]
@@ -72,24 +72,24 @@ impl Places {
     }
 }
 
-/// Cada busca com o que ela acha, na ordem da tela.
+/// Each search with what it finds, in screen order.
 fn examples(t: &Text) -> impl Iterator<Item = (&'static str, &'static str)> {
     let lessons = t.lessons.iter();
     lessons.flat_map(|lesson| lesson.examples.iter().copied())
 }
 
-/// Onde acabam a primeira coluna, a segunda e a tela.
+/// Where the first column, the second and the screen end.
 fn ends(t: &Text) -> [usize; 3] {
     let count = |upto: usize| t.lessons[..upto].iter().map(|l| l.examples.len()).sum();
     [count(2), count(4), count(5)]
 }
 
-/// O exemplo para onde uma seta leva. No fim do caminho fica no mesmo.
+/// The example an arrow leads to. At the end of the path it stays on the same one.
 fn step(at: usize, key: VIRTUAL_KEY, [first, second, all]: [usize; 3]) -> Option<usize> {
     let is_left = at < first;
     let is_right = (first..second).contains(&at);
     Some(match key {
-        // As duas colunas descem para a parte de baixo.
+        // Both columns go down to the bottom part.
         VK_DOWN if at + 1 == first => second,
         VK_DOWN => (at + 1).min(all - 1),
         VK_UP if at == first => at,
@@ -102,7 +102,7 @@ fn step(at: usize, key: VIRTUAL_KEY, [first, second, all]: [usize; 3]) -> Option
     })
 }
 
-/// A linha de baixo, com a tecla que estiver valendo para guardar um favorito.
+/// The bottom line, with whatever key is in use for saving a favorite.
 fn foot(t: &Text, favorite: Option<HotKey>) -> String {
     match favorite {
         Some(key) => t.help_keys.replace('*', &key.short(t.space_bar)),
@@ -122,7 +122,7 @@ struct Guide {
 }
 
 impl App {
-    /// Abre a tela e, se a pessoa escolheu um exemplo, faz a busca dele. O que estava no campo volta com Ctrl+Z.
+    /// Opens the screen and, if the user chose an example, runs its search. What was in the field comes back with Ctrl+Z.
     pub fn help(&self) {
         let favorite = self.keys.borrow().first(Command::AddFavorite);
         match Guide::show(self.window, favorite) {
@@ -141,7 +141,7 @@ impl Guide {
         let form = Form::new::<Self>(w!("snout_help"), t.help_title, owner, size)?;
         let (mut titles, mut buttons) = (Vec::new(), Vec::new());
         let notes = t.help_notes.map(|note| form.line(note));
-        // A ordem de criação é a do Tab. Ele para uma vez só nos exemplos, e dentro deles se anda com as setas.
+        // The order of creation is that of Tab. It stops only once on the examples, and inside them one moves with the arrows.
         for lesson in &t.lessons {
             titles.push(form.title(lesson.title));
             for (example, meaning) in lesson.examples {
@@ -170,7 +170,7 @@ impl Guide {
 
     fn paint(&self) {
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the device context is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, self.form.palette.get().back);
@@ -178,7 +178,7 @@ impl Guide {
         }
     }
 
-    /// O exemplo dentro de um contorno, para se ver onde ele começa e acaba, e ao lado o que ele acha.
+    /// The example inside an outline, to show where it starts and ends, and beside it what it finds.
     fn draw(&self, draw: &NMCUSTOMDRAW, example: &str, meaning: &str) -> LRESULT {
         if !paint::is_time(draw) {
             return CDRF_DODEFAULT as LRESULT;
@@ -186,7 +186,7 @@ impl Guide {
         let (form, brush, window) = (&self.form, self.form.brush(), draw.hdr.hwndFrom);
         let (p, dc, area) = (brush.palette, draw.hdc, draw.rc);
         let is_hot = paint::is_hot(draw);
-        // No alto contraste não há um tom entre o fundo e o escolhido.
+        // In high contrast there is no shade between the background and the selected one.
         let is_chosen = draw.uItemState & CDIS_SELECTED != 0 || is_hot && p.is_system;
         let (back, front, muted) = if is_chosen {
             (p.chosen, p.on_chosen, p.muted_on_chosen)
@@ -194,7 +194,7 @@ impl Guide {
             (if is_hot { p.hover } else { p.back }, p.text, p.muted)
         };
         paint::fill(dc, &area, p.back);
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let has_focus = unsafe { GetFocus() } == window && paint::shows_focus(form.window);
         brush.body(dc, &area, back, has_focus, is_hot);
 
@@ -226,7 +226,7 @@ impl Guide {
             form.write(dc, &line, units, Letter::Normal, color);
         };
         write(left + gap, frame.right, &units, front);
-        // Numa coluna as explicações começam todas no mesmo lugar.
+        // In a column the explanations all start at the same place.
         let start = frame.right.max(left + form.scale(EXAMPLE_WIDE)) + form.scale(MARGIN);
         write(start, area.right, &to_utf16(meaning.as_bytes()), muted);
         CDRF_SKIPDEFAULT as LRESULT
@@ -241,7 +241,7 @@ impl Screen for Guide {
     fn arrange(&self) {
         let s = |n| self.form.scale(n);
         let place = |window, left, top, wide, tall| {
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { MoveWindow(window, s(left), s(top), s(wide), s(tall), 0) };
         };
         for (at, note) in self.notes.into_iter().enumerate() {
@@ -251,7 +251,7 @@ impl Screen for Guide {
             place(*title, *left, *top, *wide, TITLE);
         }
         for (example, [left, top, wide]) in self.examples.iter().zip(&self.places.examples) {
-            // Um pouco para fora, porque o fundo aceso passa em volta do exemplo, e é o exemplo que se alinha com o título.
+            // A little outward, because the lit background goes around the example, and it is the example that lines up with the title.
             place(*example, left - TIGHT, *top, wide + TIGHT * 2, ROW);
         }
         let foot = self.places.foot;
@@ -268,7 +268,7 @@ impl Screen for Guide {
         let to = at.and_then(|at| step(at, message.wParam as VIRTUAL_KEY, ends(text())));
         if let Some(to) = to {
             self.form.show_focus();
-            // SAFETY: o botão é nosso.
+            // SAFETY: the button is ours.
             unsafe { SetFocus(self.examples[to]) };
         }
         to.is_some()
@@ -282,7 +282,7 @@ impl Screen for Guide {
             }
             WM_PAINT => self.paint(),
             WM_NOTIFY => {
-                // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira.
+                // SAFETY: every notice starts with an NMHDR, and its code says what the whole structure is.
                 unsafe {
                     let header = &*(l as *const NMHDR);
                     if header.code != NM_CUSTOMDRAW {
@@ -305,9 +305,9 @@ mod tests {
     use super::*;
     use snout::text::BOTH;
 
-    /// Uma linha que não coubesse seria cortada sem ninguém perceber.
+    /// A line that did not fit would be cut off without anyone noticing.
     #[test]
-    fn textos_cabem_na_tela() {
+    fn texts_fit_on_the_screen() {
         let ruler = Ruler::new();
         let fits = |line: &str, room| ruler.fits(line, Letter::Normal, room);
         for t in BOTH {
@@ -344,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn partes_nao_se_encostam_e_a_tela_cabe_no_monitor() {
+    fn parts_do_not_touch_and_the_screen_fits_the_monitor() {
         for t in BOTH {
             let places = Places::of(t);
             let titles = places.titles.iter().map(|p| (*p, TITLE));
@@ -361,14 +361,14 @@ mod tests {
                     assert!(is_beside || is_apart, "{left},{top} e {other},{high}");
                 }
             }
-            // Um monitor de 1080 linhas a 150%, com a barra de tarefas e o título, e um de 768 a 100%.
+            // A 1080 line monitor at 150%, with the taskbar and the title, and a 768 one at 100%.
             assert!(places.height() * 3 / 2 <= 1080 - 120);
             assert!(places.height() <= 768 - 80);
         }
     }
 
     #[test]
-    fn setas_passam_por_todos_os_exemplos() {
+    fn arrows_go_through_all_the_examples() {
         let ends = ends(BOTH[0]);
         assert_eq!(ends, super::ends(BOTH[1]));
         let [first, second, all] = ends;

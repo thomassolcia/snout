@@ -1,8 +1,8 @@
-//! Expressões regulares, e tudo o mais que uma busca de texto simples não resolve.
+//! Regular expressions, and everything else a plain text search does not solve.
 //!
-//! O serviço roda como SYSTEM e atende qualquer usuário, então uma expressão mal-intencionada não pode prendê-lo. As bibliotecas comuns tentam um caminho de cada vez e voltam atrás, e `(a+)+b` leva anos num nome de quarenta letras. Aqui se anda por todos os caminhos ao mesmo tempo: cada letra é lida uma vez, e o que se guarda é o conjunto dos lugares da expressão em que se poderia estar. Cada conjunto novo é calculado uma vez e lembrado, com um teto de memória, e nas letras seguintes basta uma consulta.
+//! The service runs as SYSTEM and serves any user, so a malicious expression cannot be allowed to tie it up. Common libraries try one path at a time and backtrack, and `(a+)+b` takes years on a forty-letter name. Here all paths are walked at the same time: each character is read once, and what is kept is the set of places in the expression one could be in. Each new set is computed once and remembered, with a memory cap, and for the following characters a lookup is enough.
 //!
-//! O preço é não ter referência para trás (`\1`) nem olhar em volta (`(?=`, `(?<=`), que não cabem nesse jeito de procurar.
+//! The price is having no backreference (`\1`) and no lookaround (`(?=`, `(?<=`), which do not fit this way of searching.
 
 use crate::fold::{Form, decode};
 use crate::slash;
@@ -10,20 +10,20 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-/// Tamanho da expressão depois de abertas as repetições: `(abc){100}` ocupa 300 lugares.
+/// Size of the expression after the repetitions are expanded: `(abc){100}` takes 300 places.
 const MAX_STEPS: usize = 1000;
-/// Faixas de letras em todos os `[...]` juntos.
+/// Character ranges in all the `[...]` together.
 const MAX_RANGES: usize = 1000;
 const MAX_DEPTH: usize = 50;
 const MAX_REPEAT: u32 = 1000;
-/// Quanto cada thread guarda de conjuntos já calculados, em bytes. Passou disso, esquece todos e recomeça.
+/// How much each thread keeps of already computed sets, in bytes. Past that, it forgets them all and starts over.
 const MAX_MEMORY: usize = 128 << 10;
-/// Lugares visitados para calcular conjuntos, em todas as threads. Uma expressão comum gasta alguns milhares na lista inteira. Só chega aqui a que inventa um conjunto novo a cada letra.
+/// Places visited to compute sets, across all threads. An ordinary expression spends a few thousand on the whole list. Only one that invents a new set at every character gets here.
 const MAX_WORK: u64 = 100_000_000;
-/// Letras lidas para achar os trechos a grifar em uma linha.
+/// Characters read to find the stretches to highlight in one row.
 const MAX_MARKING: usize = 1 << 18;
 
-/// O que uma letra é para `\w`, `\s` e `\b`. Toda letra é exatamente uma destas coisas.
+/// What a character is to `\w`, `\s` and `\b`. Every character is exactly one of these things.
 const LETTER: u8 = 1;
 const UNDER: u8 = 2;
 const SPACE: u8 = 4;
@@ -43,27 +43,27 @@ fn kind_of(code: u32) -> u8 {
     }
 }
 
-/// Se é uma letra ou um número, que são o que forma uma palavra.
+/// Whether it is a letter or a number, which are what make up a word.
 pub fn is_letter(letter: char) -> bool {
     kind_of(letter as u32) == LETTER
 }
 
-/// Uma condição sobre o lugar entre duas letras, que não consome nenhuma.
+/// A condition about the place between two characters, which consumes none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
     Start,
     End,
-    /// `\b` e `\B`.
+    /// `\b` and `\B`.
     Edge(bool),
-    /// Antes e depois de uma palavra. O `_` separa palavras, como no Everything: `index` é uma em `foo_index.js`.
+    /// Before and after a word. `_` separates words, as in Everything: `index` is one in `foo_index.js`.
     WordStart,
     WordEnd,
-    /// O começo do caminho ou de uma das partes dele.
+    /// The start of the path or of one of its parts.
     PartStart,
 }
 
 impl Look {
-    /// `None` é o começo ou o fim do texto.
+    /// `None` is the start or the end of the text.
     fn holds(self, before: Option<u8>, after: Option<u8>) -> bool {
         let is = |kind: Option<u8>, wanted: u8| kind.is_some_and(|kind| kind & wanted != 0);
         match self {
@@ -77,10 +77,10 @@ impl Look {
     }
 }
 
-/// Um conjunto de letras.
+/// A set of characters.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Set {
-    /// Com as duas pontas dentro.
+    /// With both ends included.
     ranges: Vec<(u32, u32)>,
     kinds: u8,
     is_not: bool,
@@ -94,7 +94,7 @@ impl Set {
         }
     }
 
-    /// Junta as faixas que se encostam.
+    /// Merges the ranges that touch.
     fn tidy(&mut self) {
         self.ranges.sort_unstable();
         let mut out: Vec<(u32, u32)> = Vec::new();
@@ -120,26 +120,26 @@ impl Set {
 enum Node {
     One(Set),
     Look(Look),
-    /// Um depois do outro. Vazio casa com nada.
+    /// One after another. Empty matches nothing.
     All(Vec<Node>),
-    /// O primeiro que servir.
+    /// The first one that fits.
     Any(Vec<Node>),
     Repeat {
         node: Box<Node>,
         least: u32,
         most: Option<u32>,
-        /// Prefere parar cedo. Só muda o trecho grifado.
+        /// Prefers to stop early. Only changes the highlighted stretch.
         is_lazy: bool,
     },
 }
 
-/// Lê uma expressão escrita.
+/// Reads a written expression.
 struct Parser {
     text: Vec<char>,
     at: usize,
     form: Form,
     depth: usize,
-    /// Alguma letra pedida só existe em caminho.
+    /// Some requested character only exists in a path.
     is_path: bool,
 }
 
@@ -197,7 +197,7 @@ impl Parser {
             return Some(node);
         };
         let is_lazy = self.eat('?');
-        // `a**` e `a++` não querem dizer nada aqui.
+        // `a**` and `a++` mean nothing here.
         if self.count()?.is_some() {
             return None;
         }
@@ -209,7 +209,7 @@ impl Parser {
         })
     }
 
-    /// Quantas vezes, se houver uma repetição aqui.
+    /// How many times, if there is a repetition here.
     #[allow(clippy::type_complexity)]
     fn count(&mut self) -> Option<Option<(u32, Option<u32>)>> {
         let found = match self.peek() {
@@ -220,7 +220,7 @@ impl Parser {
                 let start = self.at;
                 self.at += 1;
                 let Some(limits) = self.braces() else {
-                    // Uma chave que não conta nada é só uma letra.
+                    // A brace that counts nothing is just a character.
                     self.at = start;
                     return Some(None);
                 };
@@ -254,7 +254,7 @@ impl Parser {
             self.at += 1;
         }
         let digits: String = self.text[start..self.at].iter().collect();
-        // Um número que não cabe é grande demais de qualquer jeito.
+        // A number that does not fit is too big anyway.
         (!digits.is_empty()).then(|| digits.parse().unwrap_or(u32::MAX))
     }
 
@@ -306,7 +306,7 @@ impl Parser {
         letter(code, self.form)
     }
 
-    /// O que vem depois de uma `\`, dentro ou fora dos colchetes.
+    /// What comes after a `\`, inside or outside brackets.
     fn escape(&mut self) -> Option<Escape> {
         let letter = self.peek()?;
         self.at += 1;
@@ -357,7 +357,7 @@ impl Parser {
         Some(Escape::Letter(code))
     }
 
-    /// O que está entre colchetes. O `[` já foi lido.
+    /// What is between brackets. The `[` has already been read.
     fn set(&mut self) -> Option<Set> {
         let mut out = Set {
             is_not: self.eat('^'),
@@ -398,7 +398,7 @@ impl Parser {
             let has_slash = slash::SIGNS
                 .iter()
                 .any(|c| (first..=last).contains(&(*c as u32)));
-            // Um `[^\\]` diz justamente que não quer passar de uma pasta para outra.
+            // A `[^\\]` says precisely that it does not want to go from one folder to another.
             self.is_path |= has_slash && first == last && !out.is_not;
             out.ranges.push((first, last));
             out.ranges.extend(images(first, last, self.form));
@@ -419,7 +419,7 @@ impl Parser {
         self.escape()
     }
 
-    /// `[:alpha:]` e os outros. O `None` de fora quer dizer que o colchete é só uma letra.
+    /// `[:alpha:]` and the others. The outer `None` means the bracket is just a character.
     fn named_set(&mut self) -> Option<Option<Set>> {
         let rest: String = self.text[self.at..].iter().take(14).collect();
         let inside = rest.strip_prefix("[:")?;
@@ -431,7 +431,7 @@ impl Parser {
         };
         Some(Some(match name {
             "alnum" => Set::of_kinds(LETTER),
-            // As letras de fora do ASCII entram pelas faixas em que elas ficam.
+            // The letters outside ASCII come in through the ranges they are in.
             "alpha" => of(&[('a', 'z'), ('A', 'Z'), ('\u{AA}', '\u{10FFFF}')]),
             "lower" => of(&[('a', 'z')]),
             "upper" if self.form.keeps_case() => of(&[('A', 'Z')]),
@@ -451,7 +451,7 @@ enum Escape {
     Set(Set),
 }
 
-/// Só a parte de disco e a barra existem num caminho e não num nome.
+/// Only the disk part and the separator exist in a path and not in a name.
 fn is_of_path(code: u32) -> bool {
     slash::SIGNS.iter().any(|sign| code == *sign as u32)
 }
@@ -462,18 +462,18 @@ fn letter(code: u32, form: Form) -> Node {
             ranges: vec![(code, code)],
             ..Set::default()
         }),
-        // Um acento solto, que some na forma comparável.
+        // A lone accent, which disappears in the comparable form.
         None => Node::All(Vec::new()),
     }
 }
 
-/// Junta `more` a um conjunto que ainda está sendo lido.
+/// Adds `more` to a set that is still being read.
 fn add(set: &mut Set, more: Set) {
     set.kinds |= more.kinds;
     if !more.is_not {
         return set.ranges.extend(more.ranges);
     }
-    // Só `\D` chega aqui, e o contrário de uma faixa são as duas que sobram.
+    // Only `\D` gets here, and the opposite of one range is the two that are left over.
     let mut next = 0;
     for (first, last) in more.ranges {
         if first > next {
@@ -484,7 +484,7 @@ fn add(set: &mut Set, more: Set) {
     set.ranges.push((next, u32::MAX));
 }
 
-/// As letras de uma faixa como ficam na forma em que os nomes são comparados. Além daqui quase não há letra com maiúscula ou acento.
+/// The characters of a range as they are in the form names are compared in. Beyond this there is hardly any letter with a case or an accent.
 fn images(first: u32, last: u32, form: Form) -> Vec<(u32, u32)> {
     const LAST: u32 = 0x1FFF;
     let codes = first..=last.min(LAST);
@@ -499,13 +499,13 @@ fn images(first: u32, last: u32, form: Form) -> Vec<(u32, u32)> {
     out
 }
 
-/// O que se faz em cada lugar da expressão. Sem dizer outra coisa, o próximo é o de baixo.
+/// What is done at each place of the expression. Unless it says otherwise, the next one is the one below.
 #[derive(Clone, Copy, Debug)]
 enum Step {
-    /// Lê uma letra deste conjunto.
+    /// Reads one character of this set.
     One(u16),
     Look(Look),
-    /// Os dois, o primeiro com preferência.
+    /// Both, with preference for the first.
     Split(u16, u16),
     Jump(u16),
     Found,
@@ -593,14 +593,14 @@ impl Compiler {
     }
 }
 
-/// As letras agrupadas pelo que são para esta expressão. Duas que ela nunca distingue têm o mesmo número, e assim cada conjunto calculado serve para as duas.
+/// The characters grouped by what they are to this expression. Two it never tells apart have the same number, so each computed set serves for both.
 struct Alphabet {
     ascii: [u16; 128],
-    /// Onde começa cada faixa de códigos com a mesma resposta em todos os conjuntos.
+    /// Where each range of codes with the same answer in every set starts.
     starts: Vec<u32>,
-    /// O número, por faixa e por tipo de letra.
+    /// The number, by range and by character kind.
     numbers: Vec<[u16; KINDS.len()]>,
-    /// De cada número, o tipo e em que conjuntos ele está.
+    /// For each number, the kind and which sets it is in.
     kinds: Vec<u8>,
     members: Vec<Vec<u64>>,
 }
@@ -650,7 +650,7 @@ impl Alphabet {
         self.numbers[at][place.unwrap_or(KINDS.len() - 1)]
     }
 
-    /// O número da letra que está em `at` e quantos bytes ela ocupa.
+    /// The number of the character at `at` and how many bytes it takes up.
     fn read(&self, text: &[u8], at: usize) -> (usize, usize) {
         let byte = text[at];
         if byte < 0x80 {
@@ -665,7 +665,7 @@ impl Alphabet {
     }
 }
 
-/// A que não diz nada casa com qualquer texto.
+/// The one that says nothing matches any text.
 impl Default for Regex {
     fn default() -> Self {
         Self {
@@ -683,11 +683,11 @@ pub struct Regex {
     alphabet: Alphabet,
     form: Form,
     is_path: bool,
-    /// Lugares visitados até agora, por todas as threads.
+    /// Places visited so far, by all threads.
     work: AtomicU64,
 }
 
-/// Onde um trecho escrito com curingas precisa começar e acabar.
+/// Where a stretch written with wildcards has to start and end.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Edges {
     pub start: Option<Look>,
@@ -695,9 +695,9 @@ pub struct Edges {
 }
 
 impl Regex {
-    /// `None` quando não dá para entender, ou quando é maior do que se aceita.
+    /// `None` when it cannot be understood, or when it is bigger than what is accepted.
     pub fn new(text: &str, form: Form) -> Option<Self> {
-        // Por ser a mesma forma para o nome inteiro, só vale no começo.
+        // Since it is the same form for the whole name, it only applies at the start.
         let (text, form) = match text.strip_prefix("(?i)") {
             Some(rest) => (rest, form.with_case(false)),
             None => match text.strip_prefix("(?-i)") {
@@ -719,7 +719,7 @@ impl Regex {
         Self::build(&node, form, parser.is_path)
     }
 
-    /// Um trecho em que nenhuma letra quer dizer outra coisa.
+    /// A stretch in which no character means anything else.
     pub fn literal(text: &str, edges: Edges, form: Form) -> Option<Self> {
         let mut list: Vec<Node> = edges.start.map(Node::Look).into_iter().collect();
         list.extend(text.chars().map(|c| letter(c as u32, form)));
@@ -727,7 +727,7 @@ impl Regex {
         Self::build(&Node::All(list), form, false)
     }
 
-    /// Um trecho em que `*` e `?` ficam dentro de uma pasta e `**` passa de uma para outra.
+    /// A stretch in which `*` and `?` stay inside a folder and `**` goes from one to another.
     pub fn like(text: &str, edges: Edges, form: Form, is_path: bool) -> Option<Self> {
         let not_slash = || {
             Node::One(Set {
@@ -772,7 +772,7 @@ impl Regex {
         })
     }
 
-    /// Quanto ela pesa, para quem limita o total de uma busca.
+    /// How heavy it is, for whoever limits the total of a search.
     pub fn len(&self) -> usize {
         self.steps.len()
     }
@@ -781,17 +781,17 @@ impl Regex {
         self.steps.len() == 1
     }
 
-    /// A forma em que o texto precisa vir.
+    /// The form the text has to come in.
     pub fn form(&self) -> Form {
         self.form
     }
 
-    /// Fala de uma barra ou de um disco, e nome nenhum tem isso.
+    /// Talks about a separator or a disk, and no name has that.
     pub fn is_path(&self) -> bool {
         self.is_path
     }
 
-    /// Se passou do trabalho que se aceita, e daí em diante não acha mais nada.
+    /// Whether it went past the accepted work, and from then on finds nothing more.
     pub fn is_tired(&self) -> bool {
         self.work.load(Relaxed) > MAX_WORK
     }
@@ -801,19 +801,19 @@ impl Regex {
         self.work.store(MAX_WORK + 1, Relaxed);
     }
 
-    /// Só no começo do texto ela pode dar certo.
+    /// It can only work out at the start of the text.
     fn is_anchored(&self) -> bool {
         matches!(self.steps[0], Step::Look(Look::Start))
     }
 
-    /// Se o texto, já na forma dela, casa em algum lugar.
+    /// Whether the text, already in its form, matches somewhere.
     pub fn matches(&self, text: &[u8], memory: &mut Memory) -> bool {
         let start = memory.first(self);
         let state = self.run(text, start, memory);
         self.ends(state, memory)
     }
 
-    /// O conjunto a que se chega lendo este texto a partir de outro, ou se dá para parar antes do fim.
+    /// The set reached by reading this text from another, or if one can stop before the end.
     fn run(&self, text: &[u8], mut state: u32, memory: &mut Memory) -> u32 {
         let width = self.alphabet.kinds.len() + 1;
         let mut at = 0;
@@ -830,7 +830,7 @@ impl Regex {
         state
     }
 
-    /// Se o texto pode acabar neste conjunto.
+    /// Whether the text may end in this set.
     fn ends(&self, state: u32, memory: &mut Memory) -> bool {
         if state >= DEAD {
             return state == FOUND;
@@ -845,7 +845,7 @@ impl Regex {
         next == FOUND
     }
 
-    /// Onde a leitura para depois deste texto, para continuar dali com outros.
+    /// Where the read stops after this text, to continue from there with others.
     pub fn read(&self, text: &[u8], from: &Place, memory: &mut Memory) -> Place {
         let start = memory.at(self, from);
         let end = self.run(text, start, memory);
@@ -856,13 +856,13 @@ impl Regex {
         }
     }
 
-    /// O mesmo que [`Regex::matches`], com o começo do texto já lido.
+    /// The same as [`Regex::matches`], with the start of the text already read.
     pub fn matches_from(&self, text: &[u8], from: &Place, memory: &mut Memory) -> bool {
         let start = memory.at(self, from);
         let state = self.run(text, start, memory);
         self.ends(state, memory)
     }
-    /// Todos os lugares a que se chega destes sem ler letra nenhuma, na ordem de preferência. Diz se um deles é o fim.
+    /// All the places reached from these without reading any character, in order of preference. Says whether one of them is the end.
     fn reach(
         &self,
         from: impl Iterator<Item = u16>,
@@ -892,7 +892,7 @@ impl Regex {
         false
     }
 
-    /// Os trechos do texto que casam, do primeiro ao último e sem se sobrepor.
+    /// The stretches of the text that match, from first to last and without overlapping.
     pub fn places(&self, text: &[u8]) -> Vec<Range<usize>> {
         let (mut out, mut from, mut left) = (Vec::new(), 0, MAX_MARKING);
         let mut before = None;
@@ -900,7 +900,7 @@ impl Regex {
             let Some(found) = self.find(text, from, before, &mut left) else {
                 break;
             };
-            // Um trecho vazio não tem o que grifar, mas ainda é preciso sair do lugar.
+            // An empty stretch has nothing to highlight, but it is still necessary to move on.
             let end = if found.is_empty() && found.end < text.len() {
                 found.end + self.alphabet.read(text, found.end).1
             } else {
@@ -923,7 +923,7 @@ impl Regex {
         out
     }
 
-    /// O primeiro trecho a partir de `from`. Entre os que começam ali, o que quem escreveu a expressão prefere.
+    /// The first stretch from `from`. Among those that start there, the one whoever wrote the expression prefers.
     fn find(
         &self,
         text: &[u8],
@@ -932,7 +932,7 @@ impl Regex {
         left: &mut usize,
     ) -> Option<Range<usize>> {
         let mut work = Work::default();
-        // Onde se está e onde o trecho começou, dos preferidos para os outros.
+        // Where one is and where the stretch started, from the preferred ones to the others.
         let mut now: Vec<(u16, usize)> = Vec::new();
         let mut found = None;
         let mut at = from;
@@ -961,7 +961,7 @@ impl Regex {
                     }
                 }
                 if is_end {
-                    // Os que vêm depois são menos preferidos que este.
+                    // The ones that come after are less preferred than this one.
                     found = Some(start..at);
                     break;
                 }
@@ -979,23 +979,23 @@ impl Regex {
     }
 }
 
-/// Um ponto da leitura que vale para qualquer thread.
+/// A point in the read that is valid for any thread.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
-    /// Já casou, e nada do que vier muda isso.
+    /// Already matched, and nothing that comes changes that.
     Found,
-    /// Não casa mais.
+    /// Cannot match anymore.
     Dead,
     At(Box<[u16]>),
 }
 
 impl Place {
-    /// Antes da primeira letra.
+    /// Before the first character.
     pub fn start() -> Self {
         Self::At(Box::new(START))
     }
 
-    /// Quanto ele ocupa na memória, por alto.
+    /// How much it takes up in memory, roughly.
     pub fn size(&self) -> usize {
         match self {
             Self::At(steps) => steps.len() * 2 + 60,
@@ -1004,13 +1004,13 @@ impl Place {
     }
 }
 
-/// O conjunto em que todo texto começa: o primeiro lugar da expressão, sem letra nenhuma antes.
+/// The set every text starts in: the first place of the expression, with no character before.
 const START: [u16; 2] = [0, 0];
 const UNKNOWN: u32 = u32::MAX;
 const FOUND: u32 = u32::MAX - 1;
 const DEAD: u32 = u32::MAX - 2;
 
-/// Espaço de rascunho para [`Regex::reach`].
+/// Scratch space for [`Regex::reach`].
 #[derive(Default)]
 struct Work {
     seen: Vec<u64>,
@@ -1029,19 +1029,19 @@ impl Work {
     }
 }
 
-/// Os conjuntos que uma thread já calculou para uma expressão. Cada um é a lista dos lugares em que se pode estar, com o tipo da letra anterior no fim dela.
+/// The sets a thread has already computed for an expression. Each one is the list of places one can be in, with the kind of the previous character at its end.
 #[derive(Default)]
 pub struct Memory {
     known: HashMap<Box<[u16]>, u32>,
     states: Vec<Box<[u16]>>,
-    /// Para cada conjunto, o que vem depois de cada letra e, no fim, do fim do texto.
+    /// For each set, what comes after each character and, at the end, after the end of the text.
     table: Vec<u32>,
     size: usize,
     work: Work,
 }
 
 impl Memory {
-    /// O conjunto em que todo texto começa. Ele é sempre o primeiro a entrar.
+    /// The set every text starts in. It is always the first to go in.
     fn first(&mut self, regex: &Regex) -> u32 {
         if self.states.is_empty() {
             self.add(regex, &START);
@@ -1061,7 +1061,7 @@ impl Memory {
         }
     }
 
-    /// Esquece tudo se já passou do que se pode guardar.
+    /// Forgets everything if it is already past what may be kept.
     fn make_room(&mut self, regex: &Regex) -> bool {
         let is_full = self.size > MAX_MEMORY;
         if is_full {
@@ -1080,7 +1080,7 @@ impl Memory {
         }
         let width = regex.alphabet.kinds.len() + 1;
         self.size += width * size_of::<u32>() + key.len() * 4 + 100;
-        // Num alfabeto grande, criar a linha pesa mais que calcular o conjunto.
+        // In a large alphabet, creating the row costs more than computing the set.
         regex.work.fetch_add(width as u64 / 8, Relaxed);
         let at = self.states.len() as u32;
         self.known.insert(key.into(), at);
@@ -1089,7 +1089,7 @@ impl Memory {
         at
     }
 
-    /// O que vem depois de ler esta letra, ou o fim, estando neste conjunto.
+    /// What comes after reading this character, or the end, while in this set.
     fn step(&mut self, regex: &Regex, state: usize, letter: Option<usize>) -> u32 {
         if regex.is_tired() {
             return DEAD;
@@ -1147,7 +1147,7 @@ mod tests {
     }
 
     #[test]
-    fn casos_conhecidos() {
+    fn known_cases() {
         for (regex, yes, no) in [
             ("abc", &["abc", "xabcx"][..], &["ab", "acb", ""][..]),
             ("^abc$", &["abc"], &["xabc", "abcx"]),
@@ -1195,16 +1195,16 @@ mod tests {
             (r"^img_\d+", &["img_42.jpg"], &["my img_42", "img_x"]),
         ] {
             for text in yes {
-                assert!(matches(regex, text), "{regex} em {text}");
+                assert!(matches(regex, text), "{regex} in {text}");
             }
             for text in no {
-                assert!(!matches(regex, text), "{regex} em {text}");
+                assert!(!matches(regex, text), "{regex} in {text}");
             }
         }
     }
 
     #[test]
-    fn o_que_nao_e_uma_expressao() {
+    fn what_is_not_an_expression() {
         for text in [
             "(",
             ")",
@@ -1243,7 +1243,7 @@ mod tests {
         assert!(Regex::new(&"(".repeat(3000), Form::Exact).is_none());
         let deep = "(".repeat(3000) + "a" + &")".repeat(3000);
         assert!(Regex::new(&deep, Form::Exact).is_none());
-        // Repetição de repetição passa do tamanho sem chegar a ser montada.
+        // Repetition of repetition goes past the size without ever being built.
         assert!(Regex::new("((((a{99}){99}){99}){99}){99}", Form::Exact).is_none());
         let many: String = (0..1200)
             .map(|i| format!("[{}]", char::from_u32(0x4E00 + i).unwrap()))
@@ -1251,9 +1251,9 @@ mod tests {
         assert!(Regex::new(&many, Form::Exact).is_none());
     }
 
-    /// As que levam as outras bibliotecas a tentar tudo de novo a cada letra.
+    /// The ones that make other libraries try everything again at every character.
     #[test]
-    fn expressao_maldosa_nao_prende_ninguem() {
+    fn malicious_expression_ties_up_no_one() {
         let start = std::time::Instant::now();
         let long = "a".repeat(30_000);
         for regex in [
@@ -1270,9 +1270,9 @@ mod tests {
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
-    /// Uma expressão que precisa de um conjunto novo a cada letra esquece os antigos em vez de crescer sem fim, e continua certa.
+    /// An expression that needs a new set at every character forgets the old ones instead of growing endlessly, and stays correct.
     #[test]
-    fn a_memoria_tem_teto() {
+    fn memory_has_a_cap() {
         let regex = Regex::new("(a|b)*a(a|b){14}c", Form::Exact).unwrap();
         let mut memory = Memory::default();
         let mut seed = 7u32;
@@ -1291,9 +1291,9 @@ mod tests {
         assert!(!regex.matches(&text, &mut memory));
     }
 
-    /// Um caminho é lido uma pasta de cada vez, e o que já foi lido vale para tudo o que há dentro dela.
+    /// A path is read one folder at a time, and what has already been read holds for everything inside it.
     #[test]
-    fn leitura_continua_de_onde_parou() {
+    fn read_continues_from_where_it_stopped() {
         for (text, folder, name, wanted) in [
             (r"^c:\\.*\\x\.rs$", r"c:\a\", "x.rs", true),
             (r"^c:\\.*\\x\.rs$", r"c:\a\", "ax.rs", false),
@@ -1309,7 +1309,7 @@ mod tests {
             assert_eq!(found, wanted, "{text}");
             assert_eq!(place == Place::Found, text == r"a\\");
             assert_eq!(place == Place::Dead, text == "^d:");
-            // Com a memória cheia, o ponto de partida ainda é o mesmo.
+            // With the memory full, the starting point is still the same.
             there.size = MAX_MEMORY + 1;
             let found = regex.matches_from(name.as_bytes(), &place, &mut there);
             assert_eq!(found, wanted, "{text}");
@@ -1317,7 +1317,7 @@ mod tests {
     }
 
     #[test]
-    fn trabalho_demais_para_de_procurar() {
+    fn too_much_work_stops_searching() {
         let regex = Regex::new("a", Form::Exact).unwrap();
         assert!(!regex.is_tired());
         regex.tire();
@@ -1326,7 +1326,7 @@ mod tests {
     }
 
     #[test]
-    fn segue_a_forma_em_que_os_nomes_sao_comparados() {
+    fn follows_the_form_names_are_compared_in() {
         let matches = |regex: &str, form: Form, name: &str| {
             let regex = Regex::new(regex, form).unwrap();
             let mut text = Vec::new();
@@ -1356,7 +1356,7 @@ mod tests {
     }
 
     #[test]
-    fn sabe_quando_fala_do_caminho() {
+    fn knows_when_it_talks_about_the_path() {
         for (text, is_path) in [
             ("foto", false),
             (r"\.jpg$", false),
@@ -1373,7 +1373,7 @@ mod tests {
     }
 
     #[test]
-    fn curingas_com_beiradas() {
+    fn wildcards_with_edges() {
         let part = Edges {
             start: Some(Look::PartStart),
             end: Some(Look::End),
@@ -1401,12 +1401,12 @@ mod tests {
         ] {
             let regex = Regex::like(&way(text), edges, Form::Loose, true).unwrap();
             let found = regex.matches(way(name).as_bytes(), &mut Memory::default());
-            assert_eq!(found, wanted, "{text} em {name}");
+            assert_eq!(found, wanted, "{text} in {name}");
         }
     }
 
     #[test]
-    fn trechos_para_grifar() {
+    fn stretches_to_highlight() {
         let places = |regex: &str, text: &str| -> Vec<String> {
             let found = Regex::new(regex, Form::Exact)
                 .unwrap()
@@ -1423,11 +1423,11 @@ mod tests {
         assert_eq!(places("", "abc"), [""; 0]);
         assert_eq!(places("c$", "cc"), ["c"]);
         assert_eq!(places("b.*", "abc"), ["bc"]);
-        // Um texto comprido demais fica sem grifo, em vez de prender a janela.
+        // A text that is too long goes without highlight, instead of freezing the window.
         assert_eq!(places("(a|b)*c", &"ab".repeat(1 << 18)), [""; 0]);
     }
 
-    /// O jeito das outras bibliotecas, tentando um caminho de cada vez. É a definição do que cada pedaço da expressão quer dizer.
+    /// The way of the other libraries, trying one path at a time. It is the definition of what each piece of the expression means.
     fn slow(node: &Node, text: &[char], at: usize, then: &mut dyn FnMut(usize) -> bool) -> bool {
         let kind = |at: usize| text.get(at).map(|c| kind_of(*c as u32));
         match node {
@@ -1460,7 +1460,7 @@ mod tests {
                         most: most.map(|m| m - 1),
                         is_lazy: *is_lazy,
                     };
-                    // Numa repetição sem fim, uma volta que não leu nada não leva a lugar novo.
+                    // In an endless repetition, a turn that read nothing leads nowhere new.
                     slow(node, text, at, &mut |next| {
                         (next > at || *least > 0 || most.is_some()) && slow(&rest, text, next, then)
                     })
@@ -1476,7 +1476,7 @@ mod tests {
         }
     }
 
-    /// Se alguma repetição pode dar uma volta sem ler nada. Aí o fim do trecho depende de quem lê, e as bibliotecas também não concordam entre si.
+    /// Whether some repetition can take a turn without reading anything. Then the end of the stretch depends on who reads it, and the libraries do not agree with each other either.
     fn has_empty_turn(node: &Node) -> bool {
         fn is_empty(node: &Node) -> bool {
             match node {
@@ -1495,7 +1495,7 @@ mod tests {
     }
 
     #[test]
-    fn concorda_com_a_definicao() {
+    fn agrees_with_the_definition() {
         let mut seed = 1u32;
         let mut dice = move |limit: usize| {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -1559,16 +1559,16 @@ mod tests {
                     is_in.then(|| start..end.unwrap())
                 });
                 let is_in = regex.matches(name.as_bytes(), &mut memory);
-                assert_eq!(is_in, wanted.is_some(), "{text} em {name}");
+                assert_eq!(is_in, wanted.is_some(), "{text} in {name}");
                 let place = |at: usize| letters[..at].iter().map(|c| c.len_utf8()).sum::<usize>();
                 let wanted = wanted.map(|w| place(w.start)..place(w.end));
                 let shown = regex.find(name.as_bytes(), 0, None, &mut 1000);
                 if has_empty_turn(&node) {
                     let start = |r: Option<Range<usize>>| r.map(|r| r.start);
-                    assert_eq!(start(shown), start(wanted), "{text} em {name}");
+                    assert_eq!(start(shown), start(wanted), "{text} in {name}");
                 } else {
                     places += wanted.is_some() as usize;
-                    assert_eq!(shown, wanted, "{text} em {name}");
+                    assert_eq!(shown, wanted, "{text} in {name}");
                 }
                 found += is_in as usize;
             }
@@ -1577,7 +1577,7 @@ mod tests {
     }
 
     #[test]
-    fn bytes_invalidos_nao_travam() {
+    fn invalid_bytes_do_not_hang() {
         let regex = Regex::new(r"^(.|\W)*x$", Form::Exact).unwrap();
         for text in [
             &[0x80u8, 0x80][..],

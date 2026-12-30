@@ -1,4 +1,4 @@
-//! Onde uma lista de textos fica guardada no Windows: um valor do registro da pessoa.
+//! Where a list of texts is stored on Windows: a value in the user's registry.
 
 use crate::pipe::wide;
 use std::ffi::c_void;
@@ -9,14 +9,14 @@ use windows_sys::Win32::System::Registry::{
     RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
 
-/// Em bytes, bem mais do que as nossas listas chegam a ter. Qualquer programa da pessoa pode escrever ali.
+/// In bytes, far more than our lists ever reach. Any of the user's programs can write there.
 const LARGEST: u32 = 1 << 20;
 
-/// Uma lista que ainda não existe é uma lista vazia. Uma que existe e não pôde ser lida é um erro, para ninguém gravar por cima dela.
+/// A list that doesn't exist yet is an empty list. One that exists and couldn't be read is an error, so nobody writes over it.
 pub fn load(key: &str, name: &str) -> io::Result<Vec<String>> {
     let (key, name) = (wide(key), wide(name));
     let read = |to: *mut c_void, size: &mut u32| {
-        // SAFETY: os textos terminam em zero e `to` é nulo ou tem o tamanho informado. Conteúdo maior que ele dá erro em vez de transbordar.
+        // SAFETY: the texts end in zero and `to` is null or has the stated size. Contents larger than it give an error instead of overflowing.
         unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,
@@ -47,11 +47,11 @@ pub fn load(key: &str, name: &str) -> io::Result<Vec<String>> {
         .collect())
 }
 
-/// Os textos não podem ser vazios nem ter um zero no meio, que é o que os separa.
+/// The texts can't be empty or have a zero in the middle, which is what separates them.
 pub fn save(key: &str, name: &str, texts: &[String]) -> io::Result<()> {
     let (key, name) = (wide(key), wide(name));
     if texts.is_empty() {
-        // SAFETY: os textos terminam em zero.
+        // SAFETY: the texts end in zero.
         return match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) } {
             ERROR_FILE_NOT_FOUND => Ok(()),
             result => check(result),
@@ -59,7 +59,7 @@ pub fn save(key: &str, name: &str, texts: &[String]) -> io::Result<()> {
     }
     let mut units: Vec<u16> = texts.iter().flat_map(|text| wide(text)).collect();
     units.push(0);
-    // SAFETY: os textos terminam em zero e os dados têm o tamanho informado.
+    // SAFETY: the texts end in zero and the data has the stated size.
     check(unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -80,16 +80,16 @@ fn check(result: u32) -> io::Result<()> {
     }
 }
 
-/// Um nome de chave para um teste usar e apagar.
+/// A key name for a test to use and delete.
 pub fn spare(name: &str) -> String {
     format!(r"Software\{name}")
 }
 
-/// Põe um número no lugar de uma lista. Só os testes usam.
+/// Puts a number in place of a list. Only the tests use it.
 pub fn spoil(key: &str, name: &str) -> io::Result<()> {
     let (key, name) = (wide(key), wide(name));
     let data = 7u32.to_le_bytes();
-    // SAFETY: os textos terminam em zero e os dados têm quatro bytes.
+    // SAFETY: the texts end in zero and the data has four bytes.
     check(unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -102,8 +102,8 @@ pub fn spoil(key: &str, name: &str) -> io::Result<()> {
     })
 }
 
-/// Apaga a chave inteira.
+/// Deletes the whole key.
 pub fn forget(key: &str) {
-    // SAFETY: o nome termina em zero.
+    // SAFETY: the name ends in zero.
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) };
 }

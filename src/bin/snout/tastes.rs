@@ -1,43 +1,43 @@
-//! Como cada pessoa gosta da janela. Cada gosto é um valor só dele nas preferências, e quem deixou tudo como veio não tem nenhum.
+//! How each user likes the window. Each taste is a value of its own in the preferences, and someone who left everything as it came has none.
 //!
-//! As janelas abertas ficam todas iguais: no Windows quem muda um gosto avisa as outras, e no Linux cada uma relê os seus quando volta para a frente.
+//! The open windows all look the same: on Windows whoever changes a taste tells the others, and on Linux each one reads its own again when it comes back to the front.
 
 use snout::prefs;
 use snout::units::Units;
 use std::io;
 
-/// No Windows quem espera a tecla fora da janela também lê este. No Linux o ícone tem um arquivo só dele, com a tecla, e o gosto só empresta a linha do menu.
+/// On Windows whoever waits for the key outside the window also reads this one. On Linux the icon has a file of its own, with the key, and the taste only lends the menu line.
 #[cfg(windows)]
 const ICON: &str = snout::hotkey::ICON;
 #[cfg(not(windows))]
 const ICON: &str = "TrayIcon";
 
-/// Os tamanhos do texto da lista, em centésimos do tamanho que a letra do sistema tem.
+/// The sizes of the list text, in hundredths of the size the system font has.
 pub const SIZES: [u32; 8] = [80, 90, NORMAL, 115, 130, 150, 175, 200];
 pub const NORMAL: u32 = 100;
 const TEXT: &str = "TextSize";
 const UNITS: &str = "SizeUnit";
 
-/// O que se liga e desliga.
+/// What can be turned on and off.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Taste {
-    /// Mostrar as buscas do histórico que começam com o que está sendo digitado.
+    /// Show the searches from the history that start with what is being typed.
     Suggest,
-    /// O ícone perto do relógio.
+    /// The tray icon.
     Icon,
-    /// Fechar só esconde a última janela, que volta pelo ícone como estava.
+    /// Closing only hides the last window, which comes back through the icon as it was.
     CloseToIcon,
-    /// A árvore de pastas ao lado da lista.
+    /// The folder tree beside the list.
     Folders,
-    /// Uma linha sim, outra não, com o fundo um pouco diferente.
+    /// Every other row, with a slightly different background.
     Stripes,
-    /// Um clique só já abre.
+    /// A single click already opens.
     OneClick,
-    /// Clicar na coluna da pasta abre a pasta, e não o arquivo.
+    /// Clicking the folder column opens the folder, and not the file.
     OpenFolder,
-    /// Sem nada escrito, a lista fica vazia em vez de mostrar tudo.
+    /// With nothing typed, the list stays empty instead of showing everything.
     HideAll,
-    /// Fechar para o ícone ou minimizar também limpa o campo.
+    /// Closing to the icon or minimizing also clears the field.
     Clear,
     MenuBar,
     Foot,
@@ -58,7 +58,7 @@ impl Taste {
         Self::Foot,
     ];
 
-    /// O nome nas preferências, e como ele vem de fábrica.
+    /// The name in the preferences, and how it comes from the factory.
     fn about(self) -> (&'static str, bool) {
         match self {
             Self::Suggest => ("SuggestSearches", true),
@@ -78,11 +78,11 @@ impl Taste {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tastes {
-    /// O tamanho do texto da lista, sempre um dos que existem.
+    /// The size of the list text, always one of the existing ones.
     pub text: u32,
-    /// Como a coluna do tamanho escreve os números.
+    /// How the size column writes the numbers.
     pub units: Units,
-    /// Um bit para cada `Taste`.
+    /// One bit for each `Taste`.
     on: u32,
 }
 
@@ -97,7 +97,7 @@ impl Tastes {
         Self {
             on: on.fold(0, |all, taste| all | 1 << taste as u32),
             units: *Units::ALL.get(units).unwrap_or(&Units::Automatic),
-            // As preferências são da pessoa, e podem ter qualquer número.
+            // The preferences belong to the user, and can hold any number.
             text: *SIZES
                 .iter()
                 .min_by_key(|size| size.abs_diff(text))
@@ -127,7 +127,7 @@ impl Tastes {
     }
 }
 
-/// O tamanho vizinho, ou `None` na ponta.
+/// The neighboring size, or `None` at the end.
 pub fn next_size(size: u32, is_larger: bool) -> Option<u32> {
     if is_larger {
         SIZES.into_iter().find(|s| *s > size)
@@ -142,7 +142,7 @@ mod tests {
     use crate::lists::TestKey;
 
     #[test]
-    fn tamanhos_andam_um_por_vez_e_param_nas_pontas() {
+    fn sizes_move_one_at_a_time_and_stop_at_the_ends() {
         assert_eq!(next_size(NORMAL, true), Some(115));
         assert_eq!(next_size(NORMAL, false), Some(90));
         assert_eq!(next_size(200, true), None);
@@ -151,12 +151,12 @@ mod tests {
     }
 
     #[test]
-    fn gostos_vao_e_voltam_das_preferencias() {
+    fn tastes_round_trip_through_the_preferences() {
         let key = &TestKey::new("gostos").0;
         assert_eq!(Tastes::load(key).text, NORMAL);
         Tastes::keep_text(key, 150).unwrap();
         assert_eq!(Tastes::load(key).text, 150);
-        // Um número que nenhuma versão grava vira o mais próximo dos que existem.
+        // A number that no version saves becomes the closest of the existing ones.
         prefs::keep(key, TEXT, Some(4_000_000_000)).unwrap();
         assert_eq!(Tastes::load(key).text, 200);
         Tastes::keep_text(key, NORMAL).unwrap();
@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn unidade_vai_e_volta_e_uma_desconhecida_vira_a_automatica() {
+    fn unit_round_trips_and_an_unknown_one_becomes_automatic() {
         let key = &TestKey::new("gostos-unidade").0;
         for units in Units::ALL {
             Tastes::keep_units(key, units).unwrap();
@@ -172,13 +172,13 @@ mod tests {
         }
         Tastes::keep_units(key, Units::Automatic).unwrap();
         assert_eq!(prefs::number(key, UNITS), None);
-        // O que uma versão mais nova possa ter escrito.
+        // What a newer version might have written.
         prefs::keep(key, UNITS, Some(9)).unwrap();
         assert_eq!(Tastes::load(key).units, Units::Automatic);
     }
 
     #[test]
-    fn cada_gosto_liga_e_desliga_sozinho_e_o_de_fabrica_nao_fica_guardado() {
+    fn each_taste_toggles_alone_and_the_default_is_not_saved() {
         let key = &TestKey::new("gostos-ligados").0;
         for taste in Taste::ALL {
             let factory = Tastes::load(key);

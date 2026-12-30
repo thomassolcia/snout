@@ -1,6 +1,6 @@
-//! Tabela de nomes sem repetição, em ordem alfabética e com o começo comum comprimido.
+//! Table of names without repetition, in alphabetical order and with the common prefix compressed.
 //!
-//! Os nomes vão em blocos de 16. O primeiro de cada bloco fica inteiro e os outros guardam só quantos bytes repetem do anterior e o que muda. Assim dá para pular direto para qualquer bloco e ler no máximo 16 nomes para achar um.
+//! The names go in blocks of 16. The first of each block is stored whole and the others only keep how many bytes they repeat from the previous one and what changes. This way one can jump straight to any block and read at most 16 names to find one.
 
 use crate::fold::{cmp_names, folded};
 use std::cmp::Ordering;
@@ -44,7 +44,7 @@ impl<'a> Names<'a> {
         &self.bytes[at..at + len]
     }
 
-    /// Percorre os nomes de um bloco. O segundo argumento é quantos bytes do começo não mudaram desde o nome anterior.
+    /// Goes through the names of a block. The second argument is how many bytes at the start have not changed since the previous name.
     pub fn each_in_block(
         &self,
         block: usize,
@@ -74,7 +74,7 @@ impl<'a> Names<'a> {
         self.each_in_block(id / BLOCK, buf, |at, _, _| at < id);
     }
 
-    /// Quantos nomes vêm antes de `name` ou são iguais a ele.
+    /// How many names come before `name` or are equal to it.
     pub fn upper(&self, name: &[u8]) -> usize {
         let (mut lo, mut hi) = (0, self.blocks.len());
         while lo < hi {
@@ -99,7 +99,7 @@ impl<'a> Names<'a> {
         upper
     }
 
-    /// Número do nome exatamente igual a `name`.
+    /// Number of the name exactly equal to `name`.
     pub fn find(&self, name: &[u8]) -> Option<usize> {
         let id = self.upper(name).checked_sub(1)?;
         let mut raw = Vec::new();
@@ -107,7 +107,7 @@ impl<'a> Names<'a> {
         (raw == name).then_some(id)
     }
 
-    /// Os nomes que só diferem de `name` nas maiúsculas e nos acentos. Na ordem do índice eles são vizinhos.
+    /// The names that differ from `name` only in case and accents. In the index order they are neighbors.
     pub fn alike(&self, name: &[u8]) -> Range<usize> {
         let (wanted, mut raw) = (folded(name), Vec::new());
         let mut is_alike = |id: usize| {
@@ -135,7 +135,7 @@ pub struct NamesBuf {
 }
 
 impl NamesBuf {
-    /// Os nomes precisam chegar já na ordem de [`cmp_names`] e sem repetição.
+    /// The names have to arrive already in [`cmp_names`] order and without repetition.
     pub fn push(&mut self, name: &[u8]) {
         let mut shared = 0;
         if self.len.is_multiple_of(BLOCK) {
@@ -190,9 +190,9 @@ mod tests {
     }
 
     #[test]
-    fn acha_os_que_so_diferem_nas_maiusculas() {
+    fn finds_the_ones_that_differ_only_in_case() {
         let mut names = sample();
-        // Perto do começo de um bloco, para a procura precisar passar de um para o outro.
+        // Near the start of a block, so the search has to go from one to the other.
         names.extend(["b", "B", "foto", "Foto", "FOTO", "fotos", "á"].map(|name| name.into()));
         names.sort_by(|a, b| cmp_names(a, b));
         let buf = build(&names);
@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn le_e_acha_cada_nome() {
+    fn reads_and_finds_each_name() {
         let names = sample();
         let buf = build(&names);
         let view = buf.view();
@@ -227,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn nao_acha_o_que_nao_existe() {
+    fn does_not_find_what_does_not_exist() {
         let buf = build(&sample());
         for name in ["", "arquivo", "zzz", "ARQUIVO NÚMERO 001 — CÓPIA.TXT"] {
             assert_eq!(buf.view().find(name.as_bytes()), None, "{name}");
@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn prefixo_informado_e_mesmo_igual_ao_nome_anterior() {
+    fn reported_prefix_really_equals_the_previous_name() {
         let buf = build(&sample());
         let mut last: Vec<u8> = Vec::new();
         for block in 0..buf.blocks.len() {
@@ -250,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn comprime_nomes_parecidos() {
+    fn compresses_similar_names() {
         let names = sample();
         let raw: usize = names.iter().map(Vec::len).sum();
         assert!(build(&names).bytes.len() * 3 < raw * 2);

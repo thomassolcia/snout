@@ -1,6 +1,6 @@
-//! Busca e ordenação.
+//! Search and sorting.
 //!
-//! Os nomes repetidos existem uma vez só, então procurar neles é percorrer menos da metade dos itens. O resultado é um mapa de bits sobre os itens, que ocupa o mesmo espaço com dez ou com meio milhão de achados e já sai em ordem alfabética.
+//! Repeated names exist only once, so searching them means going through less than half as many items. The result is a bitmap over the items, which takes the same space with ten hits or half a million and already comes out in alphabetical order.
 
 use crate::attributes::{self, Wanted};
 use crate::bits::BitVecBuf;
@@ -26,51 +26,51 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-/// O que a pessoa escreveu. Cada termo separado por espaço é uma exigência, e um `|` põe mais de uma opção dentro da mesma: `praia foto|vídeo` pede praia, e mais foto ou vídeo. `<` e `>` fazem de vários termos um só. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome. Os que falam de tamanho, de data, de extensão e de ser arquivo ou pasta estão em [`terms`].
+/// What the user typed. Each space-separated term is a requirement, and a `|` puts more than one option in the same one: `praia foto|vídeo` asks for praia, plus foto or vídeo. `<` and `>` make several terms into one. Quotes join words. A term with `\` or `:` applies to the whole path; the others, only to the name. The ones about size, date, extension and being a file or a folder are in [`terms`].
 #[derive(Default)]
 pub struct Query {
-    /// Todas precisam ser atendidas.
+    /// All of them must be met.
     needs: Vec<Need>,
-    /// As que falam de arquivos repetidos. Elas olham só o que as outras acharam, então ficam para depois.
+    /// The ones about duplicate files. They look only at what the others found, so they are left for later.
     late: Vec<Need>,
     paths: Vec<PathTerm>,
     texts: Vec<Arc<TextTerm>>,
-    /// O que cada termo de parentesco procura em volta dos itens.
+    /// What each kinship term looks for around the items.
     relatives: Vec<(Kin, Query)>,
-    /// No que são iguais os repetidos de cada termo que fala deles, e quais de cada grupo contam.
+    /// What the duplicates are equal in for each term that asks about them, and which ones of each group count.
     sames: Vec<(Same, Pick)>,
     copies: Copies,
-    /// Quantos dos achados aparecem, no máximo.
+    /// How many of the hits show, at most.
     most: Option<u32>,
-    /// Só os itens deste tipo.
+    /// Only items of this kind.
     kind: Option<Kind>,
     unclear: Option<String>,
-    /// Um dos termos conta o tempo a partir de agora.
+    /// One of the terms counts time back from now.
     is_rolling: bool,
-    /// Pastas que não aparecem no resultado, nem o que há dentro delas.
+    /// Folders that don't show in the result, nor what is inside them.
     without: Vec<String>,
-    /// Pastas que quem busca nem pode saber que existem, na numeração do catálogo.
+    /// Folders that whoever is searching can't even know exist, in the catalog's numbering.
     hidden: Vec<usize>,
-    /// Pastas que quem busca vê, mas sem nada do que há dentro delas.
+    /// Folders that whoever is searching sees, but with nothing of what is inside them.
     shut: Vec<usize>,
 }
 
-/// Quais arquivos de cada grupo de iguais contam para um termo.
+/// Which files of each group of equals count for a term.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pick {
-    /// Os que [`Copies`] deixa.
+    /// The ones [`Copies`] leaves.
     Asked,
     Every,
-    /// Todos menos o primeiro.
+    /// All but the first.
     Later,
 }
 
-/// Que grupos de iguais contam como repetidos, e quantos aparecem de cada um. Sem nada aqui, todos.
+/// Which groups of equals count as duplicates, and how many of each show. With nothing here, all of them.
 #[derive(Default)]
 struct Copies {
-    /// Quantos iguais há ao todo.
+    /// How many equals there are in all.
     counts: Vec<Limits>,
-    /// Em cada uma destas pastas precisa haver um.
+    /// Each of these folders must have one.
     places: Vec<String>,
     each: Option<usize>,
 }
@@ -81,7 +81,7 @@ impl Copies {
     }
 }
 
-/// Arquivo, pasta ou os dois, um bit para cada.
+/// File, folder or both, one bit for each.
 type Sides = u8;
 const FILE: Sides = 1;
 const FOLDER: Sides = 2;
@@ -91,16 +91,16 @@ fn side(is_dir: bool) -> Sides {
     if is_dir { FOLDER } else { FILE }
 }
 
-/// Um nome sendo conferido.
+/// A name being checked.
 struct Name<'a> {
-    /// Na forma comparável.
+    /// In comparable form.
     fold: &'a [u8],
-    /// Como está no disco.
+    /// As it is on disk.
     raw: &'a [u8],
     desk: &'a RefCell<Desk>,
 }
 
-/// O que uma thread reaproveita de um nome para o outro. As memórias seguem a ordem de [`Query::texts`].
+/// What a thread reuses from one name to the next. The memories follow the order of [`Query::texts`].
 #[derive(Default)]
 struct Desk {
     memories: Vec<Memory>,
@@ -116,7 +116,7 @@ impl Desk {
     }
 }
 
-/// Uma exigência: um termo só ou um grupo deles.
+/// One requirement: a single term or a group of them.
 enum Need {
     One(Clause),
     All(Vec<Need>),
@@ -132,7 +132,7 @@ impl Need {
         }
     }
 
-    /// O contrário dela. O `!` desce até os termos, porque cada um já sabe valer ao contrário.
+    /// Its opposite. The `!` goes down to the terms, because each one already knows how to apply reversed.
     fn negated(self) -> Self {
         let each = |list: Vec<Self>| list.into_iter().map(Self::negated).collect();
         match self {
@@ -145,7 +145,7 @@ impl Need {
         }
     }
 
-    /// Em que lados um item com este nome atende com certeza, e em quais ainda depende dele.
+    /// On which sides an item with this name matches for sure, and on which it still depends on the item.
     fn glance(&self, name: &Name) -> (Sides, Sides) {
         match self {
             Self::One(clause) => clause.glance(name),
@@ -165,7 +165,7 @@ impl Need {
         }
     }
 
-    /// Os termos dela, sem os grupos.
+    /// Its terms, without the groups.
     fn clauses<'a>(&'a self, out: &mut Vec<&'a Clause>) {
         match self {
             Self::One(clause) => out.push(clause),
@@ -173,7 +173,7 @@ impl Need {
         }
     }
 
-    /// Conferir um nome com ela custa bem mais do que com as outras.
+    /// Checking a name with it costs a lot more than with the others.
     fn is_slow(&self) -> bool {
         match self {
             Self::One(clause) => matches!(clause.test, Test::Text(_)),
@@ -182,7 +182,7 @@ impl Need {
     }
 }
 
-/// O mesmo que [`Need::glance`], com todas estas exigências.
+/// Same as [`Need::glance`], with all these requirements.
 fn all_glance(needs: &[Need], name: &Name) -> (Sides, Sides) {
     let (mut could, mut sure) = (BOTH, BOTH);
     for need in needs {
@@ -196,46 +196,46 @@ fn all_glance(needs: &[Need], name: &Name) -> (Sides, Sides) {
     (sure, could & !sure)
 }
 
-/// Um termo pronto para ser conferido.
+/// A term ready to be checked.
 struct Clause {
-    /// Vale para o que não atende ao resto.
+    /// Applies to whatever doesn't match the rest.
     is_not: bool,
     sides: Sides,
     test: Test,
 }
 
 enum Test {
-    /// Só importa ser arquivo ou pasta.
+    /// Only being a file or a folder matters.
     Any,
     Piece(Box<Finder<'static>>),
     Whole(Pattern),
     Extension(Vec<Pattern>),
-    /// A posição em [`Query::paths`].
+    /// The position in [`Query::paths`].
     Path(usize),
     Text(Arc<TextTerm>),
-    /// Em bytes.
+    /// In bytes.
     Size(Limits),
-    /// Em segundos desde 1970.
+    /// In seconds since 1970.
     Moment(Moment, Limits),
     Attributes(Wanted),
-    /// A posição em [`Query::sames`].
+    /// The position in [`Query::sames`].
     Repeated(usize),
-    /// O contrário, mas também só para arquivos.
+    /// The opposite, but also only for files.
     Alone(usize),
     Kind(Kind),
-    /// Em letras, do jeito que o Windows as conta.
+    /// In characters, the way Windows counts them.
     Length(Limits),
-    /// O mesmo, do caminho inteiro.
+    /// The same, of the whole path.
     Reach(Limits),
     Depth(Limits),
     Among(Kin, Within, Limits),
-    /// O parentesco e a posição em [`Query::relatives`].
+    /// The kinship and the position in [`Query::relatives`].
     Kin(Kin, usize),
     Type(Box<TypeTerm>),
     List(Vec<Pattern>),
 }
 
-/// Um termo que olha o que a coluna Tipo diz, como em `tipo:"imagem jpg"`. Vale nos dois idiomas, porque o serviço não sabe em qual está a janela.
+/// A term that looks at what the Type column says, as in `tipo:"imagem jpg"`. It works in both languages, because the service doesn't know which one the window is in.
 struct TypeTerm(Pattern);
 
 impl TypeTerm {
@@ -248,7 +248,7 @@ impl TypeTerm {
         }))
     }
 
-    /// `name` na forma comparável.
+    /// `name` in comparable form.
     fn has(&self, name: &[u8], is_dir: bool) -> bool {
         let extension = if is_dir { b"" } else { extension(name) };
         let kind = Kind::of(is_dir, extension);
@@ -266,14 +266,14 @@ impl TypeTerm {
     }
 }
 
-/// Quantas letras de 16 bits um nome ocupa no Windows.
+/// How many 16-bit units a name takes on Windows.
 pub(crate) fn units(name: &[u8]) -> u64 {
     let starts = name.iter().filter(|b| **b & 0xC0 != 0x80);
     starts.map(|b| 1 + (*b >= 0xF0) as u64).sum()
 }
 
 impl Clause {
-    /// O que o nome já responde. `None` quando depende do resto do item.
+    /// What the name already answers. `None` when it depends on the rest of the item.
     #[inline]
     fn on_name(&self, name: &Name) -> Option<bool> {
         match &self.test {
@@ -302,7 +302,7 @@ impl Clause {
         }
     }
 
-    /// Em que lados um item com este nome atende com certeza, e em quais ainda depende dele.
+    /// On which sides an item with this name matches for sure, and on which it still depends on the item.
     fn glance(&self, name: &Name) -> (Sides, Sides) {
         let (yes, maybe) = match self.on_name(name) {
             Some(true) => (self.sides, 0),
@@ -343,45 +343,45 @@ impl Clause {
     }
 }
 
-/// Um item sendo conferido.
+/// An item being checked.
 struct Item<'a, F> {
     name: &'a Name<'a>,
     is_dir: bool,
     facts: F,
 }
 
-/// O que custa mais para saber de um item, e só é perguntado se fizer falta.
+/// What costs more to know about an item, and is only asked if needed.
 trait Facts {
-    /// Se o termo nesta posição de [`Query::paths`] aparece no caminho dele.
+    /// Whether the term at this position of [`Query::paths`] appears in its path.
     fn has_path(&self, at: usize) -> bool;
-    /// Se este termo aparece no caminho dele.
+    /// Whether this term appears in its path.
     fn has_text(&self, text: &TextTerm, name: &Name) -> bool;
     fn size(&self) -> u64;
     fn moment(&self, which: Moment) -> u32;
     fn attributes(&self) -> u32;
-    /// Se há outro igual a ele entre os achados, no que diz [`Query::sames`] nesta posição.
+    /// Whether there is another equal to it among the hits, in what [`Query::sames`] says at this position.
     fn is_repeated(&self, at: usize) -> bool;
-    /// Quantas pastas há acima dele.
+    /// How many folders there are above it.
     fn depth(&self) -> u64;
-    /// Quantas letras o caminho dele tem antes do nome.
+    /// How many characters its path has before the name.
     fn above(&self) -> u64;
-    /// Quantos parentes ele tem. Filhos e descendentes, só para pastas, e irmãos, só para o que está numa.
+    /// How many relatives it has. Children and descendants, only for folders, and siblings, only for what is inside one.
     fn count(&self, kin: Kin, what: Within, is_dir: bool) -> Option<u64>;
-    /// Se um parente dele é o que [`Query::relatives`] pede nesta posição.
+    /// Whether one of its relatives is what [`Query::relatives`] asks for at this position.
     fn is_related(&self, at: usize) -> bool;
 }
 
-/// De onde saem as respostas sobre os itens de um mesmo nome.
+/// Where the answers about the items of one name come from.
 struct Scene<'a> {
     catalog: &'a Catalog,
     query: &'a Query,
     marks: &'a Marks,
-    /// O que o nome casa em cada termo de caminho.
+    /// What the name matches in each path term.
     masks: &'a [u64],
-    /// A raiz de um disco consta como estando nela mesma.
+    /// The root of a disk is listed as being inside itself.
     is_root: bool,
     tree: &'a Tree,
-    /// Um para cada um de [`Query::sames`]. Só existem depois que as outras exigências já escolheram.
+    /// One for each of [`Query::sames`]. They only exist after the other requirements have made their choice.
     repeated: &'a [Found],
 }
 
@@ -466,7 +466,7 @@ impl Facts for Known<'_> {
             Within::Files => !is_dir,
             Within::Folders => is_dir,
         };
-        // Um item apagado também passa por aqui, e já não está na conta.
+        // A deleted item also goes through here, and is no longer in the count.
         Some(all.saturating_sub(is_counted as u64))
     }
 
@@ -477,7 +477,7 @@ impl Facts for Known<'_> {
     }
 }
 
-/// Itens escolhidos, um bit para cada.
+/// Chosen items, one bit for each.
 struct Found {
     words: Vec<u64>,
     recent: Vec<bool>,
@@ -492,7 +492,7 @@ impl Found {
     }
 }
 
-/// Um [`Found`] que várias threads preenchem juntas.
+/// A [`Found`] that several threads fill together.
 struct Marker {
     words: Vec<AtomicU64>,
     recent: Vec<AtomicBool>,
@@ -529,36 +529,36 @@ impl Marker {
     }
 }
 
-/// Termo de caminho dividido nas barras. Para casar, a última parte precisa ser o começo de um nome, as do meio são pastas inteiras e a primeira é o final de uma pasta. Com um `*` ou um `?` no termo, todas as partes são nomes inteiros. Assim dá para decidir olhando um nome de cada vez, sem montar caminho nenhum.
+/// A path term split at the slashes. To match, the last part must be the start of a name, the middle ones are whole folders and the first is the end of a folder. With a `*` or a `?` in the term, all parts are whole names. This way it can be decided by looking at one name at a time, without building any path.
 struct PathTerm {
     parts: Vec<Vec<u8>>,
     single: Option<Finder<'static>>,
-    /// As partes, quando o termo tem `*` ou `?`.
+    /// The parts, when the term has `*` or `?`.
     whole: Option<Vec<Pattern>>,
-    /// Casar com uma pasta vale para tudo o que há dentro dela.
+    /// Matching a folder applies to everything inside it.
     goes_in: bool,
-    /// Só vale a partir da raiz do Linux.
+    /// Only applies from the Linux root.
     is_rooted: bool,
 }
 
-/// Termo que só uma expressão resolve.
+/// A term that only an expression can solve.
 #[derive(Default)]
 struct TextTerm {
-    /// A posição em [`Query::texts`].
+    /// The position in [`Query::texts`].
     at: usize,
     regex: Regex,
-    /// Como foi escrito e como se compara. Dois termos iguais são um só.
+    /// How it was written and how it compares. Two equal terms are one.
     source: (String, How),
-    /// O que o nome, na forma comparável, precisa ter para valer a pena conferir o resto.
+    /// What the name, in comparable form, must have for checking the rest to be worth it.
     filter: Option<Pattern>,
-    /// O que foi escrito entre os curingas, para o grifo não cobrir o que eles acharam.
+    /// What was written between the wildcards, so the highlight doesn't cover what they found.
     pieces: Option<Vec<Vec<u8>>>,
-    /// Olha o caminho inteiro, e não só o nome.
+    /// Looks at the whole path, not just the name.
     is_path: bool,
 }
 
 impl TextTerm {
-    /// Fora do caminho da busca comum, que é pequeno o bastante para o compilador juntar num laço só.
+    /// Kept off the path of the ordinary search, which is small enough for the compiler to merge into a single loop.
     #[inline(never)]
     fn on_name(&self, name: &Name) -> Option<bool> {
         if let Some(filter) = &self.filter
@@ -575,7 +575,7 @@ impl TextTerm {
         Some(self.regex.matches(shown, &mut memories[self.at]))
     }
 
-    /// Os trechos a grifar num nome ou num caminho na forma dela.
+    /// The stretches to highlight in a name or a path in its form.
     fn places(&self, shown: &[u8]) -> Vec<Range<usize>> {
         let Some(pieces) = &self.pieces else {
             return self.regex.places(shown);
@@ -601,7 +601,7 @@ impl TextTerm {
         out
     }
 
-    /// O nome na forma em que esta expressão o lê.
+    /// The name in the form this expression reads it.
     fn shown<'a>(&self, name: &Name<'a>, buf: &'a mut Vec<u8>) -> &'a [u8] {
         match self.regex.form() {
             Form::Loose => name.fold,
@@ -615,10 +615,10 @@ impl TextTerm {
     }
 }
 
-/// O que o nome precisa ter para um termo escrito com curingas poder casar. Conferir isso custa bem menos que a expressão.
+/// What the name must have for a term written with wildcards to be able to match. Checking this costs much less than the expression.
 fn filter(text: &str, form: Form, is_path: bool, edges: Edges) -> Option<Pattern> {
     let fold = String::from_utf8_lossy(&folded(text.as_bytes())).into_owned();
-    // Um acento solto conta como letra quando os acentos valem, e aí o `?` não cai nos mesmos lugares.
+    // A separate accent counts as a letter when accents matter, and then the `?` doesn't fall in the same places.
     if fold.contains('?') && !matches!(form, Form::Loose | Form::Case) {
         return None;
     }
@@ -626,7 +626,7 @@ fn filter(text: &str, form: Form, is_path: bool, edges: Edges) -> Option<Pattern
         format!("*{fold}*")
     } else if edges.end == Some(Look::End) {
         let name = fold.rsplit(SLASH).next().unwrap_or_default();
-        // Sem uma barra, só o começo de uma parte garante que nada vem antes no nome.
+        // Without a slash, only the start of a part guarantees that nothing comes before it in the name.
         let is_whole =
             fold.contains(SLASH) || matches!(edges.start, Some(Look::Start | Look::PartStart));
         match name.rsplit_once("**") {
@@ -641,17 +641,17 @@ fn filter(text: &str, form: Form, is_path: bool, edges: Edges) -> Option<Pattern
     is_useful.then(|| Pattern::new(&needed))
 }
 
-/// Onde a leitura de uma expressão está depois do caminho de cada pasta e da barra. Muitas pastas param no mesmo ponto, e ele é guardado uma vez só.
+/// Where the reading of an expression stands after each folder's path and the slash. Many folders stop at the same point, and it is kept only once.
 struct Trail {
     places: Vec<Place>,
     of: Vec<u32>,
 }
 
-/// Quanto os pontos de um [`Trail`] podem ocupar, em bytes. Só uma expressão feita para isso passa daqui.
+/// How much the points of a [`Trail`] can take, in bytes. Only an expression made for it goes past this.
 const MAX_TRAIL: usize = 4 << 20;
 
 impl Trail {
-    /// `None` se passar do que se aceita guardar.
+    /// `None` if it goes past what is accepted to keep.
     fn new(text: &TextTerm, up: &[u32], names: &Names) -> Option<Self> {
         const NOT_YET: u32 = u32::MAX;
         let mut out = Self {
@@ -702,7 +702,7 @@ impl Trail {
     }
 }
 
-/// Os nomes das pastas, um atrás do outro.
+/// The names of the folders, one after the other.
 #[derive(Default)]
 struct Names {
     text: Vec<u8>,
@@ -728,26 +728,26 @@ impl Names {
     }
 }
 
-/// O que há dentro desta pasta, escrito como um termo. `None` se não veio pasta nenhuma.
+/// What is inside this folder, written as a term. `None` if no folder came.
 fn inside(folder: &str) -> Option<String> {
     let bare = folder.trim_end_matches(SLASH);
-    // No Linux só a barra já é uma pasta.
+    // On Linux the slash alone is already a folder.
     let is_some = !bare.is_empty() || (slash::IS_UNIX && !folder.is_empty());
     is_some.then(|| format!("{bare}{SLASH}*"))
 }
 
-/// O nome casa com a última parte do termo.
+/// The name matches the last part of the term.
 const LAST: u64 = 1 << 63;
-/// O termo inteiro aparece no caminho desta pasta.
+/// The whole term appears in this folder's path.
 const INSIDE: u64 = 1 << 62;
 const KNOWN: u64 = 1 << 61;
-/// Bits livres para as outras partes. Um caminho com mais níveis que isso não é encontrado por termo tão longo.
+/// Free bits for the other parts. A path with more levels than this is not found by a term that long.
 const MAX_PARTS: usize = 60;
 
 impl PathTerm {
     fn new(term: &str) -> Self {
         let is_whole = Pattern::is_in(term);
-        // `\src\*` é o mesmo que `src\*`, porque a primeira parte já precisa ser uma pasta inteira.
+        // `\src\*` is the same as `src\*`, because the first part already has to be a whole folder.
         let term = if is_whole && !slash::is_rooted(term) {
             term.trim_start_matches(SLASH)
         } else {
@@ -758,7 +758,7 @@ impl PathTerm {
         let whole = is_whole.then(|| {
             let is_rooted = slash::IS_UNIX && slash::is_rooted(term);
             let any = |(at, part): (usize, &&str)| {
-                // A raiz do Linux não tem nome, e nenhuma outra pasta é assim.
+                // The Linux root has no name, and no other folder is like that.
                 let is_open = part.is_empty() && !(at == 0 && is_rooted);
                 Pattern::new(if is_open { "*" } else { part })
             };
@@ -784,7 +784,7 @@ impl PathTerm {
         let has = |i: usize| match &self.whole {
             Some(whole) => whole[i].matches(name),
             None if i == last => name.starts_with(&self.parts[i]),
-            // A parte antes da primeira barra é vazia, e só a raiz se chama assim.
+            // The part before the first slash is empty, and only the root is named that.
             None if i == 0 && !self.is_rooted => name.ends_with(&self.parts[i]),
             None => name == &self.parts[i][..],
         };
@@ -792,16 +792,16 @@ impl PathTerm {
         (0..last).fold(mask, |mask, i| mask | (has(i) as u64) << i)
     }
 
-    /// Onde o termo aparece num caminho em forma comparável.
+    /// Where the term appears in a path in comparable form.
     fn places(&self, path: &[u8]) -> Vec<Range<usize>> {
         let Some(whole) = &self.whole else {
-            // Pelas regras do termo de caminho, casar é o mesmo que aparecer em algum lugar do caminho completo.
+            // By the rules of the path term, matching is the same as appearing somewhere in the full path.
             let term = self.parts.join(&slash::BYTE);
             let hits = Finder::new(&term).find_iter(path).collect::<Vec<_>>();
             let hits = hits.into_iter().filter(|at| !self.is_rooted || *at == 0);
             return hits.map(|at| at..at + term.len()).collect();
         };
-        // As duas barras de um servidor fazem parte do nome dele.
+        // The two slashes of a server are part of its name.
         let far = slash::far(path);
         let first = path[far..].iter().position(|b| *b == slash::BYTE);
         let (first, rest) = path.split_at(first.map_or(path.len(), |at| far + at));
@@ -834,9 +834,9 @@ impl PathTerm {
     }
 }
 
-/// Buscas dentro de uma, que são os `contém:` e os outros parentescos. Cada uma custa o mesmo que a de fora.
+/// Searches inside one, which are `contém:` and the other kinships. Each costs the same as the outer one.
 const MAX_SEARCHES: usize = 5;
-/// Expressões numa busca só, e o tamanho delas somado. Cada uma ocupa memória em todas as threads.
+/// Expressions in a single search, and their combined size. Each one takes memory in every thread.
 const MAX_TEXTS: usize = 16;
 const MAX_STEPS: usize = 3000;
 
@@ -849,7 +849,7 @@ impl Query {
         Self::read_as(text, Manners::default(), calendar)
     }
 
-    /// O mesmo, com o que a pessoa ligou no menu para a busca inteira.
+    /// The same, with what the user turned on in the menu for the whole search.
     pub fn read_as(text: &str, manners: Manners, calendar: &Calendar) -> Self {
         let mut query = Self::default();
         let mut pieces = phrase::read_as(text, manners.how()).into_iter();
@@ -858,7 +858,7 @@ impl Query {
         query
     }
 
-    /// Lê o que esta busca pede até o fim do grupo.
+    /// Reads what this search asks for up to the end of the group.
     fn fill(&mut self, pieces: &mut dyn Iterator<Item = Piece>, calendar: &Calendar) {
         let needs = self.group(pieces, calendar);
         let is_late = |need: &Need| {
@@ -868,16 +868,16 @@ impl Query {
             tests.any(|test| matches!(test, Test::Repeated(_) | Test::Alone(_)))
         };
         (self.late, self.needs) = needs.into_iter().partition(is_late);
-        // Quem diz quantos iguais quer já está pedindo os repetidos.
+        // Whoever says how many equals they want is already asking for the duplicates.
         if self.copies.asks() && !self.sames.iter().any(|(_, pick)| *pick == Pick::Asked) {
             let test = Test::Repeated(self.same(Same::USUAL, Pick::Asked));
             self.late.extend(self.asked(How::default(), test));
         }
-        // Quem não passa por uma exigência barata nem chega às outras.
+        // Whatever fails a cheap requirement doesn't even get to the others.
         self.needs.sort_by_key(Need::is_slow);
     }
 
-    /// As exigências até o fim deste grupo.
+    /// The requirements up to the end of this group.
     fn group(&mut self, pieces: &mut dyn Iterator<Item = Piece>, calendar: &Calendar) -> Vec<Need> {
         let mut needs: Vec<Vec<Need>> = Vec::new();
         while let Some(piece) = pieces.next() {
@@ -904,7 +904,7 @@ impl Query {
         needs.filter_map(|n| Need::one(n, Need::Any)).collect()
     }
 
-    /// Um item que tem como parente o que estes pedaços procuram.
+    /// An item that has as a relative what these pieces look for.
     fn relative(
         &mut self,
         kin: Kin,
@@ -926,7 +926,7 @@ impl Query {
         self.asked(how, Test::Kin(kin, self.relatives.len() - 1))
     }
 
-    /// Este teste e o que mais as palavras antes dele pedem.
+    /// This test and whatever else the words before it ask for.
     fn asked(&self, how: How, test: Test) -> Option<Need> {
         let mut sides = how.only_folders.map_or(BOTH, side);
         match test {
@@ -957,25 +957,25 @@ impl Query {
         Need::one(tests.into_iter().map(clause).collect(), Need::All)
     }
 
-    /// Quantas buscas esta faz, contando as de dentro das pastas.
+    /// How many searches this one makes, counting the ones inside folders.
     fn searches(&self) -> usize {
         let inside = self.relatives.iter().map(|(_, query)| query.searches());
         1 + inside.sum::<usize>()
     }
 
-    /// O que um termo pede. Nada, se ainda falta o valor ou se não deu para entender.
+    /// What a term asks for. Nothing, if the value is still missing or it couldn't be understood.
     fn term(&mut self, term: Term, calendar: &Calendar) -> Option<Need> {
         let (how, is_not) = (term.how, term.is_not);
         let Some(test) = self.function(&term, calendar) else {
             self.unclear.get_or_insert(term.text);
             return None;
         };
-        // Uma função sem valor ainda espera por ele, mesmo com outras palavras antes.
+        // A function without a value is still waiting for it, even with other words before it.
         let need = self.asked(how, test?)?;
         Some(if is_not { need.negated() } else { need })
     }
 
-    /// O que confere um termo. O primeiro `None` quer dizer que não deu para entender, e o de dentro que ele ainda não pede nada.
+    /// What checks a term. The first `None` means it couldn't be understood, and the inner one that it doesn't ask for anything yet.
     fn function(&mut self, term: &Term, calendar: &Calendar) -> Option<Option<Test>> {
         let value = term.value();
         let counts = || terms::counts(&value);
@@ -985,7 +985,7 @@ impl Query {
         };
         Some(match term.what {
             None | Some(What::Files | What::Folders) => return self.name_or_path(term, &value),
-            // Um termo que abre os arquivos não pode passar calado por quem não os abre.
+            // A term that opens the files can't pass silently through someone who doesn't open them.
             Some(What::Unknown | What::Kin(_) | What::Local(_)) => return None,
             Some(What::Extension) => terms::extensions(&value)?.map(Test::Extension),
             Some(What::Size) => terms::sizes(&value)?.map(Test::Size),
@@ -1035,7 +1035,7 @@ impl Query {
         })
     }
 
-    /// A posição deste jeito de comparar em [`Query::sames`].
+    /// The position of this way of comparing in [`Query::sames`].
     fn same(&mut self, same: Same, pick: Pick) -> usize {
         let this = (same, pick);
         let known = self.sames.iter().position(|old| *old == this);
@@ -1045,12 +1045,12 @@ impl Query {
         })
     }
 
-    /// O que um termo diz dos grupos de iguais. `None` se não der para entender.
+    /// What a term says about the groups of equals. `None` if it can't be understood.
     fn limit_copies(&mut self, term: &Term, value: &str) -> Option<()> {
         if value.is_empty() {
             return Some(());
         }
-        // Ele vale para a busca toda, e o contrário dele não teria a que se aplicar.
+        // It applies to the whole search, and its opposite would have nothing to apply to.
         if term.is_not {
             return None;
         }
@@ -1060,7 +1060,7 @@ impl Query {
         };
         match term.what {
             Some(What::CopyIn) => {
-                // Os acentos fazem outra pasta, e o valor já vem sem eles.
+                // Accents make a different folder, and the value already comes without them.
                 let folder = term.raw();
                 let is_full = slash::is_rooted(folder) || (!slash::IS_UNIX && folder.contains(':'));
                 self.copies.places.push(is_full.then(|| folder.to_owned())?);
@@ -1076,11 +1076,11 @@ impl Query {
         Some(())
     }
 
-    /// O mesmo que o de cima, para um termo que não tem nenhuma função.
+    /// Same as the one above, for a term that has no function.
     fn name_or_path(&mut self, term: &Term, value: &str) -> Option<Option<Test>> {
         let how = &term.how;
         if value.is_empty() {
-            // `arquivo:` sozinho já pede alguma coisa. As outras palavras, só junto do que vem depois.
+            // `arquivo:` on its own already asks for something. The other words, only together with what comes after.
             return Some(how.asks().then_some(Test::Any));
         }
         if how.regex {
@@ -1098,7 +1098,7 @@ impl Query {
         self.written(term, value).map(Some)
     }
 
-    /// Um pedaço de nome ou de caminho, comparado do jeito que o termo pede. O que dá para conferir sem uma expressão não passa por uma.
+    /// A piece of a name or a path, compared the way the term asks. What can be checked without an expression doesn't go through one.
     fn written(&mut self, term: &Term, value: &str) -> Option<Test> {
         let how = &term.how;
         let has_wildcard = Pattern::is_in(value);
@@ -1115,7 +1115,7 @@ impl Query {
             });
         }
         let mut edges = how.edges(has_wildcard, is_path);
-        // Onde o próprio termo já não é uma letra, a palavra acaba nele: `src\` não pode exigir que nada venha depois da barra.
+        // Where the term itself is already not a letter, the word ends there: `src\` can't require that nothing comes after the slash.
         if edges.start == Some(Look::WordStart) && !value.starts_with(is_letter) {
             edges.start = None;
         }
@@ -1135,7 +1135,7 @@ impl Query {
         }
         let mut text = term.raw().to_owned();
         if has_wildcard && is_path {
-            // Uma barra no começo não diz nada que o começo de uma parte já não diga, e no fim ela pede o que há dentro.
+            // A slash at the start says nothing that the start of a part doesn't already say, and at the end it asks for what is inside.
             if !slash::is_rooted(&text) {
                 text = text.trim_start_matches(SLASH).to_owned();
             }
@@ -1168,7 +1168,7 @@ impl Query {
         Test::Path(self.paths.len() - 1)
     }
 
-    /// `None` quando a busca já tem expressões demais.
+    /// `None` when the search already has too many expressions.
     fn text(&mut self, text: TextTerm) -> Option<Test> {
         if let Some(same) = self.texts.iter().find(|t| t.source == text.source) {
             return Some(Test::Text(same.clone()));
@@ -1185,9 +1185,9 @@ impl Query {
         Some(Test::Text(text))
     }
 
-    /// O que um pedaço de nome ou de caminho pede.
+    /// What a piece of a name or a path asks for.
     fn test(&mut self, value: &str) -> Test {
-        // No Linux a primeira barra é a raiz. No Windows ela só diz que o que vem depois é o começo de um nome.
+        // On Linux the first slash is the root. On Windows it only says that what comes after is the start of a name.
         let inside = if slash::IS_UNIX {
             value
         } else {
@@ -1210,7 +1210,7 @@ impl Query {
         self
     }
 
-    /// Deixa de fora as pastas nestes caminhos. O que não existir não muda nada.
+    /// Leaves out the folders at these paths. What doesn't exist changes nothing.
     pub fn without(mut self, folders: &[String]) -> Self {
         self.each_inside(&mut |query| query.without = folders.to_vec());
         self
@@ -1221,13 +1221,13 @@ impl Query {
         self
     }
 
-    /// Esconde o que há dentro destas pastas, e deixa à vista o nome de cada uma.
+    /// Hides what is inside these folders, and leaves each one's name in sight.
     pub(crate) fn shutting(mut self, folders: &[usize]) -> Self {
         self.each_inside(&mut |query| query.shut = folders.to_vec());
         self
     }
 
-    /// Esta busca e as que há dentro dela. O que uma não pode ver as outras também não podem: um `contém:repetidos:` diria que existe um igual lá.
+    /// This search and the ones inside it. What one can't see the others can't either: a `contém:repetidos:` would say that an equal exists there.
     fn each_inside(&mut self, change: &mut dyn FnMut(&mut Self)) {
         change(self);
         for (_, query) in &mut self.relatives {
@@ -1235,7 +1235,7 @@ impl Query {
         }
     }
 
-    /// O termo de tamanho, de data ou de extensão que não deu para entender, como foi escrito. Com ele a busca não acha nada, em vez de fingir que ele não está ali.
+    /// The size, date or extension term that couldn't be understood, as it was written. With it the search finds nothing, instead of pretending it is not there.
     pub fn unclear(&self) -> Option<&str> {
         self.unclear.as_deref()
     }
@@ -1246,12 +1246,12 @@ impl Query {
         self.texts.iter().for_each(|text| text.regex.tire());
     }
 
-    /// Quantos dos achados aparecem, contando do começo da lista como ela está ordenada.
+    /// How many of the hits show, counting from the start of the list as it is sorted.
     pub fn most(&self) -> Option<usize> {
         self.most.map(|most| most as usize)
     }
 
-    /// A resposta pode mudar com a virada do dia, mesmo que o disco fique parado.
+    /// The answer can change when the day turns, even if the disk stays still.
     pub fn has_date(&self) -> bool {
         let clauses = self.clauses();
         let mut tests = clauses.iter().map(|clause| &clause.test);
@@ -1259,7 +1259,7 @@ impl Query {
             || self.relatives.iter().any(|(_, query)| query.has_date())
     }
 
-    /// E mesmo no mesmo dia, porque um dos termos conta o tempo a partir de agora.
+    /// And even on the same day, because one of the terms counts time back from now.
     pub fn is_rolling(&self) -> bool {
         self.is_rolling
     }
@@ -1271,7 +1271,7 @@ impl Query {
         out
     }
 
-    /// Em que lados um item com este nome ainda pode servir, e em quais já serve com certeza.
+    /// On which sides an item with this name can still qualify, and on which it already does for sure.
     fn glance(&self, needs: &[Need], name: &Name) -> (Sides, Sides) {
         if self.unclear.is_some() {
             return (0, 0);
@@ -1280,7 +1280,7 @@ impl Query {
         let mut could = sure | maybe;
         if could == 0 {
             return (0, 0);
-        } // O tipo sai do nome, e nele a única dúvida é se o item é uma pasta.
+        } // The kind comes from the name, and the only doubt in it is whether the item is a folder.
         if let Some(kind) = self.kind {
             let is_kind = |is_dir| kind == Kind::of(is_dir, extension(name.fold));
             for is_dir in [false, true] {
@@ -1298,7 +1298,7 @@ impl Query {
         sure & side != 0 || (could & side != 0 && needs.iter().all(|need| need.holds(item)))
     }
 
-    /// Os trechos que os termos acharam em um item, para a janela grifar: primeiro os da pasta, depois os do nome. São posições em bytes, em ordem e sem sobreposição.
+    /// The stretches the terms found in an item, for the window to highlight: first the folder's, then the name's. They are byte positions, in order and without overlap.
     pub fn marks(&self, folder: &[u8], name: &[u8]) -> [Vec<Range<usize>>; 2] {
         let mut found = [Vec::new(), Vec::new()];
         let clauses = self.clauses();
@@ -1368,7 +1368,7 @@ impl Query {
     }
 }
 
-/// Põe em ordem, junta os que se encostam e descarta os vazios.
+/// Puts them in order, joins the ones that touch and drops the empty ones.
 fn tidy(mut marks: Vec<Range<usize>>) -> Vec<Range<usize>> {
     marks.retain(|m| m.start < m.end);
     marks.sort_unstable_by_key(|m| m.start);
@@ -1382,16 +1382,16 @@ fn tidy(mut marks: Vec<Range<usize>>) -> Vec<Range<usize>> {
     out
 }
 
-/// Quem escolhe, em cada grupo de iguais, os que contam como repetidos.
+/// Who picks, in each group of equals, the ones that count as duplicates.
 struct Keeper<'a> {
     catalog: &'a Catalog,
     copies: &'a Copies,
-    /// Uma para cada pasta de [`Copies::places`].
+    /// One for each folder of [`Copies::places`].
     places: Vec<Covered>,
 }
 
 impl Keeper<'_> {
-    /// Marca os que contam deste grupo, que vem por ordem de nome e pode ser de um só.
+    /// Marks the ones that count in this group, which comes in name order and may have only one.
     fn keep<T>(&self, group: &[T], item: impl Fn(&T) -> u32, pick: Pick, out: &Marker) {
         if group.len() < 2 {
             return;
@@ -1419,19 +1419,19 @@ impl Keeper<'_> {
     }
 }
 
-/// O que cada pasta casa em cada termo de caminho, na numeração única de pastas do catálogo.
+/// What each folder matches in each path term, in the catalog's single folder numbering.
 #[derive(Default)]
 struct Marks {
     up: Vec<u32>,
     terms: Vec<Vec<u64>>,
-    /// Para cada um de [`Query::texts`] que olha o caminho.
+    /// For each of [`Query::texts`] that looks at the path.
     trails: Vec<Option<Trail>>,
-    /// Uma das trilhas passou do que se aceita guardar.
+    /// One of the trails went past what is accepted to keep.
     is_lost: bool,
 }
 
 impl Marks {
-    /// As partes `0..=part` casam com esta pasta e as de cima, na ordem.
+    /// Parts `0..=part` match this folder and the ones above, in order.
     fn chain(&self, term: usize, mut slot: usize, mut part: usize) -> bool {
         let masks = &self.terms[term];
         loop {
@@ -1450,14 +1450,14 @@ impl Marks {
         }
     }
 
-    /// Um item com esta máscara, dentro desta pasta, casa com o termo.
+    /// An item with this mask, inside this folder, matches the term.
     fn matches(&self, term: usize, path: &PathTerm, mask: u64, parent: usize) -> bool {
         let parts = path.parts.len();
         (path.goes_in && self.terms[term][parent] & INSIDE != 0)
             || (mask & LAST != 0 && (parts == 1 || self.chain(term, parent, parts - 2)))
     }
 
-    /// Marca as pastas em que o termo casou e, se ele vale para o que há dentro, espalha para as de baixo.
+    /// Marks the folders where the term matched and, if it applies to what is inside, spreads to the ones below.
     fn spread(&mut self, term: usize, path: &PathTerm) {
         let parts = path.parts.len();
         let mut climb = Vec::new();
@@ -1498,7 +1498,7 @@ pub enum Order {
 }
 
 impl Order {
-    /// Cada uma na posição do seu número, que é o que vai pelo canal e fica guardado no registro.
+    /// Each one at the position of its number, which is what goes through the channel and is kept in the registry.
     pub const ALL: [Self; 10] = [
         Self::Name,
         Self::Path,
@@ -1512,7 +1512,7 @@ impl Order {
         Self::Seen,
     ];
 
-    /// A data por que ela ordena.
+    /// The date it sorts by.
     pub fn moment(self) -> Option<Moment> {
         Some(match self {
             Self::Modified => Moment::Modified,
@@ -1523,13 +1523,13 @@ impl Order {
         })
     }
 
-    /// Quem escolhe uma destas quer ver primeiro o maior ou o mais novo.
+    /// Whoever picks one of these wants to see the largest or the newest first.
     pub fn starts_descending(self) -> bool {
         self == Self::Size || self.moment().is_some()
     }
 }
 
-/// Um grupo para cada item: os do arquivo de índice pela posição, os recentes pelo lugar na lista deles.
+/// A group for each item: the index file ones by position, the recent ones by their place in their list.
 struct Groups {
     count: usize,
     base: Vec<u32>,
@@ -1545,12 +1545,12 @@ impl Groups {
     }
 }
 
-/// O que se sabe de cada pasta enquanto [`Catalog::spread`] trabalha.
+/// What is known about each folder while [`Catalog::spread`] works.
 const UNKNOWN: u8 = 0;
 const OUT: u8 = 1;
 const IN: u8 = 2;
 
-/// Um sim ou não para cada pasta. `None` quando seria não para todas.
+/// A yes or no for each folder. `None` when it would be no for all of them.
 struct Covered(Option<Vec<bool>>);
 
 impl Covered {
@@ -1559,13 +1559,13 @@ impl Covered {
     }
 }
 
-/// Resultado de uma busca, em ordem de nome.
+/// Result of a search, in name order.
 pub struct Hits {
     base: BitVecBuf,
     in_base: usize,
-    /// Achados recentes, com a posição de cada um no resultado final.
+    /// Recent hits, with the position of each in the final result.
     recent: Vec<(u32, u32)>,
-    /// Uma expressão regular custou demais, e a busca ficou sem resposta.
+    /// A regular expression cost too much, and the search was left without an answer.
     is_lost: bool,
 }
 
@@ -1578,7 +1578,7 @@ impl Hits {
         self.len() == 0
     }
 
-    /// Um pedaço do resultado, que é o que cabe na tela.
+    /// A piece of the result, which is what fits on the screen.
     pub fn page(&self, range: Range<usize>) -> Vec<u32> {
         let range = range.start.min(self.len())..range.end.min(self.len());
         let base = self.base.view();
@@ -1606,7 +1606,7 @@ impl Hits {
     }
 }
 
-/// Os achados já vêm por nome. Distribuir cada um no seu grupo, sem trocar a ordem entre eles, sai mais barato que ordenar.
+/// The hits already come by name. Handing each to its group, without changing the order among them, is cheaper than sorting.
 fn share_out(items: &[u32], groups: usize, of: impl Fn(u32) -> usize) -> Vec<u32> {
     let mut next = vec![0; groups + 1];
     for item in items {
@@ -1625,7 +1625,7 @@ fn share_out(items: &[u32], groups: usize, of: impl Fn(u32) -> usize) -> Vec<u32
 }
 
 impl Catalog {
-    /// Divide os blocos de nomes entre as threads. Como nomes e itens têm a mesma ordem, cada uma cuida também de um trecho contínuo de itens.
+    /// Splits the blocks of names among the threads. Since names and items have the same order, each one also takes care of a contiguous stretch of items.
     fn in_parallel<T: Send>(&self, f: impl Fn(Range<usize>) -> T + Sync) -> Vec<T> {
         let blocks = self.view().names.blocks.len();
         let size = blocks.div_ceil(threads()).max(64);
@@ -1646,10 +1646,10 @@ impl Catalog {
         self.each_both(blocks, |fold, _, items| f(fold, items));
     }
 
-    /// Cada nome na forma comparável e como está no disco.
+    /// Each name in comparable form and as it is on disk.
     fn each_both(&self, blocks: Range<usize>, mut f: impl FnMut(&[u8], &[u8], Range<usize>)) {
         let mut folded = Vec::new();
-        // Enquanto o começo é ASCII, a forma comparável tem o mesmo comprimento do nome, e dá para aproveitar a parte repetida.
+        // While the start is ASCII, the comparable form has the same length as the name, and the repeated part can be reused.
         let mut plain = 0;
         self.each_raw_name(blocks, |shared, name, items| {
             let keep = shared.min(plain);
@@ -1785,7 +1785,7 @@ impl Catalog {
 
         let is_lost = is_lost || query.texts.iter().any(|text| text.regex.is_tired());
         if is_lost {
-            // Só uma expressão feita para isso custa tanto, e meia resposta seria uma resposta errada.
+            // Only an expression made for it costs this much, and half an answer would be a wrong answer.
             words.fill(0);
             recent.fill(false);
         }
@@ -1811,7 +1811,7 @@ impl Catalog {
         }
     }
 
-    /// Os itens que atendem a estas exigências e ao tipo. Os apagados ainda podem estar no meio.
+    /// The items that meet these requirements and the kind. Deleted ones may still be among them.
     fn pass(
         &self,
         query: &Query,
@@ -1901,7 +1901,7 @@ impl Catalog {
             }
         }
         let desk = Desk::new(query);
-        // A raiz é pasta de si mesma, e acima ela foi vista como um item dentro dela. Num termo de caminho vale só o próprio nome.
+        // The root is its own folder, and above it was seen as an item inside it. In a path term only its own name counts.
         if !takes_all {
             let mut raw = Vec::new();
             for root in v.volumes.iter().map(|r| r.root as usize) {
@@ -1968,7 +1968,7 @@ impl Catalog {
         Found { words, recent }
     }
 
-    /// Quais dos achados são arquivos com outro igual entre os próprios achados, para cada jeito de ser igual.
+    /// Which of the hits are files with another equal among the hits themselves, for each way of being equal.
     fn repeated(&self, found: &Found, query: &Query) -> Vec<Found> {
         let copies = &query.copies;
         let covered = |path| self.all_in(self.folders_at(std::slice::from_ref(path)));
@@ -1997,7 +1997,7 @@ impl Catalog {
         each.collect()
     }
 
-    /// O que precisa ser igual além do nome.
+    /// What has to be equal besides the name.
     fn same_data(&self, same: Same, item: u32) -> (u64, [u32; 5]) {
         let (size, modified) = self.data(item);
         let when = |one: Same, value: &dyn Fn() -> u32| if same.has(one) { value() } else { 0 };
@@ -2013,7 +2013,7 @@ impl Catalog {
         )
     }
 
-    /// Os repetidos que podem ter nomes diferentes. Os iguais estão espalhados pelo índice, e o que os junta é um número tirado de tudo o que se compara. A chave dele é sorteada a cada busca, para ninguém poder criar um arquivo que passe por repetição de outro.
+    /// The duplicates that may have different names. The equals are scattered across the index, and what brings them together is a number taken from everything that is compared. Its key is drawn at random for each search, so nobody can create a file that passes as a duplicate of another.
     fn repeated_apart(&self, found: &Found, keeper: &Keeper, same: Same, pick: Pick) -> Found {
         let v = self.view();
         let keys = RandomState::new();
@@ -2053,10 +2053,10 @@ impl Catalog {
         out.done()
     }
 
-    /// Os repetidos que têm o mesmo nome. Eles são vizinhos no índice, então basta juntar os grupos conforme eles passam.
+    /// The duplicates that have the same name. They are neighbors in the index, so it is enough to join the groups as they go by.
     fn repeated_names(&self, found: &Found, keeper: &Keeper, sames: &[(Same, Pick, Marker)]) {
         let v = self.view();
-        // Os recentes não estão na ordem do índice, e cada um entra no seu grupo pelo nome.
+        // The recent ones are not in index order, and each enters its group by name.
         let mut recent: HashMap<Vec<u8>, (Vec<u32>, AtomicBool)> = HashMap::new();
         for (i, r) in self.recent.iter().enumerate() {
             if found.recent[i] && !r.is_dir {
@@ -2086,7 +2086,7 @@ impl Catalog {
             }
         };
         type Group = (Vec<u8>, Vec<u32>);
-        // O primeiro e o último grupo de cada trecho podem continuar no trecho vizinho, e ficam para o fim.
+        // The first and last group of each stretch may continue in the neighboring stretch, and are left for the end.
         let edges: Vec<Group> = self
             .in_parallel(|blocks| {
                 let mut edges: Vec<Group> = Vec::new();
@@ -2125,14 +2125,14 @@ impl Catalog {
             }
         }
         settle(&last.0, &mut last.1);
-        // E os que só existem entre os recentes.
+        // And the ones that only exist among the recent ones.
         let left = recent
             .iter()
             .filter(|(_, (_, is_done))| !is_done.load(Relaxed));
         left.for_each(|(name, _)| settle(name, &mut Vec::new()));
     }
 
-    /// As pastas em que tudo o que há fica fora desta busca, e quais delas também ficam.
+    /// The folders where everything inside stays out of this search, and which of them stay out too.
     fn outside(&self, query: &Query) -> (Covered, Vec<usize>) {
         let mut whole = self.folders_at(&query.without);
         whole.extend(&query.hidden);
@@ -2140,7 +2140,7 @@ impl Catalog {
         (self.all_in(all), whole)
     }
 
-    /// Estas pastas e tudo o que há dentro delas.
+    /// These folders and everything inside them.
     fn all_in(&self, found: Vec<usize>) -> Covered {
         if found.is_empty() {
             return Covered(None);
@@ -2150,7 +2150,7 @@ impl Catalog {
         self.spread(state)
     }
 
-    /// Apaga de um mapa de achados os que estão dentro destas pastas.
+    /// Erases from a map of hits the ones inside these folders.
     fn leave_out(&self, out: &Covered, words: &mut [u64]) {
         let Covered(Some(inside)) = out else {
             return;
@@ -2175,7 +2175,7 @@ impl Catalog {
         });
     }
 
-    /// Quantos itens do arquivo de índice vêm antes deste nome.
+    /// How many items of the index file come before this name.
     fn place(&self, name: &[u8]) -> usize {
         let v = self.view();
         let upper = v.names.upper(name);
@@ -2191,7 +2191,7 @@ impl Catalog {
         cmp_names(name(a), name(b)).then(a.cmp(&b))
     }
 
-    /// Todos os achados na ordem pedida, da menor para a maior.
+    /// All the hits in the requested order, from smallest to largest.
     pub fn sorted(&self, hits: &Hits, order: Order) -> Vec<u32> {
         let mut out = hits.page(0..hits.len());
         match order {
@@ -2223,7 +2223,7 @@ impl Catalog {
                     .iter()
                     .map(|r| v.folder_item(r.root as usize) as u32)
                     .collect();
-                // A raiz consta como estando nela mesma, mas vem antes do que tem dentro.
+                // The root is listed as being inside itself, but comes before what it holds.
                 let rank =
                     |item: u32| (!roots.contains(&item)).then(|| ranks[self.parent_slot(item)]);
                 parallel_sort(&mut out, |a, b| {
@@ -2240,7 +2240,7 @@ impl Catalog {
         out
     }
 
-    /// Em que grupo cada item fica na ordem por tipo ou por extensão. Pastas primeiro, e depois os arquivos sem extensão.
+    /// Which group each item falls in when sorting by type or by extension. Folders first, and then the files without an extension.
     fn groups(&self, order: Order) -> Groups {
         type Key = (u8, Box<[u8]>);
         let v = self.view();
@@ -2295,13 +2295,13 @@ impl Catalog {
         }
     }
 
-    /// Quanto estes itens ocupam juntos, com a mesma regra de [`Catalog::space`].
+    /// How much these items take together, by the same rule as [`Catalog::space`].
     pub fn space_of(&self, items: &[u32]) -> u64 {
         let mut words = vec![0u64; self.view().items / 64 + 1];
         let mut recent = Vec::new();
         for item in items {
             match Self::as_recent(*item) {
-                // A posição no resultado só importa para mostrar a lista, e aqui só se soma.
+                // The position in the result only matters for showing the list, and here we only add up.
                 Some(_) => recent.push((0, *item)),
                 None => words[*item as usize / 64] |= 1 << (item & 63),
             }
@@ -2314,7 +2314,7 @@ impl Catalog {
         })
     }
 
-    /// Quanto os achados ocupam. O que está dentro de uma pasta também achada já entrou no tamanho dela e não conta de novo.
+    /// How much the hits take. What is inside a folder that is also a hit is already in its size and isn't counted again.
     pub fn space(&self, hits: &Hits) -> u64 {
         let v = self.view();
         let base = hits.base.view();
@@ -2366,7 +2366,7 @@ impl Catalog {
         roots.any(|root| root as u32 == item)
     }
 
-    /// As pastas achadas e tudo o que há dentro delas, na numeração única de pastas.
+    /// The folders found and everything inside them, in the single folder numbering.
     fn covered(&self, hits: &Hits) -> Covered {
         let v = self.view();
         let base = hits.base.view();
@@ -2393,7 +2393,7 @@ impl Catalog {
         }
     }
 
-    /// A pasta em que cada pasta está, na numeração única. A raiz e o que não é pasta estão em si mesmos.
+    /// The folder each folder is in, in the single numbering. The root and whatever is not a folder are in themselves.
     pub(crate) fn ups(&self) -> Vec<u32> {
         let v = self.view();
         let mut up = Vec::with_capacity(v.folders + self.recent.len());
@@ -2413,7 +2413,7 @@ impl Catalog {
         up
     }
 
-    /// Leva o `IN` de cada pasta para as que estão dentro dela.
+    /// Takes the `IN` of each folder to the ones inside it.
     fn spread(&self, mut state: Vec<u8>) -> Covered {
         let slots = state.len();
         let up = self.ups();
@@ -2441,7 +2441,7 @@ impl Catalog {
             .collect()
     }
 
-    /// Ordem por nome sem ler o nome dos itens do arquivo de índice, porque a posição deles já é a resposta.
+    /// Order by name without reading the names of the index file items, because their position is already the answer.
     fn cmp_by_name(&self, places: &[u32], a: u32, b: u32) -> std::cmp::Ordering {
         let key = |item: u32| match Self::as_recent(item) {
             Some(at) => places[at] as u64 * 2,
@@ -2456,13 +2456,13 @@ impl Catalog {
         })
     }
 
-    /// Posição de cada pasta na ordem de caminho.
+    /// Position of each folder in path order.
     fn folder_ranks(&self, places: &[u32]) -> Vec<u32> {
         let v = self.view();
         if !self.recent.iter().any(|r| r.alive && r.is_dir) {
             return (0..v.folders).map(|f| v.path_order.get(f) as u32).collect();
         }
-        // Alguma pasta nasceu ou mudou de lugar: a ordem gravada não vale mais, então refaz percorrendo a árvore.
+        // A folder was created or moved: the stored order no longer holds, so redo it by walking the tree.
         let mut folders: Vec<(u32, u32)> = Vec::with_capacity(v.folders + places.len());
         let mut item = v.folder.next_one(0, v.items);
         while item < v.items {
@@ -2513,7 +2513,7 @@ mod tests {
     use crate::how::Manner;
     use crate::slash::test::{ask, back, way};
 
-    /// Os trechos grifados, como texto: os da pasta, uma barra e os do nome.
+    /// The highlighted stretches, as text: the folder's, a bar and the name's.
     fn marked(query: &str, folder: &str, name: &str) -> String {
         let folder = way(folder);
         let marks = Query::parse(&ask(query)).marks(folder.as_bytes(), name.as_bytes());
@@ -2526,7 +2526,7 @@ mod tests {
     }
 
     #[test]
-    fn grifo_acompanha_acento_e_caixa() {
+    fn highlight_follows_accents_and_case() {
         let folder = r"C:\Relatorio";
         assert_eq!(marked("relatorio", folder, "Relatório.md"), " | Relatório");
         assert_eq!(marked("RIO", folder, "Relatório.md"), " | rio");
@@ -2535,13 +2535,13 @@ mod tests {
     }
 
     #[test]
-    fn grifo_junta_termos_que_se_encostam() {
+    fn highlight_joins_terms_that_touch() {
         assert_eq!(marked("ab bc x", r"C:\", "abc x ab.txt"), " | abc+x+ab+x");
         assert_eq!(marked("a", r"C:\", "aaa b a"), " | aaa+a");
     }
 
     #[test]
-    fn grifo_de_caminho_atravessa_a_barra() {
+    fn path_highlight_crosses_the_slash() {
         let (folder, name) = (r"C:\Projetos\Snout\src", "main.rs");
         assert_eq!(marked(r"tos\snout", folder, name), r"tos\Snout | ");
         assert_eq!(marked(r"src\ma", folder, name), "src | ma");
@@ -2549,7 +2549,7 @@ mod tests {
         assert_eq!(marked(r"snout\ rs", folder, name), r"Snout\ | rs");
         assert_eq!(marked("c:", "", "C:"), " | C:");
         if slash::IS_UNIX {
-            // O primeiro asterisco é da pasta e o outro é do nome, e a barra do começo é a raiz.
+            // The first asterisk is the folder's and the other is the name's, and the leading slash is the root.
             let folder = r"\home\ana";
             assert_eq!(marked(r"\home\an", folder, "a.jpg"), r"\home\an | ");
             let marks = Query::parse("/home/*/*.jpg").marks(b"/home/ana", b"a.jpg");
@@ -2575,7 +2575,7 @@ mod tests {
     }
 
     #[test]
-    fn grifo_ignora_tamanho_e_data() {
+    fn highlight_ignores_size_and_date() {
         let (folder, name) = (r"C:\Data", "tamanho 1gb hoje.mp4");
         assert_eq!(marked("tamanho:>1gb data:hoje", folder, name), " | ");
         assert_eq!(marked("arquivo:hoje", folder, name), " | hoje");
@@ -2583,7 +2583,7 @@ mod tests {
     }
 
     #[test]
-    fn grifo_de_curingas_e_so_do_que_foi_escrito() {
+    fn wildcard_highlight_covers_only_what_was_written() {
         let (folder, name) = (r"C:\Fotos\Praia 2024", "Pôr do sol.JPG");
         assert_eq!(marked("*.jpg", folder, name), " | .JPG");
         assert_eq!(marked("por*sol*", folder, name), " | Pôr+sol");
@@ -2594,13 +2594,13 @@ mod tests {
             "Fotos+Praia | .JPG"
         );
         assert_eq!(marked(r"\praia*\", folder, name), "Praia | ");
-        // `*` não atravessa pastas, e `tos` não é uma pasta inteira.
+        // `*` doesn't cross folders, and `tos` is not a whole folder.
         assert_eq!(marked(r"fotos\*.jpg", folder, name), " | ");
         assert_eq!(marked(r"tos\praia*\*.jpg", folder, name), " | ");
     }
 
     #[test]
-    fn grifo_de_expressao() {
+    fn expression_highlight() {
         let (folder, name) = (r"C:\Fotos\Praia 2024", "Pôr do sol_12.JPG");
         assert_eq!(marked(r"regex:\d+", folder, name), " | 12");
         assert_eq!(marked("regex:p[oô]r|jpg$", folder, name), " | Pôr+JPG");
@@ -2611,7 +2611,7 @@ mod tests {
     }
 
     #[test]
-    fn grifo_de_cada_jeito_de_comparar() {
+    fn highlight_of_each_way_of_comparing() {
         let (folder, name) = (r"C:\Fotos\Praia", "Foto_foto fotos.JPG");
         for (query, wanted) in [
             ("maiusculas:foto", " | foto+foto"),
@@ -2633,9 +2633,9 @@ mod tests {
         }
     }
 
-    /// É assim que o painel de pastas limita a busca, com o que a pessoa tiver ligado no menu.
+    /// This is how the folder pane narrows the search, with whatever the user has turned on in the menu.
     #[test]
-    fn pasta_escrita_inteira_prende_com_qualquer_jeito_de_comparar() {
+    fn whole_folder_holds_with_any_way_of_comparing() {
         let all = [Manner::Case, Manner::Accents, Manner::Words, Manner::Path];
         for bits in 0..16_u8 {
             let on = all.into_iter().filter(|m| bits >> *m as u8 & 1 == 1);
@@ -2657,7 +2657,7 @@ mod tests {
     }
 
     #[test]
-    fn grifo_mostra_as_opcoes_e_esconde_o_que_foi_negado() {
+    fn highlight_shows_options_and_hides_what_was_negated() {
         let (folder, name) = (r"C:\Fotos", "praia e sol.jpg");
         assert_eq!(marked("sol|praia|neve", folder, name), " | praia+sol");
         assert_eq!(marked(r"!neve !c:\praia praia", folder, name), " | praia");
@@ -2666,12 +2666,12 @@ mod tests {
             marked("<sol neve>|<praia jpg>", folder, name),
             " | praia+sol+jpg"
         );
-        // Negar duas vezes é pedir.
+        // Negating twice is asking for it.
         assert_eq!(marked("!<sol !praia>", folder, name), " | praia");
     }
 
     #[test]
-    fn termo_que_nao_deu_para_entender_e_lembrado() {
+    fn term_that_could_not_be_understood_is_remembered() {
         let unclear = |text: &str| Query::parse(text).unclear().map(str::to_owned);
         assert_eq!(
             unclear("a Data:Amanhã tamanho:x"),

@@ -1,6 +1,6 @@
-//! A tela que dá nome e ordem aos favoritos.
+//! The screen that gives name and order to the favorites.
 //!
-//! Como na de opções, cada mudança já vale. O nome é guardado enquanto a pessoa escreve.
+//! As in the options one, each change applies at once. The name is saved while the user types.
 
 use super::field::flatten;
 use super::form::{Form, Letter, Screen, TOP, list_tall};
@@ -28,7 +28,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Medidas em pixels de uma tela a 100%. Cada parte começa onde a de cima acaba.
+/// Measures in pixels of a screen at 100%. Each part starts where the one above ends.
 const WIDTH: i32 = ORGANIZE_WIDE;
 const ROOM: i32 = WIDTH - EDGE * 2;
 const LIST_WIDTH: i32 = ROOM - BUTTON_WIDTH - SMALL;
@@ -40,9 +40,9 @@ const FIELD_TOP: i32 = NAME_TOP + TITLE + TIGHT;
 const NOTE_TOP: i32 = FIELD_TOP + BUTTON + TIGHT;
 const HEIGHT: i32 = NOTE_TOP + LINE + EDGE;
 
-/// Os botões ao lado da lista não passam dela. O campo e a linha abaixo dele acabam antes do botão de fechar, que divide a altura com eles.
+/// The buttons beside the list do not go past it. The field and the line below it end before the close button, which shares the height with them.
 const _: () = assert!(BUTTON * 4 + SMALL * 3 <= LIST_TALL);
-/// Número de cada controle nos avisos do Windows.
+/// Number of each control in the Windows notices.
 const LIST: usize = 1;
 const UP: usize = 2;
 const DOWN: usize = 3;
@@ -60,22 +60,22 @@ struct Organizer<'a> {
     down: HWND,
     take: HWND,
     file: HWND,
-    /// As teclas que servem aqui ou, se algo falhou, o motivo.
+    /// The keys that work here or, if something failed, the reason.
     news: HWND,
     name_title: HWND,
     name: HWND,
     name_note: HWND,
     close: HWND,
     all: RefCell<Vec<Favorite>>,
-    /// Quem está trocando o que há no campo é a tela, e não a pessoa.
+    /// The one changing what is in the field is the screen, and not the user.
     is_filling: Cell<bool>,
 }
 
 impl App {
-    /// Abre a tela, já no favorito que está na janela, e só volta quando ela fecha.
+    /// Opens the screen, already on the favorite that is in the window, and only returns when it closes.
     pub fn organize(&self) {
         super::warn_if(Organizer::show(self).is_err());
-        // A estrela das outras janelas pode ter mudado.
+        // The star of the other windows may have changed.
         prefs::announce();
     }
 }
@@ -89,7 +89,7 @@ impl<'a> Organizer<'a> {
             app.window,
             [WIDTH, HEIGHT],
         )?;
-        // A ordem de criação é a do Tab, e o leitor de tela dá à lista e ao campo o nome do rótulo que vem antes deles.
+        // The order of creation is that of Tab, and the screen reader gives the list and the field the name of the label that comes before them.
         let organizer = Organizer {
             app,
             note: form.line(t.organize_note),
@@ -109,7 +109,7 @@ impl<'a> Organizer<'a> {
         };
         send(organizer.name, EM_SETLIMITTEXT, LONGEST_NAME, 0);
         app.give_menu(organizer.name);
-        // SAFETY: o campo é nosso. Isto só faz o Ctrl+Backspace apagar uma palavra em vez de escrever um quadradinho.
+        // SAFETY: the field is ours. This only makes Ctrl+Backspace delete a word instead of typing a little box.
         unsafe {
             let how = SHACF_AUTOSUGGEST_FORCE_OFF | SHACF_AUTOAPPEND_FORCE_OFF;
             SHAutoComplete(organizer.name, how);
@@ -131,7 +131,7 @@ impl<'a> Organizer<'a> {
         Ok(())
     }
 
-    /// Mostra o que está guardado agora, com o deste lugar escolhido, ou o último se ele não existir mais.
+    /// Shows what is saved now, with the one in this place selected, or the last one if it no longer exists.
     fn fill(&self, chosen: usize) {
         let (all, trouble) = match favorites::load(SETTINGS) {
             Ok(all) => (all, None),
@@ -151,7 +151,7 @@ impl<'a> Organizer<'a> {
         send(self.list, LB_SETTOPINDEX, top as usize, 0);
         send(self.list, WM_SETREDRAW, 1, 0);
         let how = if many == 0 { SW_HIDE } else { SW_SHOWNA };
-        // SAFETY: a lista é nossa.
+        // SAFETY: the list is ours.
         unsafe { ShowWindow(self.list, how) };
         self.choose(chosen.min(many.saturating_sub(1)));
         self.app.check_star();
@@ -171,7 +171,7 @@ impl<'a> Organizer<'a> {
         }
     }
 
-    /// Mostra o que mudou e continua no mesmo favorito ou na mesma pasta, onde quer que estejam agora.
+    /// Shows what changed and stays on the same favorite or the same folder, wherever they are now.
     fn follow(&self, this: &Favorite, is_folder: bool) {
         self.fill(self.place());
         let row = find(&self.all.borrow(), this, is_folder);
@@ -184,7 +184,7 @@ impl<'a> Organizer<'a> {
         send(self.list, LB_GETCURSEL, 0, 0).max(0) as usize
     }
 
-    /// A linha escolhida e o favorito dela, que numa pasta é o primeiro.
+    /// The selected row and its favorite, which for a folder is the first one.
     fn chosen(&self) -> Option<(Row, Favorite)> {
         let at = usize::try_from(send(self.list, LB_GETCURSEL, 0, 0)).ok()?;
         let all = self.all.borrow();
@@ -192,7 +192,7 @@ impl<'a> Organizer<'a> {
         Some((row, all[row.place()].clone()))
     }
 
-    /// Outro favorito foi escolhido: acerta os botões e o campo do nome.
+    /// Another favorite was chosen: sets the buttons and the name field.
     fn picked(&self) {
         let chosen = self.chosen();
         let instead = if chosen.is_none() {
@@ -216,18 +216,18 @@ impl<'a> Organizer<'a> {
         };
         self.form.tell(self.name_note, note, false);
         self.is_filling.set(true);
-        // SAFETY: o campo é nosso e o texto termina em zero.
+        // SAFETY: the field is ours and the text ends in zero.
         unsafe { SetWindowTextW(self.name, wide(&name).as_ptr()) };
         self.is_filling.set(false);
     }
 
-    /// Conta o que deu errado ou, sem nada para contar, quais teclas servem aqui.
+    /// Tells what went wrong or, with nothing to tell, which keys work here.
     fn tell(&self, trouble: Option<&str>) {
         let line = trouble.unwrap_or(text().organize_keys);
         self.form.tell(self.news, line, trouble.is_some());
     }
 
-    /// A pessoa mexeu no nome.
+    /// The user touched the name.
     fn rename(&self) {
         let Some((row, this)) = self.chosen().filter(|_| !self.is_filling.get()) else {
             return;
@@ -241,7 +241,7 @@ impl<'a> Organizer<'a> {
                     folder: name.trim().to_owned(),
                     ..this.clone()
                 };
-                // Uma pasta sem nome não existe, então com o campo vazio ela continua com o de antes.
+                // A folder without a name does not exist, so with the field empty it keeps the previous one.
                 if new.folder.is_empty() {
                     return self.tell(None);
                 }
@@ -261,13 +261,13 @@ impl<'a> Organizer<'a> {
                 self.rewrite();
                 self.tell(None);
             }
-            // Outra janela do Snout tirou este.
+            // Another Snout window removed this one.
             Ok(false) => self.fill(self.place()),
             Err(error) => self.tell(Some(&explain(&error))),
         }
     }
 
-    /// Troca o texto das linhas, que é o que um leitor de tela diz. Isto é tirar e pôr, e sem parar o desenho elas piscariam a cada letra.
+    /// Replaces the text of the rows, which is what a screen reader says. This means removing and adding, and without stopping the drawing they would flicker on each letter.
     fn rewrite(&self) {
         let all = self.all.borrow();
         let top = send(self.list, LB_GETTOPINDEX, 0, 0) as usize;
@@ -303,7 +303,7 @@ impl<'a> Organizer<'a> {
         }
     }
 
-    /// Tira um favorito, ou desfaz uma pasta sem levar junto o que está nela.
+    /// Removes a favorite, or undoes a folder without taking along what is in it.
     fn take(&self) {
         let Some((row, this)) = self.chosen() else {
             return;
@@ -329,7 +329,7 @@ impl<'a> Organizer<'a> {
         }
     }
 
-    /// Pergunta em que pasta pôr o favorito. Uma nova já fica pronta para ganhar nome.
+    /// Asks which folder to put the favorite in. A new one is left ready to get a name.
     fn file(&self) {
         let Some((Row::One(_), this)) = self.chosen() else {
             return;
@@ -357,13 +357,13 @@ impl<'a> Organizer<'a> {
 
     fn edit_name(&self) {
         if self.chosen().is_some() {
-            // SAFETY: o campo é nosso.
+            // SAFETY: the field is ours.
             unsafe { SetFocus(self.name) };
             send(self.name, EM_SETSEL, 0, -1);
         }
     }
 
-    /// O contorno da lista, que também guarda o lugar dela quando está vazia.
+    /// The outline of the list, which also holds its place when it is empty.
     fn list_area(&self) -> RECT {
         let s = |n| self.form.scale(n);
         RECT {
@@ -389,7 +389,7 @@ impl<'a> Organizer<'a> {
         let none = to_utf16(text().no_favorites.as_bytes());
         let empty = self.all.borrow().is_empty().then_some(&none[..]);
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the device context is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, p.back);
@@ -400,7 +400,7 @@ impl<'a> Organizer<'a> {
         }
     }
 
-    /// O nome na frente e, apagado ao lado, o que ele procura. Os de uma pasta ficam embaixo dela, um pouco para dentro.
+    /// The name in front and, dimmed beside it, what it searches for. The ones in a folder sit below it, a little indented.
     fn draw_favorite(&self, item: &DRAWITEMSTRUCT) {
         let all = self.all.borrow();
         let Some(row) = rows(&all).get(item.itemID as usize).copied() else {
@@ -457,7 +457,7 @@ impl Screen for Organizer<'_> {
     fn arrange(&self) {
         let s = |n| self.form.scale(n);
         let place = |window, left, top, wide, tall| {
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { MoveWindow(window, left, top, wide, tall, 0) };
         };
         let line = |window, top, wide, tall| place(window, s(EDGE), s(top), s(wide), s(tall));
@@ -477,18 +477,18 @@ impl Screen for Organizer<'_> {
         let top = field.top + (field.bottom - field.top - tall) / 2;
         let wide = field.right - field.left - s(MARGIN) * 2;
         place(self.name, field.left + s(MARGIN), top, wide, tall);
-        // Senão o nome não fica alinhado com a lista.
+        // Otherwise the name does not line up with the list.
         flatten(self.name);
     }
     fn key(&self, message: &MSG) -> bool {
         let key = message.wParam as VIRTUAL_KEY;
         let in_name = message.hwnd == self.name;
         match (message.message, key) {
-            // Com o Alt apertado a tecla chega por este aviso.
+            // With Alt held the key arrives through this message.
             (WM_SYSKEYDOWN, VK_UP | VK_DOWN) => self.shift(key == VK_UP),
             (WM_KEYDOWN, VK_F2) => self.edit_name(),
             (WM_KEYDOWN, VK_DELETE) if message.hwnd == self.list => self.take(),
-            // SAFETY: a lista é nossa.
+            // SAFETY: the list is ours.
             (WM_KEYDOWN, VK_RETURN) if in_name => unsafe { _ = SetFocus(self.list) },
             _ => return false,
         }
@@ -502,7 +502,7 @@ impl Screen for Organizer<'_> {
                 (LIST, LBN_DBLCLK) => self.edit_name(),
                 (NAME, EN_CHANGE) => self.rename(),
                 (NAME, EN_SETFOCUS | EN_KILLFOCUS) => {
-                    // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+                    // SAFETY: the window is ours and the rectangle lives during the call.
                     unsafe { InvalidateRect(self.form.window, &self.field(), 0) };
                 }
                 (UP | DOWN, BN_CLICKED) => self.shift(w & 0xFFFF == UP),
@@ -513,11 +513,11 @@ impl Screen for Organizer<'_> {
             },
             WM_PAINT => self.paint(),
             WM_DRAWITEM => {
-                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar, que aqui é sempre uma linha da lista.
+                // SAFETY: in this message `l` points to the description of what to draw, which here is always a row of the list.
                 self.draw_favorite(unsafe { &*(l as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
-            // Apagado, o campo pede as cores como se fosse uma linha.
+            // Disabled, the field asks for its colors as if it were a text line.
             WM_CTLCOLORSTATIC if l as HWND == self.name => {
                 let p = self.form.palette.get();
                 return Some(self.form.color(w as HDC, p.off, p.field));
@@ -535,7 +535,7 @@ mod tests {
     use snout::text::BOTH;
 
     #[test]
-    fn textos_cabem_na_tela() {
+    fn texts_fit_on_the_screen() {
         let ruler = Ruler::new();
         for t in BOTH {
             ruler.fits(t.name_title, Letter::Strong, LIST_WIDTH);

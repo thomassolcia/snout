@@ -1,6 +1,6 @@
-//! As pastas que a pessoa não quer ver nas buscas.
+//! The folders the user does not want to see in searches.
 //!
-//! O índice é um só para o computador inteiro, então isto não muda o índice: a lista vai junto com cada busca, e só vale para quem a fez.
+//! There is a single index for the whole computer, so this does not change the index: the list goes along with each search, and only applies to whoever ran it.
 
 use crate::lists::{self, EXCLUDED as NAME};
 #[cfg(windows)]
@@ -15,13 +15,13 @@ pub const MOST: usize = MAX_WITHOUT;
 
 #[derive(Debug, PartialEq)]
 pub enum Added {
-    /// A posição da pasta que acabou de entrar.
+    /// The position of the folder that has just been added.
     New(usize),
-    /// Já estava de fora, sozinha ou dentro desta outra.
+    /// It was already left out, on its own or inside this other one.
     Old(usize),
-    /// Não cabe mais nenhuma, e nada mudou.
+    /// No more fit, and nothing changed.
     Full,
-    /// Fica na rede e não está entre as pastas de rede da busca, então já não aparecia.
+    /// It is on the network and not among the search's network folders, so it did not show up anyway.
     #[cfg(windows)]
     Far,
 }
@@ -30,22 +30,22 @@ fn size(folders: &[String]) -> usize {
     folders.iter().map(String::len).sum()
 }
 
-/// Deixa de fora uma pasta que a pessoa escolheu.
+/// Leaves out a folder the user chose.
 #[cfg(unix)]
 pub fn leave_out(key: &str, folder: &Path) -> io::Result<Added> {
-    // A lista só guarda texto, e um nome que não é texto não teria como ser achado de novo.
+    // The list only keeps text, and a name that is not text could not be found again.
     let real = std::fs::canonicalize(folder)?;
     let real = real.to_str().ok_or(io::ErrorKind::InvalidFilename)?;
     add(key, real)
 }
 
-/// Deixa de fora uma pasta que a pessoa escolheu.
+/// Leaves out a folder the user chose.
 #[cfg(windows)]
 pub fn leave_out(key: &str, folder: &Path) -> io::Result<Added> {
     if let Some(real) = real_path(folder)? {
         return add(key, &real);
     }
-    // As pastas de rede ficam no índice com o caminho pelo qual entraram na busca.
+    // Network folders are in the index with the path by which they entered the search.
     let folder = folder.to_str().unwrap_or_default();
     let shared = network::load(key)?;
     if shared.iter().any(|shared| is_under(folder, shared)) {
@@ -74,14 +74,14 @@ pub fn remove(key: &str, folder: &str) -> io::Result<()> {
     lists::save(key, NAME, &folders)
 }
 
-/// Se `folder` é esta outra pasta ou está dentro dela.
+/// Whether `folder` is this other folder or is inside it.
 #[cfg(unix)]
 fn is_under(folder: &str, other: &str) -> bool {
     let rest = folder.strip_prefix(other.trim_end_matches('/'));
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// Se `folder` é esta outra pasta ou está dentro dela.
+/// Whether `folder` is this other folder or is inside it.
 #[cfg(windows)]
 pub fn is_under(folder: &str, other: &str) -> bool {
     let (folder, other) = (folder.to_lowercase(), other.to_lowercase());
@@ -89,7 +89,7 @@ pub fn is_under(folder: &str, other: &str) -> bool {
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
 }
 
-/// O caminho da pasta como ele está no índice, sem atalhos no meio e com as maiúsculas do disco. `None` se ela não fica num disco deste computador.
+/// The path of the folder as it is in the index, with no links along the way and with the disk's capitals. `None` if it is not on a disk of this computer.
 #[cfg(windows)]
 pub fn real_path(folder: &Path) -> io::Result<Option<String>> {
     let real = std::fs::canonicalize(folder)?;
@@ -103,10 +103,10 @@ mod tests {
     use super::*;
     use crate::lists::TestKey;
 
-    /// No Linux as maiúsculas contam, e um atalho para uma pasta é a pasta de verdade.
+    /// On Linux capitals count, and a link to a folder is the real folder.
     #[cfg(unix)]
     #[test]
-    fn pasta_entra_com_o_caminho_de_verdade() {
+    fn folder_is_added_with_its_real_path() {
         let key = &TestKey::new("fora").0;
         assert_eq!(add(key, "/fotos").unwrap(), Added::New(0));
         assert_eq!(add(key, "/fotos/praia").unwrap(), Added::Old(0));
@@ -123,7 +123,7 @@ mod tests {
         assert!(load(key).unwrap()[3].ends_with("/de verdade"));
         assert!(leave_out(key, &place.join("não há")).is_err());
         std::fs::remove_dir_all(&place).unwrap();
-        // A raiz contém todas as outras.
+        // The root contains all the others.
         assert_eq!(add(key, "/").unwrap(), Added::New(4));
         assert_eq!(add(key, "/qualquer").unwrap(), Added::Old(4));
         remove(key, "/").unwrap();
@@ -132,16 +132,16 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn pasta_entra_uma_vez_e_sai() {
+    fn folder_is_added_once_and_removed() {
         let key = &TestKey::new("fora").0;
         assert_eq!(load(key).unwrap(), [""; 0]);
         assert_eq!(add(key, r"C:\Windows").unwrap(), Added::New(0));
         assert_eq!(add(key, r"D:\Fotos\São João").unwrap(), Added::New(1));
-        // A mesma, uma de dentro e uma que só começa igual.
+        // The same one, one inside it and one that only starts the same way.
         assert_eq!(add(key, r"c:\WINDOWS").unwrap(), Added::Old(0));
         assert_eq!(add(key, r"D:\fotos\são joão\2024").unwrap(), Added::Old(1));
         assert_eq!(add(key, r"C:\Windows.old").unwrap(), Added::New(2));
-        // Uma maior que as que já estão entra, e as outras ficam para quando ela sair.
+        // One larger than those already there gets in, and the others stay for when it leaves.
         assert_eq!(add(key, r"D:\").unwrap(), Added::New(3));
         assert_eq!(add(key, r"D:\Música").unwrap(), Added::Old(1 + 2));
         remove(key, r"D:\").unwrap();
@@ -151,14 +151,14 @@ mod tests {
     }
 
     #[test]
-    fn lista_cheia_recusa_e_nao_perde_nenhuma() {
+    fn full_list_refuses_and_loses_none() {
         let key = &TestKey::new("fora-cheia").0;
         for at in 0..MOST {
             assert_eq!(add(key, &format!(r"C:\{at}")).unwrap(), Added::New(at));
         }
         assert_eq!(add(key, r"C:\mais uma").unwrap(), Added::Full);
         assert_eq!(load(key).unwrap().len(), MOST);
-        // Poucas, mas com caminhos compridos demais para o canal.
+        // Few, but with paths too long for the pipe.
         let key = &TestKey::new("fora-comprida").0;
         let long = "a".repeat(MAX_WITHOUT_TEXT / 2 - 10);
         assert_eq!(add(key, &format!(r"C:\1{long}")).unwrap(), Added::New(0));
@@ -168,17 +168,17 @@ mod tests {
     }
 
     #[test]
-    fn o_que_nao_foi_lido_nao_e_gravado_por_cima() {
+    fn what_was_not_read_is_not_overwritten() {
         let key = TestKey::new("fora-estragada");
         key.spoil(NAME);
         assert!(add(&key.0, r"C:\Windows").is_err());
         assert!(remove(&key.0, r"C:\Windows").is_err());
-        assert!(load(&key.0).is_err(), "o que estava lá foi trocado");
+        assert!(load(&key.0).is_err(), "what was there was replaced");
     }
 
-    /// Outro programa pode ter escrito mais do que o serviço aceita.
+    /// Another program may have written more than the service accepts.
     #[test]
-    fn lista_grande_demais_e_cortada() {
+    fn list_that_is_too_large_is_cut() {
         let key = &TestKey::new("fora-demais").0;
         let all: Vec<String> = (0..MOST + 9).map(|at| format!(r"C:\{at}")).collect();
         lists::save(key, NAME, &all).unwrap();
@@ -190,7 +190,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn caminho_e_o_que_esta_no_disco() {
+    fn path_is_the_one_on_disk() {
         let folder = std::env::temp_dir().join(format!("snout-Fora-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let real = real_path(&folder).unwrap().unwrap();

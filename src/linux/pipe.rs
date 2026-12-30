@@ -1,4 +1,4 @@
-//! O canal entre a janela e o serviço no Linux: um soquete com nome, que só existe dentro desta máquina.
+//! The pipe between the window and the service on Linux: a named socket, which only exists inside this machine.
 
 use crate::linux::account::{self, Account};
 use crate::server::{Caller, Gate, Sight};
@@ -8,10 +8,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
-/// Uma ponta do canal.
+/// One end of the channel.
 pub type Stream = UnixStream;
 
-/// Quem está usando o computador pode conversar. A pasta em que o soquete fica é que não deixa ninguém pôr outro no lugar dele.
+/// Whoever is using the computer can talk. The folder the socket is in is what keeps anyone from putting another one in its place.
 const EVERYONE: u32 = 0o666;
 const OWNER: u32 = 0o600;
 const FOLDER: u32 = 0o755;
@@ -22,12 +22,12 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// Falha se já houver outro serviço igual atendendo.
+    /// Fails if another service like this one is already listening.
     pub fn new(name: &str) -> io::Result<Self> {
         Self::with(name, EVERYONE)
     }
 
-    /// Um canal em que ninguém mais do computador entra.
+    /// A channel no one else on the computer gets into.
     pub fn private(name: &str) -> io::Result<Self> {
         Self::with(name, OWNER)
     }
@@ -41,7 +41,7 @@ impl Listener {
         if UnixStream::connect(&path).is_ok() {
             return Err(io::ErrorKind::AddrInUse.into());
         }
-        // O nome continua no disco depois que o serviço cai, e com ele ali não dá para abrir outro.
+        // The name stays on disk after the service goes down, and with it there another one cannot be opened.
         match fs::remove_file(&path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
@@ -51,7 +51,7 @@ impl Listener {
         Ok(Self { socket, path })
     }
 
-    /// Espera uma janela chegar.
+    /// Waits for a window to arrive.
     pub fn accept(&mut self) -> io::Result<Stream> {
         self.socket.accept().map(|(stream, _)| stream)
     }
@@ -89,7 +89,7 @@ impl Caller for Stream {
     }
 }
 
-/// Entra no canal pelo lado da janela.
+/// Joins the channel from the window's side.
 pub fn connect(name: &str) -> io::Result<Stream> {
     UnixStream::connect(name)
 }
@@ -105,20 +105,20 @@ mod tests {
     }
 
     #[test]
-    fn duas_janelas_ao_mesmo_tempo_e_um_dono_so() {
+    fn two_windows_at_once_and_a_single_owner() {
         let name = name("dois");
         assert!(connect(&name).is_err());
         let mut listener = Listener::new(&name).unwrap();
         assert!(
             Listener::new(&name).is_err(),
-            "dois serviços no mesmo canal"
+            "two services on the same socket"
         );
-        // O segundo entrou no canal para saber se havia alguém nele, e foi embora.
+        // The second one joined the channel to find out whether anyone was on it, and left.
         drop(listener.accept().unwrap());
         let mut windows = [connect(&name).unwrap(), connect(&name).unwrap()];
         for (at, window) in windows.iter_mut().enumerate() {
             let mut stream = listener.accept().unwrap();
-            // SAFETY: a chamada não recebe nada.
+            // SAFETY: the call takes nothing.
             let me = unsafe { libc::getuid() };
             assert_eq!(stream.owner(), Some(me.into()));
             assert_eq!(stream.is_admin(), me == 0);
@@ -131,9 +131,9 @@ mod tests {
         assert!(!Path::new(&name).exists());
     }
 
-    /// Um serviço que caiu deixa o nome do canal para trás.
+    /// A service that went down leaves the channel's name behind.
     #[test]
-    fn nome_que_sobrou_nao_impede_o_serviço_de_voltar() {
+    fn leftover_name_does_not_stop_the_serviceço_de_voltar() {
         let name = name("sobrou");
         fs::create_dir_all(Path::new(&name).parent().unwrap()).unwrap();
         drop(UnixListener::bind(&name).unwrap());

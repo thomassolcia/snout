@@ -1,6 +1,6 @@
-//! Quais são os discos do índice e como mudar a lista deles.
+//! Which the disks of the index are and how to change the list of them.
 //!
-//! O índice é de todos os usuários do computador, então quem muda é o serviço, e ele só atende o administrador. A janela não é um: ela pede ao `pkexec` para abrir o `snout-service` com esse direito, e é aí que o sistema pede a senha. Sem ninguém para pedir, a pessoa ainda pode fazer o mesmo num terminal.
+//! The index belongs to all users of the computer, so the service is what changes it, and it only answers the administrator. The window is not one: it asks `pkexec` to open `snout-service` with that right, and that is when the system asks for the password. With nobody to ask it, the user can still do the same in a terminal.
 
 use crate::drives::Drive;
 use snout::client;
@@ -16,21 +16,21 @@ use std::process::{Command, Stdio};
 
 const MOUNTS: &str = "/proc/self/mountinfo";
 const ELEVATE: &str = "pkexec";
-/// Onde o pacote põe o serviço, contando da pasta do programa.
+/// Where the package puts the service, relative to the program's folder.
 const PLACES: [&str; 2] = ["../lib/snout/snout-service", "snout-service"];
 const USUAL: &str = "/usr/lib/snout/snout-service";
-/// Com que número o `pkexec` termina quando a pessoa fecha a pergunta, e quando não há quem pergunte ou ela não é administradora.
+/// The number `pkexec` exits with when the user closes the prompt, and when there is nobody to ask or they are not an administrator.
 const CLOSED: i32 = 126;
 const UNASKED: i32 = 127;
 
-/// Como acabou o que se pediu ao administrador.
+/// How what was asked of the administrator ended.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ended {
     Done,
     GaveUp,
-    /// Ninguém pediu a senha. Vai junto o que rodar num terminal.
+    /// Nobody asked for the password. What to run in a terminal goes along.
     Unasked(String),
-    /// O número do erro.
+    /// The error number.
     Failed(i32),
 }
 
@@ -38,7 +38,7 @@ fn mounts() -> io::Result<Mounts> {
     Ok(Mounts::read(&std::fs::read(MOUNTS)?))
 }
 
-/// O serviço fala dos discos por número, e o sistema diz onde está cada um. Um que acabou de sair não está mais em lugar nenhum.
+/// The service refers to disks by number, and the system says where each one is. One that has just left is nowhere anymore.
 fn joined(disks: Vec<DiskInfo>, mounts: &Mounts) -> Vec<Drive> {
     let about = |info: DiskInfo| {
         let mut all = mounts.used.iter();
@@ -69,7 +69,7 @@ fn service() -> PathBuf {
     near.next().unwrap_or_else(|| USUAL.into())
 }
 
-/// O que o `snout-service` recebe na linha de comando, ou nada se o disco não está mais aqui.
+/// What `snout-service` gets on the command line, or nothing if the disk is not here anymore.
 fn words(alter: Alter, mounts: &Mounts) -> Option<Vec<OsString>> {
     let (word, serial) = match alter {
         Alter::LeaveOut(serial) => ("leave-out", serial),
@@ -81,7 +81,7 @@ fn words(alter: Alter, mounts: &Mounts) -> Option<Vec<OsString>> {
     Some(vec![word.into(), OsStr::from_bytes(&mount.point).into()])
 }
 
-/// A mesma coisa para colar num terminal.
+/// The same thing to paste into a terminal.
 fn by_hand(service: &Path, words: &[OsString]) -> String {
     let is_plain = |c: char| c.is_alphanumeric() || "/._-".contains(c);
     let quoted = |word: &OsStr| {
@@ -103,19 +103,19 @@ fn by_hand(service: &Path, words: &[OsString]) -> String {
 fn ask(program: &str, service: &Path, words: &[OsString]) -> Ended {
     let mut child = Command::new(program);
     child.arg(service).args(words);
-    // Sem ninguém para perguntar na tela, ele perguntaria no terminal de onde a janela foi aberta, onde ninguém está olhando.
+    // With nobody to ask on screen, it would ask in the terminal the window was opened from, where nobody is looking.
     child.stdin(Stdio::null()).stdout(Stdio::null());
     let ended = child.stderr(Stdio::null()).status();
     match ended.map(|how| how.code()) {
         Ok(Some(0)) => Ended::Done,
         Ok(Some(CLOSED)) => Ended::GaveUp,
         Ok(Some(UNASKED)) | Err(_) => Ended::Unasked(by_hand(service, words)),
-        // Quem morreu no meio não disse por quê.
+        // One that died midway did not say why.
         Ok(code) => Ended::Failed(code.unwrap_or(libc::EINTR)),
     }
 }
 
-/// Pede ao administrador e espera.
+/// Asks the administrator and waits.
 pub fn alter(what: Alter) -> Ended {
     let words = mounts().map(|mounts| words(what, &mounts));
     match words {
@@ -142,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn disco_ganha_o_lugar_e_o_sistema_dele() {
+    fn disk_gets_its_place_and_its_file_system() {
         let mounts = Mounts::read(TABLE);
         let pen = b"/media/ana/Fotos da Ana's";
         let all = joined(vec![info(b"/"), info(pen), info(b"/mnt/saiu")], &mounts);
@@ -170,12 +170,12 @@ mod tests {
         );
     }
 
-    /// Um programa de mentira no lugar do `pkexec` termina de cada um dos jeitos que ele tem.
+    /// A fake program in the place of `pkexec` ends in each of the ways it has.
     #[test]
-    fn cada_jeito_de_a_pergunta_acabar() {
+    fn each_way_the_prompt_can_end() {
         let ended = |code: &str| {
             let words = ["-c".into(), format!("exit {code}").into()];
-            // O `env` só repassa, como o `pkexec` faz depois da senha.
+            // `env` only passes it on, as `pkexec` does after the password.
             ask("env", Path::new("/bin/sh"), &words)
         };
         assert_eq!(ended("0"), Ended::Done);

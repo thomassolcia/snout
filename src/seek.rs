@@ -1,6 +1,6 @@
-//! Uma busca feita do começo ao fim por quem não tem janela, como a linha de comando.
+//! A search done from start to finish by whoever has no window, such as the command line.
 //!
-//! O que depende de abrir os arquivos é lido por este mesmo processo, com os ajudantes presos da peneira, e a resposta volta para o serviço, que passa a tratar os que ficaram como uma lista. Assim a de um disco inteiro não precisa caber na memória de quem pediu.
+//! What depends on opening the files is read by this same process, with the sifting helpers held, and the answer goes back to the service, which starts treating the ones that stayed as a list. This way the list of a whole disk doesn't have to fit in the memory of whoever asked.
 
 use crate::calendar::Calendar;
 use crate::chosen::Chosen;
@@ -13,15 +13,15 @@ use crate::sieve::{self, Job};
 use std::io;
 use std::path::Path;
 
-/// O serviço troca a numeração dos itens de tempos em tempos, e quem estiver no meio da lista pede outra.
+/// The service changes the numbering of the items from time to time, and whoever is in the middle of the list asks for another.
 const TRIES: usize = 5;
 
-/// Por que não há resposta.
+/// Why there is no answer.
 #[derive(Debug)]
 pub enum Trouble {
-    /// O serviço não está rodando.
+    /// The service is not running.
     Offline,
-    /// O trecho da busca que não deu para entender, e se foi por misturar num `|` o que cada lado responde.
+    /// The stretch of the search that couldn't be understood, and whether it was from mixing in a `|` what each side answers.
     Unclear(String, bool),
     Broken(io::Error),
 }
@@ -32,22 +32,22 @@ impl From<io::Error> for Trouble {
     }
 }
 
-/// O que a busca achou. As linhas ficam com o serviço, e vêm aos pedaços.
+/// What the search found. The rows stay with the service, and come in pieces.
 pub struct Found {
     stream: Stream,
     search: Search,
     list: u64,
     pub total: u32,
-    /// Espaço ocupado por todos eles.
+    /// Space taken by all of them.
     pub space: u64,
-    /// Quantos não deu para ler, numa busca que precisou abrir os arquivos.
+    /// How many couldn't be read, in a search that had to open the files.
     pub unread: u32,
-    /// Alguns deles por faltar quem os leia, e não por culpa do arquivo.
+    /// Some of them for lack of someone to read them, and not through any fault of the file.
     pub is_lame: bool,
     is_sifted: bool,
 }
 
-/// Faz a busca inteira e só volta com a lista pronta. `order` é a propriedade que a ordena, no lugar da ordem que está em `search`, e se é da maior para a menor. `program` é quem serve de ajudante.
+/// Runs the whole search and only returns with the list ready. `order` is the property that sorts it, in place of the order in `search`, and whether it goes from largest to smallest. `program` is who serves as the helper.
 pub fn seek(
     pipe: &str,
     program: &Path,
@@ -101,7 +101,7 @@ impl Found {
         talk(&mut self.stream, &request)
     }
 
-    /// Dita ao serviço quais ficam, e a lista passa a ser a deles.
+    /// Tells the service which ones stay, and the list becomes theirs.
     fn keep(&mut self, keep: &Keep) -> io::Result<()> {
         let mut kept = None;
         for piece in pieces(keep) {
@@ -122,11 +122,11 @@ impl Found {
         let nothing = Keep {
             is_last: true,
             is_ranked: job.order.is_some(),
-            // Quem só ordena não tira ninguém.
+            // Whoever only sorts takes nobody out.
             has_rest: !has_wants,
             ..Default::default()
         };
-        // A partir daqui a lista de onde saem as posições fica parada.
+        // From here on the list the positions come from stays frozen.
         self.keep(&nothing)?;
         let total = self.total;
         let (mut at, mut trouble) = (0, None);
@@ -150,7 +150,7 @@ impl Found {
                     return None;
                 }
             };
-            // As que sumiram do disco contam, senão as seguintes trocariam de lugar.
+            // The ones that vanished from the disk count, or the following ones would change places.
             rows.resize_with(count as usize, Default::default);
             at += count;
             Some(rows)
@@ -180,13 +180,13 @@ impl Found {
         })
     }
 
-    /// Um pedaço da lista, a partir da posição `first`. Quem sumiu do disco nesse meio tempo não vem.
+    /// A piece of the list, starting at position `first`. Whatever vanished from the disk in the meantime doesn't come.
     pub fn page(&mut self, first: u32, count: u32) -> io::Result<Vec<Row>> {
         for _ in 0..TRIES {
             let all = Ask::Take(Chosen::from(0..self.total));
             match self.ask(all, first, count.min(MAX_ROWS))? {
                 Reply::Taken(rows) => return Ok(rows),
-                // Refazer a que leu os arquivos custaria outra leitura inteira.
+                // Redoing the one that read the files would cost another whole read.
                 Reply::Gone if !self.is_sifted => {
                     let results = begin(&mut self.stream, self.search.clone())?;
                     (self.list, self.total) = (results.list, results.total);

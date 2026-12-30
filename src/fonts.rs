@@ -1,4 +1,4 @@
-//! As letras do Windows: a que a pessoa escolheu e a dos símbolos. Os tamanhos e os números dos símbolos estão em `design`.
+//! The Windows fonts: the one the user chose and the symbol one. The sizes and the symbol numbers are in `design`.
 
 use crate::design::SYMBOL;
 use crate::pipe::wide;
@@ -12,13 +12,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{NONCLIENTMETRICSW, SPI_GETNONC
 
 const STRONG: i32 = 600;
 
-/// A letra que a pessoa escolheu no Windows, neste tamanho. Quem pede apaga depois.
+/// The font the user chose in Windows, at this size. Whoever asks for it deletes it later.
 pub fn letter(dpi: u32, (up, down): (i32, i32), is_strong: bool) -> HFONT {
     let mut metrics = NONCLIENTMETRICSW {
         cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
         ..Default::default()
     };
-    // SAFETY: a estrutura tem o tamanho informado, e a descrição da letra vive durante a chamada.
+    // SAFETY: the structure has the size given, and the font description lives through the call.
     unsafe {
         let (what, size) = (SPI_GETNONCLIENTMETRICS, metrics.cbSize);
         SystemParametersInfoForDpi(what, size, (&raw mut metrics).cast(), 0, dpi);
@@ -31,25 +31,25 @@ pub fn letter(dpi: u32, (up, down): (i32, i32), is_strong: bool) -> HFONT {
     }
 }
 
-/// A escala do monitor em que a janela está: 96 é 100%.
+/// The scale of the monitor the window is on: 96 is 100%.
 #[expect(
     clippy::not_unsafe_ptr_arg_deref,
-    reason = "HWND é só o número de uma janela, e o Windows recusa um que não exista"
+    reason = "an HWND is only the number of a window, and Windows refuses one that does not exist"
 )]
 pub fn dpi_of(window: HWND) -> u32 {
-    // Para ver as telas em outra escala sem mexer no Windows. Não existe na versão final.
+    // To see the screens at another scale without touching Windows. It does not exist in the release version.
     #[cfg(debug_assertions)]
-    if let Some(dpi) = std::env::var("SNOUT_ESCALA")
+    if let Some(dpi) = std::env::var("SNOUT_SCALE")
         .ok()
         .and_then(|n| n.parse::<u32>().ok())
     {
         return dpi * 96 / 100;
     }
-    // SAFETY: a chamada só consulta.
+    // SAFETY: the call only queries.
     unsafe { GetDpiForWindow(window) }
 }
 
-/// A do Windows 11, de traço mais fino, e a do 10.
+/// That of Windows 11, with a thinner stroke, and that of 10.
 pub const SYMBOLS: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
 
 fn symbols_named(name: &str, side: i32) -> HFONT {
@@ -60,28 +60,28 @@ fn symbols_named(name: &str, side: i32) -> HFONT {
     };
     let name = wide(name);
     font.lfFaceName[..name.len()].copy_from_slice(&name);
-    // SAFETY: a estrutura vive durante a chamada.
+    // SAFETY: the structure lives through the call.
     unsafe { CreateFontIndirectW(&font) }
 }
 
-/// A letra dos símbolos, já no tamanho deste monitor. Quem pede apaga depois.
+/// The symbol font, already at the size of this monitor. Whoever asks for it deletes it later.
 pub fn symbols(side: i32) -> HFONT {
     let make = |name: &str| symbols_named(name, side);
     let fine = make(SYMBOLS[0]);
     if face(fine) == SYMBOLS[0] {
         return fine;
     }
-    // SAFETY: a letra foi criada aqui e ninguém mais a tem.
+    // SAFETY: the font was created here and nobody else has it.
     unsafe { DeleteObject(fine) };
     make(SYMBOLS[1])
 }
 
-/// Os símbolos que faltam na letra com este nome. Todos, se o Windows não tiver a própria letra. Só os testes perguntam.
+/// The symbols missing from the font with this name. All of them, if Windows does not have the font itself. Only the tests ask.
 pub fn missing(name: &str, symbols: &[u16]) -> Vec<u16> {
     let font = symbols_named(name, SYMBOL);
     let mut places = vec![0; symbols.len()];
     let is_there = face(font) == name;
-    // SAFETY: a folha e a letra são devolvidas aqui, e as duas listas têm o mesmo tamanho.
+    // SAFETY: the sheet and the font are given back here, and both lists have the same size.
     unsafe {
         let screen: HWND = std::ptr::null_mut();
         let dc = GetDC(screen);
@@ -105,10 +105,10 @@ pub fn missing(name: &str, symbols: &[u16]) -> Vec<u16> {
         .collect()
 }
 
-/// O nome da letra que o Windows pôs no lugar da pedida. Sem a que se pediu, ele escolhe outra sem avisar.
+/// The name of the font Windows put in place of the one asked for. Without the one requested, it picks another without saying.
 fn face(font: HFONT) -> String {
     let mut name = [0; 32];
-    // SAFETY: a folha é devolvida aqui com a letra que tinha, e o buffer tem o tamanho informado.
+    // SAFETY: the sheet is given back here with the font it had, and the buffer has the size given.
     let len = unsafe {
         let screen: HWND = std::ptr::null_mut();
         let dc = GetDC(screen);
@@ -128,10 +128,10 @@ mod tests {
     use crate::paint;
 
     #[test]
-    fn letras_crescem_na_ordem_das_regras() {
+    fn fonts_grow_in_the_order_of_the_rules() {
         let sizes = [LIST_TEXT, SCREEN_TEXT, FIELD_TEXT, HEAD_TEXT];
         for dpi in [96, 144, 192] {
-            // SAFETY: a folha é devolvida aqui, com a letra que tinha, e as letras são apagadas depois do uso.
+            // SAFETY: the sheet is given back here, with the font it had, and the fonts are deleted after use.
             let tall = sizes.map(|size| unsafe {
                 let font = letter(dpi, size, false);
                 let dc = GetDC(std::ptr::null_mut());
@@ -142,26 +142,26 @@ mod tests {
                 DeleteObject(font);
                 tall
             });
-            // A das telas e a do campo de busca são tão próximas que, conforme o monitor, dão no mesmo.
+            // That of the screens and that of the search field are so close that, depending on the monitor, they come out the same.
             let is_ordered = tall[0] < tall[1] && tall[1] <= tall[2] && tall[2] < tall[3];
             assert!(is_ordered, "{dpi}: {tall:?}");
-            // Cada uma cabe na linha que as regras dão a ela.
+            // Each one fits in the line the rules give it.
             let fits = |tall: i32, room: i32| tall <= room * dpi as i32 / 96;
             assert!(fits(tall[1], LINE) && fits(tall[2], FIELD) && fits(tall[3], HEAD));
         }
     }
 
     #[test]
-    fn simbolos_existem_neste_windows() {
+    fn symbols_exist_on_this_windows() {
         let font = symbols(SYMBOL);
         let got = face(font);
         assert!(SYMBOLS.contains(&got.as_str()), "{got}");
-        // SAFETY: a letra foi criada aqui.
+        // SAFETY: the font was created here.
         unsafe { DeleteObject(font) };
         for name in SYMBOLS {
             let all = [SEARCH, STAR, STAR_FULL, DOWN, UP, CHECK, DOT, NEXT];
             assert_eq!(missing(name, &all), [], "{name}");
-            // Um número que nenhuma das duas usa.
+            // A number neither of the two uses.
             assert_eq!(missing(name, &[CHECK, 0xE000]), [0xE000], "{name}");
         }
     }

@@ -1,25 +1,25 @@
-//! Excluir e trocar o nome, que se faz na própria lista. Enquanto um nome é escrito a lista não se atualiza, para ele não ir parar em outro item.
+//! Deleting and renaming, which is done in the list itself. While a name is being typed the list doesn't update, so the name doesn't end up on another item.
 
 use super::super::trash::Outcome;
 use super::typing::{spelled, sym};
 use super::*;
 
-/// O nome que está sendo trocado.
+/// The name being changed.
 pub struct Naming {
-    /// A linha da lista em que ele está.
+    /// The line of the list it is on.
     pub at: u32,
     row: Row,
     pub field: Field,
 }
 
-/// O nome sem a extensão, que quase nunca é o que se quer trocar.
+/// The name without the extension, which is rarely what you want to change.
 fn stem(name: &str, is_dir: bool) -> usize {
     let dot = name.rfind('.').filter(|at| *at > 0 && !is_dir);
     dot.unwrap_or(name.len())
 }
 
 impl Window {
-    /// O campo em que se escreve agora.
+    /// The field being typed in now.
     pub fn pen_mut(&mut self) -> &mut Field {
         if self.is_in_form()
             && let Some(field) = self.panel.as_mut().and_then(Panel::pen_mut)
@@ -54,7 +54,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Fecha a edição, e com `keep` o nome passa a valer.
+    /// Closes the editing, and with `keep` the name takes effect.
     pub(super) fn end_naming(&mut self, keep: bool) {
         let Some(Naming { row, field, .. }) = self.naming.take() else {
             return;
@@ -75,7 +75,7 @@ impl Window {
                 Err([title, body]) => self.tell(&title, &body),
             }
         }
-        // O que chegou durante a edição ficou esperando.
+        // What arrived during the editing was left waiting.
         self.arrived();
     }
 
@@ -93,7 +93,7 @@ impl Window {
         }
     }
 
-    /// O texto que veio de outro programa. Um nome não pode ter barra, que é o que separa as pastas.
+    /// The text that came from another program. A name can't have a slash, which is what separates folders.
     pub(super) fn pasted(&mut self, text: &str) {
         if self.is_in_form() {
             self.pen_mut().put(text);
@@ -106,7 +106,7 @@ impl Window {
         self.wrote();
     }
 
-    /// Conta como terminou o que se mandou excluir.
+    /// Tells how what was asked to be deleted ended.
     pub(super) fn went(&mut self, out: Outcome) {
         let t = text();
         let lines = if out.is_forever { t.erased } else { t.binned };

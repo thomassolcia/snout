@@ -1,6 +1,6 @@
-//! A barra de filtros: um botão para cada tipo de arquivo.
+//! The filter bar: a button for each file type.
 //!
-//! São botões de opção do próprio Windows, com o nosso desenho, para um leitor de tela dizer qual está marcado e quantos são.
+//! They are Windows's own radio buttons, with our drawing, so that a screen reader says which one is checked and how many there are.
 
 use super::{App, client_area, send};
 use snout::design::{MARGIN, ROW, TIGHT};
@@ -18,13 +18,13 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Quantos filtros há, contando "Tudo".
+/// How many filters there are, counting "All".
 pub const COUNT: usize = 9;
-/// Número do primeiro botão. O último é o que abre a lista inteira quando ela não cabe.
+/// Number of the first button. The last one is the one that opens the whole list when it does not fit.
 pub const FIRST: usize = 100;
 const MORE: usize = FIRST + COUNT;
 
-/// Quantos botões mostrar para caber em `room`. Se não couberem todos, sobra lugar para o botão que abre a lista.
+/// How many buttons to show to fit in `room`. If they do not all fit, room is left for the button that opens the list.
 fn fit(widths: &[i32], gap: i32, more: i32, room: i32) -> usize {
     let total: i32 = widths.iter().map(|w| w + gap).sum::<i32>() - gap;
     if total <= room {
@@ -47,10 +47,10 @@ pub fn kind_at(place: usize) -> Option<Kind> {
 }
 
 impl App {
-    /// Cria os botões, ainda sem tamanho. Devolve nulos se o Windows recusar.
+    /// Creates the buttons, still with no size. Returns nulls if Windows refuses.
     pub fn make_filters(window: HWND) -> [HWND; COUNT + 1] {
         let button = |label: &str, style: i32, id: usize| {
-            // SAFETY: os textos terminam em zero e vivem durante a chamada.
+            // SAFETY: the texts end in zero and live during the call.
             unsafe {
                 CreateWindowExW(
                     0,
@@ -70,7 +70,7 @@ impl App {
         };
         let mut out = [std::ptr::null_mut(); COUNT + 1];
         for (at, label) in text().filters.into_iter().enumerate() {
-            // Quem marca e desmarca somos nós, porque o filtro também muda pelo menu e pelo teclado.
+            // We are the ones who check and uncheck, because the filter also changes from the menu and the keyboard.
             out[at] = button(&plain(label), BS_RADIOBUTTON | BS_PUSHLIKE, FIRST + at);
         }
         out[COUNT] = button(text().other_filters, BS_PUSHBUTTON, MORE);
@@ -78,7 +78,7 @@ impl App {
         out
     }
 
-    /// Arruma os botões na linha deles, que começa em `top`.
+    /// Arranges the buttons on their line, which starts at `top`.
     pub fn place_filters(&self, top: i32) {
         let is_shown = self.has_filters.get();
         let s = |n| self.scale(n);
@@ -100,7 +100,7 @@ impl App {
             } else {
                 at < count
             };
-            // SAFETY: a janela é nossa.
+            // SAFETY: the window is ours.
             unsafe {
                 if is_shown && fits {
                     MoveWindow(button, left, top, width, s(ROW), 1);
@@ -112,14 +112,14 @@ impl App {
         }
     }
 
-    /// Troca o tipo mostrado e refaz a busca.
+    /// Changes the type shown and redoes the search.
     pub fn filter(&self, kind: Option<Kind>) {
         if self.mark_filter(kind) {
             self.search();
         }
     }
 
-    /// Troca o tipo sem buscar. Devolve se ele era outro.
+    /// Changes the type without searching. Returns whether it was a different one.
     pub fn mark_filter(&self, kind: Option<Kind>) -> bool {
         if self.kind.replace(kind) == kind {
             return false;
@@ -133,7 +133,7 @@ impl App {
             };
             send(*button, BM_SETCHECK, mark as usize, 0);
         }
-        // O botão "Mais" acende quando o escolhido não coube.
+        // The "More" button lights up when the chosen one did not fit.
         super::repaint(self.filters[COUNT]);
         true
     }
@@ -144,8 +144,8 @@ impl App {
         } else {
             self.filter(kind_at(id - FIRST));
         }
-        // Escolher com o mouse não tira ninguém do campo de busca.
-        // SAFETY: a janela é nossa.
+        // Choosing with the mouse takes no one out of the search field.
+        // SAFETY: the window is ours.
         unsafe { SetFocus(self.edit) };
     }
 
@@ -153,17 +153,17 @@ impl App {
         self.filters.contains(&window)
     }
 
-    /// O botão em que o teclado entra na barra: o que está marcado, se estiver à vista.
+    /// The button where the keyboard enters the bar: the checked one, if it is in view.
     pub fn filter_stop(&self) -> Option<HWND> {
         let current = self.filters[super::menu::filter_place(self.kind.get())];
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let is_shown = |window: &HWND| unsafe { IsWindowVisible(*window) != 0 };
         [current, self.filters[COUNT]].into_iter().find(is_shown)
     }
 
-    /// Anda entre os filtros com as setas, já aplicando cada um.
+    /// Moves between the filters with the arrows, applying each one right away.
     pub fn step_filter(&self, step: isize) {
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let is_shown = |at: usize| unsafe { IsWindowVisible(self.filters[at]) != 0 };
         let current = super::menu::filter_place(self.kind.get());
         if let Some(next) = current.checked_add_signed(step)
@@ -171,7 +171,7 @@ impl App {
             && is_shown(next)
         {
             self.filter(kind_at(next));
-            // SAFETY: a janela é nossa.
+            // SAFETY: the window is ours.
             unsafe { SetFocus(self.filters[next]) };
         }
     }
@@ -183,7 +183,7 @@ impl App {
         let p = self.palette.get();
         let (dc, area, button) = (draw.hdc, draw.rc, draw.hdr.hwndFrom);
         let current = self.filters[super::menu::filter_place(self.kind.get())];
-        // SAFETY: as chamadas só consultam.
+        // SAFETY: the calls only query.
         let (is_hidden, has_focus) =
             unsafe { (IsWindowVisible(current) == 0, GetFocus() == button) };
         let is_on = button == current || (button == self.filters[COUNT] && is_hidden);
@@ -214,7 +214,7 @@ impl App {
 
 fn label(button: HWND) -> Vec<u16> {
     let mut units = [0; 64];
-    // SAFETY: o buffer tem o tamanho informado.
+    // SAFETY: the buffer has the size given.
     let len = unsafe { GetWindowTextW(button, units.as_mut_ptr(), units.len() as i32) };
     to_utf16(String::from_utf16_lossy(&units[..len as usize]).as_bytes())
 }
@@ -224,19 +224,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mostra_os_filtros_que_cabem() {
+    fn shows_the_filters_that_fit() {
         let widths = [50, 60, 70];
-        // Os três com os dois espaços entre eles: 50 + 60 + 70 + 8.
+        // The three with the two spaces between them: 50 + 60 + 70 + 8.
         assert_eq!(fit(&widths, 4, 40, 188), 3);
         assert_eq!(fit(&widths, 4, 40, 187), 2);
-        // Com dois ainda precisa caber o "Mais": 54 + 64 + 40.
+        // With two, "More" still has to fit: 54 + 64 + 40.
         assert_eq!(fit(&widths, 4, 40, 158), 2);
         assert_eq!(fit(&widths, 4, 40, 157), 1);
         assert_eq!(fit(&widths, 4, 40, 30), 0);
     }
 
     #[test]
-    fn botao_e_filtro_se_correspondem() {
+    fn buttons_and_filters_match() {
         assert_eq!(kind_at(0), None);
         for at in 0..COUNT {
             assert_eq!(super::super::menu::filter_place(kind_at(at)), at);

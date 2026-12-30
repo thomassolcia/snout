@@ -1,4 +1,4 @@
-//! Montagem do índice: recebe os itens na ordem em que aparecem no disco e grava tudo ordenado e compacto.
+//! Building the index: receives the items in the order they show up on disk and writes everything sorted and compact.
 
 use crate::bits::{BitVecBuf, PackedBuf};
 use crate::fold::cmp_names;
@@ -10,7 +10,7 @@ use std::path::Path;
 
 pub const NONE: u32 = u32::MAX;
 
-/// Guarda cada nome uma vez só enquanto os itens chegam. É uma tabela de espalhamento simples sobre um único bloco de texto, porque um `HashMap` de `String` gastaria várias vezes mais.
+/// Keeps each name only once while the items arrive. It is a simple hash table over a single block of text, because a `HashMap` of `String` would spend several times more.
 #[derive(Default)]
 struct Interner {
     bytes: Vec<u8>,
@@ -68,26 +68,26 @@ impl Interner {
     }
 }
 
-/// Uma das datas de um item.
+/// One of the dates of an item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moment {
     Modified,
     Created,
     Accessed,
-    /// Quando o Snout viu o item mudar pela última vez.
+    /// When Snout last saw the item change.
     Seen,
 }
 
-/// O que se guarda de um item além do nome e do lugar. As datas são segundos desde 1970, e zero quer dizer que não há.
+/// What is kept of an item besides the name and the place. The dates are seconds since 1970, and zero means there is none.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Data {
     pub size: u64,
     pub modified: u32,
     pub created: u32,
     pub accessed: u32,
-    /// Zero também para quem não mudou desde que o índice foi feito.
+    /// Zero also for those that haven't changed since the index was built.
     pub seen: u32,
-    /// Só os de [`attributes::KEPT`](crate::attributes::KEPT) e, no Linux, [`attributes::SHUT`](crate::attributes::SHUT).
+    /// Only those of [`attributes::KEPT`](crate::attributes::KEPT) and, on Linux, [`attributes::SHUT`](crate::attributes::SHUT).
     pub attributes: u32,
 }
 
@@ -102,13 +102,13 @@ impl Data {
     }
 }
 
-/// Um item como ele sai do disco. `parent` é a posição de outro item deste mesmo construtor.
+/// An item as it comes off the disk. `parent` is the position of another item of this same builder.
 #[derive(Clone, Copy, Debug)]
 pub struct Entry {
     pub parent: u32,
     pub is_dir: bool,
     pub data: Data,
-    /// Volume e registro na MFT. Só as pastas precisam disso depois.
+    /// Volume and record in the MFT. Only folders need this later.
     pub volume: u8,
     pub record: u32,
 }
@@ -122,18 +122,18 @@ pub struct Builder {
     modified: Vec<u32>,
     created: Vec<u32>,
     accessed: Vec<u32>,
-    /// A posição de cada combinação em `kinds`. São poucas no disco inteiro.
+    /// The position of each combination in `kinds`. There are few on the whole disk.
     attributes: Vec<u16>,
     kinds: Vec<u32>,
     known_kinds: HashMap<u32, u16>,
-    /// Item e data, só de quem tem uma.
+    /// Item and date, only for those that have one.
     seen: Vec<(u32, u32)>,
-    /// Posição e registro das pastas, em ordem de posição.
+    /// Position and record of the folders, in position order.
     dirs: Vec<(u32, u32, u8)>,
     volumes: Vec<VolumeInfo>,
 }
 
-/// O índice guarda datas em 32 bits a partir daqui: 1º de janeiro de 1970. Data anterior vira zero.
+/// The index keeps dates in 32 bits starting here: January 1, 1970. An earlier date becomes zero.
 pub const EPOCH: u64 = 11_644_473_600;
 
 impl Builder {
@@ -168,7 +168,7 @@ impl Builder {
         if let Some(kind) = self.known_kinds.get(&attributes) {
             return *kind;
         }
-        // Mais combinações do que cabem só existiriam se alguém as fizesse de propósito, e aí as que sobram ficam como a primeira.
+        // More combinations than fit would only exist if someone made them on purpose, and then the extra ones become like the first.
         let Ok(kind) = u16::try_from(self.kinds.len()) else {
             return 0;
         };
@@ -189,12 +189,12 @@ impl Builder {
         self.size[item as usize] = size;
     }
 
-    /// Registra um volume cuja raiz já foi inserida com `parent` igual a ela mesma.
+    /// Registers a volume whose root has already been inserted with `parent` equal to itself.
     pub fn volume(&mut self, info: VolumeInfo) {
         self.volumes.push(info);
     }
 
-    /// Ordena, compacta e grava. Itens cuja cadeia de pastas não chega a uma raiz ficam de fora.
+    /// Sorts, compacts and writes. Items whose chain of folders doesn't reach a root are left out.
     pub fn finish(self, path: &Path) -> io::Result<()> {
         let Self {
             names,
@@ -219,7 +219,7 @@ impl Builder {
         }
         let dir = |i: u32| is_dir[i as usize >> 6] >> (i & 63) & 1 == 1;
 
-        // Posição alfabética de cada nome.
+        // Alphabetical position of each name.
         let mut order: Vec<u32> = (0..names.ends.len() as u32).collect();
         parallel_sort(&mut order, |a, b| cmp_names(names.get(*a), names.get(*b)));
         let mut name_rank = vec![0u32; order.len()];
@@ -227,7 +227,7 @@ impl Builder {
             name_rank[*id as usize] = rank as u32;
         }
 
-        // Pastas em ordem de caminho. Quem não é alcançado a partir de uma raiz continua com NONE.
+        // Folders in path order. Those not reached from a root stay with NONE.
         let mut children: Vec<(u32, u32, u32)> = dirs
             .iter()
             .map(|(at, ..)| {
@@ -263,7 +263,7 @@ impl Builder {
         }
         drop(children);
 
-        // O tamanho de uma pasta é a soma do que está dentro. De trás para a frente na ordem de caminho, os filhos sempre vêm antes do pai.
+        // The size of a folder is the sum of what is inside. Going backwards in path order, children always come before the parent.
         for i in 0..n {
             let p = parent[i];
             if !dir(i as u32) && p != NONE && path_rank[p as usize] != NONE {
@@ -277,7 +277,7 @@ impl Builder {
             }
         }
 
-        // Ordem final: nome e, entre nomes iguais, caminho da pasta. A raiz vem antes de tudo que tem o mesmo nome.
+        // Final order: name and, among equal names, path of the folder. The root comes before everything that has the same name.
         let mut keyed: Vec<(u64, u32)> = Vec::with_capacity(n);
         for i in 0..n as u32 {
             let p = parent[i as usize];
@@ -300,7 +300,7 @@ impl Builder {
         drop(name_rank);
         let n = items.len();
 
-        // Número de cada pasta: a posição dela entre as pastas, na ordem final. Reaproveita a coluna de caminho, que já cumpriu o papel.
+        // Number of each folder: its position among the folders, in the final order. Reuses the path column, which has already served its purpose.
         let folder_flag = BitVecBuf::new(n, |i| dir(items[i]));
         let mut path_of_folder = Vec::with_capacity(by_path.len());
         for item in items.iter().filter(|i| dir(**i)) {
@@ -336,7 +336,7 @@ impl Builder {
         drop(created);
         let reads = PackedBuf::new(n, |i| accessed[items[i] as usize] as u64);
         drop(accessed);
-        // A combinação mais comum fica com o número zero, e as outras com os seguintes: assim quase todas cabem em poucos bits.
+        // The most common combination gets number zero, and the others the following ones: that way almost all fit in a few bits.
         let mut uses = vec![0usize; kinds.len()];
         items
             .iter()
@@ -356,7 +356,7 @@ impl Builder {
         });
         drop(items);
 
-        // Registro na MFT → pasta, para achar a pasta citada no diário de mudanças.
+        // Record in the MFT → folder, to find the folder mentioned in the change journal.
         let mut records: Vec<(u8, u32, u32)> = dirs
             .iter()
             .filter(|(at, ..)| folder_number[*at as usize] != NONE)
@@ -410,7 +410,7 @@ pub fn threads() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-/// Ordena pedaços em paralelo e junta. `sort_unstable` em cada pedaço evita a memória extra da ordenação estável.
+/// Sorts pieces in parallel and merges them. `sort_unstable` on each piece avoids the extra memory of stable sorting.
 pub fn parallel_sort<T: Copy + Send + Sync>(
     items: &mut Vec<T>,
     cmp: impl Fn(&T, &T) -> std::cmp::Ordering + Sync,
@@ -444,7 +444,7 @@ pub fn parallel_sort<T: Copy + Send + Sync>(
                 });
             }
         });
-        // SAFETY: as threads acima escreveram todas as posições de `0..items.len()`.
+        // SAFETY: the threads above wrote every position of `0..items.len()`.
         unsafe { out.set_len(items.len()) };
         *items = out;
         size *= 2;
@@ -456,7 +456,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn interner_nao_repete_e_devolve_o_original() {
+    fn interner_does_not_repeat_and_returns_the_original() {
         let mut names = Interner::default();
         let ids: Vec<u32> = (0..9000)
             .map(|i| names.intern(format!("nome {}", i % 3000).as_bytes()))
@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn ordenacao_paralela_bate_com_a_comum() {
+    fn parallel_sort_matches_the_ordinary_one() {
         for n in [0usize, 1, 4096, 4097, 50_000] {
             let mut items: Vec<u32> = (0..n as u32)
                 .map(|i| i.wrapping_mul(2_654_435_761) >> 4)
@@ -483,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn data_fora_do_intervalo_nao_estoura() {
+    fn out_of_range_date_does_not_overflow() {
         assert_eq!(short_time(0), 0);
         assert_eq!(short_time(EPOCH + 5), 5);
         assert_eq!(short_time(u64::MAX), u32::MAX);

@@ -1,6 +1,6 @@
-//! O serviço no Linux. Quem o liga, o religa se ele cair e guarda o que ele escreve é o systemd, então aqui é só um processo comum que atende até receber o sinal de parar.
+//! The service on Linux. systemd is what starts it, restarts it if it goes down and keeps what it writes, so here it is just an ordinary process that listens until it gets the stop signal.
 //!
-//! Ele precisa ser do administrador para ler qualquer pasta e receber os avisos do disco inteiro. O índice tem os nomes dos arquivos de todo mundo, e por isso nada do que ele grava pode ser lido por outra conta.
+//! It has to run as administrator to read any folder and get the notifications of the whole disk. The index has the names of everyone's files, so nothing it writes can be read by another account.
 
 use super::system::Linux;
 use super::tree::Tree;
@@ -16,14 +16,14 @@ const LEFT_OUT: &str = "left-out";
 const STOPS: [i32; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 const ONLY_OWNER: libc::mode_t = 0o077;
 
-/// O systemd já põe a hora em cada linha. Sem onde escrever, a linha se perde: não há a quem reclamar.
+/// systemd already puts the time on each line. With nowhere to write, the line is lost: there is no one to complain to.
 fn log(text: &str) {
     _ = writeln!(io::stderr(), "{text}");
 }
 
-/// Guarda os sinais de parar para quem os espera, em vez de deixar que derrubem o processo no meio de uma gravação. As threads criadas depois herdam isto.
+/// Holds the stop signals for whoever waits for them, instead of letting them bring down the process in the middle of a write. Threads created afterwards inherit this.
 fn hold_signals() -> io::Result<libc::sigset_t> {
-    // SAFETY: o conjunto é preenchido antes de ser usado, e os sinais existem.
+    // SAFETY: the set is filled before being used, and the signals exist.
     unsafe {
         let mut stops: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut stops);
@@ -37,9 +37,9 @@ fn hold_signals() -> io::Result<libc::sigset_t> {
     }
 }
 
-/// Mantém o índice em `folder` e atende quem chega em `pipe` até o sistema mandar parar.
+/// Keeps the index in `folder` and serves whoever arrives on `pipe` until the system says to stop.
 pub fn attend(folder: &Path, pipe: &str) -> io::Result<()> {
-    // SAFETY: a chamada só leva um número.
+    // SAFETY: the call only passes a number.
     unsafe { libc::umask(ONLY_OWNER) };
     crate::memory::share_one_heap();
     let stops = hold_signals()?;
@@ -52,13 +52,13 @@ pub fn attend(folder: &Path, pipe: &str) -> io::Result<()> {
             "folders that are not open to everyone will only show up for root: {e}"
         ));
     }
-    // O canal vem antes do índice, para quem busca saber que o serviço existe e está trabalhando.
+    // The channel comes before the index, so whoever is searching knows the service exists and is working.
     let mut listener = Listener::new(pipe)?;
     let engine: &'static Engine<Tree<Linux>> =
         Box::leak(Box::new(Engine::new(folder.join(INDEX), source, log)));
     std::thread::spawn(move || {
         let mut signal = 0;
-        // SAFETY: o conjunto foi preenchido, e o número do sinal só é escrito.
+        // SAFETY: the set has been filled, and the signal number is only written to.
         while unsafe { libc::sigwait(&stops, &mut signal) } != 0 {}
         engine.stop();
     });
@@ -66,7 +66,7 @@ pub fn attend(folder: &Path, pipe: &str) -> io::Result<()> {
         loop {
             match listener.accept() {
                 Ok(mut stream) => {
-                    // Quem fecha no meio de uma resposta não é problema do serviço.
+                    // Someone closing in the middle of a reply is not the service's problem.
                     let client = std::thread::Builder::new()
                         .stack_size(256 << 10)
                         .spawn(move || _ = engine.serve(&mut stream));
@@ -82,7 +82,7 @@ pub fn attend(folder: &Path, pipe: &str) -> io::Result<()> {
         }
     });
     engine.run();
-    // A thread que atende ainda está com ele, e o processo acaba sem passar por ela.
+    // The serving thread still holds it, and the process ends without going through that thread.
     _ = std::fs::remove_file(pipe);
     Ok(())
 }

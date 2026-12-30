@@ -1,8 +1,8 @@
-# O Snout no Linux
+# Snout on Linux
 
-São três programas: o serviço, que mantém o índice em dia, a janela e o `snout-cli`, que busca pelo terminal.
+There are three programs: the service, which keeps the index up to date, the window, and `snout-cli`, which searches from the terminal.
 
-![A janela do Snout no Linux, com o menu de um arquivo aberto](janela-linux.png)
+![The Snout window on Linux, with the menu of a file open](linux-window.png)
 
 ```
 $ snout-cli -path /usr ext:service ssh
@@ -10,278 +10,278 @@ $ snout-cli -path /usr ext:service ssh
 /usr/lib/systemd/user/graphical-session-pre.target.wants/ssh-agent.service
 ```
 
-A linguagem de busca é [a mesma do Windows](busca.md), com `/` no lugar de `\`. Uma pasta escrita inteira, da primeira à última barra, vale só por ela: `/home/ana/Fotos/ praia` procura ali dentro, e `Fotos/ praia` em toda pasta com o nome terminado assim. `snout-cli -help` mostra as opções.
+The search language is [the same as on Windows](search.md), with `/` in place of `\`. A folder written in full, from the first slash to the last, stands only for itself: `/home/ana/Photos/ beach` searches in there, and `Photos/ beach` in every folder whose name ends that way. `snout-cli -help` shows the options.
 
-## Instalar
+## Installing
 
-Ainda não há pacote pronto para baixar. Para gerar um é preciso o Rust estável e, no Ubuntu ou no Debian, isto:
+There is no package ready to download yet. To make one you need stable Rust and, on Ubuntu or Debian, this:
 
 ```bash
 sudo apt install build-essential pkg-config dpkg-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libpng-dev libxkbcommon-dev
-sh empacotar.sh
+sh package.sh
 ```
 
-Saem dois arquivos, um de 1,7 MB e outro de 3,2. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
+Two files come out, one of 1.7 MB and another of 3.2. The `.deb` is for Ubuntu, Debian, Mint and the like:
 
 ```bash
 sudo apt install ./snout_0.1.0_amd64.deb
 ```
 
-O `.tar.gz` é para os outros, desde que usem o systemd. Ele traz um `instalar.sh`, que também serve para atualizar e remover:
+The `.tar.gz` is for the others, as long as they use systemd. It comes with an `install.sh`, which also updates and removes:
 
 ```bash
-sudo sh instalar.sh
-sudo sh instalar.sh remover
+sudo sh install.sh
+sudo sh install.sh remove
 ```
 
-O serviço já começa a ler os discos, e em alguns segundos o Snout está no menu de programas. O pacote serve para o sistema em que foi gerado e para os mais novos que ele. Gerado num Ubuntu 22.04, ele abre em qualquer Linux de 2022 para cá.
+The service starts reading the disks right away, and in a few seconds Snout is in the applications menu. The package works on the system it was made on and on newer ones. Made on Ubuntu 22.04, it opens on any Linux from 2022 onwards.
 
-![O Snout aberto pelo menu do GNOME, com o ícone na barra](gnome-linux.png)
+![Snout opened from the GNOME menu, with its icon in the bar](linux-gnome.png)
 
-`sudo apt remove snout` tira o programa e deixa o índice e a lista do que mudou, em `/var/lib/snout`, como é costume no Debian. `sudo apt purge snout` tira os dois. O que cada pessoa escolheu na janela fica na pasta dela, em `~/.config/snout`, até ela mesma apagar.
+`sudo apt remove snout` takes the program out and leaves the index and the list of what changed, in `/var/lib/snout`, as is customary on Debian. `sudo apt purge snout` removes both, and so does `install.sh remove`, for whoever installed from the `.tar.gz`. What each person chose in the window is in their own folder, in `~/.config/snout`, until they delete it themselves.
 
-## Como funciona
+## How it works
 
-O índice, a busca e a conversa com quem pergunta são o mesmo código do Windows, explicado em [Como funciona](como-funciona.md). Muda de onde os arquivos vêm.
+The index, the search and the conversation with whoever is asking are the same code as on Windows, explained in [How it works](how-it-works.md). What changes is where the files come from.
 
-O Linux não tem uma tabela única como a do NTFS, então o serviço abre pasta por pasta, com várias leituras ao mesmo tempo. Também não há um diário que sobreviva a desligar o computador. O sistema avisa o que muda num disco inteiro, por um recurso chamado `fanotify`, mas só enquanto alguém está ouvindo. Por isso, ao ligar, o serviço já responde com o índice antigo e enquanto isso compara tudo com o disco.
+Linux has no single table like the one in NTFS, so the service opens folder after folder, with several readings at the same time. There is also no journal that survives turning the computer off. The system reports what changes on a whole disk, through a feature called `fanotify`, but only while someone is listening. So when the computer is turned on the service already answers with the old index, and meanwhile compares everything with the disk.
 
-Como no Windows, um aviso só diz para onde olhar, e o que vai para o índice é o que o disco responde na hora. Num pendrive em FAT32 isso não basta: para ele `foto` e `Foto` são o mesmo nome, e o aviso traz o nome como alguém o digitou. Nesses discos o serviço confere na pasta como o nome está escrito.
+As on Windows, a notice only says where to look, and what goes into the index is what the disk answers at that moment. On a FAT32 USB stick that isn't enough: to the stick, `photo` and `Photo` are the same name, and the notice brings the name the way someone typed it. On disks like that the service checks in the folder how the name is written.
 
-Entram os discos de verdade, os pendrives e a pasta temporária. Ficam de fora o que o sistema inventa, como `/proc`, as pastas de rede, os pacotes do snap e o que já aparece em outro lugar por estar montado duas vezes. Arquivo > Discos na busca mostra os que entraram.
+Real disks, USB sticks and the temporary folder go in. What stays out is what the system makes up, such as `/proc`, network folders, snap packages and whatever already appears somewhere else because it is mounted twice. File > Disks in the search shows the ones that went in.
 
-Dali também se tira um disco inteiro do índice, se põe de volta e se manda ler todos de novo, como [no Windows](recursos.md#opções). O índice é um só para todas as contas, então o que muda ali muda para todos, e só um administrador pode. Quem pede a senha é o próprio sistema, pelo `pkexec`. Onde não há quem a peça, o Snout copia o comando para colar num terminal, que é este:
+From there you can also take a whole disk out of the index, put it back and have all of them read again, as [on Windows](features.md#options). There is a single index for all the accounts, so what changes there changes for everyone, and only an administrator can do it. The system itself asks for the password, through `pkexec`. Where there is nothing to ask for it, Snout copies the command to paste into a terminal, which is this one:
 
 ```bash
 sudo /usr/lib/snout/snout-service leave-out /media/ana/HD
 ```
 
-`take-in` o põe de volta, `rebuild` lê tudo de novo e `disks` mostra a lista. A escolha fica em `/var/lib/snout/left-out`, pelo número que o disco ganhou ao ser formatado, então vale também quando ele for ligado de novo em outra pasta.
+`take-in` puts it back, `rebuild` reads everything again and `disks` shows the list. The choice is kept in `/var/lib/snout/left-out`, by the number the disk got when it was formatted, so it also holds when the disk is plugged in again at another folder.
 
-O serviço roda como administrador, e do que um administrador pode ele só guarda quatro coisas: entrar em qualquer pasta, não mudar a data de acesso do que lê, receber os avisos do disco e olhar uma pasta como outra conta olharia. A conversa passa por um soquete em `/run/snout`, que não existe para outra máquina. O índice e a lista do que mudou, só o administrador lê.
+The service runs as an administrator, and of what an administrator can do it keeps only four things: entering any folder, not changing the access date of what it reads, receiving the notices from the disk, and looking at a folder as another account would. The conversation goes through a socket in `/run/snout`, which doesn't exist for another machine. The index and the list of what changed can only be read by the administrator.
 
-### O que cada conta vê
+### What each account sees
 
-A busca só mostra o que a pessoa acharia abrindo as pastas uma por uma. Se ela não pode listar uma pasta ou passar por ela, nada do que há lá dentro aparece, em nenhum tipo de busca: nem pelo nome, nem com `contém:`, nem entre os `repetidos:`. A pasta fechada continua na lista, porque quem abre a de cima já vê o nome dela. O administrador vê tudo.
+The search only shows what the person would find by opening the folders one by one. If they can't list a folder or pass through it, nothing in it appears, in any kind of search: not by name, not with `child:`, not among the `repeated:`. The closed folder itself stays in the list, because whoever can open the one above already sees its name. The administrator sees everything.
 
-O índice só anota quais pastas não são abertas a todos, que costumam ser poucas. Quem decide se uma conta pode abrir cada uma é o próprio Linux: uma parte do serviço passa a agir como aquela conta, com os grupos dela, e tenta. Por isso valem também os grupos e as permissões dadas a uma pessoa só, e uma pasta que se fecha ou troca de dono some da lista de quem não pode mais abri-la. Perguntar isso custa cerca de 1 ms, uma vez a cada janela e de novo quando uma dessas pastas muda. Com 20 mil pastas fechadas foram 55 ms.
+The index only notes which folders aren't open to everyone, and there are usually few of them. Whether an account can open each one is decided by Linux itself: a part of the service starts acting as that account, with its groups, and tries. So groups and permissions given to a single person count too, and a folder that is closed or changes owner disappears from the list of those who can no longer open it. Asking costs about 1 ms, once per window and again when one of those folders changes. With 20,000 closed folders it was 55 ms.
 
-O que está na Lixeira não aparece para ninguém, nem para o administrador. A pasta dela aparece, e o que há lá se vê no gerenciador de arquivos. Vale a Lixeira de cada pessoa e a dos outros discos e pendrives.
+What is in the Trash doesn't appear for anyone, not even the administrator. The Trash folder does appear, and what is in it can be seen in the file manager. This goes for each person's Trash and for the one on other disks and USB sticks.
 
-### A janela
+### The window
 
-Ela pinta cada ponto e fala direto com o sistema de janelas, como no Windows. As medidas, as cores e os textos são os mesmos, e saem dos mesmos arquivos ([design](design.md)). O que muda é quem fala com o sistema: `src/bin/snout/linux`.
+It paints every pixel and talks directly to the window system, as on Windows. The measures, the colors and the texts are the same, and come from the same files ([design](design.md)). What changes is the part that talks to the system: `src/bin/snout/linux`.
 
-O Linux tem dois sistemas de janelas, o Wayland, dos atuais, e o X11, o de antes. O Snout usa o que estiver no ar. As letras são desenhadas pelo FreeType e o HarfBuzz, que todo Linux com janelas já tem, as imagens são lidas pela libpng, de que o próprio FreeType precisa, e o desenho do teclado vem do xkbcommon. Fora isso não há biblioteca nenhuma.
+Linux has two window systems, Wayland, in current ones, and X11, the previous one. Snout uses whichever is running. The letters are drawn by FreeType and HarfBuzz, which every Linux with a graphical desktop already has, the images are read by libpng, which FreeType itself needs, and the keyboard layout comes from xkbcommon. Beyond that there is no library at all.
 
-Isso foi decidido com dois protótipos, um com desenho próprio e outro com o GTK 4, a biblioteca de janelas do GNOME, medidos do mesmo jeito:
+This was decided with two prototypes, one with its own drawing and the other with GTK 4, GNOME's window library, measured in the same way:
 
-| | Próprio | GTK 4 |
+| | Own drawing | GTK 4 |
 |---|---|---|
-| Memória só dele, ao abrir | 0,9 MB | 20 MB |
-| Memória só dele, depois de usar | 1,0 MB | 29 MB |
-| Do comando até a janela aparecer cheia | 12 ms | 88 ms |
-| Da tecla até o resultado desenhado | 9 ms | 25 a 28 ms |
-| Processador para rolar, buscar, filtrar e ordenar | 120 ms | 1.170 ms |
+| Memory of its own, on opening | 0.9 MB | 20 MB |
+| Memory of its own, after use | 1.0 MB | 29 MB |
+| From the command to the window showing its contents | 12 ms | 88 ms |
+| From the key to the result drawn | 9 ms | 25 to 28 ms |
+| Processor time to scroll, search, filter and sort | 120 ms | 1,170 ms |
 
-O preço é ter de fazer aqui o que o GTK já traz: menus, copiar e colar, leitor de tela e X11. A janela pronta, com os menus e o resto, gasta o mesmo que o protótipo:
+The price is having to do here what GTK already brings: menus, copy and paste, screen reader and X11. The finished window, with the menus and everything else, uses the same as the prototype:
 
 | | Wayland | X11 |
 |---|---|---|
-| Memória só dela | 1,0 MB | 1,1 a 1,3 MB |
-| O desenho da janela, que o sistema também usa | 1,4 a 2,8 MB | 1,4 MB |
-| Tudo o que ela ocupa, com a parte dela nas bibliotecas | até 7,5 MB | 6,2 MB |
-| Do comando até a janela aparecer cheia | 13 ms | 15 ms |
-| Da tecla até o resultado desenhado | 10 ms | 10 ms |
+| Memory of its own | 1.0 MB | 1.1 to 1.3 MB |
+| The drawing of the window, which the system also uses | 1.4 to 2.8 MB | 1.4 MB |
+| Everything it takes up, with its share of the libraries | up to 7.5 MB | 6.2 MB |
+| From the command to the window showing its contents | 13 ms | 15 ms |
+| From the key to the result drawn | 10 ms | 10 ms |
 
-Quem não vê a tela usa a janela pelo leitor de tela do sistema, como o Orca. Ela diz o nome de cada parte, o que está escolhido, o total de cada busca quando a pessoa para de escrever, e o arquivo que as setas escolhem sem o cursor sair do campo. O leitor também pode escrever no campo e acionar qualquer coisa. Toda essa conversa só existe quando há um leitor ligado: sem ele a janela não abre nem a conexão, e a memória continua a mesma. Com o Orca lendo, ela passa de 0,9 para 1,2 MB.
+People who can't see the screen use the window through the system's screen reader, such as Orca. It says the name of each part, what is chosen, the total of each search when the person stops typing, and the file the arrows choose without the cursor leaving the field. The reader can also write in the field and activate anything. This whole conversation only exists when a reader is running: without one the window doesn't even open the connection, and the memory stays the same. With Orca reading, it goes from 0.9 to 1.2 MB.
 
-As [abas](recursos.md#abas-e-janelas), o [painel de pastas](recursos.md#painel-de-pastas), as [Opções](recursos.md#opções), a tela que organiza os [favoritos](recursos.md#favoritos), [as colunas com o que cada arquivo diz de si](recursos.md#o-que-o-arquivo-diz-de-si), [exportar a lista](recursos.md#exportar-a-lista) e [trocar os atalhos](recursos.md#atalhos-de-teclado) são iguais aos do Windows, com as mesmas teclas. O painel de pastas começa pela pasta da pessoa, e só depois vêm os discos. Cada janela é um processo, então fechar uma nunca mexe na outra, e o que se muda numa vale nas outras assim que elas vêm para a frente. Três abas e o painel aberto levam a memória só dela a 1,1 MB.
+The [tabs](features.md#tabs-and-windows), the [folder pane](features.md#folder-pane), the [Options](features.md#options), the screen that organizes the [favorites](features.md#favorites), [the columns with what each file says about itself](features.md#what-a-file-says-about-itself), [exporting the list](features.md#exporting-the-list) and [changing the shortcuts](features.md#keyboard-shortcuts) are the same as on Windows, with the same keys. The folder pane starts with the person's home folder, and the disks only come after it. Each window is a process, so closing one never affects another, and what you change in one applies to the others as soon as they come to the front. Three tabs and the open pane take the window's own memory to 1.1 MB.
 
-![Três abas, o painel de pastas aberto e a busca presa a uma pasta](pastas-linux.png)
+![Three tabs, the folder pane open and the search limited to a folder](linux-folders.png)
 
-Excluir manda para a Lixeira que os outros programas do Linux também usam, então o gerenciador de arquivos mostra o que foi e devolve ao lugar. Num pendrive ela fica no próprio pendrive. Se o disco não tem uma que esta conta possa usar, ou se o item já está nela, o Snout oferece excluir de vez, e excluir de vez sempre pergunta antes. Uma pasta que tem outro disco montado dentro não é excluída, porque o que está no disco iria junto.
+Deleting sends to the Trash that the other Linux programs also use, so the file manager shows what went there and puts it back in place. On a USB stick the Trash is on the stick itself. If the disk doesn't have one this account can use, or if the item is already in it, Snout offers to delete for good, and deleting for good always asks first. A folder with another disk mounted inside isn't deleted, because what is on that disk would go with it.
 
-O nome é trocado na própria lista, com F2, e nunca passa por cima de um item que já existe. Enquanto alguém escreve a lista não se mexe. Com vários itens, F2 abre a mesma tela do Windows, com o antes e o depois de cada um e as mesmas partes no modelo ([Renomear vários](recursos.md#renomear-vários)). Como lá, ou todos trocam de nome ou nenhum troca.
+The name is changed right in the list, with F2, and never goes over an item that already exists. While someone is typing the list doesn't move. With several items, F2 opens the same screen as on Windows, with the before and after of each one and the same parts in the template ([Renaming several](features.md#renaming-several)). As there, either all of them change their name or none does.
 
-"Copiar para" e "Mover para" perguntam a pasta na janela do próprio ambiente, a do GNOME ou a do KDE. Num ambiente que não tem nenhuma, o Snout pede para escrever o caminho. Quando já existe um item com o mesmo nome no destino, ele pergunta se guarda os dois ou se troca, e o que é trocado vai para a Lixeira. Entre dois discos, mover é copiar e só depois apagar, e o original só sai quando a cópia ficou inteira. O andamento aparece no rodapé. Fechar a janela no meio não deixa nada pela metade: ela some, e o programa termina o que começou.
+"Copy to" and "Move to" ask for the folder in the desktop's own dialog, GNOME's or KDE's. On a desktop that has none, Snout asks you to type the path. When there is already an item with the same name at the destination, it asks whether to keep both or replace it, and what is replaced goes to the Trash. Between two disks, moving is copying and only then deleting, and the original only goes when the copy is complete. The progress appears in the status bar. Closing the window in the middle leaves nothing half done: it disappears, and the program finishes what it started.
 
-"Abrir com" mostra primeiro os programas que conhecem aquele tipo de arquivo, com o de sempre na frente, e depois os outros. "Mudar as datas" troca a de modificação e a de abertura. A de criação aparece na lista, mas no Linux nenhum programa pode mudá-la.
+"Open with" first shows the programs that know that type of file, with the usual one in front, and then the others. "Change dates" sets the modification and last opened dates. The creation date appears in the list, but on Linux no program can change it.
 
-Ctrl+J, ou o fim do menu Pesquisar, mostra [o que mudou por último](#o-que-mudou-por-último).
+Ctrl+J, or the end of the Search menu, shows [what changed last](#what-changed-last).
 
-Arrastar um item pelo nome, ou qualquer parte de uma linha que já estava escolhida, leva os arquivos para outro programa. Arrastar a partir de qualquer outro lugar desenha o retângulo, que escolhe o que toca. Com Shift ele soma ao que já estava escolhido, e com Ctrl inverte. O arraste sempre oferece uma cópia. Para mover existem o "Mover para" e o recortar, em que não há como errar por soltar o mouse no lugar errado.
+Dragging an item by its name, or by any part of a row that was already chosen, takes the files to another program. Dragging from anywhere else draws the rectangle, which chooses what it touches. With Shift it adds to what was already chosen, and with Ctrl it inverts. A drag always offers a copy. For moving there are "Move to" and cutting, where you can't make a mistake by letting go of the mouse in the wrong place.
 
-Em Pesquisar > Pastas fora da busca ficam as pastas que a pessoa não quer ver nos resultados. Elas continuam no disco e no índice, então tirar uma da lista a traz de volta na hora. O `snout-cli` segue a mesma lista, e com `-all` mostra tudo. Aqui as maiúsculas contam, e um atalho para uma pasta vale pela pasta de verdade.
+Search > Folders left out has the folders you don't want to see in the results. They stay on the disk and in the index, so taking one off the list brings it back right away. `snout-cli` follows the same list, and with `-all` shows everything. Here capitals count, and a symbolic link to a folder stands for the real folder.
 
-A lista também vira uma grade de miniaturas, em três tamanhos, e o painel ao lado mostra a imagem, a primeira página do PDF, um quadro do vídeo ou o começo do texto do arquivo escolhido.
+The list also turns into a grid of thumbnails, in three sizes, and the pane next to it shows the picture, the first page of the PDF, a frame of the video or the beginning of the text of the chosen file.
 
-![A grade de miniaturas com o painel de visualização aberto](grade-linux.png)
+![The grid of thumbnails with the preview pane open](linux-grid.png)
 
-O Snout não sabe abrir JPEG nem vídeo. Ele usa a pasta de miniaturas que os programas do Linux já dividem, em `~/.cache/thumbnails`: a que o gerenciador de arquivos fez serve para ele, e a que ele faz serve para os outros. Quando não há uma pronta, ele chama o programa que o sistema registrou para aquele tipo de arquivo. Um arquivo baixado da internet pode ter sido feito para enganar quem o abre, por isso esse programa roda sempre fechado numa caixa, com o bubblewrap: sem rede, sem os arquivos da pessoa e com 10 segundos para terminar. A caixa custa de 5 a 11 ms por imagem.
+Snout doesn't know how to open JPEGs or videos. It uses the thumbnail folder that Linux programs already share, in `~/.cache/thumbnails`: the one the file manager made works for Snout, and the one Snout makes works for the others. When there isn't one ready, it calls the program the system registered for that type of file. A file downloaded from the internet may have been made to trick whoever opens it, so that program always runs shut in a box, with bubblewrap: no network, none of the person's files, and 10 seconds to finish. The box costs 5 to 11 ms per picture.
 
-O que se copia no Linux continua com quem copiou, e não com o sistema. Se a janela for fechada depois de copiar, um pedaço do Snout de 0,8 MB fica no ar, sem janela, até outro programa copiar alguma coisa.
+What you copy on Linux stays with the program that copied it, and not with the system. If the window is closed after copying, a 0.8 MB piece of Snout stays running, with no window, until another program copies something.
 
-Com as miniaturas na tela a memória só dela vai de 0,9 para 1,3 MB nas médias e até 2,3 nas enormes. Trocando de arquivo com o painel aberto ela ficou em 1,9, com picos de 4,9 enquanto uma imagem é lida, e volta a 0,9 na lista.
+With thumbnails on screen, the window's own memory goes from 0.9 to 1.3 MB with the medium ones and up to 2.3 with the huge ones. Going from file to file with the pane open it stayed at 1.9, with peaks of 4.9 while a picture is being read, and it returns to 0.9 in the list.
 
-O Snout conta quantas vezes cada item foi aberto por ele, para as colunas "Aberturas" e "Aberto em" e para buscas como `aberto:hoje`. A conta fica em `~/.config/snout/opened`, que só a pessoa lê, e no menu Pesquisar, em Histórico, dá para zerar ou parar de contar.
+Snout counts how many times it has opened each item, for the "Times opened" and "Last opened" columns and for searches such as `daterun:today`. The count is kept in `~/.config/snout/opened`, which only that person can read, and in the Search menu, under History, you can reset it or stop counting.
 
-### Listas guardadas
+### Saved lists
 
-As [listas do Everything](recursos.md#listas-guardadas) abrem por Ctrl+O ou por `snout -filelist hd.efu`, tanto as feitas aqui, com `/`, como as que vieram de um Windows, com `C:\`. Quem lê o arquivo e responde às buscas é o `snout-cli`, chamado por aquela janela, com 0,4 MB. O índice dela fica em `~/.cache/snout` e some quando a janela fecha.
+[Everything's lists](features.md#saved-lists) open with Ctrl+O or with `snout -filelist drive.efu`, both the ones made here, with `/`, and the ones that came from Windows, with `C:\`. The file is read, and the searches answered, by `snout-cli`, started by that window, at 0.4 MB. The list's index is kept in `~/.cache/snout` and disappears when the window closes.
 
-### O que há dentro dos arquivos
+### What is inside the files
 
-`conteúdo:"nota fiscal"` e as propriedades, como `largura:>1920` ou `artista:caetano`, funcionam [como no Windows](recursos.md#texto-dentro-dos-arquivos), na janela e no `snout-cli`. O serviço não abre arquivo nenhum. Quem lê é um processo à parte, com a permissão de quem buscou e a menor prioridade, que termina junto com a leitura.
+`content:"tax return"` and the properties, such as `width:>1920` or `artist:coltrane`, work [as on Windows](features.md#text-inside-files), in the window and in `snout-cli`. The service opens no files. The reading is done by a separate process, with the permissions of whoever searched and the lowest priority, and it ends when the reading does.
 
-No Windows quem conhece cada formato é o próprio sistema. No Linux não há com quem contar, então o Snout lê ele mesmo quase tudo:
+On Windows it is the system itself that knows each format. On Linux there is nothing like that to count on, so Snout reads almost everything on its own:
 
-| | O que é lido |
+| | What is read |
 |---|---|
-| Texto | qualquer arquivo de texto, os documentos do Word, do Excel, do PowerPoint e do LibreOffice, os livros em EPUB, RTF e e-mails |
-| Imagens | JPEG, PNG, GIF, WebP, BMP, TIFF, HEIC e AVIF, com o que a câmera anotou |
-| Sons e vídeos | MP3, FLAC, Ogg, Opus, WAV, AIFF, M4A, MP4, MOV, MKV, WebM e AVI |
-| PDF | o texto, o título, o autor e o número de páginas, pelo `pdftotext` e o `pdfinfo` |
+| Text | any text file, Word, Excel, PowerPoint and LibreOffice documents, EPUB books, RTF and email |
+| Pictures | JPEG, PNG, GIF, WebP, BMP, TIFF, HEIC and AVIF, with what the camera noted |
+| Sounds and videos | MP3, FLAC, Ogg, Opus, WAV, AIFF, M4A, MP4, MOV, MKV, WebM and AVI |
+| PDF | the text, the title, the author and the number of pages, through `pdftotext` and `pdfinfo` |
 
-Esses dois programas são do `poppler-utils`, que o `.deb` pede para instalar junto. Eles rodam na mesma caixa fechada das miniaturas. Sem eles, ou sem o bubblewrap, os PDF entram na conta dos que não puderam ser lidos, no rodapé.
+Those two programs come from `poppler-utils`, which the `.deb` asks to have installed along with it. They run in the same closed box as the thumbnails. Without them, or without bubblewrap, PDFs are counted among the files that couldn't be read, in the status bar.
 
-### O que mudou por último
+### What changed last
 
-A lista é a mesma [do Windows](recursos.md#mudanças-recentes), com o mesmo campo e as mesmas teclas. O que muda é de onde ela vem. O NTFS guarda esse passado sozinho, e no Linux quem anota é o serviço, com o que ele já recebe do sistema para manter o índice em dia.
+The list is the same as [on Windows](features.md#recent-changes), with the same field and the same keys. What changes is where it comes from. NTFS keeps this past by itself, and on Linux it is the service that writes it down, with what it already receives from the system to keep the index up to date.
 
-Ele lembra até 1.250 mudanças, das quais a tela mostra as mil mais novas. No máximo 250 são de pastas em que os programas mexem o tempo todo, para um registro que cresce não tomar o lugar do que a pessoa fez. Ao desligar, guarda tudo em `/var/lib/snout/latest.snout`, que só o administrador lê. O que aconteceu com o serviço desligado não aparece, e se o computador for desligado à força perde-se o que mudou desde que ele ligou.
+It remembers up to 1,250 changes, of which the screen shows the newest thousand. At most 250 are from folders that programs touch all the time, so that a growing log doesn't take the place of what the person did. When the service is turned off, it saves everything in `/var/lib/snout/latest.snout`, which only the administrator can read. What happened with the service turned off doesn't appear, and if the computer is forced off, what changed since it was turned on is lost.
 
-Não entram o que durou menos de um minuto, os arquivos que um programa só salvou de novo e o que acontece dentro da Lixeira. Sem marcar a caixa, também ficam de fora `/usr`, `/var`, `/etc`, `/tmp`, `/opt`, `/boot` e `/snap` e tudo o que está escondido, com o nome começado por um ponto.
+What lasted less than a minute, the files a program just saved again and what happens inside the Trash don't go in. Unless you check the box, `/usr`, `/var`, `/etc`, `/tmp`, `/opt`, `/boot` and `/snap` are also left out, and so is everything hidden, with a name that starts with a dot.
 
-Cada conta vê só o que houve nas pastas que pode abrir, e quem confere isso é o Linux, na hora em que a lista é pedida. Quando uma pasta é apagada, o que o serviço sabia de dentro dela é esquecido, porque outra com o mesmo nome pode ser de outra pessoa.
+Each account only sees what happened in the folders it can open, and Linux is the one that checks that, when the list is requested. When a folder is deleted, what the service knew about its inside is forgotten, because another one with the same name may belong to another person.
 
-### A tecla e o ícone
+### The shortcut and the icon
 
-Em Exibir > Janela dá para escolher uma combinação que abre o Snout de qualquer lugar, mesmo fechado, e ligar o ícone perto do relógio. Se já houver uma janela aberta, ela vem para a frente em vez de abrir outra.
+In View > Window you can choose a shortcut that opens Snout from anywhere, even when it is closed, and turn on the tray icon, "Icon near the clock". If there is already a window open, it comes to the front instead of opening another.
 
-No Linux cada ambiente trata uma tecla dessas de um jeito, e o Snout segue o de cada um:
+On Linux each desktop handles a key like that in its own way, and Snout follows each one's:
 
-| | Quem guarda a tecla | Espera por ela |
+| | Who keeps the key | Who waits for it |
 |---|---|---|
-| GNOME | o próprio GNOME, e ela aparece nas Configurações | ninguém |
-| KDE no Wayland | o KDE, depois de perguntar numa tela dele | um processo do Snout |
-| X11, em qualquer ambiente | o Snout | um processo do Snout |
-| sway e outros sem essa parte | a pessoa, num atalho para `snout --call` | ninguém |
+| GNOME | GNOME itself, and it appears in Settings | nobody |
+| KDE on Wayland | KDE, after asking on a screen of its own | a Snout process |
+| X11, on any desktop | Snout | a Snout process |
+| sway and others without this part | you, in a shortcut for `snout --call` | nobody |
 
-No sway, a linha do arquivo de configuração é `bindsym Ctrl+Alt+s exec snout --call`.
+On sway, the line in the configuration file is `bindsym Ctrl+Alt+s exec snout --call`.
 
-O processo que espera não tem janela e ocupa 0,4 MB só dele, ou de 1,1 a 2,3 MB com a parte dele nas bibliotecas. Ele também é quem mostra o ícone, e só existe para quem ligou uma das duas coisas. Quem não usa nenhuma continua sem nada rodando com a janela fechada.
+The process that waits has no window and takes up 0.4 MB of its own, or 1.1 to 2.3 MB with its share of the libraries. It is also the one that shows the icon, and it only exists for those who turned on one of the two. If you use neither, nothing is left running once the window is closed.
 
-Fechar a janela encerra o processo dela, como no Windows. Quem prefere encontrá-la como estava, com as abas e a busca, liga "Fechar guarda a janela no ícone": o X só esconde a última janela, e ela volta pelo ícone, pela tecla ou abrindo o Snout de novo. Escondida ela fica com cerca de 1 MB e não faz nada. A opção só acende para quem tem o ícone. Se na hora ele não estiver na tela, o X fecha de verdade, porque não haveria como trazer a janela de volta, e pelo mesmo motivo ela fecha se o ícone sumir depois. Arquivo > Sair sempre fecha.
+Closing the window ends its process, as on Windows. If you'd rather find it as it was, with its tabs and its search, turn on "Closing keeps the window in the icon": the X then only hides the last window, and it comes back through the icon, through the shortcut or by opening Snout again. Hidden, it stays at about 1 MB and does nothing. The option is only available if you have the icon. If at that moment the icon isn't on screen, the X really closes, because there would be no way to bring the window back, and for the same reason it closes if the icon disappears later. File > Exit always closes.
 
-### Pelo navegador
+### From a browser
 
-Arquivo > Busca pelo navegador liga [a mesma página do Windows](recursos.md#pelo-navegador), em `http://127.0.0.1:8321/`. Vem desligada. Quem atende é um processo na conta da pessoa, de 0,4 MB parado e até 0,7 depois de muitas páginas, que começa junto com a sessão. Duas contas do mesmo computador precisam de portas diferentes.
+File > Search from a browser turns on [the same page as on Windows](features.md#from-a-browser), at `http://127.0.0.1:8321/`. It is off by default. The answers come from a process in your own account, at 0.4 MB when idle and up to 0.7 after many pages, which starts along with the session. Two accounts on the same computer need different ports.
 
-Sem senha, só a própria conta é atendida. No Linux dá para saber de quem é o programa que está pedindo, e responder a outra conta seria mostrar a ela os nomes das pastas que esta fecha. Com a opção de atender a rede a senha vale para todos, inclusive daqui. Em `~/.config/snout/web` fica só o resultado da conta feita com ela, e a senha não volta de lá.
+Without a password, only the account itself is served. On Linux it is possible to know whose program is asking, and answering another account would show it the names in the folders this one keeps closed. With the option of serving the network, the password applies to everyone, including from here. `~/.config/snout/web` keeps only the result of the calculation made with it, and the password can't be recovered from there.
 
-## Medidas
+## Measurements
 
-Em 30/12/2026, num Ubuntu 26.04 dentro do Windows (WSL 2, num Ryzen 7 9800X3D), com 1.038.182 itens. Quase todos são arquivos vazios com os nomes, os tamanhos e as datas de um Windows em uso, para a conta ser parecida com a de [lá](medidas.md). Num computador só com Linux os tempos de disco vão ser outros.
+On December 30, 2026, on Ubuntu 26.04 inside Windows (WSL 2, on a Ryzen 7 9800X3D), with 1,038,182 items. Almost all of them are empty files with the names, sizes and dates of a Windows computer in use, so that the figures are comparable to [the ones there](measurements.md). On a computer with only Linux the disk times will be different.
 
 | | |
 |---|---|
-| Memória privada, parado | 1,5 a 1,7 MB, e mais 0,2 a 0,3 com as mudanças recentes |
-| Memória privada, logo depois de 300 mil arquivos mudarem | 31 MB, e em menos de 2 minutos 1,6 |
-| Índice, que o Linux tira da memória quando precisa | 31 a 34 MB |
-| Ler tudo do zero | 1,5 a 2,6 s, ou 13 s sem nada na memória |
-| Comparar tudo ao ligar | cerca de 2 s |
-| Busca, dentro do serviço | 3 a 6 ms |
-| Busca, do comando até a resposta | 7 a 10 ms |
-| A mesma busca pelo nome com o `find` | 1,6 s |
-| Tamanho dos programas | 1,7 MB o serviço, 2,0 MB o `snout-cli` e 2,9 MB a janela |
+| Private memory, idle | 1.5 to 1.7 MB, plus 0.2 to 0.3 with the recent changes |
+| Private memory, right after 300,000 files changed | 31 MB, and in less than 2 minutes 1.6 |
+| Index, which Linux takes out of memory when it needs to | 31 to 34 MB |
+| Reading everything from scratch | 1.5 to 2.6 s, or 13 s with nothing in memory |
+| Comparing everything on startup | about 2 s |
+| Search, inside the service | 3 to 6 ms |
+| Search, from the command to the answer | 7 to 10 ms |
+| The same search by name with `find` | 1.6 s |
+| Size of the programs | 1.7 MB for the service, 2.0 MB for `snout-cli` and 2.9 MB for the window |
 
-Durante a leitura completa, serviço e sistema juntos chegaram a 124 MB por alguns segundos.
+During the full reading, the service and the system together reached 124 MB for a few seconds.
 
-Com esse mesmo disco, a lista do Snout e a do `find` foram iguais, item por item, também no tipo, no tamanho e na data. As únicas diferenças foram dois logs que o sistema mantém abertos. Elas também foram iguais depois de seis programas criarem, renomearem, moverem e apagarem arquivos ao mesmo tempo por 20 segundos, com o serviço derrubado no meio.
+On that same disk, Snout's list and the one from `find` were the same, item by item, including the type, the size and the date. The only differences were two logs that the system keeps open. They were also the same after six programs created, renamed, moved and deleted files at the same time for 20 seconds, with the service brought down in the middle.
 
-## Limites
+## Limits
 
-O que o Snout faz no Windows ele faz aqui, menos isto:
+What Snout does on Windows it does here, except for this:
 
-- As pastas de rede não entram na busca, nem escolhidas uma a uma.
-- Não há um "Pesquisar aqui" no botão direito do gerenciador de arquivos, porque cada um tem o seu jeito de aceitar isso.
-- Uma busca pedida na linha de comando, como `snout praia`, sempre abre outra janela, mesmo com `-new-tab`.
-- No Wayland nenhum programa pode se pôr sempre à frente dos outros, então essa linha fica apagada. A mesma escolha costuma estar no menu que abre com o botão direito no título da janela. No X11 ela funciona.
-- "Limpar a busca ao fechar ou minimizar" não percebe quando quem minimiza é a barra de título do sistema, porque no Wayland o programa não fica sabendo. No GNOME a barra é do próprio Snout, e funciona.
+- Network folders don't go into the search, not even chosen one by one.
+- There is no "Search here" in the file manager's right-click menu, because each one has its own way of accepting that.
+- A search given on the command line, such as `snout beach`, always opens another window, even with `-new-tab`.
+- On Wayland no program can put itself always in front of the others, so that line is grayed out. The same choice is usually in the menu that opens with the right button on the window title. On X11 it works.
+- "Clear the search on close or minimize" doesn't notice when it is the system's title bar that minimizes, because on Wayland the program isn't told. On GNOME the bar is Snout's own, and it works.
 
-Na tela de renomear vários, `<` e `>` marcam as partes do modelo, e por isso não dá para pôr um deles num nome, embora o Linux aceite. Trocando um nome só, dá. E uma pasta cujo nome não é texto, como os que vêm de sistemas antigos, não pode ficar fora da busca.
+On the screen for renaming several, `<` and `>` mark the parts of the template, so you can't put one of them in a name, although Linux accepts it. When changing a single name, you can. And a folder whose name isn't text, like the ones that come from old systems, can't be left out of searches.
 
-Também não escreve em línguas que montam a letra em várias teclas numa janelinha à parte, como o chinês e o japonês, e o texto da direita para a esquerda misturado com o nosso pode sair na ordem errada.
+It also doesn't write in languages that build a letter from several keys in a small separate window, such as Chinese and Japanese, and right-to-left text mixed with ours can come out in the wrong order.
 
-A miniatura depende dos programas que o sistema tem. Um tipo que nenhum deles conhece fica com o símbolo, e sem o bubblewrap só aparecem as que já estavam prontas. No painel, um PDF mostra só a primeira página, e um vídeo não diz quanto dura.
+Thumbnails depend on the programs the system has. A type that none of them knows keeps its symbol, and without bubblewrap only the ones that were already made appear. In the pane, a PDF shows only its first page, and a video doesn't say how long it is.
 
-Nos documentos antigos do Office (`.doc`, `.xls`, `.ppt`) e nas mensagens do Outlook (`.msg`), o texto é procurado sem entender o formato. O que aparece na lista tem mesmo o texto, mas pode faltar algum. WMA, WMV, FLV, MPEG-TS, SVG e JPEG XL não dizem as propriedades deles, e `prop:` só conhece os nomes do Windows que o Snout sabe ler.
+In the old Office documents (`.doc`, `.xls`, `.ppt`) and in Outlook messages (`.msg`), the text is looked for without understanding the format. What appears in the list really has the text, but some that have it may be missing. WMA, WMV, FLV, MPEG-TS, SVG and JPEG XL don't tell their properties, and `prop:` only knows the Windows names that Snout knows how to read.
 
-O ícone precisa de uma barra que mostre ícones. A do KDE e a do Ubuntu mostram; o GNOME puro só com a extensão AppIndicator. Na barra do sway o clique funciona, mas o menu do botão direito não aparece, porque ela não desenha o menu de nenhum programa.
+The icon needs a bar that shows icons. KDE's and Ubuntu's do; plain GNOME only with the AppIndicator extension. In sway's bar the click works, but the right-click menu doesn't appear, because the bar doesn't draw the menu of any program.
 
-Com o leitor de tela, passar o mouse sobre a janela não faz ele ler o que está embaixo, porque no Wayland um programa não sabe em que ponto da tela está. Pelo teclado, tudo é lido.
+With the screen reader, moving the mouse over the window doesn't make it read what is underneath, because on Wayland a program doesn't know where on the screen it is. With the keyboard, everything is read.
 
-Fora da janela, valem os [do Windows](limites.md) e mais estes:
+Beyond the window, the [Windows limits](limits.md) apply, plus these:
 
-- Precisa do Linux 5.9 ou mais novo.
-- O tamanho e a quantidade de itens de uma pasta contam tudo o que há nela, também o que está numa pasta fechada para quem pergunta. São só os números, nunca os nomes.
-- Uma lista que já está na tela mostra o que mostrava até se refazer, o que leva um instante depois que uma pasta se fecha.
-- Um disco em exFAT não avisa o que muda. O serviço o compara de novo quando alguém busca, no máximo a cada 45 segundos, e o que muda nele não entra nas mudanças recentes. O mesmo vale para outros sistemas de arquivos que não dão avisos, e o registro do serviço diz quais são.
-- Antes do Linux 5.17 o sistema avisa uma troca de nome como duas coisas soltas, e nas mudanças recentes ela aparece como um apagado e um criado.
-- Num disco que não guarda a data de criação, o que mudou é esquecido quando o serviço desliga.
-- Um arquivo com dois nomes (hard link) aparece uma vez para cada um. Quando ele muda por um dos nomes, o outro continua com o tamanho e a data de antes até alguém mexer nele ou o serviço ligar de novo.
-- O tamanho de um arquivo que um programa mantém aberto, como um log, só se acerta quando ele é fechado. Receber um aviso por gravação resolveria, mas medi e cada gravação de qualquer programa do computador passaria de 0,6 para 1,3 microssegundo.
-- Muita coisa criada de uma vez demora a aparecer: com 941 mil arquivos criados em 67 segundos, o serviço levou mais meio minuto para alcançar.
+- It needs Linux 5.9 or newer.
+- The size and the number of items of a folder count everything in it, including what is in a folder closed to whoever is asking. Only the numbers, never the names.
+- A list that is already on screen shows what it was showing until it is redone, which takes a moment after a folder is closed.
+- An exFAT disk doesn't tell what changes. The service compares it again when someone searches, every 45 seconds at most, and what changes on it doesn't go into the recent changes. The same goes for other file systems that give no notices, and the service's log says which ones they are.
+- Before Linux 5.17 the system reports a rename as two separate things, and in the recent changes it appears as one deleted and one created.
+- On a disk that doesn't keep the creation date, what changed is forgotten when the service is turned off.
+- A file with two names (a hard link) appears once for each one. When it changes through one of the names, the other keeps the previous size and date until someone touches it or the service starts again.
+- The size of a file that a program keeps open, such as a log, is only corrected when it is closed. Receiving a notice for each write would solve it, but I measured it, and each write by any program on the computer would go from 0.6 to 1.3 microseconds.
+- A lot of things created at once take a while to appear: with 941,000 files created in 67 seconds, the service took another half minute to catch up.
 
-## Para desenvolver
+## Development
 
-As bibliotecas de que a janela precisa são as da lista em [Instalar](#instalar). O serviço precisa de administrador, e o resto não:
+The libraries the window needs are the ones listed in [Installing](#installing). The service needs an administrator, and the rest doesn't:
 
 ```bash
 cargo build --release
 sudo target/release/snout-service serve /var/lib/snout
-target/release/snout-cli foto
+target/release/snout-cli photo
 target/release/snout
 ```
 
-`assets/linux/snout.service` é o arquivo com que o systemd liga o serviço junto com o computador. Ele espera o programa em `/usr/lib/snout`.
+`assets/linux/snout.service` is the file systemd uses to start the service along with the computer. It expects the program in `/usr/lib/snout`.
 
 ```bash
 cargo test
 ```
 
-O principal continua sendo a simulação: um disco falso muda no meio da leitura e das comparações, e no fim o índice tem de ser igual a ele. `SEMENTES=1-5000 cargo test --release linux::` faz uma varredura longa. O `snout-cli` é testado de fora, sobre arquivos de verdade. Os testes com os avisos do sistema e com várias contas precisam de administrador, e por isso rodam à parte:
+The main one is still the simulation: a fake disk changes in the middle of the reading and the comparisons, and at the end the index has to be equal to it. `SEEDS=1-5000 cargo test --release linux::` makes a long run. `snout-cli` is tested from the outside, on real files. The tests with the system's notices and with several accounts need an administrator, so they run separately:
 
 ```bash
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=sudo cargo test --test linux -- --ignored
 ```
 
-A janela é testada inteira sem tela nenhuma: os testes mandam teclas e cliques e olham o que ela fez, em `src/bin/snout/linux/window/tests.rs`. Para ver de verdade sem abrir nada na frente de quem está trabalhando, `examples/medir-janela.sh` abre uma tela que só existe na memória, usa o Snout com um mouse e um teclado de mentira, tira fotos e mede:
+The whole window is tested with no screen at all: the tests send keys and clicks and look at what it did, in `src/bin/snout/linux/window/tests.rs`. To see it for real without opening anything in front of whoever is working, `examples/measure-window.sh` opens a screen that only exists in memory, uses Snout with a pretend mouse and keyboard, takes screenshots and measures:
 
 ```bash
-cargo build --release --bin snout --example rato
-bash examples/medir-janela.sh target/release /tmp/fotos
+cargo build --release --bin snout --example mouse
+bash examples/measure-window.sh target/release /tmp/screenshots
 ```
 
-Com telas dessas, a janela foi conferida nos gerenciadores do GNOME (Mutter) e do KDE (KWin), no sway, no Weston e no X11 com o Openbox: abrir, buscar, menus e submenus, copiar e colar com outros programas, mover, puxar as bordas, maximizar, esconder, tela cheia, colunas, tema claro e escuro e tela a 150%. Falta um computador só com Linux, com monitor e mouse de verdade.
+On screens like that, the window was checked in the window managers of GNOME (Mutter) and KDE (KWin), on sway, on Weston and on X11 with Openbox: opening, searching, menus and submenus, copying and pasting with other programs, moving, pulling the edges, maximizing, hiding, full screen, columns, light and dark themes and a screen at 150%. What is missing is a computer with only Linux, with a real monitor and mouse.
 
-A tecla foi conferida no GNOME Shell 50, no KWin 6.6 com o portal do KDE, no sway e no X11: escolher, trocar, desistir, ficar sem nenhuma, abrir com tudo fechado e trazer a janela de trás de outra. O ícone foi conferido na barra do GNOME, com a extensão do Ubuntu, e na do sway. Faltou vê-lo na barra do KDE, que não rodou aqui.
+The shortcut was checked on GNOME Shell 50, on KWin 6.6 with KDE's portal, on sway and on X11: choosing, changing, giving up, having none, opening with everything closed and bringing the window from behind another. The icon was checked in the GNOME bar, with Ubuntu's extension, and in sway's. It has yet to be seen in the KDE bar, which didn't run here.
 
-O pacote é gerado e aberto por um teste, que confere cada arquivo, a permissão e o dono, e instala, atualiza e remove o `.tar.gz` numa pasta à parte. À mão, um `.deb` gerado no Ubuntu 22.04 foi instalado nele e no 26.04, com o `apt`. No 26.04 foi também atualizado com a janela e o ícone abertos, atualizado com o serviço desligado de propósito, que continuou desligado, removido com o ícone no ar e limpo sem deixar arquivo. O 22.04 era só uma pasta com o sistema dentro, então lá a janela abriu e buscou, mas o serviço não foi ligado. O `.tar.gz` não foi experimentado fora do Ubuntu.
+The package is made and opened by a test, which checks each file, its permissions and its owner, and installs, updates and removes the `.tar.gz` in a separate folder. By hand, a `.deb` made on Ubuntu 22.04 was installed on it and on 26.04, with `apt`. On 26.04 it was also updated with the window and the icon open, updated with the service turned off on purpose, which stayed off, removed with the icon running, and purged without leaving a file. The 22.04 one was only a folder with the system inside, so there the window opened and searched, but the service wasn't started. The `.tar.gz` wasn't tried outside Ubuntu.
 
-O que cada conta vê foi conferido com o serviço ligado pelo systemd. Num computador com 136 mil itens, o administrador, uma pessoa e uma conta sem nada pediram a lista inteira, e ela foi igual, item por item, à do `find` feito por cada um.
+What each account sees was checked with the service started by systemd. On a computer with 136,000 items, the administrator, a person and an account with nothing asked for the whole list, and it was the same, item by item, as the one from `find` run by each of them.
 
-As funções com os arquivos foram conferidas em telas dessas. No sway, um arquivo e depois três foram arrastados para janelas feitas em GTK, que receberam os caminhos certos. No X11 foi um. A pergunta da pasta foi conferida com a janela do KDE, para copiar e para deixar uma pasta de fora. Faltaram a do GNOME e arrastar para dentro do gerenciador de arquivos de cada ambiente.
+The file functions were checked on screens like those. On sway, one file and then three were dragged to windows made in GTK, which received the right paths. On X11 it was one. The folder question was checked with KDE's dialog, for copying and for leaving a folder out. GNOME's, and dragging into each desktop's file manager, are still missing.
 
-As abas, o painel de pastas, as Opções, os favoritos, as colunas, a tela dos discos, as listas guardadas e a busca pelo navegador foram conferidos no sway, e guardar a janela no ícone, nele e no X11. Um disco de verdade saiu do índice e voltou com o serviço ligado. Três coisas ficaram sem ver. O Ubuntu dos testes não tem a tela que pede a senha de administrador, então o pedido foi conferido com um programa de mentira no lugar do `pkexec`. A página não foi aberta de outro aparelho nem num navegador do próprio Linux. E ela não começou junto com uma sessão de verdade, só com o arquivo que manda começar no lugar certo.
+The tabs, the folder pane, the Options, the favorites, the columns, the disks screen, the saved lists and the search from a browser were checked on sway, and keeping the window in the icon, there and on X11. A real disk left the index and came back with the service running. Three things were not seen. The Ubuntu used in the tests doesn't have the screen that asks for the administrator's password, so the request was checked with a fake program in place of `pkexec`. The page wasn't opened from another device or in a browser on Linux itself. And it didn't start along with a real session, only with the file that tells it to start in the right place.
 
-A Lixeira foi conferida com o `gio`, a ferramenta do GNOME, que listou e devolveu o que o Snout excluiu, e com três discos à parte: um em ext4, um em FAT32 e um em que a conta não podia criar a Lixeira.
+The Trash was checked with `gio`, GNOME's tool, which listed and restored what Snout deleted, and with three separate disks: one in ext4, one in FAT32 and one on which the account couldn't create the Trash.
 
-As miniaturas foram conferidas com JPEG, PNG, WebP, GIF, SVG, PDF e um vídeo WebM, e com uma foto estragada, que fica com o símbolo. O nome que o Snout dá a cada uma foi comparado com o que o GLib, do GNOME, daria. Um teste roda um programa dentro da caixa e confere que ele não vê a pasta da pessoa nem a rede.
+The thumbnails were checked with JPEG, PNG, WebP, GIF, SVG, PDF and a WebM video, and with a damaged photo, which keeps its symbol. The name Snout gives each one was compared with the one GNOME's GLib would give. A test runs a program inside the box and checks that it sees neither the person's folder nor the network.
 
-A leitura das propriedades foi conferida com amostras de cada formato da tabela feitas por outros programas, e a do PDF, dentro da caixa. O que mudou por último é testado com histórias sorteadas, em que o serviço cai e volta no meio, e com o serviço de verdade. Na tela virtual foram vistos o campo, a lista com as mil mudanças, uma pasta fechada para a conta e a lista voltando depois de religar o serviço. Faltou ver um gerenciador de arquivos mostrar o item a partir dela, porque aquela tela não tinha nenhum, e um sistema anterior ao Linux 5.17.
+The reading of the properties was checked with samples of each format in the table made by other programs, and the PDF one, inside the box. What changed last is tested with random histories, in which the service goes down and comes back in the middle, and with the real service. On the virtual screen I saw the field, the list with the thousand changes, a folder closed to the account, and the list coming back after the service was restarted. What I didn't see was a file manager showing the item from it, because that screen had none, and a system older than Linux 5.17.
 
-O leitor de tela foi conferido com o Orca 50, lendo no registro dele o que cada tecla fez ele falar, e com a biblioteca que os programas de acessibilidade usam. Ninguém que dependa de um leitor usou o Snout ainda.
+The screen reader was checked with Orca 50, by reading in its log what each key made it say, and with the library that accessibility programs use. Nobody who depends on a reader has used Snout yet.
 
-Foram conferidos à mão os discos em ext4, btrfs (com um subvolume), xfs, FAT32 e exFAT, ligados e ejetados com o serviço no ar, e o serviço ligado pelo systemd. Os discos eram arquivos montados como disco. Faltou testar o serviço num computador só com Linux, com um pendrive de verdade, em outra distribuição e com um núcleo mais antigo que o 6.18.
+Disks in ext4, btrfs (with a subvolume), xfs, FAT32 and exFAT were checked by hand, plugged in and ejected with the service running, and so was the service started by systemd. The disks were files mounted as disks. The service has yet to be tested on a computer with only Linux, with a real USB stick, on another distribution and with a kernel older than 6.18.

@@ -1,5 +1,5 @@
 [Unit]
-Description=Snout: índice dos arquivos deste computador
+Description=Snout: index of the files on this computer
 After=local-fs.target
 
 [Service]
@@ -10,7 +10,7 @@ RuntimeDirectory=snout
 Restart=on-failure
 RestartSec=5
 
-# Do que o administrador pode, ele só precisa entrar em qualquer pasta, sem mudar a data de acesso dela, receber os avisos do disco inteiro e olhar uma pasta como a conta que está buscando olharia, para não mostrar a ela o que não pode abrir.
+# Of all the administrator can do, it only needs to enter any folder without changing its access date, receive the notices of the whole disk, and look at a folder the way the account that is searching would, so as not to show it what it cannot open.
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SYS_ADMIN CAP_SETGID CAP_SETUID
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_UNIX
@@ -19,7 +19,7 @@ MemoryDenyWriteExecute=yes
 LockPersonality=yes
 RestrictRealtime=yes
 
-# Nada de ProtectHome, ProtectSystem ou PrivateTmp aqui: cada uma delas dá ao serviço uma cópia própria do que está montado, e ele precisa ver os discos como todo mundo os vê.
+# No ProtectHome, ProtectSystem or PrivateTmp here: each of them gives the service its own copy of what is mounted, and it needs to see the disks the way everyone else does.
 
 [Install]
 WantedBy=multi-user.target

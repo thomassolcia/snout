@@ -1,4 +1,4 @@
-//! Registros do USN Journal, o diário em que o NTFS anota cada mudança do volume.
+//! Records of the USN Journal, the journal in which NTFS notes each change of the volume.
 
 use crate::build::short_time;
 use crate::fold::utf16le_into;
@@ -15,12 +15,12 @@ pub const BASIC_INFO_CHANGE: u32 = 0x8000;
 pub const HARD_LINK_CHANGE: u32 = 0x1_0000;
 pub const CLOSE: u32 = 0x8000_0000;
 
-/// Comprimir, criptografar e virar ou deixar de ser um link mudam os atributos.
+/// Compressing, encrypting and becoming or ceasing to be a link change the attributes.
 const COMPRESSION_CHANGE: u32 = 0x2_0000;
 const ENCRYPTION_CHANGE: u32 = 0x4_0000;
 const REPARSE_POINT_CHANGE: u32 = 0x10_0000;
 
-/// Motivos que mudam algo guardado no índice. Permissões, atributos estendidos e o resto não interessam.
+/// Reasons that change something stored in the index. Permissions, extended attributes and the rest are of no interest.
 pub const RELEVANT: u32 = DATA_OVERWRITE
     | DATA_EXTEND
     | DATA_TRUNCATION
@@ -34,7 +34,7 @@ pub const RELEVANT: u32 = DATA_OVERWRITE
     | ENCRYPTION_CHANGE
     | REPARSE_POINT_CHANGE;
 
-/// Motivos que mudam o conteúdo da pasta em que o arquivo está.
+/// Reasons that change the contents of the folder the file is in.
 pub const ENTRY_CHANGE: u32 =
     FILE_CREATE | FILE_DELETE | RENAME_OLD_NAME | RENAME_NEW_NAME | HARD_LINK_CHANGE;
 
@@ -46,13 +46,13 @@ pub struct Change {
     pub sequence: u16,
     pub parent: u32,
     pub reason: u32,
-    /// Segundos desde 1970.
+    /// Seconds since 1970.
     pub time: u32,
     pub is_dir: bool,
     pub name: Vec<u8>,
 }
 
-/// Interpreta os registros de um bloco lido do diário, já sem o USN que vem na frente. Para no primeiro registro malformado.
+/// Parses the records of a block read from the journal, already without the USN that comes in front. Stops at the first malformed record.
 pub fn changes(block: &[u8]) -> Vec<Change> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -112,9 +112,9 @@ mod tests {
     }
 
     #[test]
-    fn le_registros_em_sequencia_e_pula_versao_desconhecida() {
+    fn reads_records_in_sequence_and_skips_unknown_version() {
         let mut block = raw(40, "ação.txt", FILE_CREATE, 2);
-        block.extend(raw(41, "outra versão", FILE_CREATE, 3));
+        block.extend(raw(41, "another version", FILE_CREATE, 3));
         block.extend(raw(42, "b", FILE_DELETE | CLOSE, 2));
         let all = changes(&block);
         assert_eq!(all.len(), 2);
@@ -128,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn bloco_cortado_ou_corrompido_para_sem_travar() {
+    fn cut_or_corrupted_block_stops_without_hanging() {
         let mut block = raw(40, "a", FILE_CREATE, 2);
         let good = block.len();
         block.extend(raw(41, "nome comprido", FILE_CREATE, 2));

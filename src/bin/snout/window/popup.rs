@@ -1,6 +1,6 @@
-//! O desenho dos menus que se abrem.
+//! The drawing of the menus that open.
 //!
-//! O teclado, os submenus e os leitores de tela continuam com o Windows: cada linha é uma linha comum de menu, com o texto dentro, e só a pintura dela é nossa. No alto contraste nem isso, porque lá quem escolhe as cores é a pessoa.
+//! The keyboard, the submenus and the screen readers stay with Windows: each line is an ordinary menu line, with the text inside, and only its painting is ours. In high contrast not even that, because there the user is the one who chooses the colors.
 
 use snout::design::*;
 use snout::paint::{self, Brush};
@@ -24,35 +24,35 @@ use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Como uma linha mostra que está valendo.
+/// How a line shows that it is in effect.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Mark {
-    /// Não mostra, porque só faz alguma coisa.
+    /// Does not show, because it only does something.
     #[default]
     Never,
-    /// Liga e desliga.
+    /// Turns on and off.
     Check,
-    /// Uma entre várias.
+    /// One among several.
     Dot,
 }
 
-/// Uma linha a caminho de um menu.
+/// A line on its way to a menu.
 #[derive(Default)]
 pub struct Piece<'a> {
-    /// Vazio para um risco.
+    /// Empty for a separator.
     pub label: &'a str,
     pub id: u32,
     pub sub: Option<HMENU>,
-    /// Zero para nenhum.
+    /// Zero for none.
     pub symbol: u16,
     pub mark: Mark,
     pub is_off: bool,
-    /// Já está valendo. Nos menus de comandos quem acerta isto é a abertura do menu.
+    /// Is already in effect. In the command menus the menu opening is what sets this.
     pub is_on: bool,
 }
 
 impl Piece<'_> {
-    /// Põe a linha no fim do menu. Com `is_ours`, quem vai desenhá-la somos nós.
+    /// Puts the line at the end of the menu. With `is_ours`, we are the ones who will draw it.
     pub fn add(&self, menu: HMENU, is_ours: bool) {
         let mut label = wide(self.label);
         let mut item = MENUITEMINFOW {
@@ -76,7 +76,7 @@ impl Piece<'_> {
             item.fMask |= MIIM_SUBMENU;
             item.hSubMenu = sub;
         }
-        // SAFETY: o menu é nosso e o texto vive durante a chamada. O submenu passa a ser dele.
+        // SAFETY: the menu is ours and the text lives during the call. The submenu now belongs to it.
         unsafe {
             if is_ours {
                 let tag = Tag {
@@ -93,16 +93,16 @@ impl Piece<'_> {
     }
 }
 
-/// O que o Windows guarda em cada linha para nós. As do Explorer também passam pela nossa janela, e é por aqui que se sabe quais são as nossas.
+/// What Windows keeps on each line for us. Explorer's lines also go through our window, and this is how to tell which ones are ours.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Tag {
     symbol: u16,
     mark: Mark,
-    /// A posição no menu. Um risco e um submenu não têm número, então é por ela que se acha o texto.
+    /// The position in the menu. A separator and a submenu have no number, so the position is how the text is found.
     at: u8,
 }
 
-/// Fica na metade de cima do número. A de baixo leva o resto.
+/// It goes in the upper half of the number. The lower one takes the rest.
 const OURS: usize = 0x534E_4F54;
 
 impl Tag {
@@ -119,17 +119,17 @@ impl Tag {
     }
 }
 
-/// Uma linha que já está num menu.
+/// A line that is already in a menu.
 struct Line {
     label: Vec<u16>,
-    /// O atalho ou, nos favoritos, o filtro.
+    /// The shortcut or, in the favorites, the filter.
     keys: Vec<u16>,
     is_rule: bool,
     is_default: bool,
     opens: bool,
 }
 
-/// O maior texto que uma linha nossa tem, com folga: um favorito com o nome mais comprido e o filtro ao lado.
+/// The longest text one of our lines has, with room to spare: a favorite with the longest name and the filter beside it.
 const LONGEST: usize = 256;
 
 fn tag(menu: HMENU, at: u32) -> Option<Tag> {
@@ -138,7 +138,7 @@ fn tag(menu: HMENU, at: u32) -> Option<Tag> {
         fMask: MIIM_DATA,
         ..Default::default()
     };
-    // SAFETY: a chamada só preenche a estrutura.
+    // SAFETY: the call only fills in the structure.
     let found = unsafe { GetMenuItemInfoW(menu, at, 1, &mut item) } != 0;
     Tag::read(item.dwItemData).filter(|_| found)
 }
@@ -153,7 +153,7 @@ impl Line {
             cch: units.len() as u32,
             ..Default::default()
         };
-        // SAFETY: o buffer tem o tamanho informado. Se a linha não existir mais, tudo continua vazio.
+        // SAFETY: the buffer has the size given. If the line no longer exists, everything stays empty.
         unsafe { GetMenuItemInfoW(menu, tag.at as u32, 1, &mut item) };
         let text = &units[..(item.cch as usize).min(LONGEST)];
         let mut parts = text.splitn(2, |unit| *unit == b'\t' as u16);
@@ -168,7 +168,7 @@ impl Line {
     }
 }
 
-/// As colunas à esquerda do texto. Cada menu só tem as que usa, e uma linha sem nada nelas deixa o lugar vazio para os textos ficarem alinhados.
+/// The columns to the left of the text. Each menu only has the ones it uses, and a line with nothing in them leaves the place empty so that the texts stay aligned.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Sides {
     has_marks: bool,
@@ -177,7 +177,7 @@ struct Sides {
 
 impl Sides {
     fn of(menu: HMENU) -> Self {
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let count = unsafe { GetMenuItemCount(menu) }.max(0) as u32;
         Self::among((0..count).filter_map(|at| tag(menu, at)))
     }
@@ -189,7 +189,7 @@ impl Sides {
         })
     }
 
-    /// Onde começam a marca, o símbolo e o texto, contados da borda do menu.
+    /// Where the mark, the symbol and the text start, counted from the edge of the menu.
     fn places(self) -> [i32; 3] {
         let step = |is_there: bool| if is_there { SYMBOL + SMALL } else { 0 };
         let symbol = MARGIN + step(self.has_marks);
@@ -197,7 +197,7 @@ impl Sides {
     }
 }
 
-/// As cores de uma linha: o fundo, o texto, o símbolo, a marca e o atalho.
+/// The colors of a line: the background, the text, the symbol, the mark and the shortcut.
 fn colors(p: &Palette, state: u32) -> [COLORREF; 5] {
     if state & (ODS_DISABLED | ODS_GRAYED) != 0 {
         [p.back, p.muted, p.line, p.line, p.muted]
@@ -214,9 +214,9 @@ fn write(dc: HDC, area: &RECT, units: &[u16], color: COLORREF, how: DRAW_TEXT_FO
         return;
     }
     let mut area = *area;
-    // A última letra de um texto forte passa um pouco da largura que o Windows calcula, e sem isto perderia a beirada.
+    // The last letter of a bold text goes a little past the width Windows computes, and without this it would lose its edge.
     let how = how | DT_SINGLELINE | DT_VCENTER | DT_NOCLIP;
-    // SAFETY: o texto tem o tamanho informado, e a área vive durante a chamada.
+    // SAFETY: the text has the size given, and the area lives during the call.
     unsafe {
         SetTextColor(dc, color);
         DrawTextW(dc, units.as_ptr(), units.len() as i32, &mut area, how);
@@ -229,19 +229,19 @@ fn wide_of(dc: HDC, units: &[u16], how: DRAW_TEXT_FORMAT) -> i32 {
     }
     let mut area = RECT::default();
     let how = how | DT_SINGLELINE | DT_CALCRECT;
-    // SAFETY: como acima. Só mede, sem desenhar.
+    // SAFETY: as above. It only measures, without drawing.
     unsafe { DrawTextW(dc, units.as_ptr(), units.len() as i32, &mut area, how) };
     area.right
 }
 
 thread_local! {
-    /// As cores e a escala em uso, para a moldura, que não passa pela nossa janela. Sem elas, fica a do Windows.
+    /// The colors and the scale in use, for the frame, which does not go through our window. Without them, the Windows one stays.
     static FRAME: Cell<Option<Brush>> = const { Cell::new(None) };
 }
 
-/// Passa a receber as janelas dos menus assim que elas nascem. O Windows não tem outro jeito de chegar à moldura, que ele faz clara mesmo no tema escuro quando as linhas são desenhadas por outro.
+/// Starts receiving the menu windows as soon as they are born. Windows has no other way of reaching the frame, which it makes light even in the dark theme when the lines are drawn by someone else.
 pub fn follow_frames() {
-    // SAFETY: o aviso só vale para esta thread, e a função existe enquanto o programa existir.
+    // SAFETY: the hook only applies to this thread, and the function exists as long as the program exists.
     unsafe {
         let thread = GetCurrentThreadId();
         SetWindowsHookExW(WH_CBT, Some(window_born), std::ptr::null_mut(), thread);
@@ -252,13 +252,13 @@ pub fn dress_frames(brush: Brush) {
     FRAME.set(Some(brush).filter(|brush| !brush.palette.is_system));
 }
 
-/// O número que a janela de um menu tem no lugar do nome.
+/// The number a menu's window has in place of a name.
 const MENU_CLASS: usize = 0x8000;
-/// Os avisos com que a janela de um menu acompanha o mouse e o teclado. O Windows não os documenta, e só servem aqui para saber quando desenhar as setas de novo.
+/// The messages with which a menu's window follows the mouse and the keyboard. Windows does not document them, and here they only serve to know when to draw the arrows again.
 const MENU_MOVES: RangeInclusive<u32> = 0x1E5..=0x1EF;
 
 unsafe extern "system" fn window_born(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // SAFETY: neste aviso `w` é a janela que está nascendo, e ela é desta thread.
+    // SAFETY: in this notice `w` is the window being born, and it belongs to this thread.
     unsafe {
         let window = w as HWND;
         if code == HCBT_CREATEWND as i32 && GetClassLongPtrW(window, GCW_ATOM) == MENU_CLASS {
@@ -276,7 +276,7 @@ unsafe extern "system" fn frame_procedure(
     _: usize,
     _: usize,
 ) -> LRESULT {
-    // SAFETY: a janela é a do aviso, e a folha é devolvida aqui ou é a que veio nele.
+    // SAFETY: the window is the one of the message, and the device context is released here or is the one that came in it.
     unsafe {
         let result = DefSubclassProc(window, message, w, l);
         let Some(brush) = FRAME.get() else {
@@ -288,7 +288,7 @@ unsafe extern "system" fn frame_procedure(
                 draw_frame(window, w as HDC, &brush);
             }
             WM_NCPAINT => with_window_dc(window, |dc| draw_frame(window, dc, &brush)),
-            // Ao rolar, o Windows desenha as setas dele por cima das nossas.
+            // When scrolling, Windows draws its arrows on top of ours.
             WM_TIMER | WM_KEYDOWN => redraw_arrows(window, &brush),
             _ if MENU_MOVES.contains(&message) => redraw_arrows(window, &brush),
             _ => {}
@@ -298,7 +298,7 @@ unsafe extern "system" fn frame_procedure(
 }
 
 fn with_window_dc(window: HWND, draw: impl FnOnce(HDC)) {
-    // SAFETY: a folha é devolvida na mesma chamada.
+    // SAFETY: the device context is released in the same call.
     unsafe {
         let dc = GetWindowDC(window);
         draw(dc);
@@ -306,17 +306,17 @@ fn with_window_dc(window: HWND, draw: impl FnOnce(HDC)) {
     }
 }
 
-/// O menu que uma janela está mostrando, se as linhas dele forem nossas. O do Explorer fica como o Windows o faz.
+/// The menu a window is showing, if its lines are ours. Explorer's stays as Windows makes it.
 fn menu_in(window: HWND) -> Option<HMENU> {
-    // SAFETY: a mensagem só consulta, e não leva endereço.
+    // SAFETY: the message only queries, and carries no address.
     let menu = unsafe { SendMessageW(window, MN_GETHMENU, 0, 0) } as HMENU;
     tag(menu, 0).map(|_| menu)
 }
 
-/// A janela e a parte dela que tem as linhas, contadas da ponta da janela, e onde essa ponta está no monitor.
+/// The window and the part of it that has the lines, counted from the corner of the window, and where that corner is on the monitor.
 fn areas(window: HWND) -> (RECT, RECT, POINT) {
     let (mut outer, mut inner) = (RECT::default(), super::client_area(window));
-    // SAFETY: as estruturas só são preenchidas, e um RECT é o mesmo que dois POINT.
+    // SAFETY: the structures are only filled in, and a RECT is the same as two POINTs.
     unsafe {
         GetWindowRect(window, &mut outer);
         let corners = (&raw mut inner).cast::<POINT>();
@@ -331,11 +331,11 @@ fn areas(window: HWND) -> (RECT, RECT, POINT) {
     }
 }
 
-/// O contorno, a folga entre ele e as linhas e, num menu mais alto que o monitor, as setas.
+/// The outline, the gap between it and the lines and, in a menu taller than the monitor, the arrows.
 fn draw_frame(window: HWND, dc: HDC, brush: &Brush) {
     let Some(menu) = menu_in(window) else { return };
     let (outer, inner, corner) = areas(window);
-    // SAFETY: o recorte da folha volta a ser o que era.
+    // SAFETY: the clipping of the device context goes back to what it was.
     unsafe {
         let saved = SaveDC(dc);
         ExcludeClipRect(dc, inner.left, inner.top, inner.right, inner.bottom);
@@ -358,7 +358,7 @@ fn redraw_arrows(window: HWND, brush: &Brush) {
     }
 }
 
-/// O lugar das duas setas, acima e abaixo das linhas. Só existe quando o menu não cabe no monitor.
+/// The place of the two arrows, above and below the lines. It only exists when the menu does not fit on the monitor.
 fn strips(outer: &RECT, inner: &RECT) -> Option<[RECT; 2]> {
     let inside = paint::inset(outer, HAIR);
     let (above, below) = (
@@ -374,17 +374,17 @@ fn strips(outer: &RECT, inner: &RECT) -> Option<[RECT; 2]> {
     (above.bottom - above.top >= SYMBOL_SMALL).then_some([above, below])
 }
 
-/// Se há linhas escondidas acima e abaixo. O lugar que o Windows informa para cada linha não conta a rolagem, então a pergunta é qual delas está em cada ponta.
+/// Whether there are lines hidden above and below. The place Windows reports for each line does not count the scrolling, so the question is which one is at each end.
 fn hidden(menu: HMENU, inner: &RECT, corner: POINT) -> [bool; 2] {
     let at = |y: i32| {
         let point = POINT {
             x: corner.x + (inner.left + inner.right) / 2,
             y: corner.y + y,
         };
-        // SAFETY: a chamada só consulta. Menos um quer dizer nenhuma.
+        // SAFETY: the call only queries. Minus one means none.
         unsafe { MenuItemFromPoint(std::ptr::null_mut(), menu, point) }
     };
-    // SAFETY: a chamada só consulta.
+    // SAFETY: the call only queries.
     let last = unsafe { GetMenuItemCount(menu) } - 1;
     [at(inner.top) > 0, (0..last).contains(&at(inner.bottom - 1))]
 }
@@ -392,7 +392,7 @@ fn hidden(menu: HMENU, inner: &RECT, corner: POINT) -> [bool; 2] {
 fn draw_arrows(dc: HDC, brush: &Brush, strips: [RECT; 2], hidden: [bool; 2]) {
     let p = brush.palette;
     let font = symbols(brush.scale(SYMBOL_SMALL));
-    // SAFETY: a letra é apagada depois de a anterior voltar ao lugar.
+    // SAFETY: the font is deleted after the previous one goes back in place.
     unsafe {
         let old = SelectObject(dc, font);
         for ((strip, has_more), arrow) in strips.iter().zip(hidden).zip([UP, DOWN]) {
@@ -404,7 +404,7 @@ fn draw_arrows(dc: HDC, brush: &Brush, strips: [RECT; 2], hidden: [bool; 2]) {
     }
 }
 
-/// Põe um fundo atrás das linhas, que precisa existir enquanto o menu existir.
+/// Puts a background behind the lines, which has to exist as long as the menu exists.
 pub fn paper(menu: HMENU, back: HBRUSH) {
     let info = MENUINFO {
         cbSize: size_of::<MENUINFO>() as u32,
@@ -412,15 +412,15 @@ pub fn paper(menu: HMENU, back: HBRUSH) {
         hbrBack: back,
         ..Default::default()
     };
-    // SAFETY: a estrutura vive durante a chamada.
+    // SAFETY: the structure lives during the call.
     unsafe { SetMenuInfo(menu, &info) };
 }
 
-/// Com o que as linhas são medidas e desenhadas. A janela que recebe os avisos do menu é quem o tem.
+/// What the lines are measured and drawn with. The window that receives the menu messages is the one that has it.
 pub struct Sheet {
     pub window: HWND,
     pub brush: Brush,
-    /// A letra do texto, a dos símbolos e a das setas.
+    /// The text font, the one of the symbols and the one of the arrows.
     pub fonts: [HFONT; 3],
 }
 
@@ -430,7 +430,7 @@ impl Sheet {
     }
 
     fn with_font(&self, dc: HDC, which: usize, draw: impl FnOnce()) {
-        // SAFETY: a letra é de quem fez a folha e existe enquanto o menu existir. A de antes volta para o lugar.
+        // SAFETY: the font belongs to whoever made the sheet and exists as long as the menu exists. The previous one goes back in place.
         unsafe {
             let old = SelectObject(dc, self.fonts[which]);
             draw();
@@ -438,7 +438,7 @@ impl Sheet {
         }
     }
 
-    /// Diz ao Windows o tamanho de uma linha nossa. O aviso não conta de que menu ela é, mas só vem quando um acabou de abrir, e é esse `menu`.
+    /// Tells Windows the size of one of our lines. The message does not say which menu it is from, but it only comes when one has just opened, and that is `menu`.
     pub fn measure(&self, menu: HMENU, item: &mut MEASUREITEMSTRUCT) -> bool {
         let Some(tag) = Tag::read(item.itemData) else {
             return false;
@@ -450,7 +450,7 @@ impl Sheet {
         }
         let [_, _, text] = Sides::of(menu).places();
         let mut wide = self.scale(text + MARGIN);
-        // SAFETY: a folha é devolvida no fim.
+        // SAFETY: the device context is released at the end.
         unsafe {
             let dc = GetDC(self.window);
             self.with_line_font(dc, line.is_default, || wide += wide_of(dc, &line.label, 0));
@@ -463,8 +463,8 @@ impl Sheet {
         if line.opens {
             wide += self.scale(EDGE + SYMBOL_SMALL);
         }
-        // O Windows soma por conta própria o lugar do visto dele, que não usamos.
-        // SAFETY: a chamada só consulta.
+        // Windows adds on its own the place for its check mark, which we do not use.
+        // SAFETY: the call only queries.
         let spare = unsafe { GetSystemMetricsForDpi(SM_CXMENUCHECK, self.brush.dpi) };
         item.itemWidth = (wide - spare).max(0) as u32;
         item.itemHeight = self.scale(ROW) as u32;
@@ -499,7 +499,7 @@ impl Sheet {
             );
         } else {
             let [back, text, symbol, mark, keys] = colors(&p, state);
-            // Uma linha apagada não muda de cor, e quem anda pelo teclado se perderia nela.
+            // A grayed out line does not change color, and someone moving with the keyboard would get lost on it.
             let is_lost = back == p.back && state & ODS_SELECTED != 0 && state & ODS_NOACCEL == 0;
             brush.body(dc, &body, back, is_lost, false);
             let places = Sides::of(menu).places().map(|n| area.left + brush.scale(n));
@@ -522,7 +522,7 @@ impl Sheet {
                 let arrow = cell(right - brush.scale(SYMBOL_SMALL), SYMBOL_SMALL);
                 self.with_font(dc, 2, || paint::symbol(dc, &arrow, NEXT, symbol));
             }
-            // O risco embaixo da letra só aparece para quem está usando o teclado.
+            // The line under the letter only shows for someone who is using the keyboard.
             let hide = if state & ODS_NOACCEL != 0 {
                 DT_HIDEPREFIX
             } else {
@@ -533,7 +533,7 @@ impl Sheet {
                 right,
                 ..area
             };
-            // SAFETY: a chamada só muda como o texto é desenhado.
+            // SAFETY: the call only changes how the text is drawn.
             unsafe { SetBkMode(dc, TRANSPARENT as i32) };
             self.with_line_font(dc, line.is_default, || {
                 write(dc, &room, &line.label, text, hide)
@@ -541,19 +541,19 @@ impl Sheet {
             let how = DT_RIGHT | DT_NOPREFIX;
             self.with_font(dc, 0, || write(dc, &room, &line.keys, keys, how));
         }
-        // O que vier depois é do Windows, que desenharia a seta dele por cima da nossa.
-        // SAFETY: a chamada só diminui onde se pode desenhar nesta folha.
+        // Whatever comes afterwards is from Windows, which would draw its arrow on top of ours.
+        // SAFETY: the call only shrinks where one can draw on this device context.
         unsafe { ExcludeClipRect(dc, area.left, area.top, area.right, area.bottom) };
         true
     }
 
-    /// A letra das linhas. A da que vale para o duplo clique é mais forte.
+    /// The font of the lines. That of the one that applies on double click is bolder.
     fn with_line_font(&self, dc: HDC, is_default: bool, draw: impl FnOnce()) {
         if !is_default {
             return self.with_font(dc, 0, draw);
         }
         let font = letter(self.brush.dpi, LIST_TEXT, true);
-        // SAFETY: a letra é criada e apagada aqui, depois de a anterior voltar ao lugar.
+        // SAFETY: the font is created and deleted here, after the previous one goes back in place.
         unsafe {
             let old = SelectObject(dc, font);
             draw();
@@ -570,7 +570,7 @@ mod tests {
     use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC};
 
     fn with_menu(pieces: &[Piece], check: impl FnOnce(HMENU)) {
-        // SAFETY: o menu é criado e destruído aqui.
+        // SAFETY: the menu is created and destroyed here.
         unsafe {
             let menu = CreatePopupMenu();
             for piece in pieces {
@@ -582,22 +582,22 @@ mod tests {
     }
 
     #[test]
-    fn o_que_vai_na_linha_volta_igual() {
+    fn what_goes_on_the_line_comes_back_the_same() {
         for mark in [Mark::Never, Mark::Check, Mark::Dot] {
             for (symbol, at) in [(0, 0), (CHECK, 7), (0xFFFF, 255)] {
                 let tag = Tag { symbol, mark, at };
                 assert_eq!(Tag::read(tag.pack()), Some(tag));
             }
         }
-        // O que os outros programas põem no menu do Explorer: nada, um número pequeno ou um endereço.
+        // What other programs put in Explorer's menu: nothing, a small number or an address.
         for other in [0, 1, 0x7FFF_1234_5678, usize::MAX] {
             assert_eq!(Tag::read(other), None);
         }
     }
 
-    /// O texto continua no menu, que é de onde o teclado e os leitores de tela o tiram.
+    /// The text stays in the menu, which is where the keyboard and the screen readers take it from.
     #[test]
-    fn linha_desenhada_por_nos_guarda_o_texto() {
+    fn line_drawn_by_us_keeps_the_text() {
         let pieces = [
             Piece {
                 label: "&Copiar\tCtrl+C",
@@ -624,7 +624,7 @@ mod tests {
             assert_eq!(tag(menu, 0).unwrap().symbol, CHECK);
             assert!(line(1).is_rule && line(1).label.is_empty());
             assert!(line(2).keys.is_empty());
-            // SAFETY: as chamadas só consultam.
+            // SAFETY: the calls only query.
             unsafe {
                 assert_eq!(GetMenuItemID(menu, 0), 7);
                 let state = GetMenuState(menu, 2, MF_BYPOSITION);
@@ -635,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_so_tem_as_colunas_que_usa() {
+    fn menu_has_only_the_columns_it_uses() {
         let sides = |tags: &[(u16, Mark)]| {
             let tag = |(symbol, mark): &(u16, Mark)| Tag {
                 symbol: *symbol,
@@ -660,10 +660,10 @@ mod tests {
         );
     }
 
-    /// O Windows olha o endereço do texto mesmo quando o tamanho é zero, e uma linha sem atalho derrubava o programa.
+    /// Windows looks at the address of the text even when the size is zero, and a line with no shortcut crashed the program.
     #[test]
-    fn texto_vazio_nao_chega_ao_windows() {
-        // SAFETY: a folha é criada e apagada aqui.
+    fn empty_text_does_not_reach_windows() {
+        // SAFETY: the device context is created and deleted here.
         unsafe {
             let dc = CreateCompatibleDC(std::ptr::null_mut());
             assert_eq!(wide_of(dc, &[], DT_NOPREFIX), 0);
@@ -674,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn setas_so_aparecem_no_menu_que_nao_cabe() {
+    fn arrows_only_show_on_a_menu_that_does_not_fit() {
         let outer = RECT {
             left: 0,
             top: 0,
@@ -693,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn linha_apontada_se_destaca_e_a_apagada_nao_responde() {
+    fn pointed_line_stands_out_and_grayed_one_does_not_respond() {
         for p in [DARK, LIGHT] {
             let (normal, on) = (colors(&p, 0), colors(&p, ODS_SELECTED));
             assert!(normal[0] != on[0]);

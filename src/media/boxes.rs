@@ -1,11 +1,11 @@
-//! MP4, M4A e MOV, que são caixas uma dentro da outra. As fotos em HEIC e AVIF usam as mesmas caixas.
+//! MP4, M4A and MOV, which are boxes one inside another. HEIC and AVIF photos use the same boxes.
 
 use super::*;
 use std::ops::Range;
 
 type Name = [u8; 4];
 
-/// As caixas que há neste trecho, com o nome e onde está o que há em cada uma.
+/// The boxes in this stretch, with the name and where the contents of each are.
 fn inside<F: Read + Seek>(from: &mut Source<F>, place: Range<u64>) -> Vec<(Name, Range<u64>)> {
     let (mut out, mut at) = (Vec::new(), place.start);
     while at < place.end && out.len() < PARTS {
@@ -28,7 +28,7 @@ fn inside<F: Read + Seek>(from: &mut Source<F>, place: Range<u64>) -> Vec<(Name,
     out
 }
 
-/// O que há numa destas, seguindo o caminho até ela.
+/// What is in one of these, following the path to it.
 fn find<F: Read + Seek>(
     from: &mut Source<F>,
     mut place: Range<u64>,
@@ -46,7 +46,7 @@ fn body<F: Read + Seek>(from: &mut Source<F>, place: &Range<u64>) -> Vec<u8> {
     from.some(place.start, len)
 }
 
-/// Quantas unidades de tempo há num segundo, e quantas ele dura.
+/// How many time units there are in a second, and how many it lasts.
 fn clock(raw: &[u8]) -> Option<(f64, f64)> {
     let (scale, length) = if *raw.first()? == 1 {
         (be32(raw, 20)?, be64(raw, 24)? as f64)
@@ -85,7 +85,7 @@ fn movie<F: Read + Seek>(from: &mut Source<F>, place: Range<u64>, tags: &mut Tag
             b"trak" => _ = track(from, place, tags),
             b"udta" => {
                 if let Some(meta) = find(from, place, &[b"meta"]) {
-                    // Nas da Apple há um número antes das caixas, e nas do QuickTime não.
+                    // In Apple's there is a number before the boxes, and in QuickTime's there is not.
                     let skip = if from.some(meta.start + 4, 4) == b"hdlr" {
                         0
                     } else {
@@ -111,7 +111,7 @@ fn track<F: Read + Seek>(from: &mut Source<F>, place: Range<u64>, tags: &mut Tag
     let (scale, length) = clock(&body(from, &time))?;
     let table = find(from, media, &[b"minf", b"stbl"])?;
     let about = find(from, table.clone(), &[b"stsd"])?;
-    // Depois da quantidade vem a descrição de como a faixa foi gravada.
+    // After the count comes the description of how the track was recorded.
     let about = from.some(about.start + 8, 64);
     match kind.as_slice() {
         b"vide" => {
@@ -130,7 +130,7 @@ fn track<F: Read + Seek>(from: &mut Source<F>, place: Range<u64>, tags: &mut Tag
         }
         b"soun" => {
             tags.number(names::CHANNELS, be16(&about, 24)?);
-            // A frequência de um som muito fino não cabe no lugar dela.
+            // The sample rate of a very high-resolution sound does not fit in its place.
             let rate = be16(&about, 32).filter(|rate| *rate > 0);
             tags.number(names::SAMPLES, rate.map_or(scale, f64::from));
         }
@@ -139,7 +139,7 @@ fn track<F: Read + Seek>(from: &mut Source<F>, place: Range<u64>, tags: &mut Tag
     Some(())
 }
 
-/// O título, o artista e o resto do que os programas de música guardam.
+/// The title, the artist and the rest of what music programs store.
 fn words<F: Read + Seek>(from: &mut Source<F>, place: Range<u64>, tags: &mut Tags) {
     for (name, place) in inside(from, place) {
         for (_, place) in inside(from, place).iter().filter(|one| &one.0 == b"data") {
@@ -170,7 +170,7 @@ fn words<F: Read + Seek>(from: &mut Source<F>, place: Range<u64>, tags: &mut Tag
     }
 }
 
-/// Uma foto em HEIC ou AVIF. A grande é feita de pedaços, cada um com o tamanho dele, e o que vale é o maior.
+/// A HEIC or AVIF photo. The big one is made of pieces, each with its own size, and the one that counts is the largest.
 fn picture<F: Read + Seek>(from: &mut Source<F>, place: Range<u64>, tags: &mut Tags) -> Option<()> {
     let meta = (place.start + 4).min(place.end)..place.end;
     let about = find(from, meta.clone(), &[b"iprp", b"ipco"])?;
@@ -215,7 +215,7 @@ impl Sides for (u32, u32) {
     }
 }
 
-/// O EXIF de uma foto dessas fica solto no arquivo, e quem diz onde é uma tabela.
+/// The EXIF of one of these photos sits loose in the file, and a table says where.
 fn camera<F: Read + Seek>(from: &mut Source<F>, meta: Range<u64>) -> Option<Vec<u8>> {
     let list = find(from, meta.clone(), &[b"iinf"])?;
     let skip = if from.some(list.start, 1).first()? == &0 {
@@ -304,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn video_diz_tamanho_tempo_e_titulo() {
+    fn video_says_size_duration_and_title() {
         let mut wide = vec![0; 64];
         wide[32..36].copy_from_slice(&[7, 128, 4, 56]);
         let mut sound = vec![0; 64];
@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn foto_do_celular_diz_tamanho_e_camera() {
+    fn phone_photo_says_size_and_camera() {
         let side = |wide: u32, tall: u32| {
             boxed(
                 b"ispe",

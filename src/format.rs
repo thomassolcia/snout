@@ -1,4 +1,4 @@
-//! Números e datas no formato que a pessoa escolheu no Windows.
+//! Numbers and dates in the format the user chose in Windows.
 
 use crate::calendar::{Habits, local_time};
 use crate::pipe::wide;
@@ -11,11 +11,11 @@ use windows_sys::Win32::Globalization::{
 };
 
 pub struct Local {
-    /// Nulo quer dizer a região configurada, com os ajustes que a pessoa tiver feito nela.
+    /// Null means the configured region, with whatever adjustments the user made to it.
     region: Option<Vec<u16>>,
     thousand: String,
     decimal: String,
-    /// O que separa um item do outro numa lista, e uma coluna da outra numa planilha.
+    /// What separates one item from another in a list, and one column from another in a spreadsheet.
     pub list: String,
     pub habits: Habits,
 }
@@ -23,7 +23,7 @@ pub struct Local {
 fn read(call: impl FnOnce(*mut u16, i32) -> i32) -> String {
     let mut out = [0u16; 80];
     let len = call(out.as_mut_ptr(), out.len() as i32);
-    // O tamanho devolvido conta o zero do fim.
+    // The returned size counts the final zero.
     String::from_utf16_lossy(&out[..(len.max(1) as usize - 1).min(out.len())])
 }
 
@@ -36,10 +36,10 @@ impl Local {
             list: String::new(),
             habits: Habits::default(),
         };
-        // SAFETY: a região é nula ou termina em zero, e `read` informa o tamanho do buffer.
+        // SAFETY: the region is null or ends in zero, and `read` gives the size of the buffer.
         let ask =
             |what| read(|out, len| unsafe { GetLocaleInfoEx(local.region(), what, out, len) });
-        // O formato em que a data aparece na lista, como `dd/MM/yyyy`.
+        // The format the date appears in in the list, such as `dd/MM/yyyy`.
         let date = ask(LOCALE_SSHORTDATE);
         let habits = Habits {
             month_first: date.find('M') < date.find('d'),
@@ -55,7 +55,13 @@ impl Local {
 
     pub fn current() -> &'static Self {
         static CURRENT: OnceLock<Local> = OnceLock::new();
-        CURRENT.get_or_init(|| Self::new(None))
+        CURRENT.get_or_init(|| {
+            #[cfg(debug_assertions)]
+            if crate::text::is_forced() {
+                return Self::new(Some("en-US"));
+            }
+            Self::new(None)
+        })
     }
 
     fn region(&self) -> *const u16 {
@@ -64,7 +70,7 @@ impl Local {
             .map_or(std::ptr::null(), |r| r.as_ptr())
     }
 
-    /// `1234567` vira `1.234.567` no Brasil.
+    /// `1234567` becomes `1.234.567` in Brazil.
     pub fn count(&self, n: u64) -> String {
         let digits = n.to_string();
         let mut out = String::with_capacity(digits.len() + digits.len() / 3);
@@ -77,7 +83,7 @@ impl Local {
         out
     }
 
-    /// Tamanho com três algarismos ou menos, na mesma conta de 1.024 do Explorer.
+    /// Size with three digits or fewer, in the same 1,024 count as Explorer.
     pub fn size(&self, bytes: u64) -> String {
         if bytes < 1024 {
             return format!("{bytes} B");
@@ -85,7 +91,7 @@ impl Local {
         let mut value = bytes as f64 / 1024.0;
         let mut units = ["KB", "MB", "GB", "TB", "PB", "EB"].into_iter();
         let mut unit = units.next().unwrap_or_default();
-        // 999,5 em diante seria mostrado como 1000, com um algarismo a mais.
+        // 999.5 and up would be shown as 1000, with one digit too many.
         while value >= 999.5 {
             let Some(next) = units.next() else { break };
             value /= 1024.0;
@@ -98,17 +104,17 @@ impl Local {
         }
     }
 
-    /// O tamanho como a coluna da lista o mostra.
+    /// The size as the list column shows it.
     pub fn listed(&self, bytes: u64) -> String {
         self.size_in(bytes, units::listed())
     }
 
-    /// Um arquivo que não está vazio nunca aparece com zero, por menor que seja perto da unidade.
+    /// A file that is not empty never shows up as zero, however small it is next to the unit.
     pub fn size_in(&self, bytes: u64, units: Units) -> String {
         match units {
             Units::Automatic => self.size(bytes),
             Units::Bytes => format!("{} B", self.count(bytes)),
-            // Para cima, como no Explorer.
+            // Rounded up, as in Explorer.
             Units::Kilo => format!("{} KB", self.count(bytes.div_ceil(1024))),
             Units::Mega => {
                 let tenths = (bytes as f64 / 1024.0 / 1024.0 * 10.0).round() as u64;
@@ -119,12 +125,12 @@ impl Local {
         }
     }
 
-    /// Data e hora deste computador. Zero quer dizer que o disco não tem essa data.
+    /// Date and time of this computer. Zero means the disk does not have that date.
     pub fn date(&self, seconds: u32) -> String {
         self.written(seconds, TIME_NOSECONDS)
     }
 
-    /// A mesma, com os segundos.
+    /// The same, with the seconds.
     pub fn exact(&self, seconds: u32) -> String {
         self.written(seconds, 0)
     }
@@ -137,7 +143,7 @@ impl Local {
             return String::new();
         };
         let (region, none) = (self.region(), std::ptr::null());
-        // SAFETY: a região é nula ou termina em zero, a data é válida e `read` informa o tamanho do buffer.
+        // SAFETY: the region is null or ends in zero, the date is valid and `read` gives the size of the buffer.
         unsafe {
             let day =
                 read(|out, len| GetDateFormatEx(region, DATE_SHORTDATE, &at, none, out, len, none));
@@ -154,7 +160,7 @@ mod tests {
     use crate::terms::dates;
 
     #[test]
-    fn separa_os_milhares() {
+    fn separates_thousands() {
         let cases = [0, 7, 999, 1000, 709_942, 12_345_678];
         let brazil = Local::new(Some("pt-BR"));
         assert_eq!(
@@ -166,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn tamanho_nunca_passa_de_tres_algarismos() {
+    fn size_never_exceeds_three_digits() {
         let brazil = Local::new(Some("pt-BR"));
         let cases = [
             (0, "0 B"),
@@ -186,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn data_escrita_na_regiao_e_lida_de_volta() {
+    fn date_written_in_the_region_is_read_back() {
         let ticks = |s: u32| (s as u64 + crate::build::EPOCH) * 10_000_000;
         for name in ["pt-BR", "en-US", "de-DE", "sv-SE", "es-MX", "en-GB"] {
             let local = Local::new(Some(name));
@@ -203,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn tamanho_numa_unidade_so_nunca_zera_o_que_nao_esta_vazio() {
+    fn single_unit_size_never_zeroes_what_is_not_empty() {
         let brazil = Local::new(Some("pt-BR"));
         let cases = [
             (0, ["0 B", "0 B", "0 KB", "0,0 MB"]),
@@ -224,10 +230,10 @@ mod tests {
     }
 
     #[test]
-    fn data_segue_a_regiao_e_o_fuso() {
+    fn date_follows_the_region_and_the_time_zone() {
         let brazil = Local::new(Some("pt-BR"));
         assert_eq!(brazil.date(0), "");
-        // Meio-dia de 15/06/2024 em Greenwich cai no mesmo dia em quase todo fuso.
+        // Noon of 06/15/2024 in Greenwich falls on the same day in almost every time zone.
         let text = brazil.date(1_718_452_800);
         assert!(text.contains("/06/2024 "), "{text}");
         let text = Local::new(Some("en-US")).date(1_718_452_800);
@@ -236,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn habitos_seguem_a_regiao() {
+    fn habits_follow_the_region() {
         let habits = |region| {
             let habits = Local::new(Some(region)).habits;
             (habits.month_first, habits.week_start)
@@ -246,9 +252,9 @@ mod tests {
         assert_eq!(habits("de-DE"), (false, 0));
     }
 
-    /// A data que a lista mostra, copiada para o campo de busca, tem que achar o próprio arquivo.
+    /// The date the list shows, copied into the search field, must find the file itself.
     #[test]
-    fn data_mostrada_e_entendida_na_busca() {
+    fn shown_date_is_understood_by_the_search() {
         for region in ["pt-BR", "en-US", "de-DE", "en-GB", "sv-SE"] {
             let local = Local::new(Some(region));
             for seconds in [1_718_452_800, 1_704_164_400, 951_782_400] {
@@ -261,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn regiao_do_computador_tem_separadores() {
+    fn computer_region_has_separators() {
         let here = Local::current();
         assert!(!here.decimal.is_empty());
         assert!(here.count(1_000_000).len() >= 7);

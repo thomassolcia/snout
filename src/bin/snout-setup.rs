@@ -1,6 +1,6 @@
-//! O instalador: um arquivo só, com os programas dentro.
+//! The installer: a single file, with the programs inside.
 //!
-//! A janela roda como a pessoa que a abriu. Só a cópia dos arquivos pede administrador, numa segunda execução deste mesmo programa com `--apply`. Assim o Snout que abre no fim também não é administrador.
+//! The window runs as the user who opened it. Only copying the files asks for administrator, in a second run of this same program with `--apply`. That way the Snout that opens at the end is not an administrator either.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -59,7 +59,7 @@ mod window {
             || {
                 setup::close_all();
                 let applied = setup::elevate(&std::env::current_exe()?, "--apply");
-                // Também quando não deu certo: a versão que estava aqui continua servindo.
+                // Also when it did not work out: the version that was here keeps serving.
                 hotkey::start(&setup::installed_program()?);
                 applied
             },
@@ -79,5 +79,5 @@ mod window {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("o Snout só funciona no Windows");
+    eprintln!("this installer only works on Windows");
 }

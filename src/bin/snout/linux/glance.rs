@@ -1,4 +1,4 @@
-//! O que o painel de visualização mostra de um arquivo. As imagens, os vídeos e os documentos vêm das miniaturas, feitas fora daqui, e por isso de um PDF só há a primeira página. O texto é lido aqui mesmo.
+//! What the preview pane shows of a file. Images, videos and documents come from the thumbnails, made elsewhere, so of a PDF there is only the first page. Text is read right here.
 
 use super::pictures::Pictures;
 use super::png::Picture;
@@ -12,7 +12,7 @@ use std::os::unix::ffi::OsStrExt;
 #[derive(Debug, PartialEq)]
 pub enum Body {
     Image(Picture),
-    /// O segundo diz se é só o começo.
+    /// The second one says whether it is only the start.
     Text(String, bool),
     Nothing(Why),
 }
@@ -20,11 +20,11 @@ pub enum Body {
 #[derive(Debug, PartialEq)]
 pub struct Found {
     pub body: Body,
-    /// As medidas da imagem inteira.
+    /// The dimensions of the whole image.
     pub sides: Option<(u32, u32)>,
 }
 
-/// Lê o que der para mostrar do arquivo.
+/// Reads whatever can be shown of the file.
 pub fn load(pictures: Option<&Pictures>, wish: &Wish) -> Found {
     let nothing = |why| Found {
         body: Body::Nothing(why),
@@ -35,7 +35,7 @@ pub fn load(pictures: Option<&Pictures>, wish: &Wish) -> Found {
     }
     let path = wish.row.path();
     let file = OsStr::from_bytes(&path);
-    // Um cano ou um aparelho não acaba nunca, e abrir um deles já pode prender.
+    // A FIFO or a device never ends, and opening one can already hang.
     match fs::metadata(file) {
         Ok(about) if !about.is_file() => return nothing(Why::Unknown),
         Ok(about) if about.len() == 0 => return nothing(Why::Empty),
@@ -48,7 +48,7 @@ pub fn load(pictures: Option<&Pictures>, wish: &Wish) -> Found {
     };
     let ending = extension(&wish.row.name).to_ascii_lowercase();
     let text = || {
-        // Por dentro são textos, mas cheios de comandos para quem os monta.
+        // Inside they are text, but full of commands for whatever lays them out.
         let is_plain = !matches!(&ending[..], b"rtf" | b"pdf" | b"ps");
         is_plain.then(|| start(file)).flatten()
     };
@@ -57,7 +57,7 @@ pub fn load(pictures: Option<&Pictures>, wish: &Wish) -> Found {
         kind,
         Kind::Picture | Kind::Video | Kind::Audio | Kind::Archive
     );
-    // Um código em TypeScript tem a extensão de um tipo de vídeo.
+    // TypeScript code has the extension of a video type.
     let body = if is_media {
         image().or_else(text)
     } else {
@@ -71,7 +71,7 @@ pub fn load(pictures: Option<&Pictures>, wish: &Wish) -> Found {
     Found { body, sides }
 }
 
-/// O começo de um arquivo de texto, ou `None` se ele não puder ser aberto ou não for texto.
+/// The start of a text file, or `None` if it cannot be opened or is not text.
 fn start(file: &OsStr) -> Option<Body> {
     let file = fs::File::open(file).ok()?;
     let mut raw = Vec::with_capacity(START + 1);
@@ -81,7 +81,7 @@ fn start(file: &OsStr) -> Option<Body> {
     Some(Body::Text(words(&raw)?, is_cut))
 }
 
-/// Os bytes de um arquivo de texto, ou `None` se eles não forem de um. O fim pode estar cortado no meio de uma letra.
+/// The bytes of a text file, or `None` if they are not from one. The end may be cut in the middle of a character.
 fn words(raw: &[u8]) -> Option<String> {
     let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = rest.as_chunks().0.iter().map(|pair| unit(*pair)).collect();
@@ -98,9 +98,9 @@ fn words(raw: &[u8]) -> Option<String> {
     Some(text.replace(|letter| !is_kept(letter), " "))
 }
 
-/// Texto com um byte ou mais por letra: UTF-8 ou, se não for, o alfabeto que o Windows usava por aqui, que é o de quase todo arquivo velho.
+/// Text with one byte or more per character: UTF-8 or, if not, the code page Windows used around here, which is that of almost every old file.
 fn narrow(raw: &[u8]) -> Option<String> {
-    /// As letras de 0x80 a 0x9F. As outras têm o mesmo número no Unicode.
+    /// The characters from 0x80 to 0x9F. The others have the same number in Unicode.
     const ODD: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8D}Ž\u{8F}\u{90}‘’“”•–—˜™š›œ\u{9D}žŸ";
     if raw.iter().any(|byte| is_odd(*byte)) {
         return None;
@@ -120,7 +120,7 @@ fn narrow(raw: &[u8]) -> Option<String> {
     raw.iter().map(letter).collect()
 }
 
-/// As medidas que uma imagem diz ter, sem abrir a imagem.
+/// The dimensions an image says it has, without opening the image.
 fn sides(file: &OsStr) -> Option<(u32, u32)> {
     let mut file = fs::File::open(file).ok()?;
     let mut raw = [0; 30];
@@ -139,7 +139,7 @@ fn sides(file: &OsStr) -> Option<(u32, u32)> {
         return Some((two(6)?, two(8)?));
     }
     if raw.starts_with(b"BM") {
-        // De cabeça para baixo a altura é negativa.
+        // Upside down, the height is negative.
         return Some((four(18)?, (four(22)? as i32).unsigned_abs()));
     }
     if raw.starts_with(b"RIFF") && raw.get(8..12) == Some(b"WEBP") {
@@ -156,17 +156,17 @@ fn sides(file: &OsStr) -> Option<(u32, u32)> {
     raw.starts_with(&[0xFF, 0xD8]).then(|| in_jpeg(&mut file))?
 }
 
-/// Num JPEG as medidas vêm depois de pedaços de tamanho livre, e é preciso pular um por um.
+/// In a JPEG the dimensions come after segments of any size, and they have to be skipped one by one.
 fn in_jpeg(file: &mut fs::File) -> Option<(u32, u32)> {
     file.seek(SeekFrom::Start(2)).ok()?;
-    // Uma foto de verdade tem umas poucas dezenas deles.
+    // A real photo has a few dozen of them.
     for _ in 0..1000 {
         let mut head = [0; 4];
         file.read_exact(&mut head).ok()?;
         let [0xFF, mark, high, low] = head else {
             return None;
         };
-        // Os quatro que faltam na conta parecem com os das medidas e são de outra coisa.
+        // The four missing from the range look like the dimension ones and are something else.
         if matches!(mark, 0xC0..=0xCF) && !matches!(mark, 0xC4 | 0xC8 | 0xCC) {
             let mut sides = [0; 5];
             file.read_exact(&mut sides).ok()?;
@@ -187,7 +187,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn texto_e_reconhecido_em_qualquer_alfabeto() {
+    fn text_is_recognized_in_any_encoding() {
         let same = Some("ação\nfim".to_owned());
         assert_eq!(words("ação\r\nfim".as_bytes()), same);
         assert_eq!(words("\u{FEFF}ação\rfim".as_bytes()), same);
@@ -195,7 +195,7 @@ mod tests {
         let little: Vec<u8> = wide.iter().flat_map(|u| u.to_le_bytes()).collect();
         let big: Vec<u8> = wide.iter().flat_map(|u| u.to_be_bytes()).collect();
         assert_eq!((words(&little), words(&big)), (same.clone(), same));
-        // O alfabeto de antes do UTF-8, em que cada letra é um byte.
+        // The encoding from before UTF-8, in which each character is one byte.
         assert_eq!(
             words(b"a\xE7\xE3o \x96 \x93oi\x94").as_deref(),
             Some("ação – “oi”")
@@ -204,17 +204,17 @@ mod tests {
     }
 
     #[test]
-    fn letra_cortada_no_fim_nao_estraga_o_texto() {
+    fn letter_cut_at_the_end_does_not_spoil_the_text() {
         let raw = "não há".as_bytes();
         assert_eq!(words(&raw[..raw.len() - 1]).as_deref(), Some("não h"));
     }
 
     #[test]
-    fn o_que_nao_e_texto_e_recusado() {
+    fn what_is_not_text_is_refused() {
         for raw in [&b"MZ\x90\x00\x03"[..], b"\x89PNG\r\n\x1a\n", b"ID3\x04\x00"] {
             assert_eq!(words(raw), None, "{raw:?}");
         }
-        // As cores do terminal passam, sem o sinal que não se vê.
+        // Terminal colors pass, without the character that cannot be seen.
         assert_eq!(words(b"\x1b[32mok\tx").as_deref(), Some(" [32mok\tx"));
     }
 
@@ -261,17 +261,17 @@ mod tests {
     }
 
     #[test]
-    fn cada_tipo_aparece_do_seu_jeito() {
+    fn each_type_shows_its_own_way() {
         let folder = Folder::new("painel");
         let text = |found: Found| match found.body {
             Body::Text(text, is_cut) => (text.len(), is_cut),
-            other => panic!("era para ser texto: {other:?}"),
+            other => panic!("it should be text: {other:?}"),
         };
         assert_eq!(
             text(folder.load("nota.txt", "olá\nmundo".as_bytes())),
             (10, false)
         );
-        // A extensão é de vídeo, mas o que há dentro é código.
+        // The extension is of a video, but what is inside is code.
         assert_eq!(
             text(folder.load("tela.ts", b"export const x = 1;")),
             (19, false)
@@ -282,7 +282,7 @@ mod tests {
         );
         let why = |found: Found| match found.body {
             Body::Nothing(why) => why,
-            other => panic!("não era para aparecer: {other:?}"),
+            other => panic!("it should not show: {other:?}"),
         };
         assert_eq!(
             why(folder.load("dados.qualquercoisa", &[0, 1, 2, 3])),
@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn medidas_saem_do_comeco_do_arquivo() {
+    fn dimensions_come_from_the_start_of_the_file() {
         let folder = Folder::new("medidas");
         assert_eq!(folder.sides(&plain(300, 7, [0; 4])), Some((300, 7)));
         assert_eq!(folder.sides(b"GIF89a\x40\x01\x04\x00\x00"), Some((320, 4)));
@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(folder.sides(&lossless), Some((320, 240)));
         let large = webp(b"VP8X", &[0, 0, 0, 0, 0x3F, 1, 0, 0xEF, 0, 0]);
         assert_eq!(folder.sides(&large), Some((320, 240)));
-        // Um pedaço grande antes das medidas, como o da miniatura que a câmera põe.
+        // A large segment before the dimensions, like that of the thumbnail the camera adds.
         let mut jpeg = b"\xFF\xD8\xFF\xE1\xFF\xFF".to_vec();
         jpeg.resize(jpeg.len() + 0xFFFD, 0);
         jpeg.extend(b"\xFF\xC4\0\x04\0\0\xFF\xC2\0\x11\x08\x0B\xB8\x0F\xA0");

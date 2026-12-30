@@ -1,6 +1,6 @@
-//! A grade de miniaturas.
+//! The thumbnail grid.
 //!
-//! É a mesma lista, em outro modo do controle do Windows, e por isso o teclado, a seleção, a rolagem e os leitores de tela continuam valendo. O controle acha que cada item é uma imagem vazia do tamanho da célula, e o desenho por cima é nosso.
+//! It is the same list, in another mode of the Windows control, so the keyboard, the selection, the scrolling and the screen readers still work. The control thinks each item is an empty image the size of the cell, and the drawing on top is ours.
 
 use super::{App, LISTED, client_area, in_units, repaint, send};
 use crate::cells::{BETWEEN, Cells, INSIDE, Look, Sides};
@@ -22,20 +22,20 @@ use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Chegaram miniaturas novas.
+/// New thumbnails arrived.
 pub const PICTURED: u32 = WM_APP + 4;
 
-/// O que o controle soma à imagem, além de uma linha de texto, para dar a altura de um item.
+/// What the control adds to the image, besides one line of text, to give the height of an item.
 const EXTRA: i32 = 7;
-/// Quantos ícones de tipo ficam guardados.
+/// How many type icons are kept.
 const ICONS: usize = 64;
 
-/// A altura da imagem vazia que faz a área de um item no controle ser igual à do desenho. Sem isso as áreas se sobrepõem, e o Shift com as setas pega uma fileira a mais.
+/// The height of the empty image that makes the area of an item in the control equal to that of the drawing. Without it the areas overlap, and Shift with the arrows takes one row too many.
 fn blank(cells: &Cells) -> i32 {
     cells.body - cells.line - EXTRA
 }
 
-/// Os ícones grandes, um por tipo. Vivem só enquanto a grade está aberta.
+/// The large icons, one per type. They only live while the grid is open.
 #[derive(Default)]
 pub struct Icons(HashMap<Vec<u8>, Option<Image>>);
 
@@ -53,7 +53,7 @@ impl Icons {
         self.0.entry(key).or_insert_with_key(icon).as_ref()
     }
 }
-/// O que a dica conta de um item: na grade só o nome aparece, e às vezes cortado.
+/// What the tooltip tells about an item: in the grid only the name shows, and sometimes cut off.
 fn tip(row: &Row) -> Vec<u16> {
     let local = Local::current();
     let mut out = to_utf16(&row.name);
@@ -90,7 +90,7 @@ impl App {
         repaint(self.list);
     }
 
-    /// Põe o controle no modo da vez. Serve também para começar já na grade.
+    /// Puts the control in the current mode. It also serves for starting out in the grid.
     pub fn apply_look(&self) {
         let is_grid = self.look.get().is_grid();
         let view = if is_grid {
@@ -102,7 +102,7 @@ impl App {
         let tips = LVS_EX_INFOTIP;
         let set = if is_grid { tips as isize } else { 0 };
         send(self.list, LVM_SETEXTENDEDLISTVIEWSTYLE, tips as usize, set);
-        // Só com uma largura máxima a dica aceita mais de uma linha. Nos detalhes ela fica por cima do nome, e quebrar o tiraria do lugar.
+        // Only with a maximum width does the tooltip accept more than one line. In details it sits on top of the name, and wrapping it would move it out of place.
         let wide = if is_grid {
             self.scale(TIP) as isize
         } else {
@@ -117,13 +117,13 @@ impl App {
         }
     }
 
-    /// Acerta as medidas da grade para a largura e a escala de agora.
+    /// Sets the measures of the grid for the current width and scale.
     pub fn lay_out(&self) {
         let look = self.look.get();
         if !look.is_grid() {
             return;
         }
-        // SAFETY: as chamadas só consultam a janela e o sistema.
+        // SAFETY: the calls only query the window and the system.
         let bar = unsafe {
             if GetWindowLongW(self.list, GWL_STYLE) as u32 & WS_VSCROLL != 0 {
                 0
@@ -142,9 +142,9 @@ impl App {
         }
         let first = self.first_shown();
         self.cells.set(cells);
-        // SAFETY: a imagem antiga só é apagada depois de trocada.
+        // SAFETY: the old image is only deleted after being replaced.
         unsafe {
-            // Uma cor só, porque ela nunca é desenhada.
+            // A single color, because it is never drawn.
             let blank = ImageList_Create(cells.picture, blank(&cells), ILC_COLOR, 1, 0);
             let kind = LVSIL_NORMAL as usize;
             send(self.list, LVM_SETIMAGELIST, kind, blank);
@@ -167,7 +167,7 @@ impl App {
         }
     }
 
-    /// Quanto a grade está rolada.
+    /// How far the grid is scrolled.
     fn top(&self) -> i32 {
         let mut origin = POINT::default();
         send(self.list, LVM_GETORIGIN, 0, (&raw mut origin) as isize);
@@ -180,12 +180,12 @@ impl App {
         self.cells.get().visible(self.top(), tall, total)
     }
 
-    /// O primeiro item na tela, para ele continuar nela quando o tamanho ou o modo mudar.
+    /// The first item on screen, so that it stays on it when the size or the mode changes.
     pub fn first_shown(&self) -> u32 {
         if !self.look.get().is_grid() {
             return send(self.list, LVM_GETTOPINDEX, 0, 0).max(0) as u32;
         }
-        // Antes da primeira medida não há fileira nenhuma.
+        // Before the first measure there is no row at all.
         if self.cells.get().tall == 0 {
             return 0;
         }
@@ -211,7 +211,7 @@ impl App {
         }
     }
 
-    /// Solta as miniaturas, os ícones grandes e as threads que os buscam.
+    /// Lets go of the thumbnails, the large icons and the threads that fetch them.
     pub fn drop_pictures(&self) {
         self.icons_large.take();
         self.cells.set(Cells::default());
@@ -220,14 +220,14 @@ impl App {
         }
     }
 
-    /// Pede as miniaturas do que está na tela.
+    /// Asks for the thumbnails of what is on screen.
     pub fn want_pictures(&self) {
         let shown = self.visible();
         let mut thumbs = self.thumbs.borrow_mut();
         let thumbs = thumbs.get_or_insert_with(|| {
             let target = self.window as isize;
             explorer::start(self.sides(), move || {
-                // SAFETY: se a janela já tiver fechado, a mensagem só não chega.
+                // SAFETY: if the window has already closed, the message just does not arrive.
                 unsafe { PostMessageW(target as HWND, PICTURED, 0, 0) };
             })
         });
@@ -246,7 +246,7 @@ impl App {
         }
     }
 
-    /// Onde fica o nome dentro da célula.
+    /// Where the name sits inside the cell.
     pub fn name_area(&self, cell: &RECT) -> RECT {
         let (cells, inside) = (self.cells.get(), self.scale(INSIDE));
         let top = cell.top + inside * 2 + cells.picture;
@@ -295,12 +295,12 @@ impl App {
             right: cell.right - self.scale(BETWEEN),
             ..cell
         };
-        // SAFETY: a chamada só consulta.
+        // SAFETY: the call only queries.
         let has_focus = state & LVIS_FOCUSED != 0
             && unsafe { GetFocus() } == self.list
             && self.selection.borrow().items.only() != Some(at as u32);
         self.brush().body(dc, &body, back, has_focus, is_hot);
-        // No alto contraste a marca seria da cor da célula e cobriria o contorno.
+        // In high contrast the mark would be the color of the cell and would cover the outline.
         if is_chosen && !p.is_system {
             let aside = (body.right - body.left) / 3;
             let bar = RECT {
@@ -350,7 +350,7 @@ impl App {
         }
     }
 
-    /// O texto da dica de um item da grade.
+    /// The tooltip text of a grid item.
     pub fn fill_tip(&self, about: &mut NMLVGETINFOTIPW) {
         let view = self.view.borrow();
         let row = u32::try_from(about.iItem).ok().and_then(|at| view.row(at));
@@ -358,14 +358,14 @@ impl App {
             && about.cchTextMax > 0
             && !about.pszText.is_null()
         {
-            // SAFETY: o controle informa o endereço e o tamanho do buffer dele.
+            // SAFETY: the control gives the address and the size of its buffer.
             let out =
                 unsafe { std::slice::from_raw_parts_mut(about.pszText, about.cchTextMax as usize) };
             super::copy_units(&tip(row), out);
         }
     }
 
-    /// Margem do texto quando a lista está vazia, em qualquer modo.
+    /// Margin of the text when the list is empty, in any mode.
     pub fn empty_top(&self) -> i32 {
         if self.look.get().is_grid() {
             return self.scale(MARGIN);
@@ -390,11 +390,11 @@ mod tests {
         area
     }
 
-    /// Põe a lista do teste em modo de grade, com as contas que o programa faz.
+    /// Puts the test's list in grid mode, with the math the program does.
     fn as_grid(list: HWND, look: Look) -> Cells {
         send(list, LVM_SETVIEW, LV_VIEW_ICON as usize, 0);
         let mut line = 0;
-        // SAFETY: a folha é devolvida aqui mesmo, com a letra de antes.
+        // SAFETY: the device context is released right here, with the previous font.
         unsafe {
             use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC, SelectObject};
             let dc = GetDC(list);
@@ -405,7 +405,7 @@ mod tests {
             ReleaseDC(list, dc);
         }
         let cells = Cells::new(look.sides(), client_area(list).right, line, |n| n);
-        // SAFETY: a lista fica com a imagem até o fim do teste.
+        // SAFETY: the list keeps the image until the end of the test.
         let blank = unsafe { ImageList_Create(cells.picture, blank(&cells), ILC_COLOR, 1, 0) };
         send(list, LVM_SETIMAGELIST, LVSIL_NORMAL as usize, blank);
         let step = (cells.tall as isize) << 16 | cells.wide as isize;
@@ -413,9 +413,9 @@ mod tests {
         cells
     }
 
-    /// As contas daqui e as do controle precisam ser as mesmas, senão as miniaturas pedidas não são as que estão na tela.
+    /// The math here and the control's must be the same, otherwise the thumbnails asked for are not the ones on screen.
     #[test]
-    fn contas_da_grade_batem_com_as_do_controle() {
+    fn grid_math_matches_the_control() {
         for look in [Look::Medium, Look::Large, Look::Huge] {
             let list = list();
             send(list, LVM_SETITEMCOUNT, 740_000, 0);
@@ -439,18 +439,18 @@ mod tests {
                 }
                 if seen.start > 0 {
                     let above = rect(list, seen.start as usize - 1);
-                    assert!(above.bottom <= 0, "{look:?} {target}: falta um em cima");
+                    assert!(above.bottom <= 0, "{look:?} {target}: one missing above");
                 }
                 if seen.end < 740_000 {
                     let below = rect(list, seen.end as usize);
-                    assert!(below.top >= tall, "{look:?} {target}: falta um embaixo");
+                    assert!(below.top >= tall, "{look:?} {target}: one missing below");
                 }
             }
         }
     }
 
     #[test]
-    fn shift_na_grade_pega_so_ate_o_item_de_chegada() {
+    fn shift_in_the_grid_selects_only_up_to_the_target_item() {
         let list = list();
         let cells = as_grid(list, Look::Medium);
         assert_eq!(cells.columns, 3);
@@ -465,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn imagem_vazia_cabe_a_miniatura() {
+    fn empty_image_fits_the_thumbnail() {
         for look in [Look::Medium, Look::Large, Look::Huge] {
             let cells = Cells::new(look.sides(), 1084, 15, |n| n);
             assert!(blank(&cells) > look.sides().picture, "{look:?}");
@@ -473,7 +473,7 @@ mod tests {
     }
 
     #[test]
-    fn dica_traz_o_que_a_grade_nao_mostra() {
+    fn tooltip_brings_what_the_grid_does_not_show() {
         let row = Row {
             name: "praia.jpg".into(),
             folder: "C:\\Fotos".into(),

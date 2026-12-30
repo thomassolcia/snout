@@ -1,4 +1,4 @@
-//! MKV e WebM.
+//! MKV and WebM.
 
 use super::*;
 
@@ -9,7 +9,7 @@ const TRACKS: u32 = 0x1654_AE6B;
 const WORDS: u32 = 0x1254_C367;
 const CLUSTER: u32 = 0x1F43_B675;
 
-/// O nome de um elemento, o tamanho do que há nele e quanto os dois ocupam. Um que ainda estava sendo gravado não diz o tamanho.
+/// The name of an element, the size of what is in it and how much the two take up. One that was still being recorded does not say the size.
 fn head(raw: &[u8]) -> Option<(u32, Option<u64>, usize)> {
     let size = raw.first()?.leading_zeros() as usize + 1;
     if size > 4 {
@@ -31,7 +31,7 @@ fn head(raw: &[u8]) -> Option<(u32, Option<u64>, usize)> {
     Some((name, (len != most).then_some(len), size + wide))
 }
 
-/// Cada elemento que há neste trecho.
+/// Each element in this stretch.
 fn each<'a>(mut raw: &'a [u8], mut see: impl FnMut(u32, &'a [u8])) {
     while let Some((name, len, skip)) = head(raw) {
         let len = len.map_or(usize::MAX, |len| len as usize);
@@ -83,7 +83,7 @@ pub fn read<F: Read + Seek>(from: &mut Source<F>, tags: &mut Tags) -> Option<()>
         }
         at = body.checked_add(len)?;
     }
-    // O que ficou para depois do vídeo, que pode ter gigabytes.
+    // What was left for after the video, which may be gigabytes.
     for (name, place) in later {
         let at = base.checked_add(place)?;
         if let Some((found, Some(len), skip)) = head(&from.some(at, 12))
@@ -164,7 +164,7 @@ fn track(raw: &[u8], tags: &mut Tags) {
         }),
         _ => {}
     });
-    // O som também diz quanto dura cada pedaço dele, e aí não são quadros.
+    // Sound also says how long each of its pieces lasts, and then they are not frames.
     if kind == 1 && step > 0 {
         tags.number(names::VIDEO_RATE, (1e12 / step as f64).round());
     }
@@ -204,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn mkv_diz_tamanho_tempo_e_os_textos_do_fim() {
+    fn mkv_says_size_duration_and_the_texts_at_the_end() {
         let video = [put(0xB0, &[7, 128]), put(0xBA, &[4, 56])].concat();
         let sound = [put(0xB5, &48_000f32.to_be_bytes()), put(0x9F, &[6])].concat();
         let tracks = [

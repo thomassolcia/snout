@@ -1,4 +1,4 @@
-//! As propriedades lidas pelo Windows, e a conta das somas de verificação, que ele também sabe fazer.
+//! The properties read by Windows, and the computation of checksums, which it also knows how to do.
 
 use super::sums::Sums;
 use super::*;
@@ -30,7 +30,7 @@ use windows_sys::Win32::UI::Shell::PropertiesSystem::{
 };
 use windows_sys::core::{GUID, HRESULT, PWSTR};
 
-/// Todas as propriedades pedidas, na mesma ordem. A thread precisa ter ligado o COM. O erro diz que o arquivo não pôde ser lido, o que é diferente de ele não ter a propriedade.
+/// All the requested properties, in the same order. The thread must have initialized COM. The error says the file could not be read, which is different from the file not having the property.
 pub fn read(path: &Path, fields: &[String]) -> io::Result<Vec<Fact>> {
     let about = std::fs::symlink_metadata(path)?;
     if is_away(about.file_attributes()) {
@@ -57,7 +57,7 @@ const DESCRIPTIONS: GUID = GUID::from_u128(0x1f9fc1d0_c39b_4b26_817f_011967d3440
 fn open(path: &Path) -> io::Result<Object> {
     let path = wide(&path.to_string_lossy());
     let none = std::ptr::null_mut();
-    // SAFETY: o caminho termina em zero, e o objeto devolvido é nosso.
+    // SAFETY: the path ends in zero, and the returned object is ours.
     unsafe {
         Object::from(|out| {
             SHGetPropertyStoreFromParsingName(path.as_ptr(), none, GPS_DEFAULT, &STORE, out)
@@ -69,15 +69,15 @@ fn fact(store: &Object, field: &str) -> Fact {
     joined(field, &|field| one(store, field))
 }
 
-/// Um texto que o Windows alocou, sem as marcas invisíveis de direção que ele põe nas datas e nas medidas.
+/// A text Windows allocated, without the invisible direction marks it puts in dates and measurements.
 ///
 /// # Safety
-/// `raw` precisa ser nulo ou um texto terminado em zero, alocado para quem chamou.
+/// `raw` must be null or a zero-terminated text, allocated for the caller.
 unsafe fn taken(raw: PWSTR) -> String {
     if raw.is_null() {
         return String::new();
     }
-    // SAFETY: quem chama garante o texto, que é liberado uma vez só.
+    // SAFETY: the caller guarantees the text, which is freed only once.
     let text = unsafe {
         let len = (0..).take_while(|at| *raw.add(*at) != 0).count();
         let text = String::from_utf16_lossy(std::slice::from_raw_parts(raw, len));
@@ -89,7 +89,7 @@ unsafe fn taken(raw: PWSTR) -> String {
 }
 
 fn key_of(field: &str) -> Option<PROPERTYKEY> {
-    // SAFETY: a estrutura só é preenchida, e zero em tudo é um valor válido dela.
+    // SAFETY: the structure is only filled in, and all zeros is a valid value of it.
     unsafe {
         let mut key: PROPERTYKEY = std::mem::zeroed();
         (PSGetPropertyKeyFromName(wide(field).as_ptr(), &mut key) >= 0).then_some(key)
@@ -102,7 +102,7 @@ fn one(store: &Object, field: &str) -> Fact {
     let Some(key) = key_of(field) else {
         return Fact::default();
     };
-    // SAFETY: `GetValue` é o método 5 de IPropertyStore no propsys.h. A variante é limpa no fim, e os textos são liberados por `taken`.
+    // SAFETY: `GetValue` is method 5 of IPropertyStore in propsys.h. The variant is cleared at the end, and the texts are freed by `taken`.
     unsafe {
         let get: GetValue = store.method(5);
         let mut raw: PROPVARIANT = std::mem::zeroed();
@@ -123,9 +123,9 @@ fn one(store: &Object, field: &str) -> Fact {
 }
 
 /// # Safety
-/// `raw` precisa ser uma variante preenchida pelo Windows.
+/// `raw` must be a variant filled in by Windows.
 unsafe fn value_of(raw: &PROPVARIANT) -> Value {
-    // SAFETY: o tipo está sempre no começo da estrutura, e as conversões só leem.
+    // SAFETY: the type is always at the start of the structure, and the conversions only read.
     unsafe {
         let kind = raw.Anonymous.Anonymous.vt;
         match kind {
@@ -153,23 +153,23 @@ unsafe fn value_of(raw: &PROPVARIANT) -> Value {
                     text => Value::Text(text),
                 }
             }
-            // Uma miniatura, um identificador ou outra coisa que não se lê numa lista.
+            // A thumbnail, an identifier or something else that is not read in a list.
             _ => Value::None,
         }
     }
 }
 
-/// O nome com que o Windows mostra esta propriedade, na língua dele.
+/// The name Windows shows this property with, in its language.
 pub fn label(field: &str) -> Option<String> {
     let key = key_of(field)?;
-    // SAFETY: a chave vive durante a chamada, e o objeto devolvido é nosso.
+    // SAFETY: the key lives during the call, and the returned object is ours.
     let about = unsafe { Object::from(|out| PSGetPropertyDescription(&key, &DESCRIPTION, out)) };
     named(&about.ok()?).map(|(_, label)| label)
 }
 
 fn named(about: &Object) -> Option<(String, String)> {
     type GetText = unsafe extern "system" fn(This, *mut PWSTR) -> HRESULT;
-    // SAFETY: GetCanonicalName é o método 4 de IPropertyDescription no propsys.h, e GetDisplayName, o 6. Os textos são liberados por `taken`.
+    // SAFETY: GetCanonicalName is method 4 of IPropertyDescription in propsys.h, and GetDisplayName is method 6. The texts are freed by `taken`.
     unsafe {
         let read = |at| {
             let get: GetText = about.method(at);
@@ -181,12 +181,12 @@ fn named(about: &Object) -> Option<(String, String)> {
     }
 }
 
-/// Tudo o que pode virar coluna: o nome no Windows e o que ele mostra. Vem em ordem alfabética.
+/// Everything that can become a column: the Windows name and what it shows. Comes in alphabetical order.
 pub fn all() -> io::Result<Vec<(String, String)>> {
     type GetCount = unsafe extern "system" fn(This, *mut u32) -> HRESULT;
     type GetAt = unsafe extern "system" fn(This, u32, *const GUID, *mut This) -> HRESULT;
     let mut out = Vec::new();
-    // SAFETY: GetCount e GetAt são os métodos 3 e 4 de IPropertyDescriptionList no propsys.h, e cada objeto devolvido é nosso.
+    // SAFETY: GetCount and GetAt are methods 3 and 4 of IPropertyDescriptionList in propsys.h, and each returned object is ours.
     unsafe {
         let list =
             Object::from(|out| PSEnumeratePropertyDescriptions(PDEF_COLUMN, &DESCRIPTIONS, out))?;
@@ -216,20 +216,20 @@ impl Hash {
         };
         let mut raw = std::ptr::null_mut();
         let none = std::ptr::null_mut();
-        // SAFETY: sem um buffer nosso, o Windows aloca o dele, que `drop` libera.
+        // SAFETY: without a buffer of ours, Windows allocates its own, which `drop` frees.
         check(unsafe { BCryptCreateHash(kind, &mut raw, none, 0, std::ptr::null(), 0, 0) })?;
         Ok(Self { raw, size })
     }
 
     pub fn add(&mut self, piece: &[u8]) -> io::Result<()> {
-        // SAFETY: o pedaço tem o tamanho informado.
+        // SAFETY: the chunk has the size passed.
         check(unsafe { BCryptHashData(self.raw, piece.as_ptr(), piece.len() as u32, 0) })
     }
 
     pub fn end(&self) -> Option<String> {
         let mut out = [0u8; 32];
         let out = &mut out[..self.size];
-        // SAFETY: o buffer tem o tamanho que esta soma ocupa.
+        // SAFETY: the buffer has the size this checksum takes up.
         let result = unsafe { BCryptFinishHash(self.raw, out.as_mut_ptr(), out.len() as u32, 0) };
         (result >= 0).then(|| out.iter().map(|b| format!("{b:02x}")).collect())
     }
@@ -237,7 +237,7 @@ impl Hash {
 
 impl Drop for Hash {
     fn drop(&mut self) {
-        // SAFETY: o identificador é nosso e não é usado depois daqui.
+        // SAFETY: the handle is ours and is not used after this.
         unsafe { BCryptDestroyHash(self.raw) };
     }
 }
@@ -248,7 +248,7 @@ mod tests {
     use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
     fn start() {
-        // SAFETY: a chamada só prepara esta thread.
+        // SAFETY: the call only prepares this thread.
         unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
     }
 
@@ -264,10 +264,10 @@ mod tests {
     }
 
     #[test]
-    fn foto_e_musica_dizem_o_que_sao() {
+    fn photo_and_music_say_what_they_are() {
         start();
         let facts = read_all(
-            "foto.jpg",
+            "photo.jpg",
             &[
                 WIDTH,
                 HEIGHT,
@@ -293,37 +293,37 @@ mod tests {
         assert_eq!(facts[6], Fact::default());
 
         let facts = read_all(
-            "som.wav",
+            "sound.wav",
             &["System.Media.Duration", BITRATE, "System.Audio.SampleRate"],
         );
-        // Meio segundo, em unidades de 100 ns.
+        // Half a second, in units of 100 ns.
         assert_eq!(facts[0].value, Value::Number(5_000_000.0));
         assert_eq!(facts[1].value, Value::Number(64_000.0));
         assert_eq!(facts[2].value, Value::Number(8_000.0));
     }
 
     #[test]
-    fn arquivo_que_nao_abre_e_erro_e_nao_falta_de_valor() {
+    fn file_that_does_not_open_is_an_error_not_a_missing_value() {
         start();
         let fields = [WIDTH.to_owned()];
         assert!(read(Path::new(r"C:\nao existe.jpg"), &fields).is_err());
         let sum = [SHA1.to_owned()];
         assert!(read(Path::new(r"C:\nao existe.jpg"), &sum).is_err());
-        // De uma pasta não há soma.
+        // A folder has no checksum.
         let folder = std::env::temp_dir();
         assert_eq!(read(&folder, &sum).unwrap(), [Fact::default()]);
     }
 
     #[test]
-    fn windows_diz_o_nome_das_colunas() {
+    fn windows_says_the_column_names() {
         start();
         let all = all().unwrap();
         assert!(all.len() > 100, "{}", all.len());
         let camera = all.iter().find(|a| a.0 == "System.Photo.CameraModel");
-        let camera = &camera.expect("a câmera pode virar coluna").1;
+        let camera = &camera.expect("the camera can become a column").1;
         assert_eq!(label("System.Photo.CameraModel").as_ref(), Some(camera));
         assert_eq!(label("Nao.Existe"), None);
-        // Um nome errado aqui deixaria a coluna repetida.
+        // A wrong name here would leave the column duplicated.
         for (field, _) in IN_INDEX {
             assert!(all.iter().any(|a| a.0 == field), "{field}");
         }

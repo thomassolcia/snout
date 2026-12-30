@@ -1,6 +1,6 @@
-//! A escolha de itens na lista.
+//! The selection of items in the list.
 //!
-//! Quem cuida do mouse e do teclado é o controle do Windows. Aqui ficam o que está escolhido, em trechos de posições, e a troca dessas posições quando o disco muda e a lista é outra. Nenhuma linha é guardada além da que está sozinha: os itens inteiros são pedidos ao serviço na hora de usar.
+//! The Windows control is what takes care of the mouse and the keyboard. Here are what is selected, in ranges of positions, and the change of those positions when the disk changes and the list is another. No row is kept besides the one selected alone: the whole items are asked from the service at the time of use.
 
 use super::{App, PATIENCE, send};
 use crate::actions::{Action, by_folder, outermost};
@@ -16,26 +16,26 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Mais itens que isto de uma vez só não é trabalho para uma janela de busca, e os nomes deles encheriam a memória.
+/// More items than this at once is no job for a search window, and their names would fill the memory.
 const MOST: u32 = 50_000;
-/// Até quantos programas e pastas se abrem sem perguntar.
+/// Up to how many programs and folders are opened without asking.
 const OPEN_FREELY: usize = 15;
 const REVEAL_FREELY: usize = 10;
-/// Até quantos atalhos vão para a área de trabalho sem perguntar.
+/// Up to how many shortcuts go to the desktop without asking.
 const LINK_FREELY: usize = 15;
-/// Quantos nomes aparecem na pergunta antes de excluir.
+/// How many names show in the question before deleting.
 const NAMES: usize = 5;
-/// Quanto esperar pelos itens escolhidos.
+/// How long to wait for the selected items.
 const WAIT: Duration = Duration::from_secs(5);
 
-/// Por que não dá para usar o que está escolhido.
+/// Why what is selected cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Trouble {
     TooMany,
     Gone,
 }
 
-/// Uma mudança na escolha, como o controle a conta.
+/// A change in the selection, as the control tells it.
 struct Change {
     range: Range<u32>,
     new: u32,
@@ -43,16 +43,16 @@ struct Change {
 }
 
 /// # Safety
-/// `l` precisa ser o endereço que veio em um WM_NOTIFY da lista.
+/// `l` must be the address that came in a WM_NOTIFY of the list.
 unsafe fn told(list: HWND, l: LPARAM) -> Option<Change> {
-    // SAFETY: o código do aviso diz qual é a estrutura inteira.
+    // SAFETY: the code of the notice says what the whole structure is.
     unsafe {
         match (*(l as *const NMHDR)).code {
             LVN_ITEMCHANGED => {
                 let change = &*(l as *const NMLISTVIEW);
                 let range = match u32::try_from(change.iItem) {
                     Ok(at) => at..at + 1,
-                    // Menos um quer dizer todos.
+                    // Minus one means all.
                     Err(_) => 0..count(list, LVM_GETITEMCOUNT),
                 };
                 Some(Change {
@@ -83,7 +83,7 @@ fn next(list: HWND, after: Option<u32>, what: u32) -> Option<u32> {
     u32::try_from(send(list, LVM_GETNEXTITEM, after, what as isize)).ok()
 }
 
-/// O que está escolhido no controle. `known` é o que os avisos dele contaram, e só é conferido pela quantidade: perguntar item por item com a lista toda escolhida demoraria.
+/// What is selected in the control. `known` is what its notices told, and it is only checked by the amount: asking item by item with the whole list selected would take long.
 fn read(list: HWND, known: &Chosen) -> Selection {
     let (many, total) = (
         count(list, LVM_GETSELECTEDCOUNT),
@@ -120,7 +120,7 @@ fn set_state(list: HWND, at: usize, state: u32, mask: u32) {
     send(list, LVM_SETITEMSTATE, at, (&raw const item) as isize);
 }
 
-/// Deixa no controle a escolha `wanted`, mexendo só no que difere de `now`.
+/// Leaves the `wanted` selection in the control, touching only what differs from `now`.
 fn mark(list: HWND, now: &Chosen, wanted: &Selection) {
     let total = count(list, LVM_GETITEMCOUNT);
     let mut now = now.clone();
@@ -131,14 +131,14 @@ fn mark(list: HWND, now: &Chosen, wanted: &Selection) {
         }
     };
     let from_nothing = || {
-        // Posição -1 vale para todos os itens.
+        // Position -1 applies to all items.
         set_state(list, usize::MAX, 0, LVIS_SELECTED);
         each(&wanted.items, LVIS_SELECTED);
     };
     let (off, on) = (now.without(&wanted.items), wanted.items.without(&now));
     let missing = Chosen::from(0..total).without(&wanted.items);
     if missing.len() < on.len() {
-        // Inverter com um item escolhido deixa quase todos, e marcar um por um travaria a janela.
+        // Inverting with one item selected leaves almost all of them, and marking them one by one would freeze the window.
         set_state(list, usize::MAX, LVIS_SELECTED, LVIS_SELECTED);
         each(&missing, 0);
     } else if off == now {
@@ -160,7 +160,7 @@ fn mark(list: HWND, now: &Chosen, wanted: &Selection) {
     send(list, LVM_SETSELECTIONMARK, 0, anchor);
 }
 
-/// O que perguntar antes de mexer em muita coisa de uma vez: título, explicação e botão.
+/// What to ask before touching a lot of things at once: title, explanation and button.
 fn doubt(action: Action, rows: &[Row]) -> Option<(String, String, String)> {
     let (t, local) = (text(), Local::current());
     let title = |title: &str, many: usize| title.replace('*', &local.count(many as u64));
@@ -182,7 +182,7 @@ fn doubt(action: Action, rows: &[Row]) -> Option<(String, String, String)> {
             t.link_many_body.to_owned(),
             t.link_go.to_owned(),
         )),
-        // Um só vai direto, como no Explorer. Com vários, parte deles pode nem estar na tela.
+        // A single one goes straight through, as in Explorer. With several, some of them may not even be on screen.
         Action::Delete if rows.len() > 1 => {
             let mut names: Vec<String> = rows.iter().take(NAMES).map(short_name).collect();
             if rows.len() > NAMES {
@@ -210,15 +210,15 @@ fn short_name(row: &Row) -> String {
 }
 
 impl App {
-    /// Um aviso da lista sobre o que está escolhido.
+    /// A notice from the list about what is selected.
     ///
     /// # Safety
-    /// `l` precisa ser o endereço que veio em um WM_NOTIFY da lista.
+    /// `l` must be the address that came in a WM_NOTIFY of the list.
     pub unsafe fn choice_changed(&self, l: LPARAM) {
         if self.applying.get() {
             return;
         }
-        // SAFETY: a garantia é de quem chama.
+        // SAFETY: the guarantee comes from the caller.
         let Some(change) = (unsafe { told(self.list, l) }) else {
             return;
         };
@@ -227,14 +227,14 @@ impl App {
             let is_on = change.new & LVIS_SELECTED != 0;
             self.selection.borrow_mut().items.set(change.range, is_on);
         }
-        // Um clique com Shift chega em vários avisos, e o serviço só precisa saber do resultado.
+        // A click with Shift arrives in several notices, and the service only needs to know the result.
         if changed & (LVIS_SELECTED | LVIS_FOCUSED) != 0 && !self.unsettled.replace(true) {
-            // SAFETY: a janela é nossa.
+            // SAFETY: the window is ours.
             unsafe { PostMessageW(self.window, super::SETTLE, 0, 0) };
         }
     }
 
-    /// Fecha a conta do que a pessoa acabou de escolher e avisa o serviço.
+    /// Closes the count of what the user has just selected and tells the service.
     pub fn settle(&self) {
         if !self.unsettled.replace(false) {
             return;
@@ -259,7 +259,7 @@ impl App {
             .set(self.client.choose(view.serial, view.list, selection));
     }
 
-    /// O item escolhido, se for um só, mesmo que esteja longe do pedaço da lista que a tela mostra.
+    /// The selected item, if there is only one, even if it is far from the piece of the list the screen shows.
     fn only_in(&self, selection: &Selection) -> Option<(u32, Row)> {
         let at = selection.items.only()?;
         if self.view.borrow().row(at).is_none() {
@@ -275,7 +275,7 @@ impl App {
         self.selection.replace(wanted.clone());
     }
 
-    /// Escolhe um item, ou nenhum.
+    /// Selects one item, or none.
     pub fn select(&self, at: Option<u32>) {
         self.mark(&Selection {
             items: at.map_or(Chosen::default(), |at| Chosen::from(at..at + 1)),
@@ -286,7 +286,7 @@ impl App {
         self.settle();
     }
 
-    /// Põe de volta uma escolha que ainda vale nesta lista.
+    /// Puts back a selection that still applies to this list.
     pub fn choose(&self, wanted: &Selection) {
         self.mark(wanted);
         self.unsettled.set(true);
@@ -301,11 +301,11 @@ impl App {
         self.reselect(|all, now| all.without(now));
     }
 
-    /// Troca a escolha pela que `pick` tirar da lista inteira e do que está escolhido agora.
+    /// Replaces the selection with the one `pick` takes from the whole list and from what is selected now.
     fn reselect(&self, pick: impl FnOnce(Chosen, &Chosen) -> Chosen) {
         self.settle();
         let total = self.view.borrow().total;
-        // Com uma busca a caminho, o que está na tela ainda é da anterior.
+        // With a search on its way, what is on screen still belongs to the previous one.
         if total == 0 || self.view.borrow().serial != self.serial.get() {
             return;
         }
@@ -320,7 +320,7 @@ impl App {
         self.settle();
     }
 
-    /// Outra busca começa sem nada escolhido.
+    /// Another search starts with nothing selected.
     pub fn forget_choice(&self) {
         self.mark(&Selection::default());
         self.only.replace(None);
@@ -329,7 +329,7 @@ impl App {
         self.picked.set(false);
     }
 
-    /// Se a lista nova chegou antes de o serviço saber da última escolha. Trocar agora perderia o que a pessoa marcou, e a resposta certa já está a caminho.
+    /// Whether the new list arrived before the service knew about the last selection. Switching now would lose what the user marked, and the right answer is already on its way.
     pub fn is_early(&self, view: &View) -> bool {
         view.status == Status::Ready
             && view.list != self.view.borrow().list
@@ -337,7 +337,7 @@ impl App {
             && !self.selection.borrow().items.is_empty()
     }
 
-    /// A lista é outra: põe a escolha nas posições novas.
+    /// The list is another one: puts the selection in the new positions.
     pub fn follow_choice(&self, view: &View) {
         let is_ready = view.status == Status::Ready;
         let is_told = is_ready && view.revision == self.revision.get();
@@ -347,7 +347,7 @@ impl App {
             Selection::default()
         };
         if is_ready && wanted.items.is_empty() {
-            // O serviço reiniciou, ou o arquivo foi trocado por outro com o mesmo nome, como faz um editor ao salvar.
+            // The service restarted, or the file was replaced by another with the same name, as an editor does when saving.
             let lost = self.only.borrow().clone();
             if let Some(now) = lost.and_then(|(at, row)| view.find(at, &row)) {
                 return self.select(Some(now));
@@ -361,7 +361,7 @@ impl App {
                 && self.renamed.get()
                 && old.name != now.name
             {
-                // Na ordem por nome, o nome novo pode ter levado o item para bem longe da tela.
+                // In name order, the new name may have taken the item far from the screen.
                 self.renamed.set(false);
                 send(self.list, LVM_ENSUREVISIBLE, at as usize, 0);
             }
@@ -369,7 +369,7 @@ impl App {
         }
     }
 
-    /// Os itens escolhidos, inteiros. Os que sumiram do disco ficam de fora.
+    /// The selected items, whole. The ones that vanished from the disk are left out.
     pub fn chosen_rows(&self) -> Result<Vec<Row>, Trouble> {
         let items = self.selection.borrow().items.clone();
         if let Some((at, row)) = &*self.only.borrow()
@@ -381,7 +381,7 @@ impl App {
             return Err(Trouble::TooMany);
         }
         let list = self.view.borrow().list;
-        // Quase sempre a resposta vem antes de dar tempo de ver o cursor mudar.
+        // The answer almost always comes before there is time to see the cursor change.
         if let Some(rows) = self.client.take(list, &items, PATIENCE) {
             return if rows.is_empty() {
                 Err(Trouble::Gone)
@@ -389,7 +389,7 @@ impl App {
                 Ok(rows)
             };
         }
-        // SAFETY: as chamadas só trocam o cursor.
+        // SAFETY: the calls only change the cursor.
         let rows = unsafe {
             let arrow = SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_WAIT));
             let rows = self.client.take(list, &items, WAIT);
@@ -409,7 +409,7 @@ impl App {
         }
     }
 
-    /// Pergunta antes, se for muita coisa. Devolve se é para seguir.
+    /// Asks first, if it is a lot. Returns whether to go on.
     pub fn is_sure(&self, action: Action, rows: &[Row]) -> bool {
         let Some((title, body, go)) = doubt(action, rows) else {
             return true;
@@ -440,7 +440,7 @@ pub mod tests {
     }
 
     unsafe extern "system" fn parent(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-        // SAFETY: os avisos vêm da lista criada pelo teste.
+        // SAFETY: the notices come from the list created by the test.
         unsafe {
             if message == WM_NOTIFY
                 && let Some(change) = told((*(l as *const NMHDR)).hwndFrom, l)
@@ -453,9 +453,9 @@ pub mod tests {
         }
     }
 
-    /// Uma lista de verdade, numa janela que ninguém vê.
+    /// A real list, in a window no one sees.
     pub fn list() -> HWND {
-        // SAFETY: chamadas comuns da interface do Windows, todas na thread do teste.
+        // SAFETY: ordinary calls of the Windows interface, all on the test's thread.
         unsafe {
             let controls = INITCOMMONCONTROLSEX {
                 dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -530,21 +530,21 @@ pub mod tests {
         for (key, is_held) in [(VK_CONTROL, ctrl), (VK_SHIFT, shift)] {
             keys[key as usize] = if is_held { 0x80 } else { 0 };
         }
-        // SAFETY: a tabela tem os 256 lugares, e só vale para a thread do teste.
+        // SAFETY: the table has the 256 slots, and only applies to the test's thread.
         unsafe { SetKeyboardState(keys.as_ptr()) };
     }
 
-    /// Tudo depende de os avisos do controle contarem a história inteira, então aqui ele é usado com teclas e cliques de verdade.
+    /// Everything depends on the control's notices telling the whole story, so here it is used with real keys and clicks.
     #[test]
-    fn avisos_da_lista_dizem_o_que_esta_escolhido() {
+    fn list_notices_say_what_is_selected() {
         use_at_random(list());
     }
 
     #[test]
-    fn avisos_da_grade_dizem_o_que_esta_escolhido() {
+    fn grid_notices_say_what_is_selected() {
         let list = list();
         send(list, LVM_SETVIEW, LV_VIEW_ICON as usize, 0);
-        // SAFETY: a lista fica com a imagem até o fim do teste.
+        // SAFETY: the list keeps the image until the end of the test.
         let blank = unsafe { ImageList_Create(60, 60, ILC_COLOR, 1, 0) };
         send(list, LVM_SETIMAGELIST, LVSIL_NORMAL as usize, blank);
         send(list, LVM_SETICONSPACING, 0, 90 << 16 | 76);
@@ -570,21 +570,21 @@ pub mod tests {
                 4..6 => {
                     let place = (30 + random(240) as isize) << 16 | (20 + random(300) as isize);
                     let held = if ctrl { 8 } else { 0 } | if shift { 4 } else { 0 };
-                    // O controle espera o botão subir antes de devolver a chamada.
-                    // SAFETY: a janela é do teste.
+                    // The control waits for the button to come up before returning the call.
+                    // SAFETY: the window belongs to the test.
                     unsafe { PostMessageW(list, WM_LBUTTONUP, held, place) };
                     send(list, WM_LBUTTONDOWN, held | 1, place);
                 }
                 _ => set_state(list, usize::MAX, random(2) * LVIS_SELECTED, LVIS_SELECTED),
             }
-            // SAFETY: a mensagem só é preenchida e usada aqui.
+            // SAFETY: the message is only filled in and used here.
             unsafe {
                 let mut message = MSG::default();
                 while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                     DispatchMessageW(&message);
                 }
             }
-            let context = format!("passo {turn}, tipo {what}, ctrl {ctrl}, shift {shift}");
+            let context = format!("step {turn}, kind {what}, ctrl {ctrl}, shift {shift}");
             let real = shown(list);
             most = most.max(if real.len() < TOTAL as usize {
                 real.len()
@@ -598,12 +598,12 @@ pub mod tests {
                 "{context}"
             );
         }
-        assert!(most > 10, "o teste só chegou a escolher {most} itens");
+        assert!(most > 10, "the test only got to select {most} items");
         hold(false, false);
     }
 
     #[test]
-    fn escolha_vai_para_o_controle_do_jeito_que_foi_pedida() {
+    fn selection_reaches_the_control_as_requested() {
         let list = list();
         let mut random = dice(9);
         let mut now = Chosen::default();
@@ -640,7 +640,7 @@ pub mod tests {
     }
 
     #[test]
-    fn so_pergunta_quando_e_muita_coisa() {
+    fn only_asks_when_it_is_a_lot() {
         let few: Vec<Row> = (0..3)
             .map(|i| file(r"C:\a", &format!("{i}.txt"), 512))
             .collect();
@@ -648,7 +648,7 @@ pub mod tests {
         assert_eq!(doubt(Action::Open, &few), None);
         assert_eq!(doubt(Action::Reveal, &few), None);
         assert_eq!(doubt(Action::Copy, &many), None);
-        // Quem apaga de vez já ouve a pergunta do Explorer.
+        // Whoever deletes for good already hears Explorer's question.
         assert_eq!(doubt(Action::Erase, &many), None);
         assert_eq!(doubt(Action::Delete, &few[..1]), None);
         assert!(doubt(Action::Open, &many).unwrap().0.contains("16"));
@@ -666,7 +666,7 @@ pub mod tests {
     }
 
     #[test]
-    fn nome_comprido_e_cortado_na_pergunta() {
+    fn long_name_is_cut_in_the_question() {
         assert_eq!(short_name(&file("", "ação.txt", 0)), "ação.txt");
         let long = short_name(&file("", &"é".repeat(100), 0));
         assert_eq!(long.chars().count(), 48);

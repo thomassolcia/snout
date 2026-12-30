@@ -1,20 +1,20 @@
-//! O que a câmera grava numa foto: o EXIF, que por dentro é um TIFF pequeno, e o XMP, em que os programas de fotos guardam as marcas e as estrelas.
+//! What the camera records in a photo: the EXIF, which inside is a small TIFF, and the XMP, where photo programs keep tags and stars.
 
 use super::*;
 use crate::calendar::{Clock, ticks_of};
 
-/// Os números de um TIFF, que podem estar em qualquer das duas ordens. `get` traz um pedaço dele, porque a tabela pode estar no fim de um arquivo enorme.
+/// The numbers of a TIFF, which may be in either byte order. `get` brings a piece of it, because the table may be at the end of a huge file.
 pub struct Tiff<'a> {
     get: &'a mut dyn FnMut(usize, usize) -> Option<Vec<u8>>,
     is_big: bool,
 }
 
-/// Uma linha da tabela de um TIFF.
+/// A line of a TIFF's table.
 pub struct Entry {
     pub tag: u16,
     kind: u16,
     count: usize,
-    /// Os valores, se couberem em quatro bytes, ou onde eles estão.
+    /// The values, if they fit in four bytes, or where they are.
     held: Vec<u8>,
 }
 
@@ -27,7 +27,7 @@ fn long(raw: &[u8], at: usize, is_big: bool) -> Option<u32> {
 }
 
 impl<'a> Tiff<'a> {
-    /// Também diz onde está a primeira tabela.
+    /// Also says where the first table is.
     pub fn new(get: &'a mut dyn FnMut(usize, usize) -> Option<Vec<u8>>) -> Option<(Self, usize)> {
         let head = get(0, 8)?;
         let is_big = match head.get(..2)? {
@@ -39,7 +39,7 @@ impl<'a> Tiff<'a> {
         Some((Self { get, is_big }, first))
     }
 
-    /// As linhas da tabela que começa aqui, e onde está a seguinte.
+    /// The lines of the table that starts here, and where the next one is.
     pub fn table(&mut self, at: usize) -> Option<(Vec<Entry>, usize)> {
         let count = usize::from(short(&(self.get)(at, 2)?, 0, self.is_big)?);
         let raw = (self.get)(at + 2, count * 12)?;
@@ -95,7 +95,7 @@ impl<'a> Tiff<'a> {
 
     fn text(&mut self, entry: &Entry) -> String {
         let raw = self.bytes(entry).unwrap_or_default();
-        // O que o Windows põe nas fotos vem com dois bytes em cada letra.
+        // What Windows puts in photos comes with two bytes per character.
         if (0x9C9B..=0x9C9F).contains(&entry.tag) {
             let units = raw
                 .as_chunks()
@@ -108,7 +108,7 @@ impl<'a> Tiff<'a> {
     }
 }
 
-/// `2024:06:15 10:30:00`, na hora do lugar em que a foto foi tirada. Sem saber que lugar era, vale a hora deste computador, como no Windows.
+/// `2024:06:15 10:30:00`, in the local time of where the photo was taken. Without knowing what place that was, this computer's time applies, as on Windows.
 fn taken(text: &str) -> Option<Value> {
     let mut parts = text.split(|c: char| !c.is_ascii_digit());
     let mut clock: Clock = Default::default();
@@ -119,7 +119,7 @@ fn taken(text: &str) -> Option<Value> {
     seconds.checked_sub(crate::build::EPOCH).map(Value::Date)
 }
 
-/// Lê um TIFF inteiro, que é o que há no EXIF de uma foto.
+/// Reads a whole TIFF, which is what there is in a photo's EXIF.
 pub fn read(raw: &[u8], tags: &mut Tags) -> Option<()> {
     let mut get = |at: usize, count: usize| Some(raw.get(at..at.checked_add(count)?)?.to_vec());
     let (mut tiff, first) = Tiff::new(&mut get)?;
@@ -128,9 +128,9 @@ pub fn read(raw: &[u8], tags: &mut Tags) -> Option<()> {
     Some(())
 }
 
-/// O que há numa das tabelas e na que ela aponta com os dados da câmera.
+/// What is in one of the tables and in the one it points to with the camera data.
 pub fn table(tiff: &mut Tiff, entries: &[Entry], tags: &mut Tags) {
-    // Os textos do Windows são os que a pessoa escreveu, e valem mais do que os da câmera.
+    // The Windows texts are what the user wrote, and are worth more than the camera's.
     for entry in entries {
         let field = match entry.tag {
             0x9C9B => names::TITLE,
@@ -165,7 +165,7 @@ pub fn table(tiff: &mut Tiff, entries: &[Entry], tags: &mut Tags) {
             0x8769 => {
                 let at = tiff.number(entry) as usize;
                 if let Some((mut inner, _)) = tiff.table(at) {
-                    // Uma que apontasse para ela mesma daria voltas sem fim.
+                    // One that pointed to itself would go around in circles forever.
                     inner.retain(|entry| entry.tag != 0x8769);
                     table(tiff, &inner, tags);
                 }
@@ -175,7 +175,7 @@ pub fn table(tiff: &mut Tiff, entries: &[Entry], tags: &mut Tags) {
     }
 }
 
-/// O que os programas de fotos guardam em XML. Aqui estão as marcas e as estrelas do digiKam, do darktable e do Lightroom.
+/// What photo programs store as XML. The tags and stars of digiKam, darktable and Lightroom are here.
 pub fn xmp(raw: &[u8], tags: &mut Tags) {
     let xml = String::from_utf8_lossy(raw);
     for (name, field) in [
@@ -209,7 +209,7 @@ pub mod tests {
     use super::super::tests::{number, text};
     use super::*;
 
-    /// Um EXIF com estas linhas: o número, o tipo, quantos e o valor.
+    /// An EXIF with these lines: the number, the type, how many and the value.
     pub fn exif(is_big: bool, lines: &[(u16, u16, u32, Vec<u8>)]) -> Vec<u8> {
         let short = |n: u16| {
             if is_big {
@@ -254,7 +254,7 @@ pub mod tests {
     }
 
     #[test]
-    fn camera_diz_como_a_foto_foi_tirada() {
+    fn camera_says_how_the_photo_was_taken() {
         for is_big in [true, false] {
             let long = |n: u32| {
                 if is_big {
@@ -297,7 +297,7 @@ pub mod tests {
     }
 
     #[test]
-    fn marcas_e_estrelas_vem_do_xmp() {
+    fn tags_and_stars_come_from_xmp() {
         let raw = br#"<rdf:Description xmp:Rating="4"><dc:subject><rdf:Bag><rdf:li>praia</rdf:li><rdf:li>f&#xE9;rias &amp; sol</rdf:li></rdf:Bag></dc:subject><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Mar</rdf:li></rdf:Alt></dc:title>"#;
         let mut tags = Tags::default();
         xmp(raw, &mut tags);

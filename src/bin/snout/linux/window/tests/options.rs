@@ -1,4 +1,4 @@
-//! As Opções: o que cada parte mostra, o que as teclas fazem e a volta de uma tela aberta por ela.
+//! The Options: what each part shows, what the keys do and the return from a dialog opened by it.
 
 use super::super::super::form::{Form, Sheets};
 use super::super::super::panel::Place;
@@ -28,7 +28,7 @@ fn pointed(stage: &Stage) -> Place {
     panel.kind(panel.pointed()).unwrap()
 }
 
-/// Leva o teclado, por Tab, até onde este comando está.
+/// Takes the keyboard, by Tab, to where this command is.
 fn go(stage: &mut Stage, command: Command) {
     let at = sheets(stage).commands.iter().position(|c| *c == command);
     let at = at.unwrap();
@@ -38,7 +38,7 @@ fn go(stage: &mut Stage, command: Command) {
         }
         stage.key(key::TAB);
     }
-    panic!("{command:?} não está nesta parte");
+    panic!("{command:?} is not in this part");
 }
 
 fn is_on(stage: &Stage, command: Command) -> bool {
@@ -47,7 +47,7 @@ fn is_on(stage: &Stage, command: Command) -> bool {
 }
 
 #[test]
-fn setas_trocam_de_parte_e_o_tab_so_para_na_que_esta_a_mostra() {
+fn arrows_switch_parts_and_tab_only_stops_in_the_shown_one() {
     let mut stage = open("opcoes-partes");
     let count = sheets(&stage).all.len();
     assert_eq!(pointed(&stage), Place::Section(0));
@@ -57,10 +57,10 @@ fn setas_trocam_de_parte_e_o_tab_so_para_na_que_esta_a_mostra() {
         stage.draw();
         assert_eq!(sheets(&stage).at, at);
         assert_eq!(pointed(&stage), Place::Section(at));
-        // A tela não muda de tamanho de uma parte para a outra.
+        // The dialog doesn't change size from one part to another.
         assert_eq!(stage.window.panel.as_ref().unwrap().area, area);
     }
-    // Na última não há para onde ir.
+    // On the last one there is nowhere to go.
     stage.key(key::DOWN);
     assert_eq!(sheets(&stage).at, count - 1);
     stage.key(key::TAB);
@@ -70,7 +70,7 @@ fn setas_trocam_de_parte_e_o_tab_so_para_na_que_esta_a_mostra() {
 }
 
 #[test]
-fn guardar_no_icone_fica_apagado_sem_o_icone() {
+fn close_to_tray_is_grayed_out_without_the_icon() {
     let command = Command::Taste(Taste::CloseToIcon);
     let mut stage = open("opcoes-icone");
     let at = |stage: &Stage| {
@@ -97,7 +97,7 @@ fn guardar_no_icone_fica_apagado_sem_o_icone() {
 }
 
 #[test]
-fn caixa_vale_na_hora_e_a_tela_continua_aberta() {
+fn checkbox_applies_at_once_and_the_dialog_stays_open() {
     let mut stage = open("opcoes-caixas");
     stage.window.answer(Answer::Section(2));
     for command in [Taste::Stripes, Taste::OneClick].map(Command::Taste) {
@@ -108,7 +108,7 @@ fn caixa_vale_na_hora_e_a_tela_continua_aberta() {
     }
     let kept = Tastes::load(&stage.window.home);
     assert!(kept.has(Taste::Stripes) && kept.has(Taste::OneClick));
-    // O Enter faz o mesmo que o espaço.
+    // Enter does the same as space.
     stage.key(key::ENTER);
     assert!(!is_on(&stage, Command::Taste(Taste::OneClick)));
     stage.key(key::ESC);
@@ -116,12 +116,12 @@ fn caixa_vale_na_hora_e_a_tela_continua_aberta() {
 }
 
 #[test]
-fn bolinhas_trocam_pelas_setas_sem_sair_da_escolha() {
+fn radio_buttons_switch_with_arrows_without_leaving_group() {
     let mut stage = open("opcoes-bolinhas");
     stage.window.answer(Answer::Section(2));
     let units = |stage: &Stage| stage.window.tastes.units;
     go(&mut stage, Command::Units(Units::Automatic));
-    // Antes da primeira não há outra.
+    // Before the first there is no other.
     stage.key(key::LEFT);
     assert_eq!(units(&stage), Units::Automatic);
     for expected in [Units::Bytes, Units::Kilo, Units::Mega, Units::Mega] {
@@ -129,7 +129,7 @@ fn bolinhas_trocam_pelas_setas_sem_sair_da_escolha() {
         assert_eq!(units(&stage), expected);
         assert!(is_on(&stage, Command::Units(expected)));
     }
-    // O Tab sai da escolha de uma vez, e a volta para na que vale.
+    // Tab leaves the choice at once, and coming back stops on the one in effect.
     stage.key(key::TAB);
     assert!(matches!(pointed(&stage), Place::Check(_)));
     stage.with(key::SHIFT, key::TAB);
@@ -142,7 +142,7 @@ fn bolinhas_trocam_pelas_setas_sem_sair_da_escolha() {
 }
 
 #[test]
-fn tela_aberta_por_ela_volta_para_ela_com_o_que_mudou() {
+fn dialog_opened_by_it_returns_to_it_with_what_changed() {
     let t = text();
     let mut stage = open("opcoes-volta");
     for command in [Command::HotKey, Command::Shortcuts, Command::Without] {
@@ -152,7 +152,7 @@ fn tela_aberta_por_ela_volta_para_ela_com_o_que_mudou() {
         stage.key(key::ESC);
         assert_eq!(form(&stage).title, t.options_title, "{command:?}");
     }
-    // Um aviso por cima dela também devolve o lugar.
+    // A message box on top of it also gives the place back.
     stage.window.tell("Título", "Texto");
     stage.key(key::ENTER);
     assert_eq!(form(&stage).title, t.options_title);
@@ -161,7 +161,7 @@ fn tela_aberta_por_ela_volta_para_ela_com_o_que_mudou() {
 }
 
 #[test]
-fn o_que_muda_por_fora_acerta_a_tela_aberta() {
+fn outside_changes_update_the_open_dialog() {
     let mut stage = open("opcoes-fora");
     assert!(!is_on(&stage, Command::OnTop));
     stage.hear(News::Top(true));
@@ -176,7 +176,7 @@ fn o_que_muda_por_fora_acerta_a_tela_aberta() {
 }
 
 #[test]
-fn numa_janela_pequena_tudo_cabe_na_largura_e_o_resto_rola() {
+fn in_a_small_window_all_fits_the_width_and_the_rest_scrolls() {
     let mut stage = open("opcoes-pequena");
     let (w, h) = LEAST_SIZE;
     stage.hear(News::Size(0, w, h));
@@ -189,7 +189,7 @@ fn numa_janela_pequena_tudo_cabe_na_largura_e_o_resto_rola() {
             assert!(area.x >= panel.area.x && area.right() <= panel.area.right());
         }
     }
-    // O Tab rola até o que está fora da vista.
+    // Tab scrolls to what is out of view.
     stage.window.answer(Answer::Section(0));
     go(&mut stage, Command::Taste(Taste::Icon));
     let panel = stage.window.panel.as_ref().unwrap();
@@ -199,7 +199,7 @@ fn numa_janela_pequena_tudo_cabe_na_largura_e_o_resto_rola() {
 }
 
 #[test]
-fn quem_ouve_sabe_a_parte_a_escolha_e_o_que_ha_atras_de_um_botao() {
+fn listener_knows_the_part_the_choice_and_behind_a_button() {
     let t = text();
     let mut stage = open("opcoes-ouvida");
     stage.key(key::DOWN);

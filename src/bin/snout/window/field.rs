@@ -1,6 +1,6 @@
-//! A dica do campo de busca vazio.
+//! The hint of the empty search field.
 //!
-//! O campo do Windows tem a dele, mas de um cinza fixo que some no tema escuro. O resto continua com ele: o teclado, o cursor, a área de transferência e os leitores de tela.
+//! The Windows field has its own, but in a fixed gray that disappears in the dark theme. The rest stays with it: the keyboard, the caret, the clipboard and the screen readers.
 
 use super::client_area;
 use snout::design::{THICK, dpi_of};
@@ -32,9 +32,9 @@ impl Field {
         }
     }
 
-    /// Passa a cuidar deste campo, até ele deixar de existir. Uma vez só por campo.
+    /// Starts taking care of this field, until it ceases to exist. Only once per field.
     pub fn follow(self: &Rc<Self>, edit: HWND) {
-        // SAFETY: o campo é nosso. A cópia guardada nele o mantém vivo, e é solta quando o Windows avisa que o campo acabou.
+        // SAFETY: the field is ours. The copy stored in it keeps it alive, and is let go when Windows says the field is finished.
         unsafe {
             let held = Rc::into_raw(self.clone());
             if SetWindowSubclass(edit, Some(procedure), OURS, held as usize) == 0 {
@@ -47,7 +47,7 @@ impl Field {
         self.look.set(Some((font, palette)));
     }
 
-    /// O campo pediu as cores, e é isso que ele faz sempre que vai se desenhar. Num clique ele se desenha na hora, sem o WM_PAINT, e cobre a dica.
+    /// The field asked for the colors, and that is what it does every time it is going to draw itself. On a click it draws itself right away, without the WM_PAINT, and covers the hint.
     pub fn covered(&self) {
         self.is_covered.set(true);
     }
@@ -56,12 +56,12 @@ impl Field {
         let Some((font, palette)) = self.look.get() else {
             return;
         };
-        // SAFETY: a folha é devolvida aqui, com a letra que tinha.
+        // SAFETY: the device context is released here, with the font it had.
         unsafe {
             if GetWindowTextLengthW(edit) > 0 {
                 return;
             }
-            // Sem esconder o cursor, o desenho passaria por cima dele.
+            // Without hiding the caret, the drawing would go over it.
             HideCaret(edit);
             let dc = GetDC(edit);
             let old = SelectObject(dc, font);
@@ -79,29 +79,29 @@ impl Field {
         };
         let all = client_area(edit);
         let mut area = all;
-        // SAFETY: a largura do cursor vai para uma variável do tamanho que o Windows espera.
+        // SAFETY: the width of the caret goes into a variable of the size Windows expects.
         unsafe {
-            // A pessoa pode ter pedido ao Windows um cursor mais largo.
+            // The user may have asked Windows for a wider caret.
             let mut caret = 1_u32;
             SystemParametersInfoW(SPI_GETCARETWIDTH, 0, (&raw mut caret).cast(), 0);
             area.left += caret as i32 + THICK * dpi_of(edit) as i32 / 96;
         }
-        // Nem sempre o campo apaga o fundo antes, e a dica escrita sobre ela mesma engrossa.
+        // The field does not always erase the background first, and the hint written over itself gets thicker.
         paint::fill(dc, &all, palette.field);
         paint::text(dc, &area, &self.hint, &[], ink);
     }
 }
 
-/// Tira a folga que o Windows põe dos lados do texto. Vem depois de o campo receber a letra, porque é com ela que a folga muda.
+/// Removes the padding Windows puts on the sides of the text. It comes after the field gets the font, because the padding changes with it.
 pub fn flatten(edit: HWND) {
     let sides = EC_LEFTMARGIN | EC_RIGHTMARGIN;
-    // SAFETY: o campo é nosso, e a mensagem não leva endereço.
+    // SAFETY: the field is ours, and the message carries no address.
     unsafe { SendMessageW(edit, EM_SETMARGINS, sides as usize, 0) };
 }
 
-/// A altura de uma linha, com a letra que o campo está usando.
+/// The height of a line, with the font the field is using.
 pub fn line(edit: HWND) -> i32 {
-    // SAFETY: a folha é devolvida aqui, com a letra que tinha. A do campo é de quem a deu a ele.
+    // SAFETY: the device context is released here, with the font it had. The field's font belongs to whoever gave it to it.
     unsafe {
         let dc = GetDC(edit);
         let old = SelectObject(dc, SendMessageW(edit, WM_GETFONT, 0, 0) as HFONT);
@@ -120,7 +120,7 @@ unsafe extern "system" fn procedure(
     _: usize,
     field: usize,
 ) -> LRESULT {
-    // SAFETY: `field` é a cópia que `follow` guardou, e ela só é solta aqui, no último aviso que o campo recebe.
+    // SAFETY: `field` is the copy `follow` stored, and it is only let go here, on the last notice the field receives.
     unsafe {
         let field = field as *const Field;
         if message == WM_NCDESTROY {
@@ -130,7 +130,7 @@ unsafe extern "system" fn procedure(
         }
         let result = DefSubclassProc(edit, message, w, l);
         if message == WM_ERASEBKGND {
-            // É só o começo de um WM_PAINT, e o nosso desenho espera por ele.
+            // It is only the start of a WM_PAINT, and our drawing waits for it.
             return result;
         }
         let field = &*field;
@@ -160,20 +160,20 @@ pub mod tests {
     pub const WIDE: i32 = 300;
     const LINE: i32 = ES_AUTOHSCROLL;
     const LINES: i32 = ES_MULTILINE | ES_CENTER | ES_AUTOVSCROLL;
-    /// O campo em que o painel mostra um arquivo de texto.
+    /// The field in which the pane shows a text file.
     const PAGE: i32 = ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL;
 
     thread_local! {
-        /// Os avisos depois dos quais o campo do Windows deixou o azul dele na tela.
+        /// The notices after which the Windows field left its blue on screen.
         static BLUE: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
     fn blue() -> u32 {
-        // SAFETY: a chamada só consulta uma cor.
+        // SAFETY: the call only queries a color.
         seen(unsafe { GetSysColor(COLOR_HIGHLIGHT) })
     }
 
-    /// Fica entre o campo do Windows e o que é nosso, e olha a tela antes de qualquer conserto.
+    /// Sits between the Windows field and what is ours, and looks at the screen before any fix.
     unsafe extern "system" fn spy(
         edit: HWND,
         message: u32,
@@ -182,7 +182,7 @@ pub mod tests {
         _: usize,
         _: usize,
     ) -> LRESULT {
-        // SAFETY: o campo é o do teste.
+        // SAFETY: the field is the test's.
         let result = unsafe { DefSubclassProc(edit, message, w, l) };
         let is_drawing = matches!(
             message,
@@ -194,13 +194,13 @@ pub mod tests {
         result
     }
 
-    /// A cor como ela sai na foto, com o vermelho na frente.
+    /// The color as it comes out in the picture, with red first.
     pub fn seen(color: COLORREF) -> u32 {
         color.swap_bytes() >> 8
     }
 
     unsafe extern "system" fn parent(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-        // SAFETY: o endereço guardado é o do campo do teste, que vive até o campo da janela acabar.
+        // SAFETY: the stored address is that of the test's field, which lives until the window's field ends.
         unsafe {
             let field = (GetWindowLongPtrW(window, GWLP_USERDATA) as *const Field).as_ref();
             match (message, field) {
@@ -220,11 +220,11 @@ pub mod tests {
         }
     }
 
-    /// Uma janela transparente que deixa o mouse passar, com um controle do tamanho dela.
+    /// A transparent window that lets the mouse through, with a control of its size.
     pub fn stage(control: PCWSTR, style: u32, tall: i32) -> HWND {
-        // SAFETY: os textos terminam em zero, e as janelas somem com a thread do teste.
+        // SAFETY: the texts end in zero, and the windows go away with the test's thread.
         unsafe {
-            // O programa de testes não leva o manifesto, e sem ele viria o campo antigo do Windows, que não se redesenha com o mouse.
+            // The test program does not carry the manifest, and without it we would get the old Windows field, which does not redraw itself with the mouse.
             let manifest = wide(concat!(env!("CARGO_MANIFEST_DIR"), r"\snout.manifest"));
             let context = ACTCTXW {
                 cbSize: size_of::<ACTCTXW>() as u32,
@@ -238,7 +238,7 @@ pub mod tests {
                 lpszClassName: w!("snout_dica"),
                 ..Default::default()
             };
-            // Os testes rodam no mesmo processo, e só o primeiro consegue.
+            // The tests run in the same process, and only the first one succeeds.
             RegisterClassW(&class);
             let make = |more, class, style, wide, tall, owner| {
                 let (none, name) = (std::ptr::null_mut(), std::ptr::null());
@@ -275,10 +275,10 @@ pub mod tests {
         }
     }
 
-    /// O mesmo campo do programa.
+    /// The same field as the program's.
     fn field(style: i32, tall: i32, hint: &str) -> HWND {
         let edit = stage(w!("EDIT"), style as u32, tall);
-        // SAFETY: os textos terminam em zero, e as janelas somem com a thread do teste.
+        // SAFETY: the texts end in zero, and the windows go away with the test's thread.
         unsafe {
             SetWindowSubclass(edit, Some(spy), 9, 0);
             let font = CreateFontW(-20, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, w!("Segoe UI"));
@@ -287,17 +287,17 @@ pub mod tests {
             field.dress(font, DARK);
             flatten(edit);
             field.follow(edit);
-            // O campo guarda a cópia dele, e só acaba junto com a janela.
+            // The field keeps its copy, and only ends along with the window.
             let window = GetParent(edit);
             SetWindowLongPtrW(window, GWLP_USERDATA, Rc::as_ptr(&field) as isize);
             edit
         }
     }
 
-    /// Atende o que estiver na fila, como a janela de verdade faz entre um aviso e outro.
+    /// Handles what is in the queue, as the real window does between one notice and another.
     pub fn pump() {
         let mut message = MSG::default();
-        // SAFETY: a estrutura só é preenchida, e as janelas são desta thread.
+        // SAFETY: the structure is only filled in, and the windows belong to this thread.
         unsafe {
             while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 DispatchMessageW(&message);
@@ -305,7 +305,7 @@ pub mod tests {
         }
     }
 
-    /// O que está na tela, sem o cursor, que pisca.
+    /// What is on screen, without the caret, which blinks.
     pub fn picture(edit: HWND) -> Vec<u32> {
         let area = client_area(edit);
         let mut info = BITMAPINFO::default();
@@ -315,7 +315,7 @@ pub mod tests {
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         let mut out = vec![0_u32; (area.right * area.bottom) as usize];
-        // SAFETY: tudo o que é criado aqui é apagado aqui, e o vetor tem o tamanho que a estrutura descreve.
+        // SAFETY: everything created here is deleted here, and the vector has the size the structure describes.
         unsafe {
             HideCaret(edit);
             let dc = GetDC(edit);
@@ -334,7 +334,7 @@ pub mod tests {
         out.iter().map(|pixel| pixel & 0x00FF_FFFF).collect()
     }
 
-    /// A primeira e a última coluna com alguma coisa escrita.
+    /// The first and the last column with something written.
     fn ends(picture: &[u32]) -> Option<(i32, i32)> {
         let used = |at: &usize| {
             let mut column = picture.iter().skip(*at).step_by(WIDE as usize);
@@ -346,11 +346,11 @@ pub mod tests {
     }
 
     #[test]
-    fn campo_que_acaba_solta_o_que_era_dele() {
+    fn field_that_ends_lets_go_of_what_was_its_own() {
         let field = Rc::new(Field::new(""));
         for _ in 0..3 {
             let (none, name) = (std::ptr::null_mut(), std::ptr::null());
-            // SAFETY: o campo é deste teste, e fica fora da tela.
+            // SAFETY: the field belongs to this test, and stays off screen.
             unsafe {
                 let on = HWND_MESSAGE;
                 let edit = CreateWindowExW(
@@ -375,18 +375,18 @@ pub mod tests {
         }
     }
     #[test]
-    fn dica_fica_ate_a_primeira_letra_e_nao_encosta_no_cursor() {
+    fn hint_stays_until_the_first_letter_and_clears_the_caret() {
         let edit = field(LINE, 30, "Buscar arquivos");
         let send = |message, w: usize, l: isize| {
-            // SAFETY: o campo é deste teste, e nenhuma destas mensagens leva endereço.
+            // SAFETY: the field belongs to this test, and none of these messages carries an address.
             unsafe { SendMessageW(edit, message, w, l) };
         };
         pump();
         let empty = picture(edit);
-        let (first, _) = ends(&empty).expect("sem dica");
+        let (first, _) = ends(&empty).expect("no hint");
         send(WM_SETFOCUS, 0, 0);
         let mut caret = POINT::default();
-        // SAFETY: a estrutura só é preenchida.
+        // SAFETY: the structure is only filled in.
         unsafe { GetCaretPos(&mut caret) };
         let middle = 15 << 16 | 60;
         let mut gone = Vec::new();
@@ -402,7 +402,7 @@ pub mod tests {
             ("selecionar tudo", EM_SETSEL, 0, -1),
             ("seta", WM_KEYDOWN, VK_LEFT as usize, 0),
             ("fim", WM_KEYDOWN, VK_END as usize, 0),
-            ("apagar o que não há", WM_CHAR, VK_BACK as usize, 0),
+            ("deleting what is not there", WM_CHAR, VK_BACK as usize, 0),
             ("perder o foco", WM_KILLFOCUS, 0, 0),
         ] {
             send(message, w, l);
@@ -414,23 +414,23 @@ pub mod tests {
         send(WM_SETFOCUS, 0, 0);
         send(WM_CHAR, 'i' as usize, 0);
         pump();
-        let (_, end) = ends(&picture(edit)).expect("a letra não apareceu");
-        assert!(end < 20, "a dica continuou atrás da letra, até {end}");
+        let (_, end) = ends(&picture(edit)).expect("the letter did not show");
+        assert!(end < 20, "the hint stayed behind the letter, up to {end}");
         send(WM_CHAR, VK_BACK as usize, 0);
         pump();
-        assert!(picture(edit) == empty, "a dica não voltou");
-        assert_eq!(gone, [""; 0], "a dica sumiu ou mudou");
-        // O cursor tem um ponto de largura, e precisa sobrar pelo menos outro antes da letra.
+        assert!(picture(edit) == empty, "the hint did not come back");
+        assert_eq!(gone, [""; 0], "the hint is gone or has changed");
+        // The caret is one pixel wide, and there must be at least one more left before the letter.
         assert!(
             first >= caret.x + 2,
-            "dica em {first}, cursor em {}",
+            "hint at {first}, caret at {}",
             caret.x
         );
     }
 
-    /// Escreve no campo, põe o cursor nele e marca de `start` a `end`.
+    /// Writes in the field, puts the caret in it and marks from `start` to `end`.
     fn choose(edit: HWND, text: &str, start: usize, end: isize) {
-        // SAFETY: o texto termina em zero, e o campo é deste teste.
+        // SAFETY: the text ends in zero, and the field belongs to this test.
         unsafe {
             SetWindowTextW(edit, wide(text).as_ptr());
             SendMessageW(edit, WM_SETFOCUS, 0, 0);
@@ -439,15 +439,15 @@ pub mod tests {
         pump();
     }
 
-    /// Onde uma letra começa. Vale também para as que a rolagem deixou de fora.
+    /// Where a letter starts. It also works for the ones scrolled out of view.
     fn place(edit: HWND, at: usize) -> POINT {
-        // SAFETY: num campo comum a mensagem só leva o número da letra.
+        // SAFETY: in an ordinary field the message only carries the number of the letter.
         super::super::unpacked(unsafe { SendMessageW(edit, EM_POSFROMCHAR, at, 0) })
     }
 
-    /// As colunas com a cor do trecho marcado. Falha se sobrou alguma coisa do azul do Windows.
+    /// The columns with the color of the marked stretch. Fails if anything of Windows's blue is left.
     fn chosen_columns(picture: &[u32]) -> Vec<i32> {
-        assert!(!picture.contains(&blue()), "ainda há azul");
+        assert!(!picture.contains(&blue()), "there is still blue");
         let is_ours = |at: &i32| {
             let mut column = picture.iter().skip(*at as usize).step_by(WIDE as usize);
             column.any(|pixel| *pixel == seen(DARK.select))
@@ -456,7 +456,7 @@ pub mod tests {
     }
 
     #[test]
-    fn trecho_marcado_tem_a_nossa_cor_e_as_letras_nao_andam() {
+    fn marked_stretch_has_our_color_and_letters_stay_put() {
         let edit = field(LINE, 30, "");
         choose(edit, "relatório de vendas", 0, 0);
         let plain = picture(edit);
@@ -467,7 +467,7 @@ pub mod tests {
         let (left, right) = (place(edit, 3).x, place(edit, 9).x);
         assert_eq!(columns.first(), Some(&left));
         assert_eq!(columns.last(), Some(&right));
-        // Onde havia fundo continua fundo, e onde havia letra continua letra.
+        // Where there was background there is still background, and where there was a letter there is still a letter.
         let tall = chosen_rows(&marked);
         for (at, (old, new)) in plain.iter().zip(&marked).enumerate() {
             let (x, y) = (at as i32 % WIDE, at as i32 / WIDE);
@@ -475,13 +475,13 @@ pub mod tests {
             let back = if is_inside { DARK.select } else { DARK.field };
             assert_eq!(*old == seen(DARK.field), *new == seen(back), "{x}, {y}");
         }
-        // SAFETY: o campo é deste teste.
+        // SAFETY: the field belongs to this test.
         unsafe { SendMessageW(edit, WM_KILLFOCUS, 0, 0) };
         pump();
         assert!(chosen_columns(&picture(edit)).is_empty());
     }
 
-    /// As linhas da foto em que há trecho marcado.
+    /// The rows of the picture in which there is a marked stretch.
     fn chosen_rows(picture: &[u32]) -> Range<i32> {
         let mut rows = picture.chunks(WIDE as usize);
         let is_ours = |row: &[u32]| row.contains(&seen(DARK.select));
@@ -490,14 +490,14 @@ pub mod tests {
     }
 
     #[test]
-    fn texto_rolado_marcado_inteiro_ocupa_o_campo_todo() {
+    fn scrolled_text_marked_whole_fills_the_whole_field() {
         let edit = field(LINE, 30, "");
         choose(edit, &"nome comprido ".repeat(9), 0, -1);
         assert_eq!(chosen_columns(&picture(edit)).len(), WIDE as usize);
     }
 
     #[test]
-    fn marcado_em_duas_linhas_nao_deixa_azul() {
+    fn marking_across_two_lines_leaves_no_blue() {
         let edit = field(LINES, 60, "");
         let name = "um nome bem comprido que não cabe numa linha só";
         choose(edit, name, 4, -1);
@@ -507,9 +507,9 @@ pub mod tests {
         assert!(rows.end - rows.start > 30, "{rows:?}");
     }
 
-    /// Cobrir o azul depois não basta: durante o arraste ele chega à tela a cada passo do mouse.
+    /// Covering the blue afterwards is not enough: during a drag it reaches the screen at each step of the mouse.
     #[test]
-    fn azul_nao_aparece_nem_por_um_instante() {
+    fn blue_does_not_show_even_for_an_instant() {
         let line = "uma frase comprida que ocupa o campo de ponta a ponta";
         let page = "Lista\r\n\tpão\tdois\r\nUma frase que não cabe numa linha só";
         for (name, style, tall, text) in [
@@ -522,7 +522,7 @@ pub mod tests {
             BLUE.take();
             let at = |x: i32| ((tall / 2) << 16 | x) as isize;
             let send = |message, w: u32, x| {
-                // SAFETY: o campo é deste teste, e nenhuma destas mensagens leva endereço.
+                // SAFETY: the field belongs to this test, and none of these messages carries an address.
                 unsafe { SendMessageW(edit, message, w as usize, at(x)) };
                 pump();
             };

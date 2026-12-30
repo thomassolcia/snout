@@ -1,6 +1,6 @@
-//! As colunas que a pessoa escolheu em "Mais colunas", e as que há para escolher.
+//! The columns the user chose in "More columns", and the ones there are to choose from.
 //!
-//! Ficam numa lista à parte das preferências da janela, que têm um tamanho fixo e são lidas também por versões que não conhecem estas.
+//! They are kept in a list apart from the window preferences, which have a fixed size and are also read by versions that do not know about these.
 
 use crate::lists::{self, tidy};
 use snout::fold::folded;
@@ -9,18 +9,18 @@ use snout::text::{Text, text};
 use std::io;
 
 const NAME: &str = "MoreColumns";
-/// Com mais do que isto a lista não caberia em tela nenhuma.
+/// With more than this the list would not fit on any screen.
 pub const MOST: usize = 16;
-/// Larguras em pixels de uma tela a 100%.
+/// Widths in pixels of a screen at 100%.
 pub const WIDE: i32 = 130;
 const LEAST: i32 = 40;
 const LARGEST: i32 = 4000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Extra {
-    /// O nome da propriedade no Windows, ou um dos nossos.
+    /// The name of the property in Windows, or one of ours.
     pub field: String,
-    /// O título que o Windows deu a ela. Perguntar de novo a cada abertura traria o sistema de propriedades para dentro da janela.
+    /// The title Windows gave it. Asking again on every launch would bring the property system into the window.
     label: String,
     pub width: i32,
 }
@@ -39,7 +39,7 @@ impl Extra {
     }
 }
 
-/// A coluna que ordena a lista, e se é da maior para a menor.
+/// The column that sorts the list, and whether it is from largest to smallest.
 pub type Order = Option<(String, bool)>;
 
 pub fn load(key: &str) -> io::Result<(Vec<Extra>, Order)> {
@@ -80,16 +80,16 @@ pub fn save(key: &str, extras: &[Extra], order: &Order) -> io::Result<()> {
     lists::save(key, NAME, &extras.iter().map(line).collect::<Vec<_>>())
 }
 
-/// O nome de cada uma, para pedir os valores.
+/// The name of each one, to ask for the values.
 pub fn fields(extras: &[Extra]) -> Vec<String> {
     extras.iter().map(|extra| extra.field.clone()).collect()
 }
 
-/// Uma propriedade que pode virar coluna.
+/// A property that can become a column.
 pub struct Choice {
     pub field: String,
     pub label: String,
-    /// O nome e a propriedade como a busca os compara, sem acento nem maiúscula.
+    /// The name and the property as the search compares them, without accents or capitals.
     folded: Vec<u8>,
 }
 
@@ -103,7 +103,7 @@ impl Choice {
     }
 }
 
-/// As que já aparecem vêm primeiro, na ordem delas. Depois as nossas e as do Windows, menos as que têm o mesmo nome de uma nossa: a largura do Windows é só a das fotos, e a nossa vale também para os vídeos. As que o índice já tem ficam no menu Colunas, e aqui apareceriam pela segunda vez.
+/// The ones already shown come first, in their order. Then ours and those of Windows, except those with the same name as one of ours: the Windows width is only for photos, and ours also applies to videos. The ones the index already has are in the Columns menu, and here they would show up a second time.
 pub fn choices(t: &Text, extras: &[Extra], names: &[(String, String)]) -> Vec<Choice> {
     let mut out: Vec<Choice> = extras
         .iter()
@@ -128,7 +128,7 @@ pub fn choices(t: &Text, extras: &[Extra], names: &[(String, String)]) -> Vec<Ch
     out
 }
 
-/// Cada palavra escrita precisa aparecer no nome ou na propriedade.
+/// Every typed word has to appear in the name or in the property.
 pub fn matching(all: &[Choice], find: &str) -> Vec<usize> {
     let find = folded(find.as_bytes());
     let words: Vec<_> = find
@@ -142,7 +142,7 @@ pub fn matching(all: &[Choice], find: &str) -> Vec<usize> {
     (0..all.len()).filter(|at| suits(&all[*at])).collect()
 }
 
-/// A linha como um leitor de tela a diz. No Linux quem diz que ela está marcada é ele.
+/// The line as a screen reader says it. On Linux the screen reader is what says it is checked.
 #[cfg(any(windows, test))]
 pub fn spoken(t: &Text, label: &str, is_on: bool) -> String {
     if is_on {
@@ -159,7 +159,7 @@ mod tests {
     use snout::text::BOTH;
 
     #[test]
-    fn colunas_em_uso_vem_primeiro_e_nao_se_repetem() {
+    fn columns_in_use_come_first_and_do_not_repeat() {
         let names = [
             ("System.Author", "Autores"),
             ("System.Title", "Título"),
@@ -171,7 +171,7 @@ mod tests {
             let mut names = names.to_vec();
             let width = property::own_name(t, property::WIDTH).unwrap();
             names.push(("System.Image.HorizontalSize".into(), width.into()));
-            // Estas duas já são colunas do índice.
+            // These two are already columns of the index.
             names.push(("System.DateCreated".into(), "Data da criação".into()));
             names.push(("System.Size".into(), "Tamanho".into()));
             let all = choices(t, &extras, &names);
@@ -193,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn colunas_guardadas_vao_e_voltam() {
+    fn saved_columns_round_trip() {
         let key = TestKey::new("colunas");
         assert_eq!(load(&key.0).unwrap(), (vec![], None));
         let mut extras = vec![
@@ -213,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn linha_estragada_nao_leva_as_outras() {
+    fn broken_line_does_not_take_the_others() {
         let key = TestKey::new("colunas-estragadas");
         let lines = [
             "System.Title\tlarga\tTítulo",

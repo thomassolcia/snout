@@ -1,10 +1,10 @@
-//! Comparação de nomes sem diferenciar maiúsculas nem acentos.
+//! Comparing names without telling apart case or accents.
 //!
-//! Os nomes ficam em UTF-8. Como o NTFS aceita UTF-16 malformado, um surrogate solto vira os três bytes que teria em UTF-8 (WTF-8), e por isso o código aqui trabalha com bytes e nunca assume `str` válido.
+//! The names are in UTF-8. Since NTFS accepts malformed UTF-16, a lone surrogate becomes the three bytes it would have in UTF-8 (WTF-8), so the code here works with bytes and never assumes a valid `str`.
 
 use std::cmp::Ordering;
 
-/// Letras de U+00C0 a U+017F já em minúsculas e sem acento, na ordem dos códigos.
+/// Letters from U+00C0 to U+017F already in lowercase and without accent, in code order.
 const LATIN: &str = concat!(
     "aaaaaaæceeeeiiii",
     "ðnooooo×øuuuuyþß",
@@ -44,7 +44,7 @@ const fn latin_table() -> [u16; LATIN_LEN] {
     table
 }
 
-/// Lê um código a partir de `bytes[at]`. Byte inválido é devolvido como ele mesmo, para nunca travar nem perder posição.
+/// Reads a code point from `bytes[at]`. An invalid byte is returned as itself, so as never to get stuck or lose position.
 pub(crate) fn decode(bytes: &[u8], at: usize) -> (u32, usize) {
     let b0 = bytes[at] as u32;
     let next = |i: usize| bytes.get(at + i).map_or(0, |b| *b as u32 & 0x3F);
@@ -78,7 +78,7 @@ pub fn push_code(out: &mut Vec<u8>, code: u32) {
     }
 }
 
-/// `None` para os acentos combinantes, que somem na comparação.
+/// `None` for combining accents, which vanish in the comparison.
 fn fold_code(code: u32) -> Option<u32> {
     match code {
         0..0x80 => Some((code as u8).to_ascii_lowercase() as u32),
@@ -93,19 +93,19 @@ fn fold_code(code: u32) -> Option<u32> {
     }
 }
 
-/// O que se ignora ao comparar. A busca comum usa sempre a primeira, que é a forma comparável; as outras são para quem pede mais rigor num termo.
+/// What is ignored when comparing. The ordinary search always uses the first one, which is the comparable form; the others are for those who ask for more rigor in a term.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Form {
-    /// Sem maiúsculas e sem acentos.
+    /// Without case and without accents.
     #[default]
     Loose,
-    /// Com maiúsculas, sem acentos.
+    /// With case, without accents.
     Case,
-    /// Com acentos, sem maiúsculas.
+    /// With accents, without case.
     Accents,
-    /// Letra por letra.
+    /// Character by character.
     Exact,
-    /// Só as letras sem acento, de A a Z, têm a maiúscula igual à minúscula.
+    /// Only the unaccented letters, A to Z, have uppercase equal to lowercase.
     Ascii,
 }
 
@@ -127,7 +127,7 @@ impl Form {
         Self::new(case, !matches!(self, Self::Loose | Self::Case))
     }
 
-    /// `None` para o acento combinante que não conta.
+    /// `None` for the combining accent that does not count.
     pub fn code(self, code: u32) -> Option<u32> {
         let letter = char::from_u32(code);
         let lower = || {
@@ -154,12 +154,12 @@ impl Form {
         }
     }
 
-    /// Acrescenta a `out` como `raw` fica nesta forma.
+    /// Appends to `out` how `raw` looks in this form.
     pub fn write(self, raw: &[u8], out: &mut Vec<u8>) {
         self.write_with_places(raw, out, |_, _| ());
     }
 
-    /// O mesmo que [`folded_with_places`], nesta forma.
+    /// The same as [`folded_with_places`], in this form.
     pub fn with_places(self, raw: &[u8]) -> (Vec<u8>, Vec<usize>) {
         let (mut out, mut places) = (Vec::new(), Vec::new());
         self.write_with_places(raw, &mut out, |len, at| places.resize(len, at));
@@ -180,7 +180,7 @@ impl Form {
     }
 }
 
-/// Acrescenta a `out` a forma comparável de `raw`.
+/// Appends to `out` the comparable form of `raw`.
 pub fn fold_into(raw: &[u8], out: &mut Vec<u8>) {
     let mut i = 0;
     while i < raw.len() {
@@ -204,7 +204,7 @@ pub fn folded(raw: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A forma comparável e, para cada byte dela, onde começa no original a letra que o gerou. O último lugar é o fim do original.
+/// The comparable form and, for each byte of it, where in the original the character that produced it starts. The last place is the end of the original.
 pub fn folded_with_places(raw: &[u8]) -> (Vec<u8>, Vec<usize>) {
     let (mut out, mut places) = (
         Vec::with_capacity(raw.len()),
@@ -243,7 +243,7 @@ impl Iterator for Folded<'_> {
     }
 }
 
-/// Ordem dos nomes no índice: primeiro a forma comparável, depois os bytes originais, para que nomes diferentes nunca empatem.
+/// Order of names in the index: first the comparable form, then the original bytes, so that different names never tie.
 pub fn cmp_names(a: &[u8], b: &[u8]) -> Ordering {
     let common = a.len().min(b.len());
     let mut i = 0;
@@ -259,13 +259,13 @@ pub fn cmp_names(a: &[u8], b: &[u8]) -> Ordering {
     left.cmp(right).then_with(|| a.cmp(b))
 }
 
-/// Converte um nome UTF-16LE do NTFS.
+/// Converts a UTF-16LE name from NTFS.
 pub fn utf16le_into(raw: &[u8], out: &mut Vec<u8>) {
     let units = raw.as_chunks().0.iter();
     push_units(units.map(|pair| u16::from_le_bytes(*pair)), out);
 }
 
-/// O mesmo com um nome que já veio em unidades de 16 bits.
+/// The same with a name that already came in 16-bit units.
 pub fn utf16_into(units: &[u16], out: &mut Vec<u8>) {
     push_units(units.iter().copied(), out);
 }
@@ -286,7 +286,7 @@ fn push_units(units: impl Iterator<Item = u16>, out: &mut Vec<u8>) {
         push_code(out, first);
     }
 }
-/// O caminho de volta, para entregar um nome ao Windows exatamente como ele está no disco. Não acrescenta o zero do fim.
+/// The way back, to hand a name to Windows exactly as it is on disk. It does not add the final zero.
 pub fn to_utf16(raw: &[u8]) -> Vec<u16> {
     let mut out = Vec::with_capacity(raw.len() + 1);
     let mut i = 0;
@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn ignora_maiusculas_e_acentos() {
+    fn ignores_case_and_accents() {
         assert_eq!(fold("Relatório de AÇÃO.PDF"), "relatorio de acao.pdf");
         assert_eq!(fold("ŽLUŤOUČKÝ"), "zlutoucky");
         assert_eq!(fold("ПРИВЕТ"), "привет");
@@ -322,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn cada_forma_guarda_o_que_promete() {
+    fn each_form_keeps_what_it_promises() {
         let write = |form: Form, text: &str| {
             let (out, places) = form.with_places(text.as_bytes());
             let mut same = Vec::new();
@@ -344,12 +344,12 @@ mod tests {
     }
 
     #[test]
-    fn acento_combinante_equivale_ao_composto() {
+    fn combining_accent_equals_the_composed_one() {
         assert_eq!(fold("cafe\u{301}"), fold("café"));
     }
 
     #[test]
-    fn ordem_nao_diferencia_caixa_mas_nunca_empata_nomes_diferentes() {
+    fn order_ignores_case_but_never_ties_different_names() {
         assert_eq!(cmp_names(b"abc", b"ABD"), Ordering::Less);
         assert_eq!(cmp_names(b"B", b"a"), Ordering::Greater);
         assert_eq!(cmp_names(b"abc", b"ABC"), Ordering::Greater);
@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn ordem_combina_com_a_forma_comparavel() {
+    fn order_agrees_with_the_comparable_form() {
         let names = [
             "Zeta", "ábaco", "abacate", "a.b", "a-b", "É", "eco", "日", "z",
         ];
@@ -373,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn utf16_com_emoji_e_surrogate_solto() {
+    fn utf16_with_emoji_and_lone_surrogate() {
         let encode = |units: &[u16]| {
             let raw: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
             let mut out = Vec::new();
@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn utf16_volta_igual_ao_do_disco() {
+    fn utf16_comes_back_the_same_as_on_disk() {
         for text in ["", "a.txt", "ação 日本 🎉"] {
             let units: Vec<u16> = text.encode_utf16().collect();
             assert_eq!(to_utf16(text.as_bytes()), units);
@@ -400,19 +400,19 @@ mod tests {
     }
 
     #[test]
-    fn lugares_apontam_para_a_letra_original() {
+    fn places_point_to_the_original_character() {
         for text in ["", "abc", "Ação 日本 🎉.TXT", "cafe\u{301} x"] {
             let (fold, places) = folded_with_places(text.as_bytes());
             assert_eq!(fold, folded(text.as_bytes()));
             assert_eq!(places.len(), fold.len() + 1);
             assert!(places.iter().all(|p| text.is_char_boundary(*p)), "{text}");
         }
-        // O acento solto não tem letra na forma comparável, então fica junto da anterior.
+        // The lone accent has no character in the comparable form, so it stays with the previous one.
         assert_eq!(folded_with_places("e\u{301}x".as_bytes()).1, [0, 3, 4]);
     }
 
     #[test]
-    fn bytes_invalidos_nao_travam() {
+    fn invalid_bytes_do_not_hang() {
         for raw in [
             &[0xFFu8][..],
             &[0xE2, 0x82],
@@ -426,10 +426,10 @@ mod tests {
         }
     }
 
-    /// A tabela é escrita à mão, então quem confere é a decomposição do próprio Windows.
+    /// The table is written by hand, so what checks it is the decomposition of Windows itself.
     #[cfg(windows)]
     #[test]
-    fn tabela_latina_bate_com_a_decomposicao_do_windows() {
+    fn latin_table_matches_the_windows_decomposition() {
         use windows_sys::Win32::Globalization::{NormalizationD, NormalizeString};
         for code in 0xC0u32..0x180 {
             let source = [code as u16];

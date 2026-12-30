@@ -1,4 +1,4 @@
-//! Uma imagem pronta para desenhar na grade: uma miniatura ou um ícone.
+//! An image ready to draw in the grid: a thumbnail or an icon.
 
 use snout::com::{Object, This, check};
 use std::io;
@@ -14,7 +14,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DestroyIcon, DrawIc
 use windows_sys::core::{GUID, HRESULT};
 
 const IMAGE_FACTORY: GUID = GUID::from_u128(0xbcc18b79_ba16_442f_80c4_8a59c30c463b);
-/// Os sinais de `IShellItemImageFactory`, do shobjidl_core.h: só o ícone, só a miniatura, e só o que já estiver no cache.
+/// The flags of `IShellItemImageFactory`, from shobjidl_core.h: only the icon, only the thumbnail, and only what is already in the cache.
 const ICON: i32 = 0x04;
 pub const THUMBNAIL: i32 = 0x08;
 pub const FROM_CACHE: i32 = 0x10;
@@ -24,32 +24,32 @@ pub struct Icon {
     side: i32,
 }
 
-// SAFETY: um ícone pertence ao programa inteiro, e só uma thread de cada vez tem este.
+// SAFETY: an icon belongs to the whole program, and only one thread at a time has this one.
 unsafe impl Send for Icon {}
 
 impl Drop for Icon {
     fn drop(&mut self) {
-        // SAFETY: o ícone é nosso e não é usado depois daqui.
+        // SAFETY: the icon is ours and is not used after this point.
         unsafe { DestroyIcon(self.raw) };
     }
 }
 
 impl Icon {
-    /// `raw` passa a ser desta estrutura.
+    /// `raw` now belongs to this structure.
     pub fn of(raw: HICON, side: i32) -> Option<Self> {
         (!raw.is_null()).then_some(Self { raw, side })
     }
 
-    /// Desenha no pé de `area`.
+    /// Draws at the bottom of `area`.
     fn draw(&self, dc: HDC, area: &RECT) {
         let (side, none) = (self.side, std::ptr::null_mut());
         let left = (area.left + area.right - side) / 2;
         let top = area.bottom - side;
-        // SAFETY: o ícone vive durante a chamada.
+        // SAFETY: the icon lives during the call.
         unsafe { DrawIconEx(dc, left, top, self.raw, side, side, 0, none, DI_NORMAL) };
     }
 }
-/// O que aparece em cima do nome.
+/// What appears above the name.
 pub enum Image {
     Picture(Picture),
     Icon(Icon),
@@ -63,7 +63,7 @@ impl Image {
         }
     }
 
-    /// Desenha no meio de `area`. Uma imagem maior do que ela é encolhida, e uma menor fica do tamanho que tem.
+    /// Draws in the middle of `area`. An image larger than it is shrunk, and a smaller one stays at its size.
     pub fn draw_inside(&self, dc: HDC, area: &RECT) {
         let (wide, tall) = match self {
             Self::Picture(picture) => (picture.wide, picture.tall),
@@ -88,7 +88,7 @@ impl Image {
     }
 }
 
-/// O tamanho de uma imagem para ela caber em `room` sem crescer nem mudar de proporção.
+/// The size of an image so that it fits in `room` without growing or changing proportion.
 fn fit((wide, tall): (i32, i32), room: (i32, i32)) -> (i32, i32) {
     let much = (room.0 as f32 / wide as f32).min(room.1 as f32 / tall as f32);
     if much >= 1.0 {
@@ -102,7 +102,7 @@ pub fn square(side: i32) -> SIZE {
     SIZE { cx: side, cy: side }
 }
 
-/// Uma miniatura pronta para desenhar.
+/// A thumbnail ready to draw.
 pub struct Picture {
     bitmap: HBITMAP,
     pub wide: i32,
@@ -110,12 +110,12 @@ pub struct Picture {
     has_alpha: bool,
 }
 
-// SAFETY: uma imagem do GDI pertence ao programa inteiro, e só uma thread de cada vez tem esta.
+// SAFETY: a GDI image belongs to the whole program, and only one thread at a time has this one.
 unsafe impl Send for Picture {}
 
 impl Drop for Picture {
     fn drop(&mut self) {
-        // SAFETY: a imagem é nossa e não está em nenhuma folha: `draw` devolve a de antes.
+        // SAFETY: the image is ours and is not selected into any device context: `draw` puts the previous one back.
         unsafe { DeleteObject(self.bitmap) };
     }
 }
@@ -124,7 +124,7 @@ impl Picture {
     pub fn of(bitmap: HBITMAP) -> Option<Self> {
         let mut info = BITMAP::default();
         let size = size_of::<BITMAP>() as i32;
-        // SAFETY: a estrutura tem o tamanho informado e só é preenchida.
+        // SAFETY: the structure has the size given and is only written to.
         let read = unsafe { GetObjectW(bitmap, size, (&raw mut info).cast()) };
         let mut picture = Self {
             bitmap,
@@ -137,9 +137,9 @@ impl Picture {
         }
         if info.bmBitsPixel == 32 && !info.bmBits.is_null() {
             let many = picture.wide as usize * picture.tall as usize;
-            // SAFETY: com 32 bits por ponto as linhas não têm sobra, e o Windows garante os pontos enquanto a imagem existir.
+            // SAFETY: with 32 bits per pixel the rows have no padding, and Windows guarantees the pixels while the image exists.
             let points = unsafe { std::slice::from_raw_parts_mut(info.bmBits.cast::<u32>(), many) };
-            // Há quem deixe a transparência zerada em vez de cheia, e a imagem sumiria se ela fosse levada a sério.
+            // Some leave the transparency zeroed instead of full, and the image would disappear if it were taken seriously.
             picture.has_alpha = points.iter().any(|p| p >> 24 != 0);
             if picture.has_alpha {
                 discount(points);
@@ -148,19 +148,19 @@ impl Picture {
         Some(picture)
     }
 
-    /// A miniatura ou o ícone de um arquivo, feito pelo Explorer, do tamanho que couber em `room`. O caminho termina em zero.
+    /// The thumbnail or icon of a file, made by Explorer, at whatever size fits in `room`. The path is zero-terminated.
     pub fn of_file(path: &[u16], room: SIZE, how: i32) -> io::Result<Self> {
         let none = std::ptr::null_mut();
-        // SAFETY: o caminho termina em zero, e o objeto devolvido é nosso.
+        // SAFETY: the path is zero-terminated, and the returned object is ours.
         let factory = unsafe {
             Object::from(|o| SHCreateItemFromParsingName(path.as_ptr(), none, &IMAGE_FACTORY, o))
         };
         Self::ask(&factory?, room, how)
     }
 
-    /// O ícone que o Explorer daria a um arquivo com este nome, que não precisa existir.
+    /// The icon Explorer would give a file with this name, which does not need to exist.
     pub fn icon_of(name: &[u16], side: i32) -> io::Result<Self> {
-        // SAFETY: o nome termina em zero, e o endereço é solto depois de usado.
+        // SAFETY: the name is zero-terminated, and the address is freed after use.
         let factory = unsafe {
             let place = SHSimpleIDListFromPath(name.as_ptr());
             if place.is_null() {
@@ -176,7 +176,7 @@ impl Picture {
     fn ask(factory: &Object, room: SIZE, how: i32) -> io::Result<Self> {
         type GetImage = unsafe extern "system" fn(This, SIZE, i32, *mut HBITMAP) -> HRESULT;
         let mut bitmap = std::ptr::null_mut();
-        // SAFETY: `GetImage` é o único método de IShellItemImageFactory, logo depois dos três de todo objeto. A imagem devolvida é nossa.
+        // SAFETY: `GetImage` is the only method of IShellItemImageFactory, right after the three of every object. The returned image is ours.
         unsafe {
             let get: GetImage = factory.method(3);
             check(get(factory.raw(), room, how, &mut bitmap))?;
@@ -187,7 +187,7 @@ impl Picture {
         Self::of(bitmap).ok_or_else(|| io::ErrorKind::InvalidData.into())
     }
 
-    /// Desenha no pé de `area`, para uma imagem deitada não ficar longe do nome.
+    /// Draws at the bottom of `area`, so a wide image does not end up far from the name.
     fn draw(&self, dc: HDC, area: &RECT) {
         let left = (area.left + area.right - self.wide) / 2;
         let top = area.bottom - self.tall;
@@ -205,7 +205,7 @@ impl Picture {
                 0
             },
         };
-        // SAFETY: a folha de apoio é criada e desfeita aqui, com a imagem de antes de volta no lugar.
+        // SAFETY: the backing device context is created and destroyed here, with the previous image back in place.
         unsafe {
             let from = CreateCompatibleDC(dc);
             let old = SelectObject(from, self.bitmap);
@@ -217,7 +217,7 @@ impl Picture {
     }
 }
 
-/// O desenho do Windows espera as cores já multiplicadas pela transparência. Quase toda miniatura vem assim, mas quem as faz são vários programas, e nem todos seguem isso.
+/// The Windows drawing expects the colors already multiplied by the transparency. Almost every thumbnail comes that way, but several programs make them, and not all follow this.
 fn discount(points: &mut [u32]) {
     let channels = |p: u32| [p & 0xFF, p >> 8 & 0xFF, p >> 16 & 0xFF];
     let is_ready = |p: &u32| channels(*p).iter().all(|c| *c <= p >> 24);
@@ -242,12 +242,12 @@ pub mod tests {
     use windows_sys::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
     };
-    /// O COM desta thread, enquanto o teste durar. Precisa ser a primeira variável, para ser a última a sair.
+    /// The COM of this thread, for as long as the test lasts. It has to be the first variable, so it is the last one to go.
     pub struct Com;
 
     impl Com {
         pub fn start() -> Self {
-            // SAFETY: o COM é desligado na mesma thread, pelo `drop`.
+            // SAFETY: COM is uninitialized on the same thread, by `drop`.
             unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
             Self
         }
@@ -255,15 +255,15 @@ pub mod tests {
 
     impl Drop for Com {
         fn drop(&mut self) {
-            // SAFETY: tudo o que era do COM já foi solto.
+            // SAFETY: everything from COM has already been released.
             unsafe { CoUninitialize() };
         }
     }
 
     impl Picture {
-        /// A cor do ponto do meio, com o azul na frente.
+        /// The color of the middle pixel, with blue first.
         pub fn middle(&self) -> u32 {
-            // SAFETY: a folha é criada e desfeita aqui.
+            // SAFETY: the device context is created and destroyed here.
             unsafe {
                 let dc = CreateCompatibleDC(std::ptr::null_mut());
                 let old = SelectObject(dc, self.bitmap);
@@ -276,14 +276,14 @@ pub mod tests {
     }
 
     #[test]
-    fn imagem_grande_encolhe_e_pequena_fica_como_esta() {
+    fn large_image_shrinks_and_a_small_one_stays_as_is() {
         assert_eq!(fit((400, 200), (100, 100)), (100, 50));
         assert_eq!(fit((200, 400), (100, 100)), (50, 100));
         assert_eq!(fit((16, 16), (100, 100)), (16, 16));
-        // Uma imagem muito comprida não some.
+        // A very elongated image does not disappear.
         assert_eq!(fit((5000, 2), (100, 100)), (100, 1));
         let sheet = painted(100, 100, 0xFF00_0000);
-        // SAFETY: a folha é criada e desfeita aqui.
+        // SAFETY: the device context is created and destroyed here.
         unsafe {
             let dc = CreateCompatibleDC(std::ptr::null_mut());
             let old = SelectObject(dc, sheet.bitmap);
@@ -318,7 +318,7 @@ pub mod tests {
         };
         let none = std::ptr::null_mut();
         let mut points = std::ptr::null_mut();
-        // SAFETY: a imagem tem o tamanho pedido, e só os pontos dela são escritos.
+        // SAFETY: the image has the requested size, and only its pixels are written.
         unsafe {
             let bitmap = CreateDIBSection(none, &info, DIB_RGB_COLORS, &mut points, none, 0);
             let many = (wide * tall) as usize;
@@ -328,8 +328,8 @@ pub mod tests {
     }
 
     #[test]
-    fn transparencia_zerada_nao_apaga_a_imagem() {
-        // SAFETY: a folha e a imagem de fundo são criadas e desfeitas aqui.
+    fn zeroed_transparency_does_not_erase_the_image() {
+        // SAFETY: the device context and the background image are created and destroyed here.
         unsafe {
             let screen = GetDC(std::ptr::null_mut());
             let dc = CreateCompatibleDC(screen);
@@ -341,14 +341,14 @@ pub mod tests {
                 right: 20,
                 bottom: 20,
             };
-            // Sem transparência nenhuma, só com a cor.
+            // With no transparency at all, only the color.
             painted(10, 10, 0x0000_00FF).draw(dc, &area);
             assert_eq!(GetPixel(dc, 10, 10), 0xFF_0000);
             assert_eq!(GetPixel(dc, 2, 2), 0x20_2020);
-            // Meio transparente deixa ver o fundo.
+            // Half transparent lets the background show through.
             painted(10, 10, 0x8000_0080).draw(dc, &area);
             assert_ne!(GetPixel(dc, 10, 10), 0x80_0000);
-            // A mesma cor sem a transparência já descontada, como vem o ícone de um programa. Somada assim ela passaria de 255 e viraria outra.
+            // The same color without the transparency already applied, as a program's icon comes. Added like that it would go past 255 and turn into another.
             painted(20, 20, 0xFF20_2020).draw(dc, &area);
             painted(10, 10, 0x80FF_FFFF).draw(dc, &area);
             let red = GetPixel(dc, 10, 10) & 0xFF;
@@ -359,9 +359,9 @@ pub mod tests {
         }
     }
 
-    /// Sem isto, um tipo cujo ícone o programa desenha na hora aparecia com o de 32 pixels esticado.
+    /// Without this, a type whose icon the program draws on the fly showed up with the 32 pixel one stretched.
     #[test]
-    fn icone_feito_pelo_explorer_vem_no_tamanho_pedido() {
+    fn icon_made_by_explorer_comes_in_the_requested_size() {
         let _com = Com::start();
         for side in [64, 96, 128] {
             let icon = Picture::icon_of(&wide("C:\\x.txt"), side).unwrap();

@@ -1,6 +1,6 @@
-//! A lista que a janela dita: o que ela leu dentro dos arquivos, que o serviço não pode abrir, vira uma lista como as outras.
+//! The list the window dictates: what it read inside the files, which the service can't open, becomes a list like the others.
 //!
-//! A janela faz a busca do que o índice sabe responder, passa pelos achados e diz quais posições ficam. A lista de onde elas saem fica guardada junto, parada enquanto a leitura não termina. Depois disso, quando o disco muda, o serviço refaz a busca, mantém o que já foi olhado e conta à janela só o que falta olhar.
+//! The window runs the search for what the index can answer, goes through the hits and says which positions stay. The list they come from is stored along with it, frozen while the reading isn't finished. After that, when the disk changes, the service runs the search again, keeps what was already looked at and tells the window only what is left to look at.
 
 use super::{Engine, Found, List, STRETCH, Session, Source};
 use crate::catalog::Catalog;
@@ -11,16 +11,16 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 pub(super) struct Kept {
-    /// A lista de onde saem as posições.
+    /// The list the positions come from.
     pub base: Arc<Found>,
-    /// Quantos foram ditados. Os que vêm depois são o resto da `base`.
+    /// How many were dictated. The ones that come after are the rest of `base`.
     own: usize,
     is_ranked: bool,
     has_rest: bool,
     pub is_over: bool,
-    /// Quando a `base` foi feita, em segundos desde 1970. O que for gravado depois disso precisa ser olhado de novo.
+    /// When `base` was made, in seconds since 1970. Whatever is written after that has to be looked at again.
     since: u32,
-    /// O que ela ainda não olhou, e o que está olhando agora.
+    /// What it hasn't looked at yet, and what it is looking at now.
     waiting: Vec<u32>,
     asked: Vec<u32>,
 }
@@ -31,14 +31,14 @@ impl Kept {
     }
 }
 
-/// O que já foi ditado e ainda não vale, e de que lista.
+/// What has been dictated and doesn't hold yet, and from which list.
 #[derive(Default)]
 pub(super) struct Draft {
     list: u64,
     places: Vec<u32>,
 }
 
-/// Um sim ou não para cada item, pelo número dele.
+/// A yes or no for each item, by its number.
 struct Marks(Vec<u64>);
 
 impl Marks {
@@ -54,7 +54,7 @@ impl Marks {
         out
     }
 
-    /// Devolve se o item ainda não estava.
+    /// Returns whether the item was not there yet.
     fn add(&mut self, catalog: &Catalog, item: u32) -> bool {
         let at = catalog.number(item);
         let word = &mut self.0[at / 64];
@@ -70,13 +70,13 @@ impl Marks {
 }
 
 impl Found {
-    /// A lista inteira na ordem da tela, um pedaço de cada vez.
+    /// The whole list in screen order, one piece at a time.
     fn each(&self, descending: bool) -> impl Iterator<Item = u32> {
         let starts = (0..self.len()).step_by(STRETCH);
         starts.flat_map(move |at| self.page(at..at + STRETCH, descending))
     }
 
-    /// Os itens que estão nestas posições. As vizinhas são lidas juntas.
+    /// The items at these positions. Neighboring ones are read together.
     fn at(&self, places: &[u32], descending: bool) -> Vec<u32> {
         let mut out = Vec::with_capacity(places.len());
         for run in places.chunk_by(|a, b| a.checked_add(1) == Some(*b)) {
@@ -86,7 +86,7 @@ impl Found {
         out
     }
 
-    /// Uma lista só com estes itens da `base`, que podem vir repetidos.
+    /// A list with only these items of `base`, which may come repeated.
     fn dictated(
         catalog: &Catalog,
         kept: Kept,
@@ -133,7 +133,7 @@ impl Found {
         }
     }
 
-    /// A mesma lista ditada depois que o disco mudou. `new` é a busca refeita, e é ela que fica se esta aqui não for ditada.
+    /// The same dictated list after the disk changed. `new` is the search run again, and it is what stays if this one is not dictated.
     pub(super) fn again(
         &self,
         catalog: &Catalog,
@@ -153,7 +153,7 @@ impl Found {
         };
         let items = still(&mut self.each(descending).take(old.own));
         let mut waiting = still(&mut old.waiting.iter().chain(&old.asked).copied());
-        // Numa lista só ordenada, quem chega fica no fim com os outros que ninguém olhou.
+        // In a list that is only sorted, newcomers go to the end with the others nobody has looked at.
         if !old.has_rest {
             let is_new = |item: &u32| catalog.came_back(*item, self.version);
             let known = still(&mut old.base.each(descending).filter(|item| !is_new(item)));
@@ -173,7 +173,7 @@ impl Found {
 }
 
 impl Session {
-    /// Junta mais um pedaço do que a janela dita e, se for o último, troca a lista.
+    /// Adds one more piece of what the window dictates and, if it is the last, swaps the list.
     pub(super) fn keep<S: Source>(
         &mut self,
         engine: &Engine<S>,
@@ -202,7 +202,7 @@ impl Session {
                 places: Vec::new(),
             };
         }
-        // Quem manda pode ser qualquer programa: sem isto, repetir posições encheria a memória do serviço.
+        // The sender can be any program: without this, repeating positions would fill the service's memory.
         let is_fine = keep.places.iter().all(|at| (*at as usize) < total)
             && self.draft.places.len() + keep.places.len() <= total;
         if !is_fine {
@@ -221,7 +221,7 @@ impl Session {
         let mut kept = match found.kept.take() {
             Some(kept) => {
                 old.extend(found.each(descending).take(kept.own));
-                // Se houver algo escolhido nela, a janela ainda vai perguntar onde foi parar.
+                // If something is selected in it, the window will still ask where it ended up.
                 self.older = Some(found);
                 kept
             }
@@ -240,7 +240,7 @@ impl Session {
             places.sort_unstable();
         }
         let given = kept.base.at(&places, descending);
-        // O que ela acabou de olhar de novo só fica se veio agora.
+        // What it has just looked at again only stays if it came now.
         let asked = Marks::of(catalog, kept.asked.drain(..));
         let old = old.into_iter().filter(|i| !asked.has(catalog, *i));
         let items = if keep.is_ranked {
@@ -264,7 +264,7 @@ impl Session {
         reply.unwrap_or(Reply::Gone)
     }
 
-    /// Entrega à janela o que ela ainda não olhou. O que não couber fica para a próxima vez.
+    /// Hands the window what it hasn't looked at yet. What doesn't fit waits for next time.
     pub(super) fn news<S: Source>(&mut self, engine: &Engine<S>, list: u64) -> Reply {
         let state = engine.lock();
         let Some(catalog) = &state.catalog else {

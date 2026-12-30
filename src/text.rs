@@ -1,26 +1,26 @@
-//! Os textos que a pessoa vê, em português quando o Windows está em português e em inglês nos demais.
+//! The texts the user sees, in Portuguese when Windows is in Portuguese and in English otherwise.
 
 use crate::slash::IS_UNIX;
 use std::sync::OnceLock;
 #[cfg(windows)]
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 
-/// Nos menus, o `&` vem antes da letra que escolhe a linha pelo teclado. O `*` guarda o lugar de um pedaço que muda, e o `#` o de um segundo.
+/// In menus, the `&` comes before the letter that picks the line from the keyboard. The `*` holds the place of a piece that changes, and the `#` that of a second one.
 pub struct Text {
     pub hint: &'static str,
     pub offline: &'static str,
     pub busy: &'static str,
     pub nothing: &'static str,
-    /// Nada na busca, sem termo nem filtro que explique.
+    /// Nothing in the search, with no term or filter to explain it.
     pub nothing_there: &'static str,
     pub nothing_in: &'static str,
-    /// Um termo como `tamanho:` ou `data:` escrito de um jeito que o Snout não conhece.
+    /// A term like `tamanho:` or `data:` written in a way Snout doesn't know.
     pub unclear: &'static str,
-    /// Para quem tirou a tecla da ajuda.
+    /// For whoever removed the help key.
     pub unclear_bare: &'static str,
-    /// Um `|` com um termo que o índice sabe responder de um lado e um que precisa abrir os arquivos do outro.
+    /// A `|` with a term the index can answer on one side and one that needs to open the files on the other.
     pub mixed: &'static str,
-    /// Enquanto os arquivos são lidos, com quantos já foram e quantos são. Depois, quantos não deu para ler.
+    /// While the files are read, with how many are done and how many there are. Afterwards, how many couldn't be read.
     pub looking: &'static str,
     pub unread: &'static str,
     pub unread_many: &'static str,
@@ -28,7 +28,7 @@ pub struct Text {
     pub no_reader: &'static str,
     pub nothing_read: &'static str,
     pub own_fields: [&'static str; 10],
-    /// O que separa as casas de um número, e como cada uma das oito posições de uma foto é dita. No Windows os dois vêm dele.
+    /// What separates the places of a number, and how each of the eight orientations of a photo is said. On Windows both come from it.
     pub decimal: &'static str,
     pub turns: [&'static str; 8],
     pub more_columns: &'static str,
@@ -39,9 +39,9 @@ pub struct Text {
     pub more_none: &'static str,
     pub more_full: &'static str,
     pub more_failed: &'static str,
-    /// Como o leitor de tela diz uma coluna que já aparece.
+    /// How the screen reader says a column that already shows.
     pub more_checked: &'static str,
-    /// A tela que dá nome novo a vários itens.
+    /// The screen that renames several items.
     pub rename_title: &'static str,
     pub rename_name: &'static str,
     pub rename_insert: &'static str,
@@ -51,16 +51,16 @@ pub struct Text {
     pub rename_regex: &'static str,
     pub rename_whole: &'static str,
     pub rename_go: &'static str,
-    /// As partes do menu Inserir: o que cada uma é e como ela se escreve.
+    /// The parts of the Insert menu: what each one is and how it is written.
     pub rename_pieces: [(&'static str, &'static str); 12],
-    /// `*` é o nome de agora e `#`, o novo.
+    /// `*` is the current name and `#`, the new one.
     pub rename_spoken: &'static str,
     pub rename_none: &'static str,
     pub rename_one: &'static str,
     pub rename_count: &'static str,
     pub rename_piece: &'static str,
     pub rename_find: &'static str,
-    /// `*` é o nome de agora e `#`, o que há de errado com o novo.
+    /// `*` is the current name and `#`, what is wrong with the new one.
     pub rename_flaw: &'static str,
     pub flaw_empty: &'static str,
     pub flaw_letter: &'static str,
@@ -77,18 +77,18 @@ pub struct Text {
     pub rename_taken_body: &'static str,
     pub rename_broken: &'static str,
     pub rename_broken_body: &'static str,
-    /// O que o `snout-cli` escreve no terminal.
+    /// What `snout-cli` writes in the terminal.
     pub cli_help: &'static str,
     pub cli_option: &'static str,
     pub cli_value: &'static str,
     pub cli_unclear: &'static str,
     pub cli_failed: &'static str,
-    /// A língua, a lista e o que mais só um leitor de tela diz.
+    /// The language, the list and whatever else only a screen reader says.
     pub locale: &'static str,
     pub results: &'static str,
     pub starred: &'static str,
     pub unstarred: &'static str,
-    /// A lixeira e a troca de nome no Linux, onde quem faz as perguntas e explica o que falhou é o Snout.
+    /// Trash and renaming on Linux, where it is Snout that asks the questions and explains what failed.
     pub binned: [&'static str; 2],
     pub erased: [&'static str; 2],
     pub no_trash: &'static str,
@@ -108,17 +108,17 @@ pub struct Text {
     pub name_wrong: &'static str,
     pub has_disk: &'static str,
     pub system_said: &'static str,
-    /// O mesmo na janela, e o que mais só acontece no Linux.
+    /// The same in the window, and whatever else only happens on Linux.
     pub no_pages: &'static str,
     pub no_terminal: &'static str,
     pub unopened: &'static str,
-    /// Copiar e mover no Linux, onde quem pergunta e conta o que houve também é o Snout. Dos pares, o primeiro é de copiar.
+    /// Copying and moving on Linux, where it is also Snout that asks and reports what happened. In the pairs, the first is for copying.
     pub carrying: [&'static str; 2],
-    /// `*` é quanto já foi, e `#`, o tamanho de tudo.
+    /// `*` is how much is done, and `#`, the size of everything.
     pub carrying_part: &'static str,
     pub stop_carrying: &'static str,
     pub carry_busy: &'static str,
-    /// `*` é quantos itens, e `#`, o nome da pasta.
+    /// `*` is how many items, and `#`, the folder name.
     pub copied: [&'static str; 2],
     pub moved: [&'static str; 2],
     pub halted: [&'static str; 2],
@@ -136,7 +136,7 @@ pub struct Text {
     pub why_no_trash: &'static str,
     pub why_full: &'static str,
     pub why_not_mine: &'static str,
-    /// O que impede um nome no Linux, onde quase tudo vale, e por que os de vários não mudaram.
+    /// What rules out a name on Linux, where almost anything goes, and why the names of several didn't change.
     pub flaw_sign: &'static str,
     pub flaw_dots: &'static str,
     pub flaw_big: &'static str,
@@ -145,16 +145,16 @@ pub struct Text {
     pub folder: &'static str,
     pub folder_wrong: &'static str,
     pub unlinked: &'static str,
-    /// Abrir com um programa escolhido na hora.
+    /// Open with a program chosen on the spot.
     pub with_find: &'static str,
     pub with_none: &'static str,
     pub with_usual: &'static str,
     pub with_known: &'static str,
     pub no_desktop: &'static str,
-    /// O nome de um atalho para a raiz, que não tem nome.
+    /// The name of a shortcut to the root, which has no name.
     pub root: &'static str,
 
-    /// Arquivo, Editar, Exibir, Pesquisar, Favoritos e Ajuda.
+    /// File, Edit, View, Search, Favorites and Help.
     pub bar: [&'static str; 6],
     pub open: &'static str,
     pub open_with: &'static str,
@@ -163,7 +163,7 @@ pub struct Text {
     pub copy: &'static str,
     pub copy_to: &'static str,
     pub move_to: &'static str,
-    /// O título e o botão de quem pergunta a pasta. O `*` é quantos itens são.
+    /// The title and the button of the dialog that asks for the folder. The `*` is how many items there are.
     pub copy_into: &'static str,
     pub copy_here: &'static str,
     pub move_into: &'static str,
@@ -177,11 +177,11 @@ pub struct Text {
     pub copy_stem: &'static str,
     pub copy_table: &'static str,
     pub terminal: &'static str,
-    /// O idioma das páginas, para o navegador e o leitor de tela.
+    /// The language of the pages, for the browser and the screen reader.
     pub web_language: &'static str,
     pub web_line: &'static str,
     pub web_title: &'static str,
-    /// O que há naquela tela, nas opções.
+    /// What is on that screen, in the options.
     pub web_about: &'static str,
     pub web_on: &'static str,
     pub web_open: &'static str,
@@ -218,7 +218,7 @@ pub struct Text {
     pub dates_line: &'static str,
     pub dates_title: &'static str,
     pub dates_many: &'static str,
-    /// Os campos, na ordem de `Dates`.
+    /// The fields, in the order of `Dates`.
     pub dates_names: [&'static str; 3],
     pub dates_note: &'static str,
     pub dates_undo: &'static str,
@@ -230,7 +230,7 @@ pub struct Text {
     pub dates_failed_one: &'static str,
     pub dates_failed_many: &'static str,
     pub link: &'static str,
-    /// O que o rodapé diz quando um atalho, ou vários, ficam prontos.
+    /// What the status bar says when one shortcut, or several, are ready.
     pub linked: &'static str,
     pub linked_many: &'static str,
     pub rename: &'static str,
@@ -241,14 +241,14 @@ pub struct Text {
     pub gone: &'static str,
     pub too_many_here: &'static str,
     pub export: &'static str,
-    /// O título de quem pergunta onde guardar, o nome sugerido e os dois tipos de arquivo.
+    /// The title of the dialog that asks where to save, the suggested name and the two file types.
     pub export_title: &'static str,
     pub export_name: &'static str,
     pub export_sheet: &'static str,
     pub export_paths: &'static str,
-    /// O que o rodapé diz durante e depois.
+    /// What the status bar says during and after.
     pub exporting: &'static str,
-    /// O primeiro `*` é quantos já foram, e o segundo, quantos são.
+    /// The first `*` is how many are done, and the second, how many there are.
     pub exporting_columns: &'static str,
     pub stop_export: &'static str,
     pub exported: &'static str,
@@ -256,7 +256,7 @@ pub struct Text {
     pub export_failed: &'static str,
     pub export_lost: &'static str,
     pub export_efu: &'static str,
-    /// O botão que salva e, onde o sistema não pergunta o arquivo, o título do campo e o que há de errado nele.
+    /// The button that saves and, where the system doesn't ask for the file, the title of the field and what is wrong in it.
     pub export_go: &'static str,
     pub export_file: &'static str,
     pub export_wrong: &'static str,
@@ -267,20 +267,20 @@ pub struct Text {
     pub list_failed: &'static str,
     pub list_wrong: &'static str,
     pub list_missing: &'static str,
-    /// O que uma lista guardada diz no lugar do que se diz do computador: na dica do campo, enquanto é lida e no rodapé, com a data dela.
+    /// What a saved list says in place of what is said about the computer: in the field's hint, while it is read and in the status bar, with its date.
     pub list_hint: &'static str,
     pub list_busy: &'static str,
     pub list_of: &'static str,
     pub select_all: &'static str,
     pub undo: &'static str,
     pub paste: &'static str,
-    /// Apaga o texto marcado num campo, e nunca um arquivo.
+    /// Clears the selected text in a field, and never a file.
     pub clear: &'static str,
     pub invert: &'static str,
     pub exit: &'static str,
     pub filter_bar: &'static str,
     pub preview: &'static str,
-    /// No painel: sem nada escolhido, o nome do campo de texto e o que se diz de cada arquivo. Na página, `*` é qual e `#` é o total.
+    /// In the pane: with nothing selected, the name of the text field and what is said about each file. In a page, `*` is which one and `#` is the total.
     pub preview_empty: &'static str,
     pub preview_text: &'static str,
     pub preview_page: &'static str,
@@ -295,16 +295,16 @@ pub struct Text {
     pub filter: &'static str,
     pub show_columns: &'static str,
     pub show_as: &'static str,
-    /// Detalhes e os três tamanhos de miniatura.
+    /// Details and the three thumbnail sizes.
     pub looks: [&'static str; 4],
     pub sort: &'static str,
-    /// Nome, pasta, tamanho, data, extensão, tipo, criação, acesso, atributos e a mudança que o Snout viu.
+    /// Name, folder, size, date, extension, type, creation, access, attributes and the change Snout saw.
     pub orders: [&'static str; 10],
     pub ascending: &'static str,
     pub descending: &'static str,
-    /// Nome, pasta, tipo, tamanho, data, criação, acesso, mudança e atributos.
+    /// Name, folder, type, size, date, creation, access, change and attributes.
     pub columns: [&'static str; 9],
-    /// Tudo, e depois os tipos na ordem de `Kind`, menos o último.
+    /// Everything, and then the kinds in the order of `Kind`, except the last.
     pub filters: [&'static str; 9],
     pub other_filters: &'static str,
     pub history: &'static str,
@@ -312,7 +312,7 @@ pub struct Text {
     pub keep_history: &'static str,
     pub clear_history: &'static str,
     pub outside: &'static str,
-    /// Liga a linha no Explorer, e como ela aparece lá.
+    /// Turns on the line in Explorer, and how it appears there.
     pub in_explorer: &'static str,
     pub in_terminal: &'static str,
     pub explorer_line: &'static str,
@@ -333,10 +333,10 @@ pub struct Text {
     pub name_note: &'static str,
     pub by_size: &'static str,
     pub by_date: &'static str,
-    /// Os tamanhos e as datas prontos do menu: a linha e o que ela escreve no campo. O primeiro tira o que houver.
+    /// The ready-made sizes and dates of the menu: the line and what it writes in the field. The first removes whatever there is.
     pub sizes: [(&'static str, &'static str); 7],
     pub dates: [(&'static str, &'static str); 7],
-    /// O submenu das outras datas e dos atributos, os quatro que há nele e o que cada um oferece.
+    /// The submenu of the other dates and of the attributes, the four that are in it and what each one offers.
     pub by_others: &'static str,
     pub others: [&'static str; 4],
     pub created: [(&'static str, &'static str); 7],
@@ -344,12 +344,12 @@ pub struct Text {
     pub seen: [(&'static str, &'static str); 7],
     pub attributes: [(&'static str, &'static str); 7],
     pub repeated: (&'static str, &'static str),
-    /// O submenu do que se liga para a busca inteira, na ordem de `Manner`, e como o rodapé lembra que está ligado.
+    /// The submenu of what is turned on for the whole search, in the order of `Manner`, and how the status bar reminds that it is on.
     pub comparing: &'static str,
     pub comparing_title: &'static str,
     pub manners: [&'static str; 5],
     pub manners_on: [&'static str; 5],
-    /// A lista do que mudou por último. Nela o `*` é a quantidade ou como era antes, e o `#` é a pasta de agora.
+    /// The list of what changed last. In it the `*` is the amount or how it was before, and the `#` is the current folder.
     pub latest: &'static str,
     pub latest_title: &'static str,
     pub latest_note: &'static str,
@@ -363,16 +363,16 @@ pub struct Text {
     pub latest_keys: &'static str,
     pub latest_renamed: &'static str,
     pub latest_moved: &'static str,
-    /// O mesmo no Linux, onde quem anota é o serviço.
+    /// The same on Linux, where it is the service that takes note.
     pub latest_note_here: &'static str,
     pub latest_all_here: &'static str,
     pub latest_reading_here: &'static str,
     pub latest_gone: &'static str,
-    /// Na ordem de `Event`.
+    /// In the order of `Event`.
     pub latest_events: [&'static str; 6],
-    /// A tela dos discos.
+    /// The disks screen.
     pub drives: &'static str,
-    /// O botão das opções que abre a tela.
+    /// The button in the options that opens the screen.
     pub drives_open: &'static str,
     pub drives_title: &'static str,
     pub drives_about: &'static str,
@@ -383,15 +383,15 @@ pub struct Text {
     pub drives_left: &'static str,
     pub drives_back: &'static str,
     pub drives_reading: &'static str,
-    /// Na ordem de `Standing`.
+    /// In the order of `Standing`.
     pub drives_standing: [&'static str; 4],
-    /// As da janela do Linux, em que um disco é uma pasta e quem pede a senha é o sistema.
+    /// The ones of the Linux window, where a disk is a folder and it is the system that asks for the password.
     pub drives_root: &'static str,
     pub drives_note_here: &'static str,
     pub drives_asking_here: &'static str,
     pub drives_by_hand: &'static str,
     pub inside: (&'static str, &'static str),
-    /// Os tipos na ordem de `Kind`, com o lugar da extensão.
+    /// The kinds in the order of `Kind`, with the place for the extension.
     pub kinds: [&'static str; 9],
 
     pub options: &'static str,
@@ -400,24 +400,24 @@ pub struct Text {
     pub key_note: &'static str,
     pub key_none: &'static str,
     pub key_hint: &'static str,
-    /// Aqui e abaixo o `*` é a combinação, e o `#` o que ela escreve.
+    /// Here and below the `*` is the shortcut, and the `#` what it types.
     pub key_ready: &'static str,
     pub key_wrong: &'static str,
     pub key_few: &'static str,
     pub key_types: &'static str,
     pub key_taken: &'static str,
-    /// A linha do menu que leva à tela da combinação.
+    /// The menu line that leads to the shortcut screen.
     pub key_menu: &'static str,
-    /// O ambiente ainda não respondeu. O `*` é a combinação, como nas outras.
+    /// The desktop environment hasn't answered yet. The `*` is the shortcut, as in the others.
     pub key_asking: &'static str,
-    /// Quando é o ambiente que guarda a tecla.
+    /// When it is the desktop environment that keeps the key.
     pub key_system: &'static str,
-    /// Quando o ambiente aceita o pedido e deixa a tecla para as preferências dele.
+    /// When the desktop environment accepts the request and leaves the key to its own preferences.
     pub key_unset: &'static str,
     pub key_lost: &'static str,
     pub space_bar: &'static str,
     pub without_title: &'static str,
-    /// No menu do Linux, onde não há uma tela de opções, e o título e o botão de quem pergunta a pasta.
+    /// In the Linux menu, where there is no options screen, and the title and button of the dialog that asks for the folder.
     pub without_open: &'static str,
     pub without_pick: &'static str,
     pub without_go: &'static str,
@@ -434,33 +434,33 @@ pub struct Text {
     pub network_near: &'static str,
     pub add: &'static str,
     pub take: &'static str,
-    /// As partes da tela de opções, e o nome da lista delas para o leitor de tela.
+    /// The parts of the options screen, and the name of their list for the screen reader.
     pub parts: [&'static str; 6],
     pub parts_list: &'static str,
     pub window_title: &'static str,
     pub theme: &'static str,
-    /// O do Windows, o claro e o escuro.
+    /// The Windows one, the light and the dark.
     pub themes: [&'static str; 3],
     pub text_size: &'static str,
-    /// Aumentar, diminuir e voltar ao normal.
+    /// Zoom in, zoom out and back to normal.
     pub zooms: [&'static str; 3],
     pub new_window: &'static str,
-    /// O submenu das janelas e das abas, o nome da tira para um leitor de tela e os comandos dela.
+    /// The submenu of windows and tabs, the name of the strip for a screen reader and its commands.
     pub windows: &'static str,
     pub tabs_title: &'static str,
     pub tabs: [&'static str; 5],
-    /// O que se liga e desliga, na ordem de `Taste`, e o nome da lista de sugestões para um leitor de tela.
+    /// What is turned on and off, in the order of `Taste`, and the name of the suggestion list for a screen reader.
     pub tastes: [&'static str; 11],
     pub hints_title: &'static str,
-    /// O painel de pastas: o nome que um leitor de tela diz, a primeira linha, um disco sem nome e as pastas que não couberam, com o asterisco no lugar da quantidade.
+    /// The folder pane: the name a screen reader says, the first line, a disk without a name and the folders that didn't fit, with the asterisk in place of the amount.
     pub tree_title: &'static str,
     pub all_folders: &'static str,
     pub disk: &'static str,
     pub more_folders: &'static str,
-    /// Onde a árvore começa no Linux.
+    /// Where the tree starts on Linux.
     pub home_folder: &'static str,
     pub file_system: &'static str,
-    /// As pastas de favoritos. O asterisco é o lugar do nome da pasta, na frase que um leitor de tela diz.
+    /// The favorite folders. The asterisk is the place of the folder name, in the sentence a screen reader says.
     pub folder_button: &'static str,
     pub no_folder: &'static str,
     pub new_folder: &'static str,
@@ -469,28 +469,28 @@ pub struct Text {
     pub folder_note: &'static str,
     pub folder_taken: &'static str,
     pub folder_undone: &'static str,
-    /// O submenu do que se escolhe sobre a janela, e o que há em volta do ícone perto do relógio.
+    /// The submenu of what is chosen about the window, and what there is around the tray icon.
     pub frame: &'static str,
-    /// O do que se escolhe sobre a lista, e o do jeito de escrever os tamanhos, na ordem de `Units`.
+    /// The one of what is chosen about the list, and the one of the way of writing sizes, in the order of `Units`.
     pub list: &'static str,
     pub unit: &'static str,
     pub units: [&'static str; 4],
     pub full_screen: &'static str,
-    /// Os títulos de Opções para o que aparece na janela e para o que o clique faz.
+    /// The Options headings for what shows in the window and for what a click does.
     pub shown_title: &'static str,
     pub mouse_title: &'static str,
-    /// No lugar da lista, quando ela só aparece depois de se escrever alguma coisa.
+    /// In place of the list, when it only shows after something is typed.
     pub idle: &'static str,
     pub icon_title: &'static str,
-    /// Quando não há onde o ícone aparecer.
+    /// When there is nowhere for the icon to appear.
     pub icon_lost: &'static str,
-    /// O que o Snout põe em outros programas.
+    /// What Snout puts into other programs.
     pub outside_title: &'static str,
     pub icon_open: &'static str,
     pub icon_new: &'static str,
     pub icon_options: &'static str,
     pub icon_exit: &'static str,
-    /// A tela dos atalhos. O asterisco é a tecla, e o `#`, o comando que já a tem.
+    /// The shortcuts screen. The asterisk is the key, and the `#`, the command that already has it.
     pub shortcuts: &'static str,
     pub shortcuts_title: &'static str,
     pub shortcuts_about: &'static str,
@@ -503,7 +503,7 @@ pub struct Text {
     pub shortcuts_factory_none: &'static str,
     pub shortcuts_also: &'static str,
     pub shortcuts_used: &'static str,
-    /// Aqui o asterisco é o comando que ficou sem.
+    /// Here the asterisk is the command that was left without one.
     pub shortcuts_lost: &'static str,
     pub shortcuts_plain: &'static str,
     pub shortcuts_fixed: &'static str,
@@ -513,9 +513,9 @@ pub struct Text {
     pub restore_body: &'static str,
 
     pub help_title: &'static str,
-    /// Como se busca e o que fazer com os exemplos.
+    /// How to search and what to do with the examples.
     pub help_notes: [&'static str; 2],
-    /// Dois grupos para cada coluna da tela, e um que junta vários termos.
+    /// Two groups for each column of the screen, and one that combines several terms.
     pub lessons: [Lesson; 5],
     pub help_keys: &'static str,
     pub help_keys_bare: &'static str,
@@ -525,7 +525,7 @@ pub struct Text {
     pub items: &'static str,
     pub folder_out: &'static str,
     pub folders_out: &'static str,
-    /// Quantos estão escolhidos e quantos a busca achou.
+    /// How many are selected and how many the search found.
     pub chosen: &'static str,
     pub open_many: &'static str,
     pub open_many_body: &'static str,
@@ -535,7 +535,7 @@ pub struct Text {
     pub link_many_body: &'static str,
     pub link_go: &'static str,
     pub delete_many: &'static str,
-    /// O espaço que eles ocupam e os nomes.
+    /// The space they take and the names.
     pub delete_many_body: &'static str,
     pub and_more: &'static str,
     pub too_many: &'static str,
@@ -566,12 +566,12 @@ pub struct Text {
     pub removed: &'static str,
     pub removed_body: &'static str,
 
-    /// Nome e descrição do serviço na lista de serviços do Windows.
+    /// Name and description of the service in the Windows service list.
     pub service: &'static str,
     pub service_body: &'static str,
 }
 
-/// Um grupo de exemplos da ajuda: cada busca com o que ela acha.
+/// A group of help examples: each search with what it finds.
 pub struct Lesson {
     pub title: &'static str,
     pub examples: &'static [(&'static str, &'static str)],
@@ -679,7 +679,7 @@ static PORTUGUESE: Text = Text {
     rename_broken: "Alguns itens ficaram com o nome novo",
     rename_broken_body: "O Windows não conseguiu mudar o nome de “*”, nem devolver o nome antigo a todos os que já tinham mudado.\n\nCtrl+Z numa janela do Explorer desfaz o que mudou.",
     cli_help: if IS_UNIX {
-        include_str!("linux/ajuda-pt.txt")
+        include_str!("linux/help-pt.txt")
     } else {
         "\
 Uso: snout-cli [opções] [busca]
@@ -1336,11 +1336,7 @@ serviço do Snout não está rodando.
     ],
     help_keys: "Alt+↓ mostra as últimas buscas, e * guarda a atual nos favoritos.",
     help_keys_bare: "Alt+↓ mostra as últimas buscas.",
-    about_body: if IS_UNIX {
-        "Procura arquivos e pastas enquanto você digita: pelo nome, pela data ou pelo tamanho.\n\nFeito em Rust para gastar pouca memória. Nada do que você procura vai para a internet.\n\nVersão *\nFeito por Thomas Solcia"
-    } else {
-        "Procura arquivos e pastas enquanto você digita: pelo nome, pela data, pelo tamanho ou pelo texto que há dentro deles.\n\nFeito em Rust para gastar pouca memória. Nada do que você procura vai para a internet.\n\nVersão *\nFeito por Thomas Solcia"
-    },
+    about_body: "Procura arquivos e pastas enquanto você digita: pelo nome, pela data, pelo tamanho ou pelo texto que há dentro deles.\n\nFeito em Rust para gastar pouca memória. Nada do que você procura vai para a internet.\n\nVersão *\nFeito por Thomas Solcia, licença GPL 3.0",
 
     item: "item",
     items: "itens",
@@ -1491,7 +1487,7 @@ static ENGLISH: Text = Text {
     rename_broken: "Some items were left with the new name",
     rename_broken_body: "Windows couldn't rename “*”, nor give their old names back to all the ones already renamed.\n\nCtrl+Z in an Explorer window undoes the changes.",
     cli_help: if IS_UNIX {
-        include_str!("linux/ajuda-en.txt")
+        include_str!("linux/help-en.txt")
     } else {
         "\
 Usage: snout-cli [options] [search]
@@ -2133,11 +2129,7 @@ request and 8 if the Snout service is not running.
     ],
     help_keys: "Alt+↓ shows your latest searches, and * adds this one to favorites.",
     help_keys_bare: "Alt+↓ shows your latest searches.",
-    about_body: if IS_UNIX {
-        "Finds files and folders as you type: by name, date or size.\n\nBuilt in Rust to use very little memory. Nothing you search for goes to the internet.\n\nVersion *\nMade by Thomas Solcia"
-    } else {
-        "Finds files and folders as you type: by name, date, size or the text inside them.\n\nBuilt in Rust to use very little memory. Nothing you search for goes to the internet.\n\nVersion *\nMade by Thomas Solcia"
-    },
+    about_body: "Finds files and folders as you type: by name, date, size or the text inside them.\n\nBuilt in Rust to use very little memory. Nothing you search for goes to the internet.\n\nVersion *\nMade by Thomas Solcia, GPL 3.0 license",
 
     item: "item",
     items: "items",
@@ -2186,17 +2178,17 @@ request and 8 if the Snout service is not running.
     service_body: "Keeps the file index up to date and answers searches from the Snout window.",
 };
 
-/// O texto sem a marca da letra de atalho, para usar fora dos menus.
+/// The text without the access key mark, for use outside menus.
 pub fn plain(label: &str) -> String {
     label.replace('&', "")
 }
 
-/// Os dois idiomas, para os testes conferirem um e outro.
+/// Both languages, for the tests to check one and the other.
 pub const BOTH: [&Text; 2] = [&PORTUGUESE, &ENGLISH];
 
 #[cfg(windows)]
 fn pick(language: u16) -> &'static Text {
-    /// Os dez primeiros bits são o idioma. O resto diz de que país.
+    /// The first ten bits are the language. The rest says from which country.
     const PORTUGUESE_ID: u16 = 0x16;
     if language & 0x3FF == PORTUGUESE_ID {
         &PORTUGUESE
@@ -2205,7 +2197,7 @@ fn pick(language: u16) -> &'static Text {
     }
 }
 
-/// O idioma de um valor como `pt_BR.UTF-8`, que é como o Linux o guarda.
+/// The language of a value like `pt_BR.UTF-8`, which is how Linux keeps it.
 #[cfg(any(unix, test))]
 fn pick_named(language: &str) -> &'static Text {
     let is_portuguese = language.split(['_', '.', '@']).next() == Some("pt");
@@ -2214,11 +2206,11 @@ fn pick_named(language: &str) -> &'static Text {
 
 #[cfg(windows)]
 fn chosen() -> &'static Text {
-    // SAFETY: a chamada não recebe nada.
+    // SAFETY: the call receives nothing.
     pick(unsafe { GetUserDefaultUILanguage() })
 }
 
-/// A primeira destas variáveis que tiver um valor é a que vale para os textos, como em qualquer programa de lá.
+/// The first of these variables that has a value is the one that counts for the texts, as in any program over there.
 #[cfg(unix)]
 fn chosen() -> &'static Text {
     let mut all = ["LC_ALL", "LC_MESSAGES", "LANG"].iter();
@@ -2226,12 +2218,17 @@ fn chosen() -> &'static Text {
     pick_named(&value.unwrap_or_default())
 }
 
-/// Os textos no idioma em que o sistema aparece para esta pessoa.
+/// To see the other language, with its numbers and dates, without changing Windows. It doesn't exist in the release version.
+#[cfg(debug_assertions)]
+pub fn is_forced() -> bool {
+    std::env::var("SNOUT_LANGUAGE").is_ok_and(|v| v == "en")
+}
+
+/// The texts in the language the system shows to this user.
 pub fn text() -> &'static Text {
     static CHOSEN: OnceLock<&'static Text> = OnceLock::new();
-    // Para ver o outro idioma sem mexer no Windows. Não existe na versão final.
     #[cfg(debug_assertions)]
-    if std::env::var("SNOUT_IDIOMA").is_ok_and(|v| v == "ingles") {
+    if is_forced() {
         return &ENGLISH;
     }
     CHOSEN.get_or_init(chosen)
@@ -2248,7 +2245,7 @@ mod tests {
     use crate::terms::{Same, What};
 
     #[test]
-    fn idioma_do_linux_vem_pelo_nome() {
+    fn linux_language_comes_by_name() {
         for name in ["pt_BR.UTF-8", "pt_PT", "pt", "pt@euro"] {
             assert!(std::ptr::eq(pick_named(name), &PORTUGUESE), "{name}");
         }
@@ -2257,15 +2254,15 @@ mod tests {
         }
     }
 
-    /// Um exemplo que o próprio Snout não entendesse seria pior do que exemplo nenhum.
+    /// An example that Snout itself didn't understand would be worse than no example at all.
     #[test]
-    fn exemplos_e_linhas_do_menu_sao_entendidos() {
+    fn examples_and_menu_lines_are_understood() {
         for t in BOTH {
             let lessons = t.lessons.iter().flat_map(|lesson| lesson.examples);
             let examples: Vec<&str> = lessons.map(|(example, _)| *example).collect();
             let ready = t.sizes.iter().chain(&t.dates).chain([&t.repeated]);
             let ready = ready.map(|(_, term)| *term);
-            // As outras formas que as explicações citam.
+            // The other forms the explanations cite.
             let cited: [(&str, &str); 5] = if t.space_bar == PORTUGUESE.space_bar {
                 [
                     ("<", "tamanho:<1gb"),
@@ -2311,7 +2308,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn portugues_de_qualquer_pais_e_ingles_para_o_resto() {
+    fn portuguese_from_any_country_and_english_for_the_rest() {
         for (language, open) in [
             (0x0416, "&Abrir"),
             (0x0816, "&Abrir"),

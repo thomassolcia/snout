@@ -1,4 +1,4 @@
-//! O que aparece da janela, conforme o que a pessoa escolheu em Exibir, e o que o clique faz na lista.
+//! What shows of the window, according to what the user chose under View, and what a click does in the list.
 
 use super::{App, Column, is_down, repaint, send};
 use crate::actions::Action;
@@ -16,13 +16,13 @@ use windows_sys::Win32::UI::Controls::{LVHITTESTINFO, LVM_SUBITEMHITTEST, NMITEM
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_SHIFT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// O que a janela perde ao tomar a tela toda. Uma maximizada também deixa de ser, senão o Windows a manteria acima da barra de tarefas.
+/// What the window loses when it takes the whole screen. A maximized one also stops being so, otherwise Windows would keep it above the taskbar.
 const FRAME: u32 = WS_OVERLAPPEDWINDOW | WS_MAXIMIZE;
 
-/// O maior arquivo que a coluna do tamanho precisa mostrar inteiro, seja qual for a unidade.
+/// The largest file the size column needs to show whole, whatever the unit.
 const HUGE: u64 = 999_999_999_999;
 
-/// O que um clique num item faz, se fizer alguma coisa além de escolher.
+/// What a click on an item does, if it does anything besides selecting.
 fn clicked(tastes: Tastes, is_double: bool, column: Option<Column>) -> Option<Action> {
     if is_double == tastes.has(Taste::OneClick) {
         return None;
@@ -36,7 +36,7 @@ fn clicked(tastes: Tastes, is_double: bool, column: Option<Column>) -> Option<Ac
 }
 
 impl App {
-    /// Acerta a janela com os gostos que acabaram de mudar.
+    /// Sets the window according to the tastes that have just changed.
     pub fn follow_tastes(&self, old: Tastes) {
         let new = self.tastes.get();
         let has_changed = |taste| new.has(taste) != old.has(taste);
@@ -62,7 +62,7 @@ impl App {
         }
     }
 
-    /// Alarga a coluna do tamanho se os números na unidade nova não couberem. Um tamanho cortado pareceria outro.
+    /// Widens the size column if the numbers in the new unit do not fit. A cut off size would look like another one.
     fn fit_units(&self) {
         let sample: Vec<u16> = Local::current().listed(HUGE).encode_utf16().collect();
         let mut wide = 0;
@@ -82,19 +82,19 @@ impl App {
         }
     }
 
-    /// Se o rodapé está à mostra. Quem o esconde ainda o vê enquanto há um aviso nele, porque é só ali que o Snout conta que uma exportação terminou.
+    /// Whether the status bar is showing. Someone who hides it still sees it while there is a message in it, because only there does Snout say that an export has finished.
     pub fn has_foot(&self) -> bool {
         self.tastes.get().has(Taste::Foot) || self.is_saying.get()
     }
 
-    /// O aviso do rodapé apareceu ou saiu.
+    /// The status bar message appeared or left.
     pub fn follow_saying(&self) {
         if !self.tastes.get().has(Taste::Foot) {
             self.arrange();
         }
     }
 
-    /// O que o rodapé ocupa, com o risco em cima dele.
+    /// What the status bar takes up, with the line above it.
     pub fn foot_height(&self) -> i32 {
         if self.has_foot() {
             self.scale(ROW) + 1
@@ -103,10 +103,10 @@ impl App {
         }
     }
 
-    /// Mostra a barra de menus escondida enquanto o Alt a estiver usando. Devolve se cuidou da tecla.
+    /// Shows the hidden menu bar while Alt is using it. Returns whether it took care of the key.
     pub fn menu_by_alt(&self, w: WPARAM, l: LPARAM) -> bool {
         let bar = self.spare_bar.get();
-        // Com o espaço, o Alt abre o menu da janela, que não está na barra.
+        // With space, Alt opens the window menu, which is not on the bar.
         if bar.is_null() || l == b' ' as isize {
             return false;
         }
@@ -114,7 +114,7 @@ impl App {
             self.whole_menu(bar, l as usize);
             return true;
         }
-        // SAFETY: a janela e a barra são nossas. A chamada do meio só volta quando o menu fecha, e se nesse tempo a barra foi refeita, a que está na janela é destruída por quem a refez.
+        // SAFETY: the window and the bar are ours. The middle call only returns when the menu closes, and if the bar was rebuilt in the meantime, the one on the window is destroyed by whoever rebuilt it.
         unsafe {
             SetMenu(self.window, bar);
             DefWindowProcW(self.window, WM_SYSCOMMAND, w, l);
@@ -129,9 +129,9 @@ impl App {
         self.before.get().is_some()
     }
 
-    /// Toma a tela toda, sem título, menus nem barra de tarefas, ou volta a ser como era.
+    /// Takes the whole screen, with no title, menus or taskbar, or goes back to how it was.
     pub fn toggle_full(&self) {
-        // SAFETY: a janela é nossa, e a estrutura veio do próprio Windows.
+        // SAFETY: the window is ours, and the structure came from Windows itself.
         unsafe {
             let style = GetWindowLongW(self.window, GWL_STYLE) as u32;
             if let Some(before) = self.before.take() {
@@ -150,13 +150,13 @@ impl App {
         }
     }
 
-    /// Estica a janela sobre o monitor em que ela está. Serve também para quando ele muda de tamanho.
+    /// Stretches the window over the monitor it is on. It also serves for when the monitor changes size.
     pub fn cover_screen(&self) {
         let mut screen = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
-        // SAFETY: a janela é nossa e a estrutura tem o tamanho informado.
+        // SAFETY: the window is ours and the structure has the size given.
         unsafe {
             let monitor = MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST);
             GetMonitorInfoW(monitor, &mut screen);
@@ -168,25 +168,25 @@ impl App {
         }
     }
 
-    /// Onde a janela está, para guardar. Na tela cheia é onde ela estava antes.
+    /// Where the window is, to save it. In full screen it is where it was before.
     pub fn placement(&self) -> WINDOWPLACEMENT {
         self.before.get().unwrap_or_else(|| {
             let mut now = WINDOWPLACEMENT {
                 length: size_of::<WINDOWPLACEMENT>() as u32,
                 ..Default::default()
             };
-            // SAFETY: a estrutura tem o tamanho informado e só é preenchida.
+            // SAFETY: the structure has the size given and is only filled in.
             unsafe { GetWindowPlacement(self.window, &mut now) };
             now
         })
     }
 
-    /// Se a lista só aparece depois de a pessoa escrever. A de uma lista guardada aparece sempre, porque é ela que se quis ver.
+    /// Whether the list only shows after the user types. That of a saved list always shows, because it is what they wanted to see.
     pub fn hides_all(&self) -> bool {
         self.shelf.is_none() && self.tastes.get().has(Taste::HideAll)
     }
 
-    /// O que a lista mostra de um resultado: nada, se ele é o de antes de a pessoa escrever e ela prefere assim.
+    /// What the list shows of a result: nothing, if it is the one from before the user typed and they prefer it that way.
     pub fn seen(&self, view: Arc<View>) -> Arc<View> {
         if view.serial <= self.unseen.get() {
             Arc::new(view.emptied())
@@ -195,12 +195,12 @@ impl App {
         }
     }
 
-    /// Se a lista está vazia só porque ninguém escreveu nada.
+    /// Whether the list is empty only because no one typed anything.
     pub fn is_idle(&self) -> bool {
         self.view.borrow().serial <= self.unseen.get()
     }
 
-    /// Tira a busca e o filtro, sem levar o teclado para o campo. Ctrl+Z ainda traz o texto de volta.
+    /// Removes the search and the filter, without taking the keyboard to the field. Ctrl+Z still brings the text back.
     pub fn clear_search(&self) {
         if self.asked.borrow().is_empty() && self.kind.get().is_none() {
             return;
@@ -208,15 +208,15 @@ impl App {
         let old = self.serial.get();
         self.mark_filter(None);
         self.rewrite("");
-        // Um campo que já estava vazio não avisa que mudou.
+        // A field that was already empty does not say it changed.
         if self.serial.get() == old {
             self.search();
         }
     }
 
-    /// Um clique na lista, simples ou duplo.
+    /// A click on the list, single or double.
     pub fn list_clicked(&self, at: &NMITEMACTIVATE, is_double: bool) {
-        // Com Ctrl ou Shift, um clique está escolhendo vários.
+        // With Ctrl or Shift, a click is selecting several.
         let is_choosing = !is_double && (is_down(VK_CONTROL) || is_down(VK_SHIFT));
         if at.iItem < 0 || is_choosing {
             return;
@@ -227,13 +227,13 @@ impl App {
         }
     }
 
-    /// Se o mouse está em cima de um item que um clique só já abriria.
+    /// Whether the mouse is over an item that a single click would already open.
     pub fn is_on_link(&self) -> bool {
         if !self.tastes.get().has(Taste::OneClick) {
             return false;
         }
         let mut at = POINT::default();
-        // SAFETY: a janela é nossa e a estrutura só é preenchida.
+        // SAFETY: the window is ours and the structure is only filled in.
         unsafe {
             GetCursorPos(&mut at);
             ScreenToClient(self.list, &mut at);
@@ -260,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn clique_abre_o_item_ou_a_pasta_conforme_a_escolha() {
+    fn click_opens_the_item_or_the_folder_as_chosen() {
         let (name, folder) = (Some(Column::Name), Some(Column::Folder));
         let now = with(&[]);
         assert_eq!(clicked(now, false, name), None);
@@ -272,7 +272,7 @@ mod tests {
         assert_eq!(clicked(now, true, folder), Some(Action::Reveal));
         assert_eq!(clicked(now, true, name), Some(Action::Open));
 
-        // Com um clique só, o segundo de quem ainda clica duas vezes não pode abrir de novo.
+        // With a single click, the second one from someone who still double-clicks cannot open it again.
         let now = with(&[Taste::OpenFolder, Taste::OneClick]);
         assert_eq!(clicked(now, true, name), None);
         assert_eq!(clicked(now, false, name), Some(Action::Open));

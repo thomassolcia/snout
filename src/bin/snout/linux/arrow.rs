@@ -1,4 +1,4 @@
-//! O cursor do mouse, para um gerenciador de janelas que não o desenha por nós. A figura vem do tema da pessoa, nos arquivos que todos os programas usam.
+//! The mouse cursor, for a window manager that does not draw it for us. The picture comes from the user's theme, in the files all programs use.
 
 use super::screen::{Cursor, edge};
 use super::sheet::Sheet;
@@ -8,16 +8,16 @@ use std::path::PathBuf;
 
 pub struct Image {
     pub size: (i32, i32),
-    /// O ponto que clica.
+    /// The pixel that clicks.
     pub spot: (i32, i32),
     pub dots: Vec<u32>,
 }
 
-/// A janela pequena em que o cursor aparece.
+/// The small window in which the cursor appears.
 #[derive(Default)]
 pub struct Pointer {
     pub surface: u32,
-    /// As duas últimas figuras: o outro lado ainda pode estar lendo a de antes.
+    /// The last two pictures: the other side may still be reading the previous one.
     kept: Vec<(u32, Sheet)>,
 }
 
@@ -35,7 +35,7 @@ impl Pointer {
         let pool = wire.make(shm, 0, &args);
         let id = wire.make(pool, 0, &[I(0), I(w), I(h), I(w * 4), U(0)]);
         wire.send(pool, 1, &[]);
-        // O arquivo da folha viaja com o pedido, e ela só pode sair depois dele.
+        // The buffer's file travels with the request, and the buffer can only go after it.
         _ = wire.flush();
         wire.send(self.surface, 8, &[I(zoom)]);
         wire.send(self.surface, 1, &[U(id), I(0), I(0)]);
@@ -108,7 +108,7 @@ pub fn load(cursor: Cursor, zoom: i32) -> Option<Image> {
     None
 }
 
-/// Um arquivo de cursor tem a mesma figura em vários tamanhos. Fica a primeira do tamanho mais perto de `side`.
+/// A cursor file has the same picture in several sizes. The first of the size closest to `side` is kept.
 fn read(raw: &[u8], side: i32) -> Option<Image> {
     const IMAGE: u32 = 0xFFFD_0002;
     let word = |at: usize| {
@@ -172,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn cursor_vem_no_tamanho_mais_perto() {
+    fn cursor_comes_in_the_closest_size() {
         let raw = file(&[24, 32, 48]);
         for (wanted, got) in [(24, 24), (30, 32), (96, 48), (8, 24)] {
             let image = read(&raw, wanted).unwrap();
@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn arquivo_estragado_nao_derruba() {
+    fn broken_file_does_not_crash() {
         let raw = file(&[4, 6]);
         for cut in 0..raw.len() {
             _ = read(&raw[..cut], 6);

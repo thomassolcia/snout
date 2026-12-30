@@ -1,13 +1,13 @@
-//! O ícone perto do relógio.
+//! The tray icon.
 //!
-//! No Linux quem desenha o ícone e o menu dele é a barra do ambiente. Quem tem um ícone só responde o que ela pergunta: a figura, o texto e as linhas do menu.
+//! On Linux the desktop's bar is what draws the icon and its menu. Whoever has an icon only answers what the bar asks: the picture, the text and the lines of the menu.
 
 use super::bus::{Kind, Message, Value, options};
 use super::canvas::Canvas;
 use super::signs;
 use snout::text::Text;
 
-/// Quem junta os ícones. O KDE inventou, e os outros seguiram com o nome dele.
+/// Who gathers the icons. KDE invented it, and the others followed with its name.
 pub const WATCHER: (&str, &str, &str) = (
     "org.kde.StatusNotifierWatcher",
     "/StatusNotifierWatcher",
@@ -16,9 +16,9 @@ pub const WATCHER: (&str, &str, &str) = (
 pub const ITEM: &str = "/StatusNotifierItem";
 const MENU: &str = "/Menu";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-/// A barra escolhe o tamanho mais perto do que precisa.
+/// The bar picks the size closest to what it needs.
 const SIDES: [i32; 4] = [16, 22, 32, 48];
-/// Um nó do menu: o número, o que se sabe dele e os que há dentro.
+/// A node of the menu: the number, what is known about it and the ones inside it.
 const NODE: &str = "(ia{sv})";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,7 +28,7 @@ pub enum Choice {
     Exit,
 }
 
-/// O que há no menu, na ordem. O número de cada linha é o lugar dela contando do um, e o vazio é um risco.
+/// What is in the menu, in order. The number of each line is its position counting from one, and the empty one is a separator.
 const LINES: [Option<Choice>; 4] = [
     Some(Choice::Open),
     Some(Choice::New),
@@ -38,10 +38,10 @@ const LINES: [Option<Choice>; 4] = [
 
 #[derive(Debug, PartialEq)]
 pub enum Asked {
-    /// Só a resposta.
+    /// Only the answer.
     Nothing,
     Do(Choice),
-    /// A senha que deixa a janela passar para a frente das outras, para a próxima escolha.
+    /// The pass that lets the window come in front of the others, for the next choice.
     Token(String),
 }
 
@@ -59,7 +59,7 @@ fn pictures(sides: &[i32]) -> Value {
     Value::List("(iiay)".to_owned(), all)
 }
 
-/// O que a barra pode querer saber do ícone.
+/// What the bar may want to know about the icon.
 fn about(tip: &str) -> [(&'static str, Value); 12] {
     let note = vec!["".into(), pictures(&[]), tip.into(), "".into()];
     [
@@ -69,7 +69,7 @@ fn about(tip: &str) -> [(&'static str, Value); 12] {
         ("Status", "Active".into()),
         ("IconName", "".into()),
         ("IconPixmap", pictures(&SIDES)),
-        // Há barra que reclama se estas três faltarem, mesmo vazias.
+        // Some bars complain if these three are missing, even if empty.
         ("IconThemePath", "".into()),
         ("AttentionIconName", "".into()),
         ("AttentionIconPixmap", pictures(&[])),
@@ -88,7 +88,7 @@ fn about_menu() -> [(&'static str, Value); 4] {
     ]
 }
 
-/// O que se sabe de uma linha do menu. O zero é o menu inteiro.
+/// What is known about a line of the menu. Zero is the whole menu.
 fn line(t: &Text, id: i32) -> Option<Value> {
     if id == 0 {
         return Some(options([("children-display", "submenu".into())]));
@@ -102,7 +102,7 @@ fn line(t: &Text, id: i32) -> Option<Value> {
                 Choice::New => t.icon_new,
                 Choice::Exit => t.icon_exit,
             };
-            // A letra do atalho aqui vem depois de um risco embaixo, e não de um `&`.
+            // Here the letter of the shortcut comes after an underscore, not after an `&`.
             let label = label.replace('_', "__").replace('&', "_");
             options([("label", label.into())])
         }
@@ -127,7 +127,7 @@ fn choice_of(id: i32, kind: &str) -> Asked {
     }
 }
 
-/// A resposta para o que a barra perguntou, e o que fazer. `None` se a pergunta não for do ícone.
+/// The answer to what the bar asked, and what to do. `None` if the question isn't for the icon.
 pub fn answer(t: &Text, tip: &str, message: &Message) -> Option<(Vec<Value>, Asked)> {
     if message.kind != Kind::Call {
         return None;
@@ -179,7 +179,7 @@ pub fn answer(t: &Text, tip: &str, message: &Message) -> Option<(Vec<Value>, Ask
         "GetGroupProperties" => {
             let ids = message.body.first()?.list();
             let mut ids: Vec<i32> = ids.iter().filter_map(Value::int).collect();
-            // Nenhum número quer dizer todos.
+            // No number means all of them.
             if ids.is_empty() {
                 ids = (0..=LINES.len() as i32).collect();
             }
@@ -217,20 +217,20 @@ mod tests {
     use super::*;
     use snout::text::BOTH;
 
-    /// Uma pergunta da barra, como ela chegaria pelo barramento.
+    /// A question from the bar, as it would arrive over the bus.
     fn ask(place: (&str, &str), member: &str, body: Vec<Value>) -> Option<(Vec<Value>, Asked)> {
         let (mut bar, other) = Bus::pipe();
         let mut item = Bus::over(other);
         bar.call(("x.y", place.0, place.1), member, body).unwrap();
         let message = item.read().unwrap().remove(0);
         let (body, asked) = answer(BOTH[0], "Snout (Ctrl+Alt+S)", &message)?;
-        // A resposta precisa sobreviver à viagem de volta.
+        // The answer has to survive the trip back.
         let to = Message {
             sender: "x.y".to_owned(),
             ..message
         };
         item.reply(&to, body.clone()).unwrap();
-        // As figuras não cabem numa leitura só.
+        // The pictures don't fit in a single read.
         let back = loop {
             if let Some(back) = bar.read().unwrap().pop() {
                 break back;
@@ -244,7 +244,7 @@ mod tests {
     const MENU_FACE: (&str, &str) = (MENU, "com.canonical.dbusmenu");
 
     #[test]
-    fn barra_recebe_a_figura_e_o_texto() {
+    fn bar_gets_the_picture_and_the_text() {
         let (body, _) = ask((ITEM, PROPERTIES), "GetAll", vec!["x".into()]).unwrap();
         let get = |name: &str| body[0].get(name).unwrap();
         assert_eq!(get("Menu").text(), Some(MENU));
@@ -261,7 +261,7 @@ mod tests {
             assert_eq!(wide.int(), Some(side));
             let bytes = bytes.list();
             assert_eq!(bytes.len(), (side * side * 4) as usize);
-            // O canto é transparente, porque o ícone é arredondado, e o meio não.
+            // The corner is transparent, because the icon is rounded, and the middle isn't.
             assert_eq!(bytes[0], Value::Byte(0));
             let middle = ((side / 2 * side + side / 2) * 4) as usize;
             assert_eq!(bytes[middle], Value::Byte(0xFF));
@@ -273,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_tem_as_linhas_e_cada_uma_faz_o_que_diz() {
+    fn menu_has_its_lines_and_each_does_what_it_says() {
         let names = Value::List("s".to_owned(), vec![]);
         let ask_all = vec![Value::Int(0), Value::Int(-1), names];
         let (body, _) = ask(MENU_FACE, "GetLayout", ask_all).unwrap();
@@ -292,7 +292,7 @@ mod tests {
         };
         assert_eq!(click(1, "clicked"), Asked::Do(Choice::Open));
         assert_eq!(click(4, "clicked"), Asked::Do(Choice::Exit));
-        // Passar o mouse, clicar no risco e um número que não existe não fazem nada.
+        // Hovering, clicking the separator and a number that doesn't exist do nothing.
         for (id, kind) in [
             (4, "hovered"),
             (3, "clicked"),
@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn clique_no_icone_abre_e_o_resto_e_recusado() {
+    fn clicking_the_icon_opens_and_the_rest_is_refused() {
         let two = || vec![Value::Int(1), Value::Int(2)];
         let (_, asked) = ask(ITEM_FACE, "Activate", two()).unwrap();
         assert_eq!(asked, Asked::Do(Choice::Open));

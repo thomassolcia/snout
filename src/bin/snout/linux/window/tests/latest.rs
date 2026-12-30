@@ -1,4 +1,4 @@
-//! A tela do que mudou por último, do atalho até o que se faz com cada linha. Quem responde pelo serviço é o próprio teste.
+//! The dialog of what changed last, from the shortcut to what is done with each line. The test itself answers for the service.
 
 use super::super::super::form::Purpose;
 use super::super::super::panel::Place;
@@ -39,7 +39,7 @@ fn form(stage: &Stage) -> &super::super::super::form::Form {
     stage.window.panel.as_ref().unwrap().as_form().unwrap()
 }
 
-/// As perguntas feitas desde a última vez.
+/// The questions asked since the last time.
 fn asked(stage: &mut Stage) -> Vec<Question> {
     let all = stage.wishes().into_iter();
     all.filter_map(|wish| match wish {
@@ -68,7 +68,7 @@ fn open(name: &str) -> Stage {
 }
 
 #[test]
-fn atalho_abre_e_pergunta_sem_as_pastas_do_sistema() {
+fn shortcut_opens_and_asks_without_the_system_folders() {
     let mut stage = Stage::new("mudou-abre", 3);
     stage.window.without = vec!["/casa/ana/antigo".to_owned()];
     stage.with(key::CTRL, J);
@@ -82,7 +82,7 @@ fn atalho_abre_e_pergunta_sem_as_pastas_do_sistema() {
     for folder in ["/casa/ana/antigo", "/usr", "/var", "/tmp", HIDDEN] {
         assert!(ask[0].without.iter().any(|one| one == folder), "{folder}");
     }
-    // Com a caixa marcada só fica de fora o que a pessoa mesma tirou da busca.
+    // With the box checked only what the user took out of the search is left out.
     stage.draw();
     let panel = stage.window.panel.as_ref().unwrap();
     let area = panel.buttons().find(|one| one.label == t.latest_all_here);
@@ -94,7 +94,7 @@ fn atalho_abre_e_pergunta_sem_as_pastas_do_sistema() {
 }
 
 #[test]
-fn linhas_dizem_o_que_houve_onde_e_quando() {
+fn lines_say_what_happened_where_and_when() {
     let mut stage = open("mudou-linhas");
     answer(&mut stage, Some(few()));
     let (t, items) = (text(), &form(&stage).list.items);
@@ -123,7 +123,7 @@ fn linhas_dizem_o_que_houve_onde_e_quando() {
     let foot = &form(&stage).news.0;
     assert!(foot.starts_with(&t.latest_many.replace('*', "3")), "{foot}");
     assert!(foot.ends_with(t.latest_keys), "{foot}");
-    // Quem ouve a janela ouve a linha inteira.
+    // Whoever hears the window hears the whole line.
     let tree = stage.window.tree();
     let line = format!("{}, carta.txt, /casa/ana, {when}", t.latest_events[0]);
     let row = tree.nodes.iter().find(|node| node.name == line).unwrap();
@@ -131,7 +131,7 @@ fn linhas_dizem_o_que_houve_onde_e_quando() {
 }
 
 #[test]
-fn rodape_diz_quando_ha_mais_do_que_cabe() {
+fn status_bar_says_when_there_is_more_than_fits() {
     let mut stage = open("mudou-muitas");
     let one = told(Event::Created, "/casa", "x");
     answer(&mut stage, Some(vec![one; MAX_NEWS as usize]));
@@ -142,12 +142,12 @@ fn rodape_diz_quando_ha_mais_do_que_cabe() {
 }
 
 #[test]
-fn so_pergunta_de_novo_quando_as_palavras_mudam() {
+fn asks_again_only_when_the_words_change() {
     let mut stage = open("mudou-palavras");
     asked(&mut stage);
     answer(&mut stage, Some(few()));
     stage.hear(News::Pasted("carta".to_owned()));
-    // Quem ainda escreve não pergunta nada, e a lista de antes continua à vista.
+    // Whoever is still typing asks nothing, and the previous list stays in view.
     assert_eq!(asked(&mut stage), []);
     assert!(stage.window.recheck.is_some() && stage.window.rest().is_some());
     assert_eq!(form(&stage).list.items.len(), 3);
@@ -158,22 +158,22 @@ fn so_pergunta_de_novo_quando_as_palavras_mudam() {
     assert_eq!(ask[0].words, "carta");
     assert!(stage.window.recheck.is_none());
     stage.key(key::LEFT);
-    assert!(stage.window.recheck.is_none(), "o cursor só andou");
-    // A resposta de uma pergunta velha não vale mais.
+    assert!(stage.window.recheck.is_none(), "the caret only moved");
+    // The answer to an old question no longer counts.
     let old = stage.window.latest - 1;
     stage.hear(News::Latest(old, Some(Vec::new())));
     assert_eq!(form(&stage).list.items.len(), 3);
     answer(&mut stage, Some(few()[..1].to_vec()));
     assert_eq!(form(&stage).list.items.len(), 1);
     assert!(form(&stage).news.0.starts_with(text().latest_one));
-    // E a busca da janela não tem nada com isso.
+    // And the window's search has nothing to do with it.
     assert_eq!(stage.window.field.text, "");
 }
 
 #[test]
-fn teclado_vai_do_campo_para_a_lista_e_copia_o_caminho() {
+fn keyboard_goes_from_field_to_list_and_copies_the_path() {
     let mut stage = open("mudou-teclas");
-    // Sem nada na lista, o teclado não sai do campo.
+    // With nothing in the list, the keyboard doesn't leave the field.
     stage.key(key::ENTER);
     assert!(matches!(place(&stage), Some(Place::Input(0))));
     answer(&mut stage, Some(few()));
@@ -193,7 +193,7 @@ fn teclado_vai_do_campo_para_a_lista_e_copia_o_caminho() {
     assert_eq!(clip.text, "/casa/ana/nota #1.txt");
     stage.key(F5);
     assert_eq!(asked(&mut stage).len(), 1);
-    // Se a lista fica vazia, o teclado volta para o campo.
+    // If the list becomes empty, the keyboard goes back to the field.
     answer(&mut stage, Some(Vec::new()));
     assert!(matches!(place(&stage), Some(Place::Input(0))));
     assert_eq!(form(&stage).list.empty, text().latest_none);
@@ -204,7 +204,7 @@ fn teclado_vai_do_campo_para_a_lista_e_copia_o_caminho() {
 }
 
 #[test]
-fn enter_mostra_na_pasta_e_a_tela_continua() {
+fn enter_shows_in_the_folder_and_the_dialog_stays() {
     let room = super::super::super::trash::tests::Room::new("mudou-mostra");
     room.put("casa/aqui.txt", "x");
     let folder = room.0.join("casa").to_string_lossy().into_owned();
@@ -216,13 +216,13 @@ fn enter_mostra_na_pasta_e_a_tela_continua() {
     );
     stage.key(key::ENTER);
     stage.key(key::ENTER);
-    // Nem o item nem a pasta: só dá para dizer.
+    // Neither the item nor the folder: all that can be done is say so.
     assert_eq!(form(&stage).news, (text().latest_gone.to_owned(), true));
-    // E se nenhum programa abrir a pasta, o aviso não fica escondido atrás da tela.
+    // And if no program opens the folder, the notice isn't hidden behind the dialog.
     stage.hear(News::Unopened("casa".to_owned()));
     let line = text().unopened.replace('*', "casa");
     assert_eq!(form(&stage).news, (line, true));
-    // Um que existe é mostrado, e a tela fica para o próximo.
+    // One that exists is shown, and the dialog stays for the next one.
     let (post, news) = Post::new().unwrap();
     stage.window.post = post;
     let lines = stage.window.panel.as_ref().unwrap().list_lines();
@@ -232,14 +232,14 @@ fn enter_mostra_na_pasta_e_a_tela_continua() {
     drop(news);
     stage.key(key::ESC);
     assert!(stage.window.panel.is_none());
-    // Uma resposta que chega depois não reabre nada.
+    // An answer that arrives later doesn't reopen anything.
     let serial = stage.window.latest;
     stage.hear(News::Latest(serial, Some(few())));
     assert!(stage.window.panel.is_none());
 }
 
 #[test]
-fn tela_cabe_na_menor_janela_e_nada_se_encosta() {
+fn dialog_fits_the_smallest_window_and_nothing_touches() {
     let mut stage = open("mudou-menor");
     for (wide, high) in [LEAST_SIZE, FIRST_SIZE, (1920, 1080)] {
         stage.hear(News::Size(0, wide, high));

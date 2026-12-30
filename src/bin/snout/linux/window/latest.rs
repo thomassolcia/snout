@@ -1,6 +1,6 @@
-//! A tela do que mudou por último: o que foi criado, renomeado, movido ou apagado, do mais novo para o mais antigo.
+//! The dialog of what changed last: what was created, renamed, moved or deleted, from the newest to the oldest.
 //!
-//! Quem conta é o serviço. A pergunta corre em outra thread, para o campo não travar enquanto a pessoa escreve, e a lista só existe na memória com a tela aberta.
+//! The service is what tells. The question runs on another thread, so the field doesn't freeze while the user types, and the list only exists in memory with the dialog open.
 
 use super::super::form::{Check, Form, Input, Item, List, Part, Purpose};
 use super::super::panel::Place;
@@ -12,19 +12,19 @@ use snout::protocol::MAX_NEWS;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 
-/// Quem escreve depressa não faz um pedido a cada letra.
+/// Whoever types fast doesn't make a request at every letter.
 const PAUSE: Duration = Duration::from_millis(150);
 
-/// Uma pergunta ao serviço, com o número que volta na resposta.
+/// A question to the service, with the number that comes back in the answer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Question {
     pub serial: u64,
     pub words: String,
-    /// As pastas de que não se quer saber.
+    /// The folders nobody wants to hear about.
     pub without: Vec<String>,
 }
 
-/// O item de uma linha, para o que se faz com ele.
+/// The item of a line, for what is done with it.
 fn item(news: &changes::News) -> Row {
     Row {
         is_dir: news.is_dir,
@@ -89,7 +89,7 @@ impl Window {
         form.is_some_and(|form| matches!(form.purpose, Purpose::Latest { .. }))
     }
 
-    /// Pergunta ao serviço. O que está na tela fica até a resposta chegar.
+    /// Asks the service. What is on screen stays until the answer arrives.
     pub(super) fn ask_latest(&mut self) {
         let mut without = self.without.clone();
         let Some(form) = self.latest() else { return };
@@ -110,7 +110,7 @@ impl Window {
         }));
     }
 
-    /// Uma letra a mais ou a menos no campo. Andar com o cursor não é uma pergunta nova.
+    /// One letter more or less in the field. Moving the caret isn't a new question.
     pub(super) fn ask_latest_soon(&mut self) {
         let Some(form) = self.latest() else { return };
         let is_same =
@@ -118,7 +118,7 @@ impl Window {
         self.recheck = (!is_same).then(|| Instant::now() + PAUSE);
     }
 
-    /// Chegou a resposta, ou ninguém respondeu.
+    /// The answer arrived, or nobody answered.
     pub(super) fn told_latest(&mut self, serial: u64, told: Option<Vec<changes::News>>) {
         if serial != self.latest {
             return;
@@ -143,7 +143,7 @@ impl Window {
             },
             news: told,
         };
-        // Numa lista vazia o teclado não teria o que fazer.
+        // On an empty list the keyboard would have nothing to do.
         if let Some(panel) = &mut self.panel
             && is_empty
             && panel.kind(panel.pointed()) == Some(Place::List)
@@ -161,7 +161,7 @@ impl Window {
         }
     }
 
-    /// Mostra o item na pasta dele ou, se ele não está mais lá, só a pasta.
+    /// Shows the item in its folder or, if it isn't there anymore, only the folder.
     pub(super) fn reveal_news(&mut self) {
         let Some(news) = self.chosen_news() else {
             return;
@@ -184,7 +184,7 @@ impl Window {
         }
     }
 
-    /// Nada abriu o que a pessoa pediu. Com esta tela aberta o rodapé da janela fica atrás dela.
+    /// Nothing opened what the user asked for. With this dialog open the window's status bar is behind it.
     pub(super) fn unopened(&mut self, line: &str) {
         match self.latest() {
             Some(form) => form.news = (line.to_owned(), true),
@@ -193,7 +193,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// As teclas que só esta tela tem. Devolve se a tecla era uma delas.
+    /// The keys only this dialog has. Returns whether the key was one of them.
     pub(super) fn key_in_latest(&mut self, key: &Pressed) -> bool {
         let place = self.panel.as_ref();
         let place = place.and_then(|panel| panel.kind(panel.pointed()));
@@ -218,7 +218,7 @@ impl Window {
         true
     }
 
-    /// A lista pode passar de centenas de KB, e não serve para mais nada depois de fechada.
+    /// The list can go past hundreds of KB, and is of no further use once closed.
     pub(super) fn leave_latest(&mut self) {
         self.recheck = None;
         self.back();

@@ -1,4 +1,4 @@
-//! As abas: trocar de busca sem perder o que estava em cada uma.
+//! The tabs: switching searches without losing what was in each one.
 
 use super::*;
 use crate::shelf::Tabbing;
@@ -8,7 +8,7 @@ fn names(stage: &Stage) -> Vec<String> {
     (0..count).map(|at| stage.window.tab_name(at)).collect()
 }
 
-/// A resposta do serviço para a aba que veio para a frente.
+/// The service's answer for the tab that came to the front.
 fn answer(stage: &mut Stage, total: u32) {
     stage.window.choice.forget();
     stage.window.top = 0.0;
@@ -18,7 +18,7 @@ fn answer(stage: &mut Stage, total: u32) {
 }
 
 #[test]
-fn aba_volta_com_a_busca_o_filtro_a_rolagem_e_o_item() {
+fn tab_returns_with_search_filter_scroll_and_item() {
     let mut stage = Stage::new("abas", 100);
     let high = stage.window.places.field.y;
     assert!(stage.window.places.tabs.is_empty());
@@ -41,7 +41,7 @@ fn aba_volta_com_a_busca_o_filtro_a_rolagem_e_o_item() {
         names(&stage),
         ["praia".to_owned(), plain(text().filters[0])]
     );
-    // A tira abre espaço em cima do campo.
+    // The strip makes room above the field.
     assert!(stage.window.places.field.y > high);
     answer(&mut stage, 7);
     assert!(stage.window.choice.is_empty() && stage.window.top == 0.0);
@@ -51,22 +51,25 @@ fn aba_volta_com_a_busca_o_filtro_a_rolagem_e_o_item() {
     assert_eq!((&*now.field.text, now.kind), ("praia", Some(Kind::Picture)));
     assert!(now.field.marked().is_empty() && now.field.caret == 5);
     stage.window.edit(Typing::Undo);
-    assert_eq!(stage.window.field.text, "praia", "desfazer é da outra aba");
+    assert_eq!(
+        stage.window.field.text, "praia",
+        "undo belongs to the other tab"
+    );
     answer(&mut stage, 100);
     assert_eq!(stage.window.choice.now.items.only(), Some(40));
     assert_eq!(stage.window.first_shown(), first);
     assert_eq!(names(&stage), ["praia", "serra"]);
 }
 
-/// Quem trocou de aba antes de a lista chegar não pode perder o que ela ia pôr de volta.
+/// Whoever switched tabs before the list arrived can't lose what it was going to put back.
 #[test]
-fn trocar_rapido_nao_perde_a_escolha() {
+fn switching_fast_does_not_lose_the_selection() {
     let mut stage = Stage::new("abas-rapido", 50);
     stage.window.choice.all(50);
     stage.window.settle();
     stage.window.tab(Tabbing::New);
     stage.window.go_to_tab(0);
-    // A lista desta ainda não chegou.
+    // This one's list hasn't arrived yet.
     stage.window.go_to_tab(1);
     answer(&mut stage, 3);
     stage.window.go_to_tab(0);
@@ -75,7 +78,7 @@ fn trocar_rapido_nao_perde_a_escolha() {
 }
 
 #[test]
-fn teclas_abrem_andam_e_fecham() {
+fn keys_open_move_and_close() {
     const T: u32 = 20;
     const W: u32 = 17;
     let mut stage = Stage::new("abas-teclas", 3);
@@ -94,7 +97,7 @@ fn teclas_abrem_andam_e_fecham() {
     assert_eq!(all(&stage), ("ab".to_owned(), 1));
     stage.with(key::BOTH, T);
     assert_eq!(all(&stage), ("abc".to_owned(), 2));
-    // A tira também recebe o teclado, e as setas andam nela.
+    // The strip also gets the keyboard, and the arrows move along it.
     stage.with(key::SHIFT, key::TAB);
     assert_eq!(stage.window.focus, Focus::Tabs);
     stage.key(key::RIGHT);
@@ -108,11 +111,14 @@ fn teclas_abrem_andam_e_fecham() {
     assert_eq!(stage.window.focus, Focus::Field);
     assert!(!stage.window.is_over);
     stage.with(key::CTRL, W);
-    assert!(stage.window.is_over, "fechar a única fecha a janela");
+    assert!(
+        stage.window.is_over,
+        "closing the only one closes the window"
+    );
 }
 
 #[test]
-fn mouse_troca_fecha_e_abre() {
+fn mouse_switches_closes_and_opens() {
     let mut stage = Stage::new("abas-mouse", 3);
     for text in ["a", "b", "c"] {
         if text != "a" {
@@ -124,7 +130,7 @@ fn mouse_troca_fecha_e_abre() {
     let tab = |stage: &Stage, at: usize| stage.window.places.tabs[at];
     stage.click(tab(&stage, 0));
     assert_eq!(stage.window.shelf.at, 0);
-    // O X fica na ponta direita da aba.
+    // The X is at the right end of the tab.
     let area = tab(&stage, 1);
     stage.click(Area {
         x: area.right() - area.h,
@@ -132,7 +138,7 @@ fn mouse_troca_fecha_e_abre() {
         ..area
     });
     assert_eq!(names(&stage), ["a", "c"]);
-    // O botão do meio fecha, mas só se for solto na mesma aba.
+    // The middle button closes, but only if released on the same tab.
     let (from, to) = (tab(&stage, 1), tab(&stage, 0));
     stage.point(from);
     stage.hear(News::Press(Button::Middle));
@@ -147,14 +153,14 @@ fn mouse_troca_fecha_e_abre() {
     stage.draw();
     stage.click(stage.window.places.plus);
     assert_eq!(names(&stage).len(), 3);
-    // O menu do botão direito fala da aba do clique.
+    // The right-button menu is about the tab that was clicked.
     stage.point(tab(&stage, 0));
     stage.hear(News::Press(Button::Right));
     assert_eq!((stage.window.shelf.at, stage.window.menus.len()), (0, 1));
 }
 
 #[test]
-fn nome_cortado_ganha_uma_dica() {
+fn cut_off_name_gets_a_tooltip() {
     let mut stage = Stage::new("abas-dica", 3);
     let long = "um nome comprido o bastante para não caber em aba nenhuma";
     stage.window.write(long);
@@ -166,7 +172,7 @@ fn nome_cortado_ganha_uma_dica() {
     assert!(stage.window.tip.is_some());
     stage.point(second);
     assert!(stage.window.tip.is_none());
-    // Vinte abas ainda cabem na janela.
+    // Twenty tabs still fit in the window.
     while stage.window.shelf.can(Tabbing::New) {
         stage.window.tab(Tabbing::New);
     }

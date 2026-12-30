@@ -1,9 +1,9 @@
-//! O que se escreve num campo de uma linha.
+//! What is typed into a one-line field.
 
 use std::borrow::Cow;
 use std::ops::Range;
 
-/// O que se faz com o texto, no menu do botão direito ou pelo teclado.
+/// What is done with the text, in the right button menu or with the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Typing {
     Undo,
@@ -24,23 +24,23 @@ struct Moment {
 pub struct Field {
     pub text: String,
     pub caret: usize,
-    /// Onde começou o trecho marcado, que vai até o cursor.
+    /// Where the selected stretch started, which goes up to the caret.
     pub anchor: usize,
-    /// Quanto o texto já andou para o cursor caber.
+    /// How far the text has already slid so the caret fits.
     pub slid: f32,
-    /// Quantas letras cabem nele, se há um limite.
+    /// How many characters fit in it, if there is a limit.
     pub most: Option<usize>,
-    /// Se é uma senha, que não aparece, não é copiada e não é dita por um leitor de tela.
+    /// Whether it is a password, which is not shown, is not copied and is not read out by a screen reader.
     pub is_secret: bool,
-    /// Como o texto era antes de cada mudança.
+    /// What the text was like before each change.
     past: Vec<Moment>,
-    /// Se a última coisa feita foi escrever uma letra. Várias seguidas se desfazem juntas.
+    /// Whether the last thing done was typing a letter. Several in a row are undone together.
     is_typing: bool,
 }
 
-/// Quantas mudanças dá para desfazer.
+/// How many changes can be undone.
 const MOST: usize = 100;
-/// O que aparece no lugar de cada letra de uma senha.
+/// What appears in place of each character of a password.
 const DOT: &str = "•";
 
 fn is_word(letter: char) -> bool {
@@ -48,7 +48,7 @@ fn is_word(letter: char) -> bool {
 }
 
 impl Field {
-    /// Um campo que já nasce com texto, com um pedaço dele marcado.
+    /// A field that is born with text, with a piece of it selected.
     pub fn with(text: String, marked: Range<usize>) -> Self {
         Self {
             text,
@@ -58,7 +58,7 @@ impl Field {
         }
     }
 
-    /// Um campo de senha.
+    /// A password field.
     pub fn secret(most: usize) -> Self {
         Self {
             most: Some(most),
@@ -67,7 +67,7 @@ impl Field {
         }
     }
 
-    /// O texto como ele aparece.
+    /// The text as it appears.
     pub fn seen(&self) -> Cow<'_, str> {
         if self.is_secret {
             DOT.repeat(self.text.chars().count()).into()
@@ -76,7 +76,7 @@ impl Field {
         }
     }
 
-    /// Onde fica, no que aparece, este lugar do texto.
+    /// Where this place of the text is in what appears.
     pub fn to_seen(&self, at: usize) -> usize {
         if self.is_secret {
             self.text[..at].chars().count() * DOT.len()
@@ -85,7 +85,7 @@ impl Field {
         }
     }
 
-    /// O contrário: que lugar do texto é este do que aparece.
+    /// The opposite: which place of the text this place in what appears is.
     pub fn real_at(&self, at: usize) -> usize {
         if !self.is_secret {
             return at;
@@ -111,7 +111,7 @@ impl Field {
         }
     }
 
-    /// Uma seta para o lado. Com um trecho marcado, ela só o solta na ponta dele.
+    /// A side arrow. With a stretch selected, it only drops the selection at its end.
     pub fn walk(&mut self, is_right: bool, keep: bool, by_word: bool) {
         let marked = self.marked();
         let to = match (is_right, by_word) {
@@ -140,9 +140,9 @@ impl Field {
         self.caret + next.map_or(0, char::len_utf8)
     }
 
-    /// O começo da palavra que está antes do cursor.
+    /// The start of the word before the caret.
     pub fn word(&self) -> usize {
-        // Parar entre as palavras de uma senha diria onde elas estão.
+        // Stopping between the words of a password would tell where they are.
         if self.is_secret {
             return 0;
         }
@@ -153,7 +153,7 @@ impl Field {
         })
     }
 
-    /// O começo da palavra seguinte.
+    /// The start of the next word.
     fn next_word(&self) -> usize {
         if self.is_secret {
             return self.text.len();
@@ -164,7 +164,7 @@ impl Field {
         self.caret + word.map_or(rest.len(), |at| gap + at)
     }
 
-    /// Marca a palavra em que `at` está, como num duplo clique.
+    /// Selects the word `at` is in, as on a double click.
     pub fn mark_word(&mut self, at: usize) {
         if self.is_secret {
             return self.mark_all();
@@ -197,7 +197,7 @@ impl Field {
         self.past.push(now);
     }
 
-    /// Troca o trecho marcado por `text`. O que vem de fora pode ter linhas e tabulações, e aqui só há uma linha.
+    /// Replaces the selected stretch with `text`. What comes from outside may have lines and tabs, and here there is only one line.
     pub fn put(&mut self, text: &str) {
         let marked = self.marked();
         let stay = self.text.chars().count() - self.text[marked.clone()].chars().count();
@@ -222,7 +222,7 @@ impl Field {
         self.is_typing = is_letter;
     }
 
-    /// Apaga o trecho marcado ou, sem nenhum, o que há entre o cursor e `to`.
+    /// Erases the selected stretch or, with none, what is between the caret and `to`.
     pub fn erase(&mut self, to: usize) {
         if self.caret == self.anchor {
             self.anchor = to;
@@ -230,7 +230,7 @@ impl Field {
         self.put("");
     }
 
-    /// Troca tudo, com o cursor no fim. O que havia volta com o Ctrl+Z.
+    /// Replaces everything, with the caret at the end. What was there comes back with Ctrl+Z.
     pub fn write(&mut self, text: &str) {
         self.mark_all();
         self.put(text);
@@ -247,7 +247,7 @@ impl Field {
         }
     }
 
-    /// Se faz sentido agora. O que há para colar só se sabe perguntando a outro programa, e por isso a linha fica acesa.
+    /// Whether it makes sense now. What there is to paste is only known by asking another program, so that line stays enabled.
     pub fn suits(&self, typing: Typing) -> bool {
         let marked = self.marked();
         match typing {
@@ -269,7 +269,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn escrever_apagar_e_marcar() {
+    fn typing_erasing_and_selecting() {
         let mut field = Field::default();
         field.put("aula de violão");
         field.erase(field.before());
@@ -294,21 +294,21 @@ mod tests {
     }
 
     #[test]
-    fn campo_com_limite_so_aceita_o_que_cabe() {
+    fn limited_field_only_accepts_what_fits() {
         let mut field = Field {
             most: Some(5),
             ..Field::with("praia".into(), 5..5)
         };
         field.put("s");
         assert_eq!(field.text, "praia");
-        // O que está marcado dá lugar ao que entra.
+        // What is selected gives way to what comes in.
         field.go(0, true);
         field.put("férias de verão");
         assert_eq!((field.text.as_str(), field.caret), ("féria", 6));
     }
 
     #[test]
-    fn letras_seguidas_se_desfazem_juntas() {
+    fn consecutive_letters_are_undone_together() {
         let mut field = Field::default();
         for letter in ["f", "o", "t", "o"] {
             field.put(letter);
@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn duplo_clique_marca_a_palavra() {
+    fn double_click_selects_the_word() {
         let mut field = Field::default();
         field.put("ext:jpg violão.mkv");
         for (at, word) in [
@@ -347,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn setas_soltam_o_trecho_na_ponta_dele() {
+    fn arrows_drop_the_selection_at_its_end() {
         let mut field = Field::default();
         field.put("aula de violão");
         field.go(5, false);
@@ -363,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn colar_varias_linhas_vira_uma() {
+    fn pasting_several_lines_makes_one() {
         let mut field = Field::default();
         field.put("um\ndois\ttrês\r\n");
         assert_eq!(field.text, "um dois três");

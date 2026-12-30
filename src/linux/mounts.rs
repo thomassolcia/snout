@@ -1,19 +1,19 @@
-//! O que está montado neste computador e o que disso entra na busca.
+//! What is mounted on this computer and which of it goes into the search.
 //!
-//! Entram os discos de verdade, também os pendrives. Ficam de fora o que o sistema inventa na hora, como `/proc`, as pastas de rede, em que cada leitura ocupa o servidor, os pacotes do snap e o que já aparece noutro lugar por estar montado duas vezes.
+//! Real disks go in, USB sticks too. Left out are what the system makes up on the fly, such as `/proc`, network folders, where every read keeps the server busy, snap packages and whatever already shows up somewhere else because it is mounted twice.
 
 use crate::build::hash;
 use crate::slash::BYTE;
 use std::collections::HashMap;
 
-/// Os sistemas de arquivos que guardam arquivos de alguém.
+/// The filesystems that hold someone's files.
 const DISKS: [&str; 24] = [
     "ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "zfs", "bcachefs", "jfs", "reiserfs", "nilfs2",
     "vfat", "msdos", "exfat", "ntfs", "ntfs3", "fuseblk", "hfs", "hfsplus", "apfs", "udf",
     "iso9660", "ufs", "minix",
 ];
 
-/// Os que podem ter `foto` e `Foto` como o mesmo nome. Um disco do Windows quase sempre separa os dois aqui, mas isso depende de como ele foi montado.
+/// The ones that may treat `foto` and `Foto` as the same name. A Windows disk almost always keeps the two apart here, but that depends on how it was mounted.
 const LOOSE: [&str; 8] = [
     "vfat", "msdos", "exfat", "ntfs3", "fuseblk", "hfs", "hfsplus", "apfs",
 ];
@@ -21,10 +21,10 @@ const LOOSE: [&str; 8] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mount {
     id: u32,
-    /// Em cima de qual outra ela está.
+    /// The one it is mounted on top of.
     parent: u32,
     device: Vec<u8>,
-    /// Que pasta do disco aparece aqui. Quase sempre é a raiz dele.
+    /// Which folder of the disk shows up here. It is almost always its root.
     root: Vec<u8>,
     pub point: Vec<u8>,
     pub kind: String,
@@ -32,15 +32,15 @@ pub struct Mount {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mounts {
-    /// As que entram na busca, a começar pela raiz.
+    /// The ones that go into the search, starting with the root.
     pub used: Vec<Mount>,
-    /// As que entrariam, se o administrador não as tivesse tirado.
+    /// The ones that would go in if the administrator had not taken them out.
     pub aside: Vec<Mount>,
-    /// Todas as pastas em que há algo montado, qual é ele e se entra.
+    /// Every folder that has something mounted on it, which one it is and whether it goes in.
     points: HashMap<Vec<u8>, (u32, bool)>,
 }
 
-/// O sistema escreve espaços e barras invertidas com três algarismos na base oito.
+/// The system writes spaces and backslashes as three base-eight digits.
 fn plain(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len());
     let mut left = raw;
@@ -61,7 +61,7 @@ fn plain(raw: &[u8]) -> Vec<u8> {
     out
 }
 
-/// O contrário de [`plain`], para um caminho caber numa linha seja qual for o nome da pasta.
+/// The reverse of [`plain`], so a path fits on one line whatever the folder is called.
 pub fn escaped(path: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(path.len());
     for byte in path {
@@ -73,19 +73,19 @@ pub fn escaped(path: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Os caminhos guardados um por linha.
+/// The paths stored one per line.
 pub fn lines(raw: &[u8]) -> Vec<Vec<u8>> {
     let lines = raw.split(|b| *b == b'\n').filter(|line| !line.is_empty());
     lines.map(plain).collect()
 }
 
-/// O número com que se fala do disco montado nesta pasta. O do próprio disco não serviria: nem todos têm um, e quem o tira da busca pensa no lugar em que ele aparece.
+/// The number used to refer to the disk mounted on this folder. The disk's own number would not do: not every disk has one, and whoever takes it out of the search thinks of the place where it shows up.
 pub fn number(point: &[u8]) -> u32 {
     let wide = hash(point);
     (wide ^ wide >> 32) as u32
 }
 
-/// Lê uma linha como `36 35 98:0 /pasta /mnt/disco rw,noatime master:1 - ext4 /dev/sdb1 rw`. O número de campos antes do traço varia.
+/// Reads a line like `36 35 98:0 /pasta /mnt/disco rw,noatime master:1 - ext4 /dev/sdb1 rw`. The number of fields before the dash varies.
 fn mount(line: &[u8]) -> Option<Mount> {
     let mut fields = line.split(|b| *b == b' ');
     let number = |raw: &[u8]| std::str::from_utf8(raw).ok()?.parse().ok();
@@ -103,13 +103,13 @@ fn mount(line: &[u8]) -> Option<Mount> {
     })
 }
 
-/// Se `path` é esta pasta ou está dentro dela.
+/// Whether `path` is this folder or is inside it.
 pub fn is_within(path: &[u8], folder: &[u8]) -> bool {
     let rest = path.strip_prefix(folder.strip_suffix(&[BYTE]).unwrap_or(folder));
     rest.is_some_and(|rest| rest.is_empty() || rest[0] == BYTE)
 }
 
-/// Esta pasta e as de cima, da mais funda para a raiz.
+/// This folder and the ones above it, from the deepest to the root.
 fn upwards(path: &[u8]) -> impl Iterator<Item = &[u8]> {
     let ends = (1..path.len()).rev().filter(|at| path[*at] == BYTE);
     let above = ends.map(|at| &path[..at]);
@@ -119,20 +119,20 @@ fn upwards(path: &[u8]) -> impl Iterator<Item = &[u8]> {
 }
 
 impl Mounts {
-    /// `text` é o que o sistema escreve em `/proc/self/mountinfo`.
+    /// `text` is what the system writes in `/proc/self/mountinfo`.
     pub fn read(text: &[u8]) -> Self {
         Self::without(text, &[])
     }
 
-    /// O mesmo, sem os discos montados nestas pastas. Um que está montado em dois lugares sai dos dois.
+    /// The same, without the disks mounted on these folders. One that is mounted in two places leaves both.
     pub fn without(text: &[u8], out: &[Vec<u8>]) -> Self {
         let all: Vec<Mount> = text.split(|b| *b == b'\n').filter_map(mount).collect();
-        // A mais alta de todas está em cima de uma que não aparece na lista.
+        // The topmost of all sits on one that is not in the list.
         let top = all.iter().find(|mount| {
             let is_under = |other: &Mount| other.id == mount.parent && other.id != mount.id;
             mount.point == [BYTE] && !all.iter().any(is_under)
         });
-        // Quem se encontra ao descer da raiz até esta pasta, como o sistema faz.
+        // The one found by walking down from the root to this folder, as the system does.
         let reached = |path: &[u8]| {
             let mut here = top?.id;
             let mut folders: Vec<&[u8]> = upwards(path).collect();
@@ -142,7 +142,7 @@ impl Mounts {
                     let mut all = all.iter().filter(|mount| mount.id != under);
                     all.rfind(|mount| mount.parent == under && mount.point == folder)
                 };
-                // Podem estar várias na mesma pasta, uma sobre a outra.
+                // There may be several on the same folder, one on top of another.
                 for _ in 0..all.len() {
                     match above(here) {
                         Some(next) => here = next.id,
@@ -152,7 +152,7 @@ impl Mounts {
             }
             Some(here)
         };
-        // Uma que foi coberta por outra montada depois não aparece para ninguém.
+        // One that was covered by another mounted later is visible to no one.
         let is_seen = |mount: &&Mount| reached(&mount.point) == Some(mount.id);
         let seen: Vec<&Mount> = all.iter().filter(is_seen).collect();
         let has_files = |mount: &&&Mount| match &*mount.point {
@@ -162,7 +162,7 @@ impl Mounts {
         };
         let mut used: Vec<Mount> = Vec::new();
         let mut disks: Vec<&Mount> = seen.iter().filter(has_files).copied().collect();
-        // A que mostra mais do disco vem antes, e entre iguais a de caminho mais curto.
+        // The one that shows more of the disk comes first, and among equals the one with the shorter path.
         disks.sort_by_key(|m| (m.point.len() > 1, m.root.len(), m.point.len()));
         for mount in disks {
             let is_again =
@@ -182,13 +182,13 @@ impl Mounts {
         }
     }
 
-    /// Os que saíram e não dividem o aparelho com nenhum que ficou. O sistema dá os avisos por aparelho, e num btrfs a raiz e a pasta das pessoas costumam estar no mesmo.
+    /// The ones that left and share no device with any that stayed. The system sends notifications per device, and on btrfs the root and the users' folder are often on the same one.
     pub fn alone(&self) -> impl Iterator<Item = &Mount> {
         let is_shared = |mount: &Mount| self.used.iter().any(|other| other.device == mount.device);
         self.aside.iter().filter(move |mount| !is_shared(mount))
     }
 
-    /// Se o que está em volta deste caminho entra na busca.
+    /// Whether what surrounds this path goes into the search.
     fn is_inside(&self, path: &[u8]) -> bool {
         let mut above = upwards(path).filter_map(|path| self.points.get(path));
         above.next().is_none_or(|(_, is_used)| *is_used)
@@ -198,29 +198,29 @@ impl Mounts {
         self.used.iter().any(|mount| is_within(&mount.point, path))
     }
 
-    /// Se este caminho não aparece na busca. A pasta em que algo de fora está montado aparece vazia, e as que levam a um disco de dentro também, como `/run/media/ana`.
+    /// Whether this path does not show up in the search. The folder with something left out mounted on it shows up empty, and the ones that lead to a disk that is in show up too, such as `/run/media/ana`.
     pub fn is_left_out(&self, path: &[u8]) -> bool {
         !self.is_inside(path) && !self.points.contains_key(path) && !self.leads_to_used(path)
     }
 
-    /// Se nada do que há neste caminho entra na busca: ele é de fora, e não leva a nenhum disco de dentro.
+    /// Whether nothing under this path goes into the search: it is left out, and it leads to no disk that is in.
     pub fn is_shut(&self, path: &[u8]) -> bool {
         !self.is_inside(path) && !self.leads_to_used(path)
     }
 
-    /// Se para o disco em que este caminho está `foto` e `Foto` podem ser o mesmo nome.
+    /// Whether `foto` and `Foto` may be the same name to the disk this path is on.
     pub fn is_loose(&self, path: &[u8]) -> bool {
         let above = upwards(path).find_map(|path| self.points.get(path));
         let mount = above.and_then(|(id, _)| self.used.iter().find(|mount| mount.id == *id));
         mount.is_some_and(|mount| LOOSE.contains(&&*mount.kind))
     }
 
-    /// Se há um disco montado nesta pasta ou em alguma dentro dela.
+    /// Whether a disk is mounted on this folder or on one inside it.
     pub fn is_holding(&self, path: &[u8]) -> bool {
         self.points.keys().any(|point| is_within(point, path))
     }
 
-    /// O que aparece numa pasta de fora: só os nomes que levam a um disco que entra. `None` se a pasta é de dentro, e aí aparece tudo.
+    /// What shows up in a folder that is left out: only the names that lead to a disk that goes in. `None` if the folder is in, and then everything shows up.
     pub fn steps(&self, folder: &[u8]) -> Option<Vec<&[u8]>> {
         if self.is_inside(folder) {
             return None;
@@ -241,7 +241,7 @@ impl Mounts {
         Some(names)
     }
 
-    /// As pastas em que o que está montado não é mais o de `old`, a começar pelas de cima.
+    /// The folders where what is mounted is no longer what `old` had, starting with the ones higher up.
     pub fn changes(&self, old: &Self) -> Vec<Vec<u8>> {
         let all = self.points.keys().chain(old.points.keys());
         let is_other = |point: &&Vec<u8>| self.points.get(*point) != old.points.get(*point);
@@ -279,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn so_se_fecha_o_que_nao_leva_a_nenhum_disco() {
+    fn only_what_leads_to_no_disk_is_shut() {
         let mounts = Mounts::read(UBUNTU.as_bytes());
         for path in [
             "/proc",
@@ -303,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn sabe_em_que_disco_as_maiusculas_nao_separam() {
+    fn knows_on_which_disk_case_does_not_matter() {
         let text = b"1 0 8:1 / / rw - ext4 /dev/a rw\n2 1 8:2 / /media/pen rw - vfat /dev/b rw\n3 2 8:3 / /media/pen/x rw - ext4 /dev/c rw\n";
         let mounts = Mounts::read(text);
         assert!(mounts.is_loose(b"/media/pen") && mounts.is_loose(b"/media/pen/fotos"));
@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn entram_os_discos_e_nada_repetido() {
+    fn disks_go_in_and_nothing_twice() {
         let mounts = Mounts::read(UBUNTU.as_bytes());
         assert_eq!(
             points(&mounts),
@@ -329,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn de_fora_so_aparece_o_caminho_ate_um_disco() {
+    fn left_out_shows_only_the_way_to_a_disk() {
         let mounts = Mounts::read(UBUNTU.as_bytes());
         for (path, is_out) in [
             ("/", false),
@@ -364,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn disco_que_chega_e_sai() {
+    fn disk_that_arrives_and_leaves() {
         let before = Mounts::read(UBUNTU.as_bytes());
         assert!(before.changes(&before).is_empty());
         let without: Vec<&str> = UBUNTU.lines().filter(|l| !l.contains("PEN")).collect();
@@ -372,16 +372,16 @@ mod tests {
         let pen = b"/run/media/ana/PEN".to_vec();
         assert_eq!(after.changes(&before), std::slice::from_ref(&pen));
         assert!(after.is_left_out(b"/run/media"));
-        // Outro no mesmo lugar, e um que deixa de ser repetição.
+        // Another one in the same place, and one that stops being a repeat.
         let other = UBUNTU.replace("32 27 8:33", "40 27 8:49");
         let other = other.replace("33 24 8:2 /srv/casa", "33 24 8:3 /srv/casa");
         let other = Mounts::read(other.as_bytes());
         assert_eq!(other.changes(&before), [b"/home/ana/casa".to_vec(), pen]);
     }
 
-    /// Tirar um disco é como desmontá-lo: a pasta dele continua lá, vazia. O que está montado dentro dele é outro disco, e fica.
+    /// Taking a disk out is like unmounting it: its folder stays there, empty. What is mounted inside it is another disk, and it stays.
     #[test]
-    fn disco_tirado_pelo_administrador() {
+    fn disk_taken_out_by_the_administrator() {
         let out = |paths: &[&str]| -> Vec<Vec<u8>> {
             paths.iter().map(|path| path.as_bytes().to_vec()).collect()
         };
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(mounts.changes(&whole), out(&[pen]));
         assert!(mounts.is_shut(pen.as_bytes()) && mounts.is_left_out(b"/run/media/ana/PEN/a"));
 
-        // Sem a raiz sobram as pastas que levam aos outros, e o que aparece duas vezes não volta pela outra porta.
+        // Without the root, the folders that lead to the others remain, and what shows up twice does not come back through the other door.
         let mounts = Mounts::without(UBUNTU.as_bytes(), &out(&["/"]));
         assert_eq!(mounts.used.len(), 4);
         assert_eq!(
@@ -408,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn avisos_so_param_no_aparelho_que_saiu_inteiro() {
+    fn notifications_stop_only_on_a_device_that_left_whole() {
         let text = b"1 0 0:28 /@ / rw - btrfs /dev/a rw\n2 1 0:28 /@home /home rw - btrfs /dev/a rw\n3 1 8:2 / /dados rw - ext4 /dev/b rw\n";
         let out = [b"/home".to_vec(), b"/dados".to_vec()];
         let mounts = Mounts::without(text, &out);
@@ -417,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn caminho_estranho_cabe_numa_linha() {
+    fn odd_path_fits_on_one_line() {
         let paths = [b"/mnt/a b".to_vec(), b"/mnt/a\n\\040\xE9".to_vec()];
         let text = paths.each_ref().map(|path| escaped(path)).join(&b'\n');
         assert_eq!(text, b"/mnt/a b\n/mnt/a\\012\\134040\xE9");
@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn vale_o_que_foi_montado_por_cima() {
+    fn what_was_mounted_on_top_wins() {
         let text = "\
 1 0 0:1 / / rw - overlay overlay rw
 2 1 8:1 / /dados rw - ext4 /dev/sda1 rw
@@ -439,7 +439,7 @@ mod tests {
         let mounts = Mounts::read(text.as_bytes());
         assert_eq!(points(&mounts), ["/", "/dados", "/home", "/fotos"]);
         assert_eq!(mounts.used[1].kind, "xfs");
-        // A pasta temporária foi coberta por outra, e o que estava montado dentro dela foi montado de novo. São linhas do Ubuntu no WSL.
+        // The temporary folder was covered by another, and what was mounted inside it was mounted again. These are lines from Ubuntu on WSL.
         let again = "\
 85 69 8:48 / / rw - ext4 /dev/sdd rw
 135 85 0:40 /.X11-unix /tmp/.X11-unix ro shared:2 - tmpfs none rw
@@ -450,7 +450,7 @@ mod tests {
         assert_eq!(points(&again), ["/", "/tmp"]);
         assert!(!again.is_left_out(b"/tmp/.X11-unix"));
         assert!(again.is_left_out(b"/tmp/.X11-unix/X0"));
-        // O que não dá para entender não derruba o resto.
+        // What cannot be understood does not bring down the rest.
         let odd = Mounts::read(b"\n1 2\nx y z\n1 0 8:1 / / rw - ext4 /dev/sda1 rw\n");
         assert_eq!(points(&odd), ["/"]);
         assert_eq!(plain(b"a\\040b\\134\\9\\04"), b"a b\\\\9\\04");

@@ -1,4 +1,4 @@
-//! O Linux de verdade, para quem mantém a árvore em dia.
+//! The real Linux, for whoever keeps the tree up to date.
 
 use super::files::{Reader, stat};
 use super::mounts::{Mount, Mounts};
@@ -15,27 +15,27 @@ use std::os::fd::AsRawFd;
 use std::sync::Arc;
 
 const MOUNTS: &str = "/proc/self/mountinfo";
-/// Quem lê o disco ao mesmo tempo, na primeira leitura e nas comparações.
+/// How many read the disk at the same time, on the first read and in the comparisons.
 const READERS: usize = 8;
 const QUIET_READERS: usize = 4;
 
 pub struct Linux {
-    /// O sistema avisa por este arquivo quando algo é montado ou desmontado.
+    /// The system signals through this file when something is mounted or unmounted.
     table: File,
     is_new: bool,
     mounts: Arc<Mounts>,
-    /// Os que o administrador tirou.
+    /// The ones the administrator took out.
     out: Vec<Vec<u8>>,
     reader: Reader,
     watch: Watch,
     handles: Handles,
-    /// Os discos que não dão avisos.
+    /// The disks that do not send notifications.
     silent: HashSet<Vec<u8>>,
     log: fn(&str),
 }
 
 impl Linux {
-    /// Só o administrador pode.
+    /// Only the administrator can.
     pub fn new(log: fn(&str)) -> io::Result<Self> {
         Ok(Self {
             table: File::open(MOUNTS)?,
@@ -56,7 +56,7 @@ impl Linux {
             events: libc::POLLPRI,
             revents: 0,
         };
-        // SAFETY: há uma estrutura só, e com o tempo zero a chamada volta na hora.
+        // SAFETY: there is only one structure, and with a zero timeout the call returns at once.
         let count = unsafe { libc::poll(&mut wait, 1, 0) };
         count > 0 && wait.revents & (libc::POLLPRI | libc::POLLERR) != 0
     }
@@ -88,12 +88,12 @@ impl Disk for Linux {
     }
 }
 
-/// Deixa o que esta thread lê e calcula para quando ninguém mais precisar do computador.
+/// Leaves what this thread reads and computes for when no one else needs the computer.
 fn give_way() {
     const THIS_THREAD: u32 = 0;
     const WHO_PROCESS: i32 = 1;
     const IDLE_CLASS: i32 = 3 << 13;
-    // SAFETY: as duas chamadas só levam números. Se não derem certo, a leitura apenas disputa o disco com os outros.
+    // SAFETY: both calls only pass numbers. If they fail, the reading just competes for the disk with the others.
     unsafe {
         let order = libc::SYS_ioprio_set;
         libc::syscall(order, WHO_PROCESS, THIS_THREAD, IDLE_CLASS);

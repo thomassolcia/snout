@@ -1,4 +1,4 @@
-//! Varredura completa de um volume: transforma registros da MFT em itens do índice.
+//! Full scan of a volume: turns MFT records into index items.
 
 use crate::build::{Builder, Data, Entry, NONE};
 use crate::fold::utf16le_into;
@@ -7,7 +7,7 @@ use crate::journal::Change;
 use crate::mft::{ROOT, Record, is_internal, restore_sectors};
 use std::collections::HashMap;
 
-/// Arquivo com atributos espalhados por mais de um registro. As partes podem chegar em qualquer ordem, então ele só é completado no fim.
+/// File with attributes spread over more than one record. The parts may arrive in any order, so it is only completed at the end.
 struct Split {
     record: u32,
     is_dir: bool,
@@ -15,7 +15,7 @@ struct Split {
     items: std::ops::Range<u32>,
 }
 
-/// Nome encontrado em um registro de continuação.
+/// Name found in a continuation record.
 struct LooseName {
     base: u32,
     parent: u32,
@@ -27,18 +27,18 @@ pub struct Scanner<'b> {
     volume: u8,
     label: String,
     first_item: usize,
-    /// Registro → item, só para pastas.
+    /// Record → item, only for folders.
     folders: Vec<u32>,
     split: Vec<Split>,
     loose: Vec<LooseName>,
     loose_sizes: Vec<(u32, u64)>,
-    /// Registro → sequência e data da última linha do diário sobre ele.
+    /// Record → sequence and date of the last change journal line about it.
     seen: HashMap<u32, (u16, u32)>,
     name: Vec<u8>,
 }
 
 impl<'b> Scanner<'b> {
-    /// `label` é o nome mostrado para a raiz, como `C:`.
+    /// `label` is the name shown for the root, such as `C:`.
     pub fn new(builder: &'b mut Builder, volume: u8, label: &str, records: usize) -> Self {
         Self {
             first_item: builder.len(),
@@ -54,7 +54,7 @@ impl<'b> Scanner<'b> {
         }
     }
 
-    /// Linhas do diário que vão ser relidas depois da varredura, da mais antiga para a mais nova. Sem a data delas já no índice, cada arquivo citado ficaria na memória como uma mudança.
+    /// Change journal lines that will be reread after the scan, from oldest to newest. Without their date already in the index, each file cited would stay in memory as a change.
     pub fn note(&mut self, changes: &[Change]) {
         for change in changes {
             let last = (change.sequence, change.time);
@@ -63,7 +63,7 @@ impl<'b> Scanner<'b> {
     }
 
     pub fn record(&mut self, number: u64, raw: &mut [u8]) {
-        // Sem a pasta `` no índice, o que está dentro dela fica sem pai e também não entra.
+        // Without the `$Extend` folder in the index, what is inside it has no parent and does not go in either.
         if is_internal(number) || !restore_sectors(raw) {
             return;
         }
@@ -117,7 +117,7 @@ impl<'b> Scanner<'b> {
         }
     }
 
-    /// O pai fica como número de registro até o fim, porque a pasta pode aparecer depois do arquivo.
+    /// The parent stays as a record number until the end, because the folder may show up after the file.
     fn add(&mut self, record: u32, parent: u32, name: &[u8], is_dir: bool, mut data: Data) {
         if is_dir {
             data.size = 0;
@@ -138,7 +138,7 @@ impl<'b> Scanner<'b> {
         }
     }
 
-    /// Completa os arquivos espalhados, liga cada item à sua pasta e registra o volume. Devolve `false` se a raiz não apareceu.
+    /// Completes the spread-out files, links each item to its folder and registers the volume. Returns `false` if the root did not show up.
     pub fn finish(mut self, mut info: VolumeInfo) -> bool {
         self.split.sort_unstable_by_key(|s| s.record);
         let mut split = std::mem::take(&mut self.split);

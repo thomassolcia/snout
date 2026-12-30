@@ -1,6 +1,6 @@
-//! O lado da janela: uma thread conversa com o serviço, e a tela só olha o último resultado que chegou.
+//! The window side: a thread talks to the service, and the screen only looks at the last result that arrived.
 //!
-//! Assim a janela nunca trava esperando, nem com o serviço parado ou lendo os discos. Se a pessoa digita mais rápido do que as respostas chegam, só a última busca é enviada.
+//! This way the window never freezes waiting, not even with the service stopped or reading the disks. If the user types faster than the answers arrive, only the last search is sent.
 
 use crate::changes::News;
 use crate::chosen::{Chosen, Selection};
@@ -15,18 +15,18 @@ use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-/// Intervalo entre as perguntas "mudou alguma coisa?", e entre tentativas com o serviço fora do ar ou ainda lendo os discos.
+/// Interval between the "did anything change?" questions, and between attempts with the service down or still reading the disks.
 const REFRESH: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_millis(300);
-/// Quando a própria janela mudou um arquivo, o serviço leva alguns milissegundos para notar. Por um instante se pergunta mais vezes, para a lista não mostrar por um segundo o que já não existe.
+/// When the window itself changed a file, the service takes a few milliseconds to notice. For a moment it asks more often, so the list doesn't show for a second what no longer exists.
 const SOON: Duration = Duration::from_millis(50);
 const LOOKS: u32 = 6;
-/// Quantas vezes quem quer a lista inteira pergunta de novo com o serviço ainda lendo os discos.
+/// How many times someone who wants the whole list asks again while the service is still reading the disks.
 const TRIES: u32 = 100;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Status {
-    /// Ainda sem nenhuma resposta.
+    /// No answer yet.
     #[default]
     Starting,
     Offline,
@@ -34,26 +34,26 @@ pub enum Status {
     Ready,
 }
 
-/// O que há para mostrar: o tamanho da lista e o pedaço dela que já chegou.
+/// What there is to show: the size of the list and the piece of it that has already arrived.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
     pub status: Status,
-    /// Número da busca que deu este resultado.
+    /// Number of the search that gave this result.
     pub serial: u64,
-    /// Número da lista, que muda quando a posição dos itens pode ter mudado.
+    /// Number of the list, which changes when the position of the items may have changed.
     pub list: u64,
     pub total: u32,
-    /// Espaço ocupado por todos os achados.
+    /// Space taken up by all the hits.
     pub space: u64,
     pub first: u32,
     pub rows: Vec<Row>,
-    /// A escolha que o serviço já conhece: o número que [`Client::choose`] deu a ela, onde ela está nesta lista e quanto ocupa.
+    /// The selection the service already knows: the number [`Client::choose`] gave it, where it is in this list and how much it takes up.
     pub revision: u64,
     pub selection: Selection,
     pub chosen_space: u64,
-    /// Quantos o serviço achou, à espera de alguém dizer quais ficam. Até lá a lista aparece vazia.
+    /// How many the service found, waiting for someone to say which ones stay. Until then the list shows up empty.
     pub base: Option<u32>,
-    /// A janela ditou esta lista, e se há itens que ela ainda não olhou.
+    /// The window dictated this list, and whether there are items it has not looked at yet.
     pub is_kept: bool,
     pub has_news: bool,
     asked: Range<u32>,
@@ -83,7 +83,7 @@ impl View {
         self.rows.get(at.checked_sub(self.first)? as usize)
     }
 
-    /// Uma lista à espera de alguém dizer quais dos `base` ficam ou, sem eles, uma que já foi ditada.
+    /// A list waiting for someone to say which of the `base` stay or, without them, one that has already been dictated.
     pub fn waiting(serial: u64, list: u64, base: Option<u32>) -> Self {
         Self {
             status: Status::Ready,
@@ -95,7 +95,7 @@ impl View {
         }
     }
 
-    /// O mesmo resultado sem nenhum item, para quem só quer ver a lista depois de buscar.
+    /// The same result without any item, for someone who only wants to see the list after searching.
     pub fn emptied(&self) -> Self {
         Self {
             status: self.status,
@@ -113,7 +113,7 @@ impl View {
             || (self.first <= range.start && end <= self.first + self.rows.len() as u32)
     }
 
-    /// Onde foi parar um item que estava na posição `at`, se ainda estiver no pedaço que chegou.
+    /// Where an item that was at position `at` ended up, if it is still in the piece that arrived.
     pub fn find(&self, at: u32, row: &Row) -> Option<u32> {
         let is_same = |r: &Row| r.name == row.name && r.folder == row.folder;
         if self.row(at).is_some_and(is_same) {
@@ -127,30 +127,30 @@ impl View {
 struct Wish {
     search: Search,
     serial: u64,
-    /// O serviço só responde a uma parte da busca. O que ele achar fica escondido até alguém dizer o que fica.
+    /// The service only answers a part of the search. What it finds stays hidden until someone says what stays.
     is_partial: bool,
     range: Range<u32>,
-    /// Com a janela minimizada não há por que perguntar nada.
+    /// With the window minimized there is no reason to ask anything.
     paused: bool,
     closed: bool,
-    /// Quantas perguntas ainda são feitas com pressa.
+    /// How many questions are still to be asked in a hurry.
     hurry: u32,
     view: Arc<View>,
-    /// O que está escolhido na tela, nas posições da lista `chosen_in`. Revisão zero quer dizer que ninguém escolheu nada nesta busca.
+    /// What is selected on screen, in the positions of list `chosen_in`. Revision zero means nobody has selected anything in this search.
     selection: Selection,
     chosen_in: u64,
     revision: u64,
     last_revision: u64,
-    /// O pedido dos itens escolhidos inteiros, e a resposta dele. O número separa a resposta de um pedido que a janela já desistiu de esperar.
+    /// The request for the whole selected items, and its answer. The number sets apart the answer of a request the window has already given up waiting for.
     errand: Option<(u64, u64, Chosen)>,
     taken: Option<(u64, Option<Vec<Row>>)>,
     last_errand: u64,
-    /// O que um [`Helper`] quer perguntar nesta conexão, e o que já foi respondido.
+    /// What a [`Helper`] wants to ask on this connection, and what has already been answered.
     chores: VecDeque<(u64, Request)>,
     done: Vec<(u64, Option<Reply>)>,
 }
 
-/// O próximo trabalho da thread.
+/// The next job of the thread.
 enum Task {
     Ask {
         serial: u64,
@@ -178,14 +178,14 @@ struct Shared {
 
 pub struct Client(Arc<Shared>);
 
-/// Quem passa pela lista de uma busca por fora da janela, em outra thread, usando a mesma conexão. Só pergunta quando a janela não tem nada para pedir.
+/// Whoever goes through the list of a search outside the window, on another thread, using the same connection. It only asks when the window has nothing to request.
 pub struct Helper {
     shared: Arc<Shared>,
     serial: u64,
 }
 
 impl Client {
-    /// `notify` é chamado de outra thread sempre que há algo novo para mostrar.
+    /// `notify` is called from another thread whenever there is something new to show.
     pub fn start(pipe: String, notify: impl Fn() + Send + 'static) -> Self {
         let shared = Arc::new(Shared::new());
         let worker = shared.clone();
@@ -197,17 +197,17 @@ impl Client {
         self.0.wish.lock().unwrap().view.clone()
     }
 
-    /// A última busca pedida, para quem vai repeti-la por conta própria.
+    /// The last search requested, for someone who is going to repeat it on their own.
     pub fn asked(&self) -> Search {
         self.0.wish.lock().unwrap().search.clone()
     }
 
-    /// Troca a busca e volta para o começo da lista. Devolve o número dela.
+    /// Replaces the search and goes back to the start of the list. Returns its number.
     pub fn search(&self, search: Search) -> u64 {
         self.search_part(search, false)
     }
 
-    /// O mesmo, para uma busca que o serviço não sabe responder inteira se `is_partial`.
+    /// The same, for a search the service cannot answer in full if `is_partial`.
     pub fn search_part(&self, mut search: Search, is_partial: bool) -> u64 {
         let mut end = search.text.len().min(MAX_TEXT);
         while !search.text.is_char_boundary(end) {
@@ -225,10 +225,10 @@ impl Client {
         wish.serial
     }
 
-    /// Conta o que a pessoa escolheu na lista `list` da busca `serial`. Devolve o número desta escolha, que volta na [`View`] quando o serviço souber dela.
+    /// Tells what the user selected in list `list` of search `serial`. Returns the number of this selection, which comes back in the [`View`] when the service knows about it.
     pub fn choose(&self, serial: u64, list: u64, selection: Selection) -> u64 {
         let mut wish = self.0.wish.lock().unwrap();
-        // Com outra busca a caminho, o que está na tela já não vale.
+        // With another search on the way, what is on screen no longer counts.
         if serial == wish.serial {
             wish.last_revision += 1;
             wish.revision = wish.last_revision;
@@ -238,13 +238,13 @@ impl Client {
         wish.revision
     }
 
-    /// A janela passou a mostrar a lista `list`, com a mesma escolha de antes nas posições novas.
+    /// The window started showing list `list`, with the same selection as before at the new positions.
     pub fn moved(&self, list: u64, selection: Selection) {
         let mut wish = self.0.wish.lock().unwrap();
         (wish.selection, wish.chosen_in) = (selection, list);
     }
 
-    /// Os itens escolhidos que ainda existem. `None` se a lista não existe mais ou se o serviço demorar mais que `patience`.
+    /// The selected items that still exist. `None` if the list no longer exists or if the service takes longer than `patience`.
     pub fn take(&self, list: u64, chosen: &Chosen, patience: Duration) -> Option<Vec<Row>> {
         let mut wish = self.0.wish.lock().unwrap();
         wish.last_errand += 1;
@@ -262,13 +262,13 @@ impl Client {
         (taken.0 == errand).then_some(taken.1)?
     }
 
-    /// Pede as linhas que vão aparecer e espera um pouco por elas, o bastante para a rolagem não piscar em branco.
+    /// Asks for the rows that are going to show up and waits a little for them, enough for scrolling not to flash blank.
     pub fn rows(&self, visible: Range<u32>, patience: Duration) -> Arc<View> {
         let mut wish = self.0.wish.lock().unwrap();
         if wish.view.covers(&visible) || wish.view.serial != wish.serial {
             return wish.view.clone();
         }
-        // Sobra dos dois lados, para as próximas linhas já estarem aqui.
+        // Extra on both sides, so the next rows are already here.
         let len = visible.end.saturating_sub(visible.start).min(MAX_ROWS);
         let start = visible.start.saturating_sub((MAX_ROWS - len) / 2);
         wish.range = start..start.saturating_add(MAX_ROWS);
@@ -281,7 +281,7 @@ impl Client {
         wish.view.clone()
     }
 
-    /// Quem vai passar pela lista da busca de agora. Quando ela muda, tudo o que ele perguntar fica sem resposta.
+    /// Whoever is going to go through the list of the current search. When it changes, everything they ask goes unanswered.
     pub fn helper(&self) -> Helper {
         Helper {
             serial: self.0.wish.lock().unwrap().serial,
@@ -294,7 +294,7 @@ impl Client {
         self.0.changed.notify_all();
     }
 
-    /// Avisa que algo acabou de mudar no disco, e que vale olhar logo.
+    /// Says that something has just changed on disk, and that it is worth looking soon.
     pub fn hurry(&self) {
         self.0.wish.lock().unwrap().hurry = LOOKS;
         self.0.changed.notify_all();
@@ -314,13 +314,13 @@ impl Helper {
         self.serial
     }
 
-    /// Se a busca dele ainda é a da janela.
+    /// Whether its search is still that of the window.
     pub fn is_current(&self) -> bool {
         let wish = self.shared.wish.lock().unwrap();
         !wish.closed && wish.serial == self.serial
     }
 
-    /// Entra na fila da conexão e espera a vez. `None` se a busca já é outra ou se o serviço caiu.
+    /// Gets in the queue of the connection and waits its turn. `None` if the search is already another or if the service went down.
     fn ask(&self, ask: Ask, list: u64, range: Range<u32>) -> Option<Reply> {
         let mut wish = self.shared.wish.lock().unwrap();
         let is_over = |wish: &Wish| wish.closed || wish.serial != self.serial;
@@ -344,7 +344,7 @@ impl Helper {
         wish.done.swap_remove(at).1
     }
 
-    /// Um pedaço da lista `list`. Quem sumiu do disco vem sem nome, para as posições dos outros não mudarem.
+    /// A piece of list `list`. Whatever vanished from disk comes without a name, so the positions of the others don't change.
     pub fn rows(&self, list: u64, range: Range<u32>) -> Option<Vec<Row>> {
         match self.ask(Ask::Rows, list, range)? {
             Reply::Results(results) | Reply::Kept(results, _) if results.list == list => {
@@ -354,7 +354,7 @@ impl Helper {
         }
     }
 
-    /// Diz quais itens da lista `list` ficam. A janela já vê o resultado quando isto volta. `false` se a lista não existe mais.
+    /// Says which items of list `list` stay. The window already sees the result when this returns. `false` if the list no longer exists.
     pub fn keep(&self, list: u64, keep: Keep) -> bool {
         pieces(&keep).all(|piece| {
             let reply = self.ask(Ask::Keep(piece), list, 0..0);
@@ -362,7 +362,7 @@ impl Helper {
         })
     }
 
-    /// O que falta olhar da lista ditada `list`: a lista de onde ela saiu, quantos itens há nela e as posições.
+    /// What is left to look at in the dictated list `list`: the list it came from, how many items it has and the positions.
     pub fn news(&self, list: u64) -> Option<(u64, u32, Chosen)> {
         match self.ask(Ask::News, list, 0..0)? {
             Reply::News(base, total, places) => Some((base, total, places)),
@@ -400,7 +400,7 @@ impl Shared {
 
     fn work(&self, pipe: &str, notify: impl Fn()) {
         let mut stream: Option<Stream> = None;
-        // A busca que o serviço já conhece nesta conexão.
+        // The search the service already knows on this connection.
         let mut sent = 0;
         while let Some(task) = self.next(&mut sent, stream.is_some()) {
             let (serial, revision, is_partial, request) = match task {
@@ -468,7 +468,7 @@ impl Shared {
         }
     }
 
-    /// Espera até haver o que perguntar. `None` quando a janela fecha.
+    /// Waits until there is something to ask. `None` when the window closes.
     fn next(&self, sent: &mut u64, connected: bool) -> Option<Task> {
         let mut wish = self.wish.lock().unwrap();
         let mut waited = false;
@@ -497,7 +497,7 @@ impl Shared {
                 break Ask::Refresh(wish.selection.clone());
             }
             if let Some((number, mut request)) = wish.chores.pop_front() {
-                // A lista nova chega já com o pedaço que está na tela.
+                // The new list arrives already with the piece that is on screen.
                 if let Ask::Keep(_) = request.ask {
                     request.first = wish.range.start;
                     request.count = wish.range.end - wish.range.start;
@@ -543,7 +543,7 @@ impl Shared {
         })
     }
 
-    /// Guarda a resposta. Devolve se há algo diferente para mostrar.
+    /// Stores the answer. Returns whether there is something different to show.
     fn show(
         &self,
         serial: u64,
@@ -561,7 +561,7 @@ impl Shared {
         let old = &wish.view;
         let view = match reply {
             Ok(Reply::Same) if old.revision == revision => return false,
-            // A pessoa mudou a escolha e voltou atrás antes de o serviço saber.
+            // The user changed the selection and went back before the service knew.
             Ok(Reply::Same) => View {
                 revision,
                 ..View::clone(old)
@@ -583,7 +583,7 @@ impl Shared {
                 (view.is_kept, view.has_news) = (is_kept, has_news);
                 match request.ask {
                     Ask::Refresh(_) => view.revision = revision,
-                    // Rolar a lista não muda o que está escolhido nela.
+                    // Scrolling the list does not change what is selected in it.
                     Ask::Rows if old.list == view.list => {
                         view.revision = old.revision;
                         view.selection = old.selection.clone();
@@ -593,7 +593,7 @@ impl Shared {
                 }
                 view
             }
-            // O resto é resposta de pedidos que esta conversa não faz.
+            // The rest are answers to requests this conversation does not make.
             Ok(_) | Err(_) => empty(Status::Offline),
         };
         let is_new = *wish.view != view;
@@ -603,7 +603,7 @@ impl Shared {
     }
 }
 
-/// O que há para ditar, em pedaços que cabem numa mensagem.
+/// What there is to dictate, in pieces that fit in a message.
 pub(crate) fn pieces(keep: &Keep) -> impl Iterator<Item = Keep> {
     let count = keep.places.len().div_ceil(MAX_PLACES).max(1);
     (0..count).map(move |at| {
@@ -616,7 +616,7 @@ pub(crate) fn pieces(keep: &Keep) -> impl Iterator<Item = Keep> {
     })
 }
 
-/// Junta os escolhidos, um pedaço de cada vez.
+/// Gathers the selected ones, one piece at a time.
 fn collect(stream: &mut Stream, list: u64, chosen: Chosen) -> io::Result<Option<Vec<Row>>> {
     let len = chosen.len();
     let mut request = Request {
@@ -636,7 +636,7 @@ fn collect(stream: &mut Stream, list: u64, chosen: Chosen) -> io::Result<Option<
     Ok(Some(out))
 }
 
-/// Passa por todos os achados de uma busca, um pedaço de cada vez, sem juntar a lista na memória. `see` devolve se é para continuar. Se a lista deixar de existir no meio do caminho vem um erro, e só resta começar de novo.
+/// Goes through all the hits of a search, one piece at a time, without building up the list in memory. `see` returns whether to continue. If the list ceases to exist halfway an error comes, and all that is left is to start over.
 pub fn each_piece(
     stream: &mut Stream,
     search: Search,
@@ -660,7 +660,7 @@ pub fn each_piece(
     Ok(())
 }
 
-/// Faz a busca e devolve o que se sabe da lista, sem nenhuma linha dela. Com o serviço ainda lendo os discos, espera.
+/// Runs the search and returns what is known about the list, with none of its rows. With the service still reading the disks, it waits.
 pub(crate) fn begin(stream: &mut Stream, search: Search) -> io::Result<Results> {
     match persist(stream, Ask::Search(search), 0)? {
         Reply::Results(results) => Ok(results),
@@ -668,7 +668,7 @@ pub(crate) fn begin(stream: &mut Stream, search: Search) -> io::Result<Results> 
     }
 }
 
-/// O que mudou por último, do mais novo para o mais antigo. Só o que aconteceu nas pastas que esta pessoa pode ver, fora das que estão em `without`.
+/// What changed last, from the newest to the oldest. Only what happened in the folders this user can see, outside those in `without`.
 pub fn news(pipe: &str, words: &str, without: &[String]) -> io::Result<Vec<News>> {
     let mut end = words.len().min(MAX_TEXT);
     while !words.is_char_boundary(end) {
@@ -684,7 +684,7 @@ pub fn news(pipe: &str, words: &str, without: &[String]) -> io::Result<Vec<News>
     }
 }
 
-/// Um pedido só, numa conversa que acaba com ele. Espera o serviço terminar o que estiver lendo.
+/// A single request, in a conversation that ends with it. Waits for the service to finish whatever it is reading.
 fn once(pipe: &str, ask: Ask) -> io::Result<Reply> {
     persist(&mut connect(pipe)?, ask, MAX_NEWS)
 }
@@ -712,7 +712,7 @@ pub fn disks(pipe: &str) -> io::Result<Vec<DiskInfo>> {
     }
 }
 
-/// Muda os discos do índice. O serviço só atende um programa aberto como administrador.
+/// Changes the disks of the index. The service only serves a program opened as administrator.
 pub fn alter(pipe: &str, alter: Alter) -> io::Result<()> {
     match once(pipe, Ask::Alter(alter))? {
         Reply::Done => Ok(()),
@@ -721,9 +721,9 @@ pub fn alter(pipe: &str, alter: Alter) -> io::Result<()> {
     }
 }
 
-/// Acerta com o serviço as pastas de rede desta pessoa e lê as que já estão na hora. O serviço não alcança essas pastas, porque a permissão de entrar nelas é da conta de quem está usando o computador.
+/// Settles with the service the network folders of this user and reads the ones that are already due. The service cannot reach these folders, because the permission to enter them belongs to the account of whoever is using the computer.
 ///
-/// Uma que não abriu, com o servidor desligado por exemplo, fica como estava na última leitura. O erro dela volta no fim, depois de todas as outras.
+/// One that didn't open, with the server turned off for example, stays as it was at the last read. Its error comes back at the end, after all the others.
 #[cfg(windows)]
 pub fn share(stream: &mut Stream, folders: &[String], is_hurried: bool) -> io::Result<()> {
     use crate::listing::Listing;
@@ -792,9 +792,9 @@ mod tests {
         }
     }
 
-    /// Quem acabou de excluir um arquivo não pode continuar vendo ele na lista por um segundo.
+    /// Whoever has just deleted a file must not keep seeing it in the list for a second.
     #[test]
-    fn depois_de_mudar_algo_a_janela_pergunta_logo() {
+    fn after_changing_something_the_window_asks_soon() {
         let shared = Shared::new();
         let ready = View {
             status: Status::Ready,
@@ -812,25 +812,25 @@ mod tests {
         client.hurry();
         (0..LOOKS).for_each(|_| look());
         assert!(began.elapsed() < REFRESH, "{:?}", began.elapsed());
-        // E volta ao passo de sempre, para não gastar à toa.
+        // And goes back to the usual pace, so as not to spend for nothing.
         look();
         assert!(began.elapsed() > REFRESH);
     }
 
     #[test]
-    fn sabe_o_que_ja_chegou() {
+    fn knows_what_has_already_arrived() {
         let v = view(10, &["a", "b", "c"], 100);
         assert_eq!(v.row(11).unwrap().name, b"b");
         assert!(v.row(9).is_none() && v.row(13).is_none());
         assert!(v.covers(&(10..13)) && v.covers(&(11..12)));
         assert!(!v.covers(&(9..12)) && !v.covers(&(12..14)));
-        // Depois do fim da lista não há o que pedir.
+        // Past the end of the list there is nothing to ask for.
         assert!(view(98, &["y", "z"], 100).covers(&(98..300)));
         assert!(view(0, &[], 0).covers(&(0..50)));
     }
 
     #[test]
-    fn selecao_segue_o_item_e_nao_a_posicao() {
+    fn selection_follows_the_item_and_not_the_position() {
         let before = view(0, &["a", "b", "c"], 3);
         let chosen = before.row(1).unwrap();
         assert_eq!(before.find(1, chosen), Some(1));
@@ -839,7 +839,7 @@ mod tests {
     }
 
     #[test]
-    fn resultado_esvaziado_continua_sendo_o_da_mesma_busca() {
+    fn emptied_result_is_still_that_of_the_same_search() {
         let full = View {
             serial: 7,
             list: 3,

@@ -1,6 +1,6 @@
-//! Quem faz as miniaturas: os programas que o sistema já tem para isso, os mesmos que o gerenciador de arquivos chama. Cada um diz, num arquivo em `share/thumbnailers`, que tipos conhece e como chamá-lo.
+//! Who makes the thumbnails: the programs the system already has for this, the same ones the file manager calls. Each one says, in a file under `share/thumbnailers`, which types it knows and how to call it.
 //!
-//! Ele roda na [caixa](snout::linux::cage), em que só há o arquivo e a pasta da resposta.
+//! It runs in the [box](snout::linux::cage), which holds only the file and the folder for the answer.
 
 use snout::linux::cage;
 use std::collections::HashMap;
@@ -13,19 +13,19 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-/// Um arquivo que demora mais que isto não vale a espera.
+/// A file that takes longer than this is not worth the wait.
 const PATIENCE: i32 = 10_000;
-/// Uma miniatura não chega perto disto.
+/// A thumbnail does not come close to this.
 const MOST: u64 = 16 << 20;
 
 pub struct Makers {
-    /// As palavras de cada comando.
+    /// The words of each command.
     all: Vec<Vec<String>>,
-    /// Quem cuida de cada extensão.
+    /// Who takes care of each extension.
     of: HashMap<Vec<u8>, usize>,
 }
 
-/// Uma linha do arquivo de quem faz miniaturas.
+/// A line of a thumbnailer's file.
 fn value<'a>(entry: &'a str, name: &str) -> Option<&'a str> {
     let mut lines = entry.lines();
     lines.find_map(|line| {
@@ -36,7 +36,7 @@ fn value<'a>(entry: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-/// O comando em palavras. As aspas juntam as que têm espaço.
+/// The command in words. Quotes join those that have spaces.
 fn words(line: &str) -> Vec<String> {
     let (mut out, mut word, mut is_in, mut has_word) = (Vec::new(), String::new(), false, false);
     for letter in line.chars() {
@@ -59,7 +59,7 @@ fn words(line: &str) -> Vec<String> {
     out
 }
 
-/// Onde os programas deixam o que é de todos, da pasta que mais vale para a que menos vale. A primeira é da pessoa.
+/// Where programs leave what is for everyone, from the folder that counts most to the one that counts least. The first is the user's.
 pub fn data_folders() -> Vec<PathBuf> {
     let of = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
     let own = of("XDG_DATA_HOME").map(PathBuf::from);
@@ -71,7 +71,7 @@ pub fn data_folders() -> Vec<PathBuf> {
 }
 
 impl Makers {
-    /// Procura os que há no sistema.
+    /// Looks for the ones on the system.
     pub fn find() -> Self {
         let (mut entries, mut globs) = (Vec::new(), String::new());
         for folder in data_folders() {
@@ -96,7 +96,7 @@ impl Makers {
         Self::read(&entries, &globs, cage::program)
     }
 
-    /// `globs` diz de que tipo é cada extensão, da que mais vale para a que menos vale.
+    /// `globs` says what type each extension is, from the one that counts most to the one that counts least.
     fn read(entries: &[String], globs: &str, program: impl Fn(&str) -> Option<String>) -> Self {
         let mut all = Vec::new();
         let mut kinds: HashMap<&str, usize> = HashMap::new();
@@ -133,11 +133,11 @@ impl Makers {
         Self { all, of }
     }
 
-    /// Faz uma de até `side` pontos e devolve o arquivo dela.
+    /// Makes one of up to `side` pixels and returns its file.
     pub fn make(&self, path: &[u8], ending: &[u8], side: i32) -> Option<Vec<u8>> {
         let bench = Bench::new()?;
         let line = &self.all[*self.of.get(ending)?];
-        // Fora da extensão, o nome de verdade não interessa a quem está na caixa.
+        // Apart from the extension, the real name is of no interest to whoever is in the box.
         let inside = format!("/tmp/in.{}", String::from_utf8_lossy(ending));
         let mut call = walls();
         call.args([
@@ -160,7 +160,7 @@ impl Makers {
 
 const OUT: &str = "thumb.png";
 
-/// A pasta em que o programa escreve a resposta. O que ele deixou nela some junto.
+/// The folder the program writes the answer into. What it left in it goes away with it.
 struct Bench(PathBuf);
 
 impl Bench {
@@ -168,7 +168,7 @@ impl Bench {
         let mask = std::env::temp_dir().join("snout-XXXXXX");
         let mask = CString::new(mask.into_os_string().into_vec()).ok()?;
         let raw = mask.into_raw();
-        // SAFETY: o texto termina em zero, a chamada só troca as letras do fim dele, e ele volta para quem o solta.
+        // SAFETY: the text is zero-terminated, the call only changes the letters at its end, and it goes back to whoever frees it.
         let (is_made, name) = unsafe { (!libc::mkdtemp(raw).is_null(), CString::from_raw(raw)) };
         is_made.then(|| Self(OsString::from_vec(name.into_bytes()).into()))
     }
@@ -200,10 +200,10 @@ fn filled(word: &str, inside: &str, side: i32) -> String {
     out
 }
 
-/// A caixa, com o que só interessa a quem faz miniaturas.
+/// The box, with what only matters to thumbnailers.
 fn walls() -> Command {
     let mut call = cage::new();
-    // A lista dos formatos de vídeo, que o GStreamer levaria segundos para refazer a cada arquivo.
+    // The list of video formats, which GStreamer would take seconds to rebuild for each file.
     if let Some(home) = std::env::home_dir() {
         let list = home.join(".cache/gstreamer-1.0");
         call.args([
@@ -216,20 +216,20 @@ fn walls() -> Command {
     call
 }
 
-/// Chama e espera, até o limite. Diz se deu certo.
+/// Calls and waits, up to the limit. Says whether it worked.
 fn run(mut call: Command) -> io::Result<bool> {
     let mut child = call.spawn()?;
     let is_over = wait(&child).unwrap_or(false);
     if !is_over {
-        // Quem está dentro da caixa cai junto com ela.
+        // Whoever is inside the box goes down with it.
         child.kill()?;
     }
     Ok(child.wait()?.success() && is_over)
 }
 
-/// Se ele terminou antes de a paciência acabar.
+/// Whether it finished before patience ran out.
 fn wait(child: &Child) -> io::Result<bool> {
-    // SAFETY: o processo é filho deste e ainda não foi recolhido, então o número é dele. O descritor é novo e só nosso.
+    // SAFETY: the process is a child of this one and has not been reaped yet, so the number is its own. The descriptor is new and only ours.
     unsafe {
         let raw = libc::syscall(libc::SYS_pidfd_open, child.id() as libc::pid_t, 0);
         if raw < 0 {
@@ -245,7 +245,7 @@ fn wait(child: &Child) -> io::Result<bool> {
     }
 }
 
-/// Lê a resposta. Quem a escreveu pode ter sido tomado pelo arquivo que abriu, e por isso um atalho ou um arquivo que nunca acaba não servem.
+/// Reads the answer. Whoever wrote it may have been taken over by the file it opened, so a symbolic link or a file that never ends will not do.
 fn read(path: &Path) -> io::Result<Vec<u8>> {
     let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
     let file = fs::OpenOptions::new()
@@ -272,7 +272,7 @@ pub mod tests {
     }
 
     #[test]
-    fn cada_extensao_vai_para_quem_a_conhece() {
+    fn each_extension_goes_to_who_knows_it() {
         let entries = [
             entry("fotos -s %s %u %o", "image/jpeg;image/png;"),
             entry("sumido %u %o", "application/pdf;"),
@@ -284,7 +284,7 @@ pub mod tests {
         let who = |ending: &[u8]| makers.of.get(ending).map(|at| makers.all[*at][0].as_str());
         assert_eq!(who(b"jpg"), Some("/usr/bin/fotos"));
         assert_eq!(who(b"jpeg"), Some("/usr/bin/fotos"));
-        // Com dois que servem, vale o primeiro.
+        // With two that will do, the first one wins.
         assert_eq!(who(b"png"), Some("/usr/bin/fotos"));
         assert_eq!(who(b"ts"), Some("/usr/bin/outro"));
         assert_eq!(who(b"pdf"), None);
@@ -292,7 +292,7 @@ pub mod tests {
     }
 
     #[test]
-    fn comando_recebe_o_arquivo_e_o_lugar_da_resposta() {
+    fn command_gets_the_file_and_the_answer_path() {
         let line = words(r#"fazer  --nome="a b" -s %s %u %i %o 100%% %x"#);
         assert_eq!(line[1], "--nome=a b");
         let line: Vec<_> = line
@@ -304,7 +304,7 @@ pub mod tests {
         assert_eq!(line.join("|"), wanted);
     }
 
-    /// Quem chama um programa pelo caminho dele, para os testes não dependerem do que está instalado.
+    /// Whoever calls a program by its path, so the tests do not depend on what is installed.
     pub fn only(ending: &str, line: &str) -> Makers {
         Makers {
             all: vec![words(line)],
@@ -312,7 +312,7 @@ pub mod tests {
         }
     }
 
-    /// Uma pasta vazia só deste teste.
+    /// An empty folder just for this test.
     fn place(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("snout-{name}-{}", std::process::id()));
         _ = fs::remove_dir_all(&path);
@@ -320,18 +320,18 @@ pub mod tests {
         path
     }
 
-    /// Só com a caixa de verdade dá para saber se ela isola.
+    /// Only with the real box can one know whether it isolates.
     fn has_box() -> bool {
         let can = walls().args(["--", "/usr/bin/true"]).status();
         let can = can.is_ok_and(|status| status.success());
         if !can {
-            eprintln!("sem bubblewrap neste computador, e o teste não disse nada");
+            eprintln!("no bubblewrap on this computer, so the test said nothing");
         }
         can
     }
 
     #[test]
-    fn dentro_da_caixa_so_ha_o_arquivo_e_o_sistema() {
+    fn inside_the_box_there_is_only_the_file_and_the_system() {
         if !has_box() {
             return;
         }
@@ -339,7 +339,7 @@ pub mod tests {
         fs::write(folder.join("segredo.txt"), "não é para ver").unwrap();
         let file = folder.join("foto de teste.jpg");
         fs::write(&file, "conteúdo").unwrap();
-        // O programa conta o que vê, e tenta mudar o que recebeu.
+        // The program tells what it sees, and tries to change what it received.
         let line = r#"/usr/bin/sh -c "{ cat %i; echo; ls /tmp /home; echo mudou > %i; cat /etc/passwd; ls /sys /proc/1/root/home; grep -c : /proc/net/dev; } > %o 2>/dev/null; true""#;
         let raw = only("jpg", line).make(file.as_os_str().as_bytes(), b"jpg", 256);
         let said = String::from_utf8(raw.unwrap()).unwrap();
@@ -349,7 +349,7 @@ pub mod tests {
     }
 
     #[test]
-    fn resposta_que_nao_e_um_arquivo_e_recusada() {
+    fn answer_that_is_not_a_file_is_refused() {
         if !has_box() {
             return;
         }

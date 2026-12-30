@@ -1,6 +1,6 @@
-//! As abas: várias buscas na mesma janela, uma de cada vez.
+//! The tabs: several searches in the same window, one at a time.
 //!
-//! Só a da frente tem lista, no serviço e na tela. As outras são o que está em `Tab`, poucas centenas de bytes, e a busca é refeita quando a pessoa volta a uma delas. Isso leva milissegundos, e o que mudou no disco nesse meio tempo já aparece certo.
+//! Only the front one has a list, in the service and on screen. The others are what is in `Tab`, a few hundred bytes, and the search is run again when the user goes back to one of them. That takes milliseconds, and what changed on the disk in the meantime already shows up right.
 
 use crate::extras;
 use snout::chosen::Selection;
@@ -11,11 +11,11 @@ use snout::search::Order;
 use snout::text::{plain, text};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// Mais que isto numa janela e os nomes já não se leem. Quem precisa de mais abre outra janela.
+/// More than this in one window and the names can no longer be read. Whoever needs more opens another window.
 const MOST: usize = 20;
-/// Quantas fechadas dá para trazer de volta.
+/// How many closed ones can be brought back.
 const MOST_CLOSED: usize = 10;
-/// Até quantos itens escolhidos uma aba lembra. Para saber se ainda são os mesmos é preciso pedir todos ao serviço.
+/// Up to how many selected items a tab remembers. To know whether they are still the same ones, all of them have to be asked from the service.
 pub const MOST_KEPT: u32 = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,15 +27,15 @@ pub enum Tabbing {
     Previous,
 }
 
-/// O que estava escolhido numa aba que saiu da frente.
+/// What was selected in a tab that left the front.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Kept {
     #[default]
     Nothing,
-    /// Um item é reconhecido mesmo que tenha mudado um pouco de lugar.
+    /// A single item is recognized even if it has moved a little.
     One(u32, Row),
     All,
-    /// As posições, e uma marca de quem estava nelas. Se a lista mudou, são outros arquivos, e a escolha não volta.
+    /// The positions, and a mark of who was in them. If the list changed, they are other files, and the selection does not come back.
     Many(Selection, u64),
 }
 
@@ -43,18 +43,18 @@ pub enum Kept {
 pub struct Tab {
     pub text: String,
     pub kind: Option<Kind>,
-    /// Os jeitos de comparar ligados no menu. São da aba, como o filtro: duas podem olhar o mesmo texto de jeitos diferentes.
+    /// The ways of comparing turned on in the menu. They belong to the tab, like the filter: two tabs can look at the same text in different ways.
     pub manners: Manners,
     pub order: (Order, bool),
-    /// A propriedade que a ordenava, se era por uma.
+    /// The property that sorted it, if it was sorted by one.
     pub by: extras::Order,
-    /// O primeiro item que aparecia na tela.
+    /// The first item that showed on screen.
     pub top: u32,
     pub kept: Kept,
 }
 
 impl Tab {
-    /// Uma aba nova, que continua como a da frente no que não foi pedido.
+    /// A new tab, which carries on like the front one in whatever was not asked for.
     pub fn new(
         text: String,
         kind: Option<Kind>,
@@ -74,7 +74,7 @@ impl Tab {
     }
 }
 
-/// O nome de uma aba: a busca ou, sem ela, o filtro.
+/// The name of a tab: the search or, without one, the filter.
 pub fn name(search: &str, kind: Option<Kind>) -> String {
     match search.trim() {
         "" => plain(text().filters[kind.map_or(0, |kind| kind as usize + 1)]),
@@ -82,20 +82,20 @@ pub fn name(search: &str, kind: Option<Kind>) -> String {
     }
 }
 
-/// A largura de cada aba para todas caberem.
+/// The width of each tab so that all of them fit.
 pub fn share(room: i32, count: usize, most: i32) -> i32 {
     (room / count.max(1) as i32).min(most).max(1)
 }
 
-/// As abas que não estão na frente, na ordem da tira. A da frente não fica aqui, porque o estado dela é o da própria janela.
+/// The tabs that are not in front, in the order of the strip. The front one is not kept here, because its state is that of the window itself.
 #[derive(Default)]
 pub struct Shelf {
     others: Vec<Tab>,
-    /// O lugar da que está na frente.
+    /// The place of the one in front.
     pub at: usize,
-    /// Da que fechou há mais tempo para a última, com o lugar que cada uma tinha.
+    /// From the one closed longest ago to the last one, with the place each one had.
     closed: Vec<(usize, Tab)>,
-    /// O que pôr de volta quando a lista da busca com este número chegar.
+    /// What to put back when the list of the search with this number arrives.
     back: Option<(u64, u32, Kept)>,
 }
 
@@ -113,7 +113,7 @@ impl Shelf {
         }
     }
 
-    /// A aba neste lugar. `None` é a da frente.
+    /// The tab at this place. `None` is the front one.
     pub fn get(&self, at: usize) -> Option<&Tab> {
         match at.cmp(&self.at) {
             std::cmp::Ordering::Less => self.others.get(at),
@@ -122,13 +122,13 @@ impl Shelf {
         }
     }
 
-    /// Guarda a da frente para uma nova tomar o lugar, no fim da tira.
+    /// Stores the front one so that a new one takes its place, at the end of the strip.
     pub fn open(&mut self, now: Tab) {
         self.others.insert(self.at, now);
         self.at = self.others.len();
     }
 
-    /// Guarda a da frente e devolve a que passa a ocupar o lugar dela.
+    /// Stores the front one and returns the one that takes its place.
     pub fn go(&mut self, to: usize, now: Tab) -> Option<Tab> {
         if to == self.at || to >= self.count() {
             return None;
@@ -138,7 +138,7 @@ impl Shelf {
         Some(self.others.remove(to))
     }
 
-    /// Fecha a da frente e devolve a que fica no lugar: a seguinte ou, sem ela, a anterior.
+    /// Closes the front one and returns the one that takes its place: the next or, without one, the previous.
     pub fn close(&mut self, now: Tab) -> Option<Tab> {
         let last = self.others.len().checked_sub(1)?;
         self.remember(self.at, now);
@@ -146,7 +146,7 @@ impl Shelf {
         Some(self.others.remove(self.at))
     }
 
-    /// Fecha uma que não está na frente.
+    /// Closes one that is not in front.
     pub fn close_other(&mut self, at: usize) {
         let place = if at > self.at { at - 1 } else { at };
         let tab = self.others.remove(place);
@@ -163,7 +163,7 @@ impl Shelf {
         }
     }
 
-    /// Guarda a da frente e devolve a última que fechou, que volta para onde estava.
+    /// Stores the front one and returns the last one closed, which goes back to where it was.
     pub fn reopen(&mut self, now: Tab) -> Option<Tab> {
         let (at, tab) = self.closed.pop()?;
         self.others.insert(self.at, now);
@@ -171,31 +171,31 @@ impl Shelf {
         Some(tab)
     }
 
-    /// O lugar da próxima ou da anterior. Depois da última vem a primeira.
+    /// The place of the next or the previous one. After the last comes the first.
     pub fn beside(&self, is_next: bool) -> usize {
         let count = self.count();
         (self.at + if is_next { 1 } else { count - 1 }) % count
     }
 
-    /// A aba que veio para a frente fez a busca com este número.
+    /// The tab that came to the front made the search with this number.
     pub fn expect(&mut self, serial: u64, top: u32, kept: Kept) {
         self.back = Some((serial, top, kept));
     }
 
-    /// O que pôr de volta na lista que está na tela, se ela é de uma aba que voltou. Enquanto os arquivos ainda são lidos ela cresce, e os lugares de antes ainda não existem.
+    /// What to put back in the list on screen, if it belongs to a tab that came back. While the files are still being read it grows, and the old places do not exist yet.
     pub fn due(&mut self, serial: u64, is_growing: bool) -> Option<(u32, Kept)> {
         let back = self.back.take_if(|back| back.0 == serial && !is_growing);
         back.map(|(_, top, kept)| (top, kept))
     }
 
-    /// O que uma aba ia pôr de volta e ainda não pôs, porque a lista dela não chegou inteira.
+    /// What a tab was going to put back and has not yet, because its list did not arrive whole.
     pub fn pending(&mut self, serial: u64) -> Option<(u32, Kept)> {
         let back = self.back.take().filter(|back| back.0 == serial);
         back.map(|(_, top, kept)| (top, kept))
     }
 }
 
-/// Uma marca de quem são estes itens, na ordem em que estão.
+/// A mark of which items these are, in the order they are in.
 pub fn print(rows: &[Row]) -> u64 {
     let mut hasher = DefaultHasher::new();
     for row in rows {
@@ -215,7 +215,7 @@ mod tests {
         Tab::new(text.to_owned(), None, Manners::NONE, BY_NAME, None)
     }
 
-    /// A estante e o texto da aba que está na janela.
+    /// The shelf and the text of the tab that is in the window.
     struct Window(Shelf, String);
 
     impl Window {
@@ -237,7 +237,7 @@ mod tests {
             is_some
         }
 
-        /// A tira como a pessoa a vê, com a da frente entre colchetes.
+        /// The strip as the user sees it, with the front one in brackets.
         fn seen(&self) -> String {
             let name = |at| match self.0.get(at) {
                 Some(tab) => tab.text.clone(),
@@ -248,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn abas_abrem_no_fim_e_trocam_de_lugar_com_a_da_frente() {
+    fn tabs_open_at_the_end_and_swap_places_with_the_front_one() {
         let mut window = Window::with(&["a"]);
         assert_eq!(window.seen(), "[a]");
         assert!(!window.swap(|shelf, now| shelf.go(0, now)));
@@ -258,14 +258,14 @@ mod tests {
         assert_eq!(window.seen(), "[a] b c");
         assert!(window.swap(|shelf, now| shelf.go(1, now)));
         assert_eq!(window.seen(), "a [b] c");
-        // O lugar em que já está e um que não existe não mudam nada.
+        // The place it is already in and one that does not exist change nothing.
         assert!(!window.swap(|shelf, now| shelf.go(1, now)));
         assert!(!window.swap(|shelf, now| shelf.go(3, now)));
         assert_eq!(window.seen(), "a [b] c");
     }
 
     #[test]
-    fn proxima_e_anterior_dao_a_volta() {
+    fn next_and_previous_wrap_around() {
         let mut window = Window::with(&["a", "b", "c"]);
         assert_eq!(window.0.beside(true), 0);
         assert_eq!(window.0.beside(false), 1);
@@ -275,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn fechar_deixa_a_seguinte_e_reabrir_devolve_ao_lugar() {
+    fn closing_leaves_the_next_and_reopening_restores_the_place() {
         let mut window = Window::with(&["a", "b", "c", "d"]);
         window.swap(|shelf, now| shelf.go(1, now));
         assert!(window.swap(Shelf::close));
@@ -284,26 +284,26 @@ mod tests {
         assert_eq!(window.seen(), "[c] d");
         window.0.close_other(1);
         assert_eq!(window.seen(), "[c]");
-        // A única não se fecha por aqui: quem fecha é a janela.
+        // The only one is not closed from here: the window is what gets closed.
         assert!(!window.swap(Shelf::close));
         for expected in ["c [d]", "[a] c d", "a [b] c d"] {
             assert!(window.swap(Shelf::reopen));
             assert_eq!(window.seen(), expected);
         }
         assert!(!window.swap(Shelf::reopen));
-        // A última da tira deixa a anterior.
+        // The last one in the strip leaves the previous one.
         window.swap(|shelf, now| shelf.go(3, now));
         assert!(window.swap(Shelf::close));
         assert_eq!(window.seen(), "a b [c]");
     }
 
-    /// Um jeito de comparar esconde arquivos, então ele não pode passar de uma aba para outra sem a pessoa pedir, nem se perder no caminho.
+    /// A way of comparing hides files, so it cannot move from one tab to another without the user asking, or get lost on the way.
     #[test]
-    fn cada_aba_guarda_o_seu_jeito_de_comparar() {
+    fn each_tab_keeps_its_own_way_of_comparing() {
         let on = |manner| Manners::NONE.toggled(manner);
         let (regex, case) = (on(Manner::Regex), on(Manner::Case));
         let mut shelf = Shelf::default();
-        // A da frente tem as expressões ligadas. A nova começa igual, e a pessoa muda.
+        // The front one has expressions turned on. The new one starts the same, and the user changes it.
         let first = Tab::new(String::new(), None, regex, BY_NAME, None);
         assert_eq!(first.manners, regex);
         shelf.open(first);
@@ -318,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn so_as_ultimas_fechadas_voltam() {
+    fn only_the_last_closed_ones_come_back() {
         let mut window = Window::with(&["a", "b"]);
         for _ in 0..MOST_CLOSED + 5 {
             window.swap(Shelf::close);
@@ -329,25 +329,29 @@ mod tests {
     }
 
     #[test]
-    fn escolha_da_aba_espera_a_leitura_dos_arquivos_terminar() {
+    fn tab_selection_waits_for_the_file_reading_to_finish() {
         let mut tabs = Shelf::default();
         tabs.expect(7, 40, Kept::All);
-        // A lista de outra busca e a que ainda está crescendo não gastam o que está guardado.
+        // The list of another search and the one still growing do not use up what is stored.
         assert_eq!(tabs.due(6, false), None);
         assert_eq!(tabs.due(7, true), None);
         assert_eq!(tabs.due(7, false), Some((40, Kept::All)));
         assert_eq!(tabs.due(7, false), None);
-        // Quem troca de aba no meio da leitura também não perde.
+        // Switching tabs in the middle of the reading does not lose it either.
         tabs.expect(8, 40, Kept::All);
         assert_eq!(tabs.due(8, true), None);
         assert_eq!(tabs.pending(8), Some((40, Kept::All)));
         tabs.expect(9, 40, Kept::All);
         assert_eq!(tabs.pending(10), None);
-        assert_eq!(tabs.pending(9), None, "o de outra busca não fica guardado");
+        assert_eq!(
+            tabs.pending(9),
+            None,
+            "the one from another search is not kept"
+        );
     }
 
     #[test]
-    fn marca_muda_com_os_itens_e_com_a_ordem_deles() {
+    fn mark_changes_with_the_items_and_their_order() {
         let row = |folder: &str, name: &str| Row {
             folder: folder.into(),
             name: name.into(),
@@ -360,7 +364,7 @@ mod tests {
         assert_ne!(print(&[row("C:\\xa", "")]), print(&[a]));
     }
     #[test]
-    fn abas_encolhem_para_caber() {
+    fn tabs_shrink_to_fit() {
         assert_eq!(share(1000, 2, 200), 200);
         assert_eq!(share(1000, 5, 200), 200);
         assert_eq!(share(1000, 8, 200), 125);
@@ -371,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn aba_tem_o_nome_da_busca_ou_do_filtro() {
+    fn tab_is_named_after_the_search_or_the_filter() {
         assert_eq!(name(" foto praia ", Some(Kind::Picture)), "foto praia");
         assert_eq!(name("", None), plain(text().filters[0]));
         let picture = plain(text().filters[Kind::Picture as usize + 1]);

@@ -1,4 +1,4 @@
-//! A tela que liga a busca pelo navegador e diz quem pode usá-la.
+//! The screen that turns on browser search and says who can use it.
 
 use super::App;
 use super::field::flatten;
@@ -21,7 +21,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// Medidas em pixels de uma tela a 100%. Cada parte começa onde a de cima acaba.
+/// Sizes in pixels of a screen at 100%. Each part starts where the one above ends.
 const WIDTH: i32 = WEB_WIDE;
 const ROOM: i32 = WIDTH - EDGE * 2;
 const NOTE_TOP: i32 = TOP + ROW;
@@ -37,7 +37,7 @@ const BUTTONS_TOP: i32 = NEWS_TOP + LINE + SMALL;
 const HEIGHT: i32 = BUTTONS_TOP + BUTTON + EDGE;
 const _: () = assert!(HEIGHT * 3 / 2 <= 1080 - 120);
 
-/// Número de cada controle nos avisos do Windows.
+/// Number of each control in the Windows notifications.
 const ON: usize = 1;
 const PORT: usize = 2;
 const OPEN: usize = 3;
@@ -61,12 +61,12 @@ struct Site {
     save: HWND,
     go: HWND,
     close: HWND,
-    /// O que vale agora.
+    /// What is in effect now.
     config: RefCell<Config>,
 }
 
 impl App {
-    /// Abre a tela por cima de `owner` e só volta quando ela fecha.
+    /// Opens the screen on top of `owner` and only returns when it closes.
     pub fn web(&self, owner: HWND) {
         super::warn_if(Site::show(self, owner).is_err());
         snout::memory::give_back();
@@ -81,7 +81,7 @@ impl Site {
         let edit = ES_AUTOHSCROLL as u32 | WS_TABSTOP;
         let check = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
         let port = config.port.to_string();
-        // A ordem de criação é a do Tab, e o leitor de tela dá a cada campo o nome do rótulo que vem antes dele.
+        // The creation order is the Tab order, and the screen reader names each field after the label that comes before it.
         let site = Site {
             on: form.child(w!("BUTTON"), t.web_on, check, ON),
             note: form.line(t.web_note),
@@ -113,7 +113,7 @@ impl Site {
         Ok(())
     }
 
-    /// O que vale agora, na linha de baixo e no botão que abre o navegador.
+    /// What is in effect now, on the bottom line and in the button that opens the browser.
     fn tell_state(&self) {
         let (t, config) = (text(), self.config.borrow());
         self.form.tell(self.keep, site::rule(t, &config), false);
@@ -137,7 +137,7 @@ impl Site {
                 };
                 let line = site::missing(t, flaw, &password);
                 self.form.tell(self.news, line, true);
-                // SAFETY: o campo é nosso.
+                // SAFETY: the field is ours.
                 unsafe { SetFocus(field) };
                 return;
             }
@@ -150,14 +150,14 @@ impl Site {
                 return self.form.tell(self.news, &line, true);
             }
         };
-        // A senha não fica na tela nem na memória do campo.
-        // SAFETY: o campo é nosso e o texto é constante.
+        // The password stays neither on screen nor in the memory of the field.
+        // SAFETY: the field is ours and the text is constant.
         unsafe { SetWindowTextW(self.word, w!("")) };
         self.config.replace(config);
         self.tell_state();
     }
 
-    /// Um lugar na tela, contando da borda de dentro.
+    /// A place on the screen, counting from the inner edge.
     fn place(&self, left: i32, top: i32, wide: i32, tall: i32) -> RECT {
         let s = |n| self.form.scale(n);
         RECT {
@@ -178,7 +178,7 @@ impl Site {
     fn paint(&self) {
         let p = self.form.palette.get();
         let mut job = PAINTSTRUCT::default();
-        // SAFETY: a folha vale entre as duas chamadas.
+        // SAFETY: the sheet is valid between the two calls.
         unsafe {
             let dc = BeginPaint(self.form.window, &mut job);
             paint::fill(dc, &job.rcPaint, p.back);
@@ -199,7 +199,7 @@ impl Screen for Site {
     fn arrange(&self) {
         let put = |window, area: RECT| {
             let (wide, tall) = (area.right - area.left, area.bottom - area.top);
-            // SAFETY: o controle é nosso.
+            // SAFETY: the control is ours.
             unsafe { MoveWindow(window, area.left, area.top, wide, tall, 0) };
         };
         let button = |at: i32| {
@@ -251,7 +251,7 @@ impl Screen for Site {
             WM_COMMAND => match (w & 0xFFFF, (w >> 16) as u32) {
                 (PORT | WORD, EN_SETFOCUS | EN_KILLFOCUS) => {
                     for (_, area) in self.fields() {
-                        // SAFETY: a janela é nossa e o retângulo vive durante a chamada.
+                        // SAFETY: the window is ours and the rectangle lives through the call.
                         unsafe { InvalidateRect(self.form.window, &area, 0) };
                     }
                 }
@@ -264,7 +264,7 @@ impl Screen for Site {
             },
             WM_PAINT => self.paint(),
             WM_NOTIFY => {
-                // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira.
+                // SAFETY: every notification starts with an NMHDR, and its code says which the whole structure is.
                 let draw = unsafe {
                     let header = &*(l as *const NMHDR);
                     let is_box = [self.on, self.open].contains(&header.hwndFrom);
@@ -288,7 +288,7 @@ mod tests {
     use snout::text::BOTH;
 
     #[test]
-    fn textos_cabem_na_tela() {
+    fn texts_fit_on_the_screen() {
         let ruler = Ruler::new();
         for t in BOTH {
             for label in [t.web_on, t.web_open] {

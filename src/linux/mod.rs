@@ -1,4 +1,4 @@
-//! O que só o Linux precisa. O que não chama o sistema compila em todo lugar, para poder ser testado fora dele.
+//! What only Linux needs. Whatever makes no system calls builds everywhere, so it can be tested outside Linux.
 
 #[cfg(unix)]
 pub mod account;

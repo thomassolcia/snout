@@ -1,4 +1,4 @@
-//! A tela que dá nome novo a vários itens de uma vez, com o antes e o depois de cada um. Nada muda no disco até o botão ser apertado, e ele só acende quando todos os nomes valem.
+//! The dialog that gives new names to several items at once, with the before and after of each one. Nothing changes on disk until the button is pressed, and it only lights up when all names are valid.
 
 use super::super::form::{Check, Form, Input, List, Part, Purpose, State};
 use super::super::names::{self, Failure};
@@ -6,9 +6,9 @@ use super::super::panel::Place;
 use super::*;
 use crate::batch::Recipe;
 
-/// Quanto esperar depois da última letra para refazer uma lista grande.
+/// How long to wait after the last letter to redo a large list.
 const PAUSE: Duration = Duration::from_millis(120);
-/// Até tantos itens a lista muda junto com a letra.
+/// Up to this many items the list changes along with the letter.
 const FEW: usize = 200;
 
 impl Form {
@@ -23,7 +23,7 @@ impl Form {
         }
     }
 
-    /// Refaz os nomes e a lista. Com um modelo que não deu para entender, fica a última lista que fazia sentido.
+    /// Redoes the names and the list. With a pattern that couldn't be understood, the last list that made sense stays.
     pub(super) fn name_all(&mut self) {
         let recipe = self.recipe();
         let Purpose::Many { rows, is_read } = &mut self.purpose else {
@@ -40,7 +40,7 @@ impl Form {
                 let flaws = names::flaws(rows, &all);
                 let chosen = self.list.at;
                 self.list.fill(names::items(rows, all, &flaws));
-                // Nenhuma linha começa escolhida, porque aqui escolher só serve para saber mais dela.
+                // No line starts selected, because here selecting only serves to learn more about it.
                 self.list.at = chosen;
                 self.news = names::news(&self.list.items, chosen);
                 let mut states = self.list.items.iter().map(|item| &item.state);
@@ -94,7 +94,7 @@ impl Window {
         });
     }
 
-    /// Uma letra a mais ou a menos numa tela. Com muitos nomes para refazer, espera a pessoa parar de escrever.
+    /// One letter more or less in a dialog. With many names to redo, waits for the user to stop typing.
     pub(super) fn check_form_soon(&mut self) {
         if self.is_latest() {
             return self.ask_latest_soon();
@@ -110,7 +110,7 @@ impl Window {
         }
     }
 
-    /// O menu com as partes que o modelo aceita, embaixo do botão dele.
+    /// The menu with the parts the pattern accepts, below its button.
     pub(super) fn pick_piece(&mut self) {
         let Some(panel) = &self.panel else { return };
         let (mut spots, has_keys) = (panel.buttons(), panel.has_keys());
@@ -124,7 +124,7 @@ impl Window {
         }
     }
 
-    /// Põe no modelo, onde está o cursor, a parte escolhida no menu.
+    /// Puts into the pattern, where the caret is, the part picked in the menu.
     pub(super) fn put_piece(&mut self, at: usize) {
         let Some(panel) = &mut self.panel else { return };
         panel.point_first();
@@ -134,7 +134,7 @@ impl Window {
         }
     }
 
-    /// Como terminou: quantos mudaram, ou por que nenhum mudou.
+    /// How it ended: how many changed, or why none did.
     pub(super) fn renamed(&mut self, reply: names::Reply) {
         let t = text();
         self.client.hurry();
@@ -161,7 +161,7 @@ fn trouble(failure: &Failure) -> [String; 2] {
         } => (t.rename_failed, t.rename_taken_body),
         _ => (t.rename_failed, t.rename_failed_here),
     };
-    // O motivo entra antes do nome, que pode ter um # dele.
+    // The reason goes in before the name, which may have a # of its own.
     let body = body.replace('#', &actions::reason(failure.error, &failure.to));
     [title.to_owned(), body.replacen('*', &failure.name, 1)]
 }

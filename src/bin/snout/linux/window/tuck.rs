@@ -1,29 +1,29 @@
-//! Guardar a janela no ícone perto do relógio em vez de fechá-la, para quem prefere assim.
+//! Storing the window in the tray icon instead of closing it, for whoever prefers it that way.
 //!
-//! Ela sai da tela e fica parada, com a busca e as abas como estavam, até alguém a chamar pelo ícone, pela tecla ou pelo menu de programas. Só vale para a última janela, e só com o ícone na tela: sem ele ela ficaria perdida.
+//! It leaves the screen and stays idle, with the search and the tabs as they were, until someone calls it through the icon, the key or the applications menu. It only applies to the last window, and only with the icon on screen: without it the window would be lost.
 
 use super::*;
 
-/// Quanto esperar a resposta de quem mostra o ícone. Passado isso, a janela fecha como sempre.
+/// How long to wait for the answer of whoever shows the icon. Past that, the window closes as usual.
 const PATIENCE: Duration = Duration::from_millis(500);
-/// Quanto esperar por outro ícone quando o de agora some. Trocar a tecla troca também quem o mostra.
+/// How long to wait for another icon when the current one vanishes. Changing the key also changes who shows it.
 const ORPHAN: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum Tuck {
     #[default]
     Shown,
-    /// O X foi apertado, e falta saber se há onde guardar a janela.
+    /// The X was pressed, and it remains to know whether there is somewhere to keep the window.
     Asking(Instant),
-    /// Fora da tela. A hora é a de desistir de esperar por outro ícone.
+    /// Off the screen. The time is when to give up waiting for another icon.
     Away(Option<Instant>),
 }
 
 impl Window {
-    /// O que fechar a janela faz.
+    /// What closing the window does.
     pub(super) fn shut(&mut self) {
         self.end_naming(true);
-        // O ícone só sabe chamar de volta a busca no computador.
+        // The icon only knows how to call back the search on the computer.
         let is_wanted = self.tastes.has(Taste::CloseToIcon)
             && self.saved.is_none()
             && Outside::load(&self.home).has_icon;
@@ -35,7 +35,7 @@ impl Window {
         }
     }
 
-    /// Veio a resposta. A janela pode ter sido chamada de volta enquanto isso.
+    /// The answer came. The window may have been called back in the meantime.
     pub(super) fn tuck(&mut self, can: bool) {
         if !matches!(self.tuck, Tuck::Asking(_)) {
             return;
@@ -50,7 +50,7 @@ impl Window {
             self.clear_search();
         }
         if self.is_growing() {
-            // Quem fechou a janela não está esperando o resultado.
+            // Whoever closed the window isn't waiting for the result.
             self.inside = Inside::default();
         }
         self.drop_pictures();
@@ -67,7 +67,7 @@ impl Window {
         matches!(self.tuck, Tuck::Away(_))
     }
 
-    /// Volta para a tela, com a busca marcada para quem quiser escrever outra por cima.
+    /// Comes back to the screen, with the search selected for whoever wants to type another over it.
     pub(super) fn untuck(&mut self) {
         if !self.is_away() {
             self.tuck = Tuck::Shown;
@@ -88,7 +88,7 @@ impl Window {
         self.is_dirty = true;
     }
 
-    /// Quem mostra o ícone saiu, ou outro entrou no lugar dele.
+    /// Whoever shows the icon left, or another one took its place.
     pub(super) fn waiter_changed(&mut self, is_there: bool) {
         if self.is_away() {
             self.tuck = Tuck::Away((!is_there).then(|| Instant::now() + ORPHAN));
@@ -103,7 +103,7 @@ impl Window {
         }
     }
 
-    /// Tira a busca e o filtro. Ctrl+Z ainda traz o texto de volta.
+    /// Removes the search and the filter. Ctrl+Z still brings the text back.
     pub(super) fn clear_search(&mut self) {
         if self.asked.is_empty() && self.kind.is_none() {
             return;
@@ -114,7 +114,7 @@ impl Window {
         self.search();
     }
 
-    /// A janela vai ser minimizada, ou acabou de ser.
+    /// The window is going to be minimized, or just was.
     pub(super) fn minimized(&mut self) {
         if self.tastes.has(Taste::Clear) {
             self.clear_search();

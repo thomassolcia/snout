@@ -1,4 +1,4 @@
-//! O que se faz com os itens escolhidos.
+//! What is done with the chosen items.
 
 use super::carry::{self, Outcome, Why};
 use super::dates::Missed;
@@ -19,13 +19,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Até quantos programas e pastas se abrem sem perguntar.
+/// Up to how many programs and folders open without asking.
 pub const OPEN_FREELY: usize = 15;
 pub const REVEAL_FREELY: usize = 10;
-/// E quantos atalhos a área de trabalho ganha.
+/// And how many shortcuts the desktop gets.
 pub const LINK_FREELY: usize = 15;
 
-/// O que perguntar antes de mexer em muita coisa de uma vez: título, explicação e botão.
+/// What to ask before changing a lot of things at once: title, explanation and button.
 pub fn doubt(action: Action, rows: &[Row]) -> Option<[String; 3]> {
     let t = text();
     let ask = |title: &str, many: usize, body: &str| {
@@ -42,7 +42,7 @@ pub fn doubt(action: Action, rows: &[Row]) -> Option<[String; 3]> {
             let title = t.link_many.replace('*', &line::number(rows.len() as u64));
             Some([title, t.link_many_body.to_owned(), t.link_go.to_owned()])
         }
-        // Um só vai direto, como no Explorer. Com vários, parte deles pode nem estar na tela.
+        // A single one goes right ahead, as in Explorer. With several, some of them may not even be on screen.
         Action::Delete if rows.len() > 1 => {
             let space = outermost(rows).iter().map(|row| row.size).sum();
             let body = t.trash_many_body.replace('*', &line::size(space));
@@ -62,7 +62,7 @@ pub fn doubt(action: Action, rows: &[Row]) -> Option<[String; 3]> {
     }
 }
 
-/// Quantos nomes uma pergunta mostra.
+/// How many names a question shows.
 const NAMES: usize = 5;
 
 fn short_name(row: &Row) -> String {
@@ -75,7 +75,7 @@ fn short_name(row: &Row) -> String {
     format!("{start}…")
 }
 
-/// Um nome por linha, e quantos mais há.
+/// One name per line, and how many more there are.
 fn names(rows: &[Row]) -> String {
     let mut names: Vec<String> = rows.iter().take(NAMES).map(short_name).collect();
     if let Some(more) = rows.len().checked_sub(NAMES).filter(|more| *more > 0) {
@@ -84,7 +84,7 @@ fn names(rows: &[Row]) -> String {
     names.join("\n")
 }
 
-/// Os itens sem os que estão dentro de uma pasta também escolhida, que vão junto com ela.
+/// The items without those inside a folder that was also chosen, which go along with it.
 pub fn outermost(rows: &[Row]) -> Vec<&Row> {
     let folders: HashSet<Vec<u8>> = rows.iter().filter(|r| r.is_dir).map(Row::path).collect();
     let is_inside = |row: &Row| {
@@ -100,12 +100,12 @@ pub fn path_of(row: &Row) -> PathBuf {
     PathBuf::from(OsString::from_vec(row.path()))
 }
 
-/// Se dá para mudar o nome ou o lugar dele. A raiz é o próprio disco.
+/// Whether its name or place can be changed. The root is the disk itself.
 pub fn can_change(row: &Row) -> bool {
     !row.name.is_empty()
 }
 
-/// Por que o sistema não fez o que se pediu, pelo número do erro.
+/// Why the system did not do what was asked, by the error number.
 pub fn reason(number: i32, name: &str) -> String {
     let t = text();
     match number {
@@ -124,7 +124,7 @@ fn told(number: i32) -> String {
     text().system_said.replace('*', &error)
 }
 
-/// O título e a explicação para os itens que ficaram no lugar.
+/// The title and explanation for the items that stayed where they were.
 pub fn kept(left: &[(Row, Fault)]) -> Option<[String; 2]> {
     let t = text();
     let (row, fault) = left.first()?;
@@ -136,7 +136,7 @@ pub fn kept(left: &[(Row, Fault)]) -> Option<[String; 2]> {
         Fault::InTrash => t.in_trash.to_owned(),
         Fault::NoTrash => t.no_trash.to_owned(),
         Fault::HasDisk => t.has_disk.to_owned(),
-        // Aqui não há um nome novo para o disco recusar.
+        // Here there is no new name for the disk to refuse.
         Fault::Other(libc::EINVAL) => told(libc::EINVAL),
         Fault::Other(number) => reason(*number, ""),
     };
@@ -147,7 +147,7 @@ pub fn kept(left: &[(Row, Fault)]) -> Option<[String; 2]> {
     Some([title, body])
 }
 
-/// A pergunta para o que não tem para onde ir: a Lixeira não existe ou é onde ele já está. `None` se o que impede é outra coisa, que primeiro precisa ser entendida.
+/// The question for what has nowhere to go: the Trash does not exist or is where it already is. `None` if what gets in the way is something else, which has to be understood first.
 pub fn homeless(left: &[(Row, Fault)]) -> Option<[String; 3]> {
     let t = text();
     let fault = &left.first()?.1;
@@ -164,13 +164,13 @@ pub fn homeless(left: &[(Row, Fault)]) -> Option<[String; 3]> {
     Some([title.to_owned(), body, plain(t.erase)])
 }
 
-/// Como uma pasta se chama numa frase.
+/// What a folder is called in a sentence.
 pub fn folder_name(path: &Path) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());
     line::shown(name.as_bytes())
 }
 
-/// O título e a explicação de uma pergunta sobre nomes que já existem no destino.
+/// The title and explanation of a question about names that already exist at the destination.
 pub fn clash(names: &[Vec<u8>], to: &Path) -> [String; 2] {
     let t = text();
     let row = |name: &Vec<u8>| Row {
@@ -189,7 +189,7 @@ pub fn clash(names: &[Vec<u8>], to: &Path) -> [String; 2] {
     [title.replace('#', &folder_name(to)), body]
 }
 
-/// O título e a explicação para o que não foi copiado ou movido, se houve algum.
+/// The title and explanation for what was not copied or moved, if anything.
 pub fn uncarried(out: &Outcome) -> Option<[String; 2]> {
     let (t, at) = (text(), usize::from(out.is_move));
     let is_only = out.done == 0 && out.missed == 1;
@@ -230,7 +230,7 @@ pub fn uncarried(out: &Outcome) -> Option<[String; 2]> {
     Some([title.to_owned(), body])
 }
 
-/// O título e a explicação para as datas que não mudaram.
+/// The title and explanation for the dates that did not change.
 pub fn undated(missed: &Missed) -> [String; 2] {
     let t = text();
     let body = match missed.count {
@@ -240,17 +240,17 @@ pub fn undated(missed: &Missed) -> [String; 2] {
             t.dates_failed_many.replace('%', &others)
         }
     };
-    // Aqui quem não deixa é o próprio item, e não a pasta dele.
+    // Here what does not allow it is the item itself, not its folder.
     let why = match missed.error {
         libc::EACCES | libc::EPERM => t.why_not_mine.to_owned(),
         number => reason(number, &missed.name),
     };
-    // O motivo entra antes do nome, que pode ter um # dele.
+    // The reason goes in before the name, which may have a # of its own.
     let body = body.replace('#', &why).replacen('*', &missed.name, 1);
     [t.dates_failed.to_owned(), body]
 }
 
-/// A pasta da área de trabalho, que muda de nome com o idioma e fica escrita no arquivo que diz onde estão as pastas da pessoa.
+/// The desktop folder, which changes name with the language and is written in the file that says where the user's folders are.
 fn desktop(home: &Path, list: &str) -> PathBuf {
     let found = list.lines().find_map(|line| {
         let place = line.trim().strip_prefix("XDG_DESKTOP_DIR=\"")?;
@@ -271,7 +271,7 @@ fn my_desktop() -> Option<PathBuf> {
     Some(desktop(&home, &list)).filter(|place| place.is_dir())
 }
 
-/// Põe um atalho para cada item na área de trabalho. Devolve o título e a explicação quando algum não dá.
+/// Puts a shortcut for each item on the desktop. Returns the title and explanation when one fails.
 pub fn link(rows: &[Row]) -> Result<(), [String; 2]> {
     let t = text();
     let Some(folder) = my_desktop() else {
@@ -296,7 +296,7 @@ fn link_in(folder: &Path, rows: &[Row]) -> Result<(), [String; 2]> {
     Ok(())
 }
 
-/// Troca o nome, sem passar por cima de outro item. Devolve o título e a explicação quando não dá.
+/// Renames, without writing over another item. Returns the title and explanation when it fails.
 pub fn rename(row: &Row, name: &str) -> Result<(), [String; 2]> {
     let old = path_of(row);
     let new = old.with_file_name(name);
@@ -311,10 +311,10 @@ pub fn rename(row: &Row, name: &str) -> Result<(), [String; 2]> {
     })
 }
 
-/// Troca o nome no disco, sem passar por cima de ninguém.
+/// Changes the name on disk, without writing over anyone.
 pub fn shift_name(old: &Path, new: &Path) -> Result<(), i32> {
     let done = match trash::shift(old, new) {
-        // Num pendrive, `Foto` e `foto` são o mesmo arquivo, e trocar só a letra não é passar por cima de ninguém.
+        // On a USB stick, `Foto` and `foto` are the same file, and changing only the letter case is not writing over anyone.
         Err(error) if trash::number(&error) == libc::EEXIST && is_same(old, new) => {
             in_two_steps(old, new)
         }
@@ -323,7 +323,7 @@ pub fn shift_name(old: &Path, new: &Path) -> Result<(), i32> {
     done.map_err(|error| trash::number(&error))
 }
 
-/// Passa por um nome do meio. Para o sistema os dois são o mesmo item, e ir direto de um para o outro não faz nada e ainda diz que fez.
+/// Goes through a name in between. To the system the two are the same item, and going straight from one to the other does nothing and still says it did.
 fn in_two_steps(old: &Path, new: &Path) -> io::Result<()> {
     let middle = old.with_file_name(format!(".snout-{}", std::process::id()));
     trash::shift(old, &middle)?;
@@ -333,11 +333,11 @@ fn in_two_steps(old: &Path, new: &Path) -> io::Result<()> {
 pub fn is_same(a: &Path, b: &Path) -> bool {
     let of = |path: &Path| std::fs::symlink_metadata(path).map(|now| (now.dev(), now.ino()));
     let is_one = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|now| now.nlink() == 1);
-    // Dois nomes do mesmo arquivo na mesma pasta também têm o mesmo número, e aí são dois mesmo.
+    // Two names of the same file in the same folder also have the same number, and then they really are two.
     matches!((of(a), of(b)), (Ok(a), Ok(b)) if a == b) && (is_one(a) || a.is_dir())
 }
 
-/// As pastas em que os itens estão, sem repetir.
+/// The folders the items are in, without repeating.
 pub fn folders(rows: &[Row]) -> Vec<&[u8]> {
     let mut out: Vec<&[u8]> = rows.iter().map(|row| &row.folder[..]).collect();
     out.sort_unstable();
@@ -345,7 +345,7 @@ pub fn folders(rows: &[Row]) -> Vec<&[u8]> {
     out
 }
 
-/// O que copiar põe na área de transferência. `None` para as ações que não copiam nada.
+/// What copy puts on the clipboard. `None` for the actions that copy nothing.
 pub fn clip(
     action: Action,
     rows: &[Row],
@@ -375,7 +375,7 @@ pub fn clip(
     })
 }
 
-/// O nome sem a extensão. O de uma pasta fica inteiro, porque o que vem depois do ponto também é nome.
+/// The name without the extension. A folder's stays whole, because what comes after the dot is also name.
 fn stem(row: &Row) -> String {
     let name = line::shown(&row.name);
     if row.is_dir {
@@ -387,7 +387,7 @@ fn stem(row: &Row) -> String {
     }
 }
 
-/// As colunas que aparecem, com o título de cada uma. `more` são as que não vêm do índice, cada uma com o valor de cada linha. Uma planilha separa as colunas pela tabulação.
+/// The columns shown, with the title of each one. `more` are those that do not come from the index, each with the value of each line. A spreadsheet separates columns by tabs.
 fn table(rows: &[Row], shown: u32, more: &[(String, Vec<String>)]) -> String {
     let columns: Vec<usize> = (0..COLUMNS).filter(|at| shown >> at & 1 != 0).collect();
     let titles = columns.iter().map(|at| line::title(*at));
@@ -403,15 +403,15 @@ fn table(rows: &[Row], shown: u32, more: &[(String, Vec<String>)]) -> String {
     out
 }
 
-/// Chama um programa que continua depois de o Snout fechar, e avisa pelo `post` se ele disser que não deu.
+/// Starts a program that goes on after Snout closes, and reports through `post` if it says it failed.
 fn launch(mut command: Command, post: &Post, name: String) -> io::Result<()> {
     command.stdin(Stdio::null()).stdout(Stdio::null());
     command.stderr(Stdio::null()).process_group(0);
-    // A senha que nos pôs na frente era só nossa.
+    // The token that put us in front was for us only.
     command.env_remove("XDG_ACTIVATION_TOKEN");
     let mut child = command.spawn()?;
     let (post, start) = (post.clone(), Instant::now());
-    // Alguém precisa esperar por ele, senão o processo morto fica na lista do sistema.
+    // Someone has to wait for it, otherwise the dead process stays in the system's list.
     std::thread::spawn(move || {
         let is_bad = child.wait().is_ok_and(|status| !status.success());
         if is_bad && start.elapsed() < PROMPT {
@@ -421,12 +421,12 @@ fn launch(mut command: Command, post: &Post, name: String) -> io::Result<()> {
     Ok(())
 }
 
-/// Abre no programa que a pessoa usa para aquilo, o mesmo que o gerenciador de arquivos usaria.
+/// Opens in the program the user uses for that, the same one the file manager would use.
 pub fn open(path: Vec<u8>, post: &Post) {
     let path = PathBuf::from(OsString::from_vec(path));
     let name = path.file_name().unwrap_or(path.as_os_str());
     let name = name.to_string_lossy().into_owned();
-    // Um teste não abre nada na tela de quem o roda.
+    // A test opens nothing on the screen of whoever runs it.
     let program = if cfg!(test) { "snout-nada" } else { "xdg-open" };
     let mut command = Command::new(program);
     command.arg(&path);
@@ -435,10 +435,10 @@ pub fn open(path: Vec<u8>, post: &Post) {
     }
 }
 
-/// Quanto um programa tem para dizer que não deu. Depois disso, fechar com erro é problema dele, e não de quem o abriu.
+/// How long a program has to say it failed. After that, exiting with an error is its own problem, not that of whoever opened it.
 const PROMPT: Duration = Duration::from_secs(5);
 
-/// Abre no programa que a pessoa escolheu.
+/// Opens in the program the user chose.
 pub fn open_with(program: &Program, path: &[u8], post: &Post) {
     let name = line::shown(path.rsplit(|b| *b == b'/').next().unwrap_or(path));
     let command = program.command(path, find_terminal());
@@ -448,8 +448,8 @@ pub fn open_with(program: &Program, path: &[u8], post: &Post) {
     }
 }
 
-/// Os terminais, do que respeita a escolha da pessoa para os que só estão instalados.
-/// Com cada um, o que ele espera antes de um comando.
+/// The terminals, from the one that respects the user's choice to the ones that are just installed.
+/// With each one, what it expects before a command.
 const TERMINALS: [(&str, &str); 12] = [
     ("xdg-terminal-exec", ""),
     ("x-terminal-emulator", "-e"),
@@ -465,7 +465,7 @@ const TERMINALS: [(&str, &str); 12] = [
     ("xterm", "-e"),
 ];
 
-/// O terminal que mostra um programa sem janela.
+/// The terminal that shows a program without a window.
 fn find_terminal() -> Option<(PathBuf, &'static str)> {
     let mut all = TERMINALS.iter();
     all.find_map(|(name, flag)| Some((find(name)?, *flag)))
@@ -477,7 +477,7 @@ pub fn find(name: &str) -> Option<PathBuf> {
     places.find(|path| path.is_file())
 }
 
-/// Um terminal na pasta do item, ou dentro dele, se for uma. Devolve se havia algum para abrir.
+/// A terminal in the item's folder, or inside it, if it is one. Returns whether there was any to open.
 pub fn terminal(row: &Row, post: &Post) -> bool {
     let folder = if row.is_dir {
         row.path()
@@ -491,20 +491,20 @@ pub fn terminal(row: &Row, post: &Post) -> bool {
     let names = chosen.as_deref().into_iter().chain(names);
     names.filter_map(find).any(|program| {
         let mut command = Command::new(program);
-        // Alguns terminais só olham a variável, e não a pasta em que nasceram.
+        // Some terminals only look at the variable, not at the folder they were born in.
         command.current_dir(folder).env("PWD", folder);
         launch(command, post, line::shown(folder.as_os_str().as_bytes())).is_ok()
     })
 }
 
-/// Outra janela do Snout.
+/// Another Snout window.
 pub fn another(post: &Post) {
     if let Some(program) = super::myself() {
         _ = launch(Command::new(program), post, "Snout".to_owned());
     }
 }
 
-/// Abre outra janela com esta lista guardada.
+/// Opens another window with this saved list.
 pub fn show_list(path: &Path, post: &Post) {
     let name = path.file_name().unwrap_or(path.as_os_str());
     let name = name.to_string_lossy().into_owned();
@@ -518,7 +518,7 @@ pub fn show_list(path: &Path, post: &Post) {
     }
 }
 
-/// O que se sabe de um item, para quem não tem um gerenciador de arquivos que mostre isso.
+/// What is known about an item, for someone who has no file manager that shows it.
 pub fn about(row: &Row) -> String {
     let columns = (1..COLUMNS).map(|at| (line::title(at), line::cell(row, at)));
     let lines = columns.filter(|(_, value)| !value.is_empty());
@@ -540,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn copiar_leva_o_arquivo_e_o_caminho() {
+    fn copying_takes_the_file_and_the_path() {
         let rows = [file("/a", "x y.txt"), file("", "etc")];
         let clip = |action| super::clip(action, &rows, 0b1001, &[]).unwrap();
         let copied = clip(Action::Copy);
@@ -556,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn nome_sem_extensao_nao_some() {
+    fn name_without_extension_does_not_vanish() {
         assert_eq!(stem(&file("/a", ".bashrc")), ".bashrc");
         assert_eq!(stem(&file("/a", "a.tar.gz")), "a.tar");
         let folder = Row {
@@ -567,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn tabela_tem_as_colunas_que_aparecem() {
+    fn table_has_the_columns_that_show() {
         let more = [("Autores".to_owned(), vec!["Ana\ne Bia".to_owned()])];
         let table = table(&[file("/a", "x\ty.txt")], 0b1001, &more);
         let lines: Vec<Vec<&str>> = table.lines().map(|l| l.split('\t').collect()).collect();
@@ -576,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn area_de_trabalho_vem_do_arquivo_das_pastas() {
+    fn desktop_comes_from_the_folders_file() {
         let home = Path::new("/home/ana");
         let of = |list: &str| desktop(home, list);
         let list = "# comentário\nXDG_DESKTOP_DIR=\"$HOME/Área de trabalho\"\nXDG_X=\"y\"\n";
@@ -585,7 +585,7 @@ mod tests {
             of("XDG_DESKTOP_DIR=\"/dados/mesa\"\n"),
             Path::new("/dados/mesa")
         );
-        // Quem não quer uma pasta para ela aponta a própria pasta pessoal.
+        // Someone who does not want a folder for it points to the home folder itself.
         assert_eq!(of("XDG_DESKTOP_DIR=\"$HOME/\""), home.join(""));
         for empty in ["", "XDG_DESKTOP_DIR=\"mesa\"", "XDG_DESKTOP_DIR=mesa"] {
             assert_eq!(of(empty), home.join("Desktop"));
@@ -593,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn atalho_aponta_para_o_item_e_nao_apaga_outro() {
+    fn shortcut_points_to_the_item_and_erases_no_other() {
         let place = std::env::temp_dir().join(format!("snout-atalho-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&place);
         std::fs::create_dir_all(&place).unwrap();
@@ -613,7 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn o_que_nao_foi_copiado_e_dito_pelo_nome() {
+    fn what_was_not_copied_is_named() {
         let left = |path: &str, why| (path.as_bytes().to_vec(), why);
         let mut out = Outcome {
             left: vec![left("/a/foto.jpg", Why::Full)],
@@ -633,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn pergunta_dos_nomes_repetidos_diz_quais_sao() {
+    fn repeated_names_question_says_which_ones() {
         let names = [b"a.txt".to_vec(), b"b.txt".to_vec()];
         let [title, _] = clash(&names[..1], Path::new("/x/Fotos"));
         assert!(title.contains("a.txt") && title.contains("Fotos"));
@@ -650,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn o_que_esta_numa_pasta_escolhida_vai_com_ela() {
+    fn what_is_in_a_chosen_folder_goes_with_it() {
         let rows = [
             folder("/casa", "fotos"),
             file("/casa/fotos/praia", "a.jpg"),
@@ -669,9 +669,9 @@ mod tests {
         assert_eq!(left, wanted);
     }
 
-    /// O que vai para a lixeira volta. O que é excluído de vez não, e por isso sempre se pergunta.
+    /// What goes to the Trash comes back. What is deleted for good does not, so it always asks.
     #[test]
-    fn excluir_de_vez_sempre_pergunta() {
+    fn deleting_for_good_always_asks() {
         let rows: Vec<Row> = (0..7).map(|at| file("/a", &format!("{at}.txt"))).collect();
         assert_eq!(doubt(Action::Delete, &rows[..1]), None);
         let [title, body, _] = doubt(Action::Delete, &rows[..2]).unwrap();
@@ -687,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn trocar_o_nome_nunca_passa_por_cima_de_outro() {
+    fn renaming_never_writes_over_another() {
         let place = std::env::temp_dir().join(format!("snout-nome-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&place);
         std::fs::create_dir_all(&place).unwrap();
@@ -697,7 +697,7 @@ mod tests {
         std::fs::hard_link(place.join("a.txt"), place.join("c.txt")).unwrap();
         let here = place.to_string_lossy().into_owned();
         let row = |name: &str| file(&here, name);
-        // Nem quando os dois nomes são do mesmo arquivo.
+        // Not even when the two names belong to the same file.
         for taken in ["b.txt", "c.txt"] {
             let [_, body] = rename(&row("a.txt"), taken).unwrap_err();
             assert!(body.contains(taken), "{body}");
@@ -715,9 +715,9 @@ mod tests {
         std::fs::remove_dir_all(&place).unwrap();
     }
 
-    /// Num pendrive em FAT, trocar `foto` por `Foto` direto não muda nada e o sistema diz que mudou.
+    /// On a FAT USB stick, renaming `foto` to `Foto` directly changes nothing and the system says it did.
     #[test]
-    fn trocar_so_as_maiusculas_passa_por_outro_nome() {
+    fn changing_only_the_case_goes_through_another_name() {
         let place = std::env::temp_dir().join(format!("snout-passos-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&place);
         std::fs::create_dir_all(&place).unwrap();
@@ -730,7 +730,7 @@ mod tests {
         std::fs::write(place.join("foto"), "x").unwrap();
         in_two_steps(&place.join("foto"), &place.join("Foto")).unwrap();
         assert_eq!(names(), ["Foto"]);
-        // Se o segundo passo não dá, o item volta ao nome que tinha.
+        // If the second step fails, the item goes back to the name it had.
         std::fs::write(place.join("foto"), "y").unwrap();
         assert!(in_two_steps(&place.join("Foto"), &place.join("foto")).is_err());
         assert_eq!(names(), ["Foto", "foto"]);
@@ -739,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn so_pergunta_quando_e_muita_coisa() {
+    fn only_asks_when_it_is_a_lot() {
         let few: Vec<Row> = (0..15).map(|i| file("/a", &i.to_string())).collect();
         let many: Vec<Row> = (0..16).map(|i| file(&format!("/{i}"), "x")).collect();
         assert_eq!(doubt(Action::Open, &few), None);

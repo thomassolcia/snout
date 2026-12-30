@@ -1,6 +1,6 @@
-//! As buscas do histórico que começam com o que está sendo digitado, embaixo do campo.
+//! The searches from the history that start with what is being typed, below the field.
 //!
-//! Elas não podem atrapalhar quem já sabe o que quer. Só aparecem quando a digitação para um instante, o Enter só escolhe uma que as setas apontaram, e o Esc as dispensa até o campo ser esvaziado. O teclado continua no campo o tempo todo: a lista nunca fica com o foco.
+//! They cannot get in the way of someone who already knows what they want. They only show up when typing stops for an instant, Enter only picks one the arrows pointed at, and Esc dismisses them until the field is emptied. The keyboard stays in the field the whole time: the list never gets the focus.
 
 use super::{App, is_down, repaint, send, unpacked};
 use crate::history;
@@ -22,25 +22,25 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
-/// O relógio que espera a digitação parar.
+/// The timer that waits for typing to stop.
 pub const PAUSE: usize = 4;
 
 #[derive(Default)]
 pub struct Hints {
-    /// A lista, que só existe enquanto está na tela.
+    /// The list, which only exists while it is on screen.
     window: Cell<HWND>,
     all: RefCell<Vec<String>>,
-    /// A que está acesa, e se foram as setas que a acenderam. O mouse parado onde a lista abriu não pode decidir o que o Enter faz.
+    /// The one that is lit, and whether the arrows were what lit it. The mouse resting where the list opened cannot decide what Enter does.
     at: Cell<Option<usize>>,
     by_keys: Cell<bool>,
-    /// Onde o mouse estava quando a lista abriu.
+    /// Where the mouse was when the list opened.
     rest: Cell<(i32, i32)>,
     is_typing: Cell<bool>,
     is_dismissed: Cell<bool>,
 }
 
 impl Hints {
-    /// O texto do campo só chama a lista quando muda pela mão de quem digita.
+    /// The text of the field only calls the list when it changes by the hand of whoever is typing.
     pub fn hear(&self, message: &MSG) {
         let is_letter = message.wParam >= b' ' as usize || message.wParam == VK_BACK as usize;
         self.is_typing
@@ -49,7 +49,7 @@ impl Hints {
 }
 
 impl App {
-    /// O texto do campo mudou.
+    /// The text of the field changed.
     pub fn text_typed(&self) {
         let hints = &self.hints;
         let is_empty = self.asked.borrow().is_empty();
@@ -61,16 +61,16 @@ impl App {
             return;
         }
         if hints.window.get().is_null() {
-            // SAFETY: a janela é nossa. Com o relógio já andando, a espera recomeça.
+            // SAFETY: the window is ours. With the timer already running, the wait starts over.
             unsafe { SetTimer(self.window, PAUSE, history::PAUSE.as_millis() as u32, None) };
         } else {
             self.show_hints();
         }
     }
 
-    /// Mostra as que servem para o texto de agora, ou tira a lista se nenhuma servir.
+    /// Shows the ones that fit the current text, or removes the list if none does.
     pub fn show_hints(&self) {
-        // SAFETY: a janela é nossa, e a outra chamada só consulta.
+        // SAFETY: the window is ours, and the other call only queries.
         let has_focus = unsafe {
             KillTimer(self.window, PAUSE);
             GetFocus() == self.edit
@@ -99,7 +99,7 @@ impl App {
         let wide = self.scale(HINTS_WIDE).min(field.right - field.left);
         let tall = self.scale(ROW) * all.len() as i32 + self.scale(TIGHT) * 2;
         hints.all.replace(all);
-        // SAFETY: as janelas são nossas, e o ponto só é convertido. A lista aparece sem tirar a vez da janela.
+        // SAFETY: the windows are ours, and the point is only converted. The list shows up without taking the turn from the window.
         unsafe {
             if is_new {
                 let mut mouse = POINT::default();
@@ -115,7 +115,7 @@ impl App {
 
     fn make_hints(&self) -> bool {
         let style = LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT;
-        // SAFETY: os textos vivem durante a chamada. A lista pertence à janela, que é quem recebe os avisos dela e a leva junto quando some.
+        // SAFETY: the texts live during the call. The list belongs to the window, which is the one that receives its notices and takes it along when it goes away.
         let list = unsafe {
             CreateWindowExW(
                 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
@@ -137,18 +137,18 @@ impl App {
         }
         self.hints.window.set(list);
         self.palette.get().popup(list);
-        // Ao mudar a linha acesa, o controle a desenharia na hora com as cores dele. Quem pede o desenho somos nós.
+        // On changing the lit row, the control would draw it right away with its own colors. We are the ones who ask for the drawing.
         send(list, WM_SETREDRAW, 0, 0);
         send(list, LB_SETITEMHEIGHT, 0, self.scale(ROW) as isize);
         let app = std::ptr::from_ref(self) as usize;
-        // SAFETY: a lista é nossa, e o `App` só sai da memória depois dela.
+        // SAFETY: the list is ours, and the `App` only leaves memory after it.
         unsafe { SetWindowSubclass(list, Some(procedure), 1, app) };
         true
     }
 
     pub fn close_hints(&self) {
         let list = self.hints.window.replace(std::ptr::null_mut());
-        // SAFETY: as janelas são nossas. Um relógio que não está andando a chamada ignora.
+        // SAFETY: the windows are ours. The call ignores a timer that is not running.
         unsafe {
             KillTimer(self.window, PAUSE);
             if !list.is_null() {
@@ -159,7 +159,7 @@ impl App {
         self.hints.at.set(None);
     }
 
-    /// Uma tecla com a lista na tela. Devolve se ela era da lista.
+    /// A key with the list on screen. Returns whether it belonged to the list.
     pub fn hint_key(&self, pressed: &HotKey) -> bool {
         let hints = &self.hints;
         if hints.window.get().is_null() || pressed.ctrl || pressed.alt || pressed.shift {
@@ -194,8 +194,8 @@ impl App {
         let list = hints.window.get();
         send(list, LB_SETCURSEL, at.unwrap_or(usize::MAX), 0);
         repaint(list);
-        // O teclado não sai do campo, então é daqui que um leitor de tela sabe em qual linha as setas estão.
-        // SAFETY: o aviso não leva endereço.
+        // The keyboard does not leave the field, so this is how a screen reader knows which row the arrows are on.
+        // SAFETY: the notice carries no address.
         unsafe {
             match at {
                 Some(at) => NotifyWinEvent(EVENT_OBJECT_FOCUS, list, OBJID_CLIENT, at as i32 + 1),
@@ -240,7 +240,7 @@ impl App {
                 (p.back, p.text, p.muted)
             };
             self.brush().body(dc, &body, back, false, false);
-            // O símbolo e o texto ficam embaixo da lupa e do texto do campo.
+            // The symbol and the text sit below the magnifying glass and the text of the field.
             let symbol = RECT {
                 left: self.scale(MARGIN),
                 right: self.scale(MARGIN + SYMBOL),
@@ -268,7 +268,7 @@ impl App {
         }
     }
 
-    /// Uma mensagem da lista. `None` deixa com o Windows.
+    /// A message of the list. `None` leaves it to Windows.
     fn hint_message(&self, message: u32, l: LPARAM) -> Option<LRESULT> {
         match message {
             WM_ERASEBKGND => return Some(1),
@@ -279,9 +279,9 @@ impl App {
             WM_MOUSEACTIVATE => return Some(MA_NOACTIVATE as LRESULT),
             WM_MOUSEMOVE => {
                 let mut mouse = POINT::default();
-                // SAFETY: o ponto só é preenchido.
+                // SAFETY: the point is only filled in.
                 unsafe { GetCursorPos(&mut mouse) };
-                // Abrir a lista embaixo do mouse também manda este aviso, e isso não é ninguém apontando.
+                // Opening the list under the mouse also sends this notice, and that is not someone pointing.
                 if (mouse.x, mouse.y) != self.hints.rest.replace((mouse.x, mouse.y)) {
                     self.hints.by_keys.set(false);
                     self.point_hint(self.hint_under(l));
@@ -292,7 +292,7 @@ impl App {
                     self.take_hint(at);
                 }
             }
-            // O controle pegaria o foco para ele.
+            // The control would take the focus for itself.
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN => {}
             _ => return None,
         }
@@ -308,7 +308,7 @@ unsafe extern "system" fn procedure(
     _: usize,
     app: usize,
 ) -> LRESULT {
-    // SAFETY: `app` é o endereço de um `App`, que só sai da memória depois de todas as janelas dele.
+    // SAFETY: `app` is the address of an `App`, which only leaves memory after all of its windows.
     unsafe {
         let app = &*(app as *const App);
         let is_ours = app.hints.window.get() == window;
@@ -322,7 +322,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn so_a_digitacao_chama_a_lista() {
+    fn only_typing_calls_up_the_list() {
         let hints = Hints::default();
         let hear = |message, key| {
             hints.hear(&MSG {
@@ -335,7 +335,7 @@ mod tests {
         assert!(hear(WM_CHAR, 'a' as usize));
         assert!(hear(WM_CHAR, 'ç' as usize));
         assert!(hear(WM_CHAR, VK_BACK as usize));
-        // Colar e desfazer também chegam como letras, abaixo do espaço.
+        // Pasting and undoing also arrive as characters, below space.
         assert!(!hear(WM_CHAR, 0x16));
         assert!(!hear(WM_CHAR, 0x1A));
         assert!(!hear(WM_LBUTTONDOWN, 'a' as usize));

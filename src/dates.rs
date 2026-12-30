@@ -1,12 +1,12 @@
-//! As datas que valem depois de `data:`, `criação:` e das outras: um dia, um mês, uma hora ou um tempo contado a partir de agora.
+//! The dates that work after `data:`, `criação:` and the others: a day, a month, a time of day or a span counted from now.
 //!
-//! Tudo vale nos dois idiomas. O que o Everything entende continua com o mesmo sentido, e por isso `last7days` conta sete vezes vinte e quatro horas, enquanto `7dias`, que é daqui, conta os dias do calendário e inclui o de hoje.
+//! Everything works in both languages. What Everything understands keeps the same meaning, so `last7days` counts seven times twenty-four hours, while `7dias`, which is ours, counts calendar days and includes today.
 
 use crate::calendar::{self, Calendar, Day};
 use crate::terms::{Limits, Point, limits, number};
 use std::ops::Range;
 
-/// Os limites de data, em segundos desde 1970. Zero fica sempre de fora, porque quer dizer que não há data, a não ser que se peça exatamente isso.
+/// The date limits, in seconds since 1970. Zero is always left out, because it means there is no date, unless exactly that is asked for.
 pub fn dates(value: &str, calendar: &Calendar) -> Option<Option<Limits>> {
     limits(value, 1, |text| {
         let exact = match text {
@@ -42,7 +42,7 @@ fn moment(text: &str, calendar: &Calendar) -> Option<Range<u64>> {
     Some(start..start + len)
 }
 
-/// Os segundos desde o começo do dia, e quantos deles o que foi escrito cobre: `14` é a hora inteira, e `14:30`, um minuto.
+/// The seconds since the start of the day, and how many of them what was written covers: `14` is the whole hour, and `14:30`, one minute.
 fn time_of_day(text: &str) -> Option<(u64, u64)> {
     let parts: Vec<&str> = text.trim_end_matches(':').split(':').collect();
     let (mut start, mut len) = (0, 86_400);
@@ -85,7 +85,7 @@ impl Unit {
         names.find(|n| is_one(text, n.1)).map(|n| n.0)
     }
 
-    /// Quantos segundos separam agora de `count` destas unidades antes ou depois.
+    /// How many seconds separate now from `count` of these units before or after.
     fn seconds(self, count: i64, calendar: &Calendar) -> Option<u64> {
         let each = match self {
             Self::Second => 1,
@@ -105,7 +105,7 @@ impl Unit {
         Some(count.unsigned_abs() * each)
     }
 
-    /// O período do calendário em que hoje está, ou o que fica a `distance` dele.
+    /// The calendar period today is in, or the one `distance` away from it.
     fn period(self, distance: i64, calendar: &Calendar) -> Option<Range<Day>> {
         let today = calendar.today;
         Some(match self {
@@ -121,24 +121,24 @@ impl Unit {
     }
 }
 
-/// Se `text` é uma das palavras de `names`.
+/// Whether `text` is one of the words of `names`.
 fn is_one(text: &str, names: &str) -> bool {
     names.split(' ').any(|name| name == text)
 }
 
-/// Um número e a unidade, como em `30min`.
+/// A number and the unit, as in `30min`.
 fn amount(text: &str) -> Option<(i64, Unit)> {
     let at = text.find(|c: char| !c.is_ascii_digit())?;
     let count = text[..at].parse::<u16>().ok().filter(|n| *n > 0)?;
     Some((count.into(), Unit::named(&text[at..])?))
 }
 
-/// O mesmo, em que só a unidade quer dizer uma.
+/// The same, where the unit alone means one.
 fn counted(text: &str) -> Option<(i64, Unit)> {
     amount(text).or_else(|| Some((1, Unit::named(text)?)))
 }
 
-/// Lê o que vem depois de uma destas palavras. Uma pode ser o começo da outra: `últimasemana` é `última` e `semana`, e não `últimas` e `emana`.
+/// Reads what comes after one of these words. One can be the start of another: `últimasemana` is `última` and `semana`, and not `últimas` and `emana`.
 fn after<T>(text: &str, words: &str, read: impl Fn(&str) -> Option<T>) -> Option<T> {
     let mut rests = words.split(' ').filter_map(|word| text.strip_prefix(word));
     rests.find_map(read)
@@ -156,7 +156,7 @@ fn around_now(text: &str, calendar: &Calendar) -> Option<Range<u64>> {
     ) {
         return Some(calendar.next(unit.seconds(count, calendar)?));
     }
-    // Os dias, as semanas e os meses soltos já foram lidos como os do calendário.
+    // Bare days, weeks and months have already been read as calendar ones.
     let (count, unit) = amount(text)?;
     Some(calendar.last(unit.seconds(-count, calendar)?))
 }
@@ -186,7 +186,7 @@ const WEEKDAYS: [&str; 7] = [
     "domingo sunday dom sun",
 ];
 
-/// Tudo o que cobre dias inteiros.
+/// Everything that covers whole days.
 fn days(text: &str, calendar: &Calendar) -> Option<Range<Day>> {
     let today = calendar.today;
     let (this_year, this_month, _) = calendar::date(today);
@@ -215,10 +215,10 @@ fn days(text: &str, calendar: &Calendar) -> Option<Range<Day>> {
     written(text, calendar)
 }
 
-/// Um período chamado pelo nome: `semana`, `mespassado`, `prev2weeks`, `segunda`, `junho/2024`.
+/// A period called by name: `semana`, `mespassado`, `prev2weeks`, `segunda`, `junho/2024`.
 fn named(text: &str, calendar: &Calendar) -> Option<Range<Day>> {
     let today = calendar.today;
-    // Uma letra só é o começo de outra palavra, e `seg` sozinho é a segunda-feira.
+    // A single letter is the start of another word, and `seg` alone is Monday.
     let is_period = |unit: &Unit| *unit >= Unit::Day && text.len() > 1;
     if let Some(unit) = Unit::named(text).filter(is_period) {
         return unit.period(0, calendar);
@@ -239,7 +239,7 @@ fn named(text: &str, calendar: &Calendar) -> Option<Range<Day>> {
     let plain = text.strip_suffix("feira").unwrap_or(text);
     let plain = plain.trim_end_matches('-');
     if let Some(at) = WEEKDAYS.iter().position(|names| is_one(plain, names)) {
-        // 01/01/1970 foi uma quinta-feira.
+        // 01/01/1970 was a Thursday.
         let ago = (today + 3 - at as Day).rem_euclid(7);
         return Some(today - ago..today - ago + 1);
     }
@@ -248,7 +248,7 @@ fn named(text: &str, calendar: &Calendar) -> Option<Range<Day>> {
     let month = MONTHS.iter().position(|names| is_one(name, names))? as i64 + 1;
     let (this_year, this_month, _) = calendar::date(today);
     let year = match rest.trim_start_matches(['/', '-', '.']) {
-        // Sem o ano, é a última vez que ele passou.
+        // Without the year, it is the last time it went by.
         "" => this_year - (month > this_month) as i64,
         year => {
             let is_plain = year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit());
@@ -258,7 +258,7 @@ fn named(text: &str, calendar: &Calendar) -> Option<Range<Day>> {
     calendar::month(year, month)
 }
 
-/// Uma data em algarismos.
+/// A date in digits.
 fn written(text: &str, calendar: &Calendar) -> Option<Range<Day>> {
     let today = calendar.today;
     let one = |day: Option<Day>| day.map(|d| d..d + 1);
@@ -290,11 +290,11 @@ fn written(text: &str, calendar: &Calendar) -> Option<Range<Day>> {
         [4, 1 | 2, 1 | 2] => one(calendar::day(a, b, c)),
         [1 | 2, 1 | 2, 4] => one(calendar::day(c, month, day)),
         [1 | 2, 1 | 2, 2] => {
-            // O índice não tem data anterior a 1970.
+            // The index has no date before 1970.
             let century = if c < 70 { 2000 } else { 1900 };
             one(calendar::day(century + c, month, day))
         }
-        // Sem o ano, é a última vez que esse dia passou. Um 29 de fevereiro pode estar alguns anos atrás.
+        // Without the year, it is the last time that day went by. A February 29 may be a few years back.
         [1 | 2, 1 | 2] => {
             let this_year = calendar::date(today).0;
             let years = (this_year - 8..=this_year).rev();
@@ -316,7 +316,7 @@ mod tests {
         calendar::day(year, month, day).unwrap() as u64 * 86_400
     }
 
-    /// Meio-dia de terça-feira, 29/12/2026, com a semana começando no domingo.
+    /// Noon of Tuesday, 12/29/2026, with the week starting on Sunday.
     fn read(text: &str) -> Option<Option<Limits>> {
         let habits = Habits {
             week_start: 6,
@@ -341,14 +341,14 @@ mod tests {
     }
 
     #[test]
-    fn hora_dentro_de_um_dia() {
+    fn time_within_a_day() {
         let day = at(2026, 12, 28);
         let half_past = day + 14 * HOUR + 1800;
         check(&[
             ("2026-12-28t14:30", half_past..half_past + 60),
             ("2026-12-28t14:30:15", half_past + 15..half_past + 16),
             ("2026-12-28t14", day + 14 * HOUR..day + 15 * HOUR),
-            // Enquanto a pessoa ainda digita.
+            // While the user is still typing.
             ("2026-12-28t14:", day + 14 * HOUR..day + 15 * HOUR),
             ("28/12/2026t0:05", day + 300..day + 360),
             ("20261228t14:30", half_past..half_past + 60),
@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn tempo_contado_a_partir_de_agora() {
+    fn time_counted_from_now() {
         let (now, end) = (at(2026, 12, 29) + 12 * HOUR, at(2026, 12, 30));
         check(&[
             ("last2hours", now - 2 * HOUR..end),
@@ -405,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn periodos_do_calendario() {
+    fn calendar_periods() {
         let tomorrow = at(2026, 12, 30);
         check(&[
             ("estasemana", at(2026, 12, 27)..at(2027, 1, 3)),
@@ -449,7 +449,7 @@ mod tests {
     }
 
     #[test]
-    fn sem_data_so_quando_se_pede() {
+    fn no_date_only_when_asked() {
         let none = read("desconhecida").flatten().unwrap();
         assert!(none.has(0) && !none.has(1));
         let some = read("!unknown").flatten().unwrap();

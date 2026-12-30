@@ -1,6 +1,6 @@
-//! O lado do serviço: mantém um catálogo em dia e responde às janelas.
+//! The service side: keeps a catalog up to date and answers the windows.
 //!
-//! De onde vêm os itens é detalhe de [`Source`]. No serviço são os discos de verdade; nos testes, os simulados.
+//! Where the items come from is a detail of [`Source`]. In the service they are the real disks; in the tests, the simulated ones.
 
 mod kept;
 
@@ -28,101 +28,101 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
-/// Acima disso as mudanças em memória pesam mais que o custo de gravar um índice novo.
+/// Above this the changes in memory weigh more than the cost of writing a new index.
 const MERGE_AT: usize = 20_000;
-/// Gravar o índice troca a numeração dos itens, e com ela se perde o que estiver escolhido nas janelas. Com vários itens escolhidos a gravação espera até este múltiplo.
+/// Writing the index changes the numbering of the items, and with it whatever is selected in the windows is lost. With several items selected the writing waits until this multiple.
 const WAIT_FOR_CHOICE: usize = 4;
-/// O mesmo com uma leitura do disco no meio, que teria de recomeçar.
+/// The same with a disk read in the middle, which would have to start over.
 const WAIT_FOR_READING: usize = 8;
-/// Intervalo entre as consultas ao diário com alguma janela aberta e sem nenhuma. Cada pedido também consulta, então isto só impede que o atraso se acumule.
+/// Interval between checks of the journal with some window open and with none. Each request also checks, so this only keeps the lag from piling up.
 const BUSY_TICK: Duration = Duration::from_secs(1);
 const IDLE_TICK: Duration = Duration::from_secs(15);
-/// Descanso depois de uma leitura completa que falhou.
+/// Rest after a full scan that failed.
 const SCAN_REST: Duration = Duration::from_secs(10);
-/// Janelas atendidas ao mesmo tempo.
+/// Windows served at the same time.
 const MAX_CLIENTS: usize = 32;
-/// De quanto em quanto tempo se refaz uma busca como `data:last2hours`, que muda com o relógio.
+/// How often a search like `data:last2hours`, which changes with the clock, is run again.
 const CLOCK_REST: Duration = Duration::from_secs(10);
-/// Uma busca só é refeita sozinha depois de passar este múltiplo do tempo que ela custou.
+/// A search is only run again on its own after this multiple of the time it cost has passed.
 const REST: u32 = 20;
-/// O mesmo para a leitura de um disco sem diário, quando se sabe que alguma coisa mudou nele.
+/// The same for reading a disk without a journal, when something is known to have changed on it.
 const SHORT_REST: u32 = 5;
 const LEAST_REST: Duration = Duration::from_secs(1);
-/// Descanso das pastas de rede, em que cada leitura ocupa também o servidor.
+/// Rest for network folders, where each read also keeps the server busy.
 pub const SHARED_REST: Duration = Duration::from_secs(45);
-/// Quanto um disco que chegou ou saiu espera por quem está com vários itens escolhidos. É o caso de quem escolhe os arquivos e só então encaixa o pendrive que vai recebê-los.
+/// How long a disk that arrived or left waits for whoever has several items selected. That is the case of someone who selects the files and only then plugs in the USB stick that will receive them.
 const CHOICE_PATIENCE: Duration = Duration::from_secs(120);
 
 pub trait Source: Send {
-    /// Lê tudo e grava um índice novo.
+    /// Reads everything and writes a new index.
     fn scan(&mut self, index: &Path) -> io::Result<()>;
 
-    /// Traz o catálogo até agora. `false` se só uma leitura completa resolver. Com `is_watched` há uma janela esperando a resposta: um disco sem diário só é relido para quem vai ver.
+    /// Brings the catalog up to now. `false` if only a full scan can fix it. With `is_watched` there is a window waiting for the answer: a disk without a journal is only read again for someone who is going to see it.
     fn follow(&mut self, catalog: &mut Catalog, is_watched: bool) -> io::Result<bool>;
 
-    /// Os discos que chegaram ou saíram desde a última vez.
+    /// The disks that arrived or left since last time.
     fn turn(&mut self, _: &Catalog) -> Option<Turn> {
         None
     }
 
-    /// A janela acabou de mexer num arquivo.
+    /// The window has just changed a file.
     fn hurry(&mut self) {}
 
-    /// Os discos que há agora, também os que alguém deixou de fora.
+    /// The disks there are now, also the ones someone left out.
     fn disks(&self, _: Option<&Catalog>) -> Vec<DiskInfo> {
         Vec::new()
     }
 
-    /// Muda os discos do índice. O efeito aparece aos poucos, em [`Source::follow`] e [`Source::turn`], e o índice de antes vale até lá.
+    /// Changes the disks of the index. The effect appears little by little, in [`Source::follow`] and [`Source::turn`], and the previous index holds until then.
     fn alter(&mut self, _: Alter) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
 
-    /// Entrega o fim do diário deste volume, um pedaço de cada vez, do mais antigo para o mais novo. Quem não tem diário não entrega nada.
+    /// Hands over the end of this volume's journal, one piece at a time, from oldest to newest. A volume without a journal hands over nothing.
     fn recent(&mut self, _: &VolumeInfo, _: &mut dyn FnMut(&[Change])) -> io::Result<()> {
         Ok(())
     }
 
-    /// O que mudou por último em todos os discos.
+    /// What changed last on all disks.
     fn latest(&mut self, catalog: &Catalog) -> Latest {
         Latest::read(catalog, |volume, read| self.recent(volume, read))
     }
 
-    /// O serviço vai parar.
+    /// The service is going to stop.
     fn end(&mut self) {}
 
-    /// Quanto esperar até a próxima consulta. `is_idle` quer dizer que não há nenhuma janela aberta.
+    /// How long to wait until the next check. `is_idle` means there is no window open.
     fn pause(&self, is_idle: bool) -> Duration {
         if is_idle { IDLE_TICK } else { BUSY_TICK }
     }
 
-    /// Se há uma leitura no meio, que se perderia com a troca da numeração.
+    /// Whether there is a read in progress, which would be lost when the numbering changes.
     fn is_reading(&self) -> bool {
         false
     }
 
-    /// O índice vai ser gravado, e a numeração deste catálogo deixa de valer.
+    /// The index is going to be written, and this catalog's numbering stops being valid.
     fn leave(&mut self, _: &Catalog) {}
 
-    /// A gravação não deu certo, e o catálogo voltou a ser o do último índice.
+    /// The write failed, and the catalog went back to the one of the last index.
     fn lose(&mut self) {}
 
-    /// Que horas são para os discos, em segundos desde 1970.
+    /// What time it is for the disks, in seconds since 1970.
     fn now(&self) -> u32 {
         let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         time.map_or(0, |t| t.as_secs() as u32)
     }
 }
 
-/// Uma troca de volumes no catálogo.
+/// A swap of volumes in the catalog.
 #[derive(Default)]
 pub struct Turn {
-    /// Os que não existem mais e o que `new` substitui.
+    /// The ones that no longer exist and the ones `new` replaces.
     pub gone: Vec<usize>,
     pub new: Option<Fresh>,
 }
 
-/// A última leitura inteira de quem não tem diário.
+/// The last full read of a disk without a journal.
 #[derive(Clone, Copy)]
 pub struct Reading {
     at: Instant,
@@ -130,7 +130,7 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// Uma que acabou agora.
+    /// One that finished just now.
     pub fn done(cost: Duration) -> Self {
         Self {
             at: Instant::now(),
@@ -138,7 +138,7 @@ impl Reading {
         }
     }
 
-    /// Se já é hora de outra. A que demora descansa mais, e a que tem motivo descansa menos.
+    /// Whether it is time for another. One that takes long rests more, and one with a reason rests less.
     pub fn is_old(&self, rest: Duration, has_reason: bool) -> bool {
         let rest = if has_reason {
             LEAST_REST.max(self.cost * SHORT_REST)
@@ -149,24 +149,24 @@ impl Reading {
     }
 }
 
-/// Diz se uma pessoa pode ver o que há nesta pasta.
+/// Says whether a user can see what is in this folder.
 pub type Sight = Box<dyn Fn(&str) -> bool>;
 
-/// Diz, de cada uma destas pastas, se uma pessoa pode ver o que há dentro dela.
+/// Says, for each of these folders, whether a user can see what is inside it.
 pub type Gate = Box<dyn Fn(&[Vec<u8>]) -> Vec<bool>>;
 
-/// Quem está do outro lado do canal.
+/// Who is on the other side of the channel.
 pub trait Caller: Read + Write {
-    /// Um número só desta pessoa, ou nada se não der para saber. Só pode ser perguntado depois da primeira mensagem.
+    /// A number unique to this user, or nothing if it can't be known. Can only be asked after the first message.
     fn owner(&self) -> Option<u64>;
 
-    /// Se este programa foi aberto como administrador.
+    /// Whether this program was opened as administrator.
     fn is_admin(&self) -> bool;
 
-    /// Quem diz se esta pessoa pode ver o que há numa pasta deste computador. Também só depois da primeira mensagem.
+    /// What says whether this user can see what is in a folder of this computer. Also only after the first message.
     fn sight(&self) -> Option<Sight>;
 
-    /// Quem diz o que as buscas desta pessoa não podem mostrar. Nada se elas podem mostrar tudo.
+    /// What says what this user's searches can't show. Nothing if they can show everything.
     fn gate(&self) -> Option<Gate> {
         None
     }
@@ -174,18 +174,18 @@ pub trait Caller: Read + Write {
 
 struct State<S> {
     catalog: Option<Catalog>,
-    /// Sai daqui durante a leitura completa, para ninguém esperar por ela.
+    /// Comes out of here during the full scan, so nobody waits for it.
     source: Option<S>,
-    /// Muda quando o catálogo é trocado por outro, e com isso a numeração dos itens.
+    /// Changes when the catalog is swapped for another, and with it the numbering of the items.
     epoch: u64,
     merge_at: usize,
     failed: Option<Instant>,
     complaint: String,
-    /// Quando cada pasta de rede foi lida, por dono e pasta.
+    /// When each network folder was read, by owner and folder.
     shared: HashMap<(u64, u64), Reading>,
-    /// Desde quando há vários itens escolhidos em alguma janela.
+    /// Since when there have been several items selected in some window.
     choosing_since: Option<Instant>,
-    /// Uma troca de volumes que não deu para gravar.
+    /// A swap of volumes that couldn't be written.
     stuck: Option<Instant>,
 }
 
@@ -193,22 +193,22 @@ pub struct Engine<S> {
     path: PathBuf,
     state: Mutex<State<S>>,
     clients: AtomicUsize,
-    /// Janelas com mais de um item escolhido.
+    /// Windows with more than one item selected.
     choosing: AtomicUsize,
-    /// Número da próxima lista.
+    /// Number of the next list.
     lists: AtomicU64,
     stopping: AtomicBool,
     hurry: Mutex<bool>,
     wake: Condvar,
-    /// Pode haver memória sobrando desde a última vez que ela foi devolvida, por causa de uma busca ou da leitura do diário.
+    /// There may be spare memory since the last time it was given back, because of a search or the reading of the journal.
     has_leftover: AtomicBool,
-    /// Há uma lista de pasta de rede chegando. Só cabe uma de cada vez, porque ela fica inteira na memória.
+    /// There is a network folder list coming in. Only one fits at a time, because it stays whole in memory.
     receiving: Arc<AtomicBool>,
     log: fn(&str),
 }
 
 impl<S: Source> State<S> {
-    /// Deixa o catálogo em dia. Sem catálogo no fim, falta uma leitura completa.
+    /// Brings the catalog up to date. With no catalog at the end, a full scan is missing.
     fn follow(&mut self, engine: &Engine<S>, is_watched: bool) {
         let (Some(catalog), Some(source)) = (&mut self.catalog, &mut self.source) else {
             return;
@@ -239,7 +239,7 @@ impl<S: Source> State<S> {
         }
     }
 
-    /// Tira e põe volumes sem reler os que ficam.
+    /// Removes and adds volumes without reading again the ones that stay.
     fn turn(&mut self, turn: Turn, engine: &Engine<S>) {
         let is_done = self.rewrite(engine, |catalog, path| {
             let all = 0..catalog.volumes().len();
@@ -248,10 +248,10 @@ impl<S: Source> State<S> {
             catalog.join(&kept, new, path)
         });
         self.stuck = (!is_done).then(Instant::now);
-        // O índice inteiro passou pela memória.
+        // The whole index went through memory.
         engine.has_leftover.store(true, Ordering::Relaxed);
     }
-    /// Um disco com problema falha a cada tentativa, e repetir a mesma linha só enche o registro.
+    /// A disk with a problem fails on every attempt, and repeating the same line only fills the log.
     fn complain(&mut self, log: fn(&str), text: String) {
         if self.complaint != text {
             log(&text);
@@ -261,12 +261,12 @@ impl<S: Source> State<S> {
 
     fn merge(&mut self, engine: &Engine<S>) {
         if !self.rewrite(engine, Catalog::merge) {
-            // O que faltar volta pelo diário. Só não vale insistir logo em seguida.
+            // What is missing comes back through the journal. It just isn't worth trying again right away.
             self.merge_at = self.merge_at.saturating_mul(2);
         }
     }
 
-    /// Troca o índice por outro feito a partir dele. Se não der, o anterior continua inteiro.
+    /// Swaps the index for another made from it. If that fails, the previous one stays whole.
     fn rewrite(
         &mut self,
         engine: &Engine<S>,
@@ -296,9 +296,9 @@ impl<S: Source> State<S> {
     }
 }
 impl<S: Source> Engine<S> {
-    /// Aproveita o índice de `path` se ele existir e servir.
+    /// Reuses the index at `path` if it exists and is usable.
     pub fn new(path: PathBuf, source: S, log: fn(&str)) -> Self {
-        // Começar pela hora faz os números não se repetirem depois que o serviço reinicia, com a janela ainda falando de uma lista antiga.
+        // Starting from the time keeps the numbers from repeating after the service restarts, with the window still talking about an old list.
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         Self {
             lists: AtomicU64::new(now.map_or(1, |t| t.as_nanos() as u64)),
@@ -335,7 +335,7 @@ impl<S: Source> Engine<S> {
         self.lock().merge_at = changes;
     }
 
-    /// Se a fonte ainda tem o que fazer.
+    /// Whether the source still has something to do.
     #[cfg(test)]
     pub(crate) fn is_behind(&self) -> bool {
         self.pause(false) < BUSY_TICK
@@ -346,7 +346,7 @@ impl<S: Source> Engine<S> {
         self.lock().follow(self, is_watched);
     }
 
-    /// O que acontece quando não há espaço no disco para um índice novo.
+    /// What happens when there is no room on the disk for a new index.
     #[cfg(test)]
     pub(crate) fn fail_to_write(&self) {
         let full = |_, _: &Path| Err(io::ErrorKind::StorageFull.into());
@@ -367,7 +367,7 @@ impl<S: Source> Engine<S> {
         )
     }
 
-    /// O número de uma lista nova.
+    /// The number of a new list.
     fn number(&self) -> u64 {
         self.lists.fetch_add(1, Ordering::Relaxed)
     }
@@ -376,7 +376,7 @@ impl<S: Source> Engine<S> {
         self.state.lock().unwrap()
     }
 
-    /// Um passo da manutenção: acompanha os discos, lê tudo de novo se for preciso e grava o índice quando há muita mudança em memória.
+    /// One step of maintenance: follows the disks, reads everything again if needed and writes the index when there are many changes in memory.
     pub fn tick(&self) {
         let mut state = self.lock();
         state.follow(self, false);
@@ -425,24 +425,24 @@ impl<S: Source> Engine<S> {
         }
     }
 
-    /// Quanto esperar até o próximo [`Engine::tick`].
+    /// How long to wait until the next [`Engine::tick`].
     fn pause(&self, is_idle: bool) -> Duration {
         let state = self.lock();
         let source = state.source.as_ref();
         source.map_or(BUSY_TICK, |source| source.pause(is_idle))
     }
 
-    /// Faz a manutenção até alguém chamar [`Engine::stop`].
+    /// Does the maintenance until someone calls [`Engine::stop`].
     pub fn run(&self) {
         while !self.stopping.load(Ordering::Acquire) {
             self.tick();
-            // Seguir o diário também deixa espaço reservado para trás, e sem janela nenhuma não há busca para lembrar de devolvê-lo.
+            // Following the journal also leaves reserved space behind, and with no window there is no search to remember to give it back.
             let is_idle = self.clients.load(Ordering::Relaxed) == 0;
             if is_idle {
                 self.has_leftover.store(true, Ordering::Relaxed);
             }
             let pause = self.pause(is_idle);
-            // No meio de um trabalho o que sobrou vai ser usado de novo daqui a pouco.
+            // In the middle of a job what was left over will be used again shortly.
             if pause >= BUSY_TICK {
                 self.give_back();
             }
@@ -453,7 +453,7 @@ impl<S: Source> Engine<S> {
                 .unwrap();
             *hurry = false;
         }
-        // O que mudou desde a última gravação voltaria pelo diário, mas gravar agora deixa a próxima partida mais rápida.
+        // What changed since the last write would come back through the journal, but writing now makes the next start faster.
         let mut state = self.lock();
         if state.catalog.as_ref().is_some_and(|c| c.pending() > 0) {
             state.merge(self);
@@ -463,7 +463,7 @@ impl<S: Source> Engine<S> {
         }
     }
 
-    /// Uma busca grande é dividida entre todos os núcleos, e cada pedaço deixa espaço reservado para trás.
+    /// A big search is split among all cores, and each piece leaves reserved space behind.
     fn give_back(&self) {
         if self.has_leftover.swap(false, Ordering::Relaxed) {
             crate::memory::give_back();
@@ -480,14 +480,14 @@ impl<S: Source> Engine<S> {
         self.hurry();
     }
 
-    /// Para de vez e solta o índice, para quem o criou poder apagar o arquivo.
+    /// Stops for good and lets go of the index, so whoever created it can delete the file.
     pub fn close(&self) {
         self.stop();
         let mut state = self.lock();
         (state.catalog, state.source) = (None, None);
     }
 
-    /// Atende uma janela até ela fechar.
+    /// Serves a window until it closes.
     pub fn serve(&self, stream: &mut impl Caller) -> io::Result<()> {
         let before = self.clients.fetch_add(1, Ordering::Relaxed);
         let result = if before < MAX_CLIENTS {
@@ -535,7 +535,7 @@ impl<S: Source> Engine<S> {
         result
     }
 
-    /// Acerta as pastas de rede de uma pessoa e diz quais já está na hora de ler.
+    /// Sets up a user's network folders and says which ones are due to be read.
     fn share(&self, owner: u64, folders: &[String], is_hurried: bool) -> Reply {
         let mut state = self.lock();
         if let Some(source) = state.source.as_mut().filter(|_| is_hurried) {
@@ -561,7 +561,7 @@ impl<S: Source> Engine<S> {
         Reply::Due(folders.iter().map(is_due).collect())
     }
 
-    /// Põe no índice a lista de uma pasta de rede.
+    /// Puts the list of a network folder into the index.
     fn receive(&self, owner: u64, folder: u64, listing: Listing, cost: Duration) -> Reply {
         let mut state = self.lock();
         let Some(catalog) = &mut state.catalog else {
@@ -573,7 +573,7 @@ impl<S: Source> Engine<S> {
         } else if here.iter().flatten().count() >= MAX_SHARED {
             return Reply::Gone;
         } else {
-            // A montagem não precisa segurar as buscas.
+            // The assembly doesn't need to hold up the searches.
             drop(state);
             let path = self.path.with_extension("share");
             let new = match Fresh::of(&listing, path, VolumeInfo::shared(owner, folder)) {
@@ -596,7 +596,7 @@ impl<S: Source> Engine<S> {
     }
 }
 
-/// O número que o sistema dá para "acesso negado".
+/// The number the system gives for "access denied".
 pub const DENIED: u32 = if IS_UNIX { 13 } else { 5 };
 
 impl<S: Source> Engine<S> {
@@ -609,7 +609,7 @@ impl<S: Source> Engine<S> {
         })
     }
 
-    /// Muda os discos do índice, que é de todos os usuários.
+    /// Changes the disks of the index, which belongs to all users.
     fn alter(&self, stream: &impl Caller, alter: Alter) -> Reply {
         if !stream.is_admin() {
             return Reply::Refused(DENIED);
@@ -626,14 +626,14 @@ impl<S: Source> Engine<S> {
             Alter::TakeIn(serial) => format!("disk {serial:08X} back in the index"),
             Alter::Again => "reading every disk again".to_owned(),
         });
-        // Quem mudou os discos à mão não espera o descanso de uma leitura que falhou antes.
+        // Whoever changed the disks by hand doesn't wait out the rest of a read that failed before.
         state.failed = None;
         state.follow(self, true);
         self.hurry();
         Reply::Done
     }
 
-    /// O que mudou por último, a tempo de quem pede saber do que acabou de acontecer.
+    /// What changed last, in time for whoever asks to learn of what has just happened.
     fn latest(&self) -> Option<Latest> {
         let mut state = self.lock();
         state.follow(self, true);
@@ -650,7 +650,7 @@ impl<S: Source> Engine<S> {
         Some(source.latest(catalog))
     }
 
-    /// O que esta pessoa pode saber do que mudou. Olhar as permissões vai até o disco, e as buscas dos outros não esperam por isso.
+    /// What this user can know of what changed. Looking at the permissions goes to the disk, and other people's searches don't wait for that.
     fn news(&self, stream: &impl Caller, words: &str, without: &[String], most: u32) -> Reply {
         let Some(sees) = stream.sight() else {
             return Reply::Gone;
@@ -662,18 +662,18 @@ impl<S: Source> Engine<S> {
     }
 }
 
-/// O número de uma pasta de rede. As maiúsculas não importam no caminho.
+/// The number of a network folder. Letter case doesn't matter in the path.
 fn folder_code(folder: &str) -> u64 {
     hash(folder.to_lowercase().as_bytes())
 }
 
-/// Para cada volume, a pasta de rede que ele é, se for desta pessoa.
+/// For each volume, the network folder it is, if it belongs to this user.
 fn shared_by(catalog: &Catalog, owner: u64) -> impl Iterator<Item = Option<u64>> {
     let volumes = catalog.volumes().iter();
     volumes.map(move |v| v.sharing().filter(|s| s.0 == owner).map(|s| s.1))
 }
 
-/// Uma lista chegando aos pedaços. Enquanto ela existe, nenhuma outra começa.
+/// A list arriving in pieces. While it exists, no other one starts.
 struct Parcel {
     bytes: Vec<u8>,
     receiving: Arc<AtomicBool>,
@@ -695,9 +695,9 @@ impl Drop for Parcel {
     }
 }
 
-/// O resultado de uma busca, na ordem pedida e sempre da menor para a maior.
+/// The result of a search, in the requested order and always from smallest to largest.
 enum List {
-    /// A ordem por nome já é a do índice, então não precisa de lista.
+    /// Name order is already the index's, so it needs no list.
     Named(Hits),
     Sorted(Vec<u32>),
 }
@@ -710,16 +710,16 @@ struct Found {
     version: u64,
     at: Instant,
     cost: Duration,
-    /// O dia em que a busca foi feita, se ela fala de datas. No dia seguinte "hoje" já é outra coisa.
+    /// The day the search was made, if it mentions dates. The next day "today" is already something else.
     day: Option<Day>,
-    /// Ela conta o tempo a partir de agora, e a resposta envelhece mesmo com o disco parado.
+    /// It counts time back from now, and the answer gets old even with the disk still.
     is_rolling: bool,
-    /// De onde saiu esta lista, se foi a janela que a ditou.
+    /// Where this list came from, if it was the window that dictated it.
     kept: Option<Kept>,
 }
 
 impl Found {
-    /// Se ainda vale, com o disco nesta versão. Uma busca pesada descansa um pouco antes de se repetir.
+    /// Whether it still holds, with the disk at this version. A heavy search rests a little before repeating.
     fn is_current(&self, version: u64, today: Day) -> bool {
         if self.kept.as_ref().is_some_and(|kept| !kept.is_over) {
             return true;
@@ -756,7 +756,7 @@ impl Found {
         items
     }
 
-    /// Os itens escolhidos, pulando `range.start` deles e parando depois de `range.len()`. Nem todos ainda são o que eram.
+    /// The selected items, skipping `range.start` of them and stopping after `range.len()`. Not all of them are still what they were.
     fn pick(&self, chosen: &Chosen, range: Range<usize>, descending: bool) -> Vec<u32> {
         let (mut skip, mut left) = (range.start, range.len());
         let mut out = Vec::new();
@@ -777,7 +777,7 @@ impl Found {
         out
     }
 
-    /// O mesmo que [`Found::pick`], só com os itens que não foram apagados nem trocaram de nome.
+    /// Same as [`Found::pick`], only with the items that were not deleted or renamed.
     fn take(
         &self,
         catalog: &Catalog,
@@ -790,7 +790,7 @@ impl Found {
         out
     }
 
-    /// Por onde anda agora cada item desta lista, se ainda existir.
+    /// Where each item of this list is now, if it still exists.
     fn tracker(&self, catalog: &Catalog) -> impl Fn(u32) -> Option<u32> {
         let renamed: HashMap<u32, u32> = catalog.renamed_since(self.version).collect();
         move |item: u32| {
@@ -802,7 +802,7 @@ impl Found {
         }
     }
 
-    /// Onde foi parar, na lista `new`, o que estava escolhido nesta. Quem trocou de nome continua escolhido, e quem sumiu do disco ou saiu da busca fica de fora.
+    /// Where what was selected in this one ended up in the list `new`. What was renamed stays selected, and what vanished from the disk or left the search stays out.
     fn follow(
         &self,
         catalog: &Catalog,
@@ -846,22 +846,22 @@ impl Found {
     }
 }
 
-/// Quantos itens são percorridos de cada vez, para não copiar a lista inteira.
+/// How many items are gone through at a time, so as not to copy the whole list.
 const STRETCH: usize = 1 << 14;
 
-/// As pastas em que uma pessoa não pode ver nada, na numeração do catálogo.
+/// The folders where a user can't see anything, in the catalog's numbering.
 #[derive(Default)]
 struct Shut {
-    /// De que catálogo é esta resposta, e de quando nele.
+    /// Which catalog this answer is from, and from when in it.
     at: Option<(u64, u64)>,
     folders: Vec<usize>,
 }
 
-/// De quantas pastas se pergunta de cada vez, para os caminhos delas não encherem a memória.
+/// How many folders are asked about at a time, so their paths don't fill the memory.
 const ASKED: usize = 4096;
 
 impl Shut {
-    /// Pergunta de novo só depois que alguma pasta mudou. Devolve se a resposta é outra.
+    /// Asks again only after some folder has changed. Returns whether the answer is different.
     fn update(&mut self, catalog: &Catalog, epoch: u64, gate: Option<&Gate>) -> bool {
         let now = Some((epoch, catalog.fences()));
         if self.at == now {
@@ -884,29 +884,29 @@ impl Shut {
     }
 }
 
-/// A busca em andamento de uma janela.
+/// The search in progress of a window.
 #[derive(Default)]
 struct Session {
     search: Search,
     found: Option<Found>,
-    /// A lista que a janela ainda tem na tela, quando já há uma mais nova. As posições que ela disser são desta.
+    /// The list the window still has on screen, when there is already a newer one. The positions it gives are from this one.
     older: Option<Found>,
-    /// O que está escolhido, nas posições de `found`.
+    /// What is selected, in the positions of `found`.
     selection: Selection,
-    /// Quem está perguntando.
+    /// Who is asking.
     owner: Option<u64>,
-    /// Quem diz o que ela não pode ver, e a última resposta.
+    /// What says what they can't see, and the last answer.
     gate: Option<Gate>,
     shut: Shut,
     parcel: Option<Parcel>,
-    /// As posições que a janela já ditou e que ainda não valem.
+    /// The positions the window has already dictated and that don't hold yet.
     draft: Draft,
-    /// Se esta janela conta em `Engine::choosing`.
+    /// Whether this window counts in `Engine::choosing`.
     is_choosing: bool,
 }
 
 impl Session {
-    /// A lista com este número, se ela ainda estiver guardada. A de onde saiu uma ditada também está.
+    /// The list with this number, if it is still stored. The one a dictated list came from also is.
     fn held(&self, number: u64) -> Option<&Found> {
         let lists = [&self.found, &self.older].into_iter().flatten();
         let bases = lists.clone().filter_map(|f| Some(&*f.kept.as_ref()?.base));
@@ -915,7 +915,7 @@ impl Session {
 
     fn choose<S: Source>(&mut self, engine: &Engine<S>, selection: Selection) {
         self.selection = selection;
-        // Quem está no meio de ler arquivos um por um também perderia tudo com a numeração trocada.
+        // Whoever is in the middle of reading files one by one would also lose everything with the numbering changed.
         let kept = self.found.as_ref().and_then(|f| f.kept.as_ref());
         let is = self.selection.items.len() > 1 || kept.is_some_and(|kept| !kept.is_over);
         let was = std::mem::replace(&mut self.is_choosing, is);
@@ -928,7 +928,7 @@ impl Session {
 
     fn answer<S: Source>(&mut self, engine: &Engine<S>, request: Request) -> Reply {
         match (request.ask, self.owner) {
-            // No Linux o índice é uma árvore só, e uma pasta de rede de alguém não caberia nela.
+            // On Linux the index is a single tree, and someone's network folder wouldn't fit in it.
             (Ask::Shared { .. } | Ask::Share { .. }, _) if cfg!(unix) => Reply::Gone,
             (Ask::Shared { .. } | Ask::Share { .. }, None) => Reply::Gone,
             (
@@ -980,7 +980,7 @@ impl Session {
         }
     }
 
-    /// Responde a um pedido sobre a lista que está na tela.
+    /// Answers a request about the list that is on screen.
     fn show<S: Source>(&mut self, engine: &Engine<S>, request: Request) -> Reply {
         let descending = self.search.descending;
         let first = request.first as usize;
@@ -1013,7 +1013,7 @@ impl Session {
             }
             Ask::Refresh(given) => selection = given,
             Ask::Rows => {
-                // Quem rola a lista precisa que as posições continuem as mesmas, mesmo que o disco já tenha mudado.
+                // Whoever is scrolling the list needs the positions to stay the same, even if the disk has already changed.
                 if let Some(found) = self.held(request.list) {
                     return self.reply(catalog, found, range, &Selection::default(), 0);
                 }
@@ -1041,7 +1041,7 @@ impl Session {
                 .as_ref()
                 .is_some_and(|f| f.is_current(catalog.version(), calendar::today()));
         let is_shown = |f: &Option<Found>| f.as_ref().is_some_and(|f| f.number == request.list);
-        // A janela já mostra a lista nova, e uma ordenação inteira pesa.
+        // The window already shows the new list, and a full sort is heavy.
         if is_refresh && is_shown(&self.found) {
             self.older = None;
         }
@@ -1080,7 +1080,7 @@ impl Session {
             catalog.space_of(&found.take(catalog, &selection.items, 0..chosen, descending))
         };
         let reply = self.reply(catalog, found, range, &selection, chosen_space);
-        // Sem nada escolhido, guardar uma ordenação inteira só por garantia não vale a memória.
+        // With nothing selected, keeping a whole sort just in case is not worth the memory.
         let is_light = matches!(
             self.older,
             Some(Found {
@@ -1107,7 +1107,7 @@ impl Session {
         let show = |item: u32| {
             let is_other =
                 Catalog::as_recent(item).is_some() && !catalog.is_same(item, found.version);
-            // O lugar já é de outro arquivo, e mostrar o nome dele aqui seria mentira.
+            // The place now belongs to another file, and showing its name here would be a lie.
             if is_other {
                 Row::default()
             } else {
@@ -1130,7 +1130,7 @@ impl Session {
         }
     }
 
-    /// As pastas de rede das outras pessoas, ou todas se a busca é só neste computador. Quem as leu foram elas, com a permissão delas.
+    /// Other people's network folders, or all of them if the search is only on this computer. They were the ones who read them, with their own permission.
     fn not_mine(&self, catalog: &Catalog) -> Vec<usize> {
         let is_mine = |owner| Some(owner) == self.owner && !self.search.is_local;
         let volumes = catalog.volumes().iter();
@@ -1148,7 +1148,7 @@ impl Session {
             .shutting(&self.shut.folders);
         let hits = catalog.search(&query);
         let (len, most) = (hits.len(), query.most().unwrap_or(usize::MAX));
-        // Os que ficam são os primeiros que a pessoa veria, e na ordem inversa eles estão no fim.
+        // The ones that stay are the first the user would see, and in reverse order they are at the end.
         let kept = if self.search.descending {
             len.saturating_sub(most)..len
         } else {
@@ -1214,7 +1214,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn busca_por_data_nao_atravessa_a_meia_noite() {
+    fn date_search_does_not_cross_midnight() {
         let found = |day| Found {
             number: 1,
             list: List::Sorted(Vec::new()),
@@ -1230,10 +1230,10 @@ mod tests {
         assert!(found(Some(100)).is_current(7, 100));
         assert!(!found(Some(100)).is_current(7, 101));
         assert!(!found(Some(100)).is_current(8, 100));
-        // Sem data na busca, só o disco importa.
+        // With no date in the search, only the disk matters.
         assert!(found(None).is_current(7, 101));
 
-        // As últimas duas horas são outras daqui a pouco, mas não a cada pergunta da janela.
+        // The last two hours are different ones shortly, but not at every request from the window.
         let mut last = found(Some(100));
         last.is_rolling = true;
         assert!(last.is_current(7, 100));

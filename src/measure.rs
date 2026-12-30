@@ -1,4 +1,4 @@
-//! O valor que se escreve depois de uma propriedade na busca, como o `>10min` de `duração:>10min`, e a comparação dele com o do arquivo.
+//! The value written after a property in the search, such as the `>10min` of `duração:>10min`, and its comparison with the file's value.
 
 use crate::calendar::Calendar;
 use crate::fold::folded;
@@ -7,46 +7,46 @@ use crate::needle::Needle;
 use crate::property::{Fact, Value, area};
 use crate::terms::{Limits, Point, dates, limits, number};
 
-/// Em que medida uma propriedade é escrita.
+/// In which measure a property is written.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Measure {
     Text,
     Number,
-    /// Em horas, minutos e segundos. O Windows guarda em unidades de 100 ns.
+    /// In hours, minutes and seconds. Windows stores it in units of 100 ns.
     Duration,
-    /// Em kbps quando a pessoa não diz. O Windows guarda em bits.
+    /// In kbps when the user does not say. Windows stores it in bits.
     Bitrate,
-    /// Quadros por segundo. O Windows guarda em milésimos.
+    /// Frames per second. Windows stores it in thousandths.
     Frames,
     /// `1920x1080`.
     Dimensions,
     Date,
-    /// Uma propriedade que a pessoa chamou pelo nome do Windows, e que pode ser qualquer coisa.
+    /// A property the user called by its Windows name, and which can be anything.
     Any,
 }
 
-/// O que o valor precisa ser. Com mais de um preenchido, vale o que servir para o tipo do valor que vier.
+/// What the value has to be. With more than one filled in, the one that fits the type of the incoming value applies.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Test {
     text: Option<Needle>,
     number: Option<Limits>,
     date: Option<Limits>,
-    /// Qualquer valor serve, desde que haja um.
+    /// Any value will do, as long as there is one.
     is_any: bool,
 }
 
-/// Os números são comparados em milionésimos, porque um tempo de exposição é bem menor do que um segundo.
+/// Numbers are compared in millionths, because an exposure time is much less than a second.
 const SCALE: f64 = 1e6;
 
 const SECOND: u64 = 10_000_000;
 
 impl Measure {
-    /// Se depois dela pode vir um sinal, como em `largura:>1920`.
+    /// Whether a comparison sign may come after it, as in `largura:>1920`.
     pub fn compares(self) -> bool {
         self != Self::Text
     }
 
-    /// O primeiro `None` quer dizer que não deu para entender, e o de dentro que falta escrever o valor. O jeito de comparar só muda os textos.
+    /// The first `None` means it could not be understood, and the inner one that the value still has to be written. The way of comparing only changes texts.
     pub fn read(self, raw: &str, how: &How, calendar: &Calendar) -> Option<Option<Test>> {
         let raw = raw.trim();
         let value = String::from_utf8_lossy(&folded(raw.as_bytes())).into_owned();
@@ -106,7 +106,7 @@ fn words(value: &str, how: &How) -> Option<Option<Test>> {
     }))
 }
 
-/// O valor em volta do qual vale o que foi escrito. `half` é meia casa da última que a pessoa escreveu: a lente que o Windows guarda como 2,799999 é a que se procura com `2,8`.
+/// The value around which what was written applies. `half` is half a unit of the last decimal place the user wrote: the lens Windows stores as 2.799999 is the one searched for with `2,8`.
 fn around(value: u128, half: u128) -> Point {
     let short = |n: u128| u64::try_from(n).unwrap_or(u64::MAX);
     Point {
@@ -115,7 +115,7 @@ fn around(value: u128, half: u128) -> Point {
     }
 }
 
-/// Um número com esta quantidade de unidades do Windows em cada uma da pessoa.
+/// A number with this many Windows units in each of the user's.
 fn scaled(text: &str, unit: u64) -> Option<Point> {
     let (digits, decimals) = number(text)?;
     let unit = unit as u128 * SCALE as u128;
@@ -127,7 +127,7 @@ fn scaled(text: &str, unit: u64) -> Option<Point> {
 }
 
 fn plain(text: &str) -> Option<Point> {
-    // Como `f/2,8`, `35mm` ou `1/125`.
+    // Such as `f/2,8`, `35mm` or `1/125`.
     let text = text.strip_prefix("f/").unwrap_or(text);
     let units = ["px", "mm", "hz", "dpi", "s"];
     let bare = units.iter().find_map(|unit| text.strip_suffix(unit));
@@ -155,7 +155,7 @@ fn bitrate(text: &str) -> Option<Point> {
     scaled(bare, unit)
 }
 
-/// `1:30`, `1:02:03`, `90`, `10min`, `1h30` ou `1h30min`.
+/// `1:30`, `1:02:03`, `90`, `10min`, `1h30` or `1h30min`.
 fn duration(text: &str) -> Option<Point> {
     let whole = |text: &str| text.parse::<u32>().ok().map(u128::from);
     let ticks = SECOND as u128 * SCALE as u128;
@@ -190,7 +190,7 @@ fn duration(text: &str) -> Option<Point> {
         let (name, next) = after.split_at(end.unwrap_or(after.len()));
         let mut unit = UNITS.iter().find(|unit| unit.0 == name)?.1;
         if name.is_empty() && last == 3600 {
-            // Em `1h30` são minutos.
+            // In `1h30` they are minutes.
             unit = 60;
         }
         if unit >= last {
@@ -212,7 +212,7 @@ fn dimensions(text: &str) -> Option<Point> {
 }
 
 impl Test {
-    /// `None` se a expressão deu trabalho demais para se saber.
+    /// `None` if the expression took too much work to find out.
     pub fn accepts(&self, fact: &Fact) -> Option<bool> {
         let in_words = |text: &str| match &self.text {
             Some(wanted) => wanted.is_in(text),
@@ -254,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn numeros_seguem_a_medida_de_cada_propriedade() {
+    fn numbers_follow_each_property_s_measure() {
         use Measure::*;
         let minutes = |n: f64| n * 60.0 * SECOND as f64;
         for (measure, text, value, wanted) in [
@@ -304,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn textos_e_datas_sao_comparados_sem_ligar_para_o_acento() {
+    fn texts_and_dates_are_compared_ignoring_accents() {
         let text = |t: &str| Value::Text(t.to_owned());
         assert!(accepts(Measure::Text, "JOAO", text("Quarteto de João")));
         assert!(!accepts(Measure::Text, "=joão", text("Quarteto de João")));
@@ -316,7 +316,7 @@ mod tests {
             assert_eq!(accepts(Measure::Date, value, Value::Date(june)), wanted);
             assert_eq!(accepts(Measure::Any, value, Value::Date(june)), wanted);
         }
-        // Sem saber o que é a propriedade, vale o tipo do valor que vier.
+        // Without knowing what the property is, the type of the incoming value applies.
         assert!(accepts(Measure::Any, ">5", Value::Number(6.0)));
         assert!(!accepts(Measure::Any, ">5", Value::Number(4.0)));
         assert!(accepts(Measure::Any, "5", text("faixa 5")));
@@ -332,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn jeito_de_comparar_vale_nos_textos() {
+    fn way_of_comparing_applies_to_texts() {
         let how = How::default();
         for (how, text, wanted) in [
             (How { case: true, ..how }, "João", true),
@@ -363,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn valor_pela_metade_espera_e_o_sem_sentido_e_recusado() {
+    fn half_written_value_waits_and_nonsense_is_refused() {
         for (measure, text) in [
             (Measure::Number, ""),
             (Measure::Number, ">"),
