@@ -384,9 +384,10 @@ impl Form {
         let (brush, dc, mut area) = (self.brush(), item.hDC, item.rcItem);
         let p = brush.palette;
         let is_chosen = item.itemState & ODS_SELECTED != 0;
+        let is_hot = self.hot.get() == Some((item.hwndItem, item.itemID));
         let back = if is_chosen {
             p.chosen
-        } else if self.hot.get() == Some((item.hwndItem, item.itemID)) {
+        } else if is_hot {
             p.hover
         } else {
             p.back
@@ -397,7 +398,7 @@ impl Form {
             ..area
         };
         let has_focus = item.itemState & ODS_FOCUS != 0 && paint::shows_focus(self.window);
-        brush.body(dc, &body, back, has_focus);
+        brush.body(dc, &body, back, has_focus, is_hot);
         if is_chosen {
             brush.bar(dc, &body);
         }

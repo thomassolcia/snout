@@ -521,7 +521,7 @@ impl<'a> Options<'a> {
             right: area.left + form.scale(TIGHT + BOX + SMALL) + wide + form.scale(SMALL),
             ..area
         };
-        brush.body(dc, &around, brush.palette.back, has_focus);
+        brush.body(dc, &around, brush.palette.back, has_focus, false);
         let side = form.scale(BOX);
         let (left, top) = (
             area.left + form.scale(TIGHT),

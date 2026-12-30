@@ -350,7 +350,11 @@ pub fn is_hot(draw: &NMCUSTOMDRAW) -> bool {
 fn dress(p: &Palette, is_main: bool, state: u32) -> [COLORREF; 3] {
     let is = |what: u32| state & what != 0;
     if is(CDIS_DISABLED) {
-        return [p.back, p.hover, p.muted];
+        return [p.back, p.hover, p.off];
+    }
+    // No alto contraste não há um tom entre o fundo e o escolhido. Sob o mouse, a letra e o fundo do escolhido trocam de lugar, e assim um botão comum não passa pelo principal.
+    if p.is_system && (is_main && is(CDIS_SELECTED) || is(CDIS_HOT) && !is(CDIS_SELECTED)) {
+        return [p.on_chosen, p.chosen, p.chosen];
     }
     if is_main {
         let back = if is(CDIS_SELECTED) {
@@ -362,8 +366,7 @@ fn dress(p: &Palette, is_main: bool, state: u32) -> [COLORREF; 3] {
         };
         return [back, back, p.on_button];
     }
-    // No alto contraste não há um tom entre o fundo e o escolhido.
-    if is(CDIS_SELECTED) || is(CDIS_HOT) && p.is_system {
+    if is(CDIS_SELECTED) {
         [p.chosen, p.line, p.on_chosen]
     } else if is(CDIS_HOT) {
         [p.hover, p.line, p.text]
@@ -384,25 +387,53 @@ impl Brush {
         n * self.dpi as i32 / 96
     }
 
-    /// O fundo do que se escolhe: uma linha, uma célula da grade ou um filtro. O contorno é o de quem está com o teclado.
-    pub fn body(&self, dc: HDC, area: &RECT, back: COLORREF, has_focus: bool) {
+    /// O fundo do que se escolhe: uma linha, uma célula da grade ou um filtro. O contorno é o de quem está com o teclado e, no alto contraste, também o do mouse, porque lá não há um tom entre o fundo e o escolhido.
+    pub fn body(&self, dc: HDC, area: &RECT, back: COLORREF, has_focus: bool, is_hot: bool) {
         let p = self.palette;
-        if back == p.back && !has_focus {
+        let is_lit = is_hot && p.is_system;
+        if back == p.back && !has_focus && !is_lit {
             return;
         }
+        let is_inside = has_focus && back == p.accent;
         Round {
             back,
-            line: if has_focus { p.accent } else { back },
+            line: if has_focus {
+                p.accent
+            } else if is_lit && back == p.back {
+                p.line
+            } else {
+                back
+            },
             edge: self.scale(HAIR).max(1),
             around: p.back,
             radius: self.scale(ROUND),
             under: None,
         }
         .draw(dc, area);
+        if is_inside {
+            self.ring(dc, area, back, p.on_chosen);
+        }
     }
 
+    /// O contorno do teclado por dentro, para quando o fundo é da mesma cor que ele e por fora não apareceria.
+    fn ring(&self, dc: HDC, area: &RECT, back: COLORREF, line: COLORREF) {
+        let thick = self.scale(THICK);
+        Round {
+            back,
+            line,
+            edge: self.scale(HAIR).max(1),
+            around: back,
+            radius: self.scale(ROUND) - thick,
+            under: None,
+        }
+        .draw(dc, &inset(area, thick));
+    }
     /// A marca da linha escolhida.
     pub fn bar(&self, dc: HDC, body: &RECT) {
+        // No alto contraste ela é da cor da linha: não se vê, e ainda cobriria o contorno do teclado.
+        if self.palette.is_system {
+            return;
+        }
         let inside = (body.bottom - body.top) / 4;
         let bar = RECT {
             right: body.left + self.scale(BAR),
@@ -417,8 +448,16 @@ impl Brush {
     pub fn field(&self, dc: HDC, area: &RECT, has_focus: bool, is_hot: bool) {
         let p = self.palette;
         Round {
-            back: if is_hot { p.chosen } else { p.field },
-            line: p.line,
+            back: if is_hot && !p.is_system {
+                p.chosen
+            } else {
+                p.field
+            },
+            line: if is_hot && p.is_system {
+                p.accent
+            } else {
+                p.line
+            },
             edge: 1,
             around: p.back,
             radius: self.scale(ROUND),
@@ -449,6 +488,9 @@ impl Brush {
     pub fn check(&self, dc: HDC, area: &RECT, is_on: bool, is_hot: bool) {
         let p = self.palette;
         let (back, line) = match (is_on, is_hot) {
+            // No alto contraste o fundo aceso é o da caixa marcada, e quem responde ao mouse é o contorno.
+            (true, true) if p.is_system => (p.button, p.line),
+            (false, true) if p.is_system => (p.field, p.accent),
             (true, _) => {
                 let [back, line, _] = dress(&p, true, if is_hot { CDIS_HOT } else { 0 });
                 (back, line)
@@ -503,7 +545,9 @@ impl Brush {
         let [back, line, front] = dress(&p, is_main, state);
         let thick = self.scale(THICK);
         // O contorno comum já existe, então o do foco precisa ser mais grosso para se notar.
-        let (line, edge) = if has_focus && !is_main {
+        // Âmbar sobre âmbar não apareceria.
+        let is_inside = has_focus && (is_main || back == p.accent);
+        let (line, edge) = if has_focus && !is_inside {
             (p.accent, thick)
         } else {
             (line, self.scale(HAIR).max(1))
@@ -518,15 +562,8 @@ impl Brush {
         };
         fill(dc, area, p.back);
         shape.draw(dc, area);
-        if has_focus && is_main {
-            // Âmbar sobre âmbar não apareceria.
-            Round {
-                line: front,
-                around: back,
-                radius: shape.radius - thick,
-                ..shape
-            }
-            .draw(dc, &inset(area, thick));
+        if is_inside {
+            self.ring(dc, area, back, front);
         }
         let mut middle = *area;
         middle.left += (area.right - area.left - width(dc, label)) / 2;
@@ -555,16 +592,16 @@ pub fn label(button: HWND) -> Vec<u16> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
-    use crate::theme::{DARK, LIGHT};
+    use crate::theme::{DARK, LIGHT, contrasts};
     use windows_sys::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
         ReleaseDC, SelectObject,
     };
 
     /// Uma folha em memória, para conferir os pixels sem abrir janela.
-    fn on_paper(check: impl FnOnce(HDC)) {
+    pub fn on_paper(check: impl FnOnce(HDC)) {
         // SAFETY: tudo o que é criado aqui é desfeito aqui, na ordem inversa.
         unsafe {
             let screen = GetDC(std::ptr::null_mut());
@@ -809,6 +846,121 @@ mod tests {
             assert_eq!(at(BUTTON - THICK - 1), DARK.field);
             brush.field(dc, &place, true, true);
             assert_eq!(at(BUTTON / 2), DARK.chosen);
+        });
+    }
+
+    /// Todos os pontos do canto da folha até ali.
+    fn dots(dc: HDC, wide: i32, tall: i32) -> Vec<COLORREF> {
+        let all = (0..tall).flat_map(|y| (0..wide).map(move |x| (x, y)));
+        // SAFETY: a chamada só lê um pixel da folha.
+        all.map(|(x, y)| unsafe { GetPixel(dc, x, y) }).collect()
+    }
+
+    #[test]
+    fn botao_no_alto_contraste_mostra_o_mouse_e_se_esta_apagado() {
+        for (name, p) in contrasts() {
+            // Só estes pares foram feitos um para o outro.
+            let pairs = [
+                (p.back, p.text),
+                (p.back, p.off),
+                (p.chosen, p.on_chosen),
+                (p.on_chosen, p.chosen),
+            ];
+            for is_main in [false, true] {
+                let looks = STATES.map(|state| dress(&p, is_main, state));
+                for (at, [back, _, front]) in looks.into_iter().enumerate() {
+                    assert!(pairs.contains(&(back, front)), "{name} {is_main} {at}");
+                    assert!(at == 0 || looks[at] != looks[0], "{name} {is_main} {at}");
+                }
+                assert_eq!(looks[3][2], p.off, "{name} {is_main}");
+            }
+            // Numa pergunta os dois estão lado a lado, e o que está sob o mouse não pode passar pelo principal.
+            let (common, main) = (dress(&p, false, CDIS_HOT), dress(&p, true, 0));
+            assert_ne!(common[0], main[0], "{name}");
+        }
+    }
+
+    #[test]
+    fn campo_sob_o_mouse_no_alto_contraste_nao_esconde_o_texto() {
+        on_paper(|dc| {
+            for (name, palette) in contrasts() {
+                let brush = Brush { palette, dpi: 96 };
+                let place = RECT {
+                    right: 200,
+                    bottom: BUTTON,
+                    ..area(0)
+                };
+                let looks = [false, true].map(|is_hot| {
+                    brush.field(dc, &place, false, is_hot);
+                    dots(dc, 200, BUTTON)
+                });
+                let middle = (BUTTON / 2 * 200 + 100) as usize;
+                assert_eq!(looks[1][middle], palette.field, "{name}");
+                assert_ne!(looks[0], looks[1], "{name}");
+            }
+        });
+    }
+
+    #[test]
+    fn caixa_vazia_sob_o_mouse_no_alto_contraste_nao_parece_marcada() {
+        on_paper(|dc| {
+            for (name, palette) in contrasts() {
+                let brush = Brush { palette, dpi: 96 };
+                let place = RECT {
+                    right: BOX,
+                    bottom: BOX,
+                    ..area(0)
+                };
+                let looks = [(false, false), (false, true), (true, false), (true, true)];
+                let looks = looks.map(|(is_on, is_hot)| {
+                    brush.check(dc, &place, is_on, is_hot);
+                    dots(dc, BOX, BOX)
+                });
+                assert!((1..4).all(|at| !looks[..at].contains(&looks[at])), "{name}");
+                let inside = (BOX * THICK + BOX / 2) as usize;
+                assert_eq!(looks[1][inside], palette.field, "{name}");
+            }
+        });
+    }
+
+    #[test]
+    fn linha_no_alto_contraste_mostra_o_mouse_e_o_teclado() {
+        on_paper(|dc| {
+            for (name, palette) in contrasts() {
+                let brush = Brush { palette, dpi: 96 };
+                let place = RECT {
+                    right: 200,
+                    bottom: BUTTON,
+                    ..area(0)
+                };
+                let look = |back, has_focus, is_hot| {
+                    fill(dc, &area(400), palette.back);
+                    brush.body(dc, &place, back, has_focus, is_hot);
+                    if back == palette.chosen {
+                        brush.bar(dc, &place);
+                    }
+                    dots(dc, 200, BUTTON)
+                };
+                let middle = (BUTTON / 2 * 200 + 100) as usize;
+                let calm = look(palette.back, false, false);
+                let (hot, focused) = (
+                    look(palette.back, false, true),
+                    look(palette.back, true, false),
+                );
+                assert!(hot != calm && focused != calm && hot != focused, "{name}");
+                // O que está sob o mouse não pode passar por escolhido.
+                assert_eq!(hot[middle], palette.back, "{name}");
+
+                let count = |dots: &[COLORREF]| {
+                    let ring = dots.iter().filter(|c| **c == palette.on_chosen);
+                    ring.count()
+                };
+                let [calm, focused] = [false, true].map(|f| look(palette.chosen, f, false));
+                assert_eq!((count(&calm), calm[middle]), (0, palette.chosen), "{name}");
+                // Os quatro lados inteiros, sem contar os cantos nem a folga.
+                let around = (200 + BUTTON - ROUND * 4 - THICK * 4) as usize * 2;
+                assert!(count(&focused) >= around, "{name}: {}", count(&focused));
+            }
         });
     }
 

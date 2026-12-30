@@ -196,7 +196,8 @@ impl App {
         };
         paint::fill(dc, &area, p.back);
         let has_focus = has_focus && paint::shows_focus(self.window);
-        self.brush().body(dc, &area, back, has_focus);
+        self.brush()
+            .body(dc, &area, back, has_focus, paint::is_hot(draw));
         let units = label(button);
         self.with_font(dc, 0, || {
             let mut middle = area;

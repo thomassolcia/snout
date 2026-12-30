@@ -463,7 +463,7 @@ impl App {
             let [back, text, symbol, mark, keys] = colors(&p, state);
             // Uma linha apagada não muda de cor, e quem anda pelo teclado se perderia nela.
             let is_lost = back == p.back && state & ODS_SELECTED != 0 && state & ODS_NOACCEL == 0;
-            brush.body(dc, &body, back, is_lost);
+            brush.body(dc, &body, back, is_lost, false);
             let places = Sides::of(menu).places().map(|n| area.left + brush.scale(n));
             let right = area.right - brush.scale(MARGIN);
             let cell = |left: i32, side: i32| RECT {

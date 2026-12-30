@@ -465,27 +465,16 @@ impl State {
         }
     }
 
-    /// Desenha a barra em três pedaços que não se sobrepõem, para ela não piscar.
     fn draw_bar(&self, dc: HDC) {
-        let (left, right) = (self.scale(TEXT_LEFT), self.scale(WIDTH - EDGE));
-        let (top, palette) = (self.scale(BAR_TOP), self.palette.get());
-        let long = (right - left) / 4;
-        let start = left + swing(self.step.get(), right - left - long);
-        for (from, to, color) in [
-            (left, start, palette.line),
-            (start, start + long, palette.accent),
-            (start + long, right, palette.line),
-        ] {
-            let part = RECT {
-                left: from,
-                top,
-                right: to,
-                bottom: top + self.scale(TIGHT),
-            };
-            paint::fill(dc, &part, color);
-        }
+        let top = self.scale(BAR_TOP);
+        let area = RECT {
+            left: self.scale(TEXT_LEFT),
+            top,
+            right: self.scale(WIDTH - EDGE),
+            bottom: top + self.scale(TIGHT),
+        };
+        draw_bar(dc, &area, &self.palette.get(), self.step.get());
     }
-
     fn paint(&self) {
         let mut info = PAINTSTRUCT::default();
         // SAFETY: a folha vale entre o começo e o fim do desenho.
@@ -637,6 +626,42 @@ fn tall_for(body: i32) -> i32 {
     (BODY_TOP + body + FOOT).max(HEIGHT)
 }
 
+/// Desenha a barra em três pedaços que não se sobrepõem, para ela não piscar.
+fn draw_bar(dc: HDC, area: &RECT, p: &Palette, step: i32) {
+    let room = area.right - area.left;
+    let long = room / 4;
+    let start = area.left + swing(step, room - long);
+    let part = |left, right, color| {
+        let part = RECT {
+            left,
+            right,
+            ..*area
+        };
+        if color != p.line || !p.is_system {
+            return paint::fill(dc, &part, color);
+        }
+        // No alto contraste o trilho é da cor do texto, e nela o destaque não aparece. Ele vira um fio, e o que anda é mais grosso.
+        let middle = (part.top + part.bottom) / 2;
+        for (top, bottom, color) in [
+            (part.top, middle, p.back),
+            (middle, middle + 1, p.line),
+            (middle + 1, part.bottom, p.back),
+        ] {
+            paint::fill(
+                dc,
+                &RECT {
+                    top,
+                    bottom,
+                    ..part
+                },
+                color,
+            );
+        }
+    };
+    part(area.left, start, p.line);
+    part(start, start + long, p.accent);
+    part(start + long, area.right, p.line);
+}
 /// Vai de 0 a `end` e volta, sem parar.
 fn swing(step: i32, end: i32) -> i32 {
     let end = end.max(1);
@@ -658,6 +683,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paint::tests::on_paper;
+    use crate::theme::tests::contrast;
+    use crate::theme::{DARK, LIGHT, contrasts};
+    use windows_sys::Win32::Graphics::Gdi::GetPixel;
 
     #[test]
     fn erro_aparece_sem_o_numero() {
@@ -739,6 +768,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn pedaco_que_anda_se_ve_em_todos_os_temas() {
+        let both = [("escuro", DARK), ("claro", LIGHT)];
+        on_paper(|dc| {
+            for (name, p) in both.into_iter().chain(contrasts()) {
+                let area = RECT {
+                    left: 0,
+                    top: 10,
+                    right: 200,
+                    bottom: 14,
+                };
+                draw_bar(dc, &area, &p, 60);
+                // SAFETY: a chamada só lê um pixel da folha.
+                let at = |x, y| unsafe { GetPixel(dc, x, y) };
+                assert_eq!(at(80, 10), p.accent, "{name}");
+                for x in [30, 170] {
+                    let got = contrast(at(80, 10), at(x, 10));
+                    assert!(got >= 2.5, "{name}, {x}: {got:.2}");
+                    // O trilho também se vê, para se saber até onde ela vai.
+                    assert!((10..14).any(|y| at(x, y) != p.back), "{name}, {x}");
+                }
+            }
+        });
     }
 
     #[test]
