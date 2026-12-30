@@ -307,11 +307,12 @@ mod system {
     }
 }
 
-/// O que muda de um sistema para o outro. No Linux ainda não há quem abra os arquivos, nem pastas que a pessoa deixou de fora.
+/// O que muda de um sistema para o outro. No Linux ainda não há quem abra os arquivos.
 #[cfg(unix)]
 mod system {
     use super::*;
     use snout::calendar::Habits;
+    use snout::{lists, prefs};
 
     pub enum NoList {}
 
@@ -343,7 +344,11 @@ mod system {
     }
 
     pub fn excluded() -> io::Result<Vec<String>> {
-        Ok(Vec::new())
+        match lists::excluded(&prefs::home()) {
+            // Com `runuser` e parecidos, a pasta das preferências pode ser a de outra pessoa, e a lista dela não vale para esta conta.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(Vec::new()),
+            result => result,
+        }
     }
 
     pub fn habits() -> Habits {
