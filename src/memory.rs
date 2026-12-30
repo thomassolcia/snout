@@ -20,6 +20,16 @@ pub fn give_back() {
     }
 }
 
+/// Faz todas as threads tirarem memória do mesmo lugar. A glibc dá um pedaço a cada uma, e o que sobra nesses pedaços [`give_back`] não alcança: com um milhão de arquivos, o serviço parado ocupava 7 MB em vez de 1,4. Precisa vir antes da primeira thread.
+#[cfg(unix)]
+pub fn share_one_heap() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: a chamada só leva dois números. Se não der, tudo continua como estava.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 1);
+    }
+}
+
 /// Os números deste processo, em bytes, como o Linux os conta.
 #[cfg(unix)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

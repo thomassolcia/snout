@@ -39,6 +39,7 @@ fn hold_signals() -> io::Result<libc::sigset_t> {
 pub fn attend(folder: &Path, pipe: &str) -> io::Result<()> {
     // SAFETY: a chamada só leva um número.
     unsafe { libc::umask(ONLY_OWNER) };
+    crate::memory::share_one_heap();
     let stops = hold_signals()?;
     std::fs::create_dir_all(folder)?;
     let source = Tree::new(Linux::new(log)?, log);
