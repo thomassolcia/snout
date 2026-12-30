@@ -1,6 +1,6 @@
-//! O que os campos de texto mostram com as nossas cores: a dica do campo vazio e o trecho marcado.
+//! A dica do campo de busca vazio.
 //!
-//! O campo do Windows tem os dois, mas a dica dele é de um cinza fixo que some no tema escuro, e o marcado é sempre azul. O resto continua com ele: o teclado, o cursor, a área de transferência e os leitores de tela.
+//! O campo do Windows tem a dele, mas de um cinza fixo que some no tema escuro. O resto continua com ele: o teclado, o cursor, a área de transferência e os leitores de tela.
 
 use super::client_area;
 use snout::design::{THICK, dpi_of};
@@ -8,27 +8,18 @@ use snout::fold::to_utf16;
 use snout::paint::{self, Ink};
 use snout::theme::Palette;
 use std::cell::Cell;
-use std::ops::Range;
 use std::rc::Rc;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    ETO_CLIPPED, ETO_OPAQUE, ExtTextOutW, GetDC, HDC, HFONT, ReleaseDC, SelectObject, SetBkColor,
-    SetTextColor,
-};
-use windows_sys::Win32::UI::Controls::{EM_GETRECT, EM_GETSEL, EM_POSFROMCHAR, EM_SETMARGINS};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{GetDC, HDC, HFONT, ReleaseDC, SelectObject};
+use windows_sys::Win32::UI::Controls::EM_SETMARGINS;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// O número deste acréscimo no campo. O de renomear já tem outro.
 const OURS: usize = 2;
 
-#[derive(Default)]
 pub struct Field {
-    /// Vazia para um campo que nunca está vazio, como o de renomear.
     hint: Vec<u16>,
     look: Cell<Option<(HFONT, Palette)>>,
-    has_focus: Cell<bool>,
     is_covered: Cell<bool>,
 }
 
@@ -36,7 +27,8 @@ impl Field {
     pub fn new(hint: &str) -> Self {
         Self {
             hint: to_utf16(hint.as_bytes()),
-            ..Default::default()
+            look: Cell::default(),
+            is_covered: Cell::default(),
         }
     }
 
@@ -44,7 +36,6 @@ impl Field {
     pub fn follow(self: &Rc<Self>, edit: HWND) {
         // SAFETY: o campo é nosso. A cópia guardada nele o mantém vivo, e é solta quando o Windows avisa que o campo acabou.
         unsafe {
-            self.has_focus.set(GetFocus() == edit);
             let held = Rc::into_raw(self.clone());
             if SetWindowSubclass(edit, Some(procedure), OURS, held as usize) == 0 {
                 drop(Rc::from_raw(held));
@@ -56,7 +47,7 @@ impl Field {
         self.look.set(Some((font, palette)));
     }
 
-    /// O campo pediu as cores, e é isso que ele faz sempre que vai se desenhar. Num clique ele se desenha na hora, sem o WM_PAINT, e cobre o que é nosso.
+    /// O campo pediu as cores, e é isso que ele faz sempre que vai se desenhar. Num clique ele se desenha na hora, sem o WM_PAINT, e cobre a dica.
     pub fn covered(&self) {
         self.is_covered.set(true);
     }
@@ -65,38 +56,20 @@ impl Field {
         let Some((font, palette)) = self.look.get() else {
             return;
         };
-        // SAFETY: a chamada só consulta.
-        let is_empty = unsafe { GetWindowTextLengthW(edit) } == 0;
-        let chosen = self.chosen(edit);
-        if (!is_empty || self.hint.is_empty()) && chosen.is_empty() {
-            return;
-        }
         // SAFETY: a folha é devolvida aqui, com a letra que tinha.
         unsafe {
+            if GetWindowTextLengthW(edit) > 0 {
+                return;
+            }
             // Sem esconder o cursor, o desenho passaria por cima dele.
             HideCaret(edit);
             let dc = GetDC(edit);
             let old = SelectObject(dc, font);
-            if is_empty {
-                self.draw_hint(dc, edit, &palette);
-            } else {
-                draw_chosen(dc, edit, chosen, &palette);
-            }
+            self.draw_hint(dc, edit, &palette);
             SelectObject(dc, old);
             ReleaseDC(edit, dc);
             ShowCaret(edit);
         }
-    }
-
-    /// O trecho marcado. Sem o foco o campo não o mostra.
-    fn chosen(&self, edit: HWND) -> Range<usize> {
-        let (mut start, mut end) = (0_u32, 0_u32);
-        if self.has_focus.get() {
-            let (start, end) = (&raw mut start, &raw mut end);
-            // SAFETY: os dois números vivem durante a chamada.
-            unsafe { SendMessageW(edit, EM_GETSEL, start as usize, end as isize) };
-        }
-        start as usize..end as usize
     }
 
     fn draw_hint(&self, dc: HDC, edit: HWND, palette: &Palette) {
@@ -126,60 +99,6 @@ pub fn flatten(edit: HWND) {
     unsafe { SendMessageW(edit, EM_SETMARGINS, sides as usize, 0) };
 }
 
-/// Onde uma letra começa. Vale também para as que a rolagem deixou de fora.
-fn place(edit: HWND, at: usize) -> POINT {
-    // SAFETY: num campo comum a mensagem só leva o número da letra.
-    let packed = unsafe { SendMessageW(edit, EM_POSFROMCHAR, at, 0) };
-    super::unpacked(packed)
-}
-
-/// Escreve de novo só as letras marcadas, no lugar em que o campo as pôs.
-fn draw_chosen(dc: HDC, edit: HWND, chosen: Range<usize>, palette: &Palette) {
-    let mut frame = RECT::default();
-    // SAFETY: o retângulo e o buffer vivem durante as chamadas, e o buffer tem o tamanho informado.
-    let (has_lines, units) = unsafe {
-        SendMessageW(edit, EM_GETRECT, 0, (&raw mut frame) as isize);
-        let mut units = vec![0; GetWindowTextLengthW(edit) as usize + 1];
-        let len = GetWindowTextW(edit, units.as_mut_ptr(), units.len() as i32);
-        units.truncate(len as usize);
-        let style = GetWindowLongW(edit, GWL_STYLE);
-        (style & ES_MULTILINE != 0, units)
-    };
-    let tall = paint::height(dc);
-    // SAFETY: as chamadas só mudam as cores da folha.
-    unsafe {
-        SetTextColor(dc, palette.on_select);
-        SetBkColor(dc, palette.select);
-    }
-    let last = chosen.end.min(units.len());
-    let mut start = chosen.start;
-    while start < last {
-        let first = place(edit, start);
-        let is_below = |at: &usize| has_lines && place(edit, *at).y != first.y;
-        let end = (start..last).find(is_below).unwrap_or(last);
-        // Depois da última letra não há lugar nenhum para perguntar.
-        let has_next = end < units.len() && !is_below(&end);
-        let right = if has_next {
-            place(edit, end).x
-        } else {
-            first.x + paint::width(dc, &units[start..end])
-        };
-        let top = if has_lines { first.y } else { frame.top };
-        // O Windows pinta um pixel além do trecho, e nele já pode começar a letra seguinte.
-        let area = RECT {
-            left: first.x,
-            top,
-            right: right + 1,
-            bottom: top + tall,
-        };
-        let run = &units[start..end + has_next as usize];
-        let how = ETO_CLIPPED | ETO_OPAQUE;
-        let (text, len, none) = (run.as_ptr(), run.len() as u32, std::ptr::null());
-        // SAFETY: o texto tem o tamanho informado, e o retângulo vive durante a chamada.
-        unsafe { ExtTextOutW(dc, first.x, top, how, &area, text, len, none) };
-        start = end;
-    }
-}
 unsafe extern "system" fn procedure(
     edit: HWND,
     message: u32,
@@ -196,17 +115,12 @@ unsafe extern "system" fn procedure(
             drop(Rc::from_raw(field));
             return DefSubclassProc(edit, message, w, l);
         }
-        let field = &*field;
-        match message {
-            WM_SETFOCUS => field.has_focus.set(true),
-            WM_KILLFOCUS => field.has_focus.set(false),
-            _ => {}
-        }
         let result = DefSubclassProc(edit, message, w, l);
         if message == WM_ERASEBKGND {
             // É só o começo de um WM_PAINT, e o nosso desenho espera por ele.
             return result;
         }
+        let field = &*field;
         if field.is_covered.take() || message == WM_PAINT {
             field.draw(edit);
         }
@@ -214,25 +128,61 @@ unsafe extern "system" fn procedure(
     }
 }
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use snout::pipe::wide;
     use snout::theme::DARK;
-    use windows_sys::Win32::Foundation::COLORREF;
+    use std::cell::RefCell;
+    use std::ops::Range;
+    use windows_sys::Win32::Foundation::{COLORREF, POINT};
     use windows_sys::Win32::Graphics::Gdi::*;
     use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
         ACTCTXW, ActivateActCtx, CreateActCtxW,
     };
-    use windows_sys::Win32::UI::Controls::{EM_SETSEL, WM_MOUSELEAVE};
+    use windows_sys::Win32::System::SystemServices::MK_LBUTTON;
+    use windows_sys::Win32::UI::Controls::{EM_POSFROMCHAR, EM_SETSEL, WM_MOUSELEAVE};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_END, VK_LEFT};
-    use windows_sys::core::w;
+    use windows_sys::core::{PCWSTR, w};
 
-    const WIDE: i32 = 300;
+    pub const WIDE: i32 = 300;
     const LINE: i32 = ES_AUTOHSCROLL;
     const LINES: i32 = ES_MULTILINE | ES_CENTER | ES_AUTOVSCROLL;
+    /// O campo em que o painel mostra um arquivo de texto.
+    const PAGE: i32 = ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL;
+
+    thread_local! {
+        /// Os avisos depois dos quais o campo do Windows deixou o azul dele na tela.
+        static BLUE: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn blue() -> u32 {
+        // SAFETY: a chamada só consulta uma cor.
+        seen(unsafe { GetSysColor(COLOR_HIGHLIGHT) })
+    }
+
+    /// Fica entre o campo do Windows e o que é nosso, e olha a tela antes de qualquer conserto.
+    unsafe extern "system" fn spy(
+        edit: HWND,
+        message: u32,
+        w: WPARAM,
+        l: LPARAM,
+        _: usize,
+        _: usize,
+    ) -> LRESULT {
+        // SAFETY: o campo é o do teste.
+        let result = unsafe { DefSubclassProc(edit, message, w, l) };
+        let is_drawing = matches!(
+            message,
+            WM_PAINT | WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_KEYDOWN | WM_SETFOCUS | EM_SETSEL
+        );
+        if is_drawing && picture(edit).contains(&blue()) {
+            BLUE.with_borrow_mut(|all| all.push(message));
+        }
+        result
+    }
 
     /// A cor como ela sai na foto, com o vermelho na frente.
-    fn seen(color: COLORREF) -> u32 {
+    pub fn seen(color: COLORREF) -> u32 {
         color.swap_bytes() >> 8
     }
 
@@ -241,7 +191,7 @@ mod tests {
         unsafe {
             let field = (GetWindowLongPtrW(window, GWLP_USERDATA) as *const Field).as_ref();
             match (message, field) {
-                (WM_CTLCOLOREDIT, Some(field)) => {
+                (WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC, Some(field)) => {
                     field.covered();
                     SetTextColor(w as HDC, DARK.text);
                     SetBkColor(w as HDC, DARK.field);
@@ -257,8 +207,8 @@ mod tests {
         }
     }
 
-    /// O mesmo campo do programa, numa janela transparente que deixa o mouse passar.
-    fn field(style: i32, tall: i32, hint: &str) -> HWND {
+    /// Uma janela transparente que deixa o mouse passar, com um controle do tamanho dela.
+    pub fn stage(control: PCWSTR, style: u32, tall: i32) -> HWND {
         // SAFETY: os textos terminam em zero, e as janelas somem com a thread do teste.
         unsafe {
             // O programa de testes não leva o manifesto, e sem ele viria o campo antigo do Windows, que não se redesenha com o mouse.
@@ -298,8 +248,26 @@ mod tests {
             let none = std::ptr::null_mut();
             let window = make(more, w!("snout_dica"), WS_POPUP, WIDE, tall, none);
             SetLayeredWindowAttributes(window, 0, 0, LWA_ALPHA);
-            let style = WS_CHILD | WS_VISIBLE | style as u32;
-            let edit = make(0, w!("EDIT"), style, WIDE, tall, window);
+            let inside = make(
+                0,
+                control,
+                WS_CHILD | WS_VISIBLE | style,
+                WIDE,
+                tall,
+                window,
+            );
+            ShowWindow(window, SW_SHOWNOACTIVATE);
+            super::super::highlight::dress(&DARK);
+            inside
+        }
+    }
+
+    /// O mesmo campo do programa.
+    fn field(style: i32, tall: i32, hint: &str) -> HWND {
+        let edit = stage(w!("EDIT"), style as u32, tall);
+        // SAFETY: os textos terminam em zero, e as janelas somem com a thread do teste.
+        unsafe {
+            SetWindowSubclass(edit, Some(spy), 9, 0);
             let font = CreateFontW(-20, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, w!("Segoe UI"));
             SendMessageW(edit, WM_SETFONT, font as usize, 0);
             let field = Rc::new(Field::new(hint));
@@ -307,14 +275,14 @@ mod tests {
             flatten(edit);
             field.follow(edit);
             // O campo guarda a cópia dele, e só acaba junto com a janela.
+            let window = GetParent(edit);
             SetWindowLongPtrW(window, GWLP_USERDATA, Rc::as_ptr(&field) as isize);
-            ShowWindow(window, SW_SHOWNOACTIVATE);
             edit
         }
     }
 
     /// Atende o que estiver na fila, como a janela de verdade faz entre um aviso e outro.
-    fn pump() {
+    pub fn pump() {
         let mut message = MSG::default();
         // SAFETY: a estrutura só é preenchida, e as janelas são desta thread.
         unsafe {
@@ -325,7 +293,7 @@ mod tests {
     }
 
     /// O que está na tela, sem o cursor, que pisca.
-    fn picture(edit: HWND) -> Vec<u32> {
+    pub fn picture(edit: HWND) -> Vec<u32> {
         let area = client_area(edit);
         let mut info = BITMAPINFO::default();
         info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
@@ -366,7 +334,7 @@ mod tests {
 
     #[test]
     fn campo_que_acaba_solta_o_que_era_dele() {
-        let field = Rc::new(Field::default());
+        let field = Rc::new(Field::new(""));
         for _ in 0..3 {
             let (none, name) = (std::ptr::null_mut(), std::ptr::null());
             // SAFETY: o campo é deste teste, e fica fora da tela.
@@ -458,11 +426,15 @@ mod tests {
         pump();
     }
 
+    /// Onde uma letra começa. Vale também para as que a rolagem deixou de fora.
+    fn place(edit: HWND, at: usize) -> POINT {
+        // SAFETY: num campo comum a mensagem só leva o número da letra.
+        super::super::unpacked(unsafe { SendMessageW(edit, EM_POSFROMCHAR, at, 0) })
+    }
+
     /// As colunas com a cor do trecho marcado. Falha se sobrou alguma coisa do azul do Windows.
     fn chosen_columns(picture: &[u32]) -> Vec<i32> {
-        // SAFETY: a chamada só consulta uma cor.
-        let blue = seen(unsafe { GetSysColor(COLOR_HIGHLIGHT) });
-        assert!(!picture.contains(&blue), "ainda há azul");
+        assert!(!picture.contains(&blue()), "ainda há azul");
         let is_ours = |at: &i32| {
             let mut column = picture.iter().skip(*at as usize).step_by(WIDE as usize);
             column.any(|pixel| *pixel == seen(DARK.select))
@@ -520,5 +492,35 @@ mod tests {
         assert!(!chosen_columns(&picture).is_empty());
         let rows = chosen_rows(&picture);
         assert!(rows.end - rows.start > 30, "{rows:?}");
+    }
+
+    /// Cobrir o azul depois não basta: durante o arraste ele chega à tela a cada passo do mouse.
+    #[test]
+    fn azul_nao_aparece_nem_por_um_instante() {
+        let line = "uma frase comprida que ocupa o campo de ponta a ponta";
+        let page = "Lista\r\n\tpão\tdois\r\nUma frase que não cabe numa linha só";
+        for (name, style, tall, text) in [
+            ("uma linha", LINE, 30, line),
+            ("várias linhas", LINES, 90, line),
+            ("painel", PAGE, 120, page),
+        ] {
+            let edit = field(style, tall, "");
+            choose(edit, text, 0, 0);
+            BLUE.take();
+            let at = |x: i32| ((tall / 2) << 16 | x) as isize;
+            let send = |message, w: u32, x| {
+                // SAFETY: o campo é deste teste, e nenhuma destas mensagens leva endereço.
+                unsafe { SendMessageW(edit, message, w as usize, at(x)) };
+                pump();
+            };
+            send(WM_LBUTTONDOWN, MK_LBUTTON, 20);
+            for x in (20..280).step_by(20).chain((10..280).rev().step_by(30)) {
+                send(WM_MOUSEMOVE, MK_LBUTTON, x);
+            }
+            send(WM_MOUSEMOVE, MK_LBUTTON, 200);
+            assert_eq!(BLUE.take(), [0; 0], "{name}");
+            assert!(!chosen_columns(&picture(edit)).is_empty(), "{name}");
+            send(WM_LBUTTONUP, 0, 200);
+        }
     }
 }

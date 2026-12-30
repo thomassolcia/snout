@@ -22,11 +22,13 @@ O grifo do trecho encontrado é o caso mais delicado, porque se repete em todas 
 | `hover` | `#282622` | `#F5F0E6` | sob o mouse, no meio do caminho entre o fundo e o escolhido |
 | `chosen` | `#35322C` | `#EEE5D3` | escolhido, botão aceso, ou a linha apontada num menu |
 | `mark`, `on_mark` | `#4D3D1E`, `#FFD98C` | `#FFE7B8`, `#5E3D00` | trecho encontrado |
-| `select`, `on_select` | `#5A4722`, `#FFFFFF` | `#FFE1A6`, `#26231E` | texto marcado num campo |
+| `select`, `on_select` | `#5A4722`, `#FFFFFF` | `#FFE1A6`, `#26231E` | texto marcado num campo ou no painel |
 
 Todo texto tem contraste de pelo menos 4,5 com o fundo em que aparece, e isso também é conferido por teste. No alto contraste do Windows as cores são as que a pessoa escolheu, e o que cabe a nós é só não juntar duas que não foram feitas uma para a outra. Um teste confere isso com os quatro temas de contraste que vêm no Windows 11.
 
 Como lá não há um tom entre o fundo e o escolhido, quem mostra o mouse e o teclado é o contorno. A linha sob o mouse ganha um da cor do texto, e o campo e a caixa de marcar, um da cor de destaque. O do teclado é da cor de destaque e, em cima de algo já pintado com ela, passa para dentro, com a cor da letra. Um botão sob o mouse usa as duas cores do escolhido trocadas de lugar, porque pintado como o escolhido ele passaria pelo principal, que está ao lado. O trilho da barra de andamento vira um fio, para o pedaço que anda aparecer. O que está apagado usa a cor que o Windows reserva para isso.
+
+O que se marca com o mouse é desenhado pelo Windows, no azul dele: o texto de um campo e o retângulo que se arrasta na lista. Pintar por cima não resolve, porque o azul chega à tela antes e pisca a cada passo do mouse. A cor é trocada onde as bibliotecas do Windows a perguntam, só dentro do Snout, em `window/highlight.rs`. O texto usa `select`, e o retângulo usa `accent`, no contorno e, transparente, no recheio. Um controle novo do Windows já nasce com essas cores, sem mais nada a fazer.
 
 ## Espaços e alturas
 

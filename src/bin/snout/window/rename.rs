@@ -93,7 +93,6 @@ impl App {
         // SAFETY: o campo é um controle da nossa lista, e o `App` nunca é liberado.
         unsafe {
             SetWindowSubclass(field, Some(procedure), 1, self as *const _ as usize);
-            self.naming.follow(field);
             // Logo depois deste aviso a lista marca o nome inteiro, então a nossa marca precisa vir depois.
             PostMessageW(field, EM_SETSEL, 0, end as isize);
         }
