@@ -48,6 +48,8 @@ pub enum Answer {
     File,
     /// Lê todos os discos de novo.
     Again,
+    /// Abre no navegador a busca que ele faz.
+    Browse,
     /// Mostra outra parte das Opções, ou abre a tela que faz isto por cima dela.
     Section(usize),
     Open(Command),
@@ -616,6 +618,7 @@ impl Panel {
             wide -= mine + s(SMALL);
             (label, answer, mine)
         });
+        let wide = input.wide.map_or(wide, |most| wide.min(s(most)));
         let area = Area::new(place.x, y, wide, s(BUTTON));
         self.put_spot(Place::Input(at), input.title, area, Answer::Give);
         if let (Purpose::Organize(shown), Some(spot)) = (&form.purpose, self.spots.last_mut()) {
@@ -812,6 +815,12 @@ impl Panel {
 
     pub fn find(&self, kind: Place) -> Option<usize> {
         self.spots.iter().position(|spot| spot.kind == kind)
+    }
+
+    /// Se este campo é o de uma senha.
+    pub fn is_secret(&self, at: usize) -> bool {
+        let input = self.as_form().and_then(|form| form.inputs.get(at));
+        input.is_some_and(|input| input.field.is_secret)
     }
 
     /// Se o teclado ficou num lugar que se apagou.
@@ -1430,6 +1439,19 @@ mod tests {
                 fits(line, SCREEN_TEXT, ORGANIZE_WIDE - EDGE * 2);
             }
             fits(t.more_keys, SCREEN_TEXT, MORE_WIDE - EDGE * 2);
+            let place = t.web_where.replace('*', "http://desktop-abcdefg:65535/");
+            let taken = t.web_taken.replace('*', "65535");
+            let web = [
+                &place,
+                &taken,
+                t.web_need,
+                t.web_short,
+                t.web_long,
+                t.web_bad_port,
+            ];
+            for line in web {
+                fits(line, SCREEN_TEXT, WEB_WIDE - EDGE * 2);
+            }
             for standing in t.drives_standing {
                 fits(standing, LIST_TEXT, STANDING_WIDE);
             }

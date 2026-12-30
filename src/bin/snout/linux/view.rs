@@ -118,9 +118,10 @@ pub fn draw_typed(b: &mut Brush, field: &Field, area: Area, size: (i32, i32), ca
     let base = b.letters.base(area, size);
     let (up, down) = b.letters.heights(size);
     let left = area.x as f32 - field.slid;
-    let run = b.letters.measure(&field.text, size);
+    let run = b.letters.measure(&field.seen(), size);
     let marked = if caret.is_some() {
-        field.marked()
+        let marked = field.marked();
+        field.to_seen(marked.start)..field.to_seen(marked.end)
     } else {
         0..0
     };
@@ -138,7 +139,7 @@ pub fn draw_typed(b: &mut Brush, field: &Field, area: Area, size: (i32, i32), ca
     };
     b.letters.draw(&mut b.canvas, &run, size, (left, base), ink);
     if caret == Some(true) && marked.is_empty() {
-        let x = (left + run.at(field.caret)).round() as i32;
+        let x = (left + run.at(field.to_seen(field.caret))).round() as i32;
         b.canvas
             .fill(Area::new(x, base - up, b.hair(), up + down), p.text);
     }
@@ -487,16 +488,17 @@ impl Window {
     pub fn caret(&self, at: usize) -> f32 {
         let (field, area, size) = self.pen();
         let mut letters = self.letters.borrow_mut();
-        let run = letters.measure(&field.text, letter(self.zoom, size));
-        area.x as f32 + run.at(at) - field.slid
+        let run = letters.measure(&field.seen(), letter(self.zoom, size));
+        area.x as f32 + run.at(field.to_seen(at)) - field.slid
     }
 
     /// Que letra do campo está mais perto do mouse.
     pub fn letter_at(&self, x: f32) -> usize {
         let (field, area, size) = self.pen();
         let mut letters = self.letters.borrow_mut();
-        let run = letters.measure(&field.text, letter(self.zoom, size));
-        run.near(x - area.x as f32 + field.slid, field.text.len())
+        let seen = field.seen();
+        let run = letters.measure(&seen, letter(self.zoom, size));
+        field.real_at(run.near(x - area.x as f32 + field.slid, seen.len()))
     }
 
     /// Anda com o texto do campo até o cursor aparecer.
@@ -505,8 +507,9 @@ impl Window {
         let room = (area.w - self.px(THICK)) as f32;
         let (caret, end) = {
             let mut letters = self.letters.borrow_mut();
-            let run = letters.measure(&field.text, letter(self.zoom, size));
-            (run.at(field.caret), run.at(field.text.len()))
+            let seen = field.seen();
+            let run = letters.measure(&seen, letter(self.zoom, size));
+            (run.at(field.to_seen(field.caret)), run.at(seen.len()))
         };
         let slid = field.slid.min(caret).max(caret - room);
         self.pen_mut().slid = slid.min((end - room).max(0.0)).max(0.0).floor();

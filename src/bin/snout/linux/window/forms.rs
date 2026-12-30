@@ -142,7 +142,7 @@ impl Window {
             }
             Purpose::Many { .. } => form.name_all(),
             Purpose::Latest { .. } => self.ask_latest(),
-            Purpose::Without(_) => {}
+            Purpose::Without(_) | Purpose::Web(_) => {}
             Purpose::Shortcuts(_) => self.find_shortcuts(),
             Purpose::Columns(_) => self.find_columns(),
             Purpose::Organize(_) => self.name_favorite(),
@@ -182,6 +182,7 @@ impl Window {
             Answer::Drop if matches!(form.purpose, Purpose::Drives(_)) => self.turn_drive(),
             Answer::Drop => self.take_back(),
             Answer::Again => self.alter_drives(Alter::Again),
+            Answer::Browse => self.browse(),
             Answer::Shift(is_up) => self.shift_favorite(is_up),
             Answer::File => self.ask_home(),
             Answer::Unset => self.unset_shortcut(),
@@ -206,6 +207,9 @@ impl Window {
                 }
                 if self.is_showing_drives() {
                     return;
+                }
+                if self.is_on_web() {
+                    return self.save_web();
                 }
                 let form = self.panel.as_ref().and_then(Panel::as_form);
                 if form.is_some_and(|form| form.can) {
@@ -240,6 +244,7 @@ impl Window {
             | Purpose::Columns(_)
             | Purpose::Organize(_)
             | Purpose::Drives(_)
+            | Purpose::Web(_)
             | Purpose::Options(_) => {}
             Purpose::Many { rows, .. } => {
                 let names = form.list.items.into_iter().map(|item| item.more);

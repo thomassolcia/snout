@@ -27,6 +27,7 @@ pub mod tests;
 pub mod tree;
 mod tuck;
 mod typing;
+mod web;
 mod without;
 
 use super::actions;
@@ -86,6 +87,7 @@ use snout::search::{Order, Query};
 use snout::terms::{self, What};
 use snout::text::{plain, text};
 use snout::units;
+use snout::web::Config;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
@@ -93,6 +95,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tuck::Tuck;
+pub use web::Site;
 
 /// Quanto esperar pelas linhas que vão aparecer, para a rolagem não piscar em branco.
 const PATIENCE: Duration = Duration::from_millis(15);
@@ -141,6 +144,8 @@ pub enum Wish {
     /// Pergunta ao serviço como os discos estão, e pede ao administrador que mude isso.
     Drives,
     Alter(Alter),
+    /// Passar a atender o navegador desta maneira, com a senha nova se há uma.
+    Serve(Config, String),
     /// Abrir esta lista guardada noutra janela.
     List(PathBuf),
 }
@@ -1204,6 +1209,7 @@ impl Window {
             Command::Shortcuts => self.show_shortcuts(),
             Command::Options => self.show_options(),
             Command::Drives => self.show_drives(),
+            Command::Web => self.show_web(),
             Command::About => self.show_panel(Panel::about()),
             Command::NewWindow => actions::another(&self.post),
             Command::Tab(how) => self.tab(how),
@@ -1250,6 +1256,9 @@ impl Window {
             self.focus = Focus::Field;
         }
         let pen = self.pen_mut();
+        if pen.is_secret && matches!(typing, Typing::Cut | Typing::Copy) {
+            return;
+        }
         let copied = pen.chosen().to_owned();
         match typing {
             Typing::Undo => pen.undo(),
@@ -1382,6 +1391,7 @@ impl Window {
             News::Exported(done) => self.exported(done),
             News::Latest(serial, told) => self.told_latest(serial, told),
             News::Drives(told) => self.told_drives(told),
+            News::Served(port, done) => self.served(port, done),
             News::Altered(ended) => self.altered(ended),
             News::Unopened(name) => self.unopened(&text().unopened.replace('*', &name)),
         }

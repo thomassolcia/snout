@@ -542,6 +542,7 @@ impl Window {
                 | Answer::Shift(_)
                 | Answer::File
                 | Answer::Again
+                | Answer::Browse
                 | Answer::Restore
         ) {
             return self.answer_form(answer);

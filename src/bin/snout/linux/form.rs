@@ -5,7 +5,7 @@ use super::field::Field;
 use super::menu::Command;
 use super::panel::Answer;
 use super::programs::Program;
-use super::window::{Board, Chooser, Disks, Shown};
+use super::window::{Board, Chooser, Disks, Shown, Site};
 use snout::changes::News;
 use snout::protocol::Row;
 use std::ops::Range;
@@ -15,6 +15,8 @@ pub struct Input {
     pub field: Field,
     /// Um botão ao lado do campo.
     pub side: Option<(&'static str, Answer)>,
+    /// A largura dele, se não for a da tela.
+    pub wide: Option<i32>,
 }
 
 impl Input {
@@ -24,6 +26,7 @@ impl Input {
             title,
             field: Field::with(text, 0..end),
             side: None,
+            wide: None,
         }
     }
 }
@@ -224,6 +227,8 @@ pub enum Purpose {
     Organize(Shown),
     /// Os discos do índice.
     Drives(Disks),
+    /// A busca pelo navegador.
+    Web(Site),
     Options(Sheets),
 }
 
@@ -249,6 +254,7 @@ impl Form {
             Answer::Give => !self.can,
             _ => match &self.purpose {
                 Purpose::Drives(disks) => disks.is_off(self.list.at, answer),
+                Purpose::Web(site) => site.is_off(answer),
                 _ if *answer == Answer::Drop => self.list.at.is_none(),
                 Purpose::Shortcuts(board) => board.is_off(answer),
                 Purpose::Organize(shown) => shown.is_off(answer),

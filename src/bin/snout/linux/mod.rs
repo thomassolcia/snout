@@ -47,8 +47,8 @@ mod wire;
 mod work;
 mod x11;
 
-use crate::asked;
 use crate::tastes::{Taste, Tastes};
+use crate::{asked, site};
 use desk::Desk;
 use outside::Outside;
 use screen::{News, Post, Screen};
@@ -129,6 +129,13 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
             std::thread::spawn(move || post.send(News::Altered(drives::alter(what))));
         }
         Wish::List(path) => actions::show_list(&path, post),
+        Wish::Serve(config, password) => {
+            let post = post.clone();
+            std::thread::spawn(move || {
+                let port = config.port;
+                post.send(News::Served(port, site::settle(config, &password)));
+            });
+        }
         Wish::Latest(ask) => {
             let post = post.clone();
             std::thread::spawn(move || {
@@ -225,6 +232,10 @@ pub fn run() -> io::Result<()> {
         return Ok(());
     }
     let needs_waiter = Outside::load(&home).needs_waiter();
+    if web::load(&home).is_on {
+        // Quem ligou isto espera que funcione, mesmo num ambiente que não abre nada ao entrar.
+        std::thread::spawn(|| myself().map(|program| web::start(&program)));
+    }
     let settings = Settings::load(&home);
     let mut screen = connect(&post, &settings)?;
     let screen = &mut *screen;

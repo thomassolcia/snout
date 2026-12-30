@@ -107,6 +107,7 @@ pub enum Command {
     Options,
     /// A tela dos discos do índice.
     Drives,
+    Web,
     /// A tela que troca as teclas.
     Shortcuts,
     About,
@@ -193,6 +194,7 @@ const FILE: &[Entry] = &[
     Line,
     Item(Options),
     Item(Drives),
+    Item(Web),
     Item(Exit),
 ];
 pub const WINDOWS: &[Entry] = &[
@@ -484,6 +486,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Help => t.help,
         Options => t.options,
         Drives => t.drives,
+        Web => t.web_line,
         Shortcuts => t.shortcuts,
         About => t.about,
         NewWindow => t.new_window,
@@ -662,6 +665,7 @@ fn symbol(command: Command) -> u16 {
         Help => sign::HELP,
         Options => sign::OPTIONS,
         Drives => sign::DRIVES,
+        Web => super::signs::WEB,
         Shortcuts => sign::KEYBOARD,
         About => sign::ABOUT,
         NewWindow => sign::NEW_WINDOW,

@@ -23,6 +23,7 @@ pub enum Role {
     Tabs = 38,
     #[default]
     Group = 39,
+    Secret = 40,
     OpenMenu = 41,
     Button = 43,
     Radio = 44,
@@ -54,6 +55,7 @@ impl Role {
             Self::MenuItem => "menu item",
             Self::Tab => "page tab",
             Self::Tabs => "page tab list",
+            Self::Secret => "password text",
             Self::Group => "panel",
             Self::OpenMenu => "popup menu",
             Self::Button => "button",
@@ -217,10 +219,11 @@ impl Window {
     pub fn tree(&self) -> Tree {
         let page = self.read_page().filter(|_| !self.is_in_form());
         let pen = page.map_or(self.pen().0, |page| &page.field);
+        let marked = pen.marked();
         let mut tree = Tree {
-            text: pen.text.clone(),
-            caret: pen.caret,
-            marked: pen.marked(),
+            text: pen.seen().into_owned(),
+            caret: pen.to_seen(pen.caret),
+            marked: pen.to_seen(marked.start)..pen.to_seen(marked.end),
             said: self.last_said(),
             ..Tree::default()
         };
@@ -547,6 +550,7 @@ impl Window {
             };
             let role = match shown.kind {
                 Place::Example | Place::Button | Place::Catch => Role::Button,
+                Place::Input(at) if panel.is_secret(at) => Role::Secret,
                 Place::Input(_) => Role::Field,
                 Place::Check(_) => Role::Check,
                 Place::Radio(_) => Role::Radio,
@@ -813,8 +817,8 @@ impl Window {
         if self.read_page().is_some() && !self.is_in_form() {
             return self.real(self.page_area(range));
         }
-        let typed = self.pen().1;
-        let [from, to] = [range.start, range.end].map(|at| self.caret(at) as i32);
+        let (pen, typed, _) = self.pen();
+        let [from, to] = [range.start, range.end].map(|at| self.caret(pen.real_at(at)) as i32);
         self.real(Area::new(from, typed.y, to - from, typed.h))
     }
 
@@ -828,8 +832,9 @@ impl Window {
             self.focus = Focus::Field;
         }
         let pen = self.pen_mut();
-        pen.go(range.start, false);
-        pen.go(range.end, true);
+        let [from, to] = [range.start, range.end].map(|at| pen.real_at(at));
+        pen.go(from, false);
+        pen.go(to, true);
         pen.put(text);
         self.wrote();
     }
@@ -840,8 +845,9 @@ impl Window {
             return self.mark_page(range);
         }
         let pen = self.pen_mut();
-        pen.go(range.start, false);
-        pen.go(range.end, true);
+        let [from, to] = [range.start, range.end].map(|at| pen.real_at(at));
+        pen.go(from, false);
+        pen.go(to, true);
         self.wrote();
     }
 }

@@ -149,6 +149,8 @@ pub enum News {
     /// Como os discos estão, ou nada se o serviço não respondeu, e como acabou o que se pediu ao administrador.
     Drives(Option<Vec<crate::drives::Drive>>),
     Altered(super::drives::Ended),
+    /// O que ficou valendo na busca pelo navegador, ou por que não deu, e a porta pedida.
+    Served(u16, io::Result<snout::web::Config>),
     /// O que deu a troca do ícone ou da tecla que abre o Snout.
     Outside(Swap, Report),
     /// Ficaram prontas miniaturas da grade, ou o arquivo do painel.

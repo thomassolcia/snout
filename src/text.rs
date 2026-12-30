@@ -825,7 +825,7 @@ serviço do Snout não está rodando.
     copy_table: "&Linha, com as colunas da lista",
     terminal: "Abrir o terminal aq&ui",
     web_language: "pt-BR",
-    web_line: "&Busca pelo navegador…",
+    web_line: "Busca pelo &navegador…",
     web_title: "Busca pelo navegador",
     web_about: "Para procurar pelo celular ou por outro programa.",
     web_on: "Responder a buscas feitas num navegador",

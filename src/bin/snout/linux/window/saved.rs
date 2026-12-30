@@ -50,6 +50,7 @@ fn is_of_computer(command: Command) -> bool {
         Command::Options
             | Command::Latest
             | Command::Drives
+            | Command::Web
             | Command::Without
             | Command::Taste(Taste::Folders)
     )

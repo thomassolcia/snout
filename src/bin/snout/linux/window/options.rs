@@ -102,7 +102,7 @@ const PARTS: [&[Kit]; 6] = [
         Kit::Another(Command::Drives),
     ],
     &[Kit::Another(Command::Without)],
-    &[],
+    &[Kit::Another(Command::Web)],
 ];
 
 impl Window {
@@ -188,6 +188,7 @@ impl Window {
             }
             Command::Shortcuts => (t.shortcuts_title, t.shortcuts_about.to_owned()),
             Command::Drives => (t.drives_title, t.drives_about.to_owned()),
+            Command::Web => (t.web_title, t.web_about.to_owned()),
             _ => (t.without_title, t.without_note.to_owned()),
         };
         Block::Another {

@@ -27,6 +27,7 @@ mod saved;
 mod shortcuts;
 mod tabs;
 mod tuck;
+mod web;
 mod without;
 
 /// As teclas de um teclado comum, pelo número que o Linux dá a cada uma.
