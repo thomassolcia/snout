@@ -28,6 +28,8 @@ mod extras;
     )
 )]
 mod favorites;
+#[cfg(windows)]
+mod gather;
 #[cfg_attr(
     not(windows),
     allow(
