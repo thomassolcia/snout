@@ -21,7 +21,7 @@ sudo apt install build-essential pkg-config dpkg-dev libfreetype-dev libharfbuzz
 sh empacotar.sh
 ```
 
-Saem dois arquivos, com menos de 2 MB cada um. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
+Saem dois arquivos, um de pouco mais de 1 MB e outro de 2. O `.deb` é para Ubuntu, Debian, Mint e parecidos:
 
 ```bash
 sudo apt install ./snout_0.1.0_amd64.deb
