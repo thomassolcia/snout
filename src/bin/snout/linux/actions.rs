@@ -1,8 +1,10 @@
 //! O que se faz com os itens escolhidos.
 
 use super::carry::{self, Outcome, Why};
+use super::dates::Missed;
 use super::line::{self, COLUMNS};
 use super::menu::Action;
+use super::programs::Program;
 use super::screen::{Clip, News, Post};
 use super::trash::{self, Fault};
 use snout::protocol::Row;
@@ -15,6 +17,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// Até quantos programas e pastas se abrem sem perguntar.
 pub const OPEN_FREELY: usize = 15;
@@ -227,6 +230,26 @@ pub fn uncarried(out: &Outcome) -> Option<[String; 2]> {
     Some([title.to_owned(), body])
 }
 
+/// O título e a explicação para as datas que não mudaram.
+pub fn undated(missed: &Missed) -> [String; 2] {
+    let t = text();
+    let body = match missed.count {
+        1 => t.dates_failed_one.to_owned(),
+        many => {
+            let others = line::number(many as u64 - 1);
+            t.dates_failed_many.replace('%', &others)
+        }
+    };
+    // Aqui quem não deixa é o próprio item, e não a pasta dele.
+    let why = match missed.error {
+        libc::EACCES | libc::EPERM => t.why_not_mine.to_owned(),
+        number => reason(number, &missed.name),
+    };
+    // O motivo entra antes do nome, que pode ter um # dele.
+    let body = body.replace('#', &why).replacen('*', &missed.name, 1);
+    [t.dates_failed.to_owned(), body]
+}
+
 /// A pasta da área de trabalho, que muda de nome com o idioma e fica escrita no arquivo que diz onde estão as pastas da pessoa.
 fn desktop(home: &Path, list: &str) -> PathBuf {
     let found = list.lines().find_map(|line| {
@@ -376,10 +399,11 @@ fn launch(mut command: Command, post: &Post, name: String) -> io::Result<()> {
     // A senha que nos pôs na frente era só nossa.
     command.env_remove("XDG_ACTIVATION_TOKEN");
     let mut child = command.spawn()?;
-    let post = post.clone();
+    let (post, start) = (post.clone(), Instant::now());
     // Alguém precisa esperar por ele, senão o processo morto fica na lista do sistema.
     std::thread::spawn(move || {
-        if child.wait().is_ok_and(|status| !status.success()) {
+        let is_bad = child.wait().is_ok_and(|status| !status.success());
+        if is_bad && start.elapsed() < PROMPT {
             post.send(News::Unopened(name));
         }
     });
@@ -398,21 +422,41 @@ pub fn open(path: Vec<u8>, post: &Post) {
     }
 }
 
+/// Quanto um programa tem para dizer que não deu. Depois disso, fechar com erro é problema dele, e não de quem o abriu.
+const PROMPT: Duration = Duration::from_secs(5);
+
+/// Abre no programa que a pessoa escolheu.
+pub fn open_with(program: &Program, path: &[u8], post: &Post) {
+    let name = line::shown(path.rsplit(|b| *b == b'/').next().unwrap_or(path));
+    let command = program.command(path, find_terminal());
+    let is_open = command.is_some_and(|command| launch(command, post, name.clone()).is_ok());
+    if !is_open {
+        post.send(News::Unopened(name));
+    }
+}
+
 /// Os terminais, do que respeita a escolha da pessoa para os que só estão instalados.
-const TERMINALS: [&str; 12] = [
-    "xdg-terminal-exec",
-    "x-terminal-emulator",
-    "ptyxis",
-    "kgx",
-    "gnome-terminal",
-    "konsole",
-    "xfce4-terminal",
-    "mate-terminal",
-    "foot",
-    "alacritty",
-    "kitty",
-    "xterm",
+/// Com cada um, o que ele espera antes de um comando.
+const TERMINALS: [(&str, &str); 12] = [
+    ("xdg-terminal-exec", ""),
+    ("x-terminal-emulator", "-e"),
+    ("ptyxis", "--"),
+    ("kgx", "--"),
+    ("gnome-terminal", "--"),
+    ("konsole", "-e"),
+    ("xfce4-terminal", "-x"),
+    ("mate-terminal", "-x"),
+    ("foot", ""),
+    ("alacritty", "-e"),
+    ("kitty", ""),
+    ("xterm", "-e"),
 ];
+
+/// O terminal que mostra um programa sem janela.
+fn find_terminal() -> Option<(PathBuf, &'static str)> {
+    let mut all = TERMINALS.iter();
+    all.find_map(|(name, flag)| Some((find(name)?, *flag)))
+}
 
 pub fn find(name: &str) -> Option<PathBuf> {
     let folders = std::env::var_os("PATH")?;
@@ -430,7 +474,8 @@ pub fn terminal(row: &Row, post: &Post) -> bool {
     let folder = if folder.is_empty() { b"/" } else { &folder[..] };
     let folder = Path::new(OsStr::from_bytes(folder));
     let chosen = std::env::var("TERMINAL").ok();
-    let names = chosen.as_deref().into_iter().chain(TERMINALS);
+    let names = TERMINALS.map(|(name, _)| name);
+    let names = chosen.as_deref().into_iter().chain(names);
     names.filter_map(find).any(|program| {
         let mut command = Command::new(program);
         // Alguns terminais só olham a variável, e não a pasta em que nasceram.

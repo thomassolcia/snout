@@ -1,11 +1,14 @@
 //! As telas em que se escreve ou escolhe, e o que se faz com o que há nelas.
 
 use super::super::carry::{Clash, Job, Meter, Outcome, Reply};
+use super::super::dates::{self, Dates};
 use super::super::desk::Errand;
-use super::super::form::{Form, Input, List, Part, Purpose};
+use super::super::form::{Form, Input, Item, List, Part, Purpose};
 use super::super::panel::Place;
+use super::super::programs::{self, Program};
 use super::typing::sym;
 use super::*;
+use snout::fold::folded;
 use std::path::PathBuf;
 
 /// O que está sendo copiado ou movido.
@@ -29,6 +32,16 @@ fn typed_folder(text: &str) -> Option<PathBuf> {
         _ => PathBuf::from(text),
     };
     (path.is_absolute() && path.is_dir()).then_some(path)
+}
+
+/// Quais programas têm o que se escreveu no nome, sem ligar para maiúsculas nem acentos.
+fn matching(all: &[Program], text: &str) -> Vec<usize> {
+    let wanted = folded(text.trim().as_bytes());
+    let has =
+        |name: &[u8]| wanted.is_empty() || name.windows(wanted.len()).any(|part| part == wanted);
+    let found = all.iter().enumerate();
+    let found = found.filter(|(_, one)| has(&folded(one.name.as_bytes())));
+    found.map(|(at, _)| at).collect()
 }
 
 impl Window {
@@ -64,6 +77,40 @@ impl Window {
                 let line = if is_wrong { text().folder_wrong } else { "" };
                 form.news = (line.to_owned(), is_wrong);
             }
+            Purpose::With { all, .. } => {
+                let found = matching(all, form.text(0));
+                let item = |at: &usize| {
+                    let one = &all[*at];
+                    let more = match (one.is_usual, one.is_known) {
+                        (true, _) => text().with_usual,
+                        (_, true) => text().with_known,
+                        _ => "",
+                    };
+                    Item {
+                        name: one.name.clone(),
+                        more: more.to_owned(),
+                        ..Item::default()
+                    }
+                };
+                let items: Vec<Item> = found.iter().map(item).collect();
+                // Quem escreve quer o primeiro dos que sobraram.
+                if items != form.list.items {
+                    (form.list.at, form.list.top) = (None, 0);
+                    form.list.fill(items);
+                }
+                form.can = form.list.at.is_some();
+            }
+            Purpose::Dates { before, .. } => {
+                let now = [form.text(0), form.text(1)];
+                let wanted = dates::wanted(now, before);
+                form.can = wanted.is_ok_and(|all| all.iter().any(Option::is_some));
+                let example = dates::shown(snout::calendar::now() as i64);
+                let line = wanted.map(|_| String::new());
+                form.news = match line {
+                    Ok(line) => (line, false),
+                    Err(_) => (text().dates_wrong.replace('*', &example), true),
+                };
+            }
         }
         self.is_dirty = true;
     }
@@ -89,11 +136,23 @@ impl Window {
         let Some(form) = self.panel.take().and_then(Panel::into_form) else {
             return;
         };
-        let written = form.text(0).to_owned();
+        let [written, second] = [0, 1].map(|at| form.text(at).to_owned());
         match form.purpose {
             Purpose::Into(errand) => {
                 if let Some(folder) = typed_folder(&written) {
                     self.found_folder(errand, folder);
+                }
+            }
+            Purpose::With { path, all } => {
+                let found = matching(&all, &written);
+                let chosen = form.list.at.and_then(|at| found.get(at).copied());
+                if let Some(at) = chosen {
+                    actions::open_with(&all[at], &path, &self.post);
+                }
+            }
+            Purpose::Dates { rows, before } => {
+                if let Ok(dates) = dates::wanted([&written, &second], &before) {
+                    self.change_dates(&rows, dates);
                 }
             }
         }
@@ -190,6 +249,87 @@ impl Window {
                 }
             }
             _ => {}
+        }
+    }
+
+    // Abrir com, e as datas.
+
+    pub(super) fn ask_program(&mut self, row: &Row) {
+        let t = text();
+        let path = row.path();
+        let all = programs::find(&path);
+        self.show_form(Form {
+            purpose: Purpose::With { path, all },
+            title: plain(t.open_with).trim_end_matches('…').to_owned(),
+            wide: PANEL_SIZE.0,
+            parts: vec![
+                Part::Note(line::shown(&row.name)),
+                Part::Input(0),
+                Part::List,
+            ],
+            inputs: vec![Input::new(t.with_find, String::new())],
+            checks: Vec::new(),
+            list: List {
+                can_choose: true,
+                empty: t.with_none,
+                ..List::default()
+            },
+            news: (String::new(), false),
+            can: false,
+            buttons: vec![
+                (plain(t.open), Answer::Give),
+                (t.cancel.to_owned(), Answer::Close),
+            ],
+        });
+    }
+
+    pub(super) fn ask_dates(&mut self, rows: Vec<Row>) {
+        let t = text();
+        // Com vários, cada um tem as suas, e os campos começam em branco.
+        let (who, before) = match &rows[..] {
+            [row] => (line::shown(&row.name), dates::read(row).unwrap_or_default()),
+            rows => {
+                let count = line::number(rows.len() as u64);
+                (t.dates_many.replace('*', &count), <[String; 2]>::default())
+            }
+        };
+        let names = [t.dates_names[0], t.dates_names[2]];
+        let inputs = names.iter().zip(&before);
+        let inputs = inputs.map(|(name, now)| Input::new(name, now.clone()));
+        self.show_form(Form {
+            inputs: inputs.collect(),
+            purpose: Purpose::Dates { rows, before },
+            title: t.dates_title.to_owned(),
+            wide: DATES_WIDE,
+            parts: vec![
+                Part::Line(who),
+                Part::Pair(0, 1),
+                Part::Note(t.dates_note.to_owned()),
+                Part::News,
+            ],
+            checks: Vec::new(),
+            list: List::default(),
+            news: (String::new(), false),
+            can: false,
+            buttons: vec![
+                (t.dates_go.to_owned(), Answer::Give),
+                (t.cancel.to_owned(), Answer::Close),
+            ],
+        });
+    }
+
+    fn change_dates(&mut self, rows: &[Row], dates: Dates) {
+        let t = text();
+        let (done, missed) = dates::write_all(rows, dates);
+        self.client.hurry();
+        match done {
+            0 => {}
+            1 => self.say(t.dated.to_owned()),
+            many => self.say(t.dated_many.replace('*', &line::number(many as u64))),
+        }
+        if let Some(missed) = missed {
+            let [title, body] = actions::undated(&missed);
+            self.tell(&title, &body);
         }
     }
 

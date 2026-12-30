@@ -261,6 +261,7 @@ impl State for Window {
                 let can = self.one().is_none_or(actions::can_change);
                 (can && !self.choice.is_empty(), false)
             }
+            Command::Act(Action::OpenWith) => (self.one().is_some_and(|row| !row.is_dir), false),
             Command::Act(Action::MoveTo) => {
                 let can = self.one().is_none_or(actions::can_change);
                 (can && !self.choice.is_empty() && !self.is_carrying(), false)
@@ -750,6 +751,8 @@ impl Window {
                 rows,
                 is_move: action == Action::MoveTo,
             }),
+            Action::OpenWith => self.ask_program(&rows[0]),
+            Action::Dates => self.ask_dates(rows),
             Action::Link => match actions::link(&rows) {
                 Ok(()) => {
                     self.client.hurry();

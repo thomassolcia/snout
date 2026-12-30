@@ -19,6 +19,7 @@ use snout::text::{Text, plain, text};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Open,
+    OpenWith,
     Reveal,
     /// O terminal, na pasta do item ou dentro dele, se for uma.
     Terminal,
@@ -35,6 +36,7 @@ pub enum Action {
     /// Na área de trabalho.
     Link,
     Rename,
+    Dates,
     /// Para a lixeira, e sem passar por ela.
     Delete,
     Erase,
@@ -131,11 +133,13 @@ use Entry::*;
 
 const FILE: &[Entry] = &[
     Item(Act(Action::Open)),
+    Item(Act(Action::OpenWith)),
     Item(Act(Action::Reveal)),
     Item(Act(Action::Terminal)),
     Line,
     Item(Act(Action::Link)),
     Item(Act(Action::Rename)),
+    Item(Act(Action::Dates)),
     Item(Act(Action::Delete)),
     Item(Act(Action::Erase)),
     Item(Act(Action::Properties)),
@@ -204,6 +208,7 @@ pub const FAVORITES_IN_BAR: usize = 4;
 pub const ITEM: &[Entry] = &[
     Item(Act(Action::Open)),
     Item(Act(Action::Reveal)),
+    Item(Act(Action::OpenWith)),
     Item(Act(Action::Terminal)),
     Line,
     Item(Act(Action::Cut)),
@@ -339,6 +344,7 @@ fn label(t: &Text, command: Command) -> &'static str {
     match command {
         Act(action) => match action {
             Action::Open => t.open,
+            Action::OpenWith => t.open_with,
             Action::Reveal => t.reveal,
             Action::Terminal => t.terminal,
             Action::Cut => t.cut,
@@ -352,6 +358,7 @@ fn label(t: &Text, command: Command) -> &'static str {
             Action::CopyTable => t.copy_table,
             Action::Link => t.link,
             Action::Rename => t.rename,
+            Action::Dates => t.dates_line,
             Action::Delete => t.delete,
             Action::Erase => t.erase,
             Action::Properties => t.properties,
@@ -380,7 +387,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Search => t.go_search,
         Help => t.help,
         About => t.about,
-        NewWindow => t.new_window,
+        NewWindow => t.another_window,
         Exit => t.exit,
         Type(typing) => match typing {
             Typing::Undo => t.undo,
@@ -507,6 +514,7 @@ fn symbol(command: Command) -> u16 {
     match command {
         Act(action) => match action {
             Action::Open => sign::OPEN,
+            Action::OpenWith => sign::OPEN_WITH,
             Action::Reveal => sign::REVEAL,
             Action::Terminal => sign::TERMINAL,
             Action::Cut => sign::CUT,
@@ -519,6 +527,7 @@ fn symbol(command: Command) -> u16 {
             Action::CopyTable => sign::COLUMNS,
             Action::Link => sign::LINK,
             Action::Rename => sign::RENAME,
+            Action::Dates => sign::DATES,
             Action::Delete => sign::DELETE,
             Action::Erase => sign::ERASE,
             Action::Properties => sign::PROPERTIES,

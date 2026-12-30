@@ -3,6 +3,8 @@
 use super::desk::Errand;
 use super::field::Field;
 use super::panel::Answer;
+use super::programs::Program;
+use snout::protocol::Row;
 
 pub struct Input {
     pub title: &'static str,
@@ -101,6 +103,10 @@ pub enum Part {
 pub enum Purpose {
     /// Uma pasta, escrita à mão onde o sistema não tem quem pergunte.
     Into(Errand),
+    /// Um programa para abrir um arquivo, dos que há no computador.
+    With { path: Vec<u8>, all: Vec<Program> },
+    /// As datas, com o que estava escrito quando a tela abriu.
+    Dates { rows: Vec<Row>, before: [String; 2] },
 }
 
 pub struct Form {

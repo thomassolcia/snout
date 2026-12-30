@@ -1,6 +1,8 @@
 //! Copiar e mover com arquivos de verdade, do menu até o que o rodapé diz.
 
 use super::super::super::carry::{self, Meter, Outcome, Reply};
+use super::super::super::form::{Form, Purpose};
+use super::super::super::programs::Program;
 use super::super::super::trash::tests::{Room, row};
 use super::super::tree::{Role, is};
 use super::*;
@@ -287,4 +289,118 @@ fn leitor_de_tela_ouve_o_campo_da_tela() {
 fn andamento_nunca_passa_de_cem() {
     let meter = Meter::new(&[]);
     assert_eq!((meter.percent(), meter.whole()), (0, 0));
+}
+
+fn pick(name: &str, is_usual: bool) -> Program {
+    let mut one = Program::default();
+    name.clone_into(&mut one.name);
+    (one.is_usual, one.is_known) = (is_usual, is_usual);
+    one
+}
+
+#[test]
+fn abrir_com_filtra_pelo_nome_e_escolhe_pelas_setas() {
+    let mut table = Table::new("abrir-com");
+    table.stage.click(table.stage.row(0));
+    table.act(Action::OpenWith);
+    let t = text();
+    let form = |table: &mut Table, act: &dyn Fn(&mut Form)| {
+        let panel = table.stage.window.panel.as_mut().unwrap();
+        act(panel.as_form_mut().unwrap());
+        table.stage.window.check_form();
+        table.stage.draw();
+    };
+    // Os programas do computador do teste não importam.
+    form(&mut table, &|form| {
+        let all = [("Zebra", true), ("Edição", false), ("Editor", false)];
+        let all = all.map(|(name, is_usual)| pick(name, is_usual)).to_vec();
+        form.purpose = Purpose::With {
+            path: b"/nada".to_vec(),
+            all,
+        };
+        form.list.items.clear();
+    });
+    let shown = |table: &Table| {
+        let panel = table.stage.window.panel.as_ref().unwrap();
+        let form = panel.as_form().unwrap();
+        let names = form.list.items.iter().map(|item| item.name.clone());
+        (names.collect::<Vec<_>>(), form.list.at, form.can)
+    };
+    assert_eq!(shown(&table).0, ["Zebra", "Edição", "Editor"]);
+    assert_eq!(shown(&table).1, Some(0));
+    table.stage.key(key::DOWN);
+    assert_eq!(shown(&table).1, Some(1));
+    // As letras vão para o campo, e o primeiro dos que sobram fica escolhido.
+    table.stage.hear(News::Pasted("EDICA".to_owned()));
+    assert_eq!(shown(&table), (vec!["Edição".to_owned()], Some(0), true));
+    table.stage.hear(News::Pasted("x".to_owned()));
+    assert_eq!(shown(&table), (vec![], None, false));
+    table.stage.key(key::ENTER);
+    assert!(table.stage.window.panel.is_some());
+    table.stage.with(key::CTRL, key::A);
+    table.stage.key(key::DEL);
+    // Quem ouve sabe o que cada linha é, e em qual está.
+    table.stage.draw();
+    let tree = table.stage.window.tree();
+    let row = tree.nodes.iter().find(|node| node.name == "Zebra").unwrap();
+    assert_eq!((row.role, row.about.as_str()), (Role::Row, t.with_usual));
+    assert_eq!(
+        (row.place, row.states & is::SELECTED != 0),
+        (Some((1, 3)), true)
+    );
+    // Clicar numa linha a escolhe, e o segundo clique abre.
+    let lines = table.stage.window.panel.as_ref().unwrap().list_lines();
+    table.stage.click(lines[2].1);
+    assert_eq!(shown(&table).1, Some(2));
+    let list = table.stage.window.tree();
+    assert_eq!(list.focused().unwrap().name, "Editor");
+    table.stage.click(lines[2].1);
+    assert!(table.stage.window.panel.is_none());
+}
+
+#[test]
+fn abrir_com_e_de_um_arquivo_por_vez() {
+    let mut table = Table::new("um-por-vez");
+    table.list(&["de", "de/a.txt", "de/b.txt"]);
+    let can = |table: &Table| table.stage.window.state(Command::Act(Action::OpenWith)).0;
+    table.stage.click(table.stage.row(0));
+    assert!(!can(&table), "uma pasta");
+    table.stage.click(table.stage.row(1));
+    assert!(can(&table));
+    table.stage.with(key::SHIFT, key::DOWN);
+    assert!(!can(&table), "dois arquivos");
+}
+
+#[test]
+fn datas_mudam_so_no_campo_mexido() {
+    let mut table = Table::new("mudar-datas");
+    let t = text();
+    let of = |table: &Table| {
+        let now = fs::metadata(table.room.0.join("de/a.txt")).unwrap();
+        (now.modified().unwrap(), now.accessed().unwrap())
+    };
+    let before = of(&table);
+    table.stage.click(table.stage.row(0));
+    table.act(Action::Dates);
+    let form = |table: &Table| {
+        let panel = table.stage.window.panel.as_ref().unwrap();
+        let form = panel.as_form().unwrap();
+        (form.can, form.news.1)
+    };
+    // Aberta agora, não há nada para mudar.
+    assert_eq!(form(&table), (false, false));
+    table.stage.hear(News::Pasted("ontem".to_owned()));
+    assert_eq!(form(&table), (false, true));
+    table.stage.with(key::CTRL, key::A);
+    table
+        .stage
+        .hear(News::Pasted("2020-02-03 04:05:06".to_owned()));
+    assert_eq!(form(&table), (true, false));
+    table.stage.key(key::ENTER);
+    assert_eq!(table.stage.window.note(), t.dated);
+    let after = of(&table);
+    assert!(after.0 != before.0 && after.1 == before.1);
+    let seconds = after.0.duration_since(std::time::UNIX_EPOCH).unwrap();
+    let shown = super::super::super::dates::shown(seconds.as_secs() as i64);
+    assert!(shown.ends_with(" 04:05:06"), "{shown}");
 }
