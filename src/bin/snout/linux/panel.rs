@@ -1,12 +1,14 @@
 //! A ajuda, o Sobre e os avisos, que abrem por cima da lista. No Windows cada um é uma janela, e aqui são desenhados na nossa, que assim não depende de como cada área de trabalho arruma as janelas pequenas.
 
+mod options;
+
 use super::brush::{Brush, Ink, Lean, Touch};
 use super::canvas::Area;
 use super::carry::{Clash, Job};
 use super::field::Field;
 use super::form::{Form, Item, List, Part, Purpose, State};
 use super::letters::{Letters, Style, letter};
-use super::menu::Action;
+use super::menu::{Action, Command};
 use super::popup::px;
 use super::signs;
 use super::view::draw_typed;
@@ -41,6 +43,9 @@ pub enum Answer {
     Unset,
     Restore,
     RestoreAll(bool),
+    /// Mostra outra parte das Opções, ou abre a tela que faz isto por cima dela.
+    Section(usize),
+    Open(Command),
 }
 
 /// Quantas linhas uma lista mostra, e com quantas ela ainda serve numa janela baixa.
@@ -88,6 +93,9 @@ pub enum Place {
     List,
     /// O campo que recebe uma combinação de teclas.
     Catch,
+    /// Uma parte das Opções, e uma das bolinhas de uma escolha.
+    Section(usize),
+    Radio(usize),
 }
 
 /// O que se pode apertar.
@@ -127,6 +135,8 @@ pub struct Panel {
     at: usize,
     has_keys: bool,
     top: i32,
+    /// O que fica parado em cima, com o resto rolando.
+    head: i32,
     /// A altura do que rola e o lugar que há para isso.
     whole: i32,
     room: i32,
@@ -136,6 +146,13 @@ pub struct Panel {
 /// Uma linha de exemplo que serve aqui, com a barra daqui. O que depende de letra de disco fica de fora.
 fn example(line: &str) -> Option<String> {
     (!line.contains("c:")).then(|| line.replace('\\', "/"))
+}
+
+/// O contorno do teclado numa caixa ou numa bolinha. Ele vai em volta do texto também, porque âmbar encostado em âmbar não se vê.
+fn focus(b: &mut Brush, area: Area) {
+    let (aside, color) = (b.px(TIGHT), b.p.accent);
+    let around = Area::new(area.x - aside, area.y, area.w + aside, area.h);
+    b.outline(around, ROUND_SMALL, THICK, color);
 }
 
 type Example = (String, &'static str);
@@ -163,6 +180,7 @@ impl Panel {
             at: 0,
             has_keys: false,
             top: 0,
+            head: 0,
             whole: 0,
             room: 0,
             zoom: 120,
@@ -275,6 +293,7 @@ impl Panel {
     pub fn lay(&mut self, (wide, high): (i32, i32), letters: &mut Letters, zoom: u32) {
         (self.lines, self.spots) = Default::default();
         (self.badge, self.field, self.news) = (None, None, None);
+        self.head = 0;
         let s = |value: i32| px(zoom, value);
         let most = wide - s(MARGIN) * 2;
         let wide_wanted = match &self.what {
@@ -283,14 +302,16 @@ impl Panel {
             What::Words { .. } | What::Key { .. } => PANEL_SIZE.0,
         };
         self.area.w = s(wide_wanted).min(most);
-        let tall = match self.what {
-            What::Help(_) => self.lay_help(letters, zoom),
-            What::Words { .. } => self.lay_words(letters, zoom),
-            What::Key { .. } => self.lay_key(letters, zoom),
-            What::Form(_) => self.lay_form(high - s(MARGIN) * 2, letters, zoom),
+        let same = |tall: i32| (tall, tall);
+        let (tall, whole) = match self.what {
+            What::Help(_) => same(self.lay_help(letters, zoom)),
+            What::Words { .. } => same(self.lay_words(letters, zoom)),
+            What::Key { .. } => same(self.lay_key(letters, zoom)),
+            What::Form(_) if self.is_options() => self.lay_options(letters, zoom),
+            What::Form(_) => same(self.lay_form(high - s(MARGIN) * 2, letters, zoom)),
         };
         let foot = s(FOOT);
-        self.whole = tall;
+        self.whole = whole;
         self.area.h = (tall + foot).min(high - s(MARGIN) * 2);
         self.room = self.area.h - foot;
         self.area.x = (wide - self.area.w) / 2;
@@ -531,7 +552,7 @@ impl Panel {
         letters: &mut Letters,
         zoom: u32,
     ) -> i32 {
-        let label = form.checks[at].label;
+        let label = &form.checks[at].label;
         let run = letters.measure(label, letter(zoom, SCREEN_TEXT));
         let mine = px(zoom, BOX + SMALL) + run.wide().ceil() as i32 + px(zoom, TIGHT);
         let area = Area {
@@ -705,7 +726,8 @@ impl Panel {
     }
 
     fn place(&self, spot: &Spot) -> Area {
-        let rolled = if spot.is_foot { 0 } else { self.top };
+        let is_still = spot.is_foot || matches!(spot.kind, Place::Section(_));
+        let rolled = if is_still { 0 } else { self.top };
         let area = spot.area;
         Area::new(
             self.area.x + area.x,
@@ -716,7 +738,8 @@ impl Panel {
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
-        let is_in_room = y < (self.area.y + self.room) as f32;
+        let room = (self.area.y + self.head) as f32..(self.area.y + self.room) as f32;
+        let is_in_room = room.contains(&y);
         self.spots.iter().position(|spot| {
             let area = self.place(spot);
             area.has(x, y) && (spot.is_foot || is_in_room) && !spot.is_off
@@ -733,7 +756,7 @@ impl Panel {
     pub fn take(&mut self, at: usize) -> Option<Answer> {
         match self.kind(at)? {
             Place::Input(_) | Place::List | Place::Catch => None,
-            Place::Check(_) => {
+            Place::Check(_) | Place::Section(_) | Place::Radio(_) => {
                 self.at = at;
                 self.answer(at)
             }
@@ -874,7 +897,8 @@ impl Panel {
             } else {
                 (self.at + count - 1) % count
             };
-            if self.spots.get(self.at).is_none_or(|spot| !spot.is_off) {
+            let is_off = self.spots.get(self.at).is_some_and(|spot| spot.is_off);
+            if !is_off && !self.is_passed(self.at) {
                 break;
             }
         }
@@ -896,8 +920,11 @@ impl Panel {
     fn follow(&mut self) {
         self.has_keys = true;
         if let Some(spot) = self.spots.get(self.at).filter(|spot| !spot.is_foot) {
+            if matches!(spot.kind, Place::Section(_)) {
+                return;
+            }
             let (above, below) = (spot.area.y - self.top, spot.area.below() - self.top);
-            let edge = spot.area.h;
+            let (above, edge) = (above - self.head, spot.area.h);
             let by = (above - edge).min(0) + (below + edge - self.room).max(0);
             self.roll(by);
         }
@@ -911,10 +938,13 @@ impl Panel {
         b.outline(self.area, ROUND, HAIR, p.line);
         let whole = b.canvas.clip;
         let inside = self.area.inset(b.hair());
-        b.canvas.clip = Area {
-            h: self.room - b.hair(),
+        // Só o que rola pode ser cortado, em cima pelo que fica parado e embaixo pelos botões.
+        let rolling = Area {
+            y: inside.y + self.head,
+            h: self.room - b.hair() - self.head,
             ..inside
         };
+        b.canvas.clip = rolling;
         let moved = |area: Area| self.moved(area);
         if let Some(field) = self.field.map(moved) {
             // Ele ouve o teclado o tempo todo, e o traço diz isso.
@@ -931,6 +961,13 @@ impl Panel {
                 color,
                 lean: Lean::Left,
             };
+            if line.area.y < self.head {
+                b.canvas.clip = whole;
+                let (x, y) = (self.area.x + line.area.x, self.area.y + line.area.y);
+                b.line(&line.text, Area { x, y, ..line.area }, ink);
+                b.canvas.clip = rolling;
+                continue;
+            }
             b.line(&line.text, moved(line.area), ink);
         }
         if let (Some(form), Some(area)) = (self.as_form(), self.news.map(moved)) {
@@ -947,6 +984,17 @@ impl Panel {
                 }
                 Place::Check(check) => {
                     self.draw_check(b, check, area, over == Some(at), has_focus);
+                    continue;
+                }
+                Place::Section(section) => {
+                    b.canvas.clip = whole;
+                    let what = (&spot.label[..], section);
+                    self.draw_section(b, area, what, over == Some(at), has_focus);
+                    b.canvas.clip = rolling;
+                    continue;
+                }
+                Place::Radio(check) => {
+                    self.draw_radio(b, check, area, over == Some(at), has_focus);
                     continue;
                 }
                 Place::List => {
@@ -980,10 +1028,7 @@ impl Panel {
                     is_off: spot.is_off,
                 };
                 b.button(&spot.label, area, touch);
-                b.canvas.clip = Area {
-                    h: self.room - b.hair(),
-                    ..inside
-                };
+                b.canvas.clip = rolling;
                 continue;
             }
             draw_example(b, p, spot, area, over == Some(at), has_focus);
@@ -997,15 +1042,14 @@ impl Panel {
             let line = Area::new(inside.x, y, inside.w, b.hair());
             b.canvas.fill(line, p.line);
             // O quanto falta ver, no mesmo jeito da lista.
-            let part = |value: i32| {
-                (i64::from(value) * i64::from(self.room) / i64::from(self.whole)) as i32
-            };
+            let (room, whole) = (self.room - self.head, self.whole - self.head);
+            let part = |value: i32| (i64::from(value) * i64::from(room) / i64::from(whole)) as i32;
             let x = inside.right() - b.px(SCROLL) - b.px(TIGHT);
             let thumb = Area::new(
                 x,
-                self.area.y + part(self.top),
+                self.area.y + self.head + part(self.top),
                 b.px(SCROLL),
-                part(self.room),
+                part(room),
             );
             b.round(thumb.meet(&inside), SCROLL / 2, p.line);
         }
@@ -1067,11 +1111,11 @@ impl Panel {
             b.outline(square, ROUND_SMALL, HAIR, p.line);
         }
         if has_focus {
-            b.outline(square.inset(-b.px(THICK)), ROUND_SMALL, THICK, p.accent);
+            focus(b, area);
         }
         let used = side + b.px(SMALL);
         let label = Area::new(area.x + used, area.y, area.w - used, area.h);
-        b.line(check.label, label, Ink::new(SCREEN_TEXT, p.text));
+        b.line(&check.label, label, Ink::new(SCREEN_TEXT, p.text));
     }
 
     fn draw_list(&self, b: &mut Brush, area: Area, has_pen: bool) {

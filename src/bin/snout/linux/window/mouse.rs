@@ -492,31 +492,25 @@ impl Window {
         ) {
             return self.answer_form(answer);
         }
-        if let Answer::RestoreAll(is_sure) = answer {
-            return self.restore_shortcuts(is_sure);
-        }
-        if answer == Answer::Close {
-            return self.leave_panel();
-        }
-        self.panel = None;
-        if answer != Answer::Unbind {
-            // O que vem agora é na lista, e não na tela de onde esta saiu.
-            self.under.clear();
-        }
         match answer {
-            Answer::Give
-            | Answer::Toggle(_)
-            | Answer::Pick
-            | Answer::Add
-            | Answer::Drop
-            | Answer::Unset
-            | Answer::Restore
-            | Answer::RestoreAll(_)
-            | Answer::Close => {}
+            Answer::Close => return self.leave_panel(),
+            Answer::RestoreAll(is_sure) => return self.restore_shortcuts(is_sure),
+            Answer::Section(at) => return self.show_section(at),
+            Answer::Open(command) => return self.open_over(command),
+            Answer::Unbind => return self.bind(None),
+            Answer::Search(line) => {
+                // A busca é na lista, e não na tela de onde ela saiu.
+                self.panel = None;
+                self.under.clear();
+                return self.write(&line);
+            }
+            _ => {}
+        }
+        self.back();
+        match answer {
             Answer::Carry(job) => self.carry(job),
-            Answer::Search(line) => self.write(&line),
             Answer::Go(action, rows) => self.go(action, rows),
-            Answer::Unbind => self.bind(None),
+            _ => {}
         }
     }
 

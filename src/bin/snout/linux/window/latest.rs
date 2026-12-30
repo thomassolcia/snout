@@ -68,7 +68,7 @@ impl Window {
             ],
             inputs: vec![Input::new(t.latest_find, String::new())],
             checks: vec![Check {
-                label: t.latest_all_here,
+                label: t.latest_all_here.to_owned(),
                 is_on: false,
             }],
             list: List {
@@ -224,7 +224,7 @@ impl Window {
     /// A lista pode passar de centenas de KB, e não serve para mais nada depois de fechada.
     pub(super) fn leave_latest(&mut self) {
         self.recheck = None;
-        self.panel = self.under.pop();
+        self.back();
         give_back();
     }
 }

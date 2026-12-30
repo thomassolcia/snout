@@ -24,6 +24,7 @@ pub enum Role {
     Group = 39,
     OpenMenu = 41,
     Button = 43,
+    Radio = 44,
     RadioItem = 45,
     Rule = 50,
     Foot = 54,
@@ -53,6 +54,7 @@ impl Role {
             Self::Group => "panel",
             Self::OpenMenu => "popup menu",
             Self::Button => "button",
+            Self::Radio => "radio button",
             Self::RadioItem => "radio menu item",
             Self::Rule => "separator",
             Self::Foot => "status bar",
@@ -461,12 +463,29 @@ impl Window {
         if let Some((shown, area)) = panel.combo() {
             tree.put(at, "panel/combo", Role::Label, shown, self.real(area));
         }
+        let sections = panel.section().map(|(now, count)| {
+            let mut all = panel.buttons().take(count).map(|shown| shown.area);
+            let first = all.next().unwrap_or_default();
+            let area = all.fold(first, |whole, area| Area {
+                h: area.below() - whole.y,
+                ..whole
+            });
+            let (list, area) = (tree.nodes.len(), self.real(area));
+            tree.put(at, "panel/parts", Role::List, text().parts_list, area);
+            (list, now, count as u32)
+        });
         for (spot, shown) in panel.buttons().enumerate() {
             let (id, area) = (format!("panel/{spot}"), self.real(shown.area));
+            let at = match (shown.kind, sections) {
+                (Place::Section(_), Some((list, ..))) => list,
+                _ => at,
+            };
             let role = match shown.kind {
                 Place::Example | Place::Button | Place::Catch => Role::Button,
                 Place::Input(_) => Role::Field,
                 Place::Check(_) => Role::Check,
+                Place::Radio(_) => Role::Radio,
+                Place::Section(_) => Role::Row,
                 Place::List => Role::List,
             };
             let node = tree.put(at, &id, role, shown.label, area);
@@ -485,7 +504,12 @@ impl Window {
                         tree.typed = tree.nodes.len() - 1;
                     }
                 }
-                Place::Check(at) => {
+                Place::Section(at) => {
+                    let (_, now, count) = sections.unwrap_or_default();
+                    node.states |= is::SELECTABLE | on(now == at, is::SELECTED);
+                    node.place = Some((at as u32 + 1, count));
+                }
+                Place::Check(at) | Place::Radio(at) => {
                     let is_on = form.is_some_and(|form| form.checks[at].is_on);
                     node.states |= is::CHECKABLE | on(is_on, is::CHECKED);
                 }

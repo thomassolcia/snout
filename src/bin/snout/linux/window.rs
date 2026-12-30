@@ -10,6 +10,7 @@ mod many;
 mod menus;
 mod mouse;
 mod naming;
+mod options;
 pub mod pane;
 mod pull;
 mod shortcuts;
@@ -1054,6 +1055,7 @@ impl Window {
                 self.show_panel(Panel::help(star.map(Stroke::short)));
             }
             Command::Shortcuts => self.show_shortcuts(),
+            Command::Options => self.show_options(),
             Command::About => self.show_panel(Panel::about()),
             Command::NewWindow => actions::another(&self.post),
             Command::Exit => self.is_over = true,
@@ -1173,6 +1175,7 @@ impl Window {
             News::Top(is_on) => {
                 self.is_on_top = Some(is_on);
                 self.settings.is_on_top = is_on;
+                self.fill_options();
             }
             News::Close => {
                 self.end_naming(true);

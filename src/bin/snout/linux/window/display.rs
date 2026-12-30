@@ -13,6 +13,7 @@ impl Window {
         self.follow_tastes();
         self.strokes = Strokes::load(&self.home).unwrap_or_default();
         self.theme = Theme::read(&self.home);
+        self.fill_options();
     }
 
     /// Relê os gostos e acerta a janela com os que mudaram.

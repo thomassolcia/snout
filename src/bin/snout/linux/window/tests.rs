@@ -13,6 +13,7 @@ mod heard;
 mod inside;
 mod latest;
 mod naming;
+mod options;
 mod pane;
 mod pull;
 mod shortcuts;

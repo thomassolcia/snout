@@ -101,7 +101,6 @@ impl Window {
             return self.show_without(None, None);
         }
         // Uma que se abriu por cima de outra devolve o lugar a ela.
-        self.panel = self.under.pop();
-        self.place();
+        self.back();
     }
 }

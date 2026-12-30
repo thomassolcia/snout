@@ -59,8 +59,8 @@ impl Window {
         }
         let mut template = Input::new(t.rename_name, t.rename_pieces[0].1.to_owned());
         template.side = Some((t.rename_insert, Answer::Pick));
-        let check = |label| Check {
-            label,
+        let check = |label: &str| Check {
+            label: label.to_owned(),
             is_on: false,
         };
         self.show_form(Form {

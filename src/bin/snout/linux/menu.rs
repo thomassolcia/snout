@@ -93,6 +93,7 @@ pub enum Command {
     FullScreen,
     Search,
     Help,
+    Options,
     /// A tela que troca as teclas.
     Shortcuts,
     About,
@@ -165,6 +166,8 @@ const FILE: &[Entry] = &[
     Line,
     Item(Halt),
     Item(NewWindow),
+    Line,
+    Item(Options),
     Item(Exit),
 ];
 const EDIT: &[Entry] = &[
@@ -387,7 +390,7 @@ pub fn limit(t: &Text, what: What, at: usize) -> (&'static str, &'static str) {
     }
 }
 
-fn label(t: &Text, command: Command) -> &'static str {
+pub fn label(t: &Text, command: Command) -> &'static str {
     match command {
         Act(action) => match action {
             Action::Open => t.open,
@@ -436,6 +439,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         FullScreen => t.full_screen,
         Search => t.go_search,
         Help => t.help,
+        Options => t.options,
         Shortcuts => t.shortcuts,
         About => t.about,
         NewWindow => t.another_window,
@@ -582,6 +586,7 @@ fn symbol(command: Command) -> u16 {
         FullScreen => sign::FULL_SCREEN,
         Search => LENS,
         Help => sign::HELP,
+        Options => sign::OPTIONS,
         Shortcuts => sign::KEYBOARD,
         About => sign::ABOUT,
         NewWindow => sign::NEW_WINDOW,

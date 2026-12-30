@@ -106,6 +106,7 @@ impl Window {
             Purpose::Latest { .. } => self.ask_latest(),
             Purpose::Without(_) => {}
             Purpose::Shortcuts(_) => self.find_shortcuts(),
+            Purpose::Options(_) => self.fill_options(),
             Purpose::Dates { before, .. } => {
                 let now = [form.text(0), form.text(1)];
                 let wanted = dates::wanted(now, before);
@@ -127,6 +128,7 @@ impl Window {
             return;
         };
         match answer {
+            Answer::Toggle(at) if form.sheets().is_some() => self.toggle_option(at),
             Answer::Toggle(at) => {
                 if let Some(check) = form.checks.get_mut(at) {
                     check.is_on = !check.is_on;
@@ -177,7 +179,10 @@ impl Window {
                     actions::open_with(&all[at], &path, &self.post);
                 }
             }
-            Purpose::Without(_) | Purpose::Latest { .. } | Purpose::Shortcuts(_) => {}
+            Purpose::Without(_)
+            | Purpose::Latest { .. }
+            | Purpose::Shortcuts(_)
+            | Purpose::Options(_) => {}
             Purpose::Many { rows, .. } => {
                 let names = form.list.items.into_iter().map(|item| item.more);
                 names::start(rows, names.collect(), &self.post);
@@ -195,6 +200,10 @@ impl Window {
         let is_latest = self.is_latest();
         if is_latest && self.key_in_latest(key) {
             return true;
+        }
+        if self.panel.as_ref().is_some_and(Panel::is_options) {
+            // O resto é como num aviso: o Tab anda, e o Enter e o espaço apertam.
+            return self.key_in_options(key);
         }
         let page = self.panel.as_ref().and_then(Panel::as_form);
         let Some(page) = page.map(|form| form.list.room as isize) else {
@@ -491,7 +500,7 @@ impl Window {
         match reply {
             Reply::Clash(job, names) => {
                 let words = actions::clash(&names, &job.to);
-                self.show_panel(Panel::clash(words, &job));
+                self.nest(Panel::clash(words, &job));
             }
             Reply::Done(out) => self.tell_carried(&out),
         }

@@ -28,7 +28,7 @@ fn named(line: &str, combo: Combo) -> String {
 }
 
 impl Window {
-    fn combo(&self) -> Option<Combo> {
+    pub(super) fn combo(&self) -> Option<Combo> {
         Outside::load(&self.home).combo
     }
 
@@ -93,6 +93,7 @@ impl Window {
     pub(super) fn swapped(&mut self, swap: Swap, report: Report) {
         let t = text();
         self.is_dirty = true;
+        self.fill_options();
         match swap {
             Swap::Icon(true) if report.icon != Outcome::Done => {
                 self.tell(t.icon_title, t.icon_lost)
