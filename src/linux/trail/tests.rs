@@ -33,6 +33,8 @@ pub struct World {
     pub silent: Vec<Vec<u8>>,
     /// Pastas que ficam de fora da busca.
     closed: Vec<Key>,
+    /// Para este disco `a` e `A` são o mesmo nome, como num pendrive. O aviso traz o nome como foi digitado, e não como está escrito.
+    pub is_loose: bool,
     pub is_lost: bool,
 }
 
@@ -49,6 +51,7 @@ impl World {
             turned: Vec::new(),
             silent: Vec::new(),
             closed: vec![1],
+            is_loose: false,
             is_lost: false,
         };
         world.make(ROOT, "", true);
@@ -88,9 +91,20 @@ impl World {
     }
 
     fn touch(&mut self, folder: Key, name: &str, is_other: bool) {
-        let name = name.as_bytes().to_vec();
+        let name = self.typed(name).into_bytes();
         let spot = Spot { folder, name };
         self.note(Note::Touched { spot, is_other });
+    }
+
+    /// Como alguém digitou este nome.
+    fn typed(&mut self, name: &str) -> String {
+        if !self.is_loose || name.len() != 1 || self.random(3) > 0 {
+            name.to_owned()
+        } else if name.chars().all(char::is_uppercase) {
+            name.to_lowercase()
+        } else {
+            name.to_uppercase()
+        }
     }
 
     pub fn make(&mut self, parent: Key, name: &str, is_dir: bool) -> Key {
@@ -125,7 +139,9 @@ impl World {
 
     fn child(&self, folder: Key, name: &[u8]) -> Option<Key> {
         let is_it = |(at, node): &(&Key, &Node)| {
-            **at != ROOT && node.parent == folder && node.name.as_bytes() == name
+            let is_named = node.name.as_bytes() == name
+                || self.is_loose && node.name.as_bytes().eq_ignore_ascii_case(name);
+            **at != ROOT && node.parent == folder && is_named
         };
         self.nodes.iter().find(is_it).map(|(at, _)| *at)
     }
@@ -177,7 +193,11 @@ impl World {
 
     pub fn change(&mut self) {
         self.tick();
-        let names = ["a", "b", "c", "d:1", "é"];
+        let names = if self.is_loose {
+            ["a", "A", "b", "B", "é"]
+        } else {
+            ["a", "b", "c", "d:1", "é"]
+        };
         let name = names[self.random(names.len())];
         let folder = self.pick(true).unwrap();
         let taken = self.child(folder, name.as_bytes());
@@ -220,18 +240,22 @@ impl World {
         if taken == Some(at) || self.is_within(folder, at) {
             return;
         }
+        let mut kept = name.to_owned();
         if let Some(taken) = taken {
             // Só um arquivo passa por cima de um arquivo, e uma pasta por cima de uma vazia.
             let is_same = self.nodes[&taken].fact.is_dir == self.nodes[&at].fact.is_dir;
             if taken <= 1 || !is_same || !self.children(taken).is_empty() {
                 return;
             }
-            self.nodes.remove(&taken);
+            // Quem passa por cima fica com o nome como já estava escrito.
+            kept = self.nodes.remove(&taken).unwrap().name;
         }
         let node = self.nodes.get_mut(&at).unwrap();
+        let folder_before = std::mem::replace(&mut node.parent, folder);
+        let before = std::mem::replace(&mut node.name, kept);
         let from = Spot {
-            folder: std::mem::replace(&mut node.parent, folder),
-            name: std::mem::replace(&mut node.name, name.to_owned()).into_bytes(),
+            folder: folder_before,
+            name: self.typed(&before).into_bytes(),
         };
         let to = Spot {
             folder,
@@ -303,7 +327,11 @@ impl World {
 impl Disk for World {
     fn path(&mut self, folder: Key) -> Option<Vec<u8>> {
         self.stir();
-        let path = self.path_of(folder)?;
+        let mut path = self.path_of(folder)?;
+        if self.is_loose && (self.clock as usize + folder).is_multiple_of(3) {
+            // Alguém chegou à pasta escrevendo o caminho de outro jeito, e o sistema guardou assim.
+            path = path.replace("a", "A").replace("forA", OUTSIDE);
+        }
         Some(if path.is_empty() {
             vec![BYTE]
         } else {
@@ -334,6 +362,17 @@ impl Disk for World {
             }
         }
         Ok((self.nodes[&folder].fact, out))
+    }
+
+    fn spelled(&mut self, path: &[u8]) -> io::Result<Option<(Fact, HashSet<Vec<u8>>)>> {
+        if !self.is_loose {
+            return Ok(None);
+        }
+        let (own, read) = self.list(path)?;
+        Ok(Some((
+            own,
+            read.items().map(|item| item.name.to_vec()).collect(),
+        )))
     }
 
     fn is_left_out(&self, path: &[u8]) -> bool {
@@ -536,6 +575,7 @@ fn catalogo_acompanha_os_avisos() {
     });
     for seed in seeds {
         let mut world = World::new(seed);
+        world.is_loose = seed % 4 == 3;
         for _ in 0..30 {
             world.change();
         }
@@ -587,6 +627,32 @@ fn found(catalog: &Catalog, path: &str) -> Option<u32> {
     let hits = catalog.search(&Query::parse(""));
     let mut items = hits.page(0..usize::MAX).into_iter();
     items.find(|item| catalog.path(*item) == path.as_bytes())
+}
+
+/// Num pendrive em FAT, trocar `foto` por `Foto` deixava os dois na busca, porque o disco responde que ainda há um `foto`.
+#[test]
+fn disco_que_nao_separa_maiusculas_nao_deixa_nome_repetido() {
+    let mut world = World::new(7);
+    world.is_loose = true;
+    let photo = world.make(ROOT, "foto", false);
+    let folder = world.make(ROOT, "pasta", true);
+    world.make(folder, "b", false);
+    let mut service = Service::new(&mut world);
+    world.rename(photo, ROOT, "meio", None);
+    world.rename(photo, ROOT, "Foto", None);
+    service.finish(&mut world, "troca de maiúsculas");
+    // Quem apaga pelo terminal pode ter digitado de outro jeito.
+    let spot = Spot {
+        folder: ROOT,
+        name: b"FOTO".to_vec(),
+    };
+    world.delete(photo);
+    world.notes = vec![Note::Touched {
+        spot,
+        is_other: true,
+    }];
+    service.finish(&mut world, "apagado com outro nome");
+    assert_eq!(found(service.catalog(), "/Foto"), None);
 }
 
 /// Ler de novo uma pasta enorme a cada troca de nome pesaria no disco e perderia o que está escolhido na janela.

@@ -322,4 +322,15 @@ impl View<'_> {
             self.parent.get(*item) as usize == folder && self.folder_number(*item) != Some(folder)
         })
     }
+
+    /// Quem está nesta pasta com um nome que só difere deste nas maiúsculas e nos acentos.
+    pub fn alike(&self, folder: usize, name: &[u8]) -> impl Iterator<Item = usize> {
+        let items = self
+            .names
+            .alike(name)
+            .flat_map(|name| self.items_named(name));
+        items.filter(move |item| {
+            self.parent.get(*item) as usize == folder && self.folder_number(*item) != Some(folder)
+        })
+    }
 }
