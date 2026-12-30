@@ -49,6 +49,9 @@ pub const EMPTY: i32 = 64;
 pub const BADGE: i32 = 80;
 /// O que cobre a janela atrás de um aviso desenhado nela, de 0 a 255.
 pub const VEIL: u32 = 150;
+/// O recheio do retângulo que se arrasta na lista, de 0 a 255, e quanto o mouse anda antes de um clique virar arraste.
+pub const GLASS: u32 = 48;
+pub const SLACK: i32 = 5;
 /// Quando a moldura da janela é nossa: a altura dela, a largura de cada botão e a borda que se puxa.
 pub const TITLE_BAR: i32 = 36;
 pub const TITLE_BUTTON: i32 = 46;

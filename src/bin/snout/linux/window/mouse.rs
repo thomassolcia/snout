@@ -128,6 +128,7 @@ impl Window {
                     self.wrote();
                 }
             }
+            Spot::Row(_) | Spot::Blank => self.pull(),
             _ => {}
         }
         self.look();
@@ -159,7 +160,12 @@ impl Window {
                 | Spot::Page
                 | Spot::Rail
         ) || self.is_pulling();
-        let spot = if is_held { self.pressed } else { self.spot() };
+        // Embaixo do retângulo nada se acende.
+        let spot = match self.is_framing() {
+            true => Spot::Blank,
+            false if is_held => self.pressed,
+            false => self.spot(),
+        };
         self.is_dirty |= std::mem::replace(&mut self.hover, spot) != spot;
         // Com um menu da barra aberto, passar por outro título troca de menu.
         if let (Source::Bar(open), Spot::Bar(at)) = (self.source, spot)
@@ -331,13 +337,11 @@ impl Window {
                     self.pressed = Spot::Nothing;
                     return self.act(Action::Open);
                 }
-                self.choice.click(at, self.held);
-                self.settle();
+                self.take_row(at);
             }
             Spot::Blank => {
                 self.focus = Focus::List;
-                self.choice.none();
-                self.settle();
+                self.take_blank();
             }
             Spot::Track => {
                 if let Some(thumb) = self.thumb() {
@@ -432,6 +436,7 @@ impl Window {
         if self.held_column().is_some() {
             self.freeze();
         }
+        self.drop_pull();
         let pressed = std::mem::take(&mut self.pressed);
         self.is_dirty = true;
         if let Some(layer) = self.over.filter(|layer| *layer > 0) {
@@ -579,6 +584,7 @@ impl Window {
             let step = row.max(self.places.flow.high / 3);
             self.top += f64::from(lines * step as f32);
             self.hold();
+            self.stretch();
         }
         self.is_dirty = true;
         self.look();

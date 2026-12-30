@@ -112,6 +112,7 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
         Wish::Open(from, side, size) => screen.open(from, side, size),
         Wish::Close(left) => screen.close(left),
         Wish::Copy(clip) => screen.copy(clip),
+        Wish::Drag(clip, tag) => screen.drag(clip, tag),
         Wish::Paste => screen.paste(),
         Wish::Away(rows, is_forever) => trash::away(rows, is_forever, post),
         Wish::Carry(job, meter) => carry::start(job, meter, post),

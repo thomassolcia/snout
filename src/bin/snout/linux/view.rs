@@ -655,7 +655,7 @@ impl Window {
     }
 
     /// O lugar do texto numa coluna. O do nome começa mais para dentro, alinhado com o campo de busca.
-    fn cell(&self, column: usize, area: Area) -> Area {
+    pub fn cell(&self, column: usize, area: Area) -> Area {
         let (left, right) = (if column == NAME { MARGIN } else { SMALL }, SMALL);
         let left = self.px(left);
         Area::new(
@@ -700,6 +700,7 @@ impl Window {
             self.draw_empty(b);
         }
         self.draw_name_box(b);
+        self.draw_pull(b);
         b.canvas.clip = whole;
         for (thumb, spot) in [(self.thumb(), Spot::Track), (self.slider(), Spot::Slide)] {
             if let Some(thumb) = thumb {
@@ -713,7 +714,10 @@ impl Window {
     /// Se o contorno do teclado aparece neste item. Com um item só, a cor da linha já diz onde o teclado está. Com vários, ou com Ctrl e setas, não.
     pub fn is_pointed(&self, at: u32) -> bool {
         let choice = &self.choice.now;
-        choice.focus == Some(at) && self.has_focus(Focus::List) && choice.items.only() != Some(at)
+        choice.focus == Some(at)
+            && self.has_focus(Focus::List)
+            && choice.items.only() != Some(at)
+            && !self.is_framing()
     }
 
     fn draw_row(&self, b: &mut Brush, item: &Row, y: i32, is_chosen: bool) {

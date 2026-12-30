@@ -8,6 +8,7 @@ mod menus;
 mod mouse;
 mod naming;
 pub mod pane;
+mod pull;
 #[cfg(test)]
 pub mod tests;
 pub mod tree;
@@ -28,7 +29,7 @@ use super::panel::{Answer, Panel};
 use super::pictures::Pictures;
 use super::png::Picture;
 use super::popup::{Mark, Piece, Popup, Then, shown};
-use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, edge};
+use super::screen::{Button, Clip, Cursor, Deed, Layer, News, Post, Side, Tag, edge};
 use super::settings::{NORMAL, Settings, next_size};
 use super::view::{Places, caption};
 use super::wait::Called;
@@ -39,6 +40,7 @@ use forms::Carrying;
 use grid::Tip;
 use naming::Naming;
 use pane::Pane;
+use pull::Pull;
 use snout::calendar::{Calendar, Habits};
 use snout::client::{Client, Status, View};
 use snout::design::*;
@@ -84,6 +86,8 @@ pub enum Wish {
     Open(Area, Side, (i32, i32)),
     Close(usize),
     Copy(Clip),
+    /// Leva os arquivos com o mouse, e o desenho que vai junto.
+    Drag(Clip, Tag),
     Paste,
     /// Exclui, e o segundo diz se é de vez.
     Away(Vec<Row>, bool),
@@ -228,6 +232,8 @@ pub struct Window {
     /// Onde, dentro do que se arrasta, o mouse o pegou.
     grab: f32,
     click: Option<Click>,
+    /// O que se arrasta na lista, desde que o botão desceu.
+    pull: Option<Pull>,
     held: Held,
     repeat: Option<(u32, Instant)>,
     /// Até quando esperar que o ambiente ponha a janela na frente.
@@ -373,6 +379,7 @@ impl Window {
             cursor: None,
             grab: 0.0,
             click: None,
+            pull: None,
             held: Held::default(),
             repeat: None,
             rising: None,
@@ -425,6 +432,8 @@ impl Window {
         // O que pede para abrir os arquivos ainda não tem resposta aqui, e mostrar o resto como se fosse ela enganaria.
         let is_partial = self.parts.wants.is_some() || self.parts.unclear.is_some();
         self.serial = self.client.search_part(search, is_partial);
+        // A lista que está na tela já não é a resposta, e o que se arrasta nela não vale mais.
+        self.pull = None;
         self.is_dirty = true;
     }
 
@@ -523,6 +532,7 @@ impl Window {
             self.choice.forget();
             self.top = 0.0;
         } else if old.list != self.view.list {
+            self.pull.take_if(|pull| pull.has_places());
             let view = self.view.clone();
             if self.choice.follow(&view) {
                 self.settle();
@@ -1135,6 +1145,7 @@ impl Window {
             self.said.as_ref().map(|(_, at)| until(*at + SAID_FOR)),
             self.tip.and_then(|tip| tip.due()).map(until),
             self.pane.due().map(until),
+            self.pull.as_ref().and_then(Pull::due).map(until),
         ]
         .into_iter()
         .flatten()
@@ -1171,6 +1182,10 @@ impl Window {
         }
         if self.pane.due().is_some_and(|at| at <= now) {
             self.pane_is_late();
+        }
+        let roll = self.pull.as_ref().and_then(Pull::due);
+        if roll.is_some_and(|at| at <= now) {
+            self.roll_on();
         }
         if self
             .said
