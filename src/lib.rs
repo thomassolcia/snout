@@ -117,6 +117,7 @@ pub mod text;
 #[cfg(windows)]
 pub mod theme;
 mod tree;
+pub mod units;
 #[cfg(windows)]
 pub mod volume;
 #[cfg(windows)]

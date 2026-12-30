@@ -2,32 +2,13 @@
 
 use crate::calendar::{Habits, local_time};
 use crate::pipe::wide;
+use crate::units;
+pub use crate::units::{Units, list_in};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU8, Ordering};
 use windows_sys::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx, LOCALE_IFIRSTDAYOFWEEK,
     LOCALE_SDECIMAL, LOCALE_SLIST, LOCALE_SSHORTDATE, LOCALE_STHOUSAND, TIME_NOSECONDS,
 };
-
-/// Em que unidade a coluna do tamanho escreve. O rodapé, as dicas e os avisos ficam sempre na automática, porque ali o que importa é ler de relance.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Units {
-    Automatic,
-    Bytes,
-    Kilo,
-    Mega,
-}
-
-impl Units {
-    pub const ALL: [Self; 4] = [Self::Automatic, Self::Bytes, Self::Kilo, Self::Mega];
-}
-
-/// A que vale agora, a mesma para todas as janelas do processo.
-static LISTED: AtomicU8 = AtomicU8::new(0);
-
-pub fn list_in(units: Units) {
-    LISTED.store(units as u8, Ordering::Relaxed);
-}
 
 pub struct Local {
     /// Nulo quer dizer a região configurada, com os ajustes que a pessoa tiver feito nela.
@@ -119,10 +100,7 @@ impl Local {
 
     /// O tamanho como a coluna da lista o mostra.
     pub fn listed(&self, bytes: u64) -> String {
-        self.size_in(
-            bytes,
-            Units::ALL[LISTED.load(Ordering::Relaxed) as usize % Units::ALL.len()],
-        )
+        self.size_in(bytes, units::listed())
     }
 
     /// Um arquivo que não está vazio nunca aparece com zero, por menor que seja perto da unidade.
