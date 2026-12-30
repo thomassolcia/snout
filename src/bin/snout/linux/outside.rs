@@ -132,10 +132,12 @@ fn argument(text: &str) -> String {
     out + "\""
 }
 
+/// Com `TryExec`, quem removeu o Snout não ganha um erro ao entrar na sessão.
 fn start_text(program: &str) -> String {
+    let path = program.replace('\\', r"\\");
     let program = argument(program);
     format!(
-        "[Desktop Entry]\nType=Application\nName=Snout\nExec={program} {WAIT}\nNoDisplay=true\n"
+        "[Desktop Entry]\nType=Application\nName=Snout\nTryExec={path}\nExec={program} {WAIT}\nNoDisplay=true\n"
     )
 }
 
@@ -223,7 +225,7 @@ pub fn change(home: String, change: Swap, post: &Post) {
     static TURN: Mutex<()> = Mutex::new(());
     let post = post.clone();
     std::thread::spawn(move || {
-        let Ok(program) = std::env::current_exe() else {
+        let Some(program) = super::myself() else {
             return;
         };
         let program = program.to_string_lossy();
@@ -261,7 +263,7 @@ pub fn change(home: String, change: Swap, post: &Post) {
 /// Abre quem espera, para quem abriu o Snout sem ter ninguém esperando.
 pub fn wake() {
     std::thread::spawn(|| {
-        let program = std::env::current_exe().ok();
+        let program = super::myself();
         if let Some(mut child) =
             program.and_then(|program| start(&program.to_string_lossy(), false))
         {
@@ -353,6 +355,7 @@ mod tests {
     fn arquivo_de_inicio_aceita_qualquer_pasta() {
         let text = start_text(r#"/a b/50%/d"$\x"#);
         assert!(text.contains(&format!(r#"Exec="/a b/50%%/d\\"\\$\\\\x" {WAIT}"#)));
+        assert!(text.contains(r#"TryExec=/a b/50%/d"$\\x"#));
         assert!(text.starts_with("[Desktop Entry]\n") && text.ends_with('\n'));
     }
 }

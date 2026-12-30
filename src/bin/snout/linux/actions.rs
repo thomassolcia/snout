@@ -321,7 +321,7 @@ pub fn terminal(row: &Row, post: &Post) -> bool {
 
 /// Outra janela do Snout.
 pub fn another(post: &Post) {
-    if let Ok(program) = std::env::current_exe() {
+    if let Some(program) = super::myself() {
         _ = launch(Command::new(program), post, "Snout".to_owned());
     }
 }
