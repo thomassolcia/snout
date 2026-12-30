@@ -105,21 +105,38 @@ impl<'a> Canvas<'a> {
 
     pub fn outline(&mut self, area: Area, radius: f32, thick: f32, color: u32) {
         let edge = round(area, radius);
-        self.shape(area, color, |x, y| {
+        let line = |x, y| {
             let d = edge(x, y);
             d.max(-d - thick)
-        });
+        };
+        // O miolo não tem nada para pintar, e numa janela inteira são centenas de milhares de contas.
+        let near = radius.max(thick).ceil() as i32 + 1;
+        let (w, h) = (near.min(area.w), near.min(area.h));
+        let other = near.min(area.w - w);
+        let middle = (area.y + h, (area.h - h * 2).max(0));
+        for part in [
+            Area::new(area.x, area.y, area.w, h),
+            Area::new(area.x, middle.0, w, middle.1),
+            Area::new(area.right() - other, middle.0, other, middle.1),
+            Area::new(area.x, middle.0 + middle.1, area.w, area.h - h - middle.1),
+        ] {
+            self.shape(part, color, line);
+        }
     }
 
     /// Preenche uma figura feita de linhas fechadas. Cada ponto é dividido em quatro na altura, e na largura a conta é exata.
     pub fn figure(&mut self, lines: &[[(f32, f32); 2]], color: u32) {
         const PARTS: i32 = 4;
         let (mut top, mut end) = (f32::MAX, f32::MIN);
-        for (_, y) in lines.iter().flatten() {
+        let (mut left, mut right) = (f32::MAX, f32::MIN);
+        for (x, y) in lines.iter().flatten() {
             (top, end) = (top.min(*y), end.max(*y));
+            (left, right) = (left.min(*x), right.max(*x));
         }
+        let from = (left as i32).max(self.clip.x);
+        let across = from..(right.ceil() as i32).min(self.clip.right()).max(from);
         let rows = (top as i32).max(self.clip.y)..(end.ceil() as i32).min(self.clip.below());
-        let mut weights = vec![0f32; self.wide.max(0) as usize];
+        let mut weights = vec![0f32; across.len()];
         let mut cuts: Vec<(f32, i32)> = Vec::new();
         for row in rows {
             weights.fill(0.0);
@@ -137,12 +154,13 @@ impl<'a> Canvas<'a> {
                 for pair in cuts.windows(2) {
                     depth += pair[0].1;
                     if depth != 0 {
-                        cover(&mut weights, pair[0].0, pair[1].0, 1.0 / PARTS as f32);
+                        let (start, end) = (pair[0].0 - from as f32, pair[1].0 - from as f32);
+                        cover(&mut weights, start, end, 1.0 / PARTS as f32);
                     }
                 }
             }
-            for x in self.clip.x..self.clip.right() {
-                let weight = weights[x as usize].min(1.0) * 255.0;
+            for (x, weight) in across.clone().zip(&weights) {
+                let weight = weight.min(1.0) * 255.0;
                 self.dot(x, row, color, weight as u32);
             }
         }
@@ -221,6 +239,23 @@ mod tests {
         for (at, dot) in dots.iter().enumerate() {
             let (x, y) = (at as f32 % 40.0, (at / 40) as f32);
             assert_eq!(*dot != 0, clip.has(x.floor(), y), "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn contorno_e_o_mesmo_sem_a_conta_do_miolo() {
+        for (w, h) in [(38, 28), (5, 28), (38, 3), (12, 12)] {
+            for (radius, thick) in [(0.0, 1.0), (6.0, 1.0), (6.0, 2.0), (4.5, 1.5)] {
+                let area = Area::new(1, 1, w, h);
+                let (mut quick, mut whole) = (vec![0u32; 1200], vec![0u32; 1200]);
+                Canvas::new(&mut quick, 40, 30).outline(area, radius, thick, 0xFFFFFF);
+                let edge = round(area, radius);
+                Canvas::new(&mut whole, 40, 30).shape(area, 0xFFFFFF, |x, y| {
+                    let d = edge(x, y);
+                    d.max(-d - thick)
+                });
+                assert!(quick == whole, "{w} x {h}, {radius}, {thick}");
+            }
         }
     }
 
