@@ -6,7 +6,9 @@ use crate::bits::BitVecBuf;
 use crate::build::{parallel_sort, threads};
 use crate::catalog::Catalog;
 use crate::fold::{cmp_names, fold_into, folded, folded_with_places};
+use crate::kind::{Kind, extension};
 use memchr::memmem::Finder;
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// Termos separados por espaço, todos obrigatórios. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome.
@@ -14,6 +16,8 @@ use std::ops::Range;
 pub struct Query {
     names: Vec<Finder<'static>>,
     paths: Vec<PathTerm>,
+    /// Só os itens deste tipo.
+    kind: Option<Kind>,
 }
 
 /// Termo de caminho dividido nas barras. Para casar, a última parte precisa ser o começo de um nome, as do meio são pastas inteiras e a primeira é o final de uma pasta. Assim dá para decidir olhando um nome de cada vez, sem montar caminho nenhum.
@@ -85,8 +89,18 @@ impl Query {
         query
     }
 
+    pub fn only(mut self, kind: Option<Kind>) -> Self {
+        self.kind = kind;
+        self
+    }
+
     fn is_empty(&self) -> bool {
-        self.names.is_empty() && self.paths.is_empty()
+        self.names.is_empty() && self.paths.is_empty() && self.kind.is_none()
+    }
+
+    fn wants(&self, is_dir: bool, name: &[u8]) -> bool {
+        self.kind
+            .is_none_or(|kind| kind == Kind::of(is_dir, extension(name)))
     }
 
     /// Os trechos que os termos acharam em um item, para a janela grifar: primeiro os da pasta, depois os do nome. São posições em bytes, em ordem e sem sobreposição.
@@ -203,6 +217,45 @@ pub enum Order {
     Path,
     Size,
     Modified,
+    Extension,
+    Kind,
+}
+
+impl Order {
+    /// Cada uma na posição do seu número, que é o que vai pelo canal e fica guardado no registro.
+    pub const ALL: [Self; 6] = [
+        Self::Name,
+        Self::Path,
+        Self::Size,
+        Self::Modified,
+        Self::Extension,
+        Self::Kind,
+    ];
+}
+
+/// Um grupo para cada item: os do arquivo de índice pela posição, os recentes pelo lugar na lista deles.
+struct Groups {
+    count: usize,
+    base: Vec<u32>,
+    recent: Vec<u32>,
+}
+
+impl Groups {
+    fn of(&self, item: u32) -> usize {
+        match Catalog::as_recent(item) {
+            Some(at) => self.recent[at] as usize,
+            None => self.base[item as usize] as usize,
+        }
+    }
+}
+
+/// `None` quando nenhuma pasta foi achada, e aí nada pode estar dentro de uma.
+struct Covered(Option<Vec<bool>>);
+
+impl Covered {
+    fn has(&self, slot: usize) -> bool {
+        self.0.as_ref().is_some_and(|c| c[slot])
+    }
 }
 
 /// Resultado de uma busca, em ordem de nome.
@@ -365,9 +418,18 @@ impl Catalog {
                     if !query.names.iter().all(|f| f.find(name).is_some()) {
                         return;
                     }
+                    // O tipo sai do nome, e nele a única dúvida é se o item é uma pasta.
+                    let as_folder = query.wants(true, name);
+                    let as_file = query.wants(false, name);
+                    if !as_folder && !as_file {
+                        return;
+                    }
                     masks.clear();
                     masks.extend(query.paths.iter().map(|p| p.mask(name)));
                     for item in items {
+                        if as_folder != as_file && v.folder.get(item) != as_folder {
+                            continue;
+                        }
                         if masks.is_empty() || path_match(&masks, self.parent_slot(item as u32)) {
                             let word = item / 64 - first;
                             if found.len() <= word {
@@ -404,7 +466,8 @@ impl Catalog {
             .enumerate()
             .filter(|(i, r)| {
                 let name = folded(&r.name);
-                r.alive && query.names.iter().all(|f| f.find(&name).is_some()) && {
+                let is_named = query.names.iter().all(|f| f.find(&name).is_some());
+                r.alive && is_named && query.wants(r.is_dir, &name) && {
                     let masks: Vec<u64> = query.paths.iter().map(|p| p.mask(&name)).collect();
                     masks.is_empty() || path_match(&masks, self.parent_slot(Self::recent_ref(*i)))
                 }
@@ -471,8 +534,187 @@ impl Catalog {
                         .then_with(|| self.cmp_by_name(&places, *a, *b))
                 });
             }
+            Order::Extension | Order::Kind => {
+                let groups = self.groups(order);
+                // Os achados já vêm por nome. Distribuir cada um no seu grupo, sem trocar a ordem entre eles, sai mais barato que ordenar.
+                let mut next = vec![0; groups.count + 1];
+                for item in &out {
+                    next[groups.of(*item) + 1] += 1;
+                }
+                for i in 1..next.len() {
+                    next[i] += next[i - 1];
+                }
+                let mut sorted = vec![0; out.len()];
+                for item in &out {
+                    let at = &mut next[groups.of(*item)];
+                    sorted[*at] = *item;
+                    *at += 1;
+                }
+                out = sorted;
+            }
         }
         out
+    }
+
+    /// Em que grupo cada item fica na ordem por tipo ou por extensão. Pastas primeiro, e depois os arquivos sem extensão.
+    fn groups(&self, order: Order) -> Groups {
+        type Key = (u8, Box<[u8]>);
+        let v = self.view();
+        let folder = || -> Key { (0, Box::default()) };
+        let key = |name: &[u8]| -> Key {
+            let extension = extension(name);
+            let group = if order == Order::Kind {
+                1 + Kind::of(false, extension) as u8
+            } else {
+                1
+            };
+            (group, extension.into())
+        };
+        let pieces = self.in_parallel(|blocks| {
+            let mut keys = vec![folder()];
+            let mut known: HashMap<Key, u32> = HashMap::new();
+            let mut groups: Vec<u32> = Vec::new();
+            self.each_name(blocks, |name, items| {
+                let key = key(name);
+                let file = *known.entry(key).or_insert_with_key(|key| {
+                    keys.push(key.clone());
+                    keys.len() as u32 - 1
+                });
+                groups.extend(items.map(|i| if v.folder.get(i) { 0 } else { file }));
+            });
+            (keys, groups)
+        });
+        let recent: Vec<Key> = self
+            .recent
+            .iter()
+            .map(|r| {
+                if r.is_dir {
+                    folder()
+                } else {
+                    key(&folded(&r.name))
+                }
+            })
+            .collect();
+        let mut all: Vec<&Key> = pieces.iter().flat_map(|p| &p.0).chain(&recent).collect();
+        all.sort_unstable();
+        all.dedup();
+        let place = |key: &Key| all.partition_point(|k| *k < key) as u32;
+        let mut base = Vec::with_capacity(v.items);
+        for (keys, groups) in &pieces {
+            let places: Vec<u32> = keys.iter().map(place).collect();
+            base.extend(groups.iter().map(|g| places[*g as usize]));
+        }
+        Groups {
+            count: all.len(),
+            recent: recent.iter().map(place).collect(),
+            base,
+        }
+    }
+
+    /// Quanto os achados ocupam. O que está dentro de uma pasta também achada já entrou no tamanho dela e não conta de novo.
+    pub fn space(&self, hits: &Hits) -> u64 {
+        let v = self.view();
+        let base = hits.base.view();
+        let roots = || v.volumes.iter().map(|r| v.folder_item(r.root as usize));
+        if roots().all(|item| base.get(item)) {
+            return roots().map(|item| self.data(item as u32).0).sum();
+        }
+        let covered = self.covered(hits);
+        let counts = |item: u32| {
+            let up = self.parent_slot(item);
+            !covered.has(up) || self.is_root(item)
+        };
+        let words = base.words;
+        let size = words.len().div_ceil(threads()).max(1024);
+        let sum = |first: usize, words: &[u64]| -> u64 {
+            let mut total = 0;
+            for (i, word) in words.iter().enumerate() {
+                let mut left = *word;
+                while left != 0 {
+                    let item = ((first + i) * 64) as u32 + left.trailing_zeros();
+                    if counts(item) {
+                        total += self.data(item).0;
+                    }
+                    left &= left - 1;
+                }
+            }
+            total
+        };
+        let in_base: u64 = if words.len() <= size {
+            sum(0, words)
+        } else {
+            std::thread::scope(|s| {
+                let sum = &sum;
+                let workers: Vec<_> = words
+                    .chunks(size)
+                    .enumerate()
+                    .map(|(i, part)| s.spawn(move || sum(i * size, part)))
+                    .collect();
+                workers.into_iter().map(|w| w.join().unwrap()).sum()
+            })
+        };
+        let recent = hits.recent.iter().map(|r| r.1).filter(|i| counts(*i));
+        in_base + recent.map(|item| self.data(item).0).sum::<u64>()
+    }
+
+    fn is_root(&self, item: u32) -> bool {
+        let v = self.view();
+        let mut roots = v.volumes.iter().map(|r| v.folder_item(r.root as usize));
+        roots.any(|root| root as u32 == item)
+    }
+
+    /// As pastas achadas e tudo o que há dentro delas, na numeração única de pastas.
+    fn covered(&self, hits: &Hits) -> Covered {
+        const UNKNOWN: u8 = 0;
+        const OUT: u8 = 1;
+        const IN: u8 = 2;
+        let v = self.view();
+        let base = hits.base.view();
+        let slots = v.folders + self.recent.len();
+        let mut state = vec![UNKNOWN; slots];
+        let mut up = Vec::with_capacity(slots);
+        let mut any = false;
+        let mut item = v.folder.next_one(0, v.items);
+        while item < v.items {
+            if base.get(item) {
+                state[up.len()] = IN;
+                any = true;
+            }
+            up.push(self.parent_slot(item as u32) as u32);
+            item = v.folder.next_one(item + 1, v.items);
+        }
+        for (i, r) in self.recent.iter().enumerate() {
+            let is_folder = r.alive && r.is_dir;
+            up.push(if is_folder {
+                self.parent_slot(Self::recent_ref(i)) as u32
+            } else {
+                (v.folders + i) as u32
+            });
+        }
+        for at in hits.recent.iter().filter_map(|r| Self::as_recent(r.1)) {
+            if self.recent[at].is_dir {
+                state[v.folders + at] = IN;
+                any = true;
+            }
+        }
+        if !any {
+            return Covered(None);
+        }
+        let mut climb = Vec::new();
+        for start in 0..slots {
+            let mut slot = start;
+            while state[slot] == UNKNOWN {
+                climb.push(slot);
+                let next = up[slot] as usize;
+                if next == slot {
+                    break;
+                }
+                slot = next;
+            }
+            let found = if state[slot] == IN { IN } else { OUT };
+            climb.drain(..).for_each(|slot| state[slot] = found);
+        }
+        Covered(Some(state.into_iter().map(|s| s == IN).collect()))
     }
 
     fn recent_places(&self) -> Vec<u32> {

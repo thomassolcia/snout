@@ -10,14 +10,15 @@ use crate::journal::{
     Change, DATA_EXTEND, FILE_CREATE, FILE_DELETE, HARD_LINK_CHANGE, RENAME_NEW_NAME,
     RENAME_OLD_NAME,
 };
+use crate::kind::{Kind, extension};
 use crate::mft::fake;
 #[cfg(windows)]
 use crate::protocol::{Ask, MAX_REPLY, Reply, Request, Search, read_message, write_message};
 use crate::scan::Scanner;
-use crate::search::{Order, Query};
+use crate::search::{Hits, Order, Query};
 use crate::server::{Engine, Source};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as Atomic};
@@ -448,7 +449,10 @@ impl Disk {
 fn temp_index() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Atomic::Relaxed);
-    std::env::temp_dir().join(format!("snout-teste-{}-{n}.snout", std::process::id()))
+    let path = std::env::temp_dir().join(format!("snout-teste-{}-{n}.snout", std::process::id()));
+    // O Windows reaproveita os números de processo, e uma rodada que falhou não apaga o que criou.
+    _ = std::fs::remove_file(&path);
+    path
 }
 
 fn row(catalog: &Catalog, item: u32) -> Row {
@@ -473,6 +477,34 @@ fn cmp_folders(a: &[&str], b: &[&str]) -> Ordering {
         .into_iter()
         .find(|o| o.is_ne())
         .unwrap_or(a.len().cmp(&b.len()))
+}
+
+/// O espaço dos achados do jeito demorado: sobe pasta por pasta e pula o item se alguma delas também foi achada.
+fn space_by_hand(catalog: &Catalog, hits: &Hits) -> u64 {
+    let items = hits.page(0..hits.len());
+    let found: HashSet<u32> = items.iter().copied().collect();
+    let is_inside = |mut item: u32| loop {
+        let up = catalog.parent(item);
+        if up == item {
+            return false;
+        }
+        if found.contains(&up) {
+            return true;
+        }
+        item = up;
+    };
+    let alone = items.iter().filter(|item| !is_inside(**item));
+    alone.map(|item| catalog.data(*item).0).sum()
+}
+
+/// Tipo e extensão de uma linha, que é por onde as duas ordens de grupo começam.
+fn group(row: &Row) -> (Kind, Vec<u8>) {
+    let name = folded(split(&row.0).1.as_bytes());
+    if row.1 {
+        return (Kind::Folder, Vec::new());
+    }
+    let extension = extension(&name).to_vec();
+    (Kind::of(false, &extension), extension)
 }
 
 fn check(catalog: &Catalog, disks: &[Disk], context: &str) {
@@ -536,7 +568,27 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) {
         };
         let wanted: Vec<&Row> = expected.iter().filter(matches).collect();
         assert_eq!(hits.len(), wanted.len(), "{context}, busca {text}");
-        for order in [Order::Name, Order::Path, Order::Size, Order::Modified] {
+        assert_eq!(
+            catalog.space(&hits),
+            space_by_hand(catalog, &hits),
+            "{context}, espaço de {text}"
+        );
+        for kind in Kind::ALL {
+            let hits = catalog.search(&Query::parse(text).only(Some(kind)));
+            let mut found: Vec<Row> = hits
+                .page(0..hits.len())
+                .into_iter()
+                .map(|i| row(catalog, i))
+                .collect();
+            found.sort();
+            let wanted = wanted.iter().filter(|r| group(r).0 == kind);
+            assert!(
+                found.iter().eq(wanted.copied()),
+                "{context}, busca {text}, tipo {kind:?}"
+            );
+            assert_eq!(catalog.space(&hits), space_by_hand(catalog, &hits));
+        }
+        for order in Order::ALL {
             let rows: Vec<Row> = catalog
                 .sorted(&hits, order)
                 .into_iter()
@@ -544,13 +596,17 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) {
                 .collect();
             let in_order = rows.is_sorted_by(|a, b| {
                 let (left, right) = (split(&a.0), split(&b.0));
+                let by_name = || cmp_names(left.1.as_bytes(), right.1.as_bytes());
                 match order {
-                    Order::Name => cmp_names(left.1.as_bytes(), right.1.as_bytes()).is_le(),
-                    Order::Path => cmp_folders(&left.0, &right.0)
-                        .then_with(|| cmp_names(left.1.as_bytes(), right.1.as_bytes()))
-                        .is_le(),
+                    Order::Name => by_name().is_le(),
+                    Order::Path => cmp_folders(&left.0, &right.0).then_with(by_name).is_le(),
                     Order::Size => a.2 <= b.2,
                     Order::Modified => a.3 <= b.3,
+                    Order::Extension => {
+                        let key = |r: &Row| (!r.1, group(r).1);
+                        key(a).cmp(&key(b)).then_with(by_name).is_le()
+                    }
+                    Order::Kind => group(a).cmp(&group(b)).then_with(by_name).is_le(),
                 }
             });
             assert!(
@@ -696,6 +752,21 @@ fn busca_dividida_entre_threads() {
             })
         });
         assert_eq!(hits.len(), expected.count(), "{text}");
+        assert_eq!(
+            catalog.space(&hits),
+            space_by_hand(&catalog, &hits),
+            "{text}"
+        );
+        for kind in Kind::ALL {
+            let some = catalog.search(&Query::parse(text).only(Some(kind)));
+            let all = hits.page(0..hits.len()).into_iter();
+            let wanted = all.filter(|i| group(&row(&catalog, *i)).0 == kind);
+            assert!(wanted.eq(some.page(0..some.len())), "{text}, {kind:?}");
+            assert_eq!(catalog.space(&some), space_by_hand(&catalog, &some));
+        }
+        let by_kind = catalog.sorted(&hits, Order::Kind);
+        assert_eq!(by_kind.len(), hits.len());
+        assert!(by_kind.is_sorted_by_key(|i| group(&row(&catalog, *i))));
         let by_size = catalog.sorted(&hits, Order::Size);
         assert!(by_size.is_sorted_by_key(|i| catalog.data(*i).0));
         let by_path = catalog.sorted(&hits, Order::Path);
@@ -823,6 +894,7 @@ impl Window {
             text: text.into(),
             order,
             descending,
+            ..Default::default()
         };
         self.all(Ask::Search(search))
     }
@@ -832,7 +904,10 @@ impl Window {
         let mut out = Vec::new();
         let mut reply = self.ask(ask, 0, 7);
         loop {
-            let Reply::Results { total, first, rows } = reply else {
+            let Reply::Results {
+                total, first, rows, ..
+            } = reply
+            else {
                 panic!("esperava resultados e veio {reply:?}");
             };
             assert_eq!(first as usize, out.len());
@@ -884,7 +959,7 @@ fn janela_ve_o_disco_pelo_servico() {
         assert_eq!(found, disks.rows());
         assert_eq!(window.ask(Ask::Refresh, 0, 7), Reply::Same);
 
-        for order in [Order::Name, Order::Path, Order::Size, Order::Modified] {
+        for order in Order::ALL {
             let up = window.search("a", order, false);
             let mut down = window.search("a", order, true);
             down.reverse();
@@ -892,7 +967,25 @@ fn janela_ve_o_disco_pelo_servico() {
             assert!(up.len() > 7, "a busca precisa passar de uma página");
         }
 
+        // O tipo e o espaço ocupado atravessam o canal.
+        let pictures = Ask::Search(Search {
+            kind: Some(Kind::Picture),
+            ..Default::default()
+        });
+        let Reply::Results { total, space, .. } = window.ask(pictures, 0, 7) else {
+            panic!("esperava resultados");
+        };
+        let rows = disks.rows();
+        let wanted: Vec<u64> = rows
+            .iter()
+            .filter(|r| group(r).0 == Kind::Picture)
+            .map(|r| r.2)
+            .collect();
+        assert!(total > 0);
+        assert_eq!((total as usize, space), (wanted.len(), wanted.iter().sum()));
+
         // Uma janela não mexe na busca da outra.
+        window.search("a", Order::Modified, false);
         let mut other = open();
         let only_c = other.search("c:", Order::Name, false);
         assert!(only_c.iter().all(|r| r.0.starts_with("C:")));
@@ -1042,8 +1135,7 @@ fn janela_aguenta_o_servico_cair_e_voltar() {
         wait(&client, "ocupado", |v| v.status == Status::Busy);
         let serial = client.search(Search {
             text: "a".into(),
-            order: Order::Name,
-            descending: false,
+            ..Default::default()
         });
         let view = wait(&client, "resultado", |v| {
             v.status == Status::Ready && v.serial == serial

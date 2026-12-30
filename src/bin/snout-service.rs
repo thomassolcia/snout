@@ -192,28 +192,13 @@ mod cli {
     }
 
     fn print_memory() {
-        use windows_sys::Win32::System::ProcessStatus::{
-            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
-        };
-        use windows_sys::Win32::System::Threading::GetCurrentProcess;
-        let mut info = PROCESS_MEMORY_COUNTERS_EX::default();
-        let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-        // SAFETY: a versão estendida começa com os mesmos campos, e `cb` informa o tamanho dela.
-        let ok = unsafe {
-            GetProcessMemoryInfo(
-                GetCurrentProcess(),
-                (&raw mut info).cast::<PROCESS_MEMORY_COUNTERS>(),
-                size,
-            )
-        };
-        if ok != 0 {
-            let mb = |n: usize| n as f64 / 1e6;
-            println!(
-                "memory: {:.1} MB private, {:.1} MB in use, private peak {:.1} MB",
-                mb(info.PrivateUsage),
-                mb(info.WorkingSetSize),
-                mb(info.PeakPagefileUsage),
-            );
-        }
+        let info = snout::memory::usage();
+        let mb = |n: usize| n as f64 / 1e6;
+        println!(
+            "memory: {:.1} MB private, {:.1} MB in use, private peak {:.1} MB",
+            mb(info.PrivateUsage),
+            mb(info.WorkingSetSize),
+            mb(info.PeakPagefileUsage),
+        );
     }
 }

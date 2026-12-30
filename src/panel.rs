@@ -1,4 +1,4 @@
-//! A janelinha do instalador e do desinstalador: um ícone, um título, um texto e até dois botões.
+//! A janelinha do instalador, do desinstalador e da ajuda: um ícone, um título, um texto e até dois botões.
 //!
 //! Quem usa pergunta e espera a resposta, como numa caixa de mensagem. A janela é a mesma do começo ao fim e só troca de conteúdo.
 
@@ -11,11 +11,14 @@ use crate::theme::Palette;
 use std::cell::Cell;
 use std::io;
 use std::sync::mpsc::{TryRecvError, channel};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, RECT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontIndirectW, DC_BRUSH, DeleteObject, EndPaint, GetDC, GetStockObject, HDC,
-    HFONT, InvalidateRect, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow,
-    ReleaseDC, SelectObject, SetBkColor, SetDCBrushColor, SetTextColor,
+    BeginPaint, CreateFontIndirectW, DC_BRUSH, DT_CALCRECT, DT_NOPREFIX, DT_WORDBREAK,
+    DeleteObject, DrawTextW, EndPaint, GetDC, GetStockObject, HDC, HFONT, InvalidateRect,
+    PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, ReleaseDC, SelectObject,
+    SetBkColor, SetDCBrushColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::SS_NOPREFIX;
@@ -63,6 +66,10 @@ pub enum Choice {
 
 struct State {
     window: HWND,
+    /// A janela que espera esta fechar, ou nulo.
+    owner: HWND,
+    /// Altura em pixels de uma tela a 100%. Cresce se o texto precisar.
+    tall: Cell<i32>,
     title: HWND,
     body: HWND,
     buttons: [HWND; 2],
@@ -93,6 +100,15 @@ fn explain(error: &io::Error) -> String {
 
 impl Panel {
     pub fn open() -> io::Result<Self> {
+        Self::open_over(std::ptr::null_mut())
+    }
+
+    /// Abre no meio de outra janela, que não responde enquanto esta existir.
+    #[expect(
+        clippy::not_unsafe_ptr_arg_deref,
+        reason = "HWND é só o número de uma janela, e o Windows recusa um que não exista"
+    )]
+    pub fn open_over(owner: HWND) -> io::Result<Self> {
         // SAFETY: chamadas comuns da interface do Windows, todas nesta thread. Os textos de `w!` são constantes.
         unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
@@ -106,7 +122,10 @@ impl Panel {
                 ..Default::default()
             };
             if RegisterClassExW(&class) == 0 {
-                return Err(io::Error::last_os_error());
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() != Some(ERROR_CLASS_ALREADY_EXISTS as i32) {
+                    return Err(error);
+                }
             }
             let create = |class, title, style, parent, id: isize| {
                 CreateWindowExW(
@@ -124,7 +143,12 @@ impl Panel {
                     std::ptr::null(),
                 )
             };
-            let window = create(CLASS, w!("Snout"), STYLE, std::ptr::null_mut(), 0);
+            let style = if owner.is_null() {
+                STYLE
+            } else {
+                STYLE & !WS_MINIMIZEBOX
+            };
+            let window = create(CLASS, w!("Snout"), style, owner, 0);
             if window.is_null() {
                 return Err(io::Error::last_os_error());
             }
@@ -133,6 +157,8 @@ impl Panel {
             let button = BS_OWNERDRAW as u32 | WS_TABSTOP;
             let state = Box::leak(Box::new(State {
                 window,
+                owner,
+                tall: Cell::new(HEIGHT),
                 title: child(w!("STATIC"), WS_VISIBLE | SS_NOPREFIX, 0),
                 body: child(w!("STATIC"), WS_VISIBLE | SS_NOPREFIX, 0),
                 buttons: [
@@ -152,6 +178,9 @@ impl Panel {
             state.palette.get().frame(window);
             state.fit_dpi();
             state.center();
+            if !owner.is_null() {
+                EnableWindow(owner, 0);
+            }
             Ok(Self(state))
         }
     }
@@ -222,8 +251,21 @@ impl Panel {
 
 impl Drop for Panel {
     fn drop(&mut self) {
-        // SAFETY: a janela é nossa. O `State` fica, porque o Windows ainda manda mensagens durante a destruição.
-        unsafe { DestroyWindow(self.0.window) };
+        let state = self.0;
+        // SAFETY: a janela, as letras e os ícones são nossos. O `State` fica, porque o Windows ainda manda mensagens durante a destruição.
+        unsafe {
+            // Antes de fechar esta, senão o Windows passa a vez para a janela de outro programa.
+            if !state.owner.is_null() {
+                EnableWindow(state.owner, 1);
+            }
+            DestroyWindow(state.window);
+            for font in state.fonts.replace([std::ptr::null_mut(); 2]) {
+                DeleteObject(font);
+            }
+            for icon in [&state.badge, &state.small] {
+                DestroyIcon(icon.replace(std::ptr::null_mut()));
+            }
+        }
     }
 }
 
@@ -236,7 +278,12 @@ impl State {
         let mut message = MSG::default();
         // SAFETY: a estrutura só é preenchida e repassada.
         unsafe {
-            while !is_over() && GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+            while !is_over() {
+                if GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) <= 0 {
+                    // O aviso de encerrar chega uma vez só, e quem está em volta também precisa dele.
+                    PostQuitMessage(0);
+                    break;
+                }
                 if message.message != WM_KEYDOWN || !self.key(message.wParam as u16) {
                     TranslateMessage(&message);
                     DispatchMessageW(&message);
@@ -291,6 +338,7 @@ impl State {
                 let how = if label.is_empty() { SW_HIDE } else { SW_SHOWNA };
                 ShowWindow(button, how);
             }
+            self.fit_body();
             self.arrange();
             ShowWindow(self.window, SW_SHOWNORMAL);
             let first = if page.primary.is_empty() { 1 } else { 0 };
@@ -354,15 +402,38 @@ impl State {
         }
     }
 
-    /// Põe a janela no meio da tela, do tamanho certo para o conteúdo.
+    /// Dá à janela a altura de que o texto precisa.
+    fn fit_body(&self) {
+        let mut area = RECT {
+            right: self.scale(WIDTH - TEXT_LEFT - EDGE),
+            ..Default::default()
+        };
+        // SAFETY: o buffer tem o tamanho informado, contando o zero do fim, e com DT_CALCRECT o texto só é medido.
+        unsafe {
+            let mut units = vec![0; GetWindowTextLengthW(self.body) as usize + 1];
+            GetWindowTextW(self.body, units.as_mut_ptr(), units.len() as i32);
+            let how = DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX;
+            self.with_dc(self.body, |dc| {
+                DrawTextW(dc, units.as_ptr(), -1, &mut area, how);
+            });
+        }
+        let tall = tall_for(area.bottom * 96 / self.dpi.get() as i32 + 1);
+        if self.tall.replace(tall) != tall {
+            self.center();
+        }
+    }
+
+    /// Põe a janela no meio da tela, ou da janela de quem a abriu, do tamanho certo para o conteúdo.
     fn center(&self) {
         let (mut area, mut outer) = (RECT::default(), RECT::default());
         outer.right = self.scale(WIDTH);
-        outer.bottom = self.scale(HEIGHT);
+        outer.bottom = self.scale(self.tall.get());
         // SAFETY: as estruturas só são preenchidas e a janela é nossa.
         unsafe {
             AdjustWindowRectExForDpi(&mut outer, STYLE, 0, 0, self.dpi.get());
-            SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0);
+            if self.owner.is_null() || GetWindowRect(self.owner, &mut area) == 0 {
+                SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0);
+            }
             let (wide, tall) = (outer.right - outer.left, outer.bottom - outer.top);
             SetWindowPos(
                 self.window,
@@ -390,10 +461,11 @@ impl State {
             room,
             s(BODY_TOP - TITLE_TOP),
         );
-        let foot = s(HEIGHT - EDGE - BUTTON);
+        let foot = s(self.tall.get() - EDGE - BUTTON);
         // SAFETY: a chamada só mede o texto de um controle nosso.
         let is_empty = unsafe { GetWindowTextLengthW(self.body) } == 0;
-        place(self.body, left, s(BODY_TOP), room, s(body_height(is_empty)));
+        let body = body_height(is_empty, self.tall.get());
+        place(self.body, left, s(BODY_TOP), room, s(body));
         let mut right = s(WIDTH - EDGE);
         for button in self.buttons.into_iter().rev() {
             if Self::is_shown(button) {
@@ -552,12 +624,17 @@ impl State {
 }
 
 /// Altura do texto. Vazio ele não ocupa nada, senão cobriria a barra de andamento, que fica no mesmo lugar.
-fn body_height(is_empty: bool) -> i32 {
+fn body_height(is_empty: bool, tall: i32) -> i32 {
     if is_empty {
         0
     } else {
-        HEIGHT - EDGE - BUTTON - 8 - BODY_TOP
+        tall - EDGE - BUTTON - 8 - BODY_TOP
     }
+}
+
+/// A altura da janela para um texto desta altura.
+fn tall_for(body: i32) -> i32 {
+    (BODY_TOP + body + 8 + BUTTON + EDGE).max(HEIGHT)
 }
 
 fn inset(area: &RECT, by: i32) -> RECT {
@@ -608,8 +685,16 @@ mod tests {
 
     #[test]
     fn texto_vazio_nao_cobre_a_barra() {
-        assert!(BODY_TOP + body_height(true) <= BAR_TOP);
-        assert!(BODY_TOP + body_height(false) > BAR_TOP);
+        assert!(BODY_TOP + body_height(true, HEIGHT) <= BAR_TOP);
+        assert!(BODY_TOP + body_height(false, HEIGHT) > BAR_TOP);
+    }
+
+    #[test]
+    fn janela_cresce_so_se_o_texto_precisar() {
+        assert_eq!(tall_for(20), HEIGHT);
+        for body in [20, 152, 153, 400] {
+            assert!(body_height(false, tall_for(body)) >= body, "{body}");
+        }
     }
 
     #[test]

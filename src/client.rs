@@ -33,6 +33,8 @@ pub struct View {
     /// Número da busca que deu este resultado.
     pub serial: u64,
     pub total: u32,
+    /// Espaço ocupado por todos os achados.
+    pub space: u64,
     pub first: u32,
     pub rows: Vec<Row>,
     asked: Range<u32>,
@@ -220,10 +222,16 @@ impl Shared {
         let view = match reply {
             Ok(Reply::Same) => return false,
             Ok(Reply::Busy) => empty(Status::Busy),
-            Ok(Reply::Results { total, first, rows }) => View {
+            Ok(Reply::Results {
+                total,
+                space,
+                first,
+                rows,
+            }) => View {
                 status: Status::Ready,
                 serial,
                 total,
+                space,
                 first,
                 rows,
                 asked: request.first..request.first + request.count,

@@ -5,10 +5,15 @@ pub mod build;
 pub mod catalog;
 #[cfg(windows)]
 pub mod client;
+#[cfg(windows)]
+pub mod com;
 pub mod fold;
 pub mod index;
 pub mod journal;
+pub mod kind;
 pub mod map;
+#[cfg(windows)]
+pub mod memory;
 pub mod mft;
 pub mod names;
 #[cfg(windows)]

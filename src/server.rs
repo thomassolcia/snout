@@ -52,6 +52,8 @@ pub struct Engine<S> {
     stopping: AtomicBool,
     hurry: Mutex<bool>,
     wake: Condvar,
+    /// Houve busca desde a última vez que a memória que sobrou foi devolvida.
+    has_searched: AtomicBool,
     log: fn(&str),
 }
 
@@ -110,6 +112,7 @@ impl<S: Source> Engine<S> {
             stopping: AtomicBool::new(false),
             hurry: Mutex::new(false),
             wake: Condvar::new(),
+            has_searched: AtomicBool::new(false),
             log,
         }
     }
@@ -165,6 +168,7 @@ impl<S: Source> Engine<S> {
     pub fn run(&self) {
         while !self.stopping.load(Ordering::Acquire) {
             self.tick();
+            self.give_back();
             let pause = if self.clients.load(Ordering::Relaxed) > 0 {
                 BUSY_TICK
             } else {
@@ -181,6 +185,14 @@ impl<S: Source> Engine<S> {
         let mut state = self.lock();
         if state.catalog.as_ref().is_some_and(|c| c.pending() > 0) {
             state.merge(&self.path, self.log);
+        }
+    }
+
+    /// Uma busca grande é dividida entre todos os núcleos, e cada pedaço deixa espaço reservado para trás.
+    fn give_back(&self) {
+        if self.has_searched.swap(false, Ordering::Relaxed) {
+            #[cfg(windows)]
+            crate::memory::give_back();
         }
     }
 
@@ -202,7 +214,9 @@ impl<S: Source> Engine<S> {
         } else {
             Err(io::Error::other("too many windows"))
         };
-        self.clients.fetch_sub(1, Ordering::Relaxed);
+        if self.clients.fetch_sub(1, Ordering::Relaxed) == 1 {
+            self.give_back();
+        }
         result
     }
 
@@ -226,6 +240,7 @@ enum List {
 
 struct Found {
     list: List,
+    space: u64,
     epoch: u64,
     version: u64,
     at: Instant,
@@ -293,6 +308,7 @@ impl Session {
         }
         if !is_current {
             self.found = Some(self.run(catalog, epoch));
+            engine.has_searched.store(true, Ordering::Relaxed);
         }
         let Some(found) = &self.found else {
             return Reply::Busy;
@@ -302,6 +318,7 @@ impl Session {
         let items = found.page(first..first.saturating_add(count), self.search.descending);
         Reply::Results {
             total: found.len() as u32,
+            space: found.space,
             first: request.first,
             rows: items.into_iter().map(|i| row(catalog, i)).collect(),
         }
@@ -309,13 +326,16 @@ impl Session {
 
     fn run(&self, catalog: &Catalog, epoch: u64) -> Found {
         let start = Instant::now();
-        let hits = catalog.search(&Query::parse(&self.search.text));
+        let query = Query::parse(&self.search.text).only(self.search.kind);
+        let hits = catalog.search(&query);
+        let space = catalog.space(&hits);
         let list = match self.search.order {
             Order::Name => List::Named(hits),
             order => List::Sorted(catalog.sorted(&hits, order)),
         };
         Found {
             list,
+            space,
             epoch,
             version: catalog.version(),
             at: Instant::now(),

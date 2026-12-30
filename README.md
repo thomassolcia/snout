@@ -4,13 +4,13 @@
 
 Busca instantânea de arquivos no Windows, escrita do zero em Rust. A ideia é ter o que o Everything faz de melhor, que é achar qualquer arquivo enquanto se digita, gastando o mínimo de memória possível e com a minha cara.
 
-![A janela do Snout procurando por "relatorio" numa pasta de demonstração](docs/janela.png)
+![A janela do Snout procurando por "vi" numa pasta de demonstração](docs/janela.png)
 
 O nome é focinho em inglês: ele fareja o arquivo e aponta onde está.
 
 ## Como funciona
 
-São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: não lê disco nenhum e não precisa de administrador. Ela abre já com a lista em cerca de 45 ms, ou de 110 a 200 ms na primeira vez, então não fica escondida na bandeja. Fechar encerra o processo.
+São dois programas. O `snout-service.exe` roda como serviço, mantém o índice dos discos em dia e responde às buscas. O `snout.exe` é a janela: não lê disco nenhum e não precisa de administrador. Ela abre já com a lista em cerca de 50 ms, então não fica escondida na bandeja. A primeira vez demora mais, e logo depois de instalar chegou a 580 ms. Fechar encerra o processo.
 
 ### O índice
 
@@ -40,6 +40,18 @@ Ler um volume direto exige privilégio, e o serviço roda como SYSTEM. Isso peso
 
 A janela usa os controles do próprio Windows, sem navegador embutido nem biblioteca de interface.
 
+### Filtros, ordens e menus
+
+A barra abaixo da busca mostra só um tipo de item: pastas, documentos, imagens, vídeos, áudio, compactados, programas ou código. O tipo sai da extensão, e a lista de extensões fica em `src/kind.rs`. A lista pode ser ordenada por nome, pasta, tipo, extensão, tamanho ou data, pelo título da coluna ou pelo menu, e cada coluna fora o nome pode ser escondida.
+
+O rodapé soma o tamanho do que a busca achou. Se uma pasta e um arquivo de dentro dela aparecem juntos, o arquivo conta uma vez só. É a soma dos tamanhos, e não o espaço no disco: um arquivo do OneDrive que ainda não foi baixado entra com o tamanho inteiro.
+
+![O menu do botão direito em cima de um arquivo](docs/janela-menu.png)
+
+O botão direito traz as ações do dia a dia. Renomear acontece na própria lista, e excluir manda para a Lixeira pelo Explorer, com o Ctrl+Z e os avisos de sempre. O menu completo do Explorer, com o que os outros programas penduram nele, fica em "Mais opções do Windows". Ele só é montado quando alguém o abre, porque carrega partes desses programas para dentro da janela.
+
+A janela lembra tamanho, posição, colunas e ordem. O filtro não: abrir já escondendo arquivos seria um jeito fácil de achar que alguma coisa sumiu.
+
 ### O visual
 
 As cores são grafite e âmbar, e o trecho buscado aparece grifado no nome e na pasta, como se tivesse passado um marca-texto. O tema acompanha o do Windows, e no alto contraste valem as cores que a pessoa escolheu lá. Os textos ficam em português quando o Windows está em português e em inglês nos demais.
@@ -52,15 +64,17 @@ A logo é um focinho de gato montado no PhotoCraft por um script, o `assets/logo
 
 ## Resultado
 
-Medido em 28/12/2026, com C: e D: em NTFS e cerca de 720 mil itens, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela.
+Medido em 28/12/2026, com C: e D: em NTFS e cerca de 725 mil itens, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela.
 
 | Memória | Snout | Everything |
 |---|---|---|
-| Privada, com a janela aberta | 7,3 MB | 90,4 MB |
-| Privada, com a janela fechada | 2,4 MB | não medi |
-| Conjunto de trabalho, com a janela aberta | 44,5 MB | 132,2 MB |
+| Privada, com a janela aberta | 7,1 MB | 90,4 MB |
+| Privada, com a janela fechada | 2,1 MB | não medi |
+| Conjunto de trabalho, com a janela aberta | 49,3 MB | 132,2 MB |
 
-Do texto digitado até a lista mudar na tela foram de 4 a 8 ms, e 28 ms na primeira busca depois de montar o índice. Uma mudança no disco aparece sozinha em até um segundo. Parado, o Snout não gasta processador que dê para medir. A janela tem 455 KB, o serviço 0,9 MB e o índice 15,9 MB. O instalador, com os dois dentro, tem 1,8 MB.
+Duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. E abrir "Mais opções do Windows" soma uns 5 MB à janela, dos quais 3 continuam lá até ela fechar.
+
+Do texto digitado até a lista mudar na tela foram de 7 a 15 ms. Dentro do serviço, filtrar por tipo leva cerca de 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout não gasta processador que dê para medir. A janela tem 517 KB, o serviço 0,9 MB e o índice 15,9 MB. O instalador, com os dois dentro, tem 1,9 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -81,7 +95,8 @@ Durante a leitura completa ou a gravação de um índice novo, a memória do ser
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - A busca aceita termos separados por espaço, aspas e caminhos com `\`. Ainda não há curingas, `|`, `!` nem filtros como `ext:`.
-- A janela escolhe um item por vez e ainda não lembra tamanho, posição nem largura das colunas.
+- A janela escolhe um item por vez. Não dá para marcar vários e copiar ou excluir todos juntos.
+- Ainda não há miniaturas, histórico, favoritos nem busca por tamanho ou data.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
 - Num volume sem diário, o serviço liga um de até 32 MB. Esse caso não foi testado, porque os dois discos daqui já tinham.
 
@@ -110,7 +125,18 @@ Remover apaga o programa, o serviço e o índice. O Windows não deixa apagar um
 | Ctrl+Enter | mostra na pasta |
 | Ctrl+C | copia o arquivo e o caminho: o Explorer cola um, um editor de texto cola o outro |
 | Ctrl+Shift+C | copia só o caminho |
-| Esc | limpa a busca e, com ela vazia, fecha |
+| Ctrl+X | recorta o arquivo |
+| F2 | renomeia |
+| Del, com a lista em foco | manda para a Lixeira |
+| Shift+Del, com a lista em foco | exclui de vez, depois de perguntar |
+| Alt+Enter | abre as propriedades |
+| Ctrl+1 a Ctrl+9 | troca o filtro, na ordem da barra |
+| Ctrl+F | volta para o campo de busca |
+| Tab | passa pela busca, pelos filtros e pela lista |
+| F1 | mostra a ajuda |
+| Esc | limpa a busca, depois o filtro, e por fim fecha |
+
+No campo de busca, Del apaga letras e nunca arquivos. Para excluir pelo teclado, a lista precisa estar em foco e com um item escolhido.
 
 ## Para desenvolver
 
@@ -131,13 +157,15 @@ O motor também funciona pela linha de comando, com `index`, `search` e `watch`.
 cargo test
 ```
 
-O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas e as quatro ordens têm de bater com uma conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
+O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, a soma do rodapé e as seis ordens têm de bater com uma conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
 
 O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta.
 
-Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação.
+Os menus, os atalhos, as colunas, as preferências e o menu do Explorer têm testes próprios. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação.
 
-Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho das janelas. A instalação foi conferida à mão em 28/12/2026, pela janela e em silêncio: instalar, atualizar com o serviço no ar, remover com a busca aberta sem deixar pasta, atalho nem registro, e derrubar o serviço para ver o Windows religá-lo em 5 segundos. Não foi testado responder "Não" ao pedido de administrador, que o Windows daqui está configurado para não fazer, nem o alto contraste ou um monitor com outra escala. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
+Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho das janelas. Os menus, os filtros, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, e o visual nos dois temas e nos dois idiomas. A caixa do "Abrir com" e um leitor de tela não foram testados.
+
+A instalação foi conferida à mão em 28/12/2026, pela janela e em silêncio: instalar, atualizar com o serviço no ar, remover com a busca aberta sem deixar pasta, atalho nem registro, e derrubar o serviço para ver o Windows religá-lo em 5 segundos. Não foi testado responder "Não" ao pedido de administrador, que o Windows daqui está configurado para não fazer, nem o alto contraste ou um monitor com outra escala. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
 
 ```powershell
 cargo run --release --bin snout-service -- index C:\index.snout C D
