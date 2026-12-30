@@ -19,6 +19,8 @@ mod image;
 #[cfg(windows)]
 mod lists;
 #[cfg(windows)]
+mod picker;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod shell;
@@ -30,16 +32,16 @@ mod uninstall;
 mod window;
 
 #[cfg(windows)]
-use snout::hotkey;
+use snout::{hotkey, setup};
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
     let mut args = std::env::args().skip(1);
     let result = match args.next().as_deref() {
         Some("--uninstall") => uninstall::run(),
-        Some(excluded::ARGUMENT) => {
-            // Um ExitCode só vai até 255.
-            std::process::exit(excluded::ask(&args.next().unwrap_or_default()) as i32)
+        Some(picker::ARGUMENT) => {
+            // Um ExitCode só vai até 255, e os erros do Windows passam disso.
+            std::process::exit(picker::ask(args).map_or_else(|e| setup::code(&e), |()| 0))
         }
         Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
         _ => window::run(),

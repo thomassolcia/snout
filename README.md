@@ -50,6 +50,8 @@ O rodapé soma o tamanho do que a busca achou. Se uma pasta e um arquivo de dent
 
 O botão direito traz as ações do dia a dia. Renomear acontece na própria lista, e excluir manda para a Lixeira pelo Explorer, com o Ctrl+Z e os avisos de sempre. O menu completo do Explorer, com o que os outros programas penduram nele, fica em "Mais opções do Windows". Ele só é montado quando alguém o abre, porque carrega partes desses programas para dentro da janela.
 
+"Copiar para" e "Mover para" perguntam a pasta e levam os itens até ela, um ou vários, de qualquer lugar. Quem pergunta e quem copia é um processo à parte, que abre nessa hora e some quando termina. Dentro da janela, a cópia deixava quase 3 MB que só saíam ao fechar. Assim também dá para fechar o Snout no meio de uma cópia grande. O andamento e as perguntas sobre nomes repetidos são os do Explorer.
+
 A janela lembra tamanho, posição, colunas, ordem e se estava em lista ou em grade. O filtro não: abrir já escondendo arquivos seria um jeito fácil de achar que alguma coisa sumiu.
 
 ### Tamanho e data
@@ -94,13 +96,13 @@ Uma combinação de teclas abre o Snout de qualquer lugar. O Windows já oferece
 
 As pastas fora da busca somem dos resultados com tudo o que há dentro, só para quem as escolheu. O índice é de todos os usuários do computador e continua inteiro, então isto serve para limpar a lista e não para economizar memória: cada busca leva cerca de 1 ms a mais. O rodapé diz quantas pastas estão de fora, porque sem esse aviso um arquivo dentro delas pareceria não existir.
 
-O seletor de pastas é o do Windows, aberto num processo só para ele. Dentro da janela, ele deixava 5 MB para trás até ela fechar.
+O seletor de pastas é o do Windows, aberto num processo só para ele, o mesmo de "Copiar para". Dentro da janela, ele deixava 5 MB para trás até ela fechar.
 
 ### Vários itens de uma vez
 
 ![Três arquivos selecionados na lista, com a soma deles no rodapé](docs/janela-selecao.png)
 
-A seleção funciona como no Explorer: Ctrl e Shift com o clique ou com as setas, um retângulo arrastado, Ctrl+A e inverter seleção. O rodapé passa a mostrar quantos itens estão selecionados e quanto ocupam, e copiar, recortar, excluir, propriedades e o menu do Windows valem para todos, mesmo em pastas diferentes.
+A seleção funciona como no Explorer: Ctrl e Shift com o clique ou com as setas, um retângulo arrastado, Ctrl+A e inverter seleção. O rodapé passa a mostrar quantos itens estão selecionados e quanto ocupam, e copiar, recortar, levar para outra pasta, excluir, propriedades e o menu do Windows valem para todos, mesmo em pastas diferentes.
 
 A lista muda sozinha quando o disco muda, e a seleção não pode escorregar para o vizinho. A janela guarda só as posições, em trechos, então selecionar setecentos mil itens pesa quase o mesmo que selecionar um. Quem sabe qual arquivo está em cada posição é o serviço, e é ele que leva a seleção de uma lista para a seguinte. Um arquivo renomeado ou movido no mesmo disco continua selecionado, e um apagado sai da seleção em vez de dar o lugar a outro.
 
@@ -144,7 +146,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar. O histórico e os favoritos quase não pesam, porque são lidos do registro na hora: abrir mais de mil vezes o menu de um ou do outro, cheio, somou no máximo 0,2 MB à janela.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 589 KB, o serviço 903 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,8 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 610 KB, o serviço 903 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,8 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -168,7 +170,8 @@ Durante a leitura completa ou a gravação de um índice novo, a memória do ser
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - A busca aceita termos separados por espaço, aspas, caminhos com `\`, tamanho e data. Ainda não há curingas, `|`, `!` nem filtros como `ext:`.
 - Renomear e "Abrir com" valem para um item por vez.
-- Copiar ou mover para outra pasta é feito colando no Explorer. Ainda não há um "copiar para" na própria janela.
+- Copiar uma pasta junto com um arquivo de dentro dela cria os dois no destino: a pasta completa e o arquivo solto ao lado. Ao mover, o arquivo vai só com a pasta.
+- "Copiar para" e "Mover para" não valem para um disco inteiro e não têm atalho de teclado próprio.
 - Um item renomeado mais de uma vez com o Snout minimizado sai da seleção.
 - A busca por data olha só a data de modificação, e por dia. Não há hora, nem data de criação ou de acesso.
 - O histórico não sugere nada enquanto se digita, e só dá para limpar todo de uma vez.
@@ -269,7 +272,7 @@ O começo dos dias é conferido no fuso deste computador, um a cada três de 199
 
 Os menus, os atalhos, as colunas, as preferências, o histórico, os favoritos e o menu do Explorer têm testes próprios. O do histórico escreve e apaga texto com um relógio falso, para conferir o que conta como busca. O dos favoritos enche a lista, estraga o registro e confere que nada se perdeu. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação. As pastas fora da busca entram na simulação do disco, contra uma conferência direta do caminho de cada item, e o processo que espera a combinação de teclas é aberto e fechado de verdade.
 
-Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, apertar a combinação de teclas, o seletor de pastas e o desenho das janelas. Os menus, os filtros, as buscas por tamanho e data, o histórico, os favoritos, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. As opções também, com o índice real, a combinação apertada com o Snout fechado e minimizado, e o instalador atualizando com ela em uso. Faltou reiniciar o computador para ver a espera começar com o Windows. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
+Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, apertar a combinação de teclas, o seletor de pastas e o desenho das janelas. Copiar e mover pelo Explorer têm testes com arquivos de verdade, e o que envolve o seletor foi conferido à mão: um item, vários e 3 mil de uma vez, a mesma pasta, nomes repetidos, uma pasta para dentro dela mesma e o Snout fechado no meio de uma cópia de 6 GB. Faltou ver o pedido de administrador ao levar algo para uma pasta protegida, e o Ctrl+Z depois de uma cópia. Os menus, os filtros, as buscas por tamanho e data, o histórico, os favoritos, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. As opções também, com o índice real, a combinação apertada com o Snout fechado e minimizado, e o instalador atualizando com ela em uso. Faltou reiniciar o computador para ver a espera começar com o Windows. A grade foi conferida do mesmo jeito, também com arquivos aparecendo, mudando e sumindo com ela aberta. A caixa do "Abrir com", um leitor de tela e miniaturas de arquivos que estão só na nuvem não foram testados.
 
 A instalação foi conferida à mão em 28/12/2026, pela janela e em silêncio: instalar, atualizar com o serviço no ar, remover com a busca aberta sem deixar pasta, atalho nem registro, e derrubar o serviço para ver o Windows religá-lo em 5 segundos. Não foi testado responder "Não" ao pedido de administrador, que o Windows daqui está configurado para não fazer, nem o alto contraste ou um monitor com outra escala. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
 

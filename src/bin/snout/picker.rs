@@ -1,0 +1,282 @@
+//! A pergunta por uma pasta e, se for o caso, a cópia ou a mudança para ela, num processo que existe só para isso.
+//!
+//! O seletor e a cópia carregam partes do Explorer que não saem mais da memória, e na janela de busca elas ocupariam mais do que ela inteira. Assim também dá para fechar o Snout no meio de uma cópia grande.
+
+use crate::actions::bytes_of;
+use crate::excluded;
+use crate::format::Local;
+use crate::shell::{self, Question, Transfer};
+use snout::panel::{Page, Panel};
+use snout::pipe::wide;
+use snout::text::{Text, text};
+use snout::theme;
+use std::ffi::OsString;
+use std::io::{self, Read};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use windows_sys::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM};
+use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
+use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, SendMessageW, WM_COPYDATA};
+use windows_sys::core::GUID;
+
+/// O que faz o programa perguntar por uma pasta em vez de abrir a janela.
+pub const ARGUMENT: &str = "--folder";
+/// Marca a resposta, para não confundir com a mensagem de outro programa.
+const MARK: usize = u32::from_le_bytes(*b"snot") as usize;
+/// O Windows lembra a última pasta usada com cada número destes. Copiar e mover dividem a mesma.
+const DESTINATIONS: GUID = GUID::from_u128(0x6f0b8c52_3d1e_4a97_9c44_51a7e2d08b36);
+
+/// Para que a pasta vai servir.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Purpose {
+    LeaveOut,
+    Copy,
+    Move,
+}
+
+/// O pedido que a janela faz ao processo.
+#[derive(Debug, PartialEq)]
+pub struct Request {
+    pub purpose: Purpose,
+    /// Quantos itens a pessoa escolheu. Os que chegam podem ser menos, porque o que está dentro de uma pasta escolhida vai com ela.
+    pub count: usize,
+    /// A janela que recebe a resposta e a que fica por baixo do seletor.
+    pub reply: HWND,
+    pub owner: HWND,
+}
+
+impl Request {
+    pub fn arguments(&self) -> String {
+        let (reply, owner) = (self.reply as isize, self.owner as isize);
+        let purpose = self.purpose as usize;
+        format!("{ARGUMENT} {purpose} {} {reply} {owner}", self.count)
+    }
+
+    fn read(mut words: impl Iterator<Item = String>) -> Option<Self> {
+        let mut next = || words.next()?.parse::<isize>().ok();
+        let all = [Purpose::LeaveOut, Purpose::Copy, Purpose::Move];
+        Some(Self {
+            purpose: *all.get(usize::try_from(next()?).ok()?)?,
+            count: usize::try_from(next()?).ok()?,
+            reply: next()? as HWND,
+            owner: next()? as HWND,
+        })
+    }
+
+    fn question(&self, t: &Text) -> Question {
+        let (title, button) = match self.purpose {
+            Purpose::LeaveOut => return Question::default(),
+            Purpose::Copy => (t.copy_into, t.copy_here),
+            Purpose::Move => (t.move_into, t.move_here),
+        };
+        let items = if self.count == 1 { t.item } else { t.items };
+        let count = Local::current().count(self.count as u64);
+        Question {
+            title: Some(wide(&title.replace('*', &format!("{count} {items}")))),
+            button: Some(wide(button)),
+            memory: Some(DESTINATIONS),
+        }
+    }
+}
+
+/// Os itens que vão para a pasta, que chegam pela entrada padrão. Na linha de comando não caberiam todos.
+pub fn pack(paths: &[Vec<u16>]) -> Vec<u8> {
+    paths.iter().flat_map(|path| bytes_of(path)).collect()
+}
+
+fn unpack(bytes: &[u8]) -> Vec<Vec<u16>> {
+    let pairs = bytes.as_chunks().0.iter();
+    let units: Vec<u16> = pairs.map(|pair| u16::from_le_bytes(*pair)).collect();
+    units.split_inclusive(|u| *u == 0).map(Vec::from).collect()
+}
+
+/// Pergunta, manda a resposta para a janela e, daí em diante sem ela, leva os itens. O erro vira o número com que o processo termina.
+pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
+    let request = Request::read(words).ok_or(io::ErrorKind::InvalidInput)?;
+    let mut bytes = Vec::new();
+    if request.purpose != Purpose::LeaveOut {
+        io::stdin().read_to_end(&mut bytes)?;
+    }
+    let paths = unpack(&bytes);
+    shell::start();
+    theme::follow_in_menus();
+    let gave_up = || io::Error::from_raw_os_error(ERROR_CANCELLED as i32);
+    let question = request.question(text());
+    let folder = shell::pick_folder(request.owner, &question)?.ok_or_else(gave_up)?;
+    let is_move = match request.purpose {
+        Purpose::LeaveOut => return answer(request.reply, &folder),
+        purpose => purpose == Purpose::Move,
+    };
+    // O índice guarda o caminho real, e a pessoa pode ter chegado à pasta por um atalho.
+    let real = excluded::real_path(&folder).ok().flatten();
+    let real = real.unwrap_or_else(|| folder.to_string_lossy().into_owned());
+    let parts = parts(paths, &real, is_move);
+    if parts.is_empty() {
+        let page = Page {
+            title: text().nothing_to_move,
+            body: text().nothing_to_move_body,
+            secondary: text().close,
+            ..Page::default()
+        };
+        Panel::open_over(request.owner)?.ask(&page);
+        return Err(gave_up());
+    }
+    answer(request.reply, &folder)?;
+    let to: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    for (paths, how) in &parts {
+        // O Explorer explica os próprios erros. O som é para quando ele nem chegou a começar, e um problema numa parte não impede a outra.
+        if shell::transfer(request.owner, paths, &to, *how).is_err() {
+            // SAFETY: a chamada só toca um som.
+            unsafe { MessageBeep(MB_ICONWARNING) };
+        }
+    }
+    Ok(())
+}
+
+/// O que fazer com os itens. Mover para onde eles já estão não é nada, e copiar para lá precisa de outro nome.
+fn parts(paths: Vec<Vec<u16>>, folder: &str, is_move: bool) -> Vec<(Vec<Vec<u16>>, Transfer)> {
+    let (here, others): (Vec<_>, _) = paths.into_iter().partition(|path| is_in(path, folder));
+    let mut out = if is_move {
+        vec![(others, Transfer::Move)]
+    } else {
+        vec![(others, Transfer::Copy), (here, Transfer::Duplicate)]
+    };
+    out.retain(|(paths, _)| !paths.is_empty());
+    out
+}
+
+/// Se o item está direto nesta pasta. A de um disco termina em barra, e a de quem está nele, não.
+fn is_in(path: &[u16], folder: &str) -> bool {
+    let path = String::from_utf16_lossy(path).to_lowercase();
+    let folder = folder.trim_end_matches('\\').to_lowercase();
+    path.rsplit_once('\\').is_some_and(|(at, _)| at == folder)
+}
+
+fn answer(to: HWND, folder: &Path) -> io::Result<()> {
+    let units: Vec<u16> = folder.as_os_str().encode_wide().collect();
+    let data = COPYDATASTRUCT {
+        dwData: MARK,
+        cbData: size_of_val(&units[..]) as u32,
+        lpData: units.as_ptr().cast_mut().cast(),
+    };
+    let from = std::process::id() as usize;
+    // SAFETY: os dados vivem durante a chamada, que espera a janela copiar.
+    let took = unsafe { SendMessageW(to, WM_COPYDATA, from, (&raw const data) as isize) };
+    if took == 0 {
+        return Err(io::ErrorKind::BrokenPipe.into());
+    }
+    Ok(())
+}
+
+/// A pasta que chegou num WM_COPYDATA.
+///
+/// # Safety
+/// `l` precisa ser o dessa mensagem.
+pub unsafe fn answered(l: LPARAM) -> Option<PathBuf> {
+    // SAFETY: na mensagem, `l` aponta para a estrutura, e o Windows já copiou os dados para cá.
+    unsafe {
+        let data = &*(l as *const COPYDATASTRUCT);
+        if data.dwData != MARK || data.cbData == 0 {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(data.lpData.cast::<u8>(), data.cbData as usize);
+        let pairs = bytes.as_chunks().0.iter();
+        let units: Vec<u16> = pairs.map(|pair| u16::from_le_bytes(*pair)).collect();
+        Some(OsString::from_wide(&units).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use snout::text::BOTH;
+
+    fn request(purpose: Purpose, count: usize) -> Request {
+        Request {
+            purpose,
+            count,
+            reply: 0x1234 as HWND,
+            // Um número de janela pode vir negativo.
+            owner: -56_isize as HWND,
+        }
+    }
+
+    #[test]
+    fn pedido_passa_de_um_processo_ao_outro() {
+        for purpose in [Purpose::LeaveOut, Purpose::Copy, Purpose::Move] {
+            let sent = request(purpose, 50_000);
+            let line = sent.arguments();
+            let mut words = line.split(' ').map(str::to_owned);
+            assert_eq!(words.next().as_deref(), Some(ARGUMENT));
+            assert_eq!(Request::read(words), Some(sent));
+        }
+        for wrong in ["", "1 2 3", "3 1 1 1", "-1 1 1 1", "copy 1 1 1", "1 -1 1 1"] {
+            let words = wrong.split(' ').map(str::to_owned);
+            assert_eq!(Request::read(words), None, "{wrong}");
+        }
+        let paths = [r"C:\ação.txt", r"D:\b", r"\\casa\c"].map(wide);
+        assert_eq!(unpack(&pack(&paths)), paths);
+        assert_eq!(unpack(&[]), [[0_u16; 0]; 0]);
+    }
+
+    #[test]
+    fn titulo_diz_o_que_vai_acontecer_e_com_quantos() {
+        for t in BOTH {
+            let title = |purpose, count| {
+                let title = request(purpose, count).question(t).title.unwrap();
+                String::from_utf16(&title[..title.len() - 1]).unwrap()
+            };
+            assert!(title(Purpose::Copy, 1).contains(&format!("1 {}", t.item)));
+            assert!(title(Purpose::Move, 7).contains(&format!("7 {}", t.items)));
+            assert_ne!(title(Purpose::Copy, 7), title(Purpose::Move, 7));
+            assert!(request(Purpose::LeaveOut, 0).question(t).title.is_none());
+        }
+    }
+
+    #[test]
+    fn item_que_ja_esta_na_pasta_e_reconhecido() {
+        let file = wide(r"C:\Fotos\São João\1.jpg");
+        assert!(is_in(&file, r"C:\Fotos\São João"));
+        assert!(is_in(&file, r"c:\fotos\SÃO JOÃO\"));
+        for other in [r"C:\Fotos", r"C:\Fotos\São João 2", r"D:\Fotos\São João"] {
+            assert!(!is_in(&file, other), "{other}");
+        }
+        let in_disk = wide(r"C:\a.txt");
+        assert!(is_in(&in_disk, r"C:\") && !is_in(&in_disk, r"C:\a"));
+    }
+
+    /// Mover para onde o item já está não pode virar uma pergunta sobre nomes repetidos.
+    #[test]
+    fn quem_ja_esta_na_pasta_nao_se_move_e_se_copia_com_outro_nome() {
+        let [here, other] = [r"C:\a\1.txt", r"C:\b\1.txt"].map(wide);
+        let both = || vec![here.clone(), other.clone()];
+        let moved = parts(both(), r"C:\a", true);
+        assert_eq!(moved, [(vec![other.clone()], Transfer::Move)]);
+        assert_eq!(parts(vec![here.clone()], r"C:\a", true), []);
+        let copied = parts(both(), r"C:\a", false);
+        let expected = [
+            (vec![other.clone()], Transfer::Copy),
+            (vec![here.clone()], Transfer::Duplicate),
+        ];
+        assert_eq!(copied, expected);
+        assert_eq!(parts(both(), r"C:\c", false), [(both(), Transfer::Copy)]);
+    }
+    #[test]
+    fn mensagem_de_outro_programa_nao_vira_pasta() {
+        let read = |mark, units: &[u16]| {
+            let data = COPYDATASTRUCT {
+                dwData: mark,
+                cbData: size_of_val(units) as u32,
+                lpData: units.as_ptr().cast_mut().cast(),
+            };
+            // SAFETY: a estrutura é igual à da mensagem e vive durante a chamada.
+            unsafe { answered((&raw const data) as isize) }
+        };
+        let path: Vec<u16> = r"\\casa\fotos\São João".encode_utf16().collect();
+        let folder = PathBuf::from(r"\\casa\fotos\São João");
+        assert_eq!(read(MARK, &path), Some(folder));
+        assert_eq!(read(MARK + 1, &path), None);
+        assert_eq!(read(MARK, &[]), None);
+    }
+}

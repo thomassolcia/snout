@@ -2,16 +2,10 @@
 //!
 //! O índice é um só para o computador inteiro, então isto não muda o índice: a lista vai junto com cada busca, e só vale para quem a fez.
 
-use crate::{lists, shell};
+use crate::lists;
 use snout::protocol::{MAX_WITHOUT, MAX_WITHOUT_TEXT};
-use snout::setup::{self, SETTINGS};
-use snout::theme;
 use std::io;
 use std::path::Path;
-use windows_sys::Win32::Foundation::HWND;
-
-/// O que faz o programa perguntar por uma pasta em vez de abrir a janela. O número da janela que espera vem logo depois.
-pub const ARGUMENT: &str = "--leave-out";
 
 pub const MOST: usize = MAX_WITHOUT;
 const NAME: &str = "Excluded";
@@ -26,51 +20,6 @@ pub enum Added {
     Full,
     /// Não fica num disco deste computador, então já não aparecia.
     Far,
-    /// A pessoa desistiu de escolher.
-    None,
-}
-
-impl Added {
-    /// Um bit que o Windows não usa nos erros dele, para os dois caberem no número com que um processo termina.
-    const MARK: u32 = 1 << 29;
-
-    fn code(self) -> u32 {
-        let (kind, at) = match self {
-            Self::None => (0, 0),
-            Self::New(at) => (1, at),
-            Self::Old(at) => (2, at),
-            Self::Full => (3, 0),
-            Self::Far => (4, 0),
-        };
-        Self::MARK | kind << 8 | at as u32
-    }
-
-    /// O que o processo que perguntou pela pasta contou ao terminar.
-    pub fn from_code(code: u32) -> io::Result<Self> {
-        let at = (code & 0xFF) as usize;
-        match (code ^ Self::MARK) >> 8 {
-            0 => Ok(Self::None),
-            1 => Ok(Self::New(at)),
-            2 => Ok(Self::Old(at)),
-            3 => Ok(Self::Full),
-            4 => Ok(Self::Far),
-            _ => Err(io::Error::from_raw_os_error(code as i32)),
-        }
-    }
-}
-
-/// Pergunta por uma pasta e a deixa de fora, num processo que existe só para isso. O seletor do Windows carrega partes do Explorer que não saem mais da memória, e na janela de busca elas ocupariam mais do que ela inteira.
-pub fn ask(owner: &str) -> u32 {
-    shell::start();
-    theme::follow_in_menus();
-    let owner = owner.parse::<isize>().unwrap_or(0) as HWND;
-    let added = shell::pick_folder(owner).and_then(|picked| {
-        let Some(picked) = picked else {
-            return Ok(Added::None);
-        };
-        real_path(&picked)?.map_or(Ok(Added::Far), |real| add(SETTINGS, &real))
-    });
-    added.map_or_else(|error| setup::code(&error) as u32, Added::code)
 }
 
 /// Na ordem em que foram tiradas da busca. O serviço recusa uma lista maior que o limite, e aí nenhuma busca funcionaria.
@@ -87,7 +36,12 @@ fn size(folders: &[String]) -> usize {
     folders.iter().map(String::len).sum()
 }
 
-pub fn add(key: &str, folder: &str) -> io::Result<Added> {
+/// Deixa de fora uma pasta que a pessoa escolheu.
+pub fn leave_out(key: &str, folder: &Path) -> io::Result<Added> {
+    real_path(folder)?.map_or(Ok(Added::Far), |real| add(key, &real))
+}
+
+fn add(key: &str, folder: &str) -> io::Result<Added> {
     let mut folders = load(key)?;
     if let Some(at) = folders.iter().position(|old| is_under(folder, old)) {
         return Ok(Added::Old(at));
@@ -184,23 +138,6 @@ mod tests {
     }
 
     #[test]
-    fn resposta_passa_de_um_processo_ao_outro() {
-        let answers = || {
-            let some = [Added::None, Added::Full, Added::Far];
-            let places = (0..MOST).flat_map(|at| [Added::New(at), Added::Old(at)]);
-            some.into_iter().chain(places)
-        };
-        for (sent, expected) in answers().zip(answers()) {
-            assert_eq!(Added::from_code(sent.code()).unwrap(), expected);
-        }
-        // Acesso negado, um erro do COM, um processo que caiu e um que nem começou direito.
-        for code in [5, 0x8000_4005, 0xC000_0005, 0, 1] {
-            let error = Added::from_code(code).unwrap_err();
-            assert_eq!(error.raw_os_error(), Some(code as i32));
-        }
-    }
-
-    #[test]
     fn caminho_e_o_que_esta_no_disco() {
         let folder = std::env::temp_dir().join(format!("snout-Fora-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -208,8 +145,11 @@ mod tests {
         assert!(real.ends_with(&format!(r"\snout-Fora-{}", std::process::id())));
         let shouted = folder.to_str().unwrap().to_uppercase();
         assert_eq!(real_path(Path::new(&shouted)).unwrap(), Some(real));
+        let key = &TestKey::new("fora-escolhida").0;
+        assert_eq!(leave_out(key, &folder).unwrap(), Added::New(0));
+        assert_eq!(leave_out(key, &folder).unwrap(), Added::Old(0));
         std::fs::remove_dir(&folder).unwrap();
-        assert!(real_path(&folder).is_err());
+        assert!(leave_out(key, &folder).is_err());
         let disk = std::env::var("SystemDrive").unwrap() + r"\";
         assert_eq!(real_path(Path::new(&disk)).unwrap(), Some(disk));
     }

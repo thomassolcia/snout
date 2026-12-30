@@ -1,4 +1,4 @@
-//! O que o Snout pede ao Explorer: o menu completo de um arquivo, renomear e excluir.
+//! O que o Snout pede ao Explorer: o menu completo de um arquivo, renomear, copiar, mover e excluir.
 //!
 //! Fazer isso pelo Explorer, e não com as funções de arquivo, traz junto a Lixeira, o Ctrl+Z, o pedido de administrador quando a pasta exige e as mensagens que todo mundo já conhece.
 
@@ -20,11 +20,11 @@ use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows_sys::Win32::UI::Shell::{
     BHID_DataObject, BHID_SFUIObject, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE,
     CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DEFCONTEXTMENU, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-    FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE,
-    FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PICKFOLDERS, ILClone, ILFindLastID, ILFree,
-    ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu, SHCreateItemFromParsingName,
-    SHCreateShellItemArrayFromIDLists, SHGetDesktopFolder, SHMultiFileProperties,
-    SHOpenFolderAndSelectItems, SHParseDisplayName, SIGDN_FILESYSPATH,
+    FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_ADDUNDORECORD,
+    FOFX_RECYCLEONDELETE, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PICKFOLDERS, ILClone,
+    ILFindLastID, ILFree, ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu,
+    SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHGetDesktopFolder,
+    SHMultiFileProperties, SHOpenFolderAndSelectItems, SHParseDisplayName, SIGDN_FILESYSPATH,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     HMENU, MF_BYPOSITION, RemoveMenu, SW_SHOWNORMAL,
@@ -65,21 +65,43 @@ fn item(path: &[u16]) -> io::Result<Object> {
     }
 }
 
+/// O que muda de uma pergunta por pasta para outra. Os textos terminam em zero, e o que faltar fica como no Windows.
+#[derive(Default)]
+pub struct Question {
+    pub title: Option<Vec<u16>>,
+    pub button: Option<Vec<u16>>,
+    /// Com que nome o Windows lembra a última pasta escolhida.
+    pub memory: Option<GUID>,
+}
+
 /// Pergunta por uma pasta, na janela do próprio Windows. `None` se a pessoa desistiu.
-pub fn pick_folder(owner: HWND) -> io::Result<Option<PathBuf>> {
+pub fn pick_folder(owner: HWND, question: &Question) -> io::Result<Option<PathBuf>> {
     type Show = unsafe extern "system" fn(This, HWND) -> HRESULT;
     type SetOptions = unsafe extern "system" fn(This, u32) -> HRESULT;
+    type SetText = unsafe extern "system" fn(This, PCWSTR) -> HRESULT;
+    type SetMemory = unsafe extern "system" fn(This, *const GUID) -> HRESULT;
     type GetResult = unsafe extern "system" fn(This, *mut This) -> HRESULT;
     type GetName = unsafe extern "system" fn(This, i32, *mut *mut u16) -> HRESULT;
     const OPEN_DIALOG: GUID = GUID::from_u128(0xdc1c5a9c_e88a_4dde_a5a1_60f82a20aef7);
     const IFILE_OPEN_DIALOG: GUID = GUID::from_u128(0xd57c7288_d4ad_4768_be02_9d969532d960);
     const CANCELLED: HRESULT = 0x8007_04C7_u32 as HRESULT;
-    // SAFETY: as posições são as de IFileDialog (Show 3, SetOptions 9, GetResult 20) e IShellItem (GetDisplayName 5) no shobjidl_core.h. O nome devolvido termina em zero e é liberado depois de copiado.
+    // SAFETY: as posições são as de IFileDialog (Show 3, SetOptions 9, SetTitle 17, SetOkButtonLabel 18, GetResult 20, SetClientGuid 24) e IShellItem (GetDisplayName 5) no shobjidl_core.h. O nome devolvido termina em zero e é liberado depois de copiado.
     unsafe {
         let dialog = Object::create(&OPEN_DIALOG, &IFILE_OPEN_DIALOG)?;
         let set_options: SetOptions = dialog.method(9);
         let how = FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
         check(set_options(dialog.raw(), how))?;
+        for (at, words) in [(17, &question.title), (18, &question.button)] {
+            if let Some(words) = words {
+                debug_assert_eq!(words.last(), Some(&0));
+                let set: SetText = dialog.method(at);
+                check(set(dialog.raw(), words.as_ptr()))?;
+            }
+        }
+        if let Some(memory) = &question.memory {
+            let set: SetMemory = dialog.method(24);
+            check(set(dialog.raw(), memory))?;
+        }
         let show: Show = dialog.method(3);
         match show(dialog.raw(), owner) {
             CANCELLED => return Ok(None),
@@ -370,6 +392,48 @@ pub fn delete(window: HWND, paths: &[Vec<u16>], bin: Bin) -> io::Result<()> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Transfer {
+    Copy,
+    /// Copia para a pasta em que os itens já estão. Os novos ganham outro nome, sem perguntar.
+    Duplicate,
+    Move,
+}
+
+/// Também numa operação só. Quem pergunta o que fazer com nomes repetidos é o Explorer.
+pub fn transfer(window: HWND, paths: &[Vec<u16>], folder: &[u16], how: Transfer) -> io::Result<()> {
+    type Add = unsafe extern "system" fn(This, This, This, PCWSTR, This) -> HRESULT;
+    let folder = item(folder)?;
+    let items: Vec<Object> = paths.iter().filter_map(|p| item(p).ok()).collect();
+    if items.is_empty() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let mut flags = FOF_ALLOWUNDO | FOFX_ADDUNDORECORD;
+    if how == Transfer::Duplicate {
+        flags |= FOF_RENAMEONCOLLISION;
+    }
+    let method = if how == Transfer::Move { 14 } else { 16 };
+    // SAFETY: `MoveItem` é o método 14 de IFileOperation e `CopyItem` o 16, com os mesmos parâmetros. O nome nulo mantém o que o item tem, e o acompanhamento pode ser nulo.
+    operate(window, flags, |operation| unsafe {
+        let add: Add = operation.method(method);
+        let none = std::ptr::null_mut();
+        let add = |item: &Object| {
+            add(
+                operation.raw(),
+                item.raw(),
+                folder.raw(),
+                std::ptr::null(),
+                none,
+            )
+        };
+        items
+            .iter()
+            .map(add)
+            .find(|result| *result < 0)
+            .unwrap_or(0)
+    })
+}
+
 /// `name` é só o nome novo, sem a pasta, e termina em zero como `path`.
 pub fn rename(window: HWND, path: &[u16], name: &[u16]) -> io::Result<()> {
     type Rename = unsafe extern "system" fn(This, This, PCWSTR, This) -> HRESULT;
@@ -456,6 +520,55 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    fn list(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn copia_e_move_varios_de_pastas_diferentes() {
+        let folder = scratch("leva");
+        let mut chosen = spread(&folder);
+        // Um que alguém apagou nesse meio tempo não pode impedir os outros.
+        chosen.insert(1, folder.join(r"a\sumiu.txt"));
+        let paths: Vec<_> = chosen.iter().map(|p| units(p)).collect();
+        let none = std::ptr::null_mut();
+        for (name, how) in [("cópia", Transfer::Copy), ("destino", Transfer::Move)] {
+            let to = folder.join(name);
+            std::fs::create_dir(&to).unwrap();
+            transfer(none, &paths, &units(&to), how).unwrap();
+            assert_eq!(list(&to), ["cheia", "dois.txt", "um.txt"], "{how:?}");
+            // A pasta vai com o que há dentro dela.
+            let inside = std::fs::read(to.join(r"cheia\tres.txt")).unwrap();
+            assert_eq!(inside, br"b\cheia\tres.txt");
+            // Só mover tira do lugar.
+            let left = chosen.iter().filter(|p| p.exists()).count();
+            assert_eq!(left, if how == Transfer::Move { 0 } else { 3 });
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn copia_na_mesma_pasta_ganha_outro_nome() {
+        let folder = scratch("mesma");
+        let file = folder.join("um.txt");
+        std::fs::write(&file, b"conteudo").unwrap();
+        let (none, paths) = (std::ptr::null_mut(), [units(&file)]);
+        for count in 2..=3 {
+            transfer(none, &paths, &units(&folder), Transfer::Duplicate).unwrap();
+            assert_eq!(list(&folder).len(), count);
+        }
+        for name in list(&folder) {
+            assert_eq!(std::fs::read(folder.join(name)).unwrap(), b"conteudo");
+        }
+        assert!(file.exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     /// O "Copiar" e o "Recortar" do menu do Explorer não faziam nada, sem erro nenhum, porque a área de transferência dele depende do OLE. Arrastar e soltar depende da mesma coisa, e testar por aí não apaga o que a pessoa tinha copiado.
     #[test]
     fn a_thread_da_janela_serve_para_a_area_de_transferencia_do_explorer() {
@@ -503,6 +616,9 @@ mod tests {
         assert!(rename(none, &path, &wide("x.txt")).is_err());
         let paths = [path];
         assert!(delete(none, &paths, Bin::Quiet).is_err());
+        let here = units(&folder);
+        assert!(transfer(none, &paths, &here, Transfer::Move).is_err());
+        assert!(transfer(none, &[here], &paths[0], Transfer::Copy).is_err());
         let gone = row(&folder.join("não existe.txt"));
         assert!(ShellMenu::of(std::slice::from_ref(&gone)).is_err());
         assert!(ShellMenu::of(&[gone.clone(), gone]).is_err());

@@ -32,6 +32,9 @@ pub enum Action {
     Reveal,
     Cut,
     Copy,
+    /// Copiar e mover para uma pasta que a pessoa escolhe.
+    CopyTo,
+    MoveTo,
     CopyName,
     CopyPath,
     Rename,
@@ -44,7 +47,10 @@ pub enum Action {
 impl Action {
     /// Se vale para o primeiro da lista quando ninguém escolheu nada. O que mexe no arquivo só vale para um item escolhido de propósito.
     pub fn may_guess(self) -> bool {
-        !matches!(self, Self::Cut | Self::Rename | Self::Delete | Self::Erase)
+        !matches!(
+            self,
+            Self::Cut | Self::CopyTo | Self::MoveTo | Self::Rename | Self::Delete | Self::Erase
+        )
     }
 }
 
@@ -110,8 +116,8 @@ pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
             change(window, move |window| shell::delete(window, &paths, bin));
             Ok(())
         }
-        // Precisa do nome novo, que vem da edição na lista.
-        Action::Rename => Err(io::ErrorKind::InvalidInput.into()),
+        // Precisam do nome novo, que vem da edição na lista, ou da pasta que a pessoa escolher.
+        Action::Rename | Action::CopyTo | Action::MoveTo => Err(io::ErrorKind::InvalidInput.into()),
     }
 }
 
@@ -228,7 +234,7 @@ fn launch(path: &[u16], folder: &[u16], verb: PCWSTR, mask: u32) {
     unsafe { ShellExecuteExW(&mut info) };
 }
 
-fn bytes_of(units: &[u16]) -> Vec<u8> {
+pub fn bytes_of(units: &[u16]) -> Vec<u8> {
     units.iter().flat_map(|u| u.to_le_bytes()).collect()
 }
 
@@ -305,7 +311,8 @@ mod tests {
         for action in [Action::Open, Action::Reveal, Action::Copy, Action::CopyPath] {
             assert!(action.may_guess(), "{action:?}");
         }
-        for action in [Action::Cut, Action::Rename, Action::Delete, Action::Erase] {
+        let risky = [Action::Cut, Action::Rename, Action::Delete, Action::Erase];
+        for action in risky.into_iter().chain([Action::CopyTo, Action::MoveTo]) {
             assert!(!action.may_guess(), "{action:?}");
         }
     }
