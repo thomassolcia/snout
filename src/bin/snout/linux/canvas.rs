@@ -1,5 +1,7 @@
 //! O desenho, ponto a ponto, na memória que o gerenciador de janelas mostra.
 
+use super::png::Picture;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Area {
     pub x: i32,
@@ -84,6 +86,25 @@ impl<'a> Canvas<'a> {
         if weight > 0 && self.clip.has(x as f32, y as f32) {
             let dot = &mut self.dots[(y * self.wide + x) as usize];
             *dot = blend(*dot, color, weight);
+        }
+    }
+
+    /// Põe uma imagem com o canto em `x`, `y`.
+    pub fn image(&mut self, picture: &Picture, (left, top): (i32, i32)) {
+        let area = Area::new(left, top, picture.wide, picture.high).meet(&self.clip);
+        for y in area.y..area.y + area.h {
+            let own = ((y - top) * picture.wide + area.x - left) as usize;
+            let own = &picture.dots[own..][..area.w as usize];
+            let start = (y * self.wide + area.x) as usize;
+            for (dot, over) in self.dots[start..].iter_mut().zip(own) {
+                // As cores da imagem já vêm com o peso delas.
+                let rest = 255 - (over >> 24);
+                let mix = |shift: u32| {
+                    let sum = (over >> shift & 0xFF) * 255 + (*dot >> shift & 0xFF) * rest;
+                    ((sum + 127) / 255).min(255) << shift
+                };
+                *dot = 0xFF00_0000 | mix(16) | mix(8) | mix(0);
+            }
         }
     }
 
@@ -226,6 +247,30 @@ fn round(area: Area, radius: f32) -> impl Fn(f32, f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imagem_cobre_so_o_que_ela_tem_e_so_dentro_do_recorte() {
+        let picture = Picture {
+            dots: vec![0xFFFF_FFFF, 0x8040_4040, 0, 0xFF01_0203],
+            wide: 2,
+            high: 2,
+        };
+        let mut dots = [0xFF20_2020; 16];
+        let mut canvas = Canvas::new(&mut dots, 4, 4);
+        canvas.image(&picture, (1, 1));
+        canvas.image(&picture, (3, 3));
+        canvas.image(&picture, (-1, -9));
+        canvas.clip = Area::new(0, 0, 1, 1);
+        canvas.image(&picture, (-1, 0));
+        assert_eq!(
+            [dots[5], dots[6], dots[9], dots[10]],
+            [0xFFFF_FFFF, 0xFF50_5050, 0xFF20_2020, 0xFF01_0203]
+        );
+        assert_eq!(
+            [dots[15], dots[0], dots[1]],
+            [0xFFFF_FFFF, 0xFF50_5050, 0xFF20_2020]
+        );
+    }
 
     #[test]
     fn nada_sai_do_recorte() {

@@ -407,6 +407,18 @@ impl Letters {
             let places = hb_buffer_get_glyph_positions(self.buffer, &mut len);
             for at in 0..len as usize {
                 let (info, place) = (&*infos.add(at), &*places.add(at));
+                // As fontes não têm desenho para ela, e cada editor escolhe a largura.
+                if text.as_bytes()[info.cluster as usize] == b'\t' {
+                    run.pieces.push(Piece {
+                        font,
+                        glyph: FT_Get_Char_Index(self.fonts[font].face, ' ' as _),
+                        x: run.wide,
+                        y: 0,
+                        cluster: info.cluster as usize,
+                    });
+                    run.wide += size * 64 * 5 / 4;
+                    continue;
+                }
                 run.pieces.push(Piece {
                     font,
                     glyph: info.codepoint,
@@ -510,6 +522,54 @@ impl Letters {
         (self.measure_as(&shown, size, style), end)
     }
 
+    /// Onde começa e acaba cada linha de um texto comprido para caber em `wide`. Quebra entre as palavras e, numa que não cabe sozinha, no meio dela.
+    pub fn lines(&mut self, text: &str, size: i32, wide: f32) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut start = 0;
+        for whole in text.split('\n') {
+            let run = self.measure(whole, size);
+            // De trás para a frente, as letras vêm na ordem da tela e não na do texto.
+            let mut steps: Vec<(usize, f32)> = Vec::with_capacity(run.pieces.len());
+            let ends = run.pieces.iter().skip(1).map(|piece| piece.x);
+            for (piece, end) in run.pieces.iter().zip(ends.chain([run.wide])) {
+                steps.push((piece.cluster, (end - piece.x) as f32 / 64.0));
+            }
+            steps.sort_by_key(|step| step.0);
+            let (mut from, mut x) = (0, 0.0);
+            // O fim da última palavra, e quanto a linha tinha até ali.
+            let mut word = None;
+            for (at, step) in steps {
+                let is_gap = whole[at..].starts_with([' ', '\t']);
+                if x + step > wide && at > from && !is_gap {
+                    let (end, taken) = word.take().unwrap_or((at, x));
+                    out.push(start + from..start + end);
+                    (from, x) = (end, x - taken);
+                }
+                x += step;
+                if is_gap {
+                    word = Some((at + 1, x));
+                }
+            }
+            out.push(start + from..start + whole.len());
+            start += whole.len() + 1;
+        }
+        out
+    }
+
+    /// Um nome em até duas linhas, com o trecho dele que está em cada uma. O que não couber na segunda vira reticências.
+    pub fn two_lines(&mut self, text: &str, size: i32, wide: f32) -> Vec<(Run, Range<usize>)> {
+        let lines = self.lines(text, size, wide);
+        let mut out = Vec::new();
+        for part in lines.iter().take(2) {
+            let is_last = out.len() == 1 && lines.len() > 2;
+            let end = if is_last { text.len() } else { part.end };
+            let words = text[part.start..end].trim_end();
+            let (run, kept) = self.fit(words, size, wide);
+            out.push((run, part.start..part.start + kept));
+        }
+        out
+    }
+
     /// O texto em linhas que cabem em `wide`, quebrado entre as palavras. As quebras que ele já tem ficam.
     pub fn wrap(&mut self, text: &str, size: i32, wide: f32) -> Vec<String> {
         let mut out = Vec::new();
@@ -545,6 +605,51 @@ mod tests {
             assert!(end < text.len() && text.is_char_boundary(end));
         }
         assert_eq!(letters.fit(text, 13, whole).1, text.len());
+    }
+
+    #[test]
+    fn texto_comprido_vira_linhas_sem_perder_nada() {
+        let mut letters = Letters::open("sans").unwrap();
+        let long = "x".repeat(300);
+        let text = format!("um texto com várias palavras, que não cabe\n\n\tfim {long} e mais");
+        for wide in [40.0, 90.0, 200.0, 5000.0] {
+            let lines = letters.lines(&text, 13, wide);
+            // Juntas elas são o texto, sem as quebras que ele já tinha.
+            let whole: String = lines.iter().map(|line| &text[line.clone()]).collect();
+            assert_eq!(whole, text.replace('\n', ""), "{wide}");
+            for line in &lines {
+                let shown = text[line.clone()].trim_end();
+                let is_letter = shown.trim_start().chars().count() <= 1;
+                assert!(
+                    is_letter || letters.measure(shown, 13).wide() <= wide,
+                    "{wide}: {shown}"
+                );
+            }
+        }
+        let lines = letters.lines(&text, 13, 5000.0);
+        assert_eq!((lines.len(), lines[1].len()), (3, 0));
+        let only = |lines: Vec<Range<usize>>, one| assert_eq!(lines, std::slice::from_ref(&one));
+        only(letters.lines("", 13, 50.0), 0..0);
+        // Uma palavra só passa para a outra linha se não couber nesta.
+        let whole = letters.measure("uma duas", 13).wide();
+        only(letters.lines("uma duas", 13, whole), 0..8);
+        assert_eq!(letters.lines("uma duas", 13, whole - 1.0), [0..4, 4..8]);
+    }
+
+    #[test]
+    fn nome_ocupa_no_maximo_duas_linhas() {
+        let mut letters = Letters::open("sans").unwrap();
+        let mut parts = |name: &str| -> Vec<Range<usize>> {
+            let lines = letters.two_lines(name, 13, 100.0);
+            assert!(lines.iter().all(|(run, _)| run.wide() <= 100.0), "{name}");
+            lines.into_iter().map(|(_, part)| part).collect()
+        };
+        assert_eq!(parts("praia.jpg"), std::slice::from_ref(&(0..9)));
+        let name = "férias na praia de Itamambuca, primeiro dia.jpg";
+        let two = parts(name);
+        assert_eq!((two.len(), two[0].start), (2, 0));
+        assert!(two[1].end < name.len());
+        assert_eq!(parts(&"x".repeat(200)).len(), 2);
     }
 
     #[test]

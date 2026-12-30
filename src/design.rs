@@ -219,7 +219,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 35] = [
+    const FOLLOWERS: [&str; 37] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -255,6 +255,8 @@ mod tests {
         "bin/snout/linux/panel.rs",
         "bin/snout/linux/popup.rs",
         "bin/snout/linux/view.rs",
+        "bin/snout/linux/window/grid.rs",
+        "bin/snout/linux/window/pane.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.
     fn loose(code: &str) -> Vec<&str> {

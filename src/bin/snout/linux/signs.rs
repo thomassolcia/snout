@@ -93,6 +93,17 @@ fn drawing(symbol: u16) -> &'static str {
         COMPARING => {
             "M 1.2 12.5 L 4.6 3.5 L 8 12.5 M 2.4 9.5 H 6.8 C 11.7 10 2.4 M 14.1 7.3 V 12.6"
         }
+        VIEW => "A 8 12 7.6 -148 -32 A 8 4 7.6 32 148 C 8 8 2.2",
+        DETAILS => {
+            "M 2 3.5 H 3.6 M 6.2 3.5 H 14 M 2 8 H 3.6 M 6.2 8 H 14 M 2 12.5 H 3.6 M 6.2 12.5 H 14"
+        }
+        MEDIUM => {
+            "M 1.8 1.8 H 4.8 V 4.8 H 1.8 Z M 6.5 1.8 H 9.5 V 4.8 H 6.5 Z M 11.2 1.8 H 14.2 V 4.8 H 11.2 Z M 1.8 6.5 H 4.8 V 9.5 H 1.8 Z M 6.5 6.5 H 9.5 V 9.5 H 6.5 Z M 11.2 6.5 H 14.2 V 9.5 H 11.2 Z M 1.8 11.2 H 4.8 V 14.2 H 1.8 Z M 6.5 11.2 H 9.5 V 14.2 H 6.5 Z M 11.2 11.2 H 14.2 V 14.2 H 11.2 Z"
+        }
+        LARGE => {
+            "M 1.5 2.5 H 7 V 7 H 1.5 Z M 9 2.5 H 14.5 V 7 H 9 Z M 1.5 9 H 7 V 13.5 H 1.5 Z M 9 9 H 14.5 V 13.5 H 9 Z"
+        }
+        HUGE => "M 1.5 1.5 H 14.5 V 11.5 H 1.5 Z M 4.5 14.5 H 11.5",
         PANE => {
             "M 1.5 2.5 H 14.5 V 13.5 H 1.5 Z M 9.5 2.5 V 13.5 M 11.3 5.5 H 12.7 M 11.3 8 H 12.7"
         }
@@ -158,8 +169,8 @@ enum Stroke {
 }
 
 impl Stroke {
-    /// A distância até o meio do traço. A de um ponto cheio desconta metade da grossura, para ele não crescer com ela.
-    fn distance(&self, x: f32, y: f32) -> f32 {
+    /// A distância até o meio do traço, que tem `ink` de grossura. A de um ponto cheio desconta metade dela, para ele não crescer junto.
+    fn distance(&self, x: f32, y: f32, ink: f32) -> f32 {
         match *self {
             Self::Line(from, to) => {
                 let (dx, dy) = (to.0 - from.0, to.1 - from.1);
@@ -182,7 +193,7 @@ impl Stroke {
                 end(from).min(end(to))
             }
             Self::Dot(center, r) => {
-                ((x - center.0).hypot(y - center.1) - r).max(0.0) + INK / 2.0 - 0.5
+                ((x - center.0).hypot(y - center.1) - r).max(0.0) + ink / 2.0 - 0.5
             }
         }
     }
@@ -230,6 +241,26 @@ fn read(drawing: &str) -> (Vec<Stroke>, bool) {
 
 /// Desenha um símbolo no meio de `area`, com `side` de lado.
 pub fn sign(canvas: &mut Canvas, area: Area, side: i32, symbol: u16, color: u32) {
+    // Um traço mais fino que um ponto da tela ficaria apagado.
+    let thick = (INK * side as f32 / SIDE).max(1.0);
+    trace(canvas, area, side, symbol, color, (INK, thick));
+}
+
+/// O mesmo símbolo com o traço de `thick` pontos. Grande como uma miniatura, o de sempre pareceria feito a pincel.
+pub fn fine(canvas: &mut Canvas, area: Area, side: i32, symbol: u16, thick: i32, color: u32) {
+    let ink = thick as f32 * SIDE / side as f32;
+    trace(canvas, area, side, symbol, color, (ink, thick as f32));
+}
+
+/// `ink` é a grossura do traço na folha de 16 por 16, e `thick` na tela.
+fn trace(
+    canvas: &mut Canvas,
+    area: Area,
+    side: i32,
+    symbol: u16,
+    color: u32,
+    (ink, thick): (f32, f32),
+) {
     let (strokes, is_full) = read(drawing(symbol));
     let unit = side as f32 / SIDE;
     let corner = (area.x + (area.w - side) / 2, area.y + (area.h - side) / 2);
@@ -245,13 +276,11 @@ pub fn sign(canvas: &mut Canvas, area: Area, side: i32, symbol: u16, color: u32)
             .collect();
         canvas.figure(&lines, color);
     }
-    // Um traço mais fino que um ponto da tela ficaria apagado.
-    let half = (INK * unit).max(1.0) / 2.0;
     let sheet = Area::new(corner.0, corner.1, side, side).inset(-1);
     canvas.shape(sheet, color, |x, y| {
         let (x, y) = ((x - left) / unit, (y - top) / unit);
-        let near = strokes.iter().map(|stroke| stroke.distance(x, y));
-        near.fold(f32::MAX, f32::min) * unit - half
+        let near = strokes.iter().map(|stroke| stroke.distance(x, y, ink));
+        near.fold(f32::MAX, f32::min) * unit - thick / 2.0
     });
 }
 

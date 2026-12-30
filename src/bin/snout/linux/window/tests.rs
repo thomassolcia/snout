@@ -4,20 +4,27 @@ use super::super::screen::Board;
 use super::*;
 use crate::lists::TestKey;
 
+mod grid;
 mod heard;
 mod naming;
+mod pane;
 
 /// As teclas de um teclado comum, pelo número que o Linux dá a cada uma.
 pub mod key {
     pub const ESC: u32 = 1;
+    pub const TWO: u32 = 3;
     pub const THREE: u32 = 4;
+    pub const SIX: u32 = 7;
     pub const BACK: u32 = 14;
     pub const TAB: u32 = 15;
     pub const E: u32 = 18;
+    pub const P: u32 = 25;
     pub const ENTER: u32 = 28;
     pub const CTRL: u32 = 29;
     pub const A: u32 = 30;
     pub const SHIFT: u32 = 42;
+    /// O Ctrl com o Shift, para o `Stage::with`.
+    pub const BOTH: u32 = CTRL + SHIFT;
     pub const Z: u32 = 44;
     pub const X: u32 = 45;
     pub const C: u32 = 46;
@@ -33,6 +40,7 @@ pub mod key {
     pub const RIGHT: u32 = 106;
     pub const END: u32 = 107;
     pub const DOWN: u32 = 108;
+    pub const PAGE_DOWN: u32 = 109;
     pub const DEL: u32 = 111;
     /// Uma que não faz nada em lugar nenhum.
     pub const PAUSE: u32 = 119;
@@ -51,7 +59,9 @@ impl Stage {
         // Ninguém atende neste endereço, e a lista é posta aqui mesmo.
         let client = Client::start(format!("snout-teste-{name}"), || {});
         let settings = Settings::default();
-        let window = Window::new(client, post, home.0.clone(), settings).unwrap();
+        let mut window = Window::new(client, post, home.0.clone(), settings).unwrap();
+        // Um teste não mexe nas miniaturas de quem o roda.
+        window.pictures = None;
         let mut stage = Self {
             window,
             _home: home,
@@ -97,6 +107,7 @@ impl Stage {
         let bit = match held {
             key::SHIFT => 1,
             key::CTRL => 4,
+            key::BOTH => 5,
             _ => 8,
         };
         self.hear(News::Hold([bit, 0, 0, 0]));
@@ -361,7 +372,9 @@ fn clique_no_menu_faz_o_que_a_linha_diz() {
     let mut stage = Stage::new("clique", 10);
     stage.click(stage.window.places.bar[2]);
     let popup = &stage.window.menus[0];
-    let area = popup.area(0, stage.window.zoom);
+    let is_wanted = |piece: &Piece| piece.then == Then::Do(Command::FilterBar);
+    let at = popup.pieces.iter().position(is_wanted).unwrap();
+    let area = popup.area(at, stage.window.zoom);
     assert!(stage.window.settings.has_filters);
     stage.hear(News::Point(
         1,

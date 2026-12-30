@@ -60,6 +60,14 @@ impl Window {
             (p.more, Spot::More),
             (p.track, Spot::Track),
             (p.slide, Spot::Slide),
+            (
+                Area {
+                    w: self.px(SMALL),
+                    ..p.pane
+                },
+                Spot::Grip,
+            ),
+            (self.page_track(), Spot::Rail),
         ] {
             if area.has(x, y) {
                 return spot;
@@ -79,12 +87,17 @@ impl Window {
         if self.naming.is_some() && p.name.has(x, y) && p.list.has(x, y) {
             return Spot::Name;
         }
+        if p.pane.has(x, y) {
+            let is_text = self.pane.page.is_some() && p.body.has(x, y);
+            return if is_text { Spot::Page } else { Spot::Pane };
+        }
         if p.list.has(x, y) {
-            let at = (f64::from(y) - f64::from(p.list.y) + self.top) / f64::from(self.row());
-            return if at < f64::from(self.view.total) {
-                Spot::Row(at as u32)
-            } else {
-                Spot::Blank
+            let (left, top) = (x - p.list.x as f32, y - p.list.y as f32);
+            let at = p.flow.hit(f64::from(left), f64::from(top) + self.top);
+            let at = at.filter(|at| *at < self.view.total);
+            return match at.filter(|at| self.item_area(*at).has(x, y)) {
+                Some(at) => Spot::Row(at),
+                None => Spot::Blank,
             };
         }
         Spot::Nothing
@@ -101,6 +114,12 @@ impl Window {
             Spot::Track => self.drag_track(),
             Spot::Slide => self.drag_slide(),
             Spot::Split(column) => self.drag_split(column),
+            Spot::Grip => self.drag_grip(),
+            Spot::Rail => self.drag_rail(),
+            Spot::Page if self.click.as_ref().is_none_or(|c| c.count == 1) => {
+                let (at, y) = (self.letter_in_page(), self.mouse.1 as i32);
+                self.pull_page(at, y);
+            }
             Spot::Field | Spot::Name => {
                 let at = self.letter_at(self.mouse.0);
                 if at != self.pen().0.caret && self.click.as_ref().is_none_or(|c| c.count == 1) {
@@ -117,7 +136,14 @@ impl Window {
     pub(super) fn look(&mut self) {
         let is_held = matches!(
             self.pressed,
-            Spot::Track | Spot::Slide | Spot::Split(_) | Spot::Field | Spot::Name
+            Spot::Track
+                | Spot::Slide
+                | Spot::Split(_)
+                | Spot::Field
+                | Spot::Name
+                | Spot::Grip
+                | Spot::Page
+                | Spot::Rail
         );
         let spot = if is_held { self.pressed } else { self.spot() };
         self.is_dirty |= std::mem::replace(&mut self.hover, spot) != spot;
@@ -130,12 +156,13 @@ impl Window {
             self.open_bar(at);
         }
         let cursor = match spot {
-            Spot::Field | Spot::Name => Cursor::Text,
-            Spot::Split(_) => Cursor::Column,
+            Spot::Field | Spot::Name | Spot::Page => Cursor::Text,
+            Spot::Split(_) | Spot::Grip => Cursor::Column,
             Spot::Edge(edges) => Cursor::Edge(edges),
             _ => Cursor::Arrow,
         };
         self.point_with(cursor);
+        self.follow_tip();
     }
 
     pub(super) fn point_with(&mut self, cursor: Cursor) {
@@ -181,6 +208,7 @@ impl Window {
 
     pub(super) fn left(&mut self) {
         self.over = None;
+        self.drop_tip();
         if self.pressed == Spot::Nothing {
             self.is_dirty |= std::mem::take(&mut self.hover) != Spot::Nothing;
             self.cursor = None;
@@ -193,6 +221,7 @@ impl Window {
             return;
         }
         (self.is_alt_alone, self.title_at) = (false, None);
+        self.drop_tip();
         let mut spot = self.spot();
         // Clicar em qualquer outro lugar vale como Enter. A lista pode mudar com isso, e o que está embaixo do mouse também.
         if self.naming.is_some()
@@ -302,6 +331,27 @@ impl Window {
                     self.drag_track();
                 }
             }
+            Spot::Grip => self.grab = self.mouse.0 - self.places.pane.x as f32,
+            Spot::Page => {
+                self.focus = Focus::Pane;
+                let (at, shift) = (self.letter_in_page(), self.held.shift);
+                if let Some(page) = &mut self.pane.page {
+                    match count {
+                        1 => page.field.go(at, shift),
+                        2 => page.field.mark_word(at),
+                        _ => page.field.mark_all(),
+                    }
+                }
+                self.typed = Instant::now();
+            }
+            Spot::Rail => {
+                if let Some(thumb) = self.page_thumb() {
+                    let (y, top) = (self.mouse.1, thumb.y as f32);
+                    let is_on = y >= top && y < thumb.below() as f32;
+                    self.grab = if is_on { y - top } else { thumb.h as f32 / 2.0 };
+                    self.drag_rail();
+                }
+            }
             Spot::Slide => {
                 if let Some(thumb) = self.slider() {
                     let (x, left) = (self.mouse.0, thumb.x as f32);
@@ -347,6 +397,10 @@ impl Window {
                 self.open_beside(menu::WRITING, None);
             }
             Spot::Name => self.open_beside(menu::WRITING, None),
+            Spot::Page => {
+                self.focus = Focus::Pane;
+                self.open_beside(menu::READING, None);
+            }
             Spot::Frame => {
                 let at = self.real(Area::new(self.mouse.0 as i32, self.mouse.1 as i32, 1, 1));
                 self.wishes.push_back(Wish::Act(Deed::Menu(at.x, at.y)));
@@ -411,7 +465,7 @@ impl Window {
         let track = self.places.track;
         let room = f64::from(track.h - thumb.h).max(1.0);
         let at = f64::from(self.mouse.1 - self.grab) - f64::from(track.y);
-        let whole = f64::from(self.view.total) * f64::from(self.row()) - f64::from(track.h);
+        let whole = self.places.flow.whole(self.view.total) - f64::from(track.h);
         self.top = (at / room).clamp(0.0, 1.0) * whole;
         self.is_dirty = true;
     }
@@ -483,17 +537,16 @@ impl Window {
         } else if self.naming.is_some() {
             // O nome sairia da vista no meio da edição.
             return;
+        } else if matches!(self.hover, Spot::Page | Spot::Rail | Spot::Pane) {
+            return self.roll_page(lines.into());
         } else if self.held.ctrl {
-            let how = if lines < 0.0 {
-                Zoom::Larger
-            } else {
-                Zoom::Smaller
-            };
-            self.zoom_text(how);
+            self.turn(lines < 0.0);
         } else if self.held.shift {
             return self.slide(lines);
         } else {
-            self.top += f64::from(lines * row as f32);
+            // Na grade, um passo da roda é uma fileira.
+            let step = row.max(self.places.flow.high / 3);
+            self.top += f64::from(lines * step as f32);
             self.hold();
         }
         self.is_dirty = true;

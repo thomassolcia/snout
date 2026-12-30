@@ -114,6 +114,8 @@ pub enum News {
     Unopened(String),
     /// Os itens que a pessoa mandou excluir já foram, ou não deu.
     Away(Outcome),
+    /// Ficaram prontas miniaturas da grade, ou o arquivo do painel.
+    Pictured,
     /// Quantas linhas a roda ou o touchpad andou para o lado.
     Slide(f32),
     /// O sistema fechou os menus.

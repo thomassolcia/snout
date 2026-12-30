@@ -1,6 +1,7 @@
 //! As contas da grade de miniaturas, iguais no Windows e no Linux.
 
 use snout::design::{SMALL, TIGHT};
+#[cfg(windows)]
 use std::ops::Range;
 
 /// Folga em volta do que há na célula, e entre uma célula e outra.
@@ -82,11 +83,8 @@ impl Cells {
         }
     }
 
-    /// Os itens que aparecem com a lista rolada até `top`.
-    #[cfg_attr(
-        not(windows),
-        allow(dead_code, reason = "lá a rolagem passa do que cabe num i32")
-    )]
+    /// Os itens que aparecem com a lista rolada até `top`. No Linux a rolagem passa do que cabe num `i32`, e quem faz esta conta e a de baixo é o `linux/roll.rs`.
+    #[cfg(windows)]
     pub fn visible(&self, top: i32, tall: i32, total: u32) -> Range<u32> {
         let row = |y: i32| (y.max(0) / self.tall) as u32;
         let end = (row(top + tall.max(1) - 1) + 1).saturating_mul(self.columns);
@@ -94,6 +92,7 @@ impl Cells {
     }
 
     /// Quantos itens passam em uma página, sem perder a fileira de vista.
+    #[cfg(windows)]
     pub fn page(&self, tall: i32) -> u32 {
         (tall / self.tall).max(1) as u32 * self.columns
     }

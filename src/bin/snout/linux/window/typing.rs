@@ -54,7 +54,7 @@ pub(super) fn spelled(key: &Pressed) -> String {
         _ => return String::new(),
     };
     // Num sinal o Shift já faz parte dele, como no + que está em cima do =.
-    let has_shift = key.shift && (sym > 0x7E || char::from(sym as u8).is_ascii_alphabetic());
+    let has_shift = key.shift && (sym > 0x7E || char::from(sym as u8).is_ascii_alphanumeric());
     let mut out = String::new();
     for (is_on, word) in [
         (key.ctrl, "Ctrl+"),
@@ -80,6 +80,7 @@ impl Window {
             shift: pressed.shift,
         };
         self.is_dirty = true;
+        self.tip = None;
         if self.panel.is_some() {
             self.key_in_panel(&pressed);
         } else if !self.menus.is_empty() {
@@ -212,8 +213,13 @@ impl Window {
     }
 
     pub(super) fn key_in_window(&mut self, key: &Pressed) {
-        let page = i64::from((self.places.list.h / self.row() - 1).max(1));
+        let rows = self.places.list.h / self.places.flow.high.max(1);
+        // Nos detalhes uma linha da página anterior continua à vista. Na grade, com poucas fileiras, isso seria metade do caminho.
+        let page = i64::from(if self.is_grid() { rows } else { rows - 1 }.max(1));
         let is_in_list = self.focus == Focus::List;
+        if self.read_page().is_some() && self.key_in_page(key) {
+            return;
+        }
         match key.sym {
             sym::F10 if key.shift => return self.key_menu(),
             sym::MENU => return self.key_menu(),
@@ -222,10 +228,12 @@ impl Window {
                 self.has_menu_keys = true;
                 return self.open_past();
             }
-            sym::UP => return self.walk(-1),
-            sym::DOWN => return self.walk(1),
-            sym::PAGE_UP => return self.walk(-page),
-            sym::PAGE_DOWN => return self.walk(page),
+            sym::UP => return self.climb(-1),
+            sym::DOWN => return self.climb(1),
+            sym::PAGE_UP => return self.climb(-page),
+            sym::PAGE_DOWN => return self.climb(page),
+            sym::LEFT if is_in_list && self.is_grid() => return self.walk(-1),
+            sym::RIGHT if is_in_list && self.is_grid() => return self.walk(1),
             sym::HOME if is_in_list || key.ctrl => return self.walk(i64::MIN / 2),
             sym::END if is_in_list || key.ctrl => return self.walk(i64::MAX / 2),
             sym::TAB | sym::BACK_TAB => {
@@ -318,6 +326,10 @@ impl Window {
             }
             Focus::List => self.open_beside(menu::BACKGROUND, Some(self.row_area())),
             Focus::Filters => {}
+            Focus::Pane => {
+                let from = self.page_menu_area();
+                self.open_beside(menu::READING, Some(from));
+            }
             Focus::Field => {
                 let x = self.caret(self.field.caret) as i32;
                 let from = Area {
@@ -334,6 +346,9 @@ impl Window {
         let mut all = vec![Focus::Field, Focus::List];
         if self.settings.has_filters {
             all.insert(1, Focus::Filters);
+        }
+        if self.pane.page.is_some() {
+            all.push(Focus::Pane);
         }
         let at = all
             .iter()
