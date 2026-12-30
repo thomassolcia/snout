@@ -64,8 +64,10 @@ pub struct Wayland {
     shape: u32,
     keyboard: u32,
     zoom: u32,
-    /// O número do último clique ou tecla, que o Wayland pede para provar que foi a pessoa.
+    /// O número da última coisa que a pessoa fez, que o Wayland pede para deixar copiar.
     serial: u32,
+    /// O número de quando ela apertou um botão ou uma tecla. O GNOME fecha na hora um menu pedido com o número de quando ela soltou.
+    press: u32,
     enter: u32,
     over: Option<Layer>,
     cursor: Option<Cursor>,
@@ -85,36 +87,7 @@ pub struct Wayland {
 
 /// Da primeira resposta até a janela existir passam só alguns avisos. Quem não tem o básico é recusado aqui, para a pessoa poder ser atendida pelo X11.
 pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<Wayland> {
-    let mut this = Wayland {
-        wire: Wire::open()?,
-        post,
-        offers: Offers::default(),
-        registry: 0,
-        end: 0,
-        layers: vec![Surface {
-            next: size,
-            ..Surface::default()
-        }],
-        fraction: 0,
-        decoration: 0,
-        pointer: 0,
-        shape: 0,
-        keyboard: 0,
-        zoom: 120,
-        serial: 0,
-        enter: 0,
-        over: None,
-        cursor: None,
-        arrow: None,
-        clips: 0,
-        offered: HashMap::new(),
-        holding: 0,
-        source: 0,
-        clip: Clip::default(),
-        steps: None,
-        is_wide: false,
-    };
-    this.is_wide = is_wide;
+    let mut this = Wayland::new(Wire::open()?, post, size, is_wide);
     this.registry = this.wire.make(DISPLAY, 1, &[]);
     this.end = this.wire.make(DISPLAY, 0, &[]);
     this.wire.flush()?;
@@ -126,6 +99,39 @@ pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<Wayland> 
 }
 
 impl Wayland {
+    fn new(wire: Wire, post: Post, size: (i32, i32), is_wide: bool) -> Self {
+        Self {
+            wire,
+            post,
+            offers: Offers::default(),
+            registry: 0,
+            end: 0,
+            layers: vec![Surface {
+                next: size,
+                ..Surface::default()
+            }],
+            fraction: 0,
+            decoration: 0,
+            pointer: 0,
+            shape: 0,
+            keyboard: 0,
+            zoom: 120,
+            serial: 0,
+            press: 0,
+            enter: 0,
+            over: None,
+            cursor: None,
+            arrow: None,
+            clips: 0,
+            offered: HashMap::new(),
+            holding: 0,
+            source: 0,
+            clip: Clip::default(),
+            steps: None,
+            is_wide,
+        }
+    }
+
     fn build(&mut self) -> io::Result<()> {
         let offers = &self.offers;
         if offers.compositor == 0 || offers.shm == 0 || offers.base == 0 {
@@ -333,6 +339,12 @@ impl Wayland {
         }
     }
 
+    fn push_down(&mut self, is_down: bool) {
+        if is_down {
+            self.press = self.serial;
+        }
+    }
+
     fn point(&mut self, code: u16, mut event: Event, news: &mut Vec<News>) {
         match code {
             0 => {
@@ -366,7 +378,9 @@ impl Wayland {
                     0x112 => Button::Middle,
                     _ => return,
                 };
-                news.push(if event.u() == 1 {
+                let is_down = event.u() == 1;
+                self.push_down(is_down);
+                news.push(if is_down {
                     News::Press(button)
                 } else {
                     News::Release(button)
@@ -406,6 +420,7 @@ impl Wayland {
                 self.serial = event.u();
                 event.u();
                 let (key, is_down) = (event.u(), event.u() == 1);
+                self.push_down(is_down);
                 news.push(News::Key { key, is_down });
             }
             4 => {
@@ -591,7 +606,7 @@ impl Screen for Wayland {
     }
 
     fn act(&mut self, deed: Deed) {
-        let (seat, serial, window) = (self.offers.seat, self.serial, self.layers[0].role);
+        let (seat, serial, window) = (self.offers.seat, self.press, self.layers[0].role);
         match deed {
             Deed::Move => self.wire.send(window, 5, &[U(seat), U(serial)]),
             Deed::Edge(edges) => {
@@ -635,7 +650,7 @@ impl Screen for Wayland {
         surface.role = self.wire.make(surface.shell, 2, &[U(parent), U(place)]);
         self.wire.send(place, 0, &[]);
         surface.next = (w, h);
-        let args = [U(self.offers.seat), U(self.serial)];
+        let args = [U(self.offers.seat), U(self.press)];
         self.wire.send(surface.role, 1, &args);
         self.wire.send(surface.id, 6, &[]);
         self.layers.push(surface);
@@ -717,5 +732,45 @@ impl Screen for Wayland {
             }
         }
         self.drop_surface(surface);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(object: u32, code: u16, args: &[u32]) -> Event {
+        let size = 8 + 4 * args.len() as u32;
+        let words = [object, size << 16 | u32::from(code)];
+        let words = words.iter().chain(args);
+        let mut raw: Vec<u8> = words.flat_map(|word| word.to_ne_bytes()).collect();
+        super::super::wire::split(&mut raw).remove(0)
+    }
+
+    #[test]
+    fn menu_e_pedido_com_o_numero_de_quando_a_pessoa_apertou() {
+        let (wire, mut other) = Wire::pair();
+        let (post, _news) = Post::new().unwrap();
+        let mut screen = Wayland::new(wire, post, (800, 600), false);
+        screen.offers.seat = 90;
+        let mut news = Vec::new();
+        let press = |serial, is_down| event(9, 3, &[serial, 0, 0x110, is_down]);
+        screen.point(3, press(5, 1), &mut news);
+        screen.point(3, press(6, 0), &mut news);
+        // O teclado entra no menu que já está aberto, e o submenu é aberto só passando o mouse.
+        screen.type_in(1, event(9, 1, &[7, 0, 0]), &mut news);
+        screen.open(Area::new(0, 0, 10, 10), Side::Beside, (50, 50));
+        screen.act(Deed::Move);
+        screen.wire.flush().unwrap();
+        let popup = screen.layers[1].role;
+        let asked: Vec<_> = other.read().unwrap();
+        let serial = |object: u32, code: u16| {
+            let is_it = |event: &&Event| event.object == object && event.code == code;
+            let mut event = asked.iter().rev().find(is_it).unwrap().clone();
+            (event.u(), event.u())
+        };
+        assert_eq!(serial(popup, 1), (90, 5));
+        assert_eq!(serial(screen.layers[0].role, 5), (90, 5));
+        assert_eq!(screen.serial, 7);
     }
 }
