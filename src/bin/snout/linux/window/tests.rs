@@ -10,6 +10,7 @@ mod display;
 mod forms;
 mod grid;
 mod heard;
+mod hints;
 mod inside;
 mod latest;
 mod naming;

@@ -47,6 +47,9 @@ impl Window {
                 None => Spot::Behind,
             };
         }
+        if let Some(spot) = self.hint_spot(x, y) {
+            return spot;
+        }
         if let Some(at) = find(&p.bar) {
             return Spot::Bar(at);
         }
@@ -132,6 +135,7 @@ impl Window {
             _ => {}
         }
         self.look();
+        self.point_hint();
     }
 
     /// Se o mouse está marcando o texto de um campo.
@@ -255,6 +259,9 @@ impl Window {
             spot = self.spot();
         }
         self.is_dirty = true;
+        if !matches!(spot, Spot::Hint(_) | Spot::Sheet) {
+            self.close_hints();
+        }
         if !self.menus.is_empty() {
             let source = self.source;
             self.close_menus();
@@ -464,6 +471,7 @@ impl Window {
                 Spot::Least => self.wishes.push_back(Wish::Act(Deed::Least)),
                 Spot::Row(_) if is_click && self.opens(false) => self.open_clicked(),
                 Spot::Star => self.star(),
+                Spot::Hint(at) => self.take_hint(at),
                 Spot::Behind => self.leave_panel(),
                 Spot::Panel(at) => {
                     let panel = self.panel.as_mut();

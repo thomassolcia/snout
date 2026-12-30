@@ -72,7 +72,10 @@ const PARTS: [&[Kit]; 6] = [
         ),
     ],
     &[
-        Kit::Boxes(|t| t.history, &[Command::KeepHistory]),
+        Kit::Boxes(
+            |t| t.history,
+            &[Command::KeepHistory, Command::Taste(Taste::Suggest)],
+        ),
         Kit::Boxes(
             |t| t.comparing_title,
             &[

@@ -4,6 +4,7 @@ mod combo;
 mod display;
 mod forms;
 mod grid;
+mod hints;
 mod inside;
 mod latest;
 mod many;
@@ -46,6 +47,7 @@ use crate::tastes::{NORMAL, Taste, Tastes, next_size};
 use crate::thumbs::Thumbs;
 use forms::Carrying;
 use grid::Tip;
+use hints::Hints;
 use inside::Inside;
 use latest::Question;
 use naming::Naming;
@@ -146,6 +148,8 @@ pub enum Spot {
     /// A divisa à direita de uma coluna.
     Split(usize),
     Row(u32),
+    /// Uma busca sugerida.
+    Hint(usize),
     /// A caixa em que um nome é trocado.
     Name,
     /// A parte da lista sem nenhum item.
@@ -281,6 +285,7 @@ pub struct Window {
     pub panel: Option<Panel>,
     /// As telas que esperam a da frente fechar.
     under: Vec<Panel>,
+    hints: Hints,
     carrying: Option<Carrying>,
     /// A última pasta que a pessoa escolheu, de onde a próxima escolha começa.
     last_folder: Option<PathBuf>,
@@ -447,6 +452,7 @@ impl Window {
             recheck: None,
             panel: None,
             under: Vec::new(),
+            hints: Hints::default(),
             carrying: None,
             last_folder: None,
             settings,
@@ -534,6 +540,7 @@ impl Window {
             self.check_form_soon();
         } else if self.naming.is_none() && self.field.text != self.asked {
             self.search();
+            self.hint_typed();
         }
     }
 
@@ -1168,6 +1175,7 @@ impl Window {
                 }
                 self.typed = Instant::now();
                 self.is_dirty = true;
+                self.check_hints();
                 if !is_active && self.menus.is_empty() {
                     self.end_naming(true);
                 }
@@ -1253,6 +1261,7 @@ impl Window {
             self.rising.map(until),
             self.linger.map(|(at, _)| until(at)),
             self.recheck.map(until),
+            self.hints.due.map(until),
             self.said.as_ref().map(|(_, at)| until(*at + SAID_FOR)),
             self.tip.and_then(|tip| tip.due()).map(until),
             self.pane.due().map(until),
@@ -1277,6 +1286,9 @@ impl Window {
         }
         if self.recheck.is_some_and(|at| at <= now) {
             self.check_form();
+        }
+        if self.hints.due.is_some_and(|at| at <= now) {
+            self.show_hints();
         }
         if self.rising.is_some_and(|at| at <= now) {
             self.rising = None;

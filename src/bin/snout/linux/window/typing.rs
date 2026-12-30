@@ -35,6 +35,8 @@ impl Window {
         } else {
             self.key_in_window(&pressed);
         }
+        self.hints.is_typing = false;
+        self.check_hints();
     }
 
     pub(super) fn key_in_panel(&mut self, key: &Pressed) {
@@ -170,6 +172,9 @@ impl Window {
         // Nos detalhes uma linha da página anterior continua à vista. Na grade, com poucas fileiras, isso seria metade do caminho.
         let page = i64::from(if self.is_grid() { rows } else { rows - 1 }.max(1));
         let is_in_list = self.focus == Focus::List;
+        if self.key_in_hints(key) {
+            return;
+        }
         // Uma tecla que a pessoa deu a um comando vem antes do que ela faria sozinha. As que são da janela e as de escrever nunca são de um.
         if let Some(command) = self.command_in_window(key) {
             return self.run(command);
@@ -245,9 +250,12 @@ impl Window {
         if !key.text.is_empty() && !(key.sym == sym::SPACE && self.focus == Focus::List) {
             self.focus = Focus::Field;
             self.field.put(&key.text);
+            self.hints.is_typing = true;
             self.wrote();
             return true;
         }
+        // Apagar também é digitar, e o que ficou pode ser o começo de outra busca.
+        self.hints.is_typing = key.sym == sym::BACK;
         self.focus == Focus::Field && self.key_in_text(key)
     }
 

@@ -361,6 +361,7 @@ impl Window {
         self.draw_pane(b);
         self.draw_foot(b);
         self.draw_tip(b);
+        self.draw_hints(b);
         if let Some(panel) = &self.panel {
             let at = |spot: Spot| match spot {
                 Spot::Panel(at) => Some(at),
@@ -733,9 +734,6 @@ impl Window {
             (p.text, p.muted)
         };
         let row = self.row();
-        let size = letter(self.zoom, self.listed());
-        let base = b.letters.base(Area::new(0, y, 0, row), size);
-        let (up, down) = b.letters.heights(size);
         let marks = line::marks(item, &self.query);
         for (at, area) in &self.places.columns {
             let mut area = self.cell(*at, Area { y, h: row, ..*area });
@@ -751,25 +749,10 @@ impl Window {
             if text.is_empty() || area.w <= 0 {
                 continue;
             }
-            let (run, end) = b.letters.fit(&text, size, area.w as f32);
-            let x = match lean(*at) {
-                Lean::Right => (area.right() as f32 - run.wide()).floor(),
-                _ => area.x as f32,
-            };
             let marks = marks.get(*at).map_or(&[][..], Vec::as_slice);
-            for mark in marks.iter().filter(|mark| mark.start < end) {
-                let (from, to) = (x + run.at(mark.start), x + run.at(mark.end.min(end)));
-                let back = Area::new(from as i32, base - up, (to - from).ceil() as i32, up + down);
-                b.round(back, ROUND_SMALL, p.mark);
-            }
-            let ink = if *at == NAME { front } else { muted };
-            b.letters.draw(&mut b.canvas, &run, size, (x, base), |at| {
-                if marks.iter().any(|mark| mark.contains(&at)) {
-                    p.on_mark
-                } else {
-                    ink
-                }
-            });
+            let color = if *at == NAME { front } else { muted };
+            let ink = Ink::new(self.listed(), color).lean(lean(*at));
+            b.marked(&text, area, ink, marks);
         }
     }
 

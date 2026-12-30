@@ -321,7 +321,11 @@ pub const SHOWN: &[Entry] = &[
     Sub(Sub::Units),
 ];
 /// O que vem depois das buscas guardadas.
-const HISTORY: &[Entry] = &[Item(KeepHistory), Item(ClearHistory)];
+const HISTORY: &[Entry] = &[
+    Item(KeepHistory),
+    Item(Command::Taste(Taste::Suggest)),
+    Item(ClearHistory),
+];
 const COPY_MORE: &[Entry] = &[
     Item(Act(Action::CopyFolder)),
     Item(Act(Action::CopyStem)),

@@ -362,7 +362,7 @@ mod tests {
         Limit(Modified, 0); Limit(Modified, 6); Limit(Created, 0); Limit(Created, 6); Limit(Accessed, 0); \
         Limit(Accessed, 6); Limit(Seen, 0); Limit(Seen, 6); Limit(Attributes, 0); Limit(Attributes, 6); \
         Repeated; Inside; Compare(Case); Compare(Accents); Compare(Words); Compare(Path); Compare(Regex); \
-        KeepHistory; ClearHistory; Latest; Without; AddFavorite; Options; Help; Shortcuts; About";
+        KeepHistory; Taste(Suggest); ClearHistory; Latest; Without; AddFavorite; Options; Help; Shortcuts; About";
 
     #[test]
     fn nomes_ja_guardados_continuam_valendo() {

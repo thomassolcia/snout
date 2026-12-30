@@ -248,10 +248,29 @@ impl Window {
         if p.foot.h > 0 {
             tree.put(WINDOW, "foot", Role::Foot, &self.note(), self.real(p.foot));
         }
+        self.tree_of_hints(&mut tree);
         self.tree_of_menus(&mut tree);
         self.tree_of_panel(&mut tree);
         self.tree_of_focus(&mut tree);
         tree
+    }
+
+    fn tree_of_hints(&self, tree: &mut Tree) {
+        let all = &self.hints.all;
+        if all.is_empty() {
+            return;
+        }
+        let ((whole, rows), count) = (self.hint_areas(), all.len() as u32);
+        let list = tree.nodes.len();
+        let area = self.real(whole);
+        tree.put(WINDOW, "hints", Role::List, text().hints_title, area);
+        for (at, (search, area)) in all.iter().zip(rows).enumerate() {
+            let area = self.real(area);
+            let node = tree.put(list, &format!("hints/{at}"), Role::Row, search, area);
+            node.states |= is::SELECTABLE | on(self.hints.at == Some(at), is::SELECTED);
+            node.place = Some((at as u32 + 1, count));
+            node.touch = Some(Touch::Press(super::Spot::Hint(at)));
+        }
     }
 
     fn tree_of_buttons(&self, tree: &mut Tree) {
@@ -589,7 +608,11 @@ impl Window {
             "list/name".to_owned()
         } else {
             match self.focus {
-                Focus::Field => FIELD.to_owned(),
+                // O teclado não sai do campo, mas quem ouve precisa saber em qual linha as setas estão.
+                Focus::Field => match self.hints.at.filter(|_| self.hints.by_keys) {
+                    Some(at) => format!("hints/{at}"),
+                    None => FIELD.to_owned(),
+                },
                 Focus::Pane => PAGE.to_owned(),
                 Focus::Filters => {
                     let now = menu::filter_place(self.kind);
@@ -672,6 +695,7 @@ impl Window {
             Touch::Press(_) if self.panel.is_some() => {}
             Touch::Press(super::Spot::Field | super::Spot::Page) => self.point_at(touch),
             Touch::Press(super::Spot::Star) => self.star(),
+            Touch::Press(super::Spot::Hint(at)) => self.take_hint(at),
             Touch::Press(super::Spot::Row(at)) => {
                 self.point_at(touch);
                 if self.choice.now.items.only() == Some(at) {
