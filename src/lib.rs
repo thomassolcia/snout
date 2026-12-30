@@ -24,6 +24,9 @@ pub mod fold;
 pub mod fonts;
 #[cfg(windows)]
 pub mod format;
+#[cfg(unix)]
+#[path = "linux/format.rs"]
+pub mod format;
 #[cfg(windows)]
 pub mod hotkey;
 pub mod how;
