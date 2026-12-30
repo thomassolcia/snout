@@ -296,7 +296,6 @@ fn link_in(folder: &Path, rows: &[Row]) -> Result<(), [String; 2]> {
     Ok(())
 }
 
-/// Troca o nome, sem passar por cima de outro item.
 /// Troca o nome, sem passar por cima de outro item. Devolve o título e a explicação quando não dá.
 pub fn rename(row: &Row, name: &str) -> Result<(), [String; 2]> {
     let old = path_of(row);
