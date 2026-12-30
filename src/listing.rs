@@ -4,7 +4,7 @@
 //!
 //! Na memória ela já tem o formato em que atravessa o canal, porque a de uma pasta de rede é lida pela janela e entregue ao serviço.
 
-use crate::attributes::KEPT;
+use crate::attributes::{KEPT, SHUT};
 use crate::build::{Builder, Data, Entry};
 use crate::fold::{to_utf16, utf16_into};
 use crate::index::VolumeInfo;
@@ -64,7 +64,7 @@ fn read_item(raw: &[u8]) -> Option<(Item<'_>, &[u8])> {
             created: word(17)?,
             accessed: word(21)?,
             seen: 0,
-            attributes: word(25)? & KEPT,
+            attributes: word(25)? & (KEPT | SHUT),
         },
         name,
     };

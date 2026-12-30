@@ -533,6 +533,8 @@ impl<D: Disk> Batch<'_, D> {
         if self.catalog.moment(folder, Moment::Modified) != fact.data.modified {
             self.changed.insert(folder);
         }
+        // Aqui se chega quando algum aviso pode ter se perdido, e o dela pode ter sido um deles.
+        self.catalog.doubt_fence(folder);
         let found = self.catalog.compare(folder, known, read);
         places.copy_from_slice(&found.folders);
         if found.names.is_empty() {

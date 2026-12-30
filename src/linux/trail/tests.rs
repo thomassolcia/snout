@@ -1,6 +1,7 @@
 //! Um disco de mentira que muda sem parar, com os avisos que o Linux daria, e o catálogo correndo atrás.
 
 use super::*;
+use crate::attributes::SHUT;
 use crate::search::Query;
 use crate::simulation::temp_index;
 use crate::slash::SLASH;
@@ -33,6 +34,8 @@ pub struct World {
     pub silent: Vec<Vec<u8>>,
     /// Pastas que ficam de fora da busca.
     closed: Vec<Key>,
+    /// Pastas que só uma conta pode abrir, e qual.
+    owners: BTreeMap<Key, u32>,
     /// Para este disco `a` e `A` são o mesmo nome, como num pendrive. O aviso traz o nome como foi digitado, e não como está escrito.
     pub is_loose: bool,
     pub is_lost: bool,
@@ -51,6 +54,7 @@ impl World {
             turned: Vec::new(),
             silent: Vec::new(),
             closed: vec![1],
+            owners: BTreeMap::new(),
             is_loose: false,
             is_lost: false,
         };
@@ -225,7 +229,8 @@ impl World {
                 let attributes = self.random(3) as u32;
                 let node = self.nodes.get_mut(&folder).unwrap();
                 node.fact.data.attributes = attributes;
-                self.touch(folder, ".", false);
+                let owner = self.random(4) as u32;
+                self.shut(folder, Some(owner).filter(|owner| [1, 2].contains(owner)));
             }
             _ => {
                 let Some(at) = self.pick(kind).filter(|at| *at > 1) else {
@@ -236,7 +241,7 @@ impl World {
         }
     }
 
-    fn rename(&mut self, at: Key, folder: Key, name: &str, taken: Option<Key>) {
+    pub fn rename(&mut self, at: Key, folder: Key, name: &str, taken: Option<Key>) {
         if taken == Some(at) || self.is_within(folder, at) {
             return;
         }
@@ -293,6 +298,43 @@ impl World {
     fn is_shown(&self, at: Key) -> bool {
         let mut closed = self.closed.iter();
         closed.all(|closed| at == *closed || !self.is_within(at, *closed))
+    }
+
+    /// Deixa uma pasta para uma conta só, ou para todas.
+    pub fn shut(&mut self, folder: Key, owner: Option<u32>) {
+        let attributes = &mut self.nodes.get_mut(&folder).unwrap().fact.data.attributes;
+        *attributes = *attributes & !SHUT | owner.map_or(0, |_| SHUT);
+        self.owners.remove(&folder);
+        self.owners.extend(owner.map(|owner| (folder, owner)));
+        self.touch(folder, ".", false);
+    }
+
+    /// Se esta conta consegue ver o que há numa pasta. Para isso ela precisa passar por todas as de cima.
+    fn is_open(&self, mut folder: Key, who: u32) -> bool {
+        loop {
+            if self.owners.get(&folder).is_some_and(|owner| *owner != who) {
+                return false;
+            }
+            if folder == ROOT {
+                return true;
+            }
+            folder = self.nodes[&folder].parent;
+        }
+    }
+
+    /// O que o sistema responderia a esta conta.
+    pub fn can_open(&self, path: &[u8], who: u32) -> bool {
+        self.at(path)
+            .is_some_and(|folder| self.is_open(folder, who))
+    }
+
+    /// Os caminhos que esta conta pode saber que existem, ou todos.
+    pub fn seen_by(&self, who: Option<u32>) -> Vec<String> {
+        let shown = self.nodes.iter().filter(|(at, _)| self.is_shown(**at));
+        let seen = shown.filter(|(_, node)| who.is_none_or(|who| self.is_open(node.parent, who)));
+        let mut paths: Vec<String> = seen.map(|(at, _)| self.path_of(*at).unwrap()).collect();
+        paths.sort();
+        paths
     }
 
     pub fn close(&mut self, folder: Key) {

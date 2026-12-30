@@ -233,6 +233,7 @@ impl Catalog {
             Some(at) => {
                 self.grow(self.parent(item), -(size as i64));
                 self.version += 1;
+                self.fences += 1;
                 let born = self.version;
                 let r = &mut self.recent[at];
                 let old = std::mem::replace(&mut r.record, code(name));

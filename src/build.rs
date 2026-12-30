@@ -87,7 +87,7 @@ pub struct Data {
     pub accessed: u32,
     /// Zero também para quem não mudou desde que o índice foi feito.
     pub seen: u32,
-    /// Só os de [`attributes::KEPT`](crate::attributes::KEPT).
+    /// Só os de [`attributes::KEPT`](crate::attributes::KEPT) e, no Linux, [`attributes::SHUT`](crate::attributes::SHUT).
     pub attributes: u32,
 }
 

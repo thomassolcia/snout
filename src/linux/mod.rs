@@ -1,6 +1,8 @@
 //! O que só o Linux precisa. O que não chama o sistema compila em todo lugar, para poder ser testado fora dele.
 
 #[cfg(unix)]
+pub mod account;
+#[cfg(unix)]
 pub mod files;
 pub mod mounts;
 pub mod notify;

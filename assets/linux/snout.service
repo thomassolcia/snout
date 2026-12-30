@@ -10,8 +10,8 @@ RuntimeDirectory=snout
 Restart=on-failure
 RestartSec=5
 
-# Do que o administrador pode, ele só precisa entrar em qualquer pasta, sem mudar a data de acesso dela, e receber os avisos do disco inteiro.
-CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SYS_ADMIN
+# Do que o administrador pode, ele só precisa entrar em qualquer pasta, sem mudar a data de acesso dela, receber os avisos do disco inteiro e olhar uma pasta como a conta que está buscando olharia, para não mostrar a ela o que não pode abrir.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SYS_ADMIN CAP_SETGID CAP_SETUID
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_UNIX
 SystemCallArchitectures=native

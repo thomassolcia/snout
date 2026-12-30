@@ -36,6 +36,10 @@ pub const KEPT: u32 = {
     out & !(DIRECTORY | NORMAL)
 };
 
+/// Uma pasta que nem todo mundo do computador pode abrir. É uma anotação que só o índice do Linux tem, e que não sai do serviço.
+pub const SHUT: u32 = 1 << 31;
+const _: () = assert!(SHUT & (KEPT | DIRECTORY | NORMAL) == 0);
+
 /// Com os que não são guardados de volta ao lugar.
 pub fn full(kept: u32, is_dir: bool) -> u32 {
     match (kept, is_dir) {

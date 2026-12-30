@@ -21,7 +21,8 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, chown, symlink};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -153,12 +154,29 @@ impl Place {
     }
 
     fn ask(&self, words: &[&str]) -> (i32, Vec<u8>) {
-        let done = Command::new(PROGRAM)
+        self.ask_as(None, words)
+    }
+
+    /// A mesma pergunta, feita por uma conta com os grupos dela.
+    fn ask_as(&self, who: Option<(u32, &[u32])>, words: &[&str]) -> (i32, Vec<u8>) {
+        let mut command = Command::new(PROGRAM);
+        command
             .args(words)
             .env("SNOUT_CANAL_DO_TESTE", self.socket())
-            .env("LC_ALL", "pt_BR.UTF-8")
-            .output()
-            .unwrap();
+            .env("LC_ALL", "pt_BR.UTF-8");
+        if let Some((user, groups)) = who {
+            let groups = groups.to_vec();
+            let check = |ok: i32| (ok == 0).then_some(()).ok_or_else(io::Error::last_os_error);
+            // SAFETY: entre a cópia do processo e o programa novo só há estas chamadas ao sistema, e a lista de grupos já está pronta.
+            unsafe {
+                command.pre_exec(move || {
+                    check(libc::setgroups(groups.len(), groups.as_ptr()))?;
+                    check(libc::setgid(user))?;
+                    check(libc::setuid(user))
+                });
+            }
+        }
+        let done = command.output().unwrap();
         let said = if done.stdout.is_empty() {
             done.stderr
         } else {
@@ -387,4 +405,121 @@ fn servico_de_verdade_acompanha_o_disco() {
     place.agree("muita coisa que mudou de lugar");
     fs::remove_dir_all(place.at("depois")).unwrap();
     place.agree("pasta apagada");
+}
+
+/// Permissões dadas ou negadas a uma conta só, no formato em que o sistema as guarda.
+fn allow(folder: &Path, user: u32, can: u16, group: u16, others: u16) {
+    let mut rules = 2u32.to_le_bytes().to_vec();
+    let none = u32::MAX;
+    for (who, can, id) in [
+        (1u16, 7, none),
+        (2, can, user),
+        (4, group, none),
+        (16, 5, none),
+        (32, others, none),
+    ] {
+        rules.extend(who.to_le_bytes());
+        rules.extend(can.to_le_bytes());
+        rules.extend(id.to_le_bytes());
+    }
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).unwrap();
+    let name = c"system.posix_acl_access".as_ptr();
+    // SAFETY: os textos terminam em zero, e o tamanho informado é o das regras.
+    let ok = unsafe { libc::setxattr(path.as_ptr(), name, rules.as_ptr().cast(), rules.len(), 0) };
+    assert_eq!(ok, 0, "{}", io::Error::last_os_error());
+}
+
+/// Quem diz o que cada conta pode abrir é o sistema, com o dono, os grupos e as permissões dadas a uma pessoa só.
+#[test]
+#[ignore = "precisa de administrador"]
+fn cada_conta_so_acha_o_que_pode_abrir() {
+    const ANA: u32 = 61_001;
+    const BIA: u32 = 61_002;
+    const FAMILY: u32 = 61_500;
+    let place = Place::new("contas");
+    // O serviço do outro teste muda, para este processo inteiro, a permissão com que as pastas nascem.
+    let allow_all = |path: &Path| {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    allow_all(&place.folder);
+    let folder = |name: &str, owner: u32, group: u32, mode: u32| {
+        let path = place.at(name);
+        fs::create_dir_all(path.join("fundo")).unwrap();
+        allow_all(&path.join("fundo"));
+        fs::write(path.join("fundo").join(format!("segredo {name}")), "").unwrap();
+        chown(&path, Some(owner), Some(group)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        path
+    };
+    folder("1 da ana", ANA, ANA, 0o700);
+    folder("2 da família", 0, FAMILY, 0o750);
+    allow(&folder("3 menos a bia", 0, 0, 0o755), BIA, 0, 5, 5);
+    allow(&folder("4 da ana e da bia", ANA, ANA, 0o700), BIA, 5, 0, 0);
+    folder("5 só de passagem", 0, 0, 0o711);
+    let open = folder("6 de todos", 0, 0, 0o755);
+    let secret = open.join("fundo/segredo 6 de todos");
+    fs::set_permissions(secret, fs::Permissions::from_mode(0o600)).unwrap();
+    let (own, socket) = (place.own.clone(), place.socket());
+    // O índice é só do administrador, e o canal fica ao lado dele.
+    allow_all(&own);
+    std::thread::spawn(move || service::attend(&own, &socket).unwrap());
+    wait_for(&place.socket());
+    place.agree("primeira leitura");
+
+    let here = place.folder.to_str().unwrap();
+    let seen = |who: Option<(u32, &[u32])>| -> String {
+        let (code, text) = place.ask_as(who, &["-path", here, "-name", "segredo"]);
+        let text = String::from_utf8(text).unwrap();
+        assert_eq!(code, 0, "{text}");
+        let mut all: Vec<_> = text
+            .lines()
+            .filter_map(|line| line.split(' ').nth(1))
+            .collect();
+        all.sort_unstable();
+        all.concat()
+    };
+    let expect = |context: &str, ana: &str, bia: &str, sister: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let wanted = [ana, bia, sister, "123456"].map(str::to_owned);
+        loop {
+            let groups = [[ANA], [BIA]];
+            let family = [BIA, FAMILY];
+            let found = [
+                seen(Some((ANA, &groups[0]))),
+                seen(Some((BIA, &groups[1]))),
+                seen(Some((BIA, &family))),
+                seen(None),
+            ];
+            if found == wanted {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{context}: {found:?} em vez de {wanted:?}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    expect("como estavam", "1346", "46", "246");
+    let names = place.ask_as(Some((BIA, &[])), &["-path", here, "-name", "-ad", "da ana"]);
+    let names = String::from_utf8(names.1).unwrap();
+    assert_eq!(
+        names, "1 da ana\n4 da ana e da bia\n",
+        "o nome da pasta está à vista"
+    );
+    chown(place.at("1 da ana"), Some(BIA), None).unwrap();
+    expect("trocou de dono", "346", "146", "1246");
+    let mode = |name: &str, mode| {
+        fs::set_permissions(place.at(name), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode("6 de todos", 0o700);
+    expect("fechou", "34", "14", "124");
+    mode("5 só de passagem", 0o755);
+    expect("abriu", "345", "145", "1245");
+    fs::rename(
+        place.at("1 da ana/fundo"),
+        place.at("5 só de passagem/outra"),
+    )
+    .unwrap();
+    expect("saiu da pasta fechada", "1345", "145", "1245");
 }
