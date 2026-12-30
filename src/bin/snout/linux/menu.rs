@@ -96,6 +96,8 @@ pub enum Command {
     Icon,
     /// A tecla que abre o Snout de qualquer lugar.
     HotKey,
+    /// Uma parte do modelo dos nomes, pela posição na lista de textos.
+    Insert(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -372,6 +374,7 @@ fn label(t: &Text, command: Command) -> &'static str {
         Compare(manner) => t.manners[manner as usize],
         // O texto destas é a própria busca.
         Again(_) | Command::Favorite(_) => "",
+        Insert(at) => t.rename_pieces[at].0,
         KeepHistory => t.keep_history,
         ClearHistory => t.clear_history,
         AddFavorite => t.add_favorite,
@@ -494,6 +497,17 @@ fn mark(command: Command) -> Mark {
     }
 }
 
+/// As partes que o modelo dos nomes aceita.
+pub fn name_pieces() -> Vec<Piece> {
+    let count = text().rename_pieces.len();
+    let piece = |at: usize| Piece {
+        label: text().rename_pieces[at].0.to_owned(),
+        then: Then::Do(Insert(at)),
+        ..Piece::default()
+    };
+    (0..count).map(piece).collect()
+}
+
 pub fn kind_symbol(kind: Option<Kind>) -> u16 {
     match kind {
         None => sign::EVERYTHING,
@@ -574,6 +588,7 @@ fn symbol(command: Command) -> u16 {
         | Show(_)
         | Colors(_)
         | Command::Icon
+        | Insert(_)
         | HotKey => 0,
     }
 }

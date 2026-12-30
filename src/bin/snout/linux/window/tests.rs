@@ -33,6 +33,7 @@ pub mod key {
     pub const V: u32 = 47;
     pub const SLASH: u32 = 53;
     pub const ALT: u32 = 56;
+    pub const SPACE: u32 = 57;
     pub const F1: u32 = 59;
     pub const F2: u32 = 60;
     pub const F10: u32 = 68;

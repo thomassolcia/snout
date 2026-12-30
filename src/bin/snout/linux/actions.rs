@@ -106,7 +106,7 @@ pub fn can_change(row: &Row) -> bool {
 }
 
 /// Por que o sistema não fez o que se pediu, pelo número do erro.
-fn reason(number: i32, name: &str) -> String {
+pub fn reason(number: i32, name: &str) -> String {
     let t = text();
     match number {
         libc::EEXIST | libc::ENOTEMPTY => t.name_taken.replace('*', name),
@@ -304,19 +304,24 @@ pub fn rename(row: &Row, name: &str) -> Result<(), [String; 2]> {
     let done = match name {
         "." | ".." => Err(libc::EINVAL),
         name if name.contains(['/', '\0']) => Err(libc::EINVAL),
-        _ => trash::shift(&old, &new).map_err(|error| trash::number(&error)),
-    };
-    let done = match done {
-        // Num pendrive, `Foto` e `foto` são o mesmo arquivo, e trocar só a letra não é passar por cima de ninguém.
-        Err(libc::EEXIST) if is_same(&old, &new) => {
-            in_two_steps(&old, &new).map_err(|error| trash::number(&error))
-        }
-        done => done,
+        _ => shift_name(&old, &new),
     };
     done.map_err(|number| {
         let title = text().unrenamed.to_owned();
         [title, reason(number, name)]
     })
+}
+
+/// Troca o nome no disco, sem passar por cima de ninguém.
+pub fn shift_name(old: &Path, new: &Path) -> Result<(), i32> {
+    let done = match trash::shift(old, new) {
+        // Num pendrive, `Foto` e `foto` são o mesmo arquivo, e trocar só a letra não é passar por cima de ninguém.
+        Err(error) if trash::number(&error) == libc::EEXIST && is_same(old, new) => {
+            in_two_steps(old, new)
+        }
+        done => done,
+    };
+    done.map_err(|error| trash::number(&error))
 }
 
 /// Passa por um nome do meio. Para o sistema os dois são o mesmo item, e ir direto de um para o outro não faz nada e ainda diz que fez.
@@ -326,7 +331,7 @@ fn in_two_steps(old: &Path, new: &Path) -> io::Result<()> {
     trash::shift(&middle, new).inspect_err(|_| _ = trash::shift(&middle, old))
 }
 
-fn is_same(a: &Path, b: &Path) -> bool {
+pub fn is_same(a: &Path, b: &Path) -> bool {
     let of = |path: &Path| std::fs::symlink_metadata(path).map(|now| (now.dev(), now.ino()));
     let is_one = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|now| now.nlink() == 1);
     // Dois nomes do mesmo arquivo na mesma pasta também têm o mesmo número, e aí são dois mesmo.

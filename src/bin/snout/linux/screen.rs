@@ -122,6 +122,8 @@ pub enum News {
     /// O que se copia ou move andou mais um pouco, e no fim como foi.
     Carrying,
     Carried(Reply),
+    /// Os nomes de vários itens mudaram, ou não.
+    Renamed(super::names::Reply),
     /// O que deu a troca do ícone ou da tecla que abre o Snout.
     Outside(Swap, Report),
     /// Ficaram prontas miniaturas da grade, ou o arquivo do painel.

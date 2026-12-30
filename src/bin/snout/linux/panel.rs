@@ -4,7 +4,7 @@ use super::brush::{Brush, Ink, Lean, Touch};
 use super::canvas::Area;
 use super::carry::{Clash, Job};
 use super::field::Field;
-use super::form::{Form, List, Part};
+use super::form::{Form, List, Part, State};
 use super::letters::{Letters, Style, letter};
 use super::menu::Action;
 use super::popup::px;
@@ -34,6 +34,7 @@ pub enum Answer {
     /// O botão principal de uma tela em que se escreve, uma caixa dela e os botões da lista.
     Give,
     Toggle(usize),
+    Pick,
     Add,
     Drop,
 }
@@ -432,13 +433,21 @@ impl Panel {
                     self.lay_input(&form, *two, Area::new(beside, y, half, 0), letters, zoom);
                     y += s(TITLE + BUTTON + SMALL);
                 }
-                Part::Check(at) => {
-                    let label = form.checks[*at].label;
-                    let run = letters.measure(label, size);
-                    let mine = s(BOX + SMALL) + run.wide().ceil() as i32 + s(TIGHT);
-                    let area = Area::new(left, y, mine.min(wide), s(ROW));
-                    self.put_spot(Place::Check(*at), label, area, Answer::Toggle(*at));
-                    y += s(ROW);
+                Part::Checks(one, two) => {
+                    let half = (wide - s(MARGIN)) / 2;
+                    let mut x = left;
+                    for (at, is_last) in [(*one, false), (*two, true)] {
+                        let label = form.checks[at].label;
+                        let run = letters.measure(label, size);
+                        let mine = s(BOX + SMALL) + run.wide().ceil() as i32 + s(TIGHT);
+                        let area = Area::new(x, y, mine.min(wide), s(ROW));
+                        self.put_spot(Place::Check(at), label, area, Answer::Toggle(at));
+                        if mine <= half && !is_last {
+                            x = left + wide - half;
+                        } else {
+                            (x, y) = (left, y + s(ROW));
+                        }
+                    }
                 }
                 Part::List => {
                     y += s(TIGHT);
@@ -748,6 +757,11 @@ impl Panel {
         self.at
     }
 
+    /// Se quem apontou foi o teclado.
+    pub fn has_keys(&self) -> bool {
+        self.has_keys
+    }
+
     /// O que o teclado está apontando.
     pub fn chosen(&self) -> Option<Answer> {
         self.answer(self.at)
@@ -951,28 +965,37 @@ impl Panel {
             let ink = Ink::new(SCREEN_TEXT, p.muted).lean(Lean::Middle);
             b.line(list.empty, area, ink);
         }
-        let has_more = list.items.iter().any(|item| !item.more.is_empty());
         for (at, line) in self.list_lines() {
             let item = &list.items[at];
             let is_chosen = list.at == Some(at);
             if is_chosen {
                 b.round(line, ROUND_SMALL, p.chosen);
             }
-            let (name, more) = if is_chosen {
+            let (front, back) = if is_chosen {
                 (p.on_chosen, p.muted_on_chosen)
             } else {
                 (p.text, p.muted)
             };
+            let (sign, name, more) = match item.state {
+                State::About => (0, front, back),
+                State::Next => (NEXT, back, front),
+                State::Same => (0, back, back),
+                State::Wrong(_) => (sign::WARNING, back, front),
+            };
             let line = Area::new(line.x + b.px(SMALL), line.y, line.w - b.px(LARGE), line.h);
             let mut left = line;
-            if has_more {
+            if !item.more.is_empty() || item.state != State::About {
                 left.w = (line.w - b.px(MARGIN)) / 2;
                 let used = left.w + b.px(MARGIN);
                 let mut right = Area::new(line.x + used, line.y, line.w - used, line.h);
-                if item.is_wrong {
+                if item.state != State::About {
                     let side = b.px(SYMBOL);
                     let place = Area { w: side, ..right };
-                    b.sign(place, SYMBOL, sign::WARNING, p.accent);
+                    match sign {
+                        0 => {}
+                        NEXT => b.sign(place, SYMBOL_SMALL, NEXT, back),
+                        sign => b.sign(place, SYMBOL, sign, p.accent),
+                    }
                     let used = side + b.px(SMALL);
                     right = Area::new(right.x + used, right.y, right.w - used, right.h);
                 }

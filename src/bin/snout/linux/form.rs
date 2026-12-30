@@ -29,12 +29,26 @@ pub struct Check {
     pub is_on: bool,
 }
 
+/// O que a segunda metade de uma linha é da primeira.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum State {
+    /// Uma explicação.
+    #[default]
+    About,
+    /// O nome que ela vai ter.
+    Next,
+    /// O mesmo nome.
+    Same,
+    /// Um nome que não vale, e por quê.
+    Wrong(String),
+}
+
 /// Uma linha da lista: o que ela é e, na outra metade, o que se sabe dela.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
     pub name: String,
     pub more: String,
-    pub is_wrong: bool,
+    pub state: State,
 }
 
 #[derive(Default)]
@@ -94,7 +108,8 @@ pub enum Part {
     Input(usize),
     /// Dois campos, um ao lado do outro.
     Pair(usize, usize),
-    Check(usize),
+    /// Duas caixas, lado a lado se couberem.
+    Checks(usize, usize),
     List,
     News,
 }
@@ -107,6 +122,8 @@ pub enum Purpose {
     With { path: Vec<u8>, all: Vec<Program> },
     /// As datas, com o que estava escrito quando a tela abriu.
     Dates { rows: Vec<Row>, before: [String; 2] },
+    /// Os nomes de vários itens. `is_read` diz se deu para entender o que está escrito.
+    Many { rows: Vec<Row>, is_read: bool },
 }
 
 pub struct Form {

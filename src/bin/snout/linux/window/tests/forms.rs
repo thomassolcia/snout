@@ -31,6 +31,7 @@ impl Table {
             post,
             news,
         };
+        table.stage.window.post = table.post.clone();
         table.list(&["de/a.txt", "de/b.txt", "de/c.txt"]);
         table
     }
@@ -63,14 +64,27 @@ impl Table {
         for wish in self.stage.wishes() {
             if let Wish::Carry(job, meter) = wish {
                 carry::start(job, meter, &self.post);
-                loop {
-                    let news = self.news.recv_timeout(Duration::from_secs(10)).unwrap();
-                    let is_end = matches!(news, News::Carried(_));
-                    self.stage.hear(news);
-                    if is_end {
-                        break;
-                    }
-                }
+                self.arrived(|news| matches!(news, News::Carried(_)));
+            }
+        }
+        self.stage.draw();
+    }
+
+    /// Com todos os da lista, que sem o serviço ninguém traz de volta.
+    fn act_on_all(&mut self, action: Action) {
+        let rows = self.stage.window.view.rows.clone();
+        self.stage.window.go(action, rows);
+        self.stage.draw();
+    }
+
+    /// O que chegou de quem trabalha à parte.
+    fn arrived(&mut self, is_it: fn(&News) -> bool) {
+        loop {
+            let news = self.news.recv_timeout(Duration::from_secs(10)).unwrap();
+            let is_end = is_it(&news);
+            self.stage.hear(news);
+            if is_end {
+                break;
             }
         }
         self.stage.draw();
@@ -403,4 +417,130 @@ fn datas_mudam_so_no_campo_mexido() {
     let seconds = after.0.duration_since(std::time::UNIX_EPOCH).unwrap();
     let shown = super::super::super::dates::shown(seconds.as_secs() as i64);
     assert!(shown.ends_with(" 04:05:06"), "{shown}");
+}
+
+/// O que a tela aberta tem: as linhas da lista, se dá para confirmar e o que ela diz.
+fn shown(table: &Table) -> (Vec<String>, bool, String) {
+    let panel = table.stage.window.panel.as_ref().unwrap();
+    let form = panel.as_form().unwrap();
+    let lines = form.list.items.iter().map(|item| item.more.clone());
+    (lines.collect(), form.can, form.news.0.clone())
+}
+
+#[test]
+fn varios_ganham_nome_por_um_modelo() {
+    let mut table = Table::new("renomear-varios");
+    table.room.put("de/c.md", "c");
+    table.list(&["de/a.txt", "de/b.txt", "de/c.md"]);
+    table.stage.click(table.stage.row(0));
+    table.stage.with(key::SHIFT, key::DOWN);
+    table.stage.with(key::SHIFT, key::DOWN);
+    // A tecla é a mesma que renomeia um só, e com vários ela não abre o campo na lista.
+    assert!(table.stage.window.state(Command::Act(Action::Rename)).0);
+    table.stage.key(key::F2);
+    assert!(table.stage.window.naming.is_none());
+    table.act_on_all(Action::Rename);
+    let t = text();
+    assert_eq!(table.title(), t.rename_title);
+    let (lines, can, news) = shown(&table);
+    assert_eq!((lines.len(), can, news.as_str()), (3, false, t.rename_none));
+    table.stage.hear(News::Pasted("foto <".to_owned()));
+    // Com o modelo pela metade, fica a última lista que fazia sentido.
+    let (lines, can, news) = shown(&table);
+    assert_eq!((lines[0].as_str(), can), ("a.txt", false));
+    assert!(news.contains("“<”"), "{news}");
+    table.stage.hear(News::Pasted("01>".to_owned()));
+    let (lines, can, _) = shown(&table);
+    assert_eq!(lines, ["foto 01.txt", "foto 02.txt", "foto 03.md"]);
+    assert!(can);
+    // Quem ouve sabe o que cada um passa a ser.
+    table.stage.draw();
+    let tree = table.stage.window.tree();
+    let said = t.rename_spoken.replace('*', "a.txt");
+    let said = said.replace('#', "foto 01.txt");
+    assert!(tree.nodes.iter().any(|node| node.name == said));
+    table.stage.key(key::ENTER);
+    table.arrived(|news| matches!(news, News::Renamed(_)));
+    let note = table.stage.window.note();
+    assert_eq!(note, t.renamed_many.replace('*', "3"));
+    assert!(table.has("de/foto 03.md") && !table.has("de/a.txt"));
+}
+
+#[test]
+fn botao_inserir_poe_a_parte_onde_esta_o_cursor() {
+    let mut table = Table::new("inserir-parte");
+    table.list(&["de/a.txt", "de/b.txt"]);
+    table.act_on_all(Action::Rename);
+    let t = text();
+    table.stage.key(key::END);
+    table.button(t.rename_insert);
+    assert_eq!(table.stage.window.menus.len(), 1);
+    // O teclado agora é do menu, e Esc fecha só ele.
+    table.stage.key(key::ESC);
+    assert!(table.stage.window.menus.is_empty() && table.stage.window.panel.is_some());
+    table.button(t.rename_insert);
+    let lines = table.stage.window.menus[0].pieces.iter();
+    let numbers = lines.map(|piece| piece.label.as_str());
+    let at = numbers
+        .into_iter()
+        .position(|label| label == t.rename_pieces[7].0);
+    table.stage.window.run(Command::Insert(at.unwrap()));
+    assert_eq!(shown(&table).0, ["a001.txt", "b002.txt"]);
+}
+
+#[test]
+fn nome_que_nao_vale_apaga_o_botao_e_diz_por_que() {
+    let mut table = Table::new("nome-ruim");
+    table.list(&["de/a.txt", "de/b.txt"]);
+    table.room.put("de/x.txt", "dono");
+    table.act_on_all(Action::Rename);
+    let t = text();
+    table.stage.hear(News::Pasted("x".to_owned()));
+    let (_, can, news) = shown(&table);
+    assert!(!can && news.contains(t.flaw_twice), "{news}");
+    table.stage.key(key::ENTER);
+    assert!(table.stage.window.panel.is_some());
+    // Trocar só o que foi pedido, com a expressão regular ligada pela caixa.
+    table.stage.with(key::CTRL, key::A);
+    table.stage.hear(News::Pasted("<nome>".to_owned()));
+    table.stage.key(key::TAB);
+    table.stage.key(key::TAB);
+    table.stage.hear(News::Pasted("^a$".to_owned()));
+    table.stage.key(key::TAB);
+    table.stage.hear(News::Pasted("x".to_owned()));
+    assert_eq!(shown(&table).2, t.rename_none);
+    table.stage.key(key::TAB);
+    table.stage.key(key::SPACE);
+    let (lines, can, news) = shown(&table);
+    assert_eq!((lines[0].as_str(), can), ("x.txt", false));
+    assert!(news.contains(t.flaw_taken), "{news}");
+}
+
+#[test]
+fn lista_grande_espera_a_pessoa_parar_de_escrever() {
+    let mut table = Table::new("lista-grande");
+    let rows = (0..500).map(|at| Row {
+        name: format!("{at}.txt").into(),
+        folder: b"/nada".to_vec(),
+        ..Row::default()
+    });
+    table.stage.window.ask_names(rows.collect());
+    table.stage.draw();
+    table.stage.hear(News::Pasted("n<1>".to_owned()));
+    assert_eq!(shown(&table).0[0], "0.txt");
+    assert!(
+        table
+            .stage
+            .window
+            .rest()
+            .is_some_and(|wait| wait < Duration::from_millis(121))
+    );
+    std::thread::sleep(Duration::from_millis(125));
+    table.stage.window.tick(false);
+    assert_eq!(shown(&table).0[499], "n500.txt");
+    // Quem aperta Enter antes disso confirma o que escreveu, e não o que estava na tela.
+    table.stage.hear(News::Pasted("/".to_owned()));
+    table.stage.key(key::ENTER);
+    assert!(table.stage.window.panel.is_some());
+    assert!(!shown(&table).1);
 }

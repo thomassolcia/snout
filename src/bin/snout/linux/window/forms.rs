@@ -4,6 +4,7 @@ use super::super::carry::{Clash, Job, Meter, Outcome, Reply};
 use super::super::dates::{self, Dates};
 use super::super::desk::Errand;
 use super::super::form::{Form, Input, Item, List, Part, Purpose};
+use super::super::names;
 use super::super::panel::Place;
 use super::super::programs::{self, Program};
 use super::typing::sym;
@@ -66,6 +67,7 @@ impl Window {
 
     /// Alguma coisa mudou no que está escrito ou marcado.
     pub(super) fn check_form(&mut self) {
+        self.recheck = None;
         let Some(form) = self.panel.as_mut().and_then(Panel::as_form_mut) else {
             return;
         };
@@ -100,6 +102,7 @@ impl Window {
                 }
                 form.can = form.list.at.is_some();
             }
+            Purpose::Many { .. } => form.name_all(),
             Purpose::Dates { before, .. } => {
                 let now = [form.text(0), form.text(1)];
                 let wanted = dates::wanted(now, before);
@@ -127,7 +130,17 @@ impl Window {
                 }
                 self.check_form();
             }
-            Answer::Give if form.can => self.give_form(),
+            Answer::Pick => self.pick_piece(),
+            Answer::Give => {
+                // O que está na tela pode ser de antes da última letra.
+                if self.recheck.is_some() {
+                    self.check_form();
+                }
+                let form = self.panel.as_ref().and_then(Panel::as_form);
+                if form.is_some_and(|form| form.can) {
+                    self.give_form();
+                }
+            }
             _ => {}
         }
     }
@@ -149,6 +162,10 @@ impl Window {
                 if let Some(at) = chosen {
                     actions::open_with(&all[at], &path, &self.post);
                 }
+            }
+            Purpose::Many { rows, .. } => {
+                let names = form.list.items.into_iter().map(|item| item.more);
+                names::start(rows, names.collect(), &self.post);
             }
             Purpose::Dates { rows, before } => {
                 if let Ok(dates) = dates::wanted([&written, &second], &before) {
@@ -188,6 +205,7 @@ impl Window {
             && let Some(form) = panel.as_form_mut()
         {
             form.list.step(steps);
+            self.pick_line();
             return true;
         }
         if key.sym == sym::ENTER
@@ -242,13 +260,25 @@ impl Window {
                 let line = panel.line_at(y);
                 if let (Some(line), Some(form)) = (line, panel.as_form_mut()) {
                     form.list.point(line);
-                    if count == 2 {
+                    // Só onde escolher uma linha é a resposta.
+                    if count == 2 && matches!(form.purpose, Purpose::With { .. }) {
                         self.pressed = Spot::Nothing;
                         self.answer(Answer::Give);
+                    } else {
+                        self.pick_line();
                     }
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Outra linha da lista foi escolhida.
+    fn pick_line(&mut self) {
+        if let Some(form) = self.panel.as_mut().and_then(Panel::as_form_mut)
+            && matches!(form.purpose, Purpose::Many { is_read: true, .. })
+        {
+            form.news = names::news(&form.list.items, form.list.at);
         }
     }
 
@@ -300,7 +330,7 @@ impl Window {
             inputs: inputs.collect(),
             purpose: Purpose::Dates { rows, before },
             title: t.dates_title.to_owned(),
-            wide: DATES_WIDE,
+            wide: DATES_PAIR,
             parts: vec![
                 Part::Line(who),
                 Part::Pair(0, 1),

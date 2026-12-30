@@ -1,18 +1,20 @@
 //! Dar nome novo a vários itens de uma vez: o que cada um vai se chamar, o que impede, e em que ordem fazer as trocas.
 //!
-//! O modelo usa `<` e `>` em volta das partes que mudam de um item para outro, porque são letras que o Windows não aceita em nome nenhum.
+//! O modelo usa `<` e `>` em volta das partes que mudam de um item para outro, porque são letras que o Windows não aceita em nome nenhum. No Linux elas valem num nome, mas quase ninguém as usa, e o modelo é o mesmo nos dois.
 
 use crate::captures::Regex;
-use snout::calendar::local_time;
+use snout::build::EPOCH;
+use snout::calendar::clock_of;
 use snout::fold::{folded, folded_with_places};
 use snout::kind::extension;
 use snout::protocol::Row;
+use snout::slash::{self, IS_UNIX, SLASH};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// O que o Windows não aceita em nome de arquivo.
-pub const FORBIDDEN: &str = "\\/:*?\"<>|";
-/// O maior nome que o NTFS guarda, em unidades de UTF-16.
+/// O que o sistema não aceita em nome de arquivo.
+pub const FORBIDDEN: &str = if IS_UNIX { "/\0" } else { "\\/:*?\"<>|" };
+/// O maior nome que o disco guarda: no NTFS em unidades de UTF-16, no Linux em bytes.
 const LONGEST: usize = 255;
 /// Uma expressão pode ser aceita e ainda assim levar uma eternidade em milhares de nomes.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -236,8 +238,11 @@ fn replace(text: &str, find: &[u8], with: &str) -> String {
     out + &text[from..]
 }
 
-/// O nome que vale: o Windows ignora espaço e ponto no fim, e com eles o nome pareceria outro.
+/// O nome que vale: o Windows ignora espaço e ponto no fim, e com eles o nome pareceria outro. No Linux eles fazem parte do nome.
 pub fn tidy(name: &str) -> &str {
+    if IS_UNIX {
+        return name;
+    }
     name.trim_start().trim_end_matches([' ', '.'])
 }
 
@@ -280,6 +285,10 @@ impl Recipe {
             if !has_extension && !extension.is_empty() {
                 out = format!("{out}.{extension}");
             }
+            // O ponto era para a extensão que ele não tem.
+            if extension.is_empty() && matches!(pieces.last(), Some(Piece::Extension(_))) {
+                out.truncate(out.strip_suffix('.').unwrap_or(&out).len());
+            }
             tidy(&out).to_owned()
         };
         let start = Instant::now();
@@ -302,12 +311,11 @@ impl Piece {
             Self::Extension(shape) => out.push_str(&shape.apply(extension)),
             Self::Folder(shape) => {
                 let folder = String::from_utf8_lossy(&row.folder);
-                // Num disco não há nome de pasta, só a letra.
-                let name = folder
-                    .rsplit('\\')
-                    .next()
-                    .unwrap_or("")
-                    .trim_end_matches(':');
+                let mut name = folder.rsplit(SLASH).next().unwrap_or("");
+                // Num disco do Windows não há nome de pasta, só a letra.
+                if !IS_UNIX {
+                    name = name.trim_end_matches(':');
+                }
                 out.push_str(&shape.apply(name));
             }
             Self::Number { first, step, wide } => {
@@ -315,17 +323,18 @@ impl Piece {
                 out.push_str(&format!("{number:0wide$}"));
             }
             Self::Time(time) => {
-                let Some(t) = local_time(row.modified.into()) else {
+                let ticks = (u64::from(row.modified) + EPOCH) * 10_000_000;
+                let Some([year, month, day, hour, minute, second]) = clock_of(ticks) else {
                     return;
                 };
                 out.push_str(&match time {
-                    Time::Date => format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay),
-                    Time::Year => format!("{:04}", t.wYear),
-                    Time::Month => format!("{:02}", t.wMonth),
-                    Time::Day => format!("{:02}", t.wDay),
-                    Time::Hour => format!("{:02}", t.wHour),
-                    Time::Minute => format!("{:02}", t.wMinute),
-                    Time::Second => format!("{:02}", t.wSecond),
+                    Time::Date => format!("{year:04}-{month:02}-{day:02}"),
+                    Time::Year => format!("{year:04}"),
+                    Time::Month => format!("{month:02}"),
+                    Time::Day => format!("{day:02}"),
+                    Time::Hour => format!("{hour:02}"),
+                    Time::Minute => format!("{minute:02}"),
+                    Time::Second => format!("{second:02}"),
                 });
             }
         }
@@ -337,7 +346,7 @@ impl Piece {
 pub enum Flaw {
     Empty,
     Letter(char),
-    /// `CON`, `NUL` e os outros que o Windows guarda para aparelhos.
+    /// `CON`, `NUL` e os outros que o Windows guarda para aparelhos. No Linux, os que querem dizer a própria pasta e a de cima.
     Reserved,
     TooLong,
     /// Dois dos escolhidos ficariam iguais.
@@ -347,6 +356,9 @@ pub enum Flaw {
 }
 
 fn is_reserved(name: &str) -> bool {
+    if IS_UNIX {
+        return matches!(name, "." | "..");
+    }
     let base = name.split('.').next().unwrap_or("").trim_end();
     let base = base.to_ascii_uppercase();
     if ["CON", "PRN", "AUX", "NUL"].contains(&&*base) {
@@ -357,14 +369,19 @@ fn is_reserved(name: &str) -> bool {
 }
 
 fn flaw_of(name: &str) -> Option<Flaw> {
-    let is_bad = |c: &char| FORBIDDEN.contains(*c) || c.is_control();
-    if name.is_empty() {
+    let is_bad = |c: &char| FORBIDDEN.contains(*c) || (!IS_UNIX && c.is_control());
+    let length = if IS_UNIX {
+        name.len()
+    } else {
+        name.encode_utf16().count()
+    };
+    if name.trim().is_empty() {
         Some(Flaw::Empty)
     } else if let Some(letter) = name.chars().find(is_bad) {
         Some(Flaw::Letter(letter))
     } else if is_reserved(name) {
         Some(Flaw::Reserved)
-    } else if name.encode_utf16().count() > LONGEST {
+    } else if length > LONGEST {
         Some(Flaw::TooLong)
     } else {
         None
@@ -376,19 +393,22 @@ pub fn is_changed(row: &Row, name: &str) -> bool {
     str::from_utf8(&row.name).is_ok_and(|old| old != name)
 }
 
-/// Um caminho como o Windows o compara. Dois nomes que só diferem em maiúsculas são o mesmo.
-fn key(row: &Row, name: &[u8]) -> String {
+/// Um caminho como o sistema o compara. Para o Windows, dois nomes que só diferem em maiúsculas são o mesmo.
+fn key(row: &Row, name: &[u8]) -> Vec<u8> {
     let path = Row {
         name: name.to_vec(),
         ..row.clone()
     }
     .path();
-    String::from_utf8_lossy(&path).to_lowercase()
+    if IS_UNIX {
+        return path;
+    }
+    String::from_utf8_lossy(&path).to_lowercase().into_bytes()
 }
 
 /// O que há de errado com cada nome novo. `exists` diz se já há algo no disco com aquele caminho.
 pub fn check(rows: &[Row], names: &[String], exists: impl Fn(&[u8]) -> bool) -> Vec<Option<Flaw>> {
-    let mut wanted: HashMap<String, u32> = HashMap::new();
+    let mut wanted: HashMap<Vec<u8>, u32> = HashMap::new();
     let mut leaving = HashSet::new();
     for (row, name) in rows.iter().zip(names) {
         *wanted.entry(key(row, name.as_bytes())).or_default() += 1;
@@ -437,14 +457,14 @@ impl Step {
 
     /// Onde o item fica depois desta troca.
     pub fn target(&self) -> Vec<u8> {
-        let end = self.path.iter().rposition(|b| *b == b'\\');
+        let end = self.path.iter().rposition(|b| *b == slash::BYTE);
         let folder = end.map_or(&[][..], |end| &self.path[..=end]);
         [folder, &self.name].concat()
     }
 
     /// A troca que desfaz esta.
     pub fn back(&self) -> Self {
-        let end = self.path.iter().rposition(|b| *b == b'\\');
+        let end = self.path.iter().rposition(|b| *b == slash::BYTE);
         Self {
             path: self.target(),
             name: self.path[end.map_or(0, |end| end + 1)..].to_vec(),
@@ -454,7 +474,7 @@ impl Step {
 
 /// As trocas numa ordem em que nenhuma esbarra no nome que outra ainda vai largar. Quando dois ou mais querem o lugar um do outro, um deles passa por um nome provisório, que sai de `spare`.
 pub fn steps(rows: &[Row], names: &[String], mut spare: impl FnMut() -> String) -> Vec<Step> {
-    let depth = |row: &Row| row.folder.iter().filter(|b| **b == b'\\').count();
+    let depth = |row: &Row| row.folder.iter().filter(|b| **b == slash::BYTE).count();
     let changed = |at: &usize| is_changed(&rows[*at], &names[*at]);
     let mut left: Vec<usize> = (0..rows.len()).filter(changed).collect();
     // O que está dentro vem antes da pasta, senão o caminho dele já seria outro.
@@ -462,7 +482,7 @@ pub fn steps(rows: &[Row], names: &[String], mut spare: impl FnMut() -> String) 
     let mut out = Vec::new();
     for group in left.chunk_by(|a, b| depth(&rows[*a]) == depth(&rows[*b])) {
         let owner = |at: &usize| (key(&rows[*at], &rows[*at].name), *at);
-        let owners: HashMap<String, usize> = group.iter().map(owner).collect();
+        let owners: HashMap<Vec<u8>, usize> = group.iter().map(owner).collect();
         let mut done = HashSet::new();
         let mut last = Vec::new();
         for first in group {
@@ -499,9 +519,18 @@ mod tests {
     use super::*;
     use snout::calendar::day;
 
+    /// Os caminhos destes testes são escritos como no Windows. No Linux eles perdem a letra do disco e trocam de barra.
+    fn way(path: &str) -> String {
+        if IS_UNIX {
+            path.trim_start_matches("C:").replace('\\', "/")
+        } else {
+            path.to_owned()
+        }
+    }
+
     fn row(folder: &str, name: &str, is_dir: bool) -> Row {
         Row {
-            folder: folder.into(),
+            folder: way(folder).into(),
             name: name.into(),
             is_dir,
             // Meio-dia, para o fuso não trocar o dia.
@@ -553,7 +582,8 @@ mod tests {
             };
             assert_eq!(recipe.names(&rows).unwrap(), wanted, "{template}");
         }
-        assert_eq!(tidy("  a. b . "), "a. b");
+        let tidied = if IS_UNIX { "  a. b . " } else { "a. b" };
+        assert_eq!(tidy("  a. b . "), tidied);
         for (template, wrong) in [
             ("a<nada>b", "<nada>"),
             ("<data:upper>", "<data:upper>"),
@@ -630,50 +660,64 @@ mod tests {
 
     #[test]
     fn nome_que_nao_vale_diz_por_que() {
+        // O que só um dos sistemas recusa.
+        let [there, here] = [!IS_UNIX, IS_UNIX].map(|is_it| move |flaw| is_it.then_some(flaw));
         for (name, wanted) in [
             ("a.txt", None),
             ("", Some(Flaw::Empty)),
-            ("a:b", Some(Flaw::Letter(':'))),
-            ("a\tb", Some(Flaw::Letter('\t'))),
-            ("nul", Some(Flaw::Reserved)),
-            ("Com3.txt", Some(Flaw::Reserved)),
+            ("a/b", Some(Flaw::Letter('/'))),
+            ("a:b", there(Flaw::Letter(':'))),
+            ("a\tb", there(Flaw::Letter('\t'))),
+            ("nul", there(Flaw::Reserved)),
+            ("Com3.txt", there(Flaw::Reserved)),
+            ("..", here(Flaw::Reserved)),
+            ("...", None),
             ("COM0", None),
             ("comando", None),
         ] {
             assert_eq!(flaw_of(name), wanted, "{name}");
         }
-        assert_eq!(flaw_of(&"é".repeat(255)), None);
+        assert_eq!(flaw_of(&"e".repeat(255)), None);
+        assert_eq!(flaw_of(&"é".repeat(255)), here(Flaw::TooLong));
         assert_eq!(flaw_of(&"é".repeat(256)), Some(Flaw::TooLong));
     }
 
     #[test]
     fn conflito_conta_o_disco_e_os_outros_escolhidos() {
         let rows = files(&["a.txt", "b.txt", "c.txt", "d.txt"]);
-        let there = |path: &[u8]| path.ends_with(b"\\e.txt") || path.ends_with(b"\\B.txt");
+        let there = |path: &[u8]| {
+            let path = path.rsplit(|b| *b == slash::BYTE).next().unwrap();
+            path == b"e.txt" || path == b"B.txt"
+        };
+        // No Linux, maiúsculas diferentes são nomes diferentes.
+        let twice = (!IS_UNIX).then_some(Flaw::Twice);
         let check = |names: [&str; 4]| super::check(&rows, &names.map(str::to_owned), there);
         // Trocar de lugar com outro escolhido não é conflito, nem só mudar as maiúsculas.
         assert_eq!(check(["b.txt", "a.txt", "c.txt", "D.txt"]), [None; 4]);
         assert_eq!(
             check(["e.txt", "b.txt", "x.txt", "X.TXT"]),
-            [
-                Some(Flaw::Taken),
-                None,
-                Some(Flaw::Twice),
-                Some(Flaw::Twice)
-            ]
+            [Some(Flaw::Taken), None, twice, twice]
         );
         // O dono do nome está entre os escolhidos, mas não vai sair dele.
         assert_eq!(
             check(["c.txt", "b.txt", "c.txt", "d.txt"])[0],
             Some(Flaw::Twice)
         );
-        assert_eq!(check(["B.txt", "z.txt", "c.txt", "d.txt"])[0], None);
+        let taken = IS_UNIX.then_some(Flaw::Taken);
+        assert_eq!(check(["B.txt", "z.txt", "c.txt", "d.txt"])[0], taken);
     }
 
     /// Um disco de faz de conta, que recusa o mesmo que o de verdade.
     fn play(rows: &[Row], names: &[String]) {
         let mut disk: HashMap<String, usize> = HashMap::new();
-        let lower = |path: &[u8]| String::from_utf8_lossy(path).to_lowercase();
+        let lower = |path: &[u8]| {
+            let path = String::from_utf8_lossy(path);
+            if IS_UNIX {
+                path.into_owned()
+            } else {
+                path.to_lowercase()
+            }
+        };
         for (at, row) in rows.iter().enumerate() {
             disk.insert(lower(&row.path()), at);
         }
@@ -688,7 +732,7 @@ mod tests {
             let item = disk.remove(&from).unwrap_or_else(|| panic!("{from} sumiu"));
             assert!(!disk.contains_key(&to), "{from} esbarrou em {to}");
             // O que está dentro de uma pasta vai com ela.
-            let (inside, new) = (format!("{from}\\"), format!("{to}\\"));
+            let (inside, new) = (format!("{from}{SLASH}"), format!("{to}{SLASH}"));
             let moved: Vec<_> = disk
                 .extract_if(|path, _| path.starts_with(&inside))
                 .collect();
@@ -701,7 +745,8 @@ mod tests {
             run(&mut disk, step);
         }
         for (path, at) in &disk {
-            assert_eq!(path.rsplit('\\').next().unwrap(), names[*at].to_lowercase());
+            let name = path.rsplit(SLASH).next().unwrap();
+            assert_eq!(name, lower(names[*at].as_bytes()));
         }
         for step in steps.iter().rev() {
             run(&mut disk, &step.back());
@@ -726,7 +771,11 @@ mod tests {
             row(r"C:\y", "1", false),
         ]
         .map(|r| Row {
-            folder: r.folder.strip_suffix(b"\\").unwrap_or(&r.folder).to_vec(),
+            folder: r
+                .folder
+                .strip_suffix(&[slash::BYTE])
+                .unwrap_or(&r.folder)
+                .to_vec(),
             ..r
         });
         play(&rows, &names(&["y", "2", "1", "x", "z"]));

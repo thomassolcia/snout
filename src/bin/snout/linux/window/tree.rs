@@ -1,5 +1,6 @@
 //! A janela como uma lista de coisas com nome, para quem a ouve em vez de ver. Os pontos da tela não dizem nada a um leitor de tela, e é daqui que ele tira o que falar.
 
+use super::super::form::State;
 use super::super::panel::Place;
 use super::*;
 
@@ -506,8 +507,19 @@ impl Window {
         for (at, area) in panel.list_lines() {
             let item = &form.list.items[at];
             let area = self.real(area);
-            let node = tree.put(list, &format!("{id}{at}"), Role::Row, &item.name, area);
-            item.more.clone_into(&mut node.about);
+            let (name, about) = match &item.state {
+                State::About => (item.name.clone(), item.more.clone()),
+                state => {
+                    let line = text().rename_spoken.replacen('#', &item.more, 1);
+                    let why = match state {
+                        State::Wrong(why) => why.clone(),
+                        _ => String::new(),
+                    };
+                    (line.replacen('*', &item.name, 1), why)
+                }
+            };
+            let node = tree.put(list, &format!("{id}{at}"), Role::Row, &name, area);
+            node.about = about;
             node.states |= is::SELECTABLE | on(form.list.at == Some(at), is::SELECTED);
             node.place = Some((at as u32 + 1, count));
         }
@@ -517,7 +529,7 @@ impl Window {
         if !self.is_active {
             return;
         }
-        let id = if let Some(panel) = &self.panel {
+        let id = if let Some(panel) = self.panel.as_ref().filter(|_| self.menus.is_empty()) {
             let spot = panel.pointed();
             let line = panel.as_form().and_then(|form| form.list.at);
             // Quem ouve a lista ouve a linha em que está, e não a lista.

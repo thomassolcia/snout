@@ -19,6 +19,7 @@ mod letters;
 mod line;
 mod makers;
 mod menu;
+mod names;
 mod outside;
 mod panel;
 mod pictures;

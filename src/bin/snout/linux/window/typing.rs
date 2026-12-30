@@ -81,10 +81,11 @@ impl Window {
         };
         self.is_dirty = true;
         self.tip = None;
-        if self.panel.is_some() {
-            self.key_in_panel(&pressed);
-        } else if !self.menus.is_empty() {
+        // Um menu pode ter saído de uma tela, e fica por cima dela.
+        if !self.menus.is_empty() {
             self.key_in_menu(&pressed);
+        } else if self.panel.is_some() {
+            self.key_in_panel(&pressed);
         } else if self.naming.is_some() {
             self.key_in_name(&pressed);
         } else if self.title_at.is_some() {

@@ -472,13 +472,18 @@ impl Window {
         // Estas são de uma tela que pode continuar aberta.
         if matches!(
             answer,
-            Answer::Give | Answer::Toggle(_) | Answer::Add | Answer::Drop
+            Answer::Give | Answer::Toggle(_) | Answer::Pick | Answer::Add | Answer::Drop
         ) {
             return self.answer_form(answer);
         }
         self.panel = None;
         match answer {
-            Answer::Give | Answer::Toggle(_) | Answer::Add | Answer::Drop | Answer::Close => {}
+            Answer::Give
+            | Answer::Toggle(_)
+            | Answer::Pick
+            | Answer::Add
+            | Answer::Drop
+            | Answer::Close => {}
             Answer::Carry(job) => self.carry(job),
             Answer::Search(line) => self.write(&line),
             Answer::Go(action, rows) => self.go(action, rows),

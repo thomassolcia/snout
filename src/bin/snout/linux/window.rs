@@ -3,6 +3,7 @@
 mod combo;
 mod forms;
 mod grid;
+mod many;
 mod menus;
 mod mouse;
 mod naming;
@@ -245,6 +246,8 @@ pub struct Window {
     source: Source,
     has_menu_keys: bool,
     linger: Option<(Instant, Layer)>,
+    /// Quando refazer uma lista grande, depois da última letra.
+    recheck: Option<Instant>,
     pub panel: Option<Panel>,
     carrying: Option<Carrying>,
     /// A última pasta que a pessoa escolheu, de onde a próxima escolha começa.
@@ -255,9 +258,8 @@ impl State for Window {
     fn state(&self, command: Command) -> (bool, bool) {
         let settings = &self.settings;
         match command {
-            // Trocar o nome é de um por vez, e da raiz não se muda nada.
-            Command::Act(Action::Rename) => (self.one().is_some_and(actions::can_change), false),
-            Command::Act(Action::Cut | Action::Delete | Action::Erase) => {
+            // Da raiz não se muda nada.
+            Command::Act(Action::Rename | Action::Cut | Action::Delete | Action::Erase) => {
                 let can = self.one().is_none_or(actions::can_change);
                 (can && !self.choice.is_empty(), false)
             }
@@ -383,6 +385,7 @@ impl Window {
             source: Source::Other,
             has_menu_keys: false,
             linger: None,
+            recheck: None,
             panel: None,
             carrying: None,
             last_folder: None,
@@ -456,7 +459,7 @@ impl Window {
         self.slide_field();
         self.is_dirty = true;
         if self.is_in_form() {
-            self.check_form();
+            self.check_form_soon();
         } else if self.naming.is_none() && self.field.text != self.asked {
             self.search();
         }
@@ -714,7 +717,8 @@ impl Window {
     // Os comandos.
 
     fn act(&mut self, action: Action) {
-        if action == Action::Rename {
+        // Um só é renomeado na própria lista.
+        if action == Action::Rename && self.choice.now.items.len() < 2 {
             return self.start_naming();
         }
         if !self.state(Command::Act(action)).0 {
@@ -753,6 +757,7 @@ impl Window {
             }),
             Action::OpenWith => self.ask_program(&rows[0]),
             Action::Dates => self.ask_dates(rows),
+            Action::Rename => self.ask_names(rows),
             Action::Link => match actions::link(&rows) {
                 Ok(()) => {
                     self.client.hurry();
@@ -944,6 +949,7 @@ impl Window {
                 self.wishes.push_back(Wish::Act(deed));
             }
             Command::Search => self.go_to_field(),
+            Command::Insert(at) => self.put_piece(at),
             Command::Help => self.show_panel(Panel::help()),
             Command::About => self.show_panel(Panel::about()),
             Command::NewWindow => actions::another(&self.post),
@@ -1103,6 +1109,7 @@ impl Window {
             News::Away(done) => self.went(done),
             News::Carrying => self.is_dirty = true,
             News::Carried(reply) => self.carried(reply),
+            News::Renamed(reply) => self.renamed(reply),
             News::Unopened(name) => self.say(text().unopened.replace('*', &name)),
         }
     }
@@ -1124,6 +1131,7 @@ impl Window {
             self.repeat.map(|(_, at)| until(at)),
             self.rising.map(until),
             self.linger.map(|(at, _)| until(at)),
+            self.recheck.map(until),
             self.said.as_ref().map(|(_, at)| until(*at + SAID_FOR)),
             self.tip.and_then(|tip| tip.due()).map(until),
             self.pane.due().map(until),
@@ -1143,6 +1151,9 @@ impl Window {
             let pace = Duration::from_millis(u64::from(1000 / self.pace.0.max(1)));
             self.repeat = Some((key, now + pace));
             self.key(key);
+        }
+        if self.recheck.is_some_and(|at| at <= now) {
+            self.check_form();
         }
         if self.rising.is_some_and(|at| at <= now) {
             self.rising = None;
