@@ -5,7 +5,7 @@
 use crate::bits::BitVecBuf;
 use crate::build::{parallel_sort, threads};
 use crate::catalog::Catalog;
-use crate::fold::{cmp_names, fold_into, folded};
+use crate::fold::{cmp_names, fold_into, folded, folded_with_places};
 use memchr::memmem::Finder;
 use std::ops::Range;
 
@@ -88,6 +88,54 @@ impl Query {
     fn is_empty(&self) -> bool {
         self.names.is_empty() && self.paths.is_empty()
     }
+
+    /// Os trechos que os termos acharam em um item, para a janela grifar: primeiro os da pasta, depois os do nome. São posições em bytes, em ordem e sem sobreposição.
+    pub fn marks(&self, folder: &[u8], name: &[u8]) -> [Vec<Range<usize>>; 2] {
+        let mut found = [Vec::new(), Vec::new()];
+        if !self.names.is_empty() {
+            let (fold, places) = folded_with_places(name);
+            for finder in &self.names {
+                found[1].extend(occurrences(finder, &fold, &places));
+            }
+        }
+        if !self.paths.is_empty() {
+            let mut path = folder.to_vec();
+            if !path.is_empty() {
+                path.push(b'\\');
+            }
+            let start = path.len();
+            path.extend(name);
+            let (fold, places) = folded_with_places(&path);
+            // Pelas regras do termo de caminho, casar é o mesmo que aparecer em algum lugar do caminho completo.
+            for term in self.paths.iter().map(|p| p.parts.join(&b'\\')) {
+                for hit in occurrences(&Finder::new(&term), &fold, &places) {
+                    found[0].push(hit.start..hit.end.min(folder.len()));
+                    found[1].push(hit.start.max(start) - start..hit.end.max(start) - start);
+                }
+            }
+        }
+        found.map(tidy)
+    }
+}
+
+fn occurrences(finder: &Finder, fold: &[u8], places: &[usize]) -> Vec<Range<usize>> {
+    let len = finder.needle().len();
+    let hits = finder.find_iter(fold);
+    hits.map(|at| places[at]..places[at + len]).collect()
+}
+
+/// Põe em ordem, junta os que se encostam e descarta os vazios.
+fn tidy(mut marks: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    marks.retain(|m| m.start < m.end);
+    marks.sort_unstable_by_key(|m| m.start);
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(marks.len());
+    for mark in marks {
+        match out.last_mut() {
+            Some(last) if mark.start <= last.end => last.end = last.end.max(mark.end),
+            _ => out.push(mark),
+        }
+    }
+    out
 }
 
 /// O que cada pasta casa em cada termo de caminho, na numeração única de pastas do catálogo.
@@ -497,5 +545,45 @@ impl Catalog {
             stack.extend(children.filter(|f| !is_root(f)).map(|f| f.1));
         }
         ranks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Os trechos grifados, como texto: os da pasta, uma barra e os do nome.
+    fn marked(query: &str, folder: &str, name: &str) -> String {
+        let marks = Query::parse(query).marks(folder.as_bytes(), name.as_bytes());
+        let show = |text: &str, marks: &[Range<usize>]| {
+            let parts: Vec<&str> = marks.iter().map(|m| &text[m.clone()]).collect();
+            parts.join("+")
+        };
+        format!("{} | {}", show(folder, &marks[0]), show(name, &marks[1]))
+    }
+
+    #[test]
+    fn grifo_acompanha_acento_e_caixa() {
+        let folder = r"C:\Relatorio";
+        assert_eq!(marked("relatorio", folder, "Relatório.md"), " | Relatório");
+        assert_eq!(marked("RIO", folder, "Relatório.md"), " | rio");
+        assert_eq!(marked("cafe", folder, "cafe\u{301}.md"), " | cafe\u{301}");
+        assert_eq!(marked("", folder, "a.md"), " | ");
+    }
+
+    #[test]
+    fn grifo_junta_termos_que_se_encostam() {
+        assert_eq!(marked("ab bc x", r"C:\", "abc x ab.txt"), " | abc+x+ab+x");
+        assert_eq!(marked("a", r"C:\", "aaa b a"), " | aaa+a");
+    }
+
+    #[test]
+    fn grifo_de_caminho_atravessa_a_barra() {
+        let (folder, name) = (r"C:\Projetos\Snout\src", "main.rs");
+        assert_eq!(marked(r"tos\snout", folder, name), r"tos\Snout | ");
+        assert_eq!(marked(r"src\ma", folder, name), "src | ma");
+        assert_eq!(marked("c: main", folder, name), "C: | main");
+        assert_eq!(marked(r"snout\ rs", folder, name), r"Snout\ | rs");
+        assert_eq!(marked("c:", "", "C:"), " | C:");
     }
 }

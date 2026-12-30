@@ -12,12 +12,12 @@ fn main() -> std::io::Result<()> {
 
 #[cfg(windows)]
 mod windows {
-    use achei::build::{Builder, Entry};
-    use achei::catalog::Catalog;
-    use achei::index::VolumeInfo;
-    use achei::pipe::Listener;
-    use achei::protocol::PIPE;
-    use achei::server::{Engine, Source};
+    use snout::build::{Builder, Entry};
+    use snout::catalog::Catalog;
+    use snout::index::VolumeInfo;
+    use snout::pipe::Listener;
+    use snout::protocol::PIPE;
+    use snout::server::{Engine, Source};
     use std::fs::Metadata;
     use std::io;
     use std::os::windows::fs::MetadataExt;
@@ -100,7 +100,7 @@ mod windows {
         let folder = std::env::args_os()
             .nth(1)
             .ok_or_else(|| io::Error::other("uso: pasta <caminho completo>"))?;
-        let index = std::env::temp_dir().join(format!("achei-pasta-{}.achei", std::process::id()));
+        let index = std::env::temp_dir().join(format!("snout-pasta-{}.snout", std::process::id()));
         let mut listener = Listener::new(PIPE)?;
         let engine: &'static Engine<Folder> = Box::leak(Box::new(Engine::new(
             index,

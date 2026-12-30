@@ -1,0 +1,299 @@
+//! O desenho das partes que têm a cara do Snout: a linha da lista, o título das colunas, o campo de busca e os botões.
+
+#![expect(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "HDC é só o número de uma folha de desenho, e o Windows recusa um que não exista"
+)]
+
+use std::ops::Range;
+use windows_sys::Win32::Foundation::{COLORREF, RECT, SIZE};
+use windows_sys::Win32::Graphics::Gdi::{
+    ETO_CLIPPED, ETO_OPAQUE, ExtTextOutW, GetTextExtentExPointW, GetTextMetricsW, HDC, SetBkColor,
+    SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::LoadIconWithScaleDown;
+use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
+
+/// Número do ícone nos recursos do programa.
+pub const ICON: windows_sys::core::PCWSTR = 1 as _;
+const DOTS: u16 = '…' as u16;
+
+/// O nosso ícone, neste tamanho. Quando não há um desenho exato, o maior seguinte é reduzido com cuidado, coisa que o `LoadImageW` não faz. Quem pede apaga depois.
+pub fn load_icon(side: i32) -> HICON {
+    let mut icon = std::ptr::null_mut();
+    // SAFETY: o ícone vem dos recursos do próprio programa. Se falhar, `icon` continua nulo e nada é desenhado.
+    unsafe {
+        let program = GetModuleHandleW(std::ptr::null());
+        LoadIconWithScaleDown(program, ICON, side, side, &mut icon);
+    }
+    icon
+}
+
+pub fn fill(dc: HDC, area: &RECT, color: COLORREF) {
+    // SAFETY: sem texto, a chamada só pinta o retângulo.
+    unsafe {
+        SetBkColor(dc, color);
+        ExtTextOutW(
+            dc,
+            0,
+            0,
+            ETO_OPAQUE,
+            area,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+        );
+    }
+}
+
+/// Quantas unidades cabem em `room` e quanto elas ocupam.
+fn measure(dc: HDC, units: &[u16], room: i32) -> (usize, i32) {
+    let (mut fits, mut size) = (0, SIZE::default());
+    // SAFETY: o texto tem o tamanho informado e as saídas só são preenchidas.
+    unsafe {
+        GetTextExtentExPointW(
+            dc,
+            units.as_ptr(),
+            units.len() as i32,
+            room.max(0),
+            &mut fits,
+            std::ptr::null_mut(),
+            &mut size,
+        );
+    }
+    (fits as usize, size.cx)
+}
+
+pub fn width(dc: HDC, units: &[u16]) -> i32 {
+    if units.is_empty() {
+        0
+    } else {
+        measure(dc, units, i32::MAX).1
+    }
+}
+
+pub fn height(dc: HDC) -> i32 {
+    let mut metrics = TEXTMETRICW::default();
+    // SAFETY: a estrutura só é preenchida.
+    unsafe { GetTextMetricsW(dc, &mut metrics) };
+    metrics.tmHeight
+}
+
+/// Troca o fim por reticências se não couber. Devolve também quanto do original ficou.
+fn shorten(dc: HDC, units: &[u16], room: i32) -> (Vec<u16>, usize) {
+    if units.is_empty() || width(dc, units) <= room {
+        return (units.to_vec(), units.len());
+    }
+    let (mut keep, _) = measure(dc, units, room - width(dc, &[DOTS]));
+    if keep > 0 && (0xD800..0xDC00).contains(&units[keep - 1]) {
+        keep -= 1;
+    }
+    let mut out = units[..keep].to_vec();
+    out.push(DOTS);
+    (out, keep)
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Ink {
+    pub text: COLORREF,
+    pub mark: COLORREF,
+    pub on_mark: COLORREF,
+}
+
+/// Escreve no meio da altura de `area`, com os trechos de `marks` grifados.
+pub fn text(dc: HDC, area: &RECT, units: &[u16], marks: &[Range<usize>], ink: Ink) {
+    let (shown, keep) = shorten(dc, units, area.right - area.left);
+    let tall = height(dc);
+    let top = area.top + (area.bottom - area.top - tall) / 2;
+    let write = |options, clip: &RECT| {
+        // SAFETY: o texto tem o tamanho informado e o retângulo vive durante a chamada.
+        unsafe {
+            ExtTextOutW(
+                dc,
+                area.left,
+                top,
+                options,
+                clip,
+                shown.as_ptr(),
+                shown.len() as u32,
+                std::ptr::null(),
+            );
+        }
+    };
+    // SAFETY: as chamadas só mudam como o texto é desenhado.
+    unsafe {
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, ink.text);
+    }
+    write(ETO_CLIPPED, area);
+    for mark in marks {
+        let (start, end) = (mark.start.min(keep), mark.end.min(keep));
+        if start == end {
+            continue;
+        }
+        // O texto inteiro é escrito de novo, mas só aparece dentro do grifo. Assim as letras ficam no mesmo lugar de antes.
+        let clip = RECT {
+            left: area.left + width(dc, &shown[..start]),
+            top: top.max(area.top),
+            right: (area.left + width(dc, &shown[..end])).min(area.right),
+            bottom: (top + tall).min(area.bottom),
+        };
+        // SAFETY: as chamadas só mudam as cores.
+        unsafe {
+            SetTextColor(dc, ink.on_mark);
+            SetBkColor(dc, ink.mark);
+        }
+        write(ETO_CLIPPED | ETO_OPAQUE, &clip);
+    }
+}
+
+/// A seta de ordenação, uma pilha de linhas cada vez mais largas.
+pub fn arrow(dc: HDC, left: i32, middle: i32, rows: i32, is_down: bool, color: COLORREF) {
+    for row in 0..rows {
+        let half = if is_down { rows - 1 - row } else { row };
+        let top = middle - rows / 2 + row;
+        let line = RECT {
+            left: left + rows - 1 - half,
+            top,
+            right: left + rows + half,
+            bottom: top + 1,
+        };
+        fill(dc, &line, color);
+    }
+}
+
+/// O fundo do campo de busca, com os cantos amaciados e a linha de baixo na cor de destaque.
+pub fn field(
+    dc: HDC,
+    area: &RECT,
+    back: COLORREF,
+    line: COLORREF,
+    under: COLORREF,
+    around: COLORREF,
+    thick: i32,
+) {
+    fill(dc, area, line);
+    let inside = RECT {
+        left: area.left + 1,
+        top: area.top + 1,
+        right: area.right - 1,
+        bottom: area.bottom - 1,
+    };
+    fill(dc, &inside, back);
+    fill(
+        dc,
+        &RECT {
+            top: area.bottom - thick,
+            ..*area
+        },
+        under,
+    );
+    soften(dc, area, around);
+}
+
+/// Tira o pixel de cada canto, o bastante para um retângulo não parecer cortado a faca.
+pub fn soften(dc: HDC, area: &RECT, around: COLORREF) {
+    for (x, y) in [
+        (area.left, area.top),
+        (area.right - 1, area.top),
+        (area.left, area.bottom - 1),
+        (area.right - 1, area.bottom - 1),
+    ] {
+        let corner = RECT {
+            left: x,
+            top: y,
+            right: x + 1,
+            bottom: y + 1,
+        };
+        fill(dc, &corner, around);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fold::to_utf16;
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
+        ReleaseDC, SelectObject,
+    };
+
+    /// Uma folha em memória, para conferir os pixels sem abrir janela.
+    fn on_paper(check: impl FnOnce(HDC)) {
+        // SAFETY: tudo o que é criado aqui é desfeito aqui, na ordem inversa.
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            let dc = CreateCompatibleDC(screen);
+            let paper = CreateCompatibleBitmap(screen, 400, 40);
+            let old = SelectObject(dc, paper);
+            fill(dc, &area(400), 0);
+            check(dc);
+            SelectObject(dc, old);
+            DeleteObject(paper);
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), screen);
+        }
+    }
+
+    fn area(right: i32) -> RECT {
+        RECT {
+            left: 0,
+            top: 0,
+            right,
+            bottom: 40,
+        }
+    }
+
+    const INK: Ink = Ink {
+        text: 0xFFFFFF,
+        mark: 0x0000FF,
+        on_mark: 0x00FF00,
+    };
+
+    #[test]
+    fn texto_comprido_ganha_reticencias_e_cabe() {
+        on_paper(|dc| {
+            let units = to_utf16("relatório de um nome bem comprido 🎉🎉🎉🎉.txt".as_bytes());
+            assert_eq!(shorten(dc, &units, 5000), (units.clone(), units.len()));
+            for room in [0, 5, 60, 150, 200, 230, 260] {
+                let (shown, keep) = shorten(dc, &units, room);
+                assert_eq!(shown.last(), Some(&DOTS));
+                assert_eq!(shown[..keep], units[..keep]);
+                assert!(room < 20 || width(dc, &shown) <= room, "{room}");
+                assert!(
+                    String::from_utf16(&shown).is_ok(),
+                    "emoji partido em {room}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn grifo_cobre_so_o_trecho_achado() {
+        on_paper(|dc| {
+            let units = to_utf16(b"abcdef");
+            text(dc, &area(400), &units, std::slice::from_ref(&(2..4)), INK);
+            let (start, end) = (width(dc, &units[..2]), width(dc, &units[..4]));
+            let top = (40 - height(dc)) / 2;
+            // SAFETY: a chamada só lê um pixel da folha.
+            let at = |x| unsafe { GetPixel(dc, x, top) };
+            assert_eq!((at(start - 1), at(start)), (0, INK.mark));
+            assert_eq!((at(end - 1), at(end)), (INK.mark, 0));
+        });
+    }
+
+    #[test]
+    fn grifo_nao_passa_das_reticencias() {
+        on_paper(|dc| {
+            let units = to_utf16(b"abcdefghijklmnopqrstuvwxyz");
+            let (_, keep) = shorten(dc, &units, 60);
+            text(dc, &area(60), &units, std::slice::from_ref(&(1..26)), INK);
+            let end = width(dc, &units[..keep]);
+            let top = (40 - height(dc)) / 2;
+            // SAFETY: a chamada só lê um pixel da folha.
+            let at = |x| unsafe { GetPixel(dc, x, top) };
+            assert_eq!((at(end - 1), at(end)), (INK.mark, 0));
+        });
+    }
+}

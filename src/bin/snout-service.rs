@@ -1,19 +1,19 @@
 //! O serviço do Windows e a linha de comando do motor.
 
 #[cfg(windows)]
-use achei::service;
+use snout::service;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
-        ["indexar", index, ref letters @ ..] if !letters.is_empty() => cli::index(index, letters),
-        ["buscar", index, ref words @ ..] => cli::search(index, &words.join(" ")),
-        ["acompanhar", index] => cli::watch(index),
-        ["instalar"] => cli::install(),
-        ["remover"] => cli::uninstall(),
-        ["atender", folder] => service::attend_here(std::path::Path::new(folder)),
+        ["index", index, ref letters @ ..] if !letters.is_empty() => cli::index(index, letters),
+        ["search", index, ref words @ ..] => cli::search(index, &words.join(" ")),
+        ["watch", index] => cli::watch(index),
+        ["install"] => cli::install(),
+        ["uninstall"] => cli::uninstall(),
+        ["serve", folder] => service::attend_here(std::path::Path::new(folder)),
         [service::ARGUMENT] => service::run(),
         _ => {
             eprintln!("{}", cli::USAGE);
@@ -23,35 +23,36 @@ fn main() -> std::process::ExitCode {
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("erro: {e}");
-            std::process::ExitCode::FAILURE
+            eprintln!("error: {e}");
+            // O desinstalador lê este código para dizer o que aconteceu. Um ExitCode só vai até 255.
+            std::process::exit(snout::setup::code(&e))
         }
     }
 }
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("o achei lê a MFT do NTFS e só funciona no Windows");
+    eprintln!("snout reads the NTFS MFT and only runs on Windows");
 }
 
 #[cfg(windows)]
 mod cli {
-    use achei::catalog::Catalog;
-    use achei::search::{Order, Query};
-    use achei::volume::{Volume, index_volumes};
+    use snout::catalog::Catalog;
+    use snout::search::{Order, Query};
+    use snout::volume::{Volume, index_volumes};
     use std::io::{self, BufRead, Write};
     use std::path::Path;
     use std::sync::mpsc::{RecvTimeoutError, channel};
     use std::time::{Duration, Instant};
 
-    pub const USAGE: &str = "uso:
-  achei-servico instalar                       copia para Arquivos de Programas e liga o serviço (administrador)
-  achei-servico remover                        desfaz a instalação (administrador)
-  achei-servico atender <pasta>                faz o papel do serviço neste terminal (administrador)
-  achei-servico indexar <índice> <letras...>   lê os volumes e grava o índice (administrador)
-  achei-servico buscar <índice> <termos...>    procura no índice gravado
-  achei-servico acompanhar <índice>            segue as mudanças e responde buscas pela entrada (administrador)
-                                               :ordem nome|caminho|tamanho|data   :memoria   :fundir   :sair";
+    pub const USAGE: &str = "usage:
+  snout-service install                      copy to Program Files and start the service (administrator)
+  snout-service uninstall                    undo the installation (administrator)
+  snout-service serve <folder>               act as the service in this terminal (administrator)
+  snout-service index <index> <letters...>   read the volumes and write the index (administrator)
+  snout-service search <index> <terms...>    search a written index
+  snout-service watch <index>                follow changes and answer searches typed here (administrator)
+                                             :order name|path|size|date   :memory   :merge   :quit";
 
     const SHOWN: usize = 20;
     /// Acima disso as mudanças em memória pesam mais que o custo de gravar um índice novo.
@@ -62,20 +63,20 @@ mod cli {
         match (chars.next(), chars.next()) {
             (Some(c), None) if c.is_ascii_alphabetic() => Ok(c.to_ascii_uppercase()),
             _ => Err(io::Error::other(format!(
-                "\"{text}\" não é uma letra de unidade"
+                "\"{text}\" is not a drive letter"
             ))),
         }
     }
 
     pub fn install() -> io::Result<()> {
-        let folder = achei::service::install()?;
-        println!("instalado em {} e ligado", folder.display());
+        let folder = snout::setup::install_from_here()?;
+        println!("installed in {} and running", folder.display());
         Ok(())
     }
 
     pub fn uninstall() -> io::Result<()> {
-        achei::service::uninstall()?;
-        println!("serviço, programas e índice removidos");
+        snout::setup::uninstall()?;
+        println!("service, programs and index removed");
         Ok(())
     }
 
@@ -89,7 +90,7 @@ mod cli {
         let catalog = Catalog::open(Path::new(index))?;
         let v = catalog.view();
         println!(
-            "{} itens ({} pastas, {} arquivos) em {:.2?}, índice de {:.1} MB",
+            "{} items ({} folders, {} files) in {:.2?}, {:.1} MB index",
             v.items,
             v.folders,
             v.items - v.folders,
@@ -119,7 +120,7 @@ mod cli {
             out.write_all(&catalog.path(item))?;
             writeln!(out, "  [{}]", catalog.data(item).0)?;
         }
-        writeln!(out, "{} itens em {time:.2?}", hits.len())
+        writeln!(out, "{} items in {time:.2?}", hits.len())
     }
 
     pub fn search(index: &str, text: &str) -> io::Result<()> {
@@ -156,7 +157,7 @@ mod cli {
             for (i, disk) in disks.iter().enumerate() {
                 if !catalog.follow(i, disk)? {
                     println!(
-                        "o diário de {}: não cobre mais o índice, lendo tudo de novo",
+                        "the {}: journal no longer covers the index, reading everything again",
                         letters[i]
                     );
                     drop(catalog);
@@ -170,20 +171,20 @@ mod cli {
             }
             match line.as_deref().map(|l| l.trim_start_matches('\u{feff}')) {
                 None => {}
-                Some(":sair") => return Ok(()),
-                Some(":memoria") => {
-                    println!("{} mudanças em memória", catalog.pending());
+                Some(":quit") => return Ok(()),
+                Some(":memory") => {
+                    println!("{} changes in memory", catalog.pending());
                     print_memory();
                 }
-                Some(":fundir") => {
+                Some(":merge") => {
                     let start = Instant::now();
                     catalog = catalog.merge(path)?;
-                    println!("fusão em {:.2?}", start.elapsed());
+                    println!("merged in {:.2?}", start.elapsed());
                 }
-                Some(":ordem nome") => order = Order::Name,
-                Some(":ordem caminho") => order = Order::Path,
-                Some(":ordem tamanho") => order = Order::Size,
-                Some(":ordem data") => order = Order::Modified,
+                Some(":order name") => order = Order::Name,
+                Some(":order path") => order = Order::Path,
+                Some(":order size") => order = Order::Size,
+                Some(":order date") => order = Order::Modified,
                 Some(text) if text.starts_with(':') => println!("{USAGE}"),
                 Some(text) => answer(&catalog, text, order)?,
             }
@@ -208,7 +209,7 @@ mod cli {
         if ok != 0 {
             let mb = |n: usize| n as f64 / 1e6;
             println!(
-                "memória: {:.1} MB privada, {:.1} MB em uso, pico privado de {:.1} MB",
+                "memory: {:.1} MB private, {:.1} MB in use, private peak {:.1} MB",
                 mb(info.PrivateUsage),
                 mb(info.WorkingSetSize),
                 mb(info.PeakPagefileUsage),

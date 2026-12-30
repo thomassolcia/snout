@@ -1,4 +1,4 @@
-//! A janela do achei. Ela não lê disco nenhum: pergunta tudo ao serviço, e por isso roda sem administrador.
+//! A janela do Snout. Ela não lê disco nenhum: pergunta tudo ao serviço, e por isso roda sem administrador.
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
@@ -7,11 +7,17 @@ mod actions;
 #[cfg(windows)]
 mod format;
 #[cfg(windows)]
+mod uninstall;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    match window::run() {
+    let result = match std::env::args().nth(1).as_deref() {
+        Some("--uninstall") => uninstall::run(),
+        _ => window::run(),
+    };
+    match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => std::process::ExitCode::FAILURE,
     }
@@ -19,5 +25,5 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("o achei só funciona no Windows");
+    eprintln!("o Snout só funciona no Windows");
 }

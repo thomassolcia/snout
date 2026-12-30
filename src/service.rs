@@ -1,41 +1,31 @@
-//! O serviço do Windows: instalar, remover e rodar.
+//! O serviço do Windows: registrar, retirar e rodar.
 //!
 //! Ele roda como SYSTEM, porque só assim lê um volume direto. Por isso o executável fica em Arquivos de Programas e o índice numa pasta ao lado, fechada para usuários comuns: quem pudesse trocar um dos dois ganharia o computador, e quem lesse o índice veria os nomes dos arquivos de todo mundo.
 
-use crate::pipe::{Access, Listener, wide};
+use crate::pipe::{Listener, wide};
 use crate::protocol::PIPE;
 use crate::server::Engine;
+use crate::text::text;
 use crate::volume::Disks;
-use std::ffi::OsString;
 use std::io::{self, Write};
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_CALL_NOT_IMPLEMENTED, ERROR_SERVICE_ALREADY_RUNNING,
-    ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_NOT_ACTIVE, NO_ERROR, SYSTEMTIME,
+    ERROR_CALL_NOT_IMPLEMENTED, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST,
+    ERROR_SERVICE_NOT_ACTIVE, ERROR_SERVICE_REQUEST_TIMEOUT, NO_ERROR, SYSTEMTIME,
 };
-use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
-use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath};
 
-const NAME: &str = "achei";
-const TITLE: &str = "achei (busca de arquivos)";
-const DESCRIPTION: &str =
-    "Mantém o índice dos arquivos em dia e responde às buscas da janela do achei.";
+const NAME: &str = "snout";
 /// Argumento com que o Windows chama o executável.
-pub const ARGUMENT: &str = "servico";
-const PROGRAMS: [&str; 2] = ["achei.exe", "achei-servico.exe"];
-const DATA: &str = "dados";
-const INDEX: &str = "indice.achei";
-const LOG: &str = "servico.log";
+pub const ARGUMENT: &str = "service";
+pub const DATA: &str = "data";
+pub const INDEX: &str = "index.snout";
+pub const LOG: &str = "service.log";
 const LOG_LIMIT: u64 = 256 << 10;
-/// Acesso total para o sistema e administradores, e nenhum para os outros.
-const DATA_ACCESS: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 const PATIENCE: Duration = Duration::from_secs(30);
 
 static ENGINE: OnceLock<Engine<Disks>> = OnceLock::new();
@@ -80,11 +70,11 @@ fn attend(folder: &Path) -> io::Result<()> {
                         .stack_size(256 << 10)
                         .spawn(move || _ = engine.serve(&mut stream));
                     if let Err(e) = client {
-                        log(&format!("não consegui atender uma janela: {e}"));
+                        log(&format!("could not serve a window: {e}"));
                     }
                 }
                 Err(e) => {
-                    log(&format!("o canal falhou: {e}"));
+                    log(&format!("the pipe failed: {e}"));
                     std::thread::sleep(Duration::from_secs(1));
                 }
             }
@@ -158,12 +148,12 @@ unsafe extern "system" fn service_main(_: u32, _: *mut windows_sys::core::PWSTR)
             report(SERVICE_RUNNING, NO_ERROR);
             attend(&folder)
         }
-        None => Err(io::Error::other("não sei onde fica o executável")),
+        None => Err(io::Error::other("could not find the executable path")),
     };
     let code = match result {
         Ok(()) => NO_ERROR,
         Err(e) => {
-            log(&format!("o serviço parou: {e}"));
+            log(&format!("the service stopped: {e}"));
             e.raw_os_error().map_or(1, |e| e as u32)
         }
     };
@@ -249,7 +239,9 @@ impl Handle {
         let start = Instant::now();
         while self.state()? != state {
             if start.elapsed() > PATIENCE {
-                return Err(io::Error::other("o serviço não respondeu a tempo"));
+                return Err(io::Error::from_raw_os_error(
+                    ERROR_SERVICE_REQUEST_TIMEOUT as i32,
+                ));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -287,75 +279,39 @@ impl Drop for Handle {
     }
 }
 
-/// Pasta da instalação. Pergunta ao Windows em vez de ler a variável de ambiente, que um programa sem privilégio consegue trocar.
-pub fn install_folder() -> io::Result<PathBuf> {
-    let mut raw = std::ptr::null_mut();
-    // SAFETY: em caso de sucesso `raw` aponta para um texto terminado em zero, liberado logo depois de copiado.
-    unsafe {
-        let result =
-            SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, std::ptr::null_mut(), &mut raw);
-        let path = (result >= 0).then(|| {
-            let len = (0..).take_while(|i| *raw.add(*i) != 0).count();
-            OsString::from_wide(std::slice::from_raw_parts(raw, len))
-        });
-        CoTaskMemFree(raw.cast());
-        path.map(|p| PathBuf::from(p).join(NAME))
-            .ok_or_else(|| io::Error::other("não achei a pasta Arquivos de Programas"))
+/// Desliga o serviço, se ele existir.
+pub fn halt() -> io::Result<()> {
+    match Handle::manager()?.service()? {
+        Some(service) => service.stop(),
+        None => Ok(()),
     }
 }
 
-/// Copia mesmo que o executável antigo esteja aberto: o Windows não deixa trocar o arquivo, mas deixa mudar o nome dele.
-fn replace(from: &Path, to: &Path) -> io::Result<()> {
-    let old = to.with_extension("velho");
-    _ = std::fs::remove_file(&old);
-    if std::fs::copy(from, to).is_ok() {
-        return Ok(());
+/// Liga de novo um serviço já registrado.
+pub fn resume() -> io::Result<()> {
+    match Handle::manager()?.service()? {
+        Some(service) => service.start(),
+        None => Ok(()),
     }
-    std::fs::rename(to, &old)?;
-    if let Err(e) = std::fs::copy(from, to) {
-        std::fs::rename(&old, to)?;
-        return Err(e);
+}
+
+/// Desliga e retira o serviço da lista do Windows.
+pub fn unregister() -> io::Result<()> {
+    if let Some(service) = Handle::manager()?.service()? {
+        service.stop()?;
+        // SAFETY: o identificador é válido.
+        check(unsafe { DeleteService(service.0) })?;
     }
-    _ = std::fs::remove_file(&old);
     Ok(())
 }
 
-fn create_data_folder(path: &Path) -> io::Result<()> {
-    let access = Access::new(DATA_ACCESS)?;
-    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: o nome termina em zero e as permissões vivem durante a chamada.
-    match check(unsafe { CreateDirectoryW(name.as_ptr(), &access.attributes()) }) {
-        Err(e) if !is_code(&e, ERROR_ALREADY_EXISTS) => Err(e),
-        _ => Ok(()),
-    }
-}
-
-/// Copia os programas para Arquivos de Programas, registra o serviço e liga. Rodar de novo atualiza a instalação.
-pub fn install() -> io::Result<PathBuf> {
+/// Registra o serviço, ou acerta o que já existe, e liga.
+pub fn register(program: &Path) -> io::Result<()> {
     let manager = Handle::manager()?;
     let old = manager.service()?;
-    if let Some(service) = &old {
-        service.stop()?;
-    }
-    let folder = install_folder()?;
-    std::fs::create_dir_all(&folder)?;
-    create_data_folder(&folder.join(DATA))?;
-    let exe = std::env::current_exe()?;
-    let source = exe.parent().unwrap_or(Path::new("."));
-    // Comparar o texto não basta: o mesmo lugar pode vir escrito com outra caixa.
-    if source.canonicalize()? != folder.canonicalize()? {
-        for program in PROGRAMS {
-            replace(&source.join(program), &folder.join(program)).map_err(|e| {
-                io::Error::new(e.kind(), format!("não consegui copiar {program}: {e}"))
-            })?;
-        }
-    }
     // As aspas importam: sem elas, o Windows tentaria antes um C:\Program.exe.
-    let command = format!(
-        "\"{}\" {ARGUMENT}",
-        folder.join("achei-servico.exe").display()
-    );
-    let (command, title) = (wide(&command), wide(TITLE));
+    let command = format!("\"{}\" {ARGUMENT}", program.display());
+    let (command, title) = (wide(&command), wide(text().service));
     let none = std::ptr::null();
     let service = match old {
         Some(service) => {
@@ -396,9 +352,9 @@ pub fn install() -> io::Result<PathBuf> {
             )
         })?,
     };
-    let mut text = wide(DESCRIPTION);
+    let mut body = wide(text().service_body);
     let description = SERVICE_DESCRIPTIONW {
-        lpDescription: text.as_mut_ptr(),
+        lpDescription: body.as_mut_ptr(),
     };
     service.configure(SERVICE_CONFIG_DESCRIPTION, &description)?;
     let mut restart = [SC_ACTION {
@@ -423,101 +379,5 @@ pub fn install() -> io::Result<PathBuf> {
         pmszRequiredPrivileges: privileges.as_mut_ptr(),
     };
     service.configure(SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, &privileges)?;
-    service.start()?;
-    Ok(folder)
-}
-
-/// Desliga e apaga o serviço, os programas e o índice. Só remove o que a instalação criou, pelo nome.
-pub fn uninstall() -> io::Result<()> {
-    let manager = Handle::manager()?;
-    if let Some(service) = manager.service()? {
-        service.stop()?;
-        // SAFETY: o identificador é válido.
-        check(unsafe { DeleteService(service.0) })?;
-    }
-    let folder = install_folder()?;
-    let data = folder.join(DATA);
-    let files = [INDEX, "indice.novo", "indice.fusao", LOG]
-        .map(|name| data.join(name))
-        .into_iter()
-        .chain(PROGRAMS.map(|name| folder.join(name)))
-        .chain(PROGRAMS.map(|name| folder.join(name).with_extension("velho")));
-    for path in files {
-        remove(&path, std::fs::remove_file(&path))?;
-    }
-    for path in [data, folder] {
-        remove(&path, std::fs::remove_dir(&path))?;
-    }
-    Ok(())
-}
-
-fn remove(path: &Path, result: io::Result<()>) -> io::Result<()> {
-    match result {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io::Error::new(
-            e.kind(),
-            format!("não consegui apagar {}: {e}", path.display()),
-        )),
-        _ => Ok(()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn instala_onde_so_administrador_escreve() {
-        let folder = install_folder().unwrap();
-        assert!(folder.is_absolute());
-        assert_eq!(folder.file_name().unwrap(), NAME);
-        let parent = folder.parent().unwrap();
-        assert!(parent.is_dir());
-        assert!(!parent.starts_with(std::env::var_os("USERPROFILE").unwrap()));
-    }
-
-    #[test]
-    fn executavel_em_uso_e_trocado() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let folder = std::env::temp_dir().join(format!("achei-teste-troca-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let (from, to) = (folder.join("novo.exe"), folder.join("achei.exe"));
-        std::fs::write(&from, b"novo").unwrap();
-        std::fs::write(&to, b"antigo").unwrap();
-        // Só leitura e exclusão compartilhadas, como o Windows faz com um programa aberto.
-        let open = std::fs::File::options()
-            .read(true)
-            .share_mode(1 | 4)
-            .open(&to)
-            .unwrap();
-        replace(&from, &to).unwrap();
-        assert_eq!(std::fs::read(&to).unwrap(), b"novo");
-        drop(open);
-        // O programa antigo não pode ser apagado enquanto roda. Quem limpa a sobra é a atualização seguinte.
-        let old = folder.join("achei.velho");
-        std::fs::write(&old, b"sobra").unwrap();
-        replace(&from, &to).unwrap();
-        assert!(!old.exists());
-        for name in ["novo.exe", "achei.exe", "achei.velho"] {
-            _ = std::fs::remove_file(folder.join(name));
-        }
-        std::fs::remove_dir(&folder).unwrap();
-    }
-
-    #[test]
-    fn copia_que_falha_nao_deixa_a_instalacao_sem_programa() {
-        let folder = std::env::temp_dir().join(format!("achei-teste-falha-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let to = folder.join("achei.exe");
-        std::fs::write(&to, b"antigo").unwrap();
-        assert!(replace(&folder.join("nao-existe.exe"), &to).is_err());
-        assert_eq!(std::fs::read(&to).unwrap(), b"antigo");
-        std::fs::remove_file(&to).unwrap();
-        std::fs::remove_dir(&folder).unwrap();
-    }
-
-    #[test]
-    fn permissoes_da_pasta_sao_aceitas_pelo_windows() {
-        assert!(Access::new(DATA_ACCESS).is_ok());
-        assert!(Access::new("isto não é SDDL").is_err());
-    }
+    service.start()
 }

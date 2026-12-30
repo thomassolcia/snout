@@ -242,7 +242,7 @@ fn talk(stream: &mut File, request: &Request) -> io::Result<Reply> {
     write_message(stream, &request.encode())?;
     read_message(stream, MAX_REPLY)?
         .and_then(|raw| Reply::decode(&raw))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "resposta inválida"))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid reply"))
 }
 
 #[cfg(test)]

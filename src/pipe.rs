@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn duas_janelas_ao_mesmo_tempo_e_um_dono_so() {
-        let name = format!(r"\\.\pipe\achei-teste-canal-{}", std::process::id());
+        let name = format!(r"\\.\pipe\snout-teste-canal-{}", std::process::id());
         assert!(connect(&name).is_err());
         let mut listener = Listener::new(&name).unwrap();
         assert!(

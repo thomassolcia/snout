@@ -1,10 +1,18 @@
 [package]
-name = "achei"
+name = "snout"
 version = "0.1.0"
 edition = "2024"
 description = "Busca instantânea de arquivos no Windows, com índice compacto"
 publish = false
-default-run = "achei"
+default-run = "snout"
+
+[features]
+# O instalador só compila depois dos programas que leva dentro. Quem faz tudo na ordem é o empacotar.ps1.
+setup = []
+
+[[bin]]
+name = "snout-setup"
+required-features = ["setup"]
 
 [dependencies]
 memchr = "2"
@@ -12,6 +20,8 @@ memchr = "2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",
@@ -29,8 +39,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Registry",
     "Win32_System_Services",
     "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_Time",
+    "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
@@ -38,9 +50,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-[target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
 
 [profile.release]
 lto = "fat"

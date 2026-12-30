@@ -1,9 +1,12 @@
 /target
 /.cargo/config.toml
-*.achei
+*.snout
 
 # Saidas da analise do Everything: ajudam a consultar, mas nao fazem parte do codigo.
 /analise.cany
 /ghidra
 /pseudo
 /everything-ghidra.c
+
+# O original da logo tem 6 MB e sai de assets/logo.ps1.
+/assets/snout.psd

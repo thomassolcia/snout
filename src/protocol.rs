@@ -5,7 +5,7 @@
 use crate::search::Order;
 use std::io::{self, Read, Write};
 
-pub const PIPE: &str = r"\\.\pipe\achei";
+pub const PIPE: &str = r"\\.\pipe\snout";
 /// Texto de busca mais longo aceito, em bytes.
 pub const MAX_TEXT: usize = 4096;
 /// Linhas em uma resposta.
@@ -230,7 +230,7 @@ pub fn read_message(from: &mut impl Read, max: usize) -> io::Result<Option<Vec<u
     if len > max {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "mensagem grande demais",
+            "message too large",
         ));
     }
     let mut out = vec![0; len];
