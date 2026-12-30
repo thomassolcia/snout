@@ -11,7 +11,9 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows_sys::Win32::UI::Shell::{
-    SHDefExtractIconW, SHFILEINFOW, SHGFI_ICONLOCATION, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
+    SHDefExtractIconW, SHFILEINFOW, SHGFI_ICONLOCATION, SHGFI_USEFILEATTRIBUTES,
+    SHGSI_ICONLOCATION, SHGetFileInfoW, SHGetStockIconInfo, SHSTOCKICONINFO, SIID_DOCNOASSOC,
+    SIID_FOLDER,
 };
 use windows_sys::core::{GUID, HRESULT};
 
@@ -43,6 +45,19 @@ pub fn of_type(ending: &[u8], is_dir: bool, side: i32) -> Option<Image> {
     // Alguns programas, como os da Loja, desenham o ícone na hora em vez de dizer em que arquivo ele está. Esses só o Explorer sabe fazer, e são poucos tipos.
     extract(&place.szDisplayName, place.iIcon, side)
         .or_else(|| Picture::icon_of(&example, side).ok().map(Image::Picture))
+        .or_else(|| unknown(is_dir, side))
+}
+
+/// O desenho do Windows para o que ele não conhece. Para um arquivo sem extensão, às vezes ele responde que o ícone não está em arquivo nenhum, e daí em diante responde sempre assim, até o programa fechar.
+fn unknown(is_dir: bool, side: i32) -> Option<Image> {
+    let which = if is_dir { SIID_FOLDER } else { SIID_DOCNOASSOC };
+    let mut place = SHSTOCKICONINFO {
+        cbSize: size_of::<SHSTOCKICONINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a estrutura tem o tamanho informado. Se a chamada falhar, o caminho continua vazio e nada é tirado dele.
+    unsafe { SHGetStockIconInfo(which, SHGSI_ICONLOCATION, &mut place) };
+    extract(&place.szPath, place.iIcon, side)
 }
 
 pub fn is_own(ending: &[u8]) -> bool {
@@ -145,6 +160,16 @@ mod tests {
         for (ending, is_dir) in [("", true), ("", false), ("txt", false), ("zzz9", false)] {
             let icon = of_type(ending.as_bytes(), is_dir, 64);
             assert!(icon.is_some(), "{ending:?} {is_dir}");
+        }
+    }
+
+    #[test]
+    fn o_que_o_windows_nao_conhece_tambem_tem_icone() {
+        let _com = Com::start();
+        for is_dir in [false, true] {
+            for side in [16, 48, 256] {
+                assert!(unknown(is_dir, side).is_some(), "{is_dir} {side}");
+            }
         }
     }
 

@@ -1,12 +1,14 @@
 # As regras do visual
 
-O Snout desenha a própria janela, então nada impede que cada tela saia com uma margem, um canto e um tom diferentes. Foi o que começou a acontecer quando as telas passaram de uma para cinco. Este documento diz como as coisas devem parecer e por quê. Os números moram em [`src/design.rs`](../src/design.rs) e as cores em [`src/theme.rs`](../src/theme.rs), e um teste recusa medida ou cor escrita direto nos arquivos da janela principal.
+O Snout desenha a própria janela, então nada impede que cada tela saia com uma margem, um canto e um tom diferentes. Foi o que começou a acontecer quando as telas passaram de uma para cinco. Este documento diz como as coisas devem parecer e por quê. Os números moram em [`src/design.rs`](../src/design.rs) e as cores em [`src/theme.rs`](../src/theme.rs), e um teste recusa medida ou cor escrita direto em qualquer arquivo que desenhe.
 
-Por enquanto as regras valem para a janela principal. Opções, Organizar favoritos, os avisos e o instalador ainda usam as medidas antigas, e entram na lista do teste (`FOLLOWERS`) quando forem refeitos.
+As regras valem para a janela principal, Opções, Organizar favoritos, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). Só os menus continuam com a cara do Windows.
 
 ## Uma cor só chama atenção
 
 O âmbar marca onde a pessoa está e o que ela escolheu: o traço do campo em que se escreve, a barra da linha escolhida, a estrela de uma busca guardada, o botão principal de uma tela. Se ele aparecer em qualquer outro lugar, deixa de dizer isso. A seta de ordenação, a lupa e os filtros usam as cores de texto.
+
+Cada tela tem um botão principal só, em âmbar: o que se espera que a pessoa aperte para sair dali. Em Opções e em Organizar favoritos ele é o "Fechar", porque ali cada mudança já vale na hora. Num aviso com um botão só, é esse. Os outros botões têm apenas o contorno.
 
 O grifo do trecho encontrado é o caso mais delicado, porque se repete em todas as linhas. Por isso ele é um fundo fraco com a letra mais viva, e não o âmbar cheio.
 
@@ -34,10 +36,17 @@ Os espaços andam de quatro em quatro, em pixels de uma tela a 100%.
 | `SMALL` | 8 | dentro de um componente, e entre um e outro |
 | `MARGIN` | 12 | da borda da janela até o conteúdo |
 | `LARGE` | 16 | entre blocos |
-| `ROW` | 28 | linha da lista, filtro e rodapé |
+| `EDGE` | 24 | da borda de uma tela ou aviso até o conteúdo |
+| `ROW` | 28 | linha de qualquer lista, filtro, caixa de marcar e rodapé |
 | `FIELD` | 38 | campo de busca |
+| `BUTTON`, `BUTTON_WIDTH` | 34, 112 | botão com texto, e a altura do campo ao lado dele |
+| `HEAD`, `TITLE`, `LINE` | 36, 28, 24 | título de um aviso, título de uma parte da tela, linha de texto |
 
 A linha da lista tem 28 porque a janela serve para ver muitos resultados de uma vez. Deixá-la mais alta ficaria mais bonito numa foto e pior no uso.
+
+Numa tela, cada parte começa onde a de cima acaba: as posições são somas dessas medidas, e a altura da janela é o que sobra da conta. Mudar uma medida move o resto junto.
+
+O fundo `field` é só do que recebe texto. Listas e botões ficam sobre o fundo da janela, com um contorno em volta, e por isso o mouse em cima deles aparece com o mesmo tom em toda parte.
 
 ## Cantos e traços
 
@@ -47,10 +56,10 @@ O GDI só faz canto redondo serrilhado, e trazer outra biblioteca de desenho cus
 
 ## Letras e símbolos
 
-A letra é a que a pessoa escolheu no Windows, e no campo de busca ela aparece um quarto maior. Os símbolos vêm da fonte do próprio sistema: Segoe Fluent Icons no Windows 11 e Segoe MDL2 Assets no 10, que tem os mesmos números. Símbolo novo entra em `design.rs` com um nome.
+A letra é a que a pessoa escolheu no Windows, e no campo de busca ela aparece um quarto maior. Nas telas e nos avisos ela é um sexto maior, porque ali se lê uma frase e não uma lista. Os símbolos vêm da fonte do próprio sistema: Segoe Fluent Icons no Windows 11 e Segoe MDL2 Assets no 10, que tem os mesmos números. Símbolo novo entra em `design.rs` com um nome.
 
 ## Estados
 
-Tudo o que se clica responde ao mouse antes do clique, com um fundo (`hover` ou, dentro do campo, `chosen`). Um botão que abriu um menu continua aceso até o menu fechar. O contorno âmbar de foco só aparece quando a cor da linha não basta para dizer onde o teclado está.
+Tudo o que se clica responde ao mouse antes do clique, com um fundo (`hover` ou, dentro do campo, `chosen`). O botão principal escurece um pouco, e mais quando apertado. O que está apagado não responde, e o contorno dele quase some. Um botão que abriu um menu continua aceso até o menu fechar. O contorno âmbar de foco só aparece quando a cor da linha não basta para dizer onde o teclado está. Num botão ele tem 2, porque o contorno comum já tem 1, e no botão principal vai por dentro e escuro, porque âmbar sobre âmbar não se vê.
 
 A área que aceita o clique pode ser maior que o desenho: a estrela e a seta do campo têm 30 de lado, mas valem na altura toda dele.

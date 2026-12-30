@@ -37,7 +37,7 @@ use snout::design::*;
 use snout::fold::to_utf16;
 use snout::hotkey;
 use snout::kind::Kind;
-use snout::paint::{self, ICON, Ink, Round, load_icon};
+use snout::paint::{self, Brush, ICON, Ink, Round, load_icon};
 use snout::pipe::wide;
 use snout::protocol::{MAX_TEXT, PIPE, Row, Search};
 use snout::search::{Order, Query};
@@ -55,19 +55,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontIndirectW, DC_BRUSH, DeleteObject, EndPaint, GetDC, GetStockObject, HDC,
-    HFONT, InvalidateRect, MapWindowPoints, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE,
-    RDW_INVALIDATE, RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor,
-    SetDCBrushColor, SetTextColor,
+    BeginPaint, DC_BRUSH, DeleteObject, EndPaint, GetDC, GetStockObject, HDC, HFONT,
+    InvalidateRect, MapWindowPoints, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
+    RedrawWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetDCBrushColor,
+    SetTextColor,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::{MK_CONTROL, SS_CENTERIMAGE, SS_NOPREFIX};
 use windows_sys::Win32::UI::Controls::*;
-use windows_sys::Win32::UI::HiDpi::{
-    GetDpiForWindow, GetSystemMetricsForDpi, SystemParametersInfoForDpi,
-};
+use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, SHACF_AUTOAPPEND_FORCE_OFF, SHACF_AUTOSUGGEST_FORCE_OFF, SHAutoComplete,
@@ -165,8 +163,8 @@ struct App {
     /// O texto da busca mais recente e, já separados, os termos da que está na tela. São eles que dizem o que grifar.
     asked: RefCell<String>,
     /// O campo de busca e o de renomear na lista.
-    typing: Field,
-    naming: Field,
+    typing: Rc<Field>,
+    naming: Rc<Field>,
     query: RefCell<Query>,
     /// O caminho até a busca atual, para saber quais valem guardar.
     trail: RefCell<Trail>,
@@ -214,21 +212,6 @@ fn warn_if(has_failed: bool) {
         // SAFETY: a chamada só toca um som.
         unsafe { MessageBeep(MB_ICONWARNING) };
     }
-}
-
-/// O contorno do foco só aparece para quem está usando o teclado.
-fn shows_focus(window: HWND) -> bool {
-    send(window, WM_QUERYUISTATE, 0, 0) as u32 & UISF_HIDEFOCUS == 0
-}
-
-/// Os quatro lados de um retângulo, para desenhar só o contorno.
-fn edges(area: &RECT, thick: i32) -> [RECT; 4] {
-    let (mut top, mut bottom, mut left, mut right) = (*area, *area, *area, *area);
-    top.bottom = area.top + thick;
-    bottom.top = area.bottom - thick;
-    left.right = area.left + thick;
-    right.left = area.right - thick;
-    [top, bottom, left, right]
 }
 
 fn is_down(key: VIRTUAL_KEY) -> bool {
@@ -360,8 +343,8 @@ pub fn run() -> io::Result<()> {
             is_saying: Cell::default(),
             has_blank: Cell::new(false),
             asked: RefCell::default(),
-            typing: Field::new(text().hint),
-            naming: Field::default(),
+            typing: Rc::new(Field::new(text().hint)),
+            naming: Rc::default(),
             query: RefCell::default(),
             trail: RefCell::default(),
             keeps_history: Cell::new(saved.keeps_history),
@@ -380,7 +363,7 @@ pub fn run() -> io::Result<()> {
             fonts: Cell::new([std::ptr::null_mut(); 4]),
             hot: Cell::new(Spot::Outside),
             is_past_open: Cell::new(false),
-            dpi: Cell::new(GetDpiForWindow(window)),
+            dpi: Cell::new(dpi_of(window)),
         }));
         app.prepare();
         SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *app) as isize);
@@ -481,7 +464,14 @@ unsafe extern "system" fn list_procedure(
 
 impl App {
     fn scale(&self, n: i32) -> i32 {
-        n * self.dpi.get() as i32 / 96
+        self.brush().scale(n)
+    }
+
+    fn brush(&self) -> Brush {
+        Brush {
+            palette: self.palette.get(),
+            dpi: self.dpi.get(),
+        }
     }
 
     fn prepare(&'static self) {
@@ -805,23 +795,6 @@ impl App {
         paint::symbol(dc, face, symbol, color);
     }
 
-    /// O fundo do que se escolhe: uma linha, uma célula da grade ou um filtro. O contorno é o de quem está com o teclado.
-    fn draw_body(&self, dc: HDC, area: &RECT, back: COLORREF, has_focus: bool) {
-        let p = self.palette.get();
-        if back == p.back && !has_focus {
-            return;
-        }
-        Round {
-            back,
-            line: if has_focus { p.accent } else { back },
-            edge: self.scale(HAIR).max(1),
-            around: p.back,
-            radius: self.scale(ROUND),
-            under: None,
-        }
-        .draw(dc, area);
-    }
-
     /// O que há no lugar do clique.
     fn spot(&self, l: LPARAM) -> Spot {
         let star = self.star.get().map(|_| self.star_button());
@@ -849,20 +822,8 @@ impl App {
         unsafe {
             let dc = BeginPaint(self.window, &mut job);
             paint::fill(dc, &area, p.back);
-            let (under, thick) = if GetFocus() == self.edit {
-                (p.accent, self.scale(THICK))
-            } else {
-                (p.line, 1)
-            };
-            Round {
-                back: p.field,
-                line: p.line,
-                edge: 1,
-                around: p.back,
-                radius: self.scale(ROUND),
-                under: Some((under, thick)),
-            }
-            .draw(dc, &self.field());
+            let has_focus = GetFocus() == self.edit;
+            self.brush().field(dc, &self.field(), has_focus, false);
             self.with_font(dc, 2, || {
                 paint::symbol(dc, &self.lens(), SEARCH, p.muted);
                 if let Some(is_on) = self.star.get() {
@@ -1092,16 +1053,9 @@ impl App {
         let has_focus = state & LVIS_FOCUSED != 0
             && unsafe { GetFocus() } == self.list
             && self.selection.borrow().items.only() != Some(at as u32);
-        self.draw_body(dc, &body, back, has_focus);
+        self.brush().body(dc, &body, back, has_focus);
         if is_chosen {
-            let inside = (body.bottom - body.top) / 4;
-            let bar = RECT {
-                right: body.left + self.scale(BAR),
-                top: body.top + inside,
-                bottom: body.bottom - inside,
-                ..body
-            };
-            paint::fill(dc, &bar, p.accent);
+            self.brush().bar(dc, &body);
         }
         if self.view.borrow().row(at as u32).is_none() {
             self.need(at as i32, at as i32);
@@ -1186,39 +1140,25 @@ impl App {
 
     /// Usa a letra que a pessoa escolheu no Windows, um pouco maior no campo de busca.
     fn set_fonts(&self) {
-        let mut metrics = NONCLIENTMETRICSW {
-            cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: a estrutura tem o tamanho informado, e as fontes antigas só são apagadas depois de trocadas.
-        unsafe {
-            SystemParametersInfoForDpi(
-                SPI_GETNONCLIENTMETRICS,
-                metrics.cbSize,
-                (&raw mut metrics).cast(),
-                0,
-                self.dpi.get(),
-            );
-            let mut font = metrics.lfMessageFont;
-            let small = CreateFontIndirectW(&font);
-            font.lfHeight = font.lfHeight * 5 / 4;
-            let big = CreateFontIndirectW(&font);
-            let (large, tiny) = (self.scale(SYMBOL), self.scale(SYMBOL_SMALL));
-            let old = self
-                .fonts
-                .replace([small, big, symbols(large), symbols(tiny)]);
-            for window in [self.list, self.foot].iter().chain(&self.filters) {
-                send(*window, WM_SETFONT, small as usize, 1);
-            }
-            send(self.edit, WM_SETFONT, big as usize, 1);
-            field::flatten(self.edit);
-            self.dress_fields();
-            for font in old.into_iter().filter(|f| !f.is_null()) {
-                DeleteObject(font);
-            }
+        let dpi = self.dpi.get();
+        let (small, big) = (
+            letter(dpi, LIST_TEXT, false),
+            letter(dpi, FIELD_TEXT, false),
+        );
+        let (large, tiny) = (self.scale(SYMBOL), self.scale(SYMBOL_SMALL));
+        let new = [small, big, symbols(large), symbols(tiny)];
+        let old = self.fonts.replace(new);
+        for window in [self.list, self.foot].iter().chain(&self.filters) {
+            send(*window, WM_SETFONT, small as usize, 1);
+        }
+        send(self.edit, WM_SETFONT, big as usize, 1);
+        field::flatten(self.edit);
+        self.dress_fields();
+        for font in old.into_iter().filter(|f| !f.is_null()) {
+            // SAFETY: a letra é nossa e já foi trocada em todos os controles.
+            unsafe { DeleteObject(font) };
         }
     }
-
     fn arrange(&self) {
         let (area, field) = (client_area(self.window), self.field());
         let (margin, foot) = (self.scale(MARGIN), self.scale(ROW));

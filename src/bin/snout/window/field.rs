@@ -3,21 +3,21 @@
 //! O campo do Windows tem os dois, mas a dica dele é de um cinza fixo que some no tema escuro, e o marcado é sempre azul. O resto continua com ele: o teclado, o cursor, a área de transferência e os leitores de tela.
 
 use super::client_area;
-use snout::design::THICK;
+use snout::design::{THICK, dpi_of};
 use snout::fold::to_utf16;
 use snout::paint::{self, Ink};
 use snout::theme::Palette;
 use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     ETO_CLIPPED, ETO_OPAQUE, ExtTextOutW, GetDC, HDC, HFONT, ReleaseDC, SelectObject, SetBkColor,
     SetTextColor,
 };
 use windows_sys::Win32::UI::Controls::{EM_GETRECT, EM_GETSEL, EM_POSFROMCHAR, EM_SETMARGINS};
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
-use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// O número deste acréscimo no campo. O de renomear já tem outro.
@@ -40,12 +40,15 @@ impl Field {
         }
     }
 
-    /// Passa a cuidar deste campo.
-    pub fn follow(&'static self, edit: HWND) {
-        // SAFETY: o campo é nosso, e o endereço guardado nunca é liberado.
+    /// Passa a cuidar deste campo, até ele deixar de existir. Uma vez só por campo.
+    pub fn follow(self: &Rc<Self>, edit: HWND) {
+        // SAFETY: o campo é nosso. A cópia guardada nele o mantém vivo, e é solta quando o Windows avisa que o campo acabou.
         unsafe {
             self.has_focus.set(GetFocus() == edit);
-            SetWindowSubclass(edit, Some(procedure), OURS, self as *const _ as usize);
+            let held = Rc::into_raw(self.clone());
+            if SetWindowSubclass(edit, Some(procedure), OURS, held as usize) == 0 {
+                drop(Rc::from_raw(held));
+            }
         }
     }
 
@@ -108,7 +111,7 @@ impl Field {
             // A pessoa pode ter pedido ao Windows um cursor mais largo.
             let mut caret = 1_u32;
             SystemParametersInfoW(SPI_GETCARETWIDTH, 0, (&raw mut caret).cast(), 0);
-            area.left += caret as i32 + THICK * GetDpiForWindow(edit) as i32 / 96;
+            area.left += caret as i32 + THICK * dpi_of(edit) as i32 / 96;
         }
         // Nem sempre o campo apaga o fundo antes, e a dica escrita sobre ela mesma engrossa.
         paint::fill(dc, &all, palette.field);
@@ -185,9 +188,15 @@ unsafe extern "system" fn procedure(
     _: usize,
     field: usize,
 ) -> LRESULT {
-    // SAFETY: `field` é o endereço de um `Field` que nunca é liberado.
+    // SAFETY: `field` é a cópia que `follow` guardou, e ela só é solta aqui, no último aviso que o campo recebe.
     unsafe {
-        let field = &*(field as *const Field);
+        let field = field as *const Field;
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(edit, Some(procedure), OURS);
+            drop(Rc::from_raw(field));
+            return DefSubclassProc(edit, message, w, l);
+        }
+        let field = &*field;
         match message {
             WM_SETFOCUS => field.has_focus.set(true),
             WM_KILLFOCUS => field.has_focus.set(false),
@@ -228,7 +237,7 @@ mod tests {
     }
 
     unsafe extern "system" fn parent(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-        // SAFETY: o endereço guardado é o do campo do teste, que nunca é liberado.
+        // SAFETY: o endereço guardado é o do campo do teste, que vive até o campo da janela acabar.
         unsafe {
             let field = (GetWindowLongPtrW(window, GWLP_USERDATA) as *const Field).as_ref();
             match (message, field) {
@@ -293,11 +302,12 @@ mod tests {
             let edit = make(0, w!("EDIT"), style, WIDE, tall, window);
             let font = CreateFontW(-20, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, w!("Segoe UI"));
             SendMessageW(edit, WM_SETFONT, font as usize, 0);
-            let field: &'static Field = Box::leak(Box::new(Field::new(hint)));
+            let field = Rc::new(Field::new(hint));
             field.dress(font, DARK);
             flatten(edit);
             field.follow(edit);
-            SetWindowLongPtrW(window, GWLP_USERDATA, field as *const _ as isize);
+            // O campo guarda a cópia dele, e só acaba junto com a janela.
+            SetWindowLongPtrW(window, GWLP_USERDATA, Rc::as_ptr(&field) as isize);
             ShowWindow(window, SW_SHOWNOACTIVATE);
             edit
         }
@@ -354,6 +364,35 @@ mod tests {
         Some((first as i32, last as i32))
     }
 
+    #[test]
+    fn campo_que_acaba_solta_o_que_era_dele() {
+        let field = Rc::new(Field::default());
+        for _ in 0..3 {
+            let (none, name) = (std::ptr::null_mut(), std::ptr::null());
+            // SAFETY: o campo é deste teste, e fica fora da tela.
+            unsafe {
+                let on = HWND_MESSAGE;
+                let edit = CreateWindowExW(
+                    0,
+                    w!("EDIT"),
+                    name,
+                    0,
+                    0,
+                    0,
+                    9,
+                    9,
+                    on,
+                    none,
+                    none,
+                    name.cast(),
+                );
+                field.follow(edit);
+                assert_eq!(Rc::strong_count(&field), 2);
+                DestroyWindow(edit);
+            }
+            assert_eq!(Rc::strong_count(&field), 1);
+        }
+    }
     #[test]
     fn dica_fica_ate_a_primeira_letra_e_nao_encosta_no_cursor() {
         let edit = field(LINE, 30, "Buscar arquivos");

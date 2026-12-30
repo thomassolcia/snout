@@ -2,11 +2,12 @@
 //!
 //! Não há um botão de confirmar: cada mudança já vale, e a janela de busca atrás mostra o efeito na hora.
 
-use super::form::{BUTTON, BUTTON_WIDTH, EDGE, Form, GAP, LINE, Letter, Screen, TITLE};
+use super::form::{Form, Letter, Screen, TOP, list_tall};
 use super::menu::Command;
 use super::{App, is_down, send};
 use crate::excluded::{self, Added};
 use crate::picker::Purpose;
+use snout::design::*;
 use snout::fold::to_utf16;
 use snout::hotkey::{self, Flaw, HotKey};
 use snout::paint;
@@ -19,32 +20,31 @@ use std::io;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows_sys::Win32::UI::Controls::{
-    CDDS_PREERASE, CDDS_PREPAINT, CDIS_HOT, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_SKIPDEFAULT,
-    DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, ODS_FOCUS,
+    CDRF_DODEFAULT, CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
-/// Medidas em pixels de uma tela a 100%.
-const WIDTH: i32 = 560;
-const HEIGHT: i32 = 540;
+
+/// Medidas em pixels de uma tela a 100%. Cada parte começa onde a de cima acaba: um título, uma explicação, o controle e o que aconteceu com ele.
+const WIDTH: i32 = OPTIONS_WIDE;
 const ROOM: i32 = WIDTH - EDGE * 2;
-const KEY_TOP: i32 = 20;
-const LIST_TOP: i32 = 158;
-const LIST_TALL: i32 = 130;
-const RULE_TOP: i32 = 378;
-const BOX_TALL: i32 = 28;
+const KEY_TOP: i32 = TOP;
+const FIELD_TOP: i32 = KEY_TOP + TITLE + LINE + TIGHT;
+const KEY_NEWS: i32 = FIELD_TOP + BUTTON + TIGHT;
+const FOLDERS_TOP: i32 = KEY_NEWS + LINE + LARGE;
+const LIST_TOP: i32 = FOLDERS_TOP + TITLE + LINE + TIGHT;
+const LIST_TALL: i32 = list_tall(4);
+const FOLDERS_NEWS: i32 = LIST_TOP + LIST_TALL + TIGHT;
+const RULE_TOP: i32 = FOLDERS_NEWS + LINE + SMALL;
+const BOXES_TOP: i32 = RULE_TOP + MARGIN;
+const HEIGHT: i32 = BOXES_TOP + ROW * BOXES.len() as i32 + EDGE;
 
-/// As partes da tela não se encostam.
+/// Os botões ao lado da lista não passam dela, e o de fechar, ao lado das caixas de marcar, não chega na linha acima delas.
 const _: () = {
-    assert!(KEY_TOP + TITLE + LINE + 6 + BUTTON + 4 + LINE < LIST_TOP);
-    assert!(LIST_TOP + TITLE + LINE + 6 + LIST_TALL + 4 + LINE < RULE_TOP);
-    assert!(RULE_TOP + 12 + BOX_TALL * BOXES.len() as i32 <= HEIGHT - EDGE);
-    assert!(BUTTON * 2 + GAP <= LIST_TALL);
+    assert!(BUTTON * 2 + SMALL <= LIST_TALL);
+    assert!(HEIGHT - EDGE - BUTTON >= BOXES_TOP);
 };
-
-const CHECK: u16 = 0xE73E;
-
 /// O que cada caixa de marcar liga e desliga, que é o mesmo que a linha do menu faz.
 const BOXES: [Command; 3] = [Command::KeepHistory, Command::FilterBar, Command::OnTop];
 
@@ -137,7 +137,7 @@ impl<'a> Options<'a> {
                 let label = plain(super::menu::label(t, BOXES[at]));
                 form.child(w!("BUTTON"), &label, style, FIRST_BOX + at)
             }),
-            close: form.button(t.close, CLOSE),
+            close: form.main_button(t.close, CLOSE),
             folders: RefCell::default(),
             form,
         };
@@ -337,15 +337,13 @@ impl<'a> Options<'a> {
     /// O contorno da lista, que também guarda o lugar dela quando está vazia.
     fn list_area(&self) -> RECT {
         let s = |n| self.form.scale(n);
-        let top = s(LIST_TOP + TITLE + LINE + 6);
         RECT {
             left: s(EDGE),
-            top,
-            right: s(WIDTH - EDGE - BUTTON_WIDTH - GAP),
-            bottom: top + s(LIST_TALL),
+            top: s(LIST_TOP),
+            right: s(WIDTH - EDGE - BUTTON_WIDTH - SMALL),
+            bottom: s(LIST_TOP + LIST_TALL),
         }
     }
-
     fn paint(&self) {
         let (p, s) = (self.form.palette.get(), |n| self.form.scale(n));
         let is_empty = self.folders.borrow().is_empty();
@@ -367,31 +365,26 @@ impl<'a> Options<'a> {
             EndPaint(self.form.window, &job);
         }
     }
-    /// O campo da combinação, com a mesma cara do campo de busca.
-    fn draw_key(&self, item: &DRAWITEMSTRUCT) {
+    /// O campo da combinação, com a mesma cara de um campo de texto. Por dentro é um botão, que recebe o teclado sem deixar escrever.
+    fn draw_key(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
+        if !paint::is_time(draw) {
+            return CDRF_DODEFAULT as LRESULT;
+        }
         let p = self.form.palette.get();
-        let has_focus = item.itemState & ODS_FOCUS != 0;
-        let (under, thick) = if has_focus {
-            (p.accent, self.form.scale(2))
-        } else {
-            (p.line, 1)
-        };
-        let mut area = item.rcItem;
-        paint::field(item.hDC, &area, p.field, p.line, under, p.back, thick);
-        area.left += self.form.scale(12);
-        area.right -= self.form.scale(12);
-        // SAFETY: a chamada só consulta o botão ao lado, que só fica aceso com uma combinação valendo.
-        let is_set = unsafe { IsWindowEnabled(self.forget) } != 0;
+        let (dc, mut area) = (draw.hdc, draw.rc);
+        // SAFETY: as chamadas só consultam. O botão ao lado só fica aceso com uma combinação valendo.
+        let (has_focus, is_set) =
+            unsafe { (GetFocus() == self.key, IsWindowEnabled(self.forget) != 0) };
+        self.form
+            .brush()
+            .field(dc, &area, has_focus, paint::is_hot(draw));
+        area.left += self.form.scale(MARGIN);
+        area.right -= self.form.scale(MARGIN);
         let color = if is_set { p.text } else { p.muted };
-        self.form.write(
-            item.hDC,
-            &area,
-            &paint::label(self.key),
-            Letter::Normal,
-            color,
-        );
+        self.form
+            .write(dc, &area, &paint::label(self.key), Letter::Normal, color);
+        CDRF_SKIPDEFAULT as LRESULT
     }
-
     fn draw_folder(&self, item: &DRAWITEMSTRUCT) {
         let p = self.form.palette.get();
         if let Some(folder) = self.folders.borrow().get(item.itemID as usize) {
@@ -402,50 +395,43 @@ impl<'a> Options<'a> {
                 .write(item.hDC, &area, &units, Letter::Normal, color);
         }
     }
+
     fn draw_box(&self, draw: &NMCUSTOMDRAW) -> LRESULT {
-        // Como na barra de filtros, o desenho inteiro é feito no primeiro aviso.
-        if !matches!(draw.dwDrawStage, CDDS_PREERASE | CDDS_PREPAINT) {
+        if !paint::is_time(draw) {
             return CDRF_DODEFAULT as LRESULT;
         }
-        let p = self.form.palette.get();
+        let (form, brush) = (&self.form, self.form.brush());
         let (dc, mut area, window) = (draw.hdc, draw.rc, draw.hdr.hwndFrom);
-        paint::fill(dc, &area, p.back);
-        let is_on = send(window, BM_GETCHECK, 0, 0) != 0;
-        let is_hot = draw.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
-        let side = self.form.scale(18);
-        let top = area.top + (area.bottom - area.top - side) / 2;
+        let label = paint::label(window);
+        let wide = form.with_letter(dc, Letter::Normal, || paint::width(dc, &label));
+        paint::fill(dc, &area, brush.palette.back);
+        // SAFETY: a chamada só consulta.
+        let has_focus = unsafe { GetFocus() } == window && paint::shows_focus(form.window);
+        let around = RECT {
+            right: area.left + form.scale(TIGHT + BOX + SMALL) + wide + form.scale(SMALL),
+            ..area
+        };
+        brush.body(dc, &around, brush.palette.back, has_focus);
+        let side = form.scale(BOX);
+        let (left, top) = (
+            area.left + form.scale(TIGHT),
+            area.top + (area.bottom - area.top - side) / 2,
+        );
         let square = RECT {
-            left: area.left + self.form.scale(2),
+            left,
             top,
-            right: area.left + self.form.scale(2) + side,
+            right: left + side,
             bottom: top + side,
         };
-        let (line, back) = match (is_on, is_hot) {
-            (true, _) => (p.button, p.button),
-            (false, true) => (p.muted, p.hover),
-            (false, false) => (p.muted, p.field),
-        };
-        paint::fill(dc, &square, line);
-        paint::fill(dc, &paint::inset(&square, 1), back);
-        paint::soften(dc, &square, p.back);
-        if is_on {
-            let mut middle = square;
-            let form = &self.form;
-            let wide = form.with_letter(dc, Letter::Symbol, || paint::width(dc, &[CHECK]));
-            middle.left += (side - wide) / 2;
-            form.write(dc, &middle, &[CHECK], Letter::Symbol, p.on_button);
-        }
-        area.left = square.right + self.form.scale(10);
-        self.form
-            .write(dc, &area, &paint::label(window), Letter::Normal, p.text);
-        // SAFETY: a chamada só consulta.
-        if unsafe { GetFocus() } == window {
-            self.form.draw_focus(dc, &draw.rc);
-        }
+        let is_on = send(window, BM_GETCHECK, 0, 0) != 0;
+        form.with_letter(dc, Letter::Symbol, || {
+            brush.check(dc, &square, is_on, paint::is_hot(draw));
+        });
+        area.left = square.right + form.scale(SMALL);
+        form.write(dc, &area, &label, Letter::Normal, brush.palette.text);
         CDRF_SKIPDEFAULT as LRESULT
     }
 }
-
 impl Screen for Options<'_> {
     fn form(&self) -> &Form {
         &self.form
@@ -459,33 +445,26 @@ impl Screen for Options<'_> {
         };
         let side = s(WIDTH - EDGE - BUTTON_WIDTH);
         let button = |window, top| place(window, side, top, s(BUTTON_WIDTH), s(BUTTON));
-        for (at, top) in [KEY_TOP, LIST_TOP].into_iter().enumerate() {
+        for (at, top) in [KEY_TOP, FOLDERS_TOP].into_iter().enumerate() {
             place(self.titles[at], s(EDGE), s(top), s(ROOM), s(TITLE));
             place(self.notes[at], s(EDGE), s(top + TITLE), s(ROOM), s(LINE));
         }
-        let top = s(KEY_TOP + TITLE + LINE + 6);
-        place(self.key, s(EDGE), top, side - s(EDGE + GAP), s(BUTTON));
-        button(self.forget, top);
-        place(self.news[0], s(EDGE), top + s(BUTTON + 4), s(ROOM), s(LINE));
-        let area = self.list_area();
-        let (wide, tall) = (area.right - area.left - 2, area.bottom - area.top - 2);
-        place(self.list, area.left + 1, area.top + 1, wide, tall);
-        button(self.add, area.top);
-        button(self.take, area.top + s(BUTTON + GAP));
-        place(self.news[1], s(EDGE), area.bottom + s(4), s(ROOM), s(LINE));
+        for (at, top) in [KEY_NEWS, FOLDERS_NEWS].into_iter().enumerate() {
+            place(self.news[at], s(EDGE), s(top), s(ROOM), s(LINE));
+        }
+        let wide = side - s(EDGE + SMALL);
+        place(self.key, s(EDGE), s(FIELD_TOP), wide, s(BUTTON));
+        button(self.forget, s(FIELD_TOP));
+        self.form.place_list(&self.list_area());
+        button(self.add, s(LIST_TOP));
+        button(self.take, s(LIST_TOP + BUTTON + SMALL));
         for (at, window) in self.boxes.into_iter().enumerate() {
-            let top = s(RULE_TOP + 12 + BOX_TALL * at as i32);
-            place(
-                window,
-                s(EDGE),
-                top,
-                s(ROOM - BUTTON_WIDTH - GAP),
-                s(BOX_TALL),
-            );
+            // Um pouco para fora, porque o contorno do foco passa em volta da caixa, e é a caixa que se alinha com o resto.
+            let (left, top) = (s(EDGE - TIGHT), s(BOXES_TOP + ROW * at as i32));
+            place(window, left, top, wide, s(ROW));
         }
         button(self.close, s(HEIGHT - EDGE - BUTTON));
     }
-
     fn key(&self, message: &MSG) -> bool {
         let key = message.wParam as VIRTUAL_KEY;
         if message.hwnd == self.key && self.catch(message.message, key, message.lParam) {
@@ -512,23 +491,25 @@ impl Screen for Options<'_> {
 
             WM_PAINT => self.paint(),
             WM_DRAWITEM => {
-                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar.
-                let item = unsafe { &*(l as *const DRAWITEMSTRUCT) };
-                match item.CtlID as usize {
-                    KEY => self.draw_key(item),
-                    LIST => self.draw_folder(item),
-                    _ => paint::button(item, &self.form.palette.get(), false, self.form.scale(2)),
-                }
+                // SAFETY: nesta mensagem `l` aponta para a descrição do que desenhar, que aqui é sempre uma linha da lista.
+                self.draw_folder(unsafe { &*(l as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
             WM_NOTIFY => {
                 // SAFETY: todo aviso começa por um NMHDR, e o código dele diz qual é a estrutura inteira.
                 unsafe {
                     let header = &*(l as *const NMHDR);
-                    if header.code != NM_CUSTOMDRAW || !self.boxes.contains(&header.hwndFrom) {
+                    if header.code != NM_CUSTOMDRAW {
                         return None;
                     }
-                    return Some(self.draw_box(&*(l as *const NMCUSTOMDRAW)));
+                    let draw = &*(l as *const NMCUSTOMDRAW);
+                    return if header.hwndFrom == self.key {
+                        Some(self.draw_key(draw))
+                    } else if self.boxes.contains(&header.hwndFrom) {
+                        Some(self.draw_box(draw))
+                    } else {
+                        None
+                    };
                 }
             }
             _ => return None,
@@ -569,11 +550,11 @@ mod tests {
                 fits(&reason(t, &flaw, &name), ROOM);
             }
             for label in [t.add, t.take, t.close] {
-                fits(label, BUTTON_WIDTH - 16);
+                fits(label, BUTTON_WIDTH - LARGE);
             }
             for command in BOXES {
                 let label = plain(super::super::menu::label(t, command));
-                fits(&label, ROOM - BUTTON_WIDTH - GAP - 40);
+                fits(&label, ROOM - BUTTON_WIDTH - SMALL * 3 - TIGHT - BOX);
             }
         }
     }

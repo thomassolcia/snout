@@ -381,7 +381,7 @@ impl App {
         let has_focus = state & LVIS_FOCUSED != 0
             && unsafe { GetFocus() } == self.list
             && self.selection.borrow().items.only() != Some(at as u32);
-        self.draw_body(dc, &body, back, has_focus);
+        self.brush().body(dc, &body, back, has_focus);
         if is_chosen {
             let aside = (body.right - body.left) / 3;
             let bar = RECT {
