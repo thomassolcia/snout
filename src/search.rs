@@ -5,20 +5,23 @@
 use crate::bits::BitVecBuf;
 use crate::build::{parallel_sort, threads};
 use crate::calendar::{Calendar, Habits};
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, Recent};
 use crate::fold::{cmp_names, fold_into, folded, folded_with_places};
 use crate::kind::{Kind, extension};
 use crate::pattern::Pattern;
-use crate::terms::{self, What};
+use crate::terms::{self, Same, What};
 use memchr::memmem::Finder;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// O que a pessoa escreveu. Cada termo separado por espaço é uma exigência, e um `|` põe mais de uma opção dentro da mesma: `praia foto|vídeo` pede praia, e mais foto ou vídeo. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome. Os que falam de tamanho, de data, de extensão e de ser arquivo ou pasta estão em [`terms`].
 #[derive(Default)]
 pub struct Query {
     /// Todas precisam ser atendidas, cada uma por pelo menos um dos termos dela.
     needs: Vec<Vec<Clause>>,
+    /// As que falam de arquivos repetidos. Elas olham só o que as outras acharam, então ficam para depois.
+    late: Vec<Vec<Clause>>,
     paths: Vec<PathTerm>,
     /// Só os itens deste tipo.
     kind: Option<Kind>,
@@ -57,6 +60,7 @@ enum Test {
     Size(Range<u64>),
     /// Em segundos desde 1970.
     Modified(Range<u64>),
+    Repeated(Same),
 }
 
 impl Clause {
@@ -70,7 +74,7 @@ impl Clause {
                 let extension = extension(name);
                 Some(list.iter().any(|e| e.matches(extension)))
             }
-            Test::Path(_) | Test::Size(_) | Test::Modified(_) => None,
+            Test::Path(_) | Test::Size(_) | Test::Modified(_) | Test::Repeated(_) => None,
         }
     }
 
@@ -88,26 +92,118 @@ impl Clause {
         }
     }
 
-    fn holds(&self, item: &Item<impl Fn(usize) -> bool, impl Fn() -> (u64, u32)>) -> bool {
+    fn holds(&self, item: &Item<impl Facts>) -> bool {
         let fits = self.sides & side(item.is_dir) != 0
             && self.on_name(item.name).unwrap_or_else(|| match &self.test {
-                Test::Path(at) => (item.has_path)(*at),
-                Test::Size(limits) => limits.contains(&(item.data)().0),
-                Test::Modified(limits) => limits.contains(&((item.data)().1 as u64)),
+                Test::Path(at) => item.facts.has_path(*at),
+                Test::Size(limits) => limits.contains(&item.facts.data().0),
+                Test::Modified(limits) => limits.contains(&(item.facts.data().1 as u64)),
+                Test::Repeated(same) => item.facts.is_repeated(*same),
                 _ => false,
             });
         fits != self.is_not
     }
 }
 
-/// Um item sendo conferido. O que custa mais para saber só é perguntado se fizer falta.
-struct Item<'a, P, D> {
+/// Um item sendo conferido.
+struct Item<'a, F> {
     name: &'a [u8],
     is_dir: bool,
+    facts: F,
+}
+
+/// O que custa mais para saber de um item, e só é perguntado se fizer falta.
+trait Facts {
     /// Se o termo nesta posição de [`Query::paths`] aparece no caminho dele.
-    has_path: P,
+    fn has_path(&self, at: usize) -> bool;
     /// Tamanho e data.
-    data: D,
+    fn data(&self) -> (u64, u32);
+    fn is_repeated(&self, same: Same) -> bool;
+}
+
+/// De onde saem as respostas durante uma busca.
+struct Known<'a, P> {
+    catalog: &'a Catalog,
+    item: u32,
+    has_path: P,
+    /// Só existe depois que as outras exigências já escolheram.
+    repeated: Option<&'a Repeated>,
+}
+
+impl<P: Fn(usize) -> bool> Facts for Known<'_, P> {
+    fn has_path(&self, at: usize) -> bool {
+        (self.has_path)(at)
+    }
+
+    fn data(&self) -> (u64, u32) {
+        self.catalog.data(self.item)
+    }
+
+    fn is_repeated(&self, same: Same) -> bool {
+        let lists = self.repeated.map(|r| match same {
+            Same::Name => &r.by_name,
+            Same::NameAndSize => &r.by_both,
+        });
+        lists.is_some_and(|list| list.has(self.item))
+    }
+}
+
+/// Itens escolhidos, um bit para cada.
+struct Found {
+    words: Vec<u64>,
+    recent: Vec<bool>,
+}
+
+impl Found {
+    fn has(&self, item: u32) -> bool {
+        match Catalog::as_recent(item) {
+            Some(at) => self.recent[at],
+            None => self.words[item as usize / 64] >> (item & 63) & 1 == 1,
+        }
+    }
+}
+
+/// Os achados que têm um igual entre os próprios achados.
+struct Repeated {
+    by_name: Found,
+    by_both: Found,
+}
+
+/// Um [`Found`] que várias threads preenchem juntas.
+struct Marker {
+    words: Vec<AtomicU64>,
+    recent: Vec<AtomicBool>,
+}
+
+impl Marker {
+    fn like(found: &Found) -> Self {
+        Self {
+            words: found.words.iter().map(|_| AtomicU64::new(0)).collect(),
+            recent: found
+                .recent
+                .iter()
+                .map(|_| AtomicBool::new(false))
+                .collect(),
+        }
+    }
+
+    fn add(&self, item: u32) {
+        match Catalog::as_recent(item) {
+            Some(at) => self.recent[at].store(true, Relaxed),
+            None => _ = self.words[item as usize / 64].fetch_or(1 << (item & 63), Relaxed),
+        }
+    }
+
+    fn done(self) -> Found {
+        Found {
+            words: self.words.into_iter().map(AtomicU64::into_inner).collect(),
+            recent: self
+                .recent
+                .into_iter()
+                .map(AtomicBool::into_inner)
+                .collect(),
+        }
+    }
 }
 
 /// Termo de caminho dividido nas barras. Para casar, a última parte precisa ser o começo de um nome, as do meio são pastas inteiras e a primeira é o final de uma pasta. Com um `*` ou um `?` no termo, todas as partes são nomes inteiros. Assim dá para decidir olhando um nome de cada vez, sem montar caminho nenhum.
@@ -227,11 +323,14 @@ impl Query {
                 Some(What::Modified) => {
                     terms::dates(&value, calendar).map(|limits| limits.map(Test::Modified))
                 }
+                Some(What::Repeated) => {
+                    terms::repeated(&value).map(|same| Some(Test::Repeated(same)))
+                }
             };
             let clause = |test| Clause {
                 is_not: term.is_not,
                 sides: match term.what {
-                    Some(What::Files | What::Extension) => FILE,
+                    Some(What::Files | What::Extension | What::Repeated) => FILE,
                     Some(What::Folders) => FOLDER,
                     _ => BOTH,
                 },
@@ -247,6 +346,11 @@ impl Query {
             }
         }
         query.needs.retain(|need| !need.is_empty());
+        let is_late = |need: &mut Vec<Clause>| {
+            let mut tests = need.iter().map(|clause| &clause.test);
+            tests.any(|test| matches!(test, Test::Repeated(_)))
+        };
+        query.late = query.needs.extract_if(.., is_late).collect();
         query
     }
 
@@ -283,21 +387,20 @@ impl Query {
 
     /// A resposta pode mudar com a virada do dia, mesmo que o disco fique parado.
     pub fn has_date(&self) -> bool {
-        let mut clauses = self.needs.iter().flatten();
-        clauses.any(|c| matches!(c.test, Test::Modified(_)))
+        self.clauses().any(|c| matches!(c.test, Test::Modified(_)))
     }
 
-    fn is_empty(&self) -> bool {
-        self.needs.is_empty() && self.kind.is_none() && self.unclear.is_none()
+    fn clauses(&self) -> impl Iterator<Item = &Clause> {
+        self.needs.iter().chain(&self.late).flatten()
     }
 
     /// Em que lados um item com este nome ainda pode servir, e em quais já serve com certeza.
-    fn glance(&self, name: &[u8]) -> (Sides, Sides) {
+    fn glance(&self, needs: &[Vec<Clause>], name: &[u8]) -> (Sides, Sides) {
         if self.unclear.is_some() {
             return (0, 0);
         }
         let (mut could, mut sure) = (BOTH, BOTH);
-        for need in &self.needs {
+        for need in needs {
             let (mut yes, mut maybe) = (0, 0);
             for clause in need {
                 let more = clause.glance(name);
@@ -322,21 +425,16 @@ impl Query {
         (could, sure & could)
     }
 
-    fn holds(&self, item: &Item<impl Fn(usize) -> bool, impl Fn() -> (u64, u32)>) -> bool {
-        let mut needs = self.needs.iter();
-        needs.all(|need| need.iter().any(|clause| clause.holds(item)))
-    }
-
-    fn accepts(&self, item: &Item<impl Fn(usize) -> bool, impl Fn() -> (u64, u32)>) -> bool {
-        let (could, sure) = self.glance(item.name);
+    fn accepts(&self, needs: &[Vec<Clause>], item: &Item<impl Facts>) -> bool {
+        let (could, sure) = self.glance(needs, item.name);
         let side = side(item.is_dir);
-        sure & side != 0 || (could & side != 0 && self.holds(item))
+        sure & side != 0 || (could & side != 0 && all_hold(needs, item))
     }
 
     /// Os trechos que os termos acharam em um item, para a janela grifar: primeiro os da pasta, depois os do nome. São posições em bytes, em ordem e sem sobreposição.
     pub fn marks(&self, folder: &[u8], name: &[u8]) -> [Vec<Range<usize>>; 2] {
         let mut found = [Vec::new(), Vec::new()];
-        let shown = || self.needs.iter().flatten().filter(|c| !c.is_not);
+        let shown = || self.clauses().filter(|c| !c.is_not);
         let (fold, places) = folded_with_places(name);
         for clause in shown() {
             let hits = match &clause.test {
@@ -375,6 +473,12 @@ impl Query {
         found.map(tidy)
     }
 }
+
+fn all_hold(needs: &[Vec<Clause>], item: &Item<impl Facts>) -> bool {
+    let mut needs = needs.iter();
+    needs.all(|need| need.iter().any(|clause| clause.holds(item)))
+}
+
 /// Põe em ordem, junta os que se encostam e descarta os vazios.
 fn tidy(mut marks: Vec<Range<usize>>) -> Vec<Range<usize>> {
     marks.retain(|m| m.start < m.end);
@@ -637,18 +741,74 @@ impl Catalog {
 
     pub fn search(&self, query: &Query) -> Hits {
         let v = self.view();
+        let marks = self.marks(query);
+        let Found {
+            mut words,
+            mut recent,
+        } = self.pass(query, &query.needs, &marks, None);
+        for (word, removed) in words.iter_mut().zip(&self.removed) {
+            *word &= !removed;
+        }
+        let out = self.outside(&query.without);
+        self.leave_out(&out, &mut words);
+        for (i, is_in) in recent.iter_mut().enumerate() {
+            let is_out =
+                || out.has(v.folders + i) || out.has(self.parent_slot(Self::recent_ref(i)));
+            *is_in = *is_in && self.recent[i].alive && !is_out();
+        }
+        if !query.late.is_empty() {
+            let found = Found { words, recent };
+            let repeated = self.repeated(&found);
+            let more = self.pass(query, &query.late, &marks, Some(&repeated));
+            Found { words, recent } = found;
+            words.iter_mut().zip(more.words).for_each(|(w, m)| *w &= m);
+            recent
+                .iter_mut()
+                .zip(more.recent)
+                .for_each(|(r, m)| *r &= m);
+        }
+
+        let in_base = words.iter().map(|w| w.count_ones() as usize).sum();
+        let base = BitVecBuf::from_words(words);
+        let mut recent: Vec<(u32, u32)> = self
+            .recent
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| recent[*i])
+            .map(|(i, r)| (self.place(&r.name) as u32, Self::recent_ref(i)))
+            .collect();
+        recent.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| self.cmp_recent(a.1, b.1)));
+        for (i, r) in recent.iter_mut().enumerate() {
+            r.0 = base.view().rank(r.0 as usize) as u32 + i as u32;
+        }
+        Hits {
+            base,
+            in_base,
+            recent,
+        }
+    }
+
+    /// Os itens que atendem a estas exigências e ao tipo. Os apagados ainda podem estar no meio.
+    fn pass(
+        &self,
+        query: &Query,
+        needs: &[Vec<Clause>],
+        marks: &Marks,
+        repeated: Option<&Repeated>,
+    ) -> Found {
+        let v = self.view();
         let mut words = vec![0u64; v.items / 64 + 1];
-        if query.is_empty() {
+        let takes_all = needs.is_empty() && query.kind.is_none() && query.unclear.is_none();
+        if takes_all {
             for (i, word) in words.iter_mut().enumerate() {
                 let left = v.items - i * 64;
                 *word = if left < 64 { (1 << left) - 1 } else { !0 };
             }
         }
-        let marks = self.marks(query);
         let path_match = |at: usize, mask: u64, item: u32| {
             marks.matches(at, &query.paths[at], mask, self.parent_slot(item))
         };
-        let pieces = if query.is_empty() {
+        let pieces = if takes_all {
             Vec::new()
         } else {
             self.in_parallel(|blocks| {
@@ -657,7 +817,7 @@ impl Catalog {
                 let mut masks = Vec::new();
                 self.each_name(blocks, |name, items| {
                     let first = *first.get_or_insert(items.start / 64);
-                    let (could, sure) = query.glance(name);
+                    let (could, sure) = query.glance(needs, name);
                     if could == 0 {
                         return;
                     }
@@ -671,12 +831,19 @@ impl Catalog {
                             continue;
                         }
                         let is_in = sure & side(is_dir) != 0
-                            || query.holds(&Item {
-                                name,
-                                is_dir,
-                                has_path: |at| path_match(at, masks[at], item as u32),
-                                data: || self.data(item as u32),
-                            });
+                            || all_hold(
+                                needs,
+                                &Item {
+                                    name,
+                                    is_dir,
+                                    facts: Known {
+                                        catalog: self,
+                                        item: item as u32,
+                                        has_path: |at| path_match(at, masks[at], item as u32),
+                                        repeated,
+                                    },
+                                },
+                            );
                         if is_in {
                             let word = item / 64 - first;
                             if found.len() <= word {
@@ -701,55 +868,116 @@ impl Catalog {
                 let item = v.folder_item(root);
                 name.clear();
                 self.read_name(item as u32, &mut name);
-                let is_in = query.accepts(&Item {
+                let facts = Known {
+                    catalog: self,
+                    item: item as u32,
+                    has_path: |at: usize| marks.terms[at][root] & INSIDE != 0,
+                    repeated,
+                };
+                let root = Item {
                     name: &folded(&name),
                     is_dir: true,
-                    has_path: |at: usize| marks.terms[at][root] & INSIDE != 0,
-                    data: || self.data(item as u32),
-                });
+                    facts,
+                };
+                let is_in = query.accepts(needs, &root);
                 words[item / 64] &= !(1 << (item & 63));
                 words[item / 64] |= (is_in as u64) << (item & 63);
             }
         }
-        for (word, removed) in words.iter_mut().zip(&self.removed) {
-            *word &= !removed;
-        }
-        let out = self.outside(&query.without);
-        self.leave_out(&out, &mut words);
-        let in_base = words.iter().map(|w| w.count_ones() as usize).sum();
-        let base = BitVecBuf::from_words(words);
-
-        let mut recent: Vec<(u32, u32)> = self
-            .recent
-            .iter()
-            .enumerate()
-            .filter(|(i, r)| {
-                let name = folded(&r.name);
-                let item = Self::recent_ref(*i);
-                let is_wanted = || {
-                    query.accepts(&Item {
-                        name: &name,
-                        is_dir: r.is_dir,
-                        has_path: |at| path_match(at, query.paths[at].mask(&name), item),
-                        data: || self.data(item),
-                    })
-                };
-                let is_out = || out.has(v.folders + i) || out.has(self.parent_slot(item));
-                r.alive && is_wanted() && !is_out()
-            })
-            .map(|(i, r)| (self.place(&r.name) as u32, Self::recent_ref(i)))
-            .collect();
-        recent.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| self.cmp_recent(a.1, b.1)));
-        for (i, r) in recent.iter_mut().enumerate() {
-            r.0 = base.view().rank(r.0 as usize) as u32 + i as u32;
-        }
-        Hits {
-            base,
-            in_base,
-            recent,
-        }
+        let is_in = |(i, r): (usize, &Recent)| {
+            let name = folded(&r.name);
+            let item = Self::recent_ref(i);
+            let facts = Known {
+                catalog: self,
+                item,
+                has_path: |at: usize| path_match(at, query.paths[at].mask(&name), item),
+                repeated,
+            };
+            let this = Item {
+                name: &name,
+                is_dir: r.is_dir,
+                facts,
+            };
+            r.alive && query.accepts(needs, &this)
+        };
+        let recent = self.recent.iter().enumerate().map(is_in).collect();
+        Found { words, recent }
     }
 
+    /// Quais dos achados são arquivos com outro igual entre os próprios achados. Nomes iguais são vizinhos no índice, então basta juntar os grupos conforme eles passam.
+    fn repeated(&self, found: &Found) -> Repeated {
+        let v = self.view();
+        let (by_name, by_both) = (Marker::like(found), Marker::like(found));
+        // Os recentes não estão na ordem do índice, e cada um entra no seu grupo pelo nome.
+        let mut recent: HashMap<Vec<u8>, Vec<u32>> = HashMap::new();
+        for (i, r) in self.recent.iter().enumerate() {
+            if found.recent[i] && !r.is_dir {
+                let group = recent.entry(folded(&r.name)).or_default();
+                group.push(Self::recent_ref(i));
+            }
+        }
+        let settle = |name: &[u8], group: &mut Vec<u32>| {
+            if !recent.is_empty() {
+                group.extend(recent.get(name).into_iter().flatten());
+            }
+            if group.len() < 2 {
+                return;
+            }
+            group.iter().for_each(|item| by_name.add(*item));
+            let size = |item: &u32| (self.data(*item).0, *item);
+            let mut sizes: Vec<(u64, u32)> = group.iter().map(size).collect();
+            sizes.sort_unstable();
+            for same in sizes.chunk_by(|a, b| a.0 == b.0).filter(|s| s.len() > 1) {
+                same.iter().for_each(|(_, item)| by_both.add(*item));
+            }
+        };
+        type Group = (Vec<u8>, Vec<u32>);
+        // O primeiro e o último grupo de cada trecho podem continuar no trecho vizinho, e ficam para o fim.
+        let edges: Vec<Group> = self
+            .in_parallel(|blocks| {
+                let mut edges: Vec<Group> = Vec::new();
+                let mut group: Group = Default::default();
+                self.each_name(blocks, |name, items| {
+                    let is_in = |item: &usize| !v.folder.get(*item) && found.has(*item as u32);
+                    let mut items = items.filter(is_in).map(|item| item as u32).peekable();
+                    if items.peek().is_none() {
+                        return;
+                    }
+                    if group.0 != name {
+                        if !group.1.is_empty() && edges.is_empty() {
+                            edges.push(std::mem::take(&mut group));
+                        } else {
+                            settle(&group.0, &mut group.1);
+                        }
+                        group.0.clear();
+                        group.0.extend(name);
+                        group.1.clear();
+                    }
+                    group.1.extend(items);
+                });
+                edges.push(group);
+                edges
+            })
+            .into_iter()
+            .flatten()
+            .collect();
+        let mut last: Group = Default::default();
+        for (name, items) in edges {
+            if name == last.0 {
+                last.1.extend(items);
+            } else {
+                settle(&last.0, &mut last.1);
+                last = (name, items);
+            }
+        }
+        settle(&last.0, &mut last.1);
+        // E os que só se repetem entre os recentes.
+        recent.keys().for_each(|name| settle(name, &mut Vec::new()));
+        Repeated {
+            by_name: by_name.done(),
+            by_both: by_both.done(),
+        }
+    }
     /// As pastas nestes caminhos e tudo o que há dentro delas.
     fn outside(&self, folders: &[String]) -> Covered {
         let found = self.folders_at(folders);

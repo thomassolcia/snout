@@ -34,6 +34,8 @@ pub enum Command {
     Only(Option<Kind>),
     /// Um dos tamanhos ou das datas prontos, pela posição na lista de textos.
     Limit(What, usize),
+    /// Só os arquivos com outro igual, ligado e desligado pelo próprio texto da busca.
+    Repeated,
     /// Repete uma busca guardada, contando da mais nova.
     Again(usize),
     KeepHistory,
@@ -135,6 +137,7 @@ const SEARCH: &[Entry] = &[
     Line,
     Sub(Sub::Size),
     Sub(Sub::Date),
+    Item(Repeated),
     Line,
     Sub(Sub::History),
 ];
@@ -311,6 +314,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Invert => t.invert,
         Only(kind) => t.filters[filter_place(kind)],
         Limit(what, at) => limit(t, what, at).0,
+        Repeated => t.repeated.0,
         // O texto destas é a própria busca.
         Again(_) | Command::Favorite(_) => "",
         KeepHistory => t.keep_history,
@@ -373,7 +377,7 @@ fn shortcut(command: Command) -> &'static str {
 fn mark(command: Command) -> Mark {
     match command {
         Only(_) | Limit(..) | Sort(_) | Descending(_) | As(_) | Command::Favorite(_) => Mark::Dot,
-        Show(_) | FilterBar | OnTop | KeepHistory => Mark::Check,
+        Show(_) | Repeated | FilterBar | OnTop | KeepHistory => Mark::Check,
         _ => Mark::Never,
     }
 }
@@ -416,6 +420,7 @@ fn symbol(command: Command) -> u16 {
         AddFavorite => STAR,
         RemoveFavorite => sign::STAR_OFF,
         Organize => sign::ORGANIZE,
+        Repeated => sign::REPEATED,
         As(Look::Details) => sign::DETAILS,
         As(Look::Medium) => sign::MEDIUM,
         As(Look::Large) => sign::LARGE,
@@ -686,6 +691,7 @@ impl App {
         let is_on = match command {
             Only(kind) => self.kind.get() == kind,
             Limit(what, at) => says(&self.asked.borrow(), what, limit(text(), what, at).1),
+            Repeated => says(&self.asked.borrow(), What::Repeated, text().repeated.1),
             Sort(this) => this == order,
             Descending(this) => this == is_descending,
             Show(column) => self.columns.borrow().contains(&column),
@@ -807,6 +813,10 @@ impl App {
             Invert => self.invert_choice(),
             Only(kind) => self.filter(kind),
             Limit(what, at) => self.limit(what, limit(text(), what, at).1),
+            Repeated => {
+                let is_on = self.state(Repeated).1;
+                self.limit(What::Repeated, if is_on { "" } else { text().repeated.1 });
+            }
             Again(at) => {
                 if let Some(search) = history::load(SETTINGS).get(at) {
                     self.write(search);

@@ -162,7 +162,12 @@ impl Disk {
         *sequence += 1;
         let sequence = *sequence;
         let is_dir = self.random(3) == 0;
-        let size = if is_dir { 0 } else { self.random(5000) as u64 };
+        // Um tamanho que se repete bastante, para haver arquivos iguais em pastas diferentes.
+        let size = match self.random(5000) as u64 {
+            _ if is_dir => 0,
+            size if size % 4 == 0 => 1234,
+            size => size,
+        };
         self.clock += TICK;
         let links = vec![(parent, name.clone())];
         self.nodes.insert(
@@ -766,7 +771,70 @@ fn group(row: &Row) -> (Kind, Vec<u8>) {
     (Kind::of(false, &extension), extension)
 }
 
-fn check(catalog: &Catalog, disks: &[Disk], context: &str) {
+/// Os repetidos de cada busca, contra uma contagem direta entre o que o resto dela acha. Diz quantos apareceram, para o teste saber se chegou a cobrar alguma coisa.
+fn check_repeated(catalog: &Catalog, expected: &[Row], context: &str) -> usize {
+    type Rule = fn(&Row, bool, bool) -> bool;
+    // A linha, se há outra com o mesmo nome e se há outra com o mesmo nome e tamanho.
+    let lates: [(&str, Rule); 9] = [
+        ("repetidos:", |_, _, both| both),
+        ("repetidos:nome", |_, name, _| name),
+        ("!repetidos:", |_, _, both| !both),
+        ("!dupe:", |_, name, _| !name),
+        ("dupe:name;size | pasta:", |r, _, both| both || r.1),
+        ("repetidos: | !tamanho:<4000", |r, _, both| {
+            both || r.2 >= 4000
+        }),
+        ("c:\\a | !repetidos:nome", |r, name, _| {
+            !name || folded(r.0.as_bytes()).starts_with(b"c:\\a")
+        }),
+        ("dupe: !repetidos:", |_, name, both| name && !both),
+        ("repetidos: foto|repetidos:nome", |r, _, both| both && !r.1),
+    ];
+    let mut dice = Disk::new("X:", expected.len() as u64 * 17 + catalog.pending() as u64);
+    let mut count = 0;
+    let rests = ["", "a", "d:", "arquivo:", "!pasta:e", "tamanho:0", "foto"];
+    for (late, rule) in lates {
+        let rest = rests[dice.random(rests.len())];
+        let kind = [None, None, Some(Kind::Picture)][dice.random(3)];
+        let without = if dice.random(3) == 0 {
+            some_folders(expected, dice.random(50)).swap_remove(dice.random(4))
+        } else {
+            Vec::new()
+        };
+        let search = |text: &str| {
+            let query = Query::read(text, &thursday()).only(kind).without(&without);
+            let hits = catalog.search(&query);
+            assert_eq!(catalog.space(&hits), space_by_hand(catalog, &hits));
+            let items = hits.page(0..hits.len()).into_iter();
+            items.map(|i| row(catalog, i)).collect::<Vec<Row>>()
+        };
+        let among = search(rest);
+        let key = |r: &Row| folded(split(&r.0).1.as_bytes());
+        let mut names: HashMap<Vec<u8>, usize> = HashMap::new();
+        let mut both: HashMap<(Vec<u8>, u64), usize> = HashMap::new();
+        for r in among.iter().filter(|r| !r.1) {
+            *names.entry(key(r)).or_default() += 1;
+            *both.entry((key(r), r.2)).or_default() += 1;
+        }
+        let is_wanted = |r: &&Row| {
+            let by_name = !r.1 && names[&key(r)] > 1;
+            rule(r, by_name, !r.1 && both[&(key(r), r.2)] > 1)
+        };
+        let wanted: Vec<&Row> = among.iter().filter(is_wanted).collect();
+        for text in [format!("{rest} {late}"), format!("{late} {rest}")] {
+            let found = search(&text);
+            assert!(
+                found.iter().eq(wanted.iter().copied()),
+                "{context}, busca {text}, {kind:?} sem {without:?}: {found:#?} em vez de {wanted:#?}"
+            );
+        }
+        count += both.values().filter(|n| **n > 1).count();
+    }
+    count
+}
+
+/// Confere tudo e devolve quantos grupos de repetidos havia.
+fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
     let mut expected: Vec<Row> = disks.iter().flat_map(Disk::rows).collect();
     expected.sort();
     let everything = catalog.search(&Query::parse(""));
@@ -786,6 +854,7 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) {
     check_limits(catalog, &expected, context);
     check_mixed(catalog, &expected, context);
     check_without(catalog, &expected, context);
+    let repeated = check_repeated(catalog, &expected, context);
 
     let queries = [
         "a",
@@ -885,6 +954,7 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) {
             assert_eq!(hits.page(start..start + 7), all[start.min(end)..end]);
         }
     }
+    repeated
 }
 
 fn run(seed: u64, steps: usize) {
@@ -898,7 +968,7 @@ fn run(seed: u64, steps: usize) {
     }
     builder.finish(&path).unwrap();
     let mut catalog = Catalog::open(&path).unwrap();
-    check(&catalog, &disks, &format!("semente {seed}, recém-montado"));
+    let mut repeated = check(&catalog, &disks, &format!("semente {seed}, recém-montado"));
 
     for step in 0..steps {
         for (volume, disk) in disks.iter_mut().enumerate() {
@@ -918,11 +988,11 @@ fn run(seed: u64, steps: usize) {
                     .apply(volume as u8, &batch, |r| Ok(disk.state(r)))
                     .unwrap();
             }
-            check(&catalog, &disks, &format!("semente {seed}, passo {step}"));
+            repeated += check(&catalog, &disks, &format!("semente {seed}, passo {step}"));
             if step % 50 == 49 {
                 catalog = catalog.merge(&path).unwrap();
                 assert_eq!(catalog.pending(), 0);
-                check(
+                repeated += check(
                     &catalog,
                     &disks,
                     &format!("semente {seed}, passo {step}, após fusão"),
@@ -930,6 +1000,52 @@ fn run(seed: u64, steps: usize) {
             }
         }
     }
+    assert!(
+        repeated > 0,
+        "semente {seed}: nenhum repetido para conferir"
+    );
+    drop(catalog);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Com nomes bastantes para cada thread levar um pedaço, os grupos cortados na divisa também precisam ser vistos.
+#[test]
+fn repetidos_na_divisa_entre_threads() {
+    let path = temp_index();
+    let mut builder = Builder::default();
+    let file = |record: u32, size: u64| Entry {
+        parent: 0,
+        is_dir: record == ROOT,
+        size,
+        modified: 0,
+        volume: 0,
+        record,
+    };
+    builder.push(b"C:", file(ROOT, 0));
+    let names = 4_000;
+    for i in 0..names {
+        // Três nomes diferentes que são o mesmo para a busca, e só dois com o mesmo tamanho.
+        let name = format!("arquivo {i:05}.txt");
+        for (at, name) in [name.clone(), name.to_uppercase(), name.replace('a', "á")]
+            .iter()
+            .enumerate()
+        {
+            let size = i as u64 + (at as u64 / 2);
+            builder.push(name.as_bytes(), file(100 + i * 3 + at as u32, size));
+        }
+        builder.push(format!("só um {i}").as_bytes(), file(50_000 + i, 7));
+    }
+    builder.volume(VolumeInfo {
+        letter: 'C' as u32,
+        ..Default::default()
+    });
+    builder.finish(&path).unwrap();
+    let catalog = Catalog::open(&path).unwrap();
+    let count = |text: &str| catalog.search(&Query::parse(text)).len() as u32;
+    assert_eq!(count(""), names * 4 + 1);
+    assert_eq!(count("repetidos:nome"), names * 3);
+    assert_eq!(count("repetidos:"), names * 2);
+    assert_eq!(count("arquivo: !repetidos:"), names * 2);
     drop(catalog);
     std::fs::remove_file(path).unwrap();
 }

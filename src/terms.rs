@@ -1,4 +1,4 @@
-//! O que se escreve no campo de busca, dividido em termos, e a leitura dos que falam de tamanho, de data, de extensão e de ser arquivo ou pasta.
+//! O que se escreve no campo de busca, dividido em termos, e a leitura dos que falam de tamanho, de data, de extensão, de ser arquivo ou pasta e de ter um igual.
 //!
 //! `:` não existe em nome de arquivo, então `tamanho:` nunca atrapalha a busca de um nome. As palavras valem em português e em inglês, com o Windows em qualquer idioma: quem vem do Everything já escreve `size:` e `dm:`.
 
@@ -14,9 +14,20 @@ pub enum What {
     Files,
     Folders,
     Extension,
+    Repeated,
 }
 
-const NAMES: [(&str, What); 12] = [
+/// No que dois arquivos precisam ser iguais para um ser a repetição do outro.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Same {
+    Name,
+    NameAndSize,
+}
+
+/// A palavra do Everything, que sozinha olha só o nome. Quem já a usa espera por isso.
+const DUPE: &str = "dupe:";
+
+const NAMES: [(&str, What); 15] = [
     ("tamanho:", What::Size),
     ("size:", What::Size),
     ("data:", What::Modified),
@@ -29,6 +40,9 @@ const NAMES: [(&str, What); 12] = [
     ("ext:", What::Extension),
     ("extensao:", What::Extension),
     ("extension:", What::Extension),
+    ("repetidos:", What::Repeated),
+    ("repeated:", What::Repeated),
+    (DUPE, What::Repeated),
 ];
 
 const UNITS: [(&str, u64); 10] = [
@@ -62,7 +76,11 @@ impl Term {
     pub fn value(&self) -> String {
         let text = simple(&self.text);
         let value = text.split_once(':').filter(|_| self.what.is_some());
-        value.map_or(text.clone(), |(_, value)| value.to_owned())
+        let value = value.map_or(text.clone(), |(_, value)| value.to_owned());
+        match self.what {
+            Some(What::Repeated) => one_way(&value, text.starts_with(DUPE)),
+            _ => value,
+        }
     }
 
     /// Se a palavra seguinte ainda faz parte deste termo, como em `tamanho:> 1 gb`.
@@ -78,6 +96,7 @@ impl Term {
             }
             Some(What::Modified) => is_open,
             Some(What::Extension) => self.text.ends_with([':', ';', ',']),
+            Some(What::Repeated) => self.text.ends_with([';', ',']),
             _ => false,
         }
     }
@@ -85,6 +104,37 @@ impl Term {
 
 fn simple(text: &str) -> String {
     String::from_utf8_lossy(&folded(text.as_bytes())).into_owned()
+}
+
+/// `nome` ou nada, que quer dizer nome e tamanho, para o menu reconhecer o termo escrito de qualquer jeito. O que não for nenhum dos dois fica como está.
+fn one_way(value: &str, is_dupe: bool) -> String {
+    let parts = value.split([';', ',']).filter(|part| !part.is_empty());
+    let (mut name, mut size) = (false, false);
+    for part in parts {
+        match part {
+            "nome" | "name" => name = true,
+            "tamanho" | "size" => size = true,
+            _ => return value.to_owned(),
+        }
+    }
+    let way = match (name, size) {
+        (true, false) => NAME,
+        (false, false) if is_dupe => NAME,
+        (false, true) => value,
+        _ => "",
+    };
+    way.to_owned()
+}
+
+const NAME: &str = "nome";
+
+/// O que [`Term::value`] diz de um termo de repetidos. Só pelo tamanho não vale: quase todo arquivo pequeno tem outro do mesmo tamanho.
+pub fn repeated(value: &str) -> Option<Same> {
+    match value {
+        "" => Some(Same::NameAndSize),
+        NAME => Some(Same::Name),
+        _ => None,
+    }
 }
 
 /// Separa nos espaços e nos `|`, menos dentro das aspas. Um `|` ou um `!` que ainda não tem nada do outro lado não aparece no resultado: a pessoa está no meio da frase.
@@ -656,6 +706,45 @@ mod tests {
         for text in ["tar.gz", "a\\b", "jpg;c:", ">1"] {
             assert_eq!(extensions(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn repetidos_escritos_de_varios_jeitos() {
+        let read = |text: &str| {
+            let terms = split(text);
+            assert_eq!(terms.len(), 1, "{text}");
+            assert_eq!(terms[0].what, Some(What::Repeated), "{text}");
+            repeated(&terms[0].value())
+        };
+        for text in [
+            "repetidos:",
+            "Repeated:",
+            "repetidos:nome;tamanho",
+            "repetidos:nome; tamanho",
+            "dupe:name;size",
+            "dupe:SIZE,name",
+        ] {
+            assert_eq!(read(text), Some(Same::NameAndSize), "{text}");
+        }
+        for text in ["dupe:", "dupe:name", "repetidos:nome", "repetidos:nome;"] {
+            assert_eq!(read(text), Some(Same::Name), "{text}");
+        }
+        for text in ["repetidos:foto", "dupe:size", "repetidos:data;nome"] {
+            assert_eq!(read(text), None, "{text}");
+        }
+        // O nome procurado vem depois do espaço, sem se juntar a ele.
+        let what = Some(What::Repeated);
+        assert_eq!(
+            texts("repetidos: foto"),
+            [("repetidos:".to_owned(), what), ("foto".to_owned(), None)]
+        );
+        assert!(says(
+            "a dupe:name;size",
+            What::Repeated,
+            "repetidos:nome;tamanho"
+        ));
+        assert!(!says("a dupe:", What::Repeated, "repetidos:"));
+        assert_eq!(replaced("a repetidos: b", What::Repeated, ""), "a b");
     }
 
     #[test]

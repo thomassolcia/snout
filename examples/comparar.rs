@@ -1,6 +1,6 @@
 //! Compara o motor com o Everything que estiver aberto: mesmos itens, tamanhos, datas e quantidade de achados.
 //!
-//! `comparar everything` só conversa com o Everything e não precisa de administrador. Com buscas depois, mostra o que ele acha em cada uma, para ver como ele as entende. `comparar buscas <índice>` abre um índice já gravado, segue o diário e confere só as buscas. `comparar tudo <índice>` abre um índice já gravado, segue o diário e faz a comparação completa, inclusive criando e apagando arquivos numa pasta de teste.
+//! `comparar everything` só conversa com o Everything e não precisa de administrador. Com buscas depois, mostra o que ele acha em cada uma, para ver como ele as entende. `comparar buscas <índice>` abre um índice já gravado, segue o diário e confere só as buscas, as da lista daqui ou as que vierem depois. `comparar tudo <índice>` abre um índice já gravado, segue o diário e faz a comparação completa, inclusive criando e apagando arquivos numa pasta de teste.
 
 #[cfg(not(windows))]
 fn main() {}
@@ -12,11 +12,12 @@ fn main() -> std::io::Result<()> {
     match args[..] {
         ["everything"] => compare::everything_only(),
         ["everything", ref searches @ ..] => compare::ask(searches),
-        ["buscas", index] => compare::searches(index),
+        ["buscas", index] => compare::searches(index, compare::WORDS),
+        ["buscas", index, ref searches @ ..] => compare::searches(index, searches),
         ["tudo", index] => compare::all(index),
         _ => {
             eprintln!(
-                "uso: comparar everything [busca...] | comparar buscas <índice> | comparar tudo <índice>"
+                "uso: comparar everything [busca...] | comparar buscas <índice> [busca...] | comparar tudo <índice>"
             );
             std::process::exit(2);
         }
@@ -227,7 +228,7 @@ mod compare {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
-    const WORDS: &[&str] = &[
+    pub const WORDS: &[&str] = &[
         "a",
         "e",
         "dll",
@@ -280,6 +281,10 @@ mod compare {
         "node*\\ *.json",
         "file: size:>1gb|ext:iso",
         "folder:src|folder:docs",
+        "file: dupe:name;size",
+        "file: dll dupe:name;size",
+        "file: dll dupe:name",
+        "file: src\\ !dupe:name;size",
     ];
 
     fn median(mut times: Vec<Duration>) -> f64 {
@@ -355,9 +360,9 @@ mod compare {
         }
     }
 
-    pub fn searches(index: &str) -> io::Result<()> {
+    pub fn searches(index: &str, words: &[&str]) -> io::Result<()> {
         let (mut catalog, _, disks) = open(Path::new(index))?;
-        compare_searches(&mut catalog, &disks, &Everything::connect()?)
+        compare_searches(&mut catalog, &disks, &Everything::connect()?, words)
     }
 
     fn open(index: &Path) -> io::Result<(Catalog, Vec<char>, Vec<Volume>)> {
@@ -385,9 +390,10 @@ mod compare {
         catalog: &mut Catalog,
         disks: &[Volume],
         other: &Everything,
+        words: &[&str],
     ) -> io::Result<()> {
         println!("\n== rapidez e quantidade de achados (mediana de 15)");
-        for word in WORDS {
+        for word in words {
             follow(catalog, disks)?;
             let query = Query::parse(word);
             let ours = catalog.search(&query).len();
@@ -406,7 +412,7 @@ mod compare {
         }
 
         println!("\n== o que explica as quantidades diferentes");
-        for word in WORDS {
+        for word in words {
             let theirs = other.list(word)?;
             follow(catalog, disks)?;
             let hits = catalog.search(&Query::parse(word));
@@ -451,7 +457,7 @@ mod compare {
         let index = Path::new(index);
         let (mut catalog, letters, disks) = open(index)?;
         let other = Everything::connect()?;
-        compare_searches(&mut catalog, &disks, &other)?;
+        compare_searches(&mut catalog, &disks, &other, WORDS)?;
 
         println!("\n== itens, tamanhos e datas");
         follow(&mut catalog, &disks)?;
