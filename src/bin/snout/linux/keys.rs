@@ -1,6 +1,7 @@
 //! O teclado: o gerenciador de janelas manda o número da tecla e o desenho do teclado, e o xkbcommon diz que letra é.
 
-use std::ffi::{CString, c_char, c_int, c_void};
+use super::screen::Board;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt;
@@ -15,6 +16,18 @@ unsafe extern "C" {
         format: c_int,
         flags: c_int,
     ) -> *mut c_void;
+    fn xkb_keymap_new_from_names(
+        context: *mut c_void,
+        names: *const [*const c_char; 5],
+        flags: c_int,
+    ) -> *mut c_void;
+    fn xkb_keymap_key_get_syms_by_level(
+        keymap: *mut c_void,
+        key: u32,
+        layout: u32,
+        level: u32,
+        out: *mut *const u32,
+    ) -> c_int;
     fn xkb_keymap_unref(keymap: *mut c_void);
     fn xkb_keymap_key_repeats(keymap: *mut c_void, key: u32) -> c_int;
     fn xkb_state_new(keymap: *mut c_void) -> *mut c_void;
@@ -61,6 +74,15 @@ pub struct Pressed {
     pub text: String,
     pub ctrl: bool,
     pub shift: bool,
+    pub alt: bool,
+}
+
+/// O desenho do teclado que veio num arquivo dividido com outros programas. A posição de leitura dele pode estar em qualquer lugar.
+fn read(file: OwnedFd, len: u32) -> Option<CString> {
+    let mut raw = vec![0; len.min(16 << 20) as usize];
+    File::from(file).read_exact_at(&mut raw, 0).ok()?;
+    raw.truncate(raw.iter().position(|b| *b == 0).unwrap_or(raw.len()));
+    CString::new(raw).ok()
 }
 
 impl Keys {
@@ -74,20 +96,27 @@ impl Keys {
         }
     }
 
-    pub fn learn(&mut self, file: OwnedFd, len: u32) {
-        let mut raw = vec![0; len.min(16 << 20) as usize];
-        // O arquivo é dividido com outros programas, e a posição de leitura dele pode estar em qualquer lugar.
-        if File::from(file).read_exact_at(&mut raw, 0).is_err() {
+    pub fn learn(&mut self, board: Board) {
+        // SAFETY: cada texto termina em zero e vive durante a chamada.
+        let keymap = unsafe {
+            match board {
+                Board::File(file, len) => {
+                    let Some(text) = read(file, len) else { return };
+                    xkb_keymap_new_from_string(self.context, text.as_ptr(), 1, 0)
+                }
+                Board::Names(names) => {
+                    let names = names.map(|name| CString::new(name).unwrap_or_default());
+                    // Um nome vazio quer dizer o de fábrica, e nas opções, nenhuma.
+                    let names = names.each_ref().map(|name| name.as_ptr());
+                    xkb_keymap_new_from_names(self.context, &names, 0)
+                }
+            }
+        };
+        if keymap.is_null() {
             return;
         }
-        raw.truncate(raw.iter().position(|b| *b == 0).unwrap_or(raw.len()));
-        let Ok(text) = CString::new(raw) else { return };
-        // SAFETY: o texto termina em zero, e o teclado de antes só é solto depois de o novo existir.
+        // SAFETY: o teclado de antes só é solto depois de o novo existir.
         unsafe {
-            let keymap = xkb_keymap_new_from_string(self.context, text.as_ptr(), 1, 0);
-            if keymap.is_null() {
-                return;
-            }
             xkb_state_unref(self.state);
             xkb_keymap_unref(self.keymap);
             (self.keymap, self.state) = (keymap, xkb_state_new(keymap));
@@ -103,6 +132,17 @@ impl Keys {
         }
     }
 
+    /// Se o Ctrl e o Shift estão apertados.
+    pub fn held(&self) -> (bool, bool) {
+        (self.is_on(c"Control"), self.is_on(c"Shift"))
+    }
+
+    fn is_on(&self, name: &CStr) -> bool {
+        // SAFETY: o estado existe, e o nome acaba em zero.
+        !self.state.is_null()
+            && unsafe { xkb_state_mod_name_is_active(self.state, name.as_ptr(), EFFECTIVE) } > 0
+    }
+
     pub fn repeats(&self, key: u32) -> bool {
         // SAFETY: o teclado existe.
         !self.keymap.is_null() && unsafe { xkb_keymap_key_repeats(self.keymap, key + 8) } != 0
@@ -116,10 +156,7 @@ impl Keys {
         // SAFETY: o estado existe e cada texto recebe o tamanho do espaço. O número da tecla no X é o do Linux mais 8.
         unsafe {
             let sym = xkb_state_key_get_one_sym(self.state, key + 8);
-            let is_on = |name: &std::ffi::CStr| {
-                xkb_state_mod_name_is_active(self.state, name.as_ptr(), EFFECTIVE) > 0
-            };
-            let (ctrl, shift) = (is_on(c"Control"), is_on(c"Shift"));
+            let ((ctrl, shift), alt) = (self.held(), self.is_on(c"Mod1"));
             if self.accents.is_null() && (DEAD.contains(&sym) || sym == COMPOSE) {
                 let names = ["LC_ALL", "LC_CTYPE", "LANG"];
                 let locale = names.iter().find_map(|n| std::env::var(n).ok());
@@ -151,13 +188,38 @@ impl Keys {
             }
             let raw = &out[..(len.max(0) as usize).min(63)];
             let text = String::from_utf8_lossy(raw).into_owned();
-            let is_text = !ctrl && !text.chars().any(char::is_control);
+            let is_text = !ctrl && !alt && !text.chars().any(char::is_control);
             Some(Pressed {
-                sym,
+                sym: if ctrl || alt {
+                    self.latin(key + 8, sym)
+                } else {
+                    sym
+                },
                 text: if is_text { text } else { String::new() },
                 ctrl,
                 shift,
+                alt,
             })
         }
+    }
+
+    /// A letra que vale para um atalho. Num teclado grego ou russo ela vem do outro idioma que a pessoa tem.
+    fn latin(&self, key: u32, sym: u32) -> u32 {
+        const LATIN: std::ops::RangeInclusive<u32> = 0x20..=0x7E;
+        // As teclas que não são letras têm números altos, iguais em todo teclado.
+        if LATIN.contains(&sym) || (0xFE00..=0xFFFF).contains(&sym) {
+            return sym;
+        }
+        for layout in 0..4 {
+            let mut all = std::ptr::null();
+            // SAFETY: o teclado existe, e a lista tem o tamanho que a chamada devolve.
+            unsafe {
+                let count = xkb_keymap_key_get_syms_by_level(self.keymap, key, layout, 0, &mut all);
+                if count > 0 && LATIN.contains(&*all) {
+                    return *all;
+                }
+            }
+        }
+        sym
     }
 }

@@ -47,6 +47,15 @@ pub const SYMBOL_SMALL: i32 = 10;
 /// O focinho de uma lista vazia, e o ícone de um aviso.
 pub const EMPTY: i32 = 64;
 pub const BADGE: i32 = 80;
+/// O que cobre a janela atrás de um aviso desenhado nela, de 0 a 255.
+pub const VEIL: u32 = 150;
+/// Quando a moldura da janela é nossa: a altura dela, a largura de cada botão e a borda que se puxa.
+pub const TITLE_BAR: i32 = 36;
+pub const TITLE_BUTTON: i32 = 46;
+pub const GRIP: i32 = 5;
+/// A barra de rolagem que nós desenhamos, e quanto se pode errar ao pegar a divisa de duas colunas.
+pub const SCROLL: i32 = 6;
+pub const SPLIT: i32 = 4;
 
 /// A janela na primeira vez, e o menor tamanho em que ela ainda serve.
 pub const FIRST_SIZE: (i32, i32) = (1100, 660);
@@ -210,7 +219,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 31] = [
+    const FOLLOWERS: [&str; 35] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -242,11 +251,15 @@ mod tests {
         "bin/snout/window/tree.rs",
         "bin/snout/window/web.rs",
         "bin/snout/window/zoom.rs",
+        "bin/snout/linux/brush.rs",
+        "bin/snout/linux/panel.rs",
+        "bin/snout/linux/popup.rs",
+        "bin/snout/linux/view.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.
     fn loose(code: &str) -> Vec<&str> {
         let has_number = |line: &str| {
-            ["scale(", " s("].iter().any(|call| {
+            ["scale(", " s(", ".px("].iter().any(|call| {
                 line.match_indices(call).any(|(at, _)| {
                     let inside = line[at + call.len()..].split(')').next().unwrap_or("");
                     let mut words =

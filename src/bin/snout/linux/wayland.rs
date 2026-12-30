@@ -1,0 +1,721 @@
+//! A janela no Wayland. Os números dos pedidos e dos avisos são os da ordem em que eles aparecem na descrição de cada protocolo.
+
+use super::arrow;
+use super::canvas::Area;
+use super::screen::{Board, Button, Clip, Cursor, Deed, Layer, News, Post, Screen, Side, form};
+use super::sheet::Sheet;
+use super::wire::{Arg::*, DISPLAY, Event, Wire};
+use snout::design::LEAST_SIZE;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+
+/// O que o gerenciador de janelas oferece. Zero quer dizer que ele não tem.
+#[derive(Default)]
+struct Offers {
+    compositor: u32,
+    shm: u32,
+    seat: u32,
+    base: u32,
+    decorations: u32,
+    shapes: u32,
+    viewporter: u32,
+    fractions: u32,
+    clips: u32,
+}
+
+struct Page {
+    id: u32,
+    sheet: Sheet,
+    is_busy: bool,
+    is_clear: bool,
+}
+
+/// Uma janela ou um menu.
+#[derive(Default)]
+struct Surface {
+    id: u32,
+    shell: u32,
+    /// O que faz dela uma janela comum ou um menu.
+    role: u32,
+    viewport: u32,
+    pages: Vec<Page>,
+    /// A folha em que se está desenhando, e o tamanho dela.
+    page: usize,
+    dots: (i32, i32),
+    frame: u32,
+    size: (i32, i32),
+    next: (i32, i32),
+    is_ready: bool,
+}
+
+pub struct Wayland {
+    wire: Wire,
+    post: Post,
+    offers: Offers,
+    registry: u32,
+    /// O pedido que volta quando a lista do que há terminou.
+    end: u32,
+    layers: Vec<Surface>,
+    fraction: u32,
+    decoration: u32,
+    pointer: u32,
+    shape: u32,
+    keyboard: u32,
+    zoom: u32,
+    /// O número do último clique ou tecla, que o Wayland pede para provar que foi a pessoa.
+    serial: u32,
+    enter: u32,
+    over: Option<Layer>,
+    cursor: Option<Cursor>,
+    arrow: Option<arrow::Pointer>,
+    clips: u32,
+    /// As formas de cada oferta que chegou, e a que está na área de transferência.
+    offered: HashMap<u32, Vec<String>>,
+    holding: u32,
+    /// O que nós copiamos.
+    source: u32,
+    clip: Clip,
+    /// A roda manda primeiro quantos passos deu, quando sabe.
+    steps: Option<f32>,
+    /// Se a janela nasce maximizada.
+    is_wide: bool,
+}
+
+/// Da primeira resposta até a janela existir passam só alguns avisos. Quem não tem o básico é recusado aqui, para a pessoa poder ser atendida pelo X11.
+pub fn open(post: Post, size: (i32, i32), is_wide: bool) -> io::Result<Wayland> {
+    let mut this = Wayland {
+        wire: Wire::open()?,
+        post,
+        offers: Offers::default(),
+        registry: 0,
+        end: 0,
+        layers: vec![Surface {
+            next: size,
+            ..Surface::default()
+        }],
+        fraction: 0,
+        decoration: 0,
+        pointer: 0,
+        shape: 0,
+        keyboard: 0,
+        zoom: 120,
+        serial: 0,
+        enter: 0,
+        over: None,
+        cursor: None,
+        arrow: None,
+        clips: 0,
+        offered: HashMap::new(),
+        holding: 0,
+        source: 0,
+        clip: Clip::default(),
+        steps: None,
+        is_wide: false,
+    };
+    this.is_wide = is_wide;
+    this.registry = this.wire.make(DISPLAY, 1, &[]);
+    this.end = this.wire.make(DISPLAY, 0, &[]);
+    this.wire.flush()?;
+    let mut news = Vec::new();
+    while this.end != 0 {
+        this.read(&mut news)?;
+    }
+    Ok(this)
+}
+
+impl Wayland {
+    fn build(&mut self) -> io::Result<()> {
+        let offers = &self.offers;
+        if offers.compositor == 0 || offers.shm == 0 || offers.base == 0 {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        let main = self.surface();
+        self.layers[0] = Surface {
+            next: self.layers[0].next,
+            ..main
+        };
+        let (wire, offers, main) = (&mut self.wire, &self.offers, &mut self.layers[0]);
+        main.role = wire.make(main.shell, 1, &[]);
+        wire.send(main.role, 2, &[S("Snout")]);
+        wire.send(main.role, 3, &[S("snout")]);
+        wire.send(main.role, 8, &[I(LEAST_SIZE.0), I(LEAST_SIZE.1)]);
+        if self.is_wide {
+            wire.send(main.role, 9, &[]);
+        }
+        if offers.viewporter != 0 && offers.fractions != 0 {
+            self.fraction = wire.make(offers.fractions, 1, &[U(main.id)]);
+        }
+        if offers.decorations != 0 && std::env::var_os("SNOUT_MOLDURA").is_none() {
+            self.decoration = wire.make(offers.decorations, 1, &[U(main.role)]);
+            wire.send(self.decoration, 1, &[U(2)]);
+        }
+        wire.send(main.id, 6, &[]);
+        if offers.clips != 0 && offers.seat != 0 {
+            self.clips = wire.make(offers.clips, 1, &[U(offers.seat)]);
+        }
+        Ok(())
+    }
+
+    fn surface(&mut self) -> Surface {
+        let (wire, offers) = (&mut self.wire, &self.offers);
+        let id = wire.make(offers.compositor, 0, &[]);
+        let shell = wire.make(offers.base, 2, &[U(id)]);
+        let has_fractions = offers.viewporter != 0 && offers.fractions != 0;
+        let viewport = if has_fractions {
+            wire.make(offers.viewporter, 1, &[U(id)])
+        } else {
+            0
+        };
+        Surface {
+            id,
+            shell,
+            viewport,
+            ..Surface::default()
+        }
+    }
+
+    fn drop_surface(&mut self, mut surface: Surface) {
+        for page in surface.pages.drain(..) {
+            self.wire.send(page.id, 0, &[]);
+        }
+        // Do menor para o maior: quem faz dela um menu, a moldura e só então ela.
+        for (id, code) in [
+            (surface.viewport, 0),
+            (surface.role, 0),
+            (surface.shell, 0),
+            (surface.id, 0),
+        ] {
+            if id != 0 {
+                self.wire.send(id, code, &[]);
+            }
+        }
+        if self.over.is_some_and(|over| over >= self.layers.len()) {
+            self.over = None;
+        }
+    }
+
+    fn layer_of(&self, surface: u32) -> Option<Layer> {
+        self.layers.iter().position(|layer| layer.id == surface)
+    }
+
+    fn offer(&mut self, mut event: Event) {
+        let (name, interface, version) = (event.u(), event.text(), event.u());
+        let offers = &mut self.offers;
+        let (place, most) = match interface.as_str() {
+            "wl_compositor" => (&mut offers.compositor, 4),
+            "wl_shm" => (&mut offers.shm, 1),
+            "wl_seat" => (&mut offers.seat, 5),
+            "xdg_wm_base" => (&mut offers.base, 2),
+            "zxdg_decoration_manager_v1" => (&mut offers.decorations, 1),
+            "wp_cursor_shape_manager_v1" => (&mut offers.shapes, 1),
+            "wp_viewporter" => (&mut offers.viewporter, 1),
+            "wp_fractional_scale_manager_v1" => (&mut offers.fractions, 1),
+            "wl_data_device_manager" => (&mut offers.clips, 3),
+            _ => return,
+        };
+        if *place == 0 {
+            *place = self.wire.new_id();
+            let args = [U(name), S(&interface), U(version.min(most)), U(*place)];
+            self.wire.send(self.registry, 0, &args);
+        }
+    }
+
+    fn handle(&mut self, mut event: Event, news: &mut Vec<News>) -> io::Result<()> {
+        let object = event.object;
+        match (object, event.code) {
+            (DISPLAY, 0) => {
+                let (object, code, why) = (event.u(), event.u(), event.text());
+                return Err(io::Error::other(format!("{object} {code}: {why}")));
+            }
+            (DISPLAY, 1) => {
+                let id = event.u();
+                self.wire.give_back(id);
+            }
+            (id, 0) if id == self.registry => self.offer(event),
+            // Tudo o que o gerenciador oferece já veio. O número volta a ser usado depois, e por isso é esquecido.
+            (id, 0) if id == self.end => {
+                self.end = 0;
+                self.build()?;
+            }
+            (id, 0) if id == self.offers.base => {
+                let serial = event.u();
+                self.wire.send(id, 3, &[U(serial)]);
+            }
+            (id, 0) if id == self.fraction => {
+                self.zoom = event.u().clamp(60, 1200);
+                news.push(News::Zoom(self.zoom));
+            }
+            (id, 0) if id == self.decoration => news.push(News::Framed(event.u() == 2)),
+            (id, 0) if id == self.offers.seat => self.meet(event.u(), news),
+            (id, code) if id == self.pointer => self.point(code, event, news),
+            (id, code) if id == self.keyboard => self.type_in(code, event, news),
+            (id, code) if id == self.clips => self.hear_clips(code, event),
+            (id, code) if id == self.source => self.give(code, event),
+            (id, 0) if self.offered.contains_key(&id) => {
+                let form = event.text();
+                self.offered.entry(id).or_default().push(form);
+            }
+            (id, code) => self.hear_surface(id, code, event, news),
+        }
+        Ok(())
+    }
+
+    /// O mouse e o teclado podem chegar, sumir e voltar com a janela aberta.
+    fn meet(&mut self, has: u32, news: &mut Vec<News>) {
+        let seat = self.offers.seat;
+        if has & 1 != 0 && self.pointer == 0 {
+            self.pointer = self.wire.make(seat, 0, &[]);
+            if self.offers.shapes != 0 {
+                self.shape = self.wire.make(self.offers.shapes, 1, &[U(self.pointer)]);
+            }
+        }
+        if has & 2 != 0 && self.keyboard == 0 {
+            self.keyboard = self.wire.make(seat, 1, &[]);
+        }
+        if has & 1 == 0 && self.pointer != 0 {
+            if self.shape != 0 {
+                self.wire.send(std::mem::take(&mut self.shape), 0, &[]);
+            }
+            self.wire.send(std::mem::take(&mut self.pointer), 1, &[]);
+            self.over = None;
+            news.push(News::Leave);
+        }
+        if has & 2 == 0 && self.keyboard != 0 {
+            self.wire.send(std::mem::take(&mut self.keyboard), 0, &[]);
+            news.push(News::Unheard);
+        }
+    }
+
+    fn hear_surface(&mut self, id: u32, code: u16, mut event: Event, news: &mut Vec<News>) {
+        let wire = &mut self.wire;
+        for (at, layer) in self.layers.iter_mut().enumerate() {
+            match code {
+                0 if id == layer.frame => layer.frame = 0,
+                0 if id == layer.shell => {
+                    let serial = event.u();
+                    wire.send(id, 4, &[U(serial)]);
+                    (layer.size, layer.is_ready) = (layer.next, true);
+                    // Quem ainda espera por um quadro com o tamanho de antes não o receberia.
+                    layer.frame = 0;
+                    news.push(News::Size(at, layer.size.0, layer.size.1));
+                }
+                0 if id == layer.role && at == 0 => {
+                    let (w, h, states) = (event.i(), event.i(), event.bytes());
+                    if w > 0 && h > 0 {
+                        layer.next = (w, h);
+                    }
+                    let states = states.as_chunks::<4>().0.iter().map(|s| s[0]);
+                    let has = |wanted: u8| states.clone().any(|state| state == wanted);
+                    news.push(News::State {
+                        is_active: has(4),
+                        is_wide: has(1),
+                        is_full: has(2),
+                    });
+                }
+                1 if id == layer.role && at == 0 => news.push(News::Close),
+                0 if id == layer.role => {
+                    event.i();
+                    event.i();
+                    layer.next = (event.i(), event.i());
+                }
+                1 if id == layer.role => news.push(News::Dismissed),
+                0 => {
+                    let Some(page) = layer.pages.iter_mut().find(|page| page.id == id) else {
+                        continue;
+                    };
+                    page.is_busy = false;
+                }
+                _ => continue,
+            }
+            return;
+        }
+    }
+
+    fn point(&mut self, code: u16, mut event: Event, news: &mut Vec<News>) {
+        match code {
+            0 => {
+                self.enter = event.u();
+                let surface = event.u();
+                (self.over, self.cursor) = (self.layer_of(surface), None);
+                if let Some(layer) = self.over {
+                    news.push(News::Point(layer, event.fixed(), event.fixed()));
+                }
+            }
+            1 => {
+                event.u();
+                // Ao passar de uma janela nossa para outra, o aviso da nova pode já ter chegado.
+                if self.over == self.layer_of(event.u()) {
+                    self.over = None;
+                    news.push(News::Leave);
+                }
+            }
+            2 => {
+                event.u();
+                if let Some(layer) = self.over {
+                    news.push(News::Point(layer, event.fixed(), event.fixed()));
+                }
+            }
+            3 => {
+                self.serial = event.u();
+                event.u();
+                let button = match event.u() {
+                    0x110 => Button::Left,
+                    0x111 => Button::Right,
+                    0x112 => Button::Middle,
+                    _ => return,
+                };
+                news.push(if event.u() == 1 {
+                    News::Press(button)
+                } else {
+                    News::Release(button)
+                });
+            }
+            4 => {
+                event.u();
+                let is_side = event.u() == 1;
+                // Um passo da roda vale 10 ou 15 pontos, conforme o gerenciador. O número de passos, quando vem, é o que diz a verdade.
+                let far = event.fixed();
+                let lines = self.steps.take().unwrap_or(far / 5.0);
+                news.push(if is_side {
+                    News::Slide(lines)
+                } else {
+                    News::Wheel(lines)
+                });
+            }
+            8 => {
+                event.u();
+                self.steps = Some(event.i() as f32 * 3.0);
+            }
+            _ => {}
+        }
+    }
+
+    fn type_in(&mut self, code: u16, mut event: Event, news: &mut Vec<News>) {
+        match code {
+            0 => {
+                event.u();
+                if let Some(file) = self.wire.files.pop_front() {
+                    news.push(News::Board(Board::File(file, event.u())));
+                }
+            }
+            1 => self.serial = event.u(),
+            2 => news.push(News::Unheard),
+            3 => {
+                self.serial = event.u();
+                event.u();
+                let (key, is_down) = (event.u(), event.u() == 1);
+                news.push(News::Key { key, is_down });
+            }
+            4 => {
+                event.u();
+                let held = [event.u(), event.u(), event.u(), event.u()];
+                news.push(News::Hold(held));
+            }
+            5 => news.push(News::Pace(event.u(), event.u())),
+            _ => {}
+        }
+    }
+
+    fn hear_clips(&mut self, code: u16, mut event: Event) {
+        match code {
+            0 => _ = self.offered.insert(event.u(), Vec::new()),
+            // Algo arrastado por cima da janela. Não aceitamos nada, e a oferta é jogada fora quando sair.
+            1 => {
+                for _ in 0..4 {
+                    event.u();
+                }
+                let id = event.u();
+                self.forget(id);
+            }
+            5 => {
+                let old = std::mem::replace(&mut self.holding, event.u());
+                self.forget(old);
+            }
+            _ => {}
+        }
+    }
+
+    fn forget(&mut self, offer: u32) {
+        if self.offered.remove(&offer).is_some() {
+            self.wire.send(offer, 2, &[]);
+        }
+    }
+
+    /// Alguém está colando o que copiamos, ou copiou outra coisa.
+    fn give(&mut self, code: u16, mut event: Event) {
+        match code {
+            1 => {
+                let form = event.text();
+                let Some(file) = self.wire.files.pop_front() else {
+                    return;
+                };
+                let data = self.clip.data(&form).unwrap_or_default();
+                // Quem cola pode demorar a ler, e a janela não espera por ele.
+                std::thread::spawn(move || _ = File::from(file).write_all(&data));
+            }
+            2 => {
+                self.wire.send(std::mem::take(&mut self.source), 1, &[]);
+                self.clip = Clip::default();
+            }
+            _ => {}
+        }
+    }
+
+    fn pages(&mut self, layer: Layer, is_clear: bool) -> io::Result<Option<usize>> {
+        let surface = &mut self.layers[layer];
+        let (w, h) = surface.dots;
+        let len = (w * h) as usize;
+        let is_same = |page: &Page| page.sheet.len() == len && page.is_clear == is_clear;
+        if !surface.pages.iter().all(is_same) {
+            for page in std::mem::take(&mut surface.pages) {
+                self.wire.send(page.id, 0, &[]);
+            }
+        }
+        if let Some(at) = surface.pages.iter().position(|page| !page.is_busy) {
+            return Ok(Some(at));
+        }
+        // A segunda folha só existe com quem demora a soltar a primeira.
+        if surface.pages.len() == 2 {
+            return Ok(None);
+        }
+        let sheet = Sheet::new(len)?;
+        let args = [Fd(sheet.file.as_raw_fd()), I(len as i32 * 4)];
+        let pool = self.wire.make(self.offers.shm, 0, &args);
+        let kind = u32::from(!is_clear);
+        let args = [I(0), I(w), I(h), I(w * 4), U(kind)];
+        let id = self.wire.make(pool, 0, &args);
+        self.wire.send(pool, 1, &[]);
+        self.wire.flush()?;
+        surface.pages.push(Page {
+            id,
+            sheet,
+            is_busy: false,
+            is_clear,
+        });
+        Ok(Some(surface.pages.len() - 1))
+    }
+}
+
+impl Screen for Wayland {
+    fn fd(&self) -> RawFd {
+        self.wire.fd()
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.wire.flush()
+    }
+
+    fn read(&mut self, news: &mut Vec<News>) -> io::Result<()> {
+        for event in self.wire.read()? {
+            self.handle(event, news)?;
+        }
+        self.wire.flush()
+    }
+
+    fn sheet(
+        &mut self,
+        layer: Layer,
+        size: (i32, i32),
+        is_clear: &mut bool,
+    ) -> io::Result<Option<&mut [u32]>> {
+        let surface = &mut self.layers[layer];
+        if !surface.is_ready || surface.frame != 0 {
+            return Ok(None);
+        }
+        surface.dots = size;
+        let Some(at) = self.pages(layer, *is_clear)? else {
+            return Ok(None);
+        };
+        let surface = &mut self.layers[layer];
+        surface.page = at;
+        Ok(Some(surface.pages[at].sheet.dots()))
+    }
+
+    fn show(&mut self, layer: Layer) -> io::Result<()> {
+        let (wire, surface) = (&mut self.wire, &mut self.layers[layer]);
+        let page = &mut surface.pages[surface.page];
+        page.is_busy = true;
+        if surface.viewport != 0 {
+            let (w, h) = surface.size;
+            wire.send(surface.viewport, 2, &[I(w), I(h)]);
+        }
+        let (w, h) = surface.dots;
+        wire.send(surface.id, 1, &[U(page.id), I(0), I(0)]);
+        wire.send(surface.id, 9, &[I(0), I(0), I(w), I(h)]);
+        surface.frame = wire.make(surface.id, 3, &[]);
+        wire.send(surface.id, 6, &[]);
+        wire.flush()
+    }
+
+    fn title(&mut self, title: &str) {
+        self.wire.send(self.layers[0].role, 2, &[S(title)]);
+    }
+
+    fn cursor(&mut self, cursor: Cursor) {
+        if self.pointer == 0 || self.cursor == Some(cursor) {
+            return;
+        }
+        self.cursor = Some(cursor);
+        if self.shape != 0 {
+            let number = match cursor {
+                Cursor::Arrow => 1,
+                Cursor::Text => 9,
+                Cursor::Column => 30,
+                Cursor::Edge(edges) => match edges {
+                    1 => 19,
+                    2 => 22,
+                    4 => 25,
+                    8 => 18,
+                    5 => 21,
+                    9 => 20,
+                    6 => 24,
+                    _ => 23,
+                },
+            };
+            self.wire.send(self.shape, 1, &[U(self.enter), U(number)]);
+            return;
+        }
+        // Um gerenciador mais antigo não desenha o cursor, e quem não manda um fica sem.
+        let zoom = self.zoom.div_ceil(120).max(1) as i32;
+        let Some(image) = arrow::load(cursor, zoom) else {
+            return;
+        };
+        let offers = &self.offers;
+        let pointer = self.arrow.get_or_insert_default();
+        pointer.show(&mut self.wire, offers.compositor, offers.shm, &image, zoom);
+        let (x, y) = (image.spot.0 / zoom, image.spot.1 / zoom);
+        let args = [U(self.enter), U(pointer.surface), I(x), I(y)];
+        self.wire.send(self.pointer, 0, &args);
+    }
+
+    fn act(&mut self, deed: Deed) {
+        let (seat, serial, window) = (self.offers.seat, self.serial, self.layers[0].role);
+        match deed {
+            Deed::Move => self.wire.send(window, 5, &[U(seat), U(serial)]),
+            Deed::Edge(edges) => {
+                self.wire.send(window, 6, &[U(seat), U(serial), U(edges)]);
+            }
+            Deed::Least => self.wire.send(window, 13, &[]),
+            // Só ele sabe se a janela já está grande, e o pedido certo sai do que ele disse por último.
+            Deed::Most => self.wire.send(window, 9, &[]),
+            Deed::Back => self.wire.send(window, 10, &[]),
+            Deed::Fill => self.wire.send(window, 11, &[U(0)]),
+            Deed::Unfill => self.wire.send(window, 12, &[]),
+            Deed::Menu(x, y) => {
+                let args = [U(seat), U(serial), I(x), I(y)];
+                self.wire.send(window, 4, &args);
+            }
+        }
+    }
+
+    fn open(&mut self, from: Area, side: Side, size: (i32, i32)) {
+        let place = self.wire.make(self.offers.base, 1, &[]);
+        let (w, h) = (size.0.max(1), size.1.max(1));
+        self.wire.send(place, 1, &[I(w), I(h)]);
+        let area = [I(from.x), I(from.y), I(from.w.max(1)), I(from.h.max(1))];
+        self.wire.send(place, 2, &area);
+        // Um menu que não cabe passa para o outro lado e, em último caso, encolhe e rola.
+        const SLIDE_X: u32 = 1;
+        const SLIDE_Y: u32 = 2;
+        const FLIP_X: u32 = 4;
+        const FLIP_Y: u32 = 8;
+        const SHRINK: u32 = 32;
+        let (anchor, gravity, fix) = match side {
+            Side::Below => (6, 8, SLIDE_X | FLIP_Y | SLIDE_Y | SHRINK),
+            Side::BelowRight => (8, 6, SLIDE_X | FLIP_Y | SLIDE_Y | SHRINK),
+            Side::Beside => (7, 8, FLIP_X | SLIDE_Y | SHRINK),
+        };
+        self.wire.send(place, 3, &[U(anchor)]);
+        self.wire.send(place, 4, &[U(gravity)]);
+        self.wire.send(place, 5, &[U(fix)]);
+        let mut surface = self.surface();
+        let parent = self.layers.last().map_or(0, |layer| layer.shell);
+        surface.role = self.wire.make(surface.shell, 2, &[U(parent), U(place)]);
+        self.wire.send(place, 0, &[]);
+        surface.next = (w, h);
+        let args = [U(self.offers.seat), U(self.serial)];
+        self.wire.send(surface.role, 1, &args);
+        self.wire.send(surface.id, 6, &[]);
+        self.layers.push(surface);
+    }
+
+    fn close(&mut self, left: usize) {
+        while self.layers.len() > left + 1 {
+            let surface = self.layers.pop().unwrap();
+            self.drop_surface(surface);
+        }
+    }
+
+    fn copy(&mut self, clip: Clip) {
+        if self.clips == 0 {
+            return;
+        }
+        let source = self.wire.make(self.offers.clips, 0, &[]);
+        for form in clip.forms() {
+            self.wire.send(source, 0, &[S(form)]);
+        }
+        self.wire.send(self.clips, 1, &[U(source), U(self.serial)]);
+        // O de antes recebe o aviso de que perdeu o lugar quando já não é o nosso, e por isso sai aqui.
+        let old = std::mem::replace(&mut self.source, source);
+        if old != 0 {
+            self.wire.send(old, 1, &[]);
+        }
+        self.clip = clip;
+    }
+
+    fn paste(&mut self) {
+        if self.source != 0 {
+            self.post.send(News::Pasted(self.clip.text.clone()));
+            return;
+        }
+        let Some(forms) = self.offered.get(&self.holding) else {
+            return;
+        };
+        let Some(form) = form::TEXTS
+            .iter()
+            .find(|form| forms.iter().any(|f| f == *form))
+        else {
+            return;
+        };
+        let mut ends = [0; 2];
+        // SAFETY: a chamada só preenche os dois números, e cada ponta passa a ter um dono só.
+        let (from, to) = unsafe {
+            if libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+                return;
+            }
+            (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1]))
+        };
+        self.wire
+            .send(self.holding, 1, &[S(form), Fd(to.as_raw_fd())]);
+        if self.wire.flush().is_err() {
+            return;
+        }
+        drop(to);
+        let post = self.post.clone();
+        std::thread::spawn(move || {
+            const MOST: u64 = 1 << 20;
+            let mut raw = Vec::new();
+            if File::from(from).take(MOST).read_to_end(&mut raw).is_ok() {
+                let text = String::from_utf8_lossy(&raw).into_owned();
+                post.send(News::Pasted(text));
+            }
+        });
+    }
+
+    fn is_owner(&self) -> bool {
+        self.source != 0
+    }
+
+    fn vanish(&mut self) {
+        self.close(0);
+        let surface = std::mem::take(&mut self.layers[0]);
+        for id in [&mut self.fraction, &mut self.decoration] {
+            if *id != 0 {
+                self.wire.send(std::mem::take(id), 0, &[]);
+            }
+        }
+        self.drop_surface(surface);
+    }
+}

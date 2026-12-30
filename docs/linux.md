@@ -1,6 +1,6 @@
 # O Snout no Linux
 
-Por enquanto existem o serviço, que mantém o índice em dia, e o `snout-cli`, que busca pelo terminal. A janela e o pacote para instalar ainda não foram feitos. Para escolher como fazer a janela há [dois protótipos medidos](../prototipos/janela-linux/README.md).
+São três programas: o serviço, que mantém o índice em dia, a janela e o `snout-cli`, que busca pelo terminal. O pacote para instalar ainda não foi feito.
 
 ```
 $ snout-cli -path /usr ext:service ssh
@@ -21,6 +21,24 @@ Como no Windows, um aviso só diz para onde olhar, e o que vai para o índice é
 Entram os discos de verdade, os pendrives e a pasta temporária. Ficam de fora o que o sistema inventa, como `/proc`, as pastas de rede, os pacotes do snap e o que já aparece em outro lugar por estar montado duas vezes. `snout-service disks` mostra os que entraram.
 
 O serviço roda como administrador, com três privilégios: entrar em qualquer pasta, não mudar a data de acesso do que lê e receber os avisos do disco. A conversa passa por um soquete em `/run/snout`, que não existe para outra máquina. O índice só o administrador lê.
+
+### A janela
+
+Ela pinta cada ponto e fala direto com o sistema de janelas, como no Windows. As medidas, as cores e os textos são os mesmos, e saem dos mesmos arquivos ([design](design.md)). O que muda é quem fala com o sistema: `src/bin/snout/linux`.
+
+O Linux tem dois sistemas de janelas, o Wayland, dos atuais, e o X11, o de antes. O Snout usa o que estiver no ar. As letras são desenhadas pelo FreeType e o HarfBuzz, que todo Linux com janelas já tem, e o desenho do teclado vem do xkbcommon. Fora isso não há biblioteca nenhuma.
+
+Isso foi decidido com dois protótipos, um com desenho próprio e outro com o GTK 4, a biblioteca de janelas do GNOME, medidos do mesmo jeito:
+
+| | Próprio | GTK 4 |
+|---|---|---|
+| Memória só dele, ao abrir | 0,9 MB | 20 MB |
+| Memória só dele, depois de usar | 1,0 MB | 29 MB |
+| Do comando até a janela aparecer cheia | 12 ms | 88 ms |
+| Da tecla até o resultado desenhado | 9 ms | 25 a 28 ms |
+| Processador para rolar, buscar, filtrar e ordenar | 120 ms | 1.170 ms |
+
+O preço é ter de fazer aqui o que o GTK já traz: menus, copiar e colar, leitor de tela e X11.
 
 ## Medidas
 
