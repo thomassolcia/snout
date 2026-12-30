@@ -40,6 +40,7 @@ mod history;
 mod icons;
 #[cfg(windows)]
 mod image;
+mod keymap;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]

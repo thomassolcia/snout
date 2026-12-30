@@ -2,7 +2,7 @@
 //!
 //! O que não é um comando de menu fica em `App::key`: as setas, o Tab, o Esc e as letras, que dependem de onde o teclado está.
 //!
-//! A pessoa pode trocar a de qualquer comando na tela de `shortcuts`. Só o que ela mudou fica guardado e na memória, e quem não mudou nada só tem a tabela, que já faz parte do programa.
+//! A pessoa pode trocar a de qualquer comando na tela de `shortcuts`. Quem junta o que ela mudou com o que está aqui é o `keymap`.
 
 use super::menu::{
     self,
@@ -12,13 +12,12 @@ use super::tabs::Tabbing;
 use super::zoom::Zoom;
 use crate::actions::Action;
 use crate::cells::Look;
-use crate::lists;
+use crate::keymap::{Keyed, Keymap, Refusal};
 use crate::tastes::Taste;
 use snout::hotkey::HotKey;
 use snout::how::Manner;
 use snout::kind::Kind;
 use snout::text::Text;
-use std::io;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 const NONE: u8 = 0;
@@ -36,7 +35,7 @@ const fn on(marks: u8, key: VIRTUAL_KEY) -> HotKey {
 }
 
 /// Um comando pode ter mais de uma, e a primeira é a que os menus mostram.
-pub const FACTORY: &[(Command, HotKey)] = &[
+const FACTORY: &[(Command, HotKey)] = &[
     (Act(Action::Open), on(NONE, VK_RETURN)),
     (Act(Action::Reveal), on(CTRL, VK_RETURN)),
     (Act(Action::Cut), on(CTRL, VK_X)),
@@ -96,154 +95,35 @@ pub const FACTORY: &[(Command, HotKey)] = &[
     (Tab(Tabbing::Previous), on(CTRL | SHIFT, VK_TAB)),
 ];
 
-/// Pôr e tirar dos favoritos é o mesmo gesto, e por isso a mesma tecla.
-fn main_of(command: Command) -> Command {
-    match command {
-        RemoveFavorite => AddFavorite,
-        other => other,
-    }
-}
+/// As teclas que valem agora na janela do Windows.
+pub type Keys = Keymap<Command>;
 
-const NAME: &str = "Shortcuts";
+impl Keyed for Command {
+    type Key = HotKey;
 
-/// As teclas que valem agora: as de fábrica, com o que a pessoa trocou por cima.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Keys {
-    /// Os comandos em que ela mexeu, cada um com todas as teclas que tem agora. Nenhuma quer dizer que ficou sem.
-    changed: Vec<(Command, Vec<HotKey>)>,
-    /// O que está guardado e esta versão não entende. Quem volta de uma versão mais nova não perde o que escolheu nela.
-    unknown: Vec<String>,
-}
+    const FACTORY: &'static [(Command, HotKey)] = FACTORY;
 
-impl Keys {
-    pub fn load(key: &str) -> io::Result<Self> {
-        let mut keys = Self::default();
-        for line in lists::load(key, NAME)? {
-            match read(&line) {
-                Some((command, all)) => keys.set(command, all),
-                None => keys.unknown.push(line),
-            }
-        }
-        Ok(keys)
-    }
-
-    pub fn save(&self, key: &str) -> io::Result<()> {
-        let changed = self.changed.iter().map(|(command, all)| {
-            let codes: Vec<String> = all.iter().map(|key| key.code().to_string()).collect();
-            format!("{command:?}\t{}", codes.join(","))
-        });
-        let lines: Vec<String> = changed.chain(self.unknown.iter().cloned()).collect();
-        lists::save(key, NAME, &lines)
-    }
-
-    /// Todas as teclas de um comando. A primeira é a que os menus mostram.
-    pub fn of(&self, command: Command) -> Vec<HotKey> {
-        self.each(command).collect()
-    }
-
-    pub fn first(&self, command: Command) -> Option<HotKey> {
-        self.each(command).next()
-    }
-
-    fn each(&self, command: Command) -> impl Iterator<Item = HotKey> {
-        let command = main_of(command);
-        let own = self.own(command);
-        let factory = FACTORY
-            .iter()
-            .filter(move |row| row.0 == command && own.is_none())
-            .map(|row| row.1)
-            // Uma versão nova pode trazer de fábrica uma tecla que a pessoa já deu a outro comando.
-            .filter(|key| !self.is_given(*key));
-        own.into_iter().flatten().copied().chain(factory)
-    }
-
-    fn own(&self, command: Command) -> Option<&Vec<HotKey>> {
-        let mut changed = self.changed.iter();
-        changed.find(|row| row.0 == command).map(|row| &row.1)
-    }
-
-    fn is_given(&self, key: HotKey) -> bool {
-        self.changed.iter().any(|row| row.1.contains(&key))
-    }
-
-    pub fn command_of(&self, key: HotKey) -> Option<Command> {
-        let mut changed = self.changed.iter();
-        if let Some(row) = changed.find(|row| row.1.contains(&key)) {
-            return Some(row.0);
-        }
-        let row = FACTORY.iter().find(|row| row.1 == key)?;
-        self.own(row.0).is_none().then_some(row.0)
-    }
-
-    pub fn is_changed(&self, command: Command) -> bool {
-        self.own(main_of(command)).is_some()
-    }
-
-    pub fn has_changed(&self) -> bool {
-        !self.changed.is_empty()
-    }
-
-    /// O comando passa a ter estas teclas, e só estas.
-    pub fn set(&mut self, command: Command, all: Vec<HotKey>) {
-        let command = main_of(command);
-        self.changed.retain(|row| row.0 != command);
-        if all != factory(command) {
-            self.changed.push((command, all));
+    /// Pôr e tirar dos favoritos é o mesmo gesto, e por isso a mesma tecla.
+    fn main(self) -> Self {
+        match self {
+            RemoveFavorite => AddFavorite,
+            other => other,
         }
     }
 
-    /// O comando passa a ter só esta tecla, que sai de quem a tinha.
-    pub fn give(&mut self, command: Command, key: HotKey) {
-        self.free(key, command);
-        self.set(command, vec![key]);
+    fn named(name: &str) -> Option<Self> {
+        menu::choosable().find(|command| format!("{command:?}") == name)
     }
 
-    /// O comando volta a ter as de fábrica, mesmo as que estavam com outros. Devolve quais eram eles.
-    pub fn restore(&mut self, command: Command) -> Vec<Command> {
-        let command = main_of(command);
-        self.set(command, factory(command));
-        let losers = factory(command).into_iter();
-        losers.filter_map(|key| self.free(key, command)).collect()
+    fn write(key: HotKey) -> String {
+        key.code().to_string()
     }
 
-    /// Tira a tecla de quem a tiver, menos deste.
-    fn free(&mut self, key: HotKey, except: Command) -> Option<Command> {
-        let owner = self.command_of(key)?;
-        if owner == main_of(except) {
-            return None;
-        }
-        let rest = self.each(owner).filter(|other| *other != key).collect();
-        self.set(owner, rest);
-        Some(owner)
+    /// O registro é da pessoa, e pode ter qualquer coisa.
+    fn read(text: &str) -> Option<HotKey> {
+        let key = text.parse().ok().and_then(HotKey::unpack);
+        key.filter(|key| is_free(*key))
     }
-}
-
-fn factory(command: Command) -> Vec<HotKey> {
-    let all = FACTORY.iter().filter(|row| row.0 == command);
-    all.map(|row| row.1).collect()
-}
-
-/// Uma linha guardada: o nome do comando e os números das teclas. O nome é o que ele tem no código, e um teste impede que mude sem ninguém perceber.
-fn read(line: &str) -> Option<(Command, Vec<HotKey>)> {
-    let (name, codes) = line.split_once('\t')?;
-    let command = menu::choosable().find(|command| format!("{command:?}") == name)?;
-    let codes = codes.split(',').filter(|code| !code.is_empty());
-    let keys = codes.map(|code| code.parse().ok().and_then(HotKey::unpack));
-    // O registro é da pessoa, e pode ter qualquer coisa.
-    let keys: Option<Vec<HotKey>> = keys.collect();
-    let keys = keys.filter(|keys| keys.iter().all(|key| is_free(*key)))?;
-    Some((command, keys))
-}
-
-/// Por que uma tecla não pode ser de um comando.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Refusal {
-    /// Sem Ctrl nem Alt, ela serve para escrever.
-    Plain,
-    /// Já tem um uso na janela que não depende da pessoa: as setas, o Tab, colar.
-    Fixed,
-    /// Neste teclado ela escreve isto, porque o AltGr é o mesmo que Ctrl+Alt.
-    Types(String),
 }
 
 /// Se a tecla pode ser de um comando, neste teclado e com estes menus.
@@ -311,7 +191,10 @@ pub fn is_text(key: HotKey, has_marked: bool, is_empty: bool) -> bool {
 mod tests {
     use super::super::menu::is_listed;
     use super::*;
-    use crate::lists::TestKey;
+    use crate::keymap::{factory, read};
+    use crate::lists::{self, TestKey};
+
+    const NAME: &str = "Shortcuts";
 
     const SAVED: &str = "Act(Open); Act(OpenWith); Act(Reveal); Act(Link); Act(Rename); Act(Delete); Act(Erase); \
         Act(Properties); Export; Options; Exit; Act(Cut); Act(Copy); Act(CopyTo); Act(MoveTo); \
@@ -448,7 +331,7 @@ mod tests {
     #[test]
     fn nomes_ja_guardados_continuam_valendo() {
         for name in SAVED.split("; ") {
-            assert!(read(&format!("{name}\t")).is_some(), "{name}");
+            assert!(read::<Command>(&format!("{name}\t")).is_some(), "{name}");
         }
     }
 

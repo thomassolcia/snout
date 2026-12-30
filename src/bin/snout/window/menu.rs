@@ -14,6 +14,7 @@ use crate::cells::Look;
 use crate::favorites::{self, Favorite};
 use crate::format::Units;
 use crate::history;
+use crate::keymap::Place;
 use crate::shell::{self, ShellMenu};
 use crate::start::Start;
 use crate::tastes::{Taste, Tastes};
@@ -477,16 +478,9 @@ pub fn choosable() -> impl Iterator<Item = Command> {
     })
 }
 
-/// Um comando com o nome dele e o caminho até lá pelos menus, sem as marcas do teclado.
-pub struct Place {
-    pub command: Command,
-    pub name: String,
-    pub path: String,
-}
-
 /// Todos os que podem ter uma tecla, na ordem dos menus.
-pub fn places(t: &Text) -> Vec<Place> {
-    fn walk(t: &Text, entries: &[Entry], path: &str, all: &mut Vec<Place>) {
+pub fn places(t: &Text) -> Vec<Place<Command>> {
+    fn walk(t: &Text, entries: &[Entry], path: &str, all: &mut Vec<Place<Command>>) {
         for entry in entries {
             match entry {
                 Line => {}
