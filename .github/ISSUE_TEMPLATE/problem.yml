@@ -1,0 +1,31 @@
+name: Problem
+description: Something doesn't work as it should. English or Portuguese.
+body:
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The version of Windows, or the distribution, the desktop and whether it is Wayland or X11.
+      placeholder: Windows 11 25H2, or Ubuntu 26.04 with GNOME on Wayland
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Snout version
+      description: It is in Help > About Snout.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you typed or did, what you expected and what came instead. A picture helps.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log of the service
+      description: "`C:\\Program Files\\Snout\\data\\service.log` on Windows, `journalctl -u snout` on Linux. It may have names of your files, so read it before pasting."
+      render: text
