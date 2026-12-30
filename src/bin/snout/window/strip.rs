@@ -2,7 +2,8 @@
 //!
 //! É o controle de abas do Windows, para um leitor de tela dizer quantas são e qual está na frente. O desenho é todo nosso, feito no lugar do dele e não por cima, e o mouse também, porque o dele não sabe fechar uma aba.
 
-use super::{App, client_area, menu, repaint, send, unpacked};
+use super::{App, client_area, repaint, send, unpacked};
+use crate::shelf::{Tabbing, name, share};
 use snout::design::*;
 use snout::fold::to_utf16;
 use snout::paint::{self, Ink};
@@ -55,11 +56,6 @@ pub struct Strip {
     tip: RefCell<Vec<u16>>,
 }
 
-/// A largura de cada aba para todas caberem.
-fn share(room: i32, count: usize, most: i32) -> i32 {
-    (room / count.max(1) as i32).min(most).max(1)
-}
-
 /// Diz ao controle o tamanho das abas, que é por onde ele sabe em qual delas o mouse e o leitor de tela estão.
 fn fit(window: HWND, wide: i32, tall: i32) {
     send(window, TCM_SETMINTABWIDTH, 0, 1);
@@ -81,14 +77,6 @@ fn close_area(tab: &RECT, tight: i32) -> RECT {
 /// Se numa aba desta largura o botão de fechar ainda deixa lugar para o nome.
 fn has_close(tab: &RECT) -> bool {
     tab.right - tab.left >= (tab.bottom - tab.top) * 2
-}
-
-/// O nome de uma aba: a busca ou, sem ela, o filtro.
-fn name(search: &str, kind: Option<snout::kind::Kind>) -> String {
-    match search.trim() {
-        "" => plain(text().filters[menu::filter_place(kind)]),
-        search => search.to_owned(),
-    }
 }
 
 impl App {
@@ -200,7 +188,7 @@ impl App {
                 )
             };
             let window = child(WC_TABCONTROLW, text().tabs_title, TABS, STRIP);
-            let title = plain(text().tabs[super::tabs::Tabbing::New as usize]);
+            let title = plain(text().tabs[Tabbing::New as usize]);
             let plus = child(w!("BUTTON"), &title, BS_PUSHBUTTON as u32, PLUS);
             if window.is_null() || plus.is_null() {
                 DestroyWindow(window);
@@ -503,7 +491,6 @@ unsafe extern "system" fn procedure(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snout::kind::Kind;
 
     const TAB: RECT = RECT {
         left: 100,
@@ -511,17 +498,6 @@ mod tests {
         right: 296,
         bottom: 30,
     };
-
-    #[test]
-    fn abas_encolhem_para_caber() {
-        assert_eq!(share(1000, 2, 200), 200);
-        assert_eq!(share(1000, 5, 200), 200);
-        assert_eq!(share(1000, 8, 200), 125);
-        assert_eq!(share(0, 3, 200), 1);
-        for count in 1..=20 {
-            assert!(share(500, count, 200) * count as i32 <= 500);
-        }
-    }
 
     /// O desenho é nosso e o lugar das abas é do controle. Se os dois não combinarem, a dica e o leitor de tela falam de uma aba e o olho vê outra.
     #[test]
@@ -588,13 +564,5 @@ mod tests {
         );
         assert!(has_close(&TAB));
         assert!(!has_close(&RECT { right: 155, ..TAB }));
-    }
-
-    #[test]
-    fn aba_tem_o_nome_da_busca_ou_do_filtro() {
-        assert_eq!(name(" foto praia ", Some(Kind::Picture)), "foto praia");
-        assert_eq!(name("", None), plain(text().filters[0]));
-        let picture = plain(text().filters[menu::filter_place(Some(Kind::Picture))]);
-        assert_eq!(name("  ", Some(Kind::Picture)), picture);
     }
 }

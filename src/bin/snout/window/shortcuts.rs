@@ -503,9 +503,9 @@ impl Screen for Board<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::form::Ruler;
-    use super::super::tabs::Tabbing;
     use super::*;
     use crate::keymap::Refusal;
+    use crate::shelf::Tabbing;
     use snout::text::BOTH;
 
     /// O que sobra para escrever numa linha da lista, sem o contorno, as folgas e a barra de rolagem.

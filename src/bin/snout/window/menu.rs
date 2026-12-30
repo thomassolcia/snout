@@ -5,7 +5,6 @@
 use super::choice::Trouble;
 use super::keys::Keys;
 use super::popup::{self, Mark, Piece, Sheet};
-use super::tabs::Tabbing;
 use super::typing::{Typing, WRITING};
 use super::zoom::Zoom;
 use super::{App, Column, send};
@@ -15,6 +14,7 @@ use crate::favorites::{self, Favorite};
 use crate::format::Units;
 use crate::history;
 use crate::keymap::Place;
+use crate::shelf::Tabbing;
 use crate::shell::{self, ShellMenu};
 use crate::start::Start;
 use crate::tastes::{Taste, Tastes};

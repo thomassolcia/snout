@@ -53,6 +53,7 @@ mod preview;
 mod reader;
 #[cfg(windows)]
 mod settings;
+mod shelf;
 #[cfg(windows)]
 mod shell;
 mod sift;

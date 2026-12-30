@@ -8,11 +8,11 @@ use super::menu::{
     self,
     Command::{self, *},
 };
-use super::tabs::Tabbing;
 use super::zoom::Zoom;
 use crate::actions::Action;
 use crate::cells::Look;
 use crate::keymap::{Keyed, Keymap, Refusal};
+use crate::shelf::Tabbing;
 use crate::tastes::Taste;
 use snout::hotkey::HotKey;
 use snout::how::Manner;
