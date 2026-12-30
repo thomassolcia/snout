@@ -11,12 +11,19 @@ use crate::journal::{
     RENAME_OLD_NAME,
 };
 use crate::mft::fake;
+#[cfg(windows)]
+use crate::protocol::{Ask, MAX_REPLY, Reply, Request, Search, read_message, write_message};
 use crate::scan::Scanner;
 use crate::search::{Order, Query};
+use crate::server::{Engine, Source};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering as Atomic};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as Atomic};
+use std::sync::{Arc, Mutex};
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 
 const ROOT: u32 = 5;
 /// Pasta interna do NTFS para onde vai o que foi apagado com alguém ainda usando.
@@ -722,5 +729,349 @@ fn indice_truncado_ou_adulterado_e_recusado() {
     assert!(Catalog::open(&path).is_err(), "aceitou outra versão");
     std::fs::write(&path, &good).unwrap();
     assert!(Catalog::open(&path).is_ok());
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Discos simulados no lugar dos de verdade, como o serviço os enxerga.
+#[derive(Clone)]
+struct Disks {
+    disks: Arc<Mutex<Vec<Disk>>>,
+    /// Quantas leituras completas já foram pedidas.
+    scans: Arc<AtomicU32>,
+    /// O diário perdeu alguma coisa.
+    lost: Arc<AtomicBool>,
+    broken: Arc<AtomicBool>,
+}
+
+impl Disks {
+    fn new(seed: u64) -> Self {
+        Self {
+            disks: Arc::new(Mutex::new(vec![
+                Disk::new("C:", seed),
+                Disk::new("D:", seed + 1000),
+            ])),
+            scans: Arc::default(),
+            lost: Arc::default(),
+            broken: Arc::default(),
+        }
+    }
+
+    fn change(&self, steps: usize) {
+        for disk in self.disks.lock().unwrap().iter_mut() {
+            (0..steps).for_each(|_| disk.step());
+        }
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let mut rows: Vec<Row> = self
+            .disks
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(Disk::rows)
+            .collect();
+        rows.sort();
+        rows
+    }
+}
+
+impl Source for Disks {
+    fn scan(&mut self, index: &Path) -> io::Result<()> {
+        self.scans.fetch_add(1, Atomic::Relaxed);
+        if self.broken.load(Atomic::Relaxed) {
+            return Err(io::Error::other("disco com defeito"));
+        }
+        let mut builder = Builder::default();
+        for (volume, disk) in self.disks.lock().unwrap().iter_mut().enumerate() {
+            disk.scan(&mut builder, volume as u8);
+            disk.journal.clear();
+        }
+        self.lost.store(false, Atomic::Relaxed);
+        builder.finish(index)
+    }
+
+    fn follow(&mut self, catalog: &mut Catalog) -> io::Result<bool> {
+        if self.broken.load(Atomic::Relaxed) {
+            return Err(io::Error::other("disco com defeito"));
+        }
+        if self.lost.load(Atomic::Relaxed) {
+            return Ok(false);
+        }
+        for (volume, disk) in self.disks.lock().unwrap().iter_mut().enumerate() {
+            let batch = std::mem::take(&mut disk.journal);
+            catalog.apply(volume as u8, &batch, |r| Ok(disk.state(r)))?;
+        }
+        Ok(true)
+    }
+}
+
+/// Uma janela ligada ao serviço por um canal de verdade.
+#[cfg(windows)]
+struct Window(std::fs::File);
+
+#[cfg(windows)]
+impl Window {
+    fn ask(&mut self, ask: Ask, first: u32, count: u32) -> Reply {
+        let request = Request { ask, first, count };
+        write_message(&mut self.0, &request.encode()).unwrap();
+        let raw = read_message(&mut self.0, MAX_REPLY).unwrap().unwrap();
+        Reply::decode(&raw).unwrap()
+    }
+
+    fn search(&mut self, text: &str, order: Order, descending: bool) -> Vec<Row> {
+        let search = Search {
+            text: text.into(),
+            order,
+            descending,
+        };
+        self.all(Ask::Search(search))
+    }
+
+    /// Junta a lista inteira em pedaços pequenos, como quem rola a tela.
+    fn all(&mut self, ask: Ask) -> Vec<Row> {
+        let mut out = Vec::new();
+        let mut reply = self.ask(ask, 0, 7);
+        loop {
+            let Reply::Results { total, first, rows } = reply else {
+                panic!("esperava resultados e veio {reply:?}");
+            };
+            assert_eq!(first as usize, out.len());
+            out.extend(rows.iter().map(|r| {
+                let path = String::from_utf8(r.path()).unwrap();
+                let path = path.trim_end_matches('\\').to_owned();
+                (path, r.is_dir, r.size, r.modified)
+            }));
+            if out.len() == total as usize {
+                return out;
+            }
+            assert!(!rows.is_empty());
+            reply = self.ask(Ask::Rows, out.len() as u32, 7);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -> Window)) {
+    let disks = Disks::new(seed);
+    let path = temp_index();
+    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let engine: &'static Engine<Disks> =
+        Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
+    let mut listener = crate::pipe::Listener::new(&name).unwrap();
+    std::thread::spawn(move || {
+        while let Ok(mut stream) = listener.accept() {
+            std::thread::spawn(move || engine.serve(&mut stream));
+        }
+    });
+    test(engine, &disks, &|| {
+        Window(crate::pipe::connect(&name).unwrap())
+    });
+    engine.stop();
+    engine.run();
+    std::fs::remove_file(path).ok();
+}
+
+#[cfg(windows)]
+#[test]
+fn janela_ve_o_disco_pelo_servico() {
+    with_service(77, |engine, disks, open| {
+        let mut window = open();
+        assert_eq!(window.ask(Ask::Refresh, 0, 7), Reply::Busy);
+        engine.tick();
+
+        let mut found = window.all(Ask::Refresh);
+        found.sort();
+        assert_eq!(found, disks.rows());
+        assert_eq!(window.ask(Ask::Refresh, 0, 7), Reply::Same);
+
+        for order in [Order::Name, Order::Path, Order::Size, Order::Modified] {
+            let up = window.search("a", order, false);
+            let mut down = window.search("a", order, true);
+            down.reverse();
+            assert_eq!(up, down, "ordem {order:?}");
+            assert!(up.len() > 7, "a busca precisa passar de uma página");
+        }
+
+        // Uma janela não mexe na busca da outra.
+        let mut other = open();
+        let only_c = other.search("c:", Order::Name, false);
+        assert!(only_c.iter().all(|r| r.0.starts_with("C:")));
+        let mine = window.all(Ask::Rows);
+        assert!(mine.iter().any(|r| r.0.starts_with("D:")));
+
+        window.search("", Order::Name, false);
+        for _ in 0..30 {
+            disks.change(10);
+            let mut found = window.search("", Order::Name, false);
+            found.sort();
+            assert_eq!(found, disks.rows());
+        }
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn mudanca_no_disco_chega_a_janela_parada() {
+    with_service(78, |engine, disks, open| {
+        engine.tick();
+        let mut window = open();
+        window.search("", Order::Size, true);
+        disks.change(40);
+        // A primeira resposta pode ser "nada mudou" se vier logo depois da busca, que descansa um pouco antes de se repetir.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while window.ask(Ask::Refresh, 0, 7) == Reply::Same {
+            assert!(Instant::now() < deadline, "a mudança nunca chegou");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut found = window.all(Ask::Rows);
+        found.sort();
+        assert_eq!(found, disks.rows());
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn servico_se_recupera_sozinho() {
+    with_service(79, |engine, disks, open| {
+        engine.tick();
+        let mut window = open();
+        let before = window.search("", Order::Name, false).len();
+
+        // Disco com defeito passageiro: a lista antiga continua servindo.
+        disks.broken.store(true, Atomic::Relaxed);
+        assert_eq!(window.search("", Order::Name, false).len(), before);
+        engine.tick();
+        assert_eq!(disks.scans.load(Atomic::Relaxed), 1);
+        disks.broken.store(false, Atomic::Relaxed);
+
+        // O diário já descartou parte do que faltava: só uma leitura completa resolve, e a janela é avisada enquanto isso.
+        disks.change(50);
+        disks.lost.store(true, Atomic::Relaxed);
+        assert_eq!(window.ask(Ask::Rows, 0, 7), Reply::Busy);
+        engine.tick();
+        assert_eq!(disks.scans.load(Atomic::Relaxed), 2);
+        let mut found = window.all(Ask::Rows);
+        found.sort();
+        assert_eq!(found, disks.rows());
+    });
+}
+
+#[test]
+fn servico_reaproveita_o_indice_ao_religar() {
+    let disks = Disks::new(80);
+    let path = temp_index();
+    let start = || Engine::new(path.clone(), disks.clone(), |_| {});
+    let first = start();
+    first.tick();
+    disks.change(50);
+    first.tick();
+    first.stop();
+    first.run();
+    drop(first);
+    assert!(Catalog::open(&path).unwrap().view().items == disks.rows().len());
+
+    start().tick();
+    assert_eq!(disks.scans.load(Atomic::Relaxed), 1, "releu tudo à toa");
+
+    std::fs::write(&path, b"estragado").unwrap();
+    start().tick();
+    assert_eq!(disks.scans.load(Atomic::Relaxed), 2);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Uma janela aberta pergunta várias vezes por segundo se o índice já está pronto. Com o disco falhando, isso não pode virar uma leitura completa atrás da outra.
+#[test]
+fn leitura_que_falha_nao_se_repete_sem_parar() {
+    let disks = Disks::new(81);
+    disks.broken.store(true, Atomic::Relaxed);
+    let path = temp_index();
+    let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+    (0..20).for_each(|_| engine.tick());
+    assert_eq!(disks.scans.load(Atomic::Relaxed), 1);
+    assert!(!path.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn janela_aguenta_o_servico_cair_e_voltar() {
+    use crate::client::{Client, Status, View};
+    use crate::pipe::Listener;
+
+    /// Espera a tela chegar ao estado pedido, contando com os avisos da thread do cliente.
+    fn wait(client: &Client, what: &str, is_ready: impl Fn(&View) -> bool) -> Arc<View> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let view = client.view();
+            if is_ready(&view) {
+                return view;
+            }
+            assert!(Instant::now() < deadline, "não chegou a {what}: {view:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    let disks = Disks::new(82);
+    let path = temp_index();
+    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+    let notices = Arc::new(AtomicU32::new(0));
+    let count = notices.clone();
+    let client = Client::start(name.clone(), move || {
+        count.fetch_add(1, Atomic::Relaxed);
+    });
+    wait(&client, "fora do ar", |v| v.status == Status::Offline);
+
+    let mut listener = Listener::new(&name).unwrap();
+    std::thread::scope(|s| {
+        // O serviço cai depois de três pedidos e volta em seguida, com a janela ainda aberta.
+        let engine = &engine;
+        s.spawn(move || {
+            engine.tick();
+            let mut stream = listener.accept().unwrap();
+            for _ in 0..3 {
+                let Some(raw) = read_message(&mut stream, MAX_REPLY).unwrap() else {
+                    break;
+                };
+                assert!(Request::decode(&raw).is_some());
+                write_message(&mut stream, &Reply::Busy.encode()).unwrap();
+            }
+            drop(stream);
+            let mut stream = listener.accept().unwrap();
+            _ = engine.serve(&mut stream);
+        });
+        wait(&client, "ocupado", |v| v.status == Status::Busy);
+        let serial = client.search(Search {
+            text: "a".into(),
+            order: Order::Name,
+            descending: false,
+        });
+        let view = wait(&client, "resultado", |v| {
+            v.status == Status::Ready && v.serial == serial
+        });
+        let wanted = disks.rows().into_iter().filter(|r| {
+            let name = folded(split(&r.0).1.as_bytes());
+            name.contains(&b'a')
+        });
+        assert_eq!(view.total as usize, wanted.count());
+
+        // Digitar depressa: só a última busca interessa.
+        let mut last = 0;
+        for text in ["r", "re", "rel", ""] {
+            last = client.search(Search {
+                text: text.into(),
+                ..Default::default()
+            });
+        }
+        let view = wait(&client, "última busca", |v| v.serial == last);
+        assert_eq!(view.total as usize, disks.rows().len());
+
+        // A janela parada fica sabendo do que mudou no disco.
+        disks.change(60);
+        let total = disks.rows().len();
+        assert_ne!(view.total as usize, total);
+        wait(&client, "lista nova", |v| v.total as usize == total);
+        assert!(notices.load(Atomic::Relaxed) >= 4);
+        drop(client);
+    });
     std::fs::remove_file(path).unwrap();
 }

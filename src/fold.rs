@@ -177,6 +177,25 @@ pub fn utf16le_into(raw: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+/// O caminho de volta, para entregar um nome ao Windows exatamente como ele está no disco. Não acrescenta o zero do fim.
+pub fn to_utf16(raw: &[u8]) -> Vec<u16> {
+    let mut out = Vec::with_capacity(raw.len() + 1);
+    let mut i = 0;
+    while i < raw.len() {
+        let (code, len) = decode(raw, i);
+        i += len;
+        match code {
+            0..0x10000 => out.push(code as u16),
+            0x10000..0x110000 => {
+                let rest = code - 0x10000;
+                out.extend([0xD800 | (rest >> 10) as u16, 0xDC00 | (rest & 0x3FF) as u16]);
+            }
+            _ => out.push(0xFFFD),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,8 +258,26 @@ mod tests {
     }
 
     #[test]
+    fn utf16_volta_igual_ao_do_disco() {
+        for text in ["", "a.txt", "ação 日本 🎉"] {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            assert_eq!(to_utf16(text.as_bytes()), units);
+        }
+        let mut lone = Vec::new();
+        utf16le_into(&[0x61, 0, 0x3C, 0xD8, 0x62, 0], &mut lone);
+        assert_eq!(to_utf16(&lone), [0x61, 0xD83C, 0x62]);
+    }
+
+    #[test]
     fn bytes_invalidos_nao_travam() {
-        for raw in [&[0xFFu8][..], &[0xE2, 0x82], &[0xC3], &[0x80, 0x80]] {
+        for raw in [
+            &[0xFFu8][..],
+            &[0xE2, 0x82],
+            &[0xC3],
+            &[0x80, 0x80],
+            &[0xF7, 0xBF, 0xBF, 0xBF],
+        ] {
+            to_utf16(raw);
             folded(raw);
             assert_eq!(cmp_names(raw, raw), Ordering::Equal);
         }
