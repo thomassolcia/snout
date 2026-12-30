@@ -216,10 +216,24 @@ impl Place {
 
     /// Espera o serviço chegar ao que o disco tem agora.
     fn agree(&self, context: &str) {
+        self.agree_except(context, &[]);
+    }
+
+    /// O mesmo, sem olhar para os nomes em `left_out`.
+    fn agree_except(&self, context: &str, left_out: &[&str]) {
+        let left_out: Vec<_> = left_out.iter().map(|name| self.at(name)).collect();
+        let seen = |mut all: Seen| {
+            all.retain(|path, _| {
+                !left_out
+                    .iter()
+                    .any(|out| out.as_os_str().as_bytes() == path)
+            });
+            all
+        };
         let deadline = Instant::now() + Duration::from_secs(20);
-        let real = self.real();
+        let real = seen(self.real());
         loop {
-            let told = self.told();
+            let told = seen(self.told());
             if told == real {
                 return;
             }
@@ -347,8 +361,13 @@ fn servico_de_verdade_acompanha_o_disco() {
     fs::write(place.at("depois/dentro/2.txt"), "dois").unwrap();
     place.agree("pasta com outro nome");
     fs::hard_link(place.at("novo.txt"), place.at("depois/copia.txt")).unwrap();
-    fs::write(place.at("depois/copia.txt"), "muda nos dois nomes").unwrap();
     place.agree("dois nomes do mesmo arquivo");
+    fs::write(place.at("depois/copia.txt"), "muda nos dois nomes").unwrap();
+    // O sistema só fala do nome por onde o arquivo mudou. O outro espera alguém mexer nele, ou o serviço comparar tudo de novo.
+    place.agree_except("arquivo que mudou por um dos nomes", &["novo.txt"]);
+    let mode = fs::metadata(place.at("novo.txt")).unwrap().permissions();
+    fs::set_permissions(place.at("novo.txt"), mode).unwrap();
+    place.agree("alguém mexeu no outro nome");
     fs::write(place.at(".rascunho"), "salvo por cima").unwrap();
     fs::rename(place.at(".rascunho"), place.at("novo.txt")).unwrap();
     place.agree("arquivo salvo por cima");

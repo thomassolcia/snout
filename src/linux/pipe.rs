@@ -123,6 +123,8 @@ mod tests {
             Listener::new(&name).is_err(),
             "dois serviços no mesmo canal"
         );
+        // O segundo entrou no canal para saber se havia alguém nele, e foi embora.
+        drop(listener.accept().unwrap());
         let mut windows = [connect(&name).unwrap(), connect(&name).unwrap()];
         for (at, window) in windows.iter_mut().enumerate() {
             let mut stream = listener.accept().unwrap();
