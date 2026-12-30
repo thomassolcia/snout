@@ -91,7 +91,7 @@ mod windows {
             walk.builder.finish(index)
         }
 
-        fn follow(&mut self, _: &mut Catalog) -> io::Result<bool> {
+        fn follow(&mut self, _: &mut Catalog, _: bool) -> io::Result<bool> {
             Ok(true)
         }
     }

@@ -11,12 +11,15 @@ pub mod client;
 pub mod com;
 #[cfg(windows)]
 pub mod design;
+#[cfg(windows)]
+pub mod disks;
 pub mod fold;
 #[cfg(windows)]
 pub mod hotkey;
 pub mod index;
 pub mod journal;
 pub mod kind;
+pub mod listing;
 pub mod map;
 #[cfg(windows)]
 pub mod memory;

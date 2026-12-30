@@ -8,6 +8,7 @@ use crate::calendar::{Calendar, Habits};
 use crate::catalog::{Catalog, Recent};
 use crate::fold::{cmp_names, fold_into, folded, folded_with_places};
 use crate::kind::{Kind, extension};
+use crate::listing::parts;
 use crate::pattern::Pattern;
 use crate::terms::{self, Same, What};
 use memchr::memmem::Finder;
@@ -28,6 +29,8 @@ pub struct Query {
     unclear: Option<String>,
     /// Pastas que não aparecem no resultado, nem o que há dentro delas.
     without: Vec<String>,
+    /// Pastas que quem busca nem pode saber que existem, na numeração do catálogo.
+    hidden: Vec<usize>,
 }
 
 /// Arquivo, pasta ou os dois, um bit para cada.
@@ -224,16 +227,21 @@ const KNOWN: u64 = 1 << 61;
 /// Bits livres para as outras partes. Um caminho com mais níveis que isso não é encontrado por termo tão longo.
 const MAX_PARTS: usize = 60;
 
+/// O termo começa por um servidor, como `\\nas\fotos`.
+fn is_far(term: &str) -> bool {
+    term.starts_with(r"\\")
+}
+
 impl PathTerm {
     fn new(term: &str) -> Self {
         let is_whole = Pattern::is_in(term);
         // `\src\*` é o mesmo que `src\*`, porque a primeira parte já precisa ser uma pasta inteira.
-        let term = if is_whole {
+        let term = if is_whole && !is_far(term) {
             term.trim_start_matches('\\')
         } else {
             term
         };
-        let parts: Vec<&str> = term.split('\\').collect();
+        let parts: Vec<&str> = parts(term).collect();
         let ends_open = parts.len() > 1 && parts.last().is_some_and(|last| last.is_empty());
         let whole = is_whole.then(|| {
             let any = |part: &&str| Pattern::new(if part.is_empty() { "*" } else { part });
@@ -273,9 +281,13 @@ impl PathTerm {
             let hits = Finder::new(&term).find_iter(path).collect::<Vec<_>>();
             return hits.into_iter().map(|at| at..at + term.len()).collect();
         };
+        // As duas barras de um servidor fazem parte do nome dele.
+        let far = if path.starts_with(br"\\") { 2 } else { 0 };
+        let first = path[far..].iter().position(|b| *b == b'\\');
+        let (first, rest) = path.split_at(first.map_or(path.len(), |at| far + at));
         let mut start = 0;
-        let names: Vec<(usize, &[u8])> = path
-            .split(|b| *b == b'\\')
+        let names: Vec<(usize, &[u8])> = std::iter::once(first)
+            .chain(rest.split(|b| *b == b'\\').skip(1))
             .map(|name| {
                 let this = (start, name);
                 start += name.len() + 1;
@@ -377,6 +389,11 @@ impl Query {
     /// Deixa de fora as pastas nestes caminhos. O que não existir não muda nada.
     pub fn without(mut self, folders: &[String]) -> Self {
         self.without = folders.to_vec();
+        self
+    }
+
+    pub(crate) fn hiding(mut self, folders: Vec<usize>) -> Self {
+        self.hidden = folders;
         self
     }
 
@@ -749,7 +766,7 @@ impl Catalog {
         for (word, removed) in words.iter_mut().zip(&self.removed) {
             *word &= !removed;
         }
-        let out = self.outside(&query.without);
+        let out = self.outside(query);
         self.leave_out(&out, &mut words);
         for (i, is_in) in recent.iter_mut().enumerate() {
             let is_out =
@@ -978,9 +995,11 @@ impl Catalog {
             by_both: by_both.done(),
         }
     }
-    /// As pastas nestes caminhos e tudo o que há dentro delas.
-    fn outside(&self, folders: &[String]) -> Covered {
-        let found = self.folders_at(folders);
+
+    /// As pastas que ficam fora desta busca e tudo o que há dentro delas.
+    fn outside(&self, query: &Query) -> Covered {
+        let mut found = self.folders_at(&query.without);
+        found.extend(&query.hidden);
         if found.is_empty() {
             return Covered(None);
         }
@@ -1385,6 +1404,16 @@ mod tests {
         assert_eq!(marked("c: main", folder, name), "C: | main");
         assert_eq!(marked(r"snout\ rs", folder, name), r"Snout\ | rs");
         assert_eq!(marked("c:", "", "C:"), " | C:");
+        let folder = r"\\nas\Fotos\Praia";
+        assert_eq!(marked(r"\\nas\fotos", folder, "a.jpg"), r"\\nas\Fotos | ");
+        assert_eq!(
+            marked(r"\\nas\fotos\*\*.jpg", folder, "a.jpg"),
+            r"\\nas+Fotos | .jpg"
+        );
+        assert_eq!(
+            marked(r"fotos\praia\a", folder, "a.jpg"),
+            r"Fotos\Praia | a"
+        );
     }
 
     #[test]

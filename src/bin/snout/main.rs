@@ -21,6 +21,8 @@ mod image;
 #[cfg(windows)]
 mod lists;
 #[cfg(windows)]
+mod network;
+#[cfg(windows)]
 mod pdf;
 #[cfg(windows)]
 mod picker;

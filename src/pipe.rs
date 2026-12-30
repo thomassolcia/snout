@@ -1,5 +1,7 @@
 //! O canal entre a janela e o serviço: um pipe com nome, que só existe dentro desta máquina.
 
+use crate::build::hash;
+use crate::server::Caller;
 use std::fs::File;
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
@@ -12,14 +14,19 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
-use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Security::{
+    GetLengthSid, GetTokenInformation, PSECURITY_DESCRIPTOR, RevertToSelf, SECURITY_ATTRIBUTES,
+    TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_WRITE_DATA, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
 };
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
+    PIPE_WAIT,
 };
+use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 
 /// Quem está usando o computador pode conversar, mas não criar outra ponta do canal: com isso um programa comum se passaria pelo serviço. Só o sistema, administradores e quem abriu o canal podem.
 const ACCESS: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12008b;;;IU)";
@@ -131,6 +138,49 @@ fn create(name: &[u16], access: &Access, flags: u32) -> io::Result<File> {
     Ok(File::from(unsafe { OwnedHandle::from_raw_handle(handle) }))
 }
 
+impl Caller for File {
+    /// O número sai da conta do Windows com que a janela foi aberta, e quem o diz é o próprio Windows, não ela.
+    fn owner(&self) -> Option<u64> {
+        let mut token = std::ptr::null_mut();
+        // SAFETY: o identificador é válido. Entre as duas chamadas esta thread se passa pela outra ponta, só para o Windows dizer quem ela é.
+        let ok = unsafe {
+            if ImpersonateNamedPipeClient(self.as_raw_handle()) == 0 {
+                return None;
+            }
+            let ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token);
+            // Continuar no lugar de outra pessoa seria pior do que parar.
+            if RevertToSelf() == 0 {
+                std::process::abort();
+            }
+            ok
+        };
+        if ok == 0 {
+            return None;
+        }
+        // SAFETY: o identificador acabou de ser criado e ninguém mais é dono dele.
+        let token = unsafe { OwnedHandle::from_raw_handle(token) };
+        // Cabe a maior conta que existe, de 68 bytes, depois da estrutura.
+        let mut out = [0u64; 16];
+        let mut len = 0;
+        // SAFETY: o tamanho informado é o do buffer, que tem o alinhamento da estrutura. O ponteiro que ela traz aponta para dentro dele.
+        unsafe {
+            let ok = GetTokenInformation(
+                token.as_raw_handle(),
+                TokenUser,
+                out.as_mut_ptr().cast(),
+                size_of_val(&out) as u32,
+                &mut len,
+            );
+            if ok == 0 {
+                return None;
+            }
+            let sid = (*out.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+            let sid = std::slice::from_raw_parts(sid.cast::<u8>(), GetLengthSid(sid) as usize);
+            Some(hash(sid))
+        }
+    }
+}
+
 /// Entra no canal pelo lado da janela.
 pub fn connect(name: &str) -> io::Result<File> {
     let mut tries = 0;
@@ -171,6 +221,11 @@ mod tests {
                     let mut stream = listener.accept().unwrap();
                     std::thread::spawn(move || {
                         let mut byte = [0];
+                        stream.read_exact(&mut byte).unwrap();
+                        // As duas são da mesma pessoa, e perguntar não muda a conversa.
+                        assert!(stream.owner().is_some());
+                        assert_eq!(stream.owner(), stream.owner());
+                        stream.write_all(&[byte[0] + 1]).unwrap();
                         while stream.read(&mut byte).unwrap() == 1 {
                             stream.write_all(&[byte[0] + 1]).unwrap();
                         }

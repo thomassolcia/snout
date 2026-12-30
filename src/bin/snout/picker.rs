@@ -39,10 +39,14 @@ pub const LINKED: u32 = WM_APP + 5;
 /// A exportação terminou. A mensagem leva quantos itens foram e, depois, se deu certo.
 pub const EXPORTED: u32 = WM_APP + 6;
 
+/// Um arquivo mudou de lugar ou de nome, ou sumiu, por ordem da janela. Onde não há diário, só relendo dá para ver.
+pub const CHANGED: u32 = WM_APP + 8;
+
 /// Para que o processo é aberto.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Purpose {
-    LeaveOut,
+    /// Só devolve a pasta, para a tela de opções.
+    Folder,
     Copy,
     Move,
     /// Não pergunta nada: a pasta é a área de trabalho.
@@ -54,7 +58,7 @@ pub enum Purpose {
 impl Purpose {
     /// Na ordem em que são declarados, que é o número de cada um na linha de comando.
     const ALL: [Self; 5] = [
-        Self::LeaveOut,
+        Self::Folder,
         Self::Copy,
         Self::Move,
         Self::Link,
@@ -92,7 +96,7 @@ impl Request {
 
     fn question(&self, t: &Text) -> Question {
         let (title, button, memory) = match self.purpose {
-            Purpose::LeaveOut | Purpose::Link => return Question::default(),
+            Purpose::Folder | Purpose::Link => return Question::default(),
             Purpose::Copy => (t.copy_into, Some(t.copy_here), DESTINATIONS),
             Purpose::Move => (t.move_into, Some(t.move_here), DESTINATIONS),
             Purpose::Export => (t.export_title, None, LISTS),
@@ -131,7 +135,7 @@ fn unpack(bytes: &[u8]) -> Vec<Vec<u16>> {
 pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
     let request = Request::read(words).ok_or(io::ErrorKind::InvalidInput)?;
     let mut bytes = Vec::new();
-    if request.purpose != Purpose::LeaveOut {
+    if request.purpose != Purpose::Folder {
         io::stdin().read_to_end(&mut bytes)?;
     }
     shell::start();
@@ -143,7 +147,7 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
     let question = request.question(text());
     let folder = shell::pick(request.owner, &question)?.ok_or_else(gave_up)?;
     let is_move = match request.purpose {
-        Purpose::LeaveOut => return answer(request.reply, &folder),
+        Purpose::Folder => return answer(request.reply, &folder),
         Purpose::Export => {
             let list = List::unpack(&bytes).ok_or(io::ErrorKind::InvalidInput)?;
             answer(request.reply, &folder)?;
@@ -175,6 +179,8 @@ pub fn ask(words: impl Iterator<Item = String>) -> io::Result<()> {
             unsafe { MessageBeep(MB_ICONWARNING) };
         }
     }
+    // SAFETY: a chamada só manda um aviso, que uma janela que já fechou não recebe.
+    unsafe { PostMessageW(request.reply, CHANGED, 0, 0) };
     Ok(())
 }
 
@@ -312,7 +318,7 @@ mod tests {
             assert!(title(Purpose::Move, 7).contains(&format!("7 {}", t.items)));
             assert_ne!(title(Purpose::Copy, 7), title(Purpose::Move, 7));
             assert!(title(Purpose::Export, 7).contains(&format!("7 {}", t.items)));
-            assert!(request(Purpose::LeaveOut, 0).question(t).title.is_none());
+            assert!(request(Purpose::Folder, 0).question(t).title.is_none());
             // Só a exportação pergunta por um arquivo, e o nome sugerido já traz a extensão.
             assert!(request(Purpose::Copy, 1).question(t).file.is_none());
             let file = request(Purpose::Export, 1).question(t).file.unwrap();

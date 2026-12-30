@@ -1,25 +1,21 @@
 //! Acesso direto a um volume NTFS. Precisa de administrador, porque passa por cima das permissões de cada arquivo.
 
 use crate::build::Builder;
-use crate::catalog::{Catalog, State};
+use crate::catalog::State;
 use crate::index::VolumeInfo;
 use crate::journal::{Change, changes};
 use crate::mft::{List, Record, Run, data_runs, listed_records};
-use crate::pipe::wide;
 use crate::scan::Scanner;
-use crate::server::Source;
 use std::fs::File;
 use std::io;
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
-use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     ERROR_HANDLE_EOF, ERROR_INVALID_PARAMETER, ERROR_JOURNAL_NOT_ACTIVE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_NO_BUFFERING, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW,
-    GetLogicalDrives, GetVolumeInformationW,
+    FILE_FLAG_NO_BUFFERING, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
@@ -35,9 +31,6 @@ const OVERLAP: i64 = 8 << 20;
 /// Tamanho do diário criado em um volume que ainda não tem, e quanto ele cresce de cada vez. O Windows usa o mesmo no disco do sistema.
 const JOURNAL_SIZE: u64 = 32 << 20;
 const JOURNAL_STEP: u64 = 8 << 20;
-/// De quanto em quanto tempo procurar discos que apareceram ou sumiram.
-const LOOK_AROUND: Duration = Duration::from_secs(30);
-const DRIVE_FIXED: u32 = 3;
 
 pub struct Volume {
     file: File,
@@ -248,7 +241,7 @@ impl Volume {
     }
 
     /// Liga o diário se o volume ainda não tiver um.
-    fn ensure_journal(&self) -> io::Result<()> {
+    pub fn ensure_journal(&self) -> io::Result<()> {
         match self.journal() {
             Err(e) if e.raw_os_error() == Some(ERROR_JOURNAL_NOT_ACTIVE as i32) => {
                 let ask = CREATE_USN_JOURNAL_DATA {
@@ -321,114 +314,6 @@ pub fn index_volumes(path: &Path, letters: &[char]) -> io::Result<()> {
     builder.finish(path)
 }
 
-fn is_fixed_ntfs(letter: char) -> bool {
-    let root = wide(&format!("{letter}:\\"));
-    let mut system = [0u16; 16];
-    // SAFETY: o caminho termina em zero, e o tamanho informado é o do buffer. O resto não interessa e vai nulo.
-    unsafe {
-        GetDriveTypeW(root.as_ptr()) == DRIVE_FIXED
-            && GetVolumeInformationW(
-                root.as_ptr(),
-                std::ptr::null_mut(),
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                system.as_mut_ptr(),
-                system.len() as u32,
-            ) != 0
-            && system.starts_with(&wide("NTFS"))
-    }
-}
-
-/// Letras dos discos fixos em NTFS.
-pub fn fixed_ntfs() -> Vec<char> {
-    // SAFETY: a chamada não recebe nada.
-    let mask = unsafe { GetLogicalDrives() };
-    ('A'..='Z')
-        .enumerate()
-        .filter(|(i, letter)| mask >> i & 1 == 1 && is_fixed_ntfs(*letter))
-        .map(|(_, letter)| letter)
-        .collect()
-}
-
-/// Os discos desta máquina.
-///
-/// Cada volume é aberto só na hora de consultar. Um HD externo costuma se apresentar como disco fixo, e com o volume aberto o tempo todo o Windows não deixaria removê-lo com segurança.
-pub struct Disks {
-    seen: Vec<char>,
-    /// Os que deram para ler. Um volume bloqueado pelo BitLocker, por exemplo, fica de fora até ser aberto.
-    used: Vec<char>,
-    looked: Instant,
-}
-
-impl Default for Disks {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Disks {
-    pub fn new() -> Self {
-        let seen = fixed_ntfs();
-        Self {
-            used: seen.clone(),
-            seen,
-            looked: Instant::now(),
-        }
-    }
-
-    fn changed(&mut self) -> bool {
-        self.looked = Instant::now();
-        fixed_ntfs() != self.seen
-    }
-}
-
-impl Source for Disks {
-    fn scan(&mut self, index: &Path) -> io::Result<()> {
-        *self = Self::new();
-        let mut problem = io::Error::other("no fixed NTFS disk");
-        self.used.retain(|letter| {
-            let ready = Volume::open(*letter).and_then(|disk| disk.ensure_journal());
-            match ready {
-                Ok(()) => true,
-                Err(e) => {
-                    problem = io::Error::new(e.kind(), format!("{letter}: {e}"));
-                    false
-                }
-            }
-        });
-        if self.used.is_empty() {
-            return Err(problem);
-        }
-        index_volumes(index, &self.used)
-    }
-
-    fn follow(&mut self, catalog: &mut Catalog) -> io::Result<bool> {
-        if self.looked.elapsed() > LOOK_AROUND && self.changed() {
-            return Ok(false);
-        }
-        let indexed = catalog
-            .volumes()
-            .iter()
-            .filter_map(|v| char::from_u32(v.letter));
-        if !indexed.eq(self.used.iter().copied()) {
-            return Ok(false);
-        }
-        // Um disco com problema não impede os outros de seguir em dia.
-        let mut problem = None;
-        for (i, letter) in self.used.clone().into_iter().enumerate() {
-            match Volume::open(letter).and_then(|disk| catalog.follow(i, &disk)) {
-                Ok(true) => {}
-                Ok(false) => return Ok(false),
-                Err(_) if self.changed() => return Ok(false),
-                Err(e) => problem = Some(io::Error::new(e.kind(), format!("{letter}: {e}"))),
-            }
-        }
-        problem.map_or(Ok(true), Err)
-    }
-}
-
 fn bytes_mut(words: &mut [u64]) -> &mut [u8] {
     // SAFETY: qualquer `u64` é formado por bytes válidos.
     unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast(), size_of_val(words)) }
@@ -453,19 +338,5 @@ fn control(file: &File, code: u32, input: &[u8], output: &mut [u8]) -> io::Resul
         Err(io::Error::last_os_error())
     } else {
         Ok(returned as usize)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reconhece_o_disco_do_sistema() {
-        let system = std::env::var("SystemDrive").unwrap();
-        let letters = fixed_ntfs();
-        assert!(letters.contains(&system.chars().next().unwrap()));
-        assert!(letters.is_sorted());
-        assert!(!is_fixed_ntfs('?'));
     }
 }

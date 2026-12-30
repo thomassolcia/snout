@@ -1,5 +1,6 @@
 //! O que dá para fazer com um item achado: abrir, mostrar na pasta, copiar, renomear, excluir, criar atalho.
 
+use crate::picker::CHANGED;
 use crate::shell::{self, Bin};
 use snout::fold::to_utf16;
 use snout::pipe::wide;
@@ -22,6 +23,7 @@ use windows_sys::Win32::UI::Shell::{
     CFSTR_PREFERREDDROPEFFECT, DROPFILES, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
     SHELLEXECUTEINFOW, ShellExecuteExW,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, SW_SHOWNORMAL};
 use windows_sys::core::{PCWSTR, w};
 
@@ -188,9 +190,13 @@ pub fn rename(row: &Row, name: &str, window: HWND) {
 fn change(window: HWND, work: impl FnOnce(HWND) -> io::Result<()> + Send + 'static) {
     let window = window as isize;
     in_background(move || {
-        if work(window as HWND).is_err() {
-            // SAFETY: a chamada só toca um som.
-            unsafe { MessageBeep(MB_ICONWARNING) };
+        let result = work(window as HWND);
+        // SAFETY: as chamadas só tocam um som ou mandam um aviso, que uma janela que já fechou não recebe.
+        unsafe {
+            if result.is_err() {
+                MessageBeep(MB_ICONWARNING);
+            }
+            PostMessageW(window as HWND, CHANGED, 0, 0);
         }
     });
 }

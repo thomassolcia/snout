@@ -2,11 +2,15 @@
 //!
 //! De onde vêm os itens é detalhe de [`Source`]. No serviço são os discos de verdade; nos testes, os simulados.
 
+use crate::build::hash;
 use crate::calendar::{self, Calendar, Day};
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, Fresh};
 use crate::chosen::{Chosen, MAX_RANGES, Selection};
+use crate::index::VolumeInfo;
+use crate::listing::{LARGEST, Listing};
 use crate::protocol::{
-    Ask, MAX_REQUEST, MAX_ROWS, Reply, Request, Results, Row, Search, read_message, write_message,
+    Ask, MAX_REQUEST, MAX_ROWS, MAX_SHARED, Reply, Request, Results, Row, Search, read_message,
+    write_message,
 };
 use crate::search::{Hits, Order, Query};
 use std::collections::HashMap;
@@ -14,7 +18,7 @@ use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Acima disso as mudanças em memória pesam mais que o custo de gravar um índice novo.
@@ -30,13 +34,69 @@ const SCAN_REST: Duration = Duration::from_secs(10);
 const MAX_CLIENTS: usize = 32;
 /// Uma busca só é refeita sozinha depois de passar este múltiplo do tempo que ela custou.
 const REST: u32 = 20;
+/// O mesmo para a leitura de um disco sem diário, quando se sabe que alguma coisa mudou nele.
+const SHORT_REST: u32 = 5;
+const LEAST_REST: Duration = Duration::from_secs(1);
+/// Descanso das pastas de rede, em que cada leitura ocupa também o servidor.
+pub const SHARED_REST: Duration = Duration::from_secs(45);
+/// Quanto um disco que chegou ou saiu espera por quem está com vários itens escolhidos. É o caso de quem escolhe os arquivos e só então encaixa o pendrive que vai recebê-los.
+const CHOICE_PATIENCE: Duration = Duration::from_secs(120);
 
 pub trait Source: Send {
     /// Lê tudo e grava um índice novo.
     fn scan(&mut self, index: &Path) -> io::Result<()>;
 
-    /// Traz o catálogo até agora. `false` se só uma leitura completa resolver.
-    fn follow(&mut self, catalog: &mut Catalog) -> io::Result<bool>;
+    /// Traz o catálogo até agora. `false` se só uma leitura completa resolver. Com `is_watched` há uma janela esperando a resposta: um disco sem diário só é relido para quem vai ver.
+    fn follow(&mut self, catalog: &mut Catalog, is_watched: bool) -> io::Result<bool>;
+
+    /// Os discos que chegaram ou saíram desde a última vez.
+    fn turn(&mut self, _: &Catalog) -> Option<Turn> {
+        None
+    }
+
+    /// A janela acabou de mexer num arquivo.
+    fn hurry(&mut self) {}
+}
+
+/// Uma troca de volumes no catálogo.
+#[derive(Default)]
+pub struct Turn {
+    /// Os que não existem mais e o que `new` substitui.
+    pub gone: Vec<usize>,
+    pub new: Option<Fresh>,
+}
+
+/// A última leitura inteira de quem não tem diário.
+#[derive(Clone, Copy)]
+pub struct Reading {
+    at: Instant,
+    cost: Duration,
+}
+
+impl Reading {
+    /// Uma que acabou agora.
+    pub fn done(cost: Duration) -> Self {
+        Self {
+            at: Instant::now(),
+            cost,
+        }
+    }
+
+    /// Se já é hora de outra. A que demora descansa mais, e a que tem motivo descansa menos.
+    pub fn is_old(&self, rest: Duration, has_reason: bool) -> bool {
+        let rest = if has_reason {
+            LEAST_REST.max(self.cost * SHORT_REST)
+        } else {
+            rest.max(self.cost * REST)
+        };
+        self.at.elapsed() > rest
+    }
+}
+
+/// Quem está do outro lado do canal.
+pub trait Caller: Read + Write {
+    /// Um número só desta pessoa, ou nada se não der para saber. Só pode ser perguntado depois da primeira mensagem.
+    fn owner(&self) -> Option<u64>;
 }
 
 struct State<S> {
@@ -48,6 +108,12 @@ struct State<S> {
     merge_at: usize,
     failed: Option<Instant>,
     complaint: String,
+    /// Quando cada pasta de rede foi lida, por dono e pasta.
+    shared: HashMap<(u64, u64), Reading>,
+    /// Desde quando há vários itens escolhidos em alguma janela.
+    choosing_since: Option<Instant>,
+    /// Uma troca de volumes que não deu para gravar.
+    stuck: Option<Instant>,
 }
 
 pub struct Engine<S> {
@@ -63,22 +129,55 @@ pub struct Engine<S> {
     wake: Condvar,
     /// Houve busca desde a última vez que a memória que sobrou foi devolvida.
     has_searched: AtomicBool,
+    /// Há uma lista de pasta de rede chegando. Só cabe uma de cada vez, porque ela fica inteira na memória.
+    receiving: Arc<AtomicBool>,
     log: fn(&str),
 }
 
 impl<S: Source> State<S> {
     /// Deixa o catálogo em dia. Sem catálogo no fim, falta uma leitura completa.
-    fn follow(&mut self, log: fn(&str)) {
+    fn follow(&mut self, engine: &Engine<S>, is_watched: bool) {
         let (Some(catalog), Some(source)) = (&mut self.catalog, &mut self.source) else {
             return;
         };
-        match source.follow(catalog) {
+        match source.follow(catalog, is_watched) {
             Ok(true) => self.complaint.clear(),
-            Ok(false) => self.catalog = None,
-            Err(e) => self.complain(log, format!("could not follow the disks: {e}")),
+            Ok(false) => return self.catalog = None,
+            Err(e) => self.complain(engine.log, format!("could not follow the disks: {e}")),
+        }
+        if engine.choosing.load(Ordering::Relaxed) == 0 {
+            self.choosing_since = None;
+        } else if self
+            .choosing_since
+            .get_or_insert_with(Instant::now)
+            .elapsed()
+            < CHOICE_PATIENCE
+        {
+            return;
+        }
+        if self.stuck.is_some_and(|at| at.elapsed() < SCAN_REST) {
+            return;
+        }
+        let (Some(catalog), Some(source)) = (&self.catalog, &mut self.source) else {
+            return;
+        };
+        if let Some(turn) = source.turn(catalog) {
+            self.turn(turn, engine);
         }
     }
 
+    /// Tira e põe volumes sem reler os que ficam.
+    fn turn(&mut self, turn: Turn, engine: &Engine<S>) {
+        let is_done = self.rewrite(engine, |catalog, path| {
+            let all = 0..catalog.volumes().len();
+            let kept: Vec<usize> = all.filter(|v| !turn.gone.contains(v)).collect();
+            let new = turn.new.as_ref().and_then(Fresh::catalog);
+            catalog.join(&kept, new, path)
+        });
+        self.stuck = (!is_done).then(Instant::now);
+        // O índice inteiro passou pela memória.
+        engine.has_searched.store(true, Ordering::Relaxed);
+    }
     /// Um disco com problema falha a cada tentativa, e repetir a mesma linha só enche o registro.
     fn complain(&mut self, log: fn(&str), text: String) {
         if self.complaint != text {
@@ -87,23 +186,36 @@ impl<S: Source> State<S> {
         }
     }
 
-    fn merge(&mut self, path: &Path, log: fn(&str)) {
+    fn merge(&mut self, engine: &Engine<S>) {
+        if !self.rewrite(engine, Catalog::merge) {
+            // O que faltar volta pelo diário. Só não vale insistir logo em seguida.
+            self.merge_at = self.merge_at.saturating_mul(2);
+        }
+    }
+
+    /// Troca o índice por outro feito a partir dele. Se não der, o anterior continua inteiro.
+    fn rewrite(
+        &mut self,
+        engine: &Engine<S>,
+        with: impl FnOnce(Catalog, &Path) -> io::Result<Catalog>,
+    ) -> bool {
         let Some(catalog) = self.catalog.take() else {
-            return;
+            return false;
         };
         self.epoch += 1;
-        self.catalog = match catalog.merge(path) {
-            Ok(catalog) => Some(catalog),
-            Err(e) => {
-                // O índice anterior continua inteiro, e o que faltar volta pelo diário. Só não vale insistir logo em seguida.
-                log(&format!("could not write the index: {e}"));
-                self.merge_at = self.merge_at.saturating_mul(2);
-                Catalog::open(path).ok()
+        match with(catalog, &engine.path) {
+            Ok(catalog) => {
+                self.catalog = Some(catalog);
+                true
             }
-        };
+            Err(e) => {
+                (engine.log)(&format!("could not write the index: {e}"));
+                self.catalog = Catalog::open(&engine.path).ok();
+                false
+            }
+        }
     }
 }
-
 impl<S: Source> Engine<S> {
     /// Aproveita o índice de `path` se ele existir e servir.
     pub fn new(path: PathBuf, source: S, log: fn(&str)) -> Self {
@@ -119,6 +231,9 @@ impl<S: Source> Engine<S> {
                 merge_at: MERGE_AT,
                 failed: None,
                 complaint: String::new(),
+                shared: HashMap::new(),
+                choosing_since: None,
+                stuck: None,
             }),
             path,
             clients: AtomicUsize::new(0),
@@ -126,6 +241,7 @@ impl<S: Source> Engine<S> {
             hurry: Mutex::new(false),
             wake: Condvar::new(),
             has_searched: AtomicBool::new(false),
+            receiving: Arc::default(),
             log,
         }
     }
@@ -147,14 +263,14 @@ impl<S: Source> Engine<S> {
     /// Um passo da manutenção: acompanha os discos, lê tudo de novo se for preciso e grava o índice quando há muita mudança em memória.
     pub fn tick(&self) {
         let mut state = self.lock();
-        state.follow(self.log);
+        state.follow(self, false);
         if let Some(catalog) = &state.catalog {
             let patience = match self.choosing.load(Ordering::Relaxed) {
                 0 => 1,
                 _ => WAIT_FOR_CHOICE,
             };
             if catalog.pending() > state.merge_at.saturating_mul(patience) {
-                state.merge(&self.path, self.log);
+                state.merge(self);
             }
             return;
         }
@@ -211,7 +327,7 @@ impl<S: Source> Engine<S> {
         // O que mudou desde a última gravação voltaria pelo diário, mas gravar agora deixa a próxima partida mais rápida.
         let mut state = self.lock();
         if state.catalog.as_ref().is_some_and(|c| c.pending() > 0) {
-            state.merge(&self.path, self.log);
+            state.merge(self);
         }
     }
 
@@ -234,7 +350,7 @@ impl<S: Source> Engine<S> {
     }
 
     /// Atende uma janela até ela fechar.
-    pub fn serve(&self, stream: &mut (impl Read + Write)) -> io::Result<()> {
+    pub fn serve(&self, stream: &mut impl Caller) -> io::Result<()> {
         let before = self.clients.fetch_add(1, Ordering::Relaxed);
         let result = if before < MAX_CLIENTS {
             self.converse(stream)
@@ -247,8 +363,9 @@ impl<S: Source> Engine<S> {
         result
     }
 
-    fn converse(&self, stream: &mut (impl Read + Write)) -> io::Result<()> {
+    fn converse(&self, stream: &mut impl Caller) -> io::Result<()> {
         let mut session = Session::default();
+        let mut is_known = false;
         let result = loop {
             let raw = match read_message(stream, MAX_REQUEST) {
                 Ok(Some(raw)) => raw,
@@ -259,6 +376,10 @@ impl<S: Source> Engine<S> {
                 let what = io::ErrorKind::InvalidData;
                 break Err(io::Error::new(what, "invalid request"));
             };
+            if !is_known {
+                session.owner = stream.owner();
+                is_known = true;
+            }
             let reply = session.answer(self, request).encode();
             if let Err(e) = write_message(stream, &reply) {
                 break Err(e);
@@ -266,6 +387,99 @@ impl<S: Source> Engine<S> {
         };
         session.choose(self, Selection::default());
         result
+    }
+
+    /// Acerta as pastas de rede de uma pessoa e diz quais já está na hora de ler.
+    fn share(&self, owner: u64, folders: &[String], is_hurried: bool) -> Reply {
+        let mut state = self.lock();
+        if let Some(source) = state.source.as_mut().filter(|_| is_hurried) {
+            source.hurry();
+        }
+        state.follow(self, true);
+        let folders: Vec<u64> = folders.iter().map(|folder| folder_code(folder)).collect();
+        let Some(catalog) = &state.catalog else {
+            self.hurry();
+            return Reply::Busy;
+        };
+        let here: Vec<Option<u64>> = shared_by(catalog, owner).collect();
+        let is_gone = |folder: &Option<u64>| folder.is_some_and(|f| !folders.contains(&f));
+        let gone: Vec<usize> = (0..here.len()).filter(|at| is_gone(&here[*at])).collect();
+        if !gone.is_empty() {
+            state.turn(Turn { gone, new: None }, self);
+        }
+        let is_due = |folder: &u64| {
+            let read = state.shared.get(&(owner, *folder));
+            !here.contains(&Some(*folder))
+                || read.is_none_or(|read| read.is_old(SHARED_REST, is_hurried))
+        };
+        Reply::Due(folders.iter().map(is_due).collect())
+    }
+
+    /// Põe no índice a lista de uma pasta de rede.
+    fn receive(&self, owner: u64, folder: u64, listing: Listing, cost: Duration) -> Reply {
+        let mut state = self.lock();
+        let Some(catalog) = &mut state.catalog else {
+            return Reply::Busy;
+        };
+        let here: Vec<Option<u64>> = shared_by(catalog, owner).collect();
+        if let Some(at) = here.iter().position(|here| *here == Some(folder)) {
+            catalog.refresh(at as u8, &listing);
+        } else if here.iter().flatten().count() >= MAX_SHARED {
+            return Reply::Gone;
+        } else {
+            // A montagem não precisa segurar as buscas.
+            drop(state);
+            let path = self.path.with_extension("share");
+            let new = match Fresh::of(&listing, path, VolumeInfo::shared(owner, folder)) {
+                Ok(new) => Some(new),
+                Err(e) => {
+                    (self.log)(&format!("could not write the list of a folder: {e}"));
+                    return Reply::Gone;
+                }
+            };
+            state = self.lock();
+            if state.catalog.is_none() {
+                return Reply::Busy;
+            }
+            let gone = Vec::new();
+            state.turn(Turn { gone, new }, self);
+        }
+        state.shared.insert((owner, folder), Reading::done(cost));
+        self.has_searched.store(true, Ordering::Relaxed);
+        Reply::Done
+    }
+}
+
+/// O número de uma pasta de rede. As maiúsculas não importam no caminho.
+fn folder_code(folder: &str) -> u64 {
+    hash(folder.to_lowercase().as_bytes())
+}
+
+/// Para cada volume, a pasta de rede que ele é, se for desta pessoa.
+fn shared_by(catalog: &Catalog, owner: u64) -> impl Iterator<Item = Option<u64>> {
+    let volumes = catalog.volumes().iter();
+    volumes.map(move |v| v.sharing().filter(|s| s.0 == owner).map(|s| s.1))
+}
+
+/// Uma lista chegando aos pedaços. Enquanto ela existe, nenhuma outra começa.
+struct Parcel {
+    bytes: Vec<u8>,
+    receiving: Arc<AtomicBool>,
+}
+
+impl Parcel {
+    fn start(receiving: &Arc<AtomicBool>) -> Option<Self> {
+        let is_free = !receiving.swap(true, Ordering::AcqRel);
+        is_free.then(|| Self {
+            bytes: Vec::new(),
+            receiving: receiving.clone(),
+        })
+    }
+}
+
+impl Drop for Parcel {
+    fn drop(&mut self) {
+        self.receiving.store(false, Ordering::Release);
     }
 }
 
@@ -417,6 +631,9 @@ struct Session {
     older: Option<Found>,
     /// O que está escolhido, nas posições de `found`.
     selection: Selection,
+    /// Quem está perguntando.
+    owner: Option<u64>,
+    parcel: Option<Parcel>,
 }
 
 impl Session {
@@ -437,13 +654,62 @@ impl Session {
     }
 
     fn answer<S: Source>(&mut self, engine: &Engine<S>, request: Request) -> Reply {
+        match (request.ask, self.owner) {
+            (Ask::Shared { .. } | Ask::Share { .. }, None) => Reply::Gone,
+            (
+                Ask::Shared {
+                    folders,
+                    is_hurried,
+                },
+                Some(owner),
+            ) => engine.share(owner, &folders, is_hurried),
+            (
+                Ask::Share {
+                    folder,
+                    bytes,
+                    is_first,
+                    is_last,
+                    cost,
+                },
+                Some(owner),
+            ) => {
+                if is_first {
+                    self.parcel = None;
+                    self.parcel = Parcel::start(&engine.receiving);
+                    if self.parcel.is_none() {
+                        return Reply::Busy;
+                    }
+                }
+                let Some(mut parcel) = self.parcel.take() else {
+                    return Reply::Gone;
+                };
+                if parcel.bytes.len() + bytes.len() > LARGEST * 2 {
+                    return Reply::Gone;
+                }
+                parcel.bytes.extend(bytes);
+                if !is_last {
+                    self.parcel = Some(parcel);
+                    return Reply::Done;
+                }
+                let bytes = std::mem::take(&mut parcel.bytes);
+                let cost = Duration::from_millis(cost.into());
+                Listing::from_bytes(bytes).map_or(Reply::Gone, |listing| {
+                    engine.receive(owner, folder_code(&folder), listing, cost)
+                })
+            }
+            (ask, _) => self.show(engine, Request { ask, ..request }),
+        }
+    }
+
+    /// Responde a um pedido sobre a lista que está na tela.
+    fn show<S: Source>(&mut self, engine: &Engine<S>, request: Request) -> Reply {
         let descending = self.search.descending;
         let first = request.first as usize;
         let count = request.count.min(MAX_ROWS) as usize;
         let range = first..first.saturating_add(count);
 
         let mut state = engine.lock();
-        state.follow(engine.log);
+        state.follow(engine, true);
         let epoch = state.epoch;
         for list in [&mut self.found, &mut self.older] {
             if state.catalog.is_none() || list.as_ref().is_some_and(|f| f.epoch != epoch) {
@@ -479,6 +745,7 @@ impl Session {
                 let items = found.take(catalog, &chosen, range, descending);
                 return Reply::Taken(items.into_iter().map(|i| row(catalog, i)).collect());
             }
+            Ask::Shared { .. } | Ask::Share { .. } => return Reply::Gone,
         }
 
         let is_current = self
@@ -567,12 +834,20 @@ impl Session {
         })
     }
 
+    /// As pastas de rede das outras pessoas. Quem as leu foram elas, com a permissão delas.
+    fn not_mine(&self, catalog: &Catalog) -> Vec<usize> {
+        let volumes = catalog.volumes().iter();
+        let others = volumes.filter(|v| v.sharing().is_some_and(|s| Some(s.0) != self.owner));
+        others.map(|v| v.root as usize).collect()
+    }
+
     fn run(&self, catalog: &Catalog, epoch: u64, number: u64) -> Found {
         let start = Instant::now();
         let calendar = Calendar::now(self.search.habits);
         let query = Query::read(&self.search.text, &calendar)
             .only(self.search.kind)
-            .without(&self.search.without);
+            .without(&self.search.without)
+            .hiding(self.not_mine(catalog));
         let hits = catalog.search(&query);
         let space = catalog.space(&hits);
         let list = match self.search.order {
