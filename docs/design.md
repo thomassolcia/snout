@@ -2,7 +2,9 @@
 
 O Snout desenha a própria janela, então nada impede que cada tela saia com uma margem, um canto e um tom diferentes. Foi o que começou a acontecer quando as telas passaram de uma para cinco. Este documento diz como as coisas devem parecer e por quê. Os números moram em [`src/design.rs`](../src/design.rs) e as cores em [`src/theme.rs`](../src/theme.rs), e um teste recusa medida ou cor escrita direto em qualquer arquivo que desenhe.
 
-As regras valem para a janela principal, os menus, a ajuda, Opções, Organizar favoritos, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
+O tema é o do Windows ou o que a pessoa escolher em Opções, e vale para o Snout inteiro, com os menus e as barras de rolagem que o Windows desenha. O alto contraste passa na frente da escolha.
+
+As regras valem para a janela principal, os menus, a ajuda, Opções, Organizar favoritos, Atalhos de teclado, os avisos e o instalador. O desenho de cada parte também é um só, o `Brush` de [`src/paint.rs`](../src/paint.rs), para uma tela não ficar com um botão um pouco diferente do da outra. Arquivo novo que desenhe entra na lista do teste (`FOLLOWERS`). A exceção é o submenu "Mais opções do Windows", explicada mais abaixo.
 
 ## Uma cor só chama atenção
 
@@ -19,6 +21,7 @@ O grifo do trecho encontrado é o caso mais delicado, porque se repete em todas 
 | `text`, `muted` | `#ECE9E3`, `#A59F94` | `#26231E`, `#6B6458` | o que se lê primeiro, e o resto |
 | `line` | `#38352F` | `#E2DCCF` | contornos e divisões |
 | `accent` | `#F2B33D` | `#B57808` | foco e escolha |
+| `stripe` | `#22201D` | `#F7F4EC` | uma linha da lista sim, outra não, para quem liga as linhas alternadas |
 | `hover` | `#282622` | `#F5F0E6` | sob o mouse, no meio do caminho entre o fundo e o escolhido |
 | `chosen` | `#35322C` | `#EEE5D3` | escolhido, botão aceso, ou a linha apontada num menu |
 | `mark`, `on_mark` | `#4D3D1E`, `#FFD98C` | `#FFE7B8`, `#5E3D00` | trecho encontrado |
@@ -45,19 +48,39 @@ Os espaços andam de quatro em quatro, em pixels de uma tela a 100%.
 | `FIELD` | 38 | campo de busca |
 | `BUTTON`, `BUTTON_WIDTH` | 34, 112 | botão com texto, e a altura do campo ao lado dele |
 | `PANE`, `PANE_LEAST` | 320, 200 | largura do painel ao lado da lista, a de quem nunca mexeu nela e a menor |
-| `LIST_LEAST` | 320 | o que o painel tem de deixar para a lista |
+| `TREE_WIDE`, `TREE_LEAST` | 240, 160 | o mesmo para o painel de pastas, do outro lado |
+| `INDENT` | 18 | de um nível de pastas para o seguinte |
+| `LIST_LEAST` | 320 | o que os dois painéis têm de deixar para a lista |
+| `PARTS_WIDE` | 168 | a lista das partes em Opções |
+| `TAB_WIDE` | 200 | uma aba, enquanto houver lugar para todas |
+| `HINTS_WIDE` | 440 | a lista das buscas sugeridas |
+| `SHORTCUTS_WIDE`, `COMMAND_WIDE` | 720, 260 | a tela dos atalhos, e nela a coluna dos nomes |
 | `PANE_ICON` | 96 | o ícone no painel, quando não há o que mostrar |
 | `HEAD`, `TITLE`, `LINE` | 36, 28, 24 | título de um aviso, título de uma parte da tela, linha de texto |
 
-A linha da lista tem 28 porque a janela serve para ver muitos resultados de uma vez. Deixá-la mais alta ficaria mais bonito numa foto e pior no uso.
+A linha da lista tem 28 porque a janela serve para ver muitos resultados de uma vez. Deixá-la mais alta ficaria mais bonito numa foto e pior no uso. Quem precisa de letra maior aumenta a da lista, com Ctrl e a roda do mouse, e aí a linha cresce na mesma proporção e nunca fica menor que o ícone. O campo, os filtros, os menus e o rodapé não mudam com ela.
+
+As linhas alternadas têm o mesmo canto e a mesma folga da linha escolhida, para o mouse e a escolha só trocarem a cor do que já está ali. O tom fica entre o fundo e o `hover`, e por isso é bem fraco. No alto contraste não há um tom sobrando, e as linhas ficam iguais.
+
+A barra de filtros, a de menus e o rodapé podem ser escondidos, e a lista fica com o lugar deles. O que some tem outro caminho: o Alt mostra os menus enquanto estiverem em uso, e o rodapé volta sozinho enquanto houver um aviso nele. Na tela cheia não há barra de menus, porque sem a moldura da janela o Windows a desenha clara em qualquer tema. O Alt abre ali os mesmos menus embaixo do campo, num só.
 
 Numa tela, cada parte começa onde a de cima acaba: as posições são somas dessas medidas, e a altura da janela é o que sobra da conta. Mudar uma medida move o resto junto.
 
 O fundo `field` é só do que recebe texto. Listas e botões ficam sobre o fundo da janela, com um contorno em volta, e por isso o mouse em cima deles aparece com o mesmo tom em toda parte.
 
+Opções é dividida em partes, com a lista delas à esquerda (`PARTS_WIDE`), porque tudo numa folha só não caberia num monitor pequeno. Uma opção nova entra na parte do assunto dela, num bloco com título: caixas de marcar, uma por linha, para o que se liga e desliga, e bolinhas lado a lado para uma escolha entre até quatro coisas. Tudo o que está ali também está num menu, e um teste confere.
+
+O que não cabe num bloco ganha uma tela própria, que Opções abre por um botão ao lado de uma linha que diz o que há nela. É o caso dos atalhos de teclado: a lista em cima, com um campo para procurar, e embaixo o que se muda no comando escolhido. Na lista, a tecla que a pessoa escolheu fica na cor do texto, e a de fábrica, apagada, para se ver de relance o que mudou.
+
+O campo que recebe uma combinação de teclas parece um de texto, mas é um botão por dentro (`press.rs`). Enter, Tab e Esc sozinhos continuam andando pela tela, senão quem só usa o teclado não sairia dele. Uma escolha que tira a tecla de outro comando não abre um aviso: a linha de baixo diz de quem ela é, e apertar de novo confirma.
+
 As telas mais altas são a de Opções e a ajuda, e elas precisam caber num monitor de 1080 linhas a 150%, já sem a barra de tarefas e o título. A de Opções recusa compilar se passar disso, e na ajuda, que muda de altura com os exemplos, quem confere é um teste. Uma tela abre no meio da janela do Snout, mas nunca passa da borda do monitor.
 
 O painel ao lado da lista fica sobre o fundo da janela, separado só por uma linha. O arquivo é o que importa ali: o nome vem embaixo, na cor do texto, e o resto dos dados, apagado.
+
+O painel de pastas é a mesma coisa do lado esquerdo. As linhas têm a altura e as cores das da lista, mas com os símbolos dos menus no lugar dos ícones coloridos, para o olho ir primeiro aos arquivos. A pasta marcada é sempre a que está escrita no campo. Se ela não existe, ou se o que está escrito não é uma pasta, nenhuma linha fica marcada.
+
+As abas ficam em cima do campo de busca, porque tudo o que está abaixo muda com elas, e só aparecem quando há mais de uma. A da frente usa `chosen`, como o filtro marcado, e o botão de fechar só existe nela e na que está sob o mouse. Quando faltam lugares elas encolhem por igual, sem setas de rolar. O texto encosta na esquerda, e não no meio como nos filtros, para o começo da busca nunca sumir.
 
 ## Cantos e traços
 
@@ -88,6 +111,12 @@ A linha apontada usa `chosen`, e não `hover`, porque num menu o mouse e o tecla
 Um campo de texto do Windows nasce com o menu cinza dele. Campo novo recebe o nosso com `give_menu`, em `window/typing.rs`, e um que só mostra o texto fica com copiar e selecionar tudo, porque o resto estaria sempre apagado.
 
 "Mais opções do Windows" fica com o desenho do Windows. O que há ali é posto pelo Explorer e por outros programas, às vezes com desenho próprio, e pintar por cima misturaria os dois.
+
+As buscas sugeridas embaixo do campo têm o desenho de um menu, com o relógio na coluna da lupa e o texto na coluna do que se digita. A linha apontada também usa `chosen`. Elas não ocupam a largura do campo inteiro, porque estão na frente dos resultados, e é neles que a pessoa está de olho.
+
+Numa lista com pastas, como a de Organizar favoritos, a pasta é uma linha comum com o símbolo na frente, e o que está nela começa onde começa o nome dela. Quem não enxerga o recuo ouve o nome da pasta no fim da linha.
+
+O menu do ícone perto do relógio é igual aos da janela, feito com a mesma folha (`Sheet`, em `popup.rs`), e a linha que o clique no ícone faria vem em negrito.
 
 ## Estados
 

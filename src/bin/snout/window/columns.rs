@@ -62,7 +62,7 @@ impl Column {
         match self {
             Self::Name | Self::Folder => String::new(),
             Self::Kind => kind_name(row),
-            Self::Size => local.size(row.size),
+            Self::Size => local.listed(row.size),
             Self::Modified => local.date(row.modified),
         }
     }
@@ -117,6 +117,7 @@ impl App {
             };
             send(self.list, LVM_INSERTCOLUMNW, at, (&raw const new) as isize);
         }
+        self.insert_extras();
         self.mark_order();
     }
 
@@ -144,6 +145,7 @@ impl App {
             widths[*column as usize] = (self.width_at(at) * 96 + dpi / 2) / dpi;
         }
         self.widths.set(widths);
+        self.keep_extra_widths();
     }
 
     /// Uma coluna cresce e encolhe com a janela: a pasta ou, sem ela, o nome.
@@ -162,7 +164,7 @@ impl App {
         let columns = self.columns.borrow();
         let flexible = columns.iter().position(|c| *c == Column::Folder);
         let flexible = flexible.unwrap_or(0);
-        let others: i32 = (0..columns.len())
+        let others: i32 = (0..columns.len() + self.extras.borrow().len())
             .filter(|at| *at != flexible)
             .map(|at| self.width_at(at))
             .sum();
@@ -177,14 +179,26 @@ impl App {
     pub fn mark_order(&self) {
         let header = send(self.list, LVM_GETHEADER, 0, 0) as HWND;
         let (current, is_descending) = self.order.get();
-        for (at, column) in self.columns.borrow().iter().enumerate() {
+        let extra_order = self.extra_order.borrow();
+        let is_extra = extra_order.is_some();
+        let columns = self.columns.borrow();
+        let sorted = columns.iter().map(|column| {
+            let is_this = column.shows(current) && !is_extra;
+            is_this.then_some(is_descending)
+        });
+        let extras = self.extras.borrow();
+        let more = extras.iter().map(|extra| {
+            let order = extra_order.as_ref();
+            order.filter(|o| o.0 == extra.field).map(|order| order.1)
+        });
+        for (at, sorted) in sorted.chain(more).enumerate() {
             let mut item = HDITEMW {
                 mask: HDI_FORMAT,
                 ..Default::default()
             };
             send(header, HDM_GETITEMW, at, (&raw mut item) as isize);
             item.fmt &= !(HDF_SORTUP | HDF_SORTDOWN);
-            if column.shows(current) {
+            if let Some(is_descending) = sorted {
                 item.fmt |= if is_descending {
                     HDF_SORTDOWN
                 } else {

@@ -29,6 +29,11 @@ pub const MAX_SHARED: usize = 10;
 /// Quanto da lista de uma delas vai em cada pedido.
 pub const PIECE: usize = 256 << 10;
 const _: () = assert!(4 + (32 << 10) * 3 + PIECE < MAX_RANGES * 8);
+/// Posições ditadas em cada pedido.
+pub const MAX_PLACES: usize = 100_000;
+const _: () = assert!(MAX_PLACES * 4 < MAX_RANGES * 8);
+/// O número da busca que só olha os discos deste computador.
+const LOCAL: u8 = 22;
 /// Um caminho do Windows tem até 32 mil letras, e a resposta precisa caber mesmo que todas as linhas sejam assim.
 pub const MAX_REPLY: usize = 64 << 20;
 
@@ -43,6 +48,8 @@ pub struct Search {
     pub habits: Habits,
     /// Caminhos das pastas que esta pessoa não quer ver no resultado. O índice é um só para o computador inteiro, então quem as deixa de fora é cada busca.
     pub without: Vec<String>,
+    /// Só o que está nos discos deste computador, sem as pastas de rede, nem as de quem pede. É para quem repassa a resposta a alguém que não se sabe quem é.
+    pub is_local: bool,
 }
 
 impl Default for Search {
@@ -54,6 +61,7 @@ impl Default for Search {
             descending: false,
             habits: Habits::default(),
             without: Vec::new(),
+            is_local: false,
         }
     }
 }
@@ -81,6 +89,25 @@ pub enum Ask {
         /// Quanto tempo a leitura levou, em milésimos.
         cost: u32,
     },
+    /// Quais itens desta lista ficam, e em que ordem. É como a janela filtra e ordena pelo que só ela pode ler, porque o serviço nunca abre um arquivo em nome de alguém.
+    Keep(Keep),
+    /// Os itens que entraram na lista de onde saiu a ditada, ou que mudaram, e que a janela ainda não olhou.
+    News,
+}
+
+/// Um pedaço do que a janela dita. O que veio nos anteriores continua valendo.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Keep {
+    /// Posições na lista de número `list`, como ela aparece na tela.
+    pub places: Vec<u32>,
+    /// A lista muda agora. Sem isto, ainda vêm mais posições antes.
+    pub is_last: bool,
+    /// Os itens ficam na ordem em que vieram, na frente dos que já estavam. Sem isto, na ordem da lista de onde saíram.
+    pub is_ranked: bool,
+    /// Os que ninguém ditou também ficam, no fim.
+    pub has_rest: bool,
+    /// A janela já olhou tudo. Até lá a lista de onde saem as posições não muda, nem com o disco mudando.
+    pub is_over: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +159,10 @@ pub enum Reply {
     /// Quais das pastas de rede já está na hora de ler, na ordem em que vieram.
     Due(Vec<bool>),
     Done,
+    /// O mesmo que [`Reply::Results`], para uma lista que a janela ditou. O segundo diz se há o que perguntar com [`Ask::News`].
+    Kept(Results, bool),
+    /// A lista de onde sai a ditada, o tamanho dela e as posições que faltam olhar.
+    News(u64, u32, Chosen),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -148,28 +179,28 @@ pub struct Results {
     pub rows: Vec<Row>,
 }
 
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(pub &'a [u8]);
 
 impl<'a> Reader<'a> {
-    fn bytes(&mut self, len: usize) -> Option<&'a [u8]> {
+    pub fn bytes(&mut self, len: usize) -> Option<&'a [u8]> {
         let (head, rest) = self.0.split_at_checked(len)?;
         self.0 = rest;
         Some(head)
     }
 
-    fn u8(&mut self) -> Option<u8> {
+    pub fn u8(&mut self) -> Option<u8> {
         self.bytes(1).map(|b| b[0])
     }
 
-    fn u32(&mut self) -> Option<u32> {
+    pub fn u32(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.bytes(4)?.try_into().ok()?))
     }
 
-    fn u64(&mut self) -> Option<u64> {
+    pub fn u64(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.bytes(8)?.try_into().ok()?))
     }
 
-    fn text(&mut self) -> Option<Vec<u8>> {
+    pub fn text(&mut self) -> Option<Vec<u8>> {
         let len = self.u32()? as usize;
         self.bytes(len).map(<[u8]>::to_vec)
     }
@@ -206,6 +237,26 @@ impl<'a> Reader<'a> {
         })
     }
 
+    fn places(&mut self) -> Option<Vec<u32>> {
+        let (places, rest) = self.0.as_chunks();
+        if places.len() > MAX_PLACES || !rest.is_empty() {
+            return None;
+        }
+        Some(places.iter().map(|at| u32::from_le_bytes(*at)).collect())
+    }
+
+    fn results(&mut self) -> Option<Results> {
+        Some(Results {
+            list: self.u64()?,
+            total: self.u32()?,
+            space: self.u64()?,
+            selection: self.selection()?,
+            chosen_space: self.u64()?,
+            first: self.u32()?,
+            rows: self.rows()?,
+        })
+    }
+
     fn rows(&mut self) -> Option<Vec<Row>> {
         let count = self.u32()?;
         if count > MAX_ROWS {
@@ -224,7 +275,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn put_text(out: &mut Vec<u8>, text: &[u8]) {
+pub(crate) fn put_text(out: &mut Vec<u8>, text: &[u8]) {
     out.extend((text.len() as u32).to_le_bytes());
     out.extend(text);
 }
@@ -263,13 +314,25 @@ fn put_rows(out: &mut Vec<u8>, rows: &[Row]) {
     }
 }
 
+fn put_results(out: &mut Vec<u8>, results: &Results) {
+    out.extend(results.list.to_le_bytes());
+    out.extend(results.total.to_le_bytes());
+    out.extend(results.space.to_le_bytes());
+    put_selection(out, &results.selection);
+    out.extend(results.chosen_space.to_le_bytes());
+    out.extend(results.first.to_le_bytes());
+    put_rows(out, &results.rows);
+}
+
 impl Request {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = match &self.ask {
             Ask::Search(search) => {
                 // Zero quer dizer todos os tipos.
                 let only = search.kind.map_or(0, |kind| kind as u8 + 1);
-                vec![0, search.order as u8, search.descending as u8, only]
+                // Com um número próprio, um serviço que ainda não o conhece recusa a busca em vez de mostrar o que não devia.
+                let kind = if search.is_local { LOCAL } else { 0 };
+                vec![kind, search.order as u8, search.descending as u8, only]
             }
             Ask::Rows => vec![1, 0, 0, 0],
             Ask::Refresh(_) => vec![2, 0, 0, 0],
@@ -278,6 +341,11 @@ impl Request {
             Ask::Share {
                 is_first, is_last, ..
             } => vec![5, *is_first as u8, *is_last as u8, 0],
+            Ask::Keep(keep) => {
+                let order = keep.is_ranked as u8 | (keep.has_rest as u8) << 1;
+                vec![20, keep.is_last as u8, order, keep.is_over as u8]
+            }
+            Ask::News => vec![21, 0, 0, 0],
         };
         out.extend(self.list.to_le_bytes());
         out.extend(self.first.to_le_bytes());
@@ -302,6 +370,8 @@ impl Request {
                 put_text(&mut out, folder.as_bytes());
                 out.extend(bytes);
             }
+            Ask::Keep(keep) => out.extend(keep.places.iter().flat_map(|at| at.to_le_bytes())),
+            Ask::News => {}
         }
         out
     }
@@ -313,7 +383,8 @@ impl Request {
         let list = from.u64()?;
         let (first, count) = (from.u32()?, from.u32()?);
         let ask = match kind {
-            0 => Ask::Search(Search {
+            0 | LOCAL => Ask::Search(Search {
+                is_local: kind == LOCAL,
                 habits: Habits::decode(from.u8()?)?,
                 without: from.folders(MAX_WITHOUT)?,
                 text: match from.0 {
@@ -341,6 +412,14 @@ impl Request {
                 is_first: order != 0,
                 is_last: descending != 0,
             },
+            20 => Ask::Keep(Keep {
+                places: from.places()?,
+                is_last: order != 0,
+                is_ranked: descending & 1 != 0,
+                has_rest: descending & 2 != 0,
+                is_over: only != 0,
+            }),
+            21 => Ask::News,
             _ => return None,
         };
         Some(Self {
@@ -359,13 +438,7 @@ impl Reply {
             Self::Same => vec![1],
             Self::Results(results) => {
                 let mut out = vec![2];
-                out.extend(results.list.to_le_bytes());
-                out.extend(results.total.to_le_bytes());
-                out.extend(results.space.to_le_bytes());
-                put_selection(&mut out, &results.selection);
-                out.extend(results.chosen_space.to_le_bytes());
-                out.extend(results.first.to_le_bytes());
-                put_rows(&mut out, &results.rows);
+                put_results(&mut out, results);
                 out
             }
             Self::Taken(rows) => {
@@ -380,6 +453,18 @@ impl Reply {
                 out
             }
             Self::Done => vec![6],
+            Self::Kept(results, has_news) => {
+                let mut out = vec![20, *has_news as u8];
+                put_results(&mut out, results);
+                out
+            }
+            Self::News(list, total, places) => {
+                let mut out = vec![21];
+                out.extend(list.to_le_bytes());
+                out.extend(total.to_le_bytes());
+                put_chosen(&mut out, places);
+                out
+            }
         }
     }
 
@@ -388,15 +473,7 @@ impl Reply {
         Some(match from.u8()? {
             0 => Self::Busy,
             1 => Self::Same,
-            2 => Self::Results(Results {
-                list: from.u64()?,
-                total: from.u32()?,
-                space: from.u64()?,
-                selection: from.selection()?,
-                chosen_space: from.u64()?,
-                first: from.u32()?,
-                rows: from.rows()?,
-            }),
+            2 => Self::Results(from.results()?),
             3 => Self::Taken(from.rows()?),
             4 => Self::Gone,
             5 => {
@@ -404,6 +481,11 @@ impl Reply {
                 Self::Due(from.bytes(count)?.iter().map(|b| *b != 0).collect())
             }
             6 => Self::Done,
+            20 => {
+                let has_news = from.u8()? != 0;
+                Self::Kept(from.results()?, has_news)
+            }
+            21 => Self::News(from.u64()?, from.u32()?, from.chosen()?),
             _ => return None,
         })
     }
@@ -455,6 +537,7 @@ mod tests {
                     week_start: 6,
                 },
                 without: Vec::new(),
+                is_local: descending,
             })
         };
         let kinds = Kind::ALL.map(|kind| search("tipo", Some(kind), Order::Name, false));
@@ -499,6 +582,22 @@ mod tests {
                 is_last: false,
                 cost: 70_000,
             },
+            Ask::Keep(Keep::default()),
+            Ask::Keep(Keep {
+                places: vec![7, 0, u32::MAX, 3],
+                is_last: true,
+                is_ranked: true,
+                has_rest: false,
+                is_over: false,
+            }),
+            Ask::Keep(Keep {
+                places: vec![1],
+                is_last: false,
+                is_ranked: false,
+                has_rest: true,
+                is_over: true,
+            }),
+            Ask::News,
         ]
         .into_iter()
         .chain(kinds)
@@ -545,6 +644,15 @@ mod tests {
             Reply::Gone,
             Reply::Due(vec![true, false]),
             Reply::Done,
+            Reply::Kept(
+                Results {
+                    list: 9,
+                    total: 1,
+                    ..Results::default()
+                },
+                true,
+            ),
+            Reply::News(90_000_000_000, 40, Chosen::new(vec![3..4, 9..12]).unwrap()),
         ]
     }
 
@@ -581,6 +689,14 @@ mod tests {
         assert_eq!(Request::decode(&long.encode()), Some(long.clone()));
         long.ask = Ask::Take(apart(MAX_RANGES as u32 + 1).unwrap());
         assert_eq!(Request::decode(&long.encode()), None);
+        for (count, is_fine) in [(MAX_PLACES, true), (MAX_PLACES + 1, false)] {
+            long.ask = Ask::Keep(Keep {
+                places: vec![5; count],
+                ..Default::default()
+            });
+            assert!(long.encode().len() <= MAX_REQUEST);
+            assert_eq!(Request::decode(&long.encode()).is_some(), is_fine);
+        }
     }
 
     #[test]

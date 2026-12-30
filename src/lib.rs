@@ -10,17 +10,33 @@ pub mod client;
 #[cfg(windows)]
 pub mod com;
 #[cfg(windows)]
+pub mod command;
+#[cfg(windows)]
+pub mod content;
+#[cfg(windows)]
 pub mod design;
 #[cfg(windows)]
 pub mod disks;
+#[cfg(windows)]
+pub mod efu;
+#[cfg(windows)]
+pub mod explorer;
 pub mod fold;
+#[cfg(windows)]
+pub mod format;
 #[cfg(windows)]
 pub mod hotkey;
 pub mod index;
 pub mod journal;
 pub mod kind;
 pub mod listing;
+#[cfg(windows)]
+pub mod lists;
+#[cfg(windows)]
+pub mod local;
 pub mod map;
+#[cfg(windows)]
+pub mod measure;
 #[cfg(windows)]
 pub mod memory;
 pub mod mft;
@@ -33,15 +49,29 @@ pub mod pattern;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
+pub mod prefs;
+#[cfg(windows)]
 pub mod process;
+#[cfg(windows)]
+pub mod property;
 pub mod protocol;
+#[cfg(windows)]
+pub mod runs;
+#[cfg(windows)]
+pub mod saved;
 pub mod scan;
 pub mod search;
+#[cfg(windows)]
+pub mod seek;
 pub mod server;
 #[cfg(windows)]
 pub mod service;
 #[cfg(windows)]
 pub mod setup;
+pub mod sheet;
+#[cfg(windows)]
+pub mod sieve;
+pub mod terminal;
 pub mod terms;
 #[cfg(windows)]
 pub mod text;
@@ -49,6 +79,9 @@ pub mod text;
 pub mod theme;
 #[cfg(windows)]
 pub mod volume;
+#[cfg(windows)]
+pub mod web;
+pub mod zip;
 
 #[cfg(test)]
 mod simulation;

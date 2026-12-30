@@ -4,12 +4,15 @@
 
 use super::App;
 use super::menu::{Command, Entry};
+use snout::hotkey::HotKey;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::System::DataExchange::IsClipboardFormatAvailable;
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::UI::Controls::{EM_CANUNDO, EM_GETSEL, EM_SETSEL, EM_UNDO};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, SetFocus, VK_A, VK_C, VK_DELETE, VK_V, VK_X, VK_Z,
+};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -51,11 +54,33 @@ impl Typing {
             SendMessageW(edit, EM_GETSEL, from as usize, to as isize);
             let len = GetWindowTextLengthW(edit) as u32;
             match self {
+                // De uma senha o Windows não deixa sair cópia, e a linha acesa não faria nada.
+                Self::Cut | Self::Copy if GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD != 0 => {
+                    false
+                }
                 Self::Undo => SendMessageW(edit, EM_CANUNDO, 0, 0) != 0,
                 Self::Cut | Self::Copy | Self::Clear => start < end,
                 Self::Paste => IsClipboardFormatAvailable(CF_UNICODETEXT as u32) != 0,
                 Self::All => len > 0 && end - start < len,
             }
+        }
+    }
+
+    /// A tecla que faz o mesmo. Ela é do próprio campo, e por isso não está entre as que a pessoa troca.
+    pub fn key(self) -> HotKey {
+        let key = match self {
+            Self::Undo => VK_Z,
+            Self::Cut => VK_X,
+            Self::Copy => VK_C,
+            Self::Paste => VK_V,
+            Self::Clear => VK_DELETE,
+            Self::All => VK_A,
+        };
+        HotKey {
+            ctrl: self != Self::Clear,
+            alt: false,
+            shift: false,
+            key,
         }
     }
 
@@ -177,6 +202,16 @@ mod tests {
     }
 
     #[test]
+    fn senha_marcada_nao_se_copia() {
+        let word = stage(w!("EDIT"), ES_AUTOHSCROLL as u32 | ES_PASSWORD as u32, 30);
+        // SAFETY: o texto termina em zero, e o campo é deste teste.
+        unsafe { SetWindowTextW(word, wide("praia").as_ptr()) };
+        Typing::All.act(word);
+        assert!(!Typing::Cut.suits(word) && !Typing::Copy.suits(word));
+        assert!(Typing::Clear.suits(word));
+    }
+
+    #[test]
     fn campo_que_so_mostra_nao_oferece_escrever() {
         let page = stage(w!("EDIT"), (ES_MULTILINE | ES_READONLY) as u32, 90);
         assert_eq!(entries(page), READING);
@@ -184,6 +219,24 @@ mod tests {
         assert_eq!(entries(edit), WRITING);
         // O que o menu menor tem está no maior, que é de onde saem os números dos comandos.
         assert!(READING.iter().all(|entry| WRITING.contains(entry)));
+    }
+
+    /// Um campo novo que esqueça de pedir o menu volta a mostrar o cinza do Windows, e só se percebe clicando nele.
+    #[test]
+    fn todo_campo_de_texto_tem_o_nosso_menu() {
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/src/bin/snout");
+        let inside = std::fs::read_dir(format!("{base}/window")).unwrap();
+        let files = inside.map(|file| file.unwrap().path());
+        let mut fields = 0;
+        for file in files.chain([format!("{base}/window.rs").into()]) {
+            let code = std::fs::read_to_string(&file).unwrap();
+            let code = code.split("#[cfg(test)]\nmod ").next().unwrap();
+            let here = code.matches("child(w!(\"EDIT\")").count();
+            let given = code.matches(".give_menu(").count();
+            assert!(given >= here, "{}: campo sem o nosso menu", file.display());
+            fields += here;
+        }
+        assert!(fields >= 4, "{fields}");
     }
 
     /// Pelo teclado o menu abre embaixo da linha em que se escreve, e nunca fora do campo.

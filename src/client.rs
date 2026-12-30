@@ -6,9 +6,10 @@ use crate::chosen::{Chosen, Selection};
 use crate::listing::Listing;
 use crate::pipe::connect;
 use crate::protocol::{
-    Ask, MAX_REPLY, MAX_ROWS, MAX_TEXT, PIECE, Reply, Request, Results, Row, Search, read_message,
-    write_message,
+    Ask, Keep, MAX_PLACES, MAX_REPLY, MAX_ROWS, MAX_TEXT, PIECE, Reply, Request, Results, Row,
+    Search, read_message, write_message,
 };
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
 use std::ops::Range;
@@ -48,6 +49,11 @@ pub struct View {
     pub revision: u64,
     pub selection: Selection,
     pub chosen_space: u64,
+    /// Quantos o serviço achou, à espera de alguém dizer quais ficam. Até lá a lista aparece vazia.
+    pub base: Option<u32>,
+    /// A janela ditou esta lista, e se há itens que ela ainda não olhou.
+    pub is_kept: bool,
+    pub has_news: bool,
     asked: Range<u32>,
 }
 
@@ -64,12 +70,26 @@ impl View {
             revision: 0,
             selection: results.selection,
             chosen_space: results.chosen_space,
+            base: None,
+            is_kept: false,
+            has_news: false,
             asked: request.first..request.first + request.count,
         }
     }
 
     pub fn row(&self, at: u32) -> Option<&Row> {
         self.rows.get(at.checked_sub(self.first)? as usize)
+    }
+
+    /// O mesmo resultado sem nenhum item, para quem só quer ver a lista depois de buscar.
+    pub fn emptied(&self) -> Self {
+        Self {
+            status: self.status,
+            serial: self.serial,
+            list: self.list,
+            revision: self.revision,
+            ..Self::default()
+        }
     }
 
     fn covers(&self, range: &Range<u32>) -> bool {
@@ -93,6 +113,8 @@ impl View {
 struct Wish {
     search: Search,
     serial: u64,
+    /// O serviço só responde a uma parte da busca. O que ele achar fica escondido até alguém dizer o que fica.
+    is_partial: bool,
     range: Range<u32>,
     /// Com a janela minimizada não há por que perguntar nada.
     paused: bool,
@@ -107,6 +129,9 @@ struct Wish {
     errand: Option<(u64, u64, Chosen)>,
     taken: Option<(u64, Option<Vec<Row>>)>,
     last_errand: u64,
+    /// O que um [`Helper`] quer perguntar nesta conexão, e o que já foi respondido.
+    chores: VecDeque<(u64, Request)>,
+    done: Vec<(u64, Option<Reply>)>,
 }
 
 /// O próximo trabalho da thread.
@@ -114,12 +139,18 @@ enum Task {
     Ask {
         serial: u64,
         revision: u64,
+        is_partial: bool,
         request: Request,
     },
     Take {
         errand: u64,
         list: u64,
         chosen: Chosen,
+    },
+    Chore {
+        serial: u64,
+        number: u64,
+        request: Request,
     },
 }
 
@@ -131,6 +162,12 @@ struct Shared {
 
 pub struct Client(Arc<Shared>);
 
+/// Quem passa pela lista de uma busca por fora da janela, em outra thread, usando a mesma conexão. Só pergunta quando a janela não tem nada para pedir.
+pub struct Helper {
+    shared: Arc<Shared>,
+    serial: u64,
+}
+
 impl Client {
     /// `notify` é chamado de outra thread sempre que há algo novo para mostrar.
     pub fn start(pipe: String, notify: impl Fn() + Send + 'static) -> Self {
@@ -138,6 +175,7 @@ impl Client {
             wish: Mutex::new(Wish {
                 search: Search::default(),
                 serial: 1,
+                is_partial: false,
                 range: 0..MAX_ROWS / 2,
                 paused: false,
                 closed: false,
@@ -149,6 +187,8 @@ impl Client {
                 errand: None,
                 taken: None,
                 last_errand: 0,
+                chores: VecDeque::new(),
+                done: Vec::new(),
             }),
             changed: Condvar::new(),
             arrived: Condvar::new(),
@@ -168,18 +208,25 @@ impl Client {
     }
 
     /// Troca a busca e volta para o começo da lista. Devolve o número dela.
-    pub fn search(&self, mut search: Search) -> u64 {
+    pub fn search(&self, search: Search) -> u64 {
+        self.search_part(search, false)
+    }
+
+    /// O mesmo, para uma busca que o serviço não sabe responder inteira se `is_partial`.
+    pub fn search_part(&self, mut search: Search, is_partial: bool) -> u64 {
         let mut end = search.text.len().min(MAX_TEXT);
         while !search.text.is_char_boundary(end) {
             end -= 1;
         }
         search.text.truncate(end);
         let mut wish = self.0.wish.lock().unwrap();
-        wish.search = search;
+        (wish.search, wish.is_partial) = (search, is_partial);
         wish.serial += 1;
+        (wish.chores, wish.done) = Default::default();
         wish.range = 0..MAX_ROWS / 2;
         (wish.selection, wish.revision) = (Selection::default(), 0);
         self.0.changed.notify_all();
+        self.0.arrived.notify_all();
         wish.serial
     }
 
@@ -239,6 +286,14 @@ impl Client {
         wish.view.clone()
     }
 
+    /// Quem vai passar pela lista da busca de agora. Quando ela muda, tudo o que ele perguntar fica sem resposta.
+    pub fn helper(&self) -> Helper {
+        Helper {
+            serial: self.0.wish.lock().unwrap().serial,
+            shared: self.0.clone(),
+        }
+    }
+
     pub fn pause(&self, paused: bool) {
         self.0.wish.lock().unwrap().paused = paused;
         self.0.changed.notify_all();
@@ -249,6 +304,69 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.0.wish.lock().unwrap().closed = true;
         self.0.changed.notify_all();
+        self.0.arrived.notify_all();
+    }
+}
+
+impl Helper {
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// Se a busca dele ainda é a da janela.
+    pub fn is_current(&self) -> bool {
+        let wish = self.shared.wish.lock().unwrap();
+        !wish.closed && wish.serial == self.serial
+    }
+
+    /// Entra na fila da conexão e espera a vez. `None` se a busca já é outra ou se o serviço caiu.
+    fn ask(&self, ask: Ask, list: u64, range: Range<u32>) -> Option<Reply> {
+        let mut wish = self.shared.wish.lock().unwrap();
+        let is_over = |wish: &Wish| wish.closed || wish.serial != self.serial;
+        if is_over(&wish) {
+            return None;
+        }
+        wish.last_errand += 1;
+        let number = wish.last_errand;
+        let request = Request {
+            ask,
+            list,
+            first: range.start,
+            count: range.end - range.start,
+        };
+        wish.chores.push_back((number, request));
+        self.shared.changed.notify_all();
+        let is_waiting =
+            |wish: &mut Wish| !is_over(wish) && wish.done.iter().all(|d| d.0 != number);
+        let mut wish = self.shared.arrived.wait_while(wish, is_waiting).unwrap();
+        let at = wish.done.iter().position(|d| d.0 == number)?;
+        wish.done.swap_remove(at).1
+    }
+
+    /// Um pedaço da lista `list`. Quem sumiu do disco vem sem nome, para as posições dos outros não mudarem.
+    pub fn rows(&self, list: u64, range: Range<u32>) -> Option<Vec<Row>> {
+        match self.ask(Ask::Rows, list, range)? {
+            Reply::Results(results) | Reply::Kept(results, _) if results.list == list => {
+                Some(results.rows)
+            }
+            _ => None,
+        }
+    }
+
+    /// Diz quais itens da lista `list` ficam. A janela já vê o resultado quando isto volta. `false` se a lista não existe mais.
+    pub fn keep(&self, list: u64, keep: Keep) -> bool {
+        pieces(&keep).all(|piece| {
+            let reply = self.ask(Ask::Keep(piece), list, 0..0);
+            matches!(reply, Some(Reply::Done | Reply::Kept(..)))
+        })
+    }
+
+    /// O que falta olhar da lista ditada `list`: a lista de onde ela saiu, quantos itens há nela e as posições.
+    pub fn news(&self, list: u64) -> Option<(u64, u32, Chosen)> {
+        match self.ask(Ask::News, list, 0..0)? {
+            Reply::News(base, total, places) => Some((base, total, places)),
+            _ => None,
+        }
     }
 }
 
@@ -258,12 +376,13 @@ impl Shared {
         // A busca que o serviço já conhece nesta conexão.
         let mut sent = 0;
         while let Some(task) = self.next(&mut sent, stream.is_some()) {
-            let (serial, revision, request) = match task {
+            let (serial, revision, is_partial, request) = match task {
                 Task::Ask {
                     serial,
                     revision,
+                    is_partial,
                     request,
-                } => (serial, revision, request),
+                } => (serial, revision, is_partial, request),
                 Task::Take {
                     errand,
                     list,
@@ -280,6 +399,30 @@ impl Shared {
                     self.arrived.notify_all();
                     continue;
                 }
+                Task::Chore {
+                    serial,
+                    number,
+                    request,
+                } => {
+                    let reply = stream.as_mut().map(|stream| talk(stream, &request));
+                    if matches!(reply, Some(Err(_))) {
+                        stream = None;
+                    }
+                    let reply = reply.and_then(Result::ok);
+                    let is_kept = matches!(reply, Some(Reply::Kept(..)));
+                    if is_kept
+                        && matches!(request.ask, Ask::Keep(_))
+                        && self.show(serial, 0, false, &request, Ok(reply.clone().unwrap()))
+                    {
+                        notify();
+                    }
+                    let mut wish = self.wish.lock().unwrap();
+                    if wish.serial == serial {
+                        wish.done.push((number, reply));
+                    }
+                    self.arrived.notify_all();
+                    continue;
+                }
             };
             let reply = match &mut stream {
                 Some(stream) => talk(stream, &request),
@@ -292,7 +435,7 @@ impl Shared {
             if reply.is_err() {
                 stream = None;
             }
-            if self.show(serial, revision, &request, reply) {
+            if self.show(serial, revision, is_partial, &request, reply) {
                 notify();
             }
         }
@@ -326,6 +469,18 @@ impl Shared {
             if !is_told || (waited && !wish.paused) {
                 break Ask::Refresh(wish.selection.clone());
             }
+            if let Some((number, mut request)) = wish.chores.pop_front() {
+                // A lista nova chega já com o pedaço que está na tela.
+                if let Ask::Keep(_) = request.ask {
+                    request.first = wish.range.start;
+                    request.count = wish.range.end - wish.range.start;
+                }
+                return Some(Task::Chore {
+                    serial: wish.serial,
+                    number,
+                    request,
+                });
+            }
             if wish.paused {
                 wish = self.changed.wait(wish).unwrap();
                 continue;
@@ -349,6 +504,7 @@ impl Shared {
         Some(Task::Ask {
             serial: wish.serial,
             revision: wish.revision,
+            is_partial: wish.is_partial,
             request,
         })
     }
@@ -358,6 +514,7 @@ impl Shared {
         &self,
         serial: u64,
         revision: u64,
+        is_partial: bool,
         request: &Request,
         reply: io::Result<Reply>,
     ) -> bool {
@@ -376,8 +533,24 @@ impl Shared {
                 ..View::clone(old)
             },
             Ok(Reply::Busy) => empty(Status::Busy),
-            Ok(Reply::Results(results)) => {
+            Ok(Reply::Results(results)) if is_partial => View {
+                status: Status::Ready,
+                serial,
+                list: results.list,
+                base: Some(results.total),
+                revision,
+                ..Default::default()
+            },
+            Ok(reply @ (Reply::Results(_) | Reply::Kept(..))) => {
+                let (is_kept, has_news) = match &reply {
+                    Reply::Kept(_, has_news) => (true, *has_news),
+                    _ => (false, false),
+                };
+                let (Reply::Results(results) | Reply::Kept(results, _)) = reply else {
+                    return false;
+                };
                 let mut view = View::of(results, serial, request);
+                (view.is_kept, view.has_news) = (is_kept, has_news);
                 match request.ask {
                     Ask::Refresh(_) => view.revision = revision,
                     // Rolar a lista não muda o que está escolhido nela.
@@ -390,15 +563,27 @@ impl Shared {
                 }
                 view
             }
-            Ok(Reply::Taken(_) | Reply::Gone | Reply::Due(_) | Reply::Done) | Err(_) => {
-                empty(Status::Offline)
-            }
+            Ok(Reply::Taken(_) | Reply::Gone | Reply::Due(_) | Reply::Done | Reply::News(..))
+            | Err(_) => empty(Status::Offline),
         };
         let is_new = *wish.view != view;
         wish.view = Arc::new(view);
         self.arrived.notify_all();
         is_new
     }
+}
+
+/// O que há para ditar, em pedaços que cabem numa mensagem.
+pub(crate) fn pieces(keep: &Keep) -> impl Iterator<Item = Keep> {
+    let count = keep.places.len().div_ceil(MAX_PLACES).max(1);
+    (0..count).map(move |at| {
+        let end = keep.places.len().min((at + 1) * MAX_PLACES);
+        Keep {
+            places: keep.places[at * MAX_PLACES..end].to_vec(),
+            is_last: keep.is_last && at + 1 == count,
+            ..*keep
+        }
+    })
 }
 
 /// Junta os escolhidos, um pedaço de cada vez.
@@ -427,28 +612,13 @@ pub fn each_piece(
     search: Search,
     mut see: impl FnMut(&[Row]) -> bool,
 ) -> io::Result<()> {
+    let Results { list, total, .. } = begin(stream, search)?;
     let mut request = Request {
-        ask: Ask::Search(search),
-        list: 0,
+        ask: Ask::Take(Chosen::from(0..total)),
+        list,
         first: 0,
-        count: 0,
+        count: MAX_ROWS,
     };
-    let mut tries = 0;
-    let total = loop {
-        match talk(stream, &request)? {
-            Reply::Results(results) => {
-                request.list = results.list;
-                break results.total;
-            }
-            Reply::Busy if tries < TRIES => {
-                tries += 1;
-                std::thread::sleep(RETRY);
-            }
-            _ => return Err(io::ErrorKind::TimedOut.into()),
-        }
-    };
-    request.ask = Ask::Take(Chosen::from(0..total));
-    request.count = MAX_ROWS;
     while request.first < total {
         match talk(stream, &request)? {
             Reply::Taken(rows) if see(&rows) => {}
@@ -458,6 +628,24 @@ pub fn each_piece(
         request.first += MAX_ROWS;
     }
     Ok(())
+}
+
+/// Faz a busca e devolve o que se sabe da lista, sem nenhuma linha dela. Com o serviço ainda lendo os discos, espera.
+pub(crate) fn begin(stream: &mut File, search: Search) -> io::Result<Results> {
+    let request = Request {
+        ask: Ask::Search(search),
+        list: 0,
+        first: 0,
+        count: 0,
+    };
+    for _ in 0..TRIES {
+        match talk(stream, &request)? {
+            Reply::Results(results) => return Ok(results),
+            Reply::Busy => std::thread::sleep(RETRY),
+            _ => break,
+        }
+    }
+    Err(io::ErrorKind::TimedOut.into())
 }
 
 /// Acerta com o serviço as pastas de rede desta pessoa e lê as que já estão na hora. O serviço não alcança essas pastas, porque a permissão de entrar nelas é da conta de quem está usando o computador.
@@ -514,7 +702,7 @@ pub fn share(stream: &mut File, folders: &[String], is_hurried: bool) -> io::Res
     problem
 }
 
-fn talk(stream: &mut File, request: &Request) -> io::Result<Reply> {
+pub(crate) fn talk(stream: &mut File, request: &Request) -> io::Result<Reply> {
     write_message(stream, &request.encode())?;
     read_message(stream, MAX_REPLY)?
         .and_then(|raw| Reply::decode(&raw))
@@ -559,5 +747,19 @@ mod tests {
         assert_eq!(before.find(1, chosen), Some(1));
         assert_eq!(view(0, &["0", "a", "b"], 3).find(1, chosen), Some(2));
         assert_eq!(view(0, &["a", "c"], 2).find(1, chosen), None);
+    }
+
+    #[test]
+    fn resultado_esvaziado_continua_sendo_o_da_mesma_busca() {
+        let full = View {
+            serial: 7,
+            list: 3,
+            space: 10,
+            ..view(0, &["a", "b"], 2)
+        };
+        let none = full.emptied();
+        assert_eq!((none.status, none.serial, none.list), (Status::Ready, 7, 3));
+        assert_eq!((none.total, none.space, none.rows.len()), (0, 0, 0));
+        assert!(none.row(0).is_none());
     }
 }

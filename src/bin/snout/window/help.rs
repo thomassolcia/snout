@@ -4,8 +4,10 @@
 
 use super::App;
 use super::form::{Form, Letter, Screen, TOP};
+use super::menu::Command;
 use snout::design::*;
 use snout::fold::to_utf16;
+use snout::hotkey::HotKey;
 use snout::paint::{self, Round};
 use snout::text::{Text, text};
 use std::cell::Cell;
@@ -100,6 +102,14 @@ fn step(at: usize, key: VIRTUAL_KEY, [first, second, all]: [usize; 3]) -> Option
     })
 }
 
+/// A linha de baixo, com a tecla que estiver valendo para guardar um favorito.
+fn foot(t: &Text, favorite: Option<HotKey>) -> String {
+    match favorite {
+        Some(key) => t.help_keys.replace('*', &key.short(t.space_bar)),
+        None => t.help_keys_bare.to_owned(),
+    }
+}
+
 struct Guide {
     form: Form,
     places: Places,
@@ -114,7 +124,8 @@ struct Guide {
 impl App {
     /// Abre a tela e, se a pessoa escolheu um exemplo, faz a busca dele. O que estava no campo volta com Ctrl+Z.
     pub fn help(&self) {
-        match Guide::show(self.window) {
+        let favorite = self.keys.borrow().first(Command::AddFavorite);
+        match Guide::show(self.window, favorite) {
             Ok(Some(search)) => self.write(search),
             Ok(None) => {}
             Err(_) => super::warn_if(true),
@@ -123,7 +134,7 @@ impl App {
 }
 
 impl Guide {
-    fn show(owner: HWND) -> io::Result<Option<&'static str>> {
+    fn show(owner: HWND, favorite: Option<HotKey>) -> io::Result<Option<&'static str>> {
         let t = text();
         let places = Places::of(t);
         let size = [WIDTH, places.height()];
@@ -146,7 +157,7 @@ impl Guide {
             notes,
             titles,
             examples: buttons,
-            keys: form.line(t.help_keys),
+            keys: form.line(&foot(t, favorite)),
             close: form.main_button(t.close, CLOSE),
             picked: Cell::new(None),
             form,
@@ -303,7 +314,17 @@ mod tests {
             for note in t.help_notes {
                 fits(note, ROOM);
             }
-            fits(t.help_keys, ROOM - BUTTON_WIDTH - SMALL);
+            let longest = HotKey {
+                ctrl: true,
+                alt: true,
+                shift: true,
+                key: VK_BACK,
+            };
+            for favorite in [None, Some(longest)] {
+                let line = foot(t, favorite);
+                fits(&line, ROOM - BUTTON_WIDTH - SMALL);
+                assert!(!line.contains('*'), "{line}");
+            }
             fits(t.close, BUTTON_WIDTH - LARGE);
             let last = t.lessons.len() - 1;
             for (at, lesson) in t.lessons.iter().enumerate() {

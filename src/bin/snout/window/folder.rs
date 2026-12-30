@@ -2,19 +2,26 @@
 
 use super::App;
 use crate::actions;
-use crate::export::List;
+use crate::export::{self, List};
+use crate::format::Local;
 use crate::picker::{self, Purpose, Request};
 use snout::panel::explain;
 use snout::process::Process;
-use snout::protocol::Row;
-use snout::text::text;
-use std::io;
-use std::path::PathBuf;
+use snout::protocol::{PIPE, Row};
+use snout::text::{Text, text};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM, WPARAM};
 use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 impl App {
+    /// Quem responde às buscas desta janela.
+    fn pipe(&self) -> String {
+        let shelf = self.shelf.as_ref();
+        shelf.map_or(PIPE, |shelf| &shelf.pipe).to_owned()
+    }
+
     pub fn is_asking(&self) -> bool {
         self.asking.get() != 0
     }
@@ -27,6 +34,18 @@ impl App {
         count: usize,
         data: &[u8],
     ) -> io::Result<Option<PathBuf>> {
+        let start = |program: &Path, arguments: &str| Process::feed(program, arguments, data);
+        self.ask_with(owner, purpose, count, start)
+    }
+
+    /// O mesmo, com o processo aberto por `start`.
+    fn ask_with(
+        &self,
+        owner: HWND,
+        purpose: Purpose,
+        count: usize,
+        start: impl FnOnce(&Path, &str) -> io::Result<Process>,
+    ) -> io::Result<Option<PathBuf>> {
         // O seletor apaga a janela quando aparece, mas até lá passa um instante, e o mesmo comando pode vir de novo.
         if self.is_asking() {
             return Ok(None);
@@ -36,10 +55,11 @@ impl App {
             count,
             reply: self.window,
             owner,
+            pipe: self.pipe(),
         };
         self.answer.take();
         let program = std::env::current_exe()?;
-        let child = Process::feed(&program, &request.arguments(), data)?;
+        let child = start(&program, &request.arguments())?;
         self.asking.set(child.id);
         let result = self.wait(&child);
         self.asking.set(0);
@@ -99,6 +119,7 @@ impl App {
             count: rows.len(),
             reply: self.window,
             owner: self.window,
+            pipe: self.pipe(),
         };
         let paths = picker::pack(&actions::paths(rows));
         let child = std::env::current_exe()
@@ -124,6 +145,19 @@ impl App {
         }
     }
 
+    /// Pergunta qual lista guardada abrir. Ela aparece em outra janela, de um processo só dela.
+    pub fn open_list(&self) {
+        let opened = self
+            .ask_folder(self.window, Purpose::List, 0, &[])
+            .and_then(|path| {
+                let Some(path) = path else { return Ok(()) };
+                super::open_program(&format!("-filelist \"{}\"", path.display()))
+            });
+        if let Err(error) = opened {
+            self.tell(text().list_failed, &explain(&error));
+        }
+    }
+
     /// Guarda num arquivo os itens escolhidos, se forem mais de um, ou a lista inteira. Um só costuma ser o resto de um clique, e o título da pergunta diz quantos vão.
     pub fn export(&self) {
         // Com uma busca a caminho, o que está na tela ainda é da anterior.
@@ -138,18 +172,76 @@ impl App {
         if total == 0 {
             return super::warn_if(true);
         }
-        let (count, list) = if many > 1 && many < total {
+        let head = export::head(&self.shown_extras());
+        let is_kept = self.view.borrow().is_kept;
+        let asked = if many > 1 && many < total {
             match self.chosen_rows() {
-                Ok(rows) => (rows.len(), List::These(rows)),
+                Ok(rows) => {
+                    let data = [head, List::These(rows).pack()].concat();
+                    self.ask_folder(self.window, Purpose::Export, many as usize, &data)
+                }
                 Err(trouble) => return self.explain(trouble),
             }
+        } else if is_kept {
+            // Fazer a busca de novo do outro lado leria todos os arquivos outra vez. As linhas saem da lista que está na tela.
+            let (helper, list) = (self.client.helper(), self.view.borrow().list);
+            let start = |program: &Path, arguments: &str| {
+                Process::pour(program, arguments, move |mut to| {
+                    // Se a pessoa desistir ou a lista mudar no meio, o outro lado percebe que falta um pedaço.
+                    _ = to.write_all(&head);
+                    _ = export::send(to, total, |range| helper.rows(list, range));
+                })
+            };
+            self.ask_with(self.window, Purpose::Export, total as usize, start)
         } else {
-            (total as usize, List::Whole(self.client.asked()))
+            let data = [head, List::Whole(self.client.asked()).pack()].concat();
+            self.ask_folder(self.window, Purpose::Export, total as usize, &data)
         };
-        match self.ask_folder(self.window, Purpose::Export, count, &list.pack()) {
+        match asked {
             Ok(None) => {}
             Ok(Some(_)) => self.hold(text().exporting.to_owned()),
             Err(error) => self.tell(text().export_failed, &explain(&error)),
+        }
+    }
+
+    /// A exportação leu mais alguns itens. O rodapé conta quantos, a não ser que a pessoa já esteja vendo outra coisa nele. Devolve se é para parar.
+    pub fn exporting(&self, done: usize, total: usize) -> bool {
+        let is_over = self.export_state.get() == Some(true);
+        if !is_over {
+            self.export_state.set(Some(false));
+            if self.is_saying.get() {
+                self.hold(export_line(text(), Local::current(), done, total));
+            }
+        }
+        is_over
+    }
+
+    pub fn stop_exporting(&self) {
+        // Sem nenhuma em andamento, isto pararia a próxima.
+        if self.export_state.get().is_some() {
+            self.export_state.set(Some(true));
+        }
+    }
+}
+
+fn export_line(t: &Text, local: &Local, done: usize, total: usize) -> String {
+    let line = t
+        .exporting_columns
+        .replacen('*', &local.count(done as u64), 1);
+    line.replacen('*', &local.count(total as u64), 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use snout::text::BOTH;
+
+    #[test]
+    fn andamento_diz_quantos_foram_e_quantos_sao() {
+        for t in BOTH {
+            let line = export_line(t, Local::current(), 7, 93);
+            let (at, all) = (line.find('7').unwrap(), line.find("93").unwrap());
+            assert!(at < all && !line.contains('*'), "{line}");
         }
     }
 }

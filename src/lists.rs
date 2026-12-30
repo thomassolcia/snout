@@ -1,6 +1,7 @@
-//! Listas de textos no registro, junto das preferências: o histórico e os favoritos.
+//! Listas de textos no registro, junto das preferências: o histórico, os favoritos e as pastas fora da busca.
 
-use snout::pipe::wide;
+use crate::pipe::wide;
+use crate::protocol::{MAX_WITHOUT, MAX_WITHOUT_TEXT};
 use std::ffi::c_void;
 use std::io;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
@@ -72,6 +73,19 @@ pub fn save(key: &str, name: &str, texts: &[String]) -> io::Result<()> {
     })
 }
 
+/// Onde ficam as pastas que a pessoa não quer ver nas buscas.
+pub const EXCLUDED: &str = "Excluded";
+
+/// Elas, na ordem em que foram tiradas da busca. O serviço recusa uma lista maior que o limite, e aí nenhuma busca funcionaria.
+pub fn excluded(key: &str) -> io::Result<Vec<String>> {
+    let mut folders = load(key, EXCLUDED)?;
+    folders.truncate(MAX_WITHOUT);
+    while folders.iter().map(String::len).sum::<usize>() > MAX_WITHOUT_TEXT {
+        folders.pop();
+    }
+    Ok(folders)
+}
+
 /// O texto numa linha só e sem espaços sobrando nas pontas.
 pub fn tidy(text: &str) -> String {
     text.replace(char::is_control, " ").trim().to_owned()
@@ -85,11 +99,9 @@ fn check(result: u32) -> io::Result<()> {
     }
 }
 
-/// Uma chave do registro só de um teste, que some com ele.
-#[cfg(test)]
+/// Uma chave do registro só de um teste, que some com ele. Não fica atrás de `cfg(test)` porque os testes da janela também a usam, e para eles esta é uma biblioteca comum.
 pub struct TestKey(pub String);
 
-#[cfg(test)]
 impl TestKey {
     pub fn new(what: &str) -> Self {
         Self(format!(
@@ -118,7 +130,6 @@ impl TestKey {
     }
 }
 
-#[cfg(test)]
 impl Drop for TestKey {
     fn drop(&mut self) {
         use windows_sys::Win32::System::Registry::RegDeleteTreeW;

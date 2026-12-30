@@ -3,10 +3,13 @@
 //! Tudo aqui pede administrador, menos `elevate`, que é por onde uma janela comum pede ao Windows para rodar o resto.
 
 use crate::com::{self, Object, This};
+use crate::explorer;
 use crate::hotkey;
 use crate::pipe::{Access, wide};
 use crate::service::{self, DATA, INDEX, LOG};
+use crate::terminal;
 use crate::text::text;
+use crate::web;
 use std::ffi::OsString;
 use std::fmt::Display;
 use std::io;
@@ -29,7 +32,8 @@ use windows_sys::Win32::UI::Shell::{
     SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, PostMessageW, SW_HIDE, SetForegroundWindow, WM_APP, WM_CLOSE,
+    AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
+    SW_HIDE, SetForegroundWindow, WM_APP, WM_CLOSE,
 };
 use windows_sys::core::{BOOL, GUID, HRESULT, PCWSTR, w};
 
@@ -39,7 +43,7 @@ pub const WINDOW: PCWSTR = w!("snout_window");
 pub const CALLED: u32 = WM_APP + 2;
 /// Pasta em Arquivos de Programas.
 const FOLDER: &str = "Snout";
-const PROGRAMS: [&str; 2] = ["snout.exe", "snout-service.exe"];
+const PROGRAMS: [&str; 3] = ["snout.exe", "snout-service.exe", "snout-cli.exe"];
 /// Onde o Windows guarda a lista de aplicativos instalados.
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Snout";
 /// Onde a janela guarda o que lembra, na parte do registro de quem usa.
@@ -98,7 +102,8 @@ fn check_registry(result: u32) -> io::Result<()> {
     }
 }
 
-fn units(path: &Path) -> Vec<u16> {
+/// Um caminho terminado em zero.
+pub fn units(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
@@ -180,7 +185,7 @@ fn create_data_folder(path: &Path) -> io::Result<()> {
 }
 
 /// Põe os programas em Arquivos de Programas, na ordem de `PROGRAMS`, registra o serviço e aparece no menu Iniciar e na lista de aplicativos. Rodar de novo atualiza.
-pub fn install(programs: [&[u8]; 2]) -> io::Result<PathBuf> {
+pub fn install(programs: [&[u8]; 3]) -> io::Result<PathBuf> {
     service::halt().map_err(during("could not stop the service"))?;
     let folder = install_folder()?;
     let copy = || {
@@ -214,7 +219,8 @@ pub fn install_from_here() -> io::Result<PathBuf> {
         std::fs::read(here.with_file_name(name))
             .map_err(during(format_args!("could not read {name}")))
     };
-    install([&read(PROGRAMS[0])?, &read(PROGRAMS[1])?])
+    let [window, service, terminal] = PROGRAMS;
+    install([&read(window)?, &read(service)?, &read(terminal)?])
 }
 
 /// Desfaz a instalação. Só remove o que ela criou, pelo nome.
@@ -357,7 +363,19 @@ fn remove_entry(root: HKEY, key: &str) -> io::Result<()> {
 /// Apaga o que a janela lembra de quem está rodando isto. Quem se tornou administrador com outra conta tem outra parte do registro, então a janela do desinstalador chama de novo como a pessoa que a abriu.
 pub fn forget_settings() -> io::Result<()> {
     hotkey::forget();
+    web::forget();
+    _ = explorer::forget();
+    // Antes das preferências, porque é nelas que está escrito o que pôr de volta.
+    terminal::forget();
     remove_entry(HKEY_CURRENT_USER, SETTINGS)
+}
+
+/// As janelas de listas guardadas. São outra classe para que quem abre o Snout de novo não caia numa delas.
+pub const LIST_WINDOW: PCWSTR = w!("snout_list");
+
+fn list_window() -> HWND {
+    // SAFETY: o nome da classe é constante.
+    unsafe { FindWindowW(LIST_WINDOW, std::ptr::null()) }
 }
 
 fn search_window() -> HWND {
@@ -373,16 +391,29 @@ pub fn show_window() -> bool {
     }
     // SAFETY: uma janela que já fechou só faz as chamadas não terem efeito.
     unsafe {
-        SetForegroundWindow(window);
+        // Uma que está escondida só pode ir para a frente depois de aparecer, e quem sabe fazer isso é ela.
+        let mut owner = 0;
+        GetWindowThreadProcessId(window, &mut owner);
+        AllowSetForegroundWindow(owner);
+        if IsWindowVisible(window) != 0 {
+            SetForegroundWindow(window);
+        }
         PostMessageW(window, CALLED, 0, 0);
     }
     true
 }
 
+/// Fecha as janelas de busca, também a que estiver guardada no ícone perto do relógio.
+pub fn close_windows() {
+    close(search_window);
+}
+
 /// Fecha o que estiver aberto do Snout, para não ficar rodando uma versão que já saiu do disco.
 pub fn close_all() {
-    close(search_window);
+    close_windows();
+    close(list_window);
     hotkey::stop();
+    web::stop();
 }
 
 /// Pede a uma janela para fechar e espera ela sumir.

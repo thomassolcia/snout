@@ -1,0 +1,343 @@
+//! O valor que se escreve depois de uma propriedade na busca, como o `>10min` de `duração:>10min`, e a comparação dele com o do arquivo.
+
+use crate::calendar::Calendar;
+use crate::fold::folded;
+use crate::property::{Fact, Value, area};
+use crate::terms::{Point, between, dates, number};
+use memchr::memmem;
+use std::ops::Range;
+
+/// Em que medida uma propriedade é escrita.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Measure {
+    Text,
+    Number,
+    /// Em horas, minutos e segundos. O Windows guarda em unidades de 100 ns.
+    Duration,
+    /// Em kbps quando a pessoa não diz. O Windows guarda em bits.
+    Bitrate,
+    /// Quadros por segundo. O Windows guarda em milésimos.
+    Frames,
+    /// `1920x1080`.
+    Dimensions,
+    Date,
+    /// Uma propriedade que a pessoa chamou pelo nome do Windows, e que pode ser qualquer coisa.
+    Any,
+}
+
+/// O que o valor precisa ser. Com mais de um preenchido, vale o que servir para o tipo do valor que vier.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Test {
+    /// Já em minúsculas e sem acento.
+    text: Option<Vec<u8>>,
+    /// O texto tem de ser este inteiro.
+    is_exact: bool,
+    number: Option<Range<u64>>,
+    date: Option<Range<u64>>,
+    /// Qualquer valor serve, desde que haja um.
+    is_any: bool,
+}
+
+/// Os números são comparados em milionésimos, porque um tempo de exposição é bem menor do que um segundo.
+const SCALE: f64 = 1e6;
+
+const SECOND: u64 = 10_000_000;
+
+impl Measure {
+    /// O primeiro `None` quer dizer que não deu para entender, e o de dentro que falta escrever o valor.
+    pub fn read(self, value: &str, calendar: &Calendar) -> Option<Option<Test>> {
+        let value = String::from_utf8_lossy(&folded(value.trim().as_bytes())).into_owned();
+        if value == "*" {
+            return Some(Some(Test {
+                is_any: true,
+                ..Default::default()
+            }));
+        }
+        let number = |point: fn(&str) -> Option<Point>| {
+            let range = between(&value, point)?;
+            Some(range.map(|number| Test {
+                number: Some(number),
+                ..Default::default()
+            }))
+        };
+        match self {
+            Self::Text => Some(words(&value)),
+            Self::Number => number(plain),
+            Self::Duration => number(duration),
+            Self::Bitrate => number(bitrate),
+            Self::Frames => number(|text| scaled(text, 1000)),
+            Self::Dimensions => number(dimensions),
+            Self::Date => {
+                let range = dates(&value, calendar)?;
+                Some(range.map(|date| Test {
+                    date: Some(date),
+                    ..Default::default()
+                }))
+            }
+            Self::Any => {
+                let mut test = words(&value);
+                if let Some(test) = &mut test {
+                    test.number = between(&value, plain).flatten();
+                    test.date = dates(&value, calendar).flatten();
+                }
+                Some(test)
+            }
+        }
+    }
+}
+
+fn words(value: &str) -> Option<Test> {
+    let text = value.trim_start_matches('=');
+    (!text.is_empty()).then(|| Test {
+        text: Some(text.as_bytes().to_vec()),
+        is_exact: text.len() < value.len(),
+        ..Default::default()
+    })
+}
+
+/// O valor em volta do qual vale o que foi escrito. `half` é meia casa da última que a pessoa escreveu: a lente que o Windows guarda como 2,799999 é a que se procura com `2,8`.
+fn around(value: u128, half: u128) -> Point {
+    let short = |n: u128| u64::try_from(n).unwrap_or(u64::MAX);
+    Point {
+        exact: short(value)..short(value + 1),
+        shown: short(value.saturating_sub(half))..short(value + half.max(1)),
+    }
+}
+
+/// Um número com esta quantidade de unidades do Windows em cada uma da pessoa.
+fn scaled(text: &str, unit: u64) -> Option<Point> {
+    let (digits, decimals) = number(text)?;
+    let unit = unit as u128 * SCALE as u128;
+    let scale = 10u128.checked_pow(decimals)?;
+    Some(around(
+        (digits as u128).checked_mul(unit)? / scale,
+        unit / scale / 2,
+    ))
+}
+
+fn plain(text: &str) -> Option<Point> {
+    // Como `f/2,8`, `35mm` ou `1/125`.
+    let text = text.strip_prefix("f/").unwrap_or(text);
+    let units = ["px", "mm", "hz", "dpi", "s"];
+    let bare = units.iter().find_map(|unit| text.strip_suffix(unit));
+    let text = bare.unwrap_or(text);
+    if let Some((over, under)) = text.split_once('/') {
+        let (over, under): (u32, u32) = (over.parse().ok()?, under.parse().ok()?);
+        let value = (over as u128 * SCALE as u128).checked_div(under as u128)?;
+        return Some(around(value, (value / 20).max(1)));
+    }
+    scaled(text, 1)
+}
+
+fn bitrate(text: &str) -> Option<Point> {
+    let units = [
+        ("mbps", 1_000_000),
+        ("kbps", 1000),
+        ("bps", 1),
+        ("m", 1_000_000),
+        ("k", 1000),
+        ("", 1000),
+    ];
+    let (bare, unit) = units
+        .iter()
+        .find_map(|(name, unit)| Some((text.strip_suffix(name)?, *unit)))?;
+    scaled(bare, unit)
+}
+
+/// `1:30`, `1:02:03`, `90`, `10min`, `1h30` ou `1h30min`.
+fn duration(text: &str) -> Option<Point> {
+    let whole = |text: &str| text.parse::<u32>().ok().map(u128::from);
+    let ticks = SECOND as u128 * SCALE as u128;
+    if text.contains(':') {
+        let parts: Vec<u128> = text.split(':').map(whole).collect::<Option<_>>()?;
+        if parts.len() > 3 {
+            return None;
+        }
+        let seconds = parts.into_iter().fold(0, |sum, part| sum * 60 + part);
+        return Some(around(seconds * ticks, ticks / 2));
+    }
+    const UNITS: [(&str, u64); 12] = [
+        ("h", 3600),
+        ("hora", 3600),
+        ("horas", 3600),
+        ("hour", 3600),
+        ("hours", 3600),
+        ("m", 60),
+        ("min", 60),
+        ("mins", 60),
+        ("s", 1),
+        ("seg", 1),
+        ("sec", 1),
+        ("", 1),
+    ];
+    let (mut sum, mut half, mut last) = (0u128, 0, u64::MAX);
+    let mut rest = text;
+    while !rest.is_empty() {
+        let letters = rest.find(|c: char| c.is_alphabetic()).unwrap_or(rest.len());
+        let (digits, after) = rest.split_at(letters);
+        let end = after.find(|c: char| !c.is_alphabetic());
+        let (name, next) = after.split_at(end.unwrap_or(after.len()));
+        let mut unit = UNITS.iter().find(|unit| unit.0 == name)?.1;
+        if name.is_empty() && last == 3600 {
+            // Em `1h30` são minutos.
+            unit = 60;
+        }
+        if unit >= last {
+            return None;
+        }
+        let point = scaled(digits, unit * SECOND)?;
+        sum += point.exact.start as u128;
+        half = (point.exact.start - point.shown.start) as u128;
+        (last, rest) = (unit, next);
+    }
+    (last != u64::MAX).then(|| around(sum, half))
+}
+
+fn dimensions(text: &str) -> Option<Point> {
+    let (wide, tall) = text.split_once(['x', '*', '×'])?;
+    let side = |text: &str| text.trim().parse::<u32>().ok().map(f64::from);
+    let value = (area(side(wide)?, side(tall)?) * SCALE).round();
+    Some(around(value as u128, 0))
+}
+
+impl Test {
+    pub fn accepts(&self, fact: &Fact) -> bool {
+        let in_words = |text: &str| {
+            let text = folded(text.as_bytes());
+            self.text.as_ref().is_some_and(|wanted| {
+                if self.is_exact {
+                    text == *wanted
+                } else {
+                    memmem::find(&text, wanted).is_some()
+                }
+            })
+        };
+        match &fact.value {
+            Value::None => false,
+            _ if self.is_any => true,
+            Value::Text(text) => in_words(text),
+            Value::Number(value) => {
+                let value = (value * SCALE).round() as u64;
+                self.number.as_ref().is_some_and(|n| n.contains(&value)) || in_words(&fact.shown)
+            }
+            Value::Date(at) => {
+                self.date.as_ref().is_some_and(|date| date.contains(at)) || in_words(&fact.shown)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calendar::{Habits, day};
+
+    fn calendar() -> Calendar {
+        let today = day(2024, 12, 28).unwrap();
+        Calendar::fixed(today, Habits::default(), |t| (t / 86_400) as i64)
+    }
+
+    fn accepts(measure: Measure, text: &str, value: Value) -> bool {
+        let test = measure.read(text, &calendar());
+        let test = test.flatten().unwrap_or_else(|| panic!("{text}"));
+        let shown = String::new();
+        test.accepts(&Fact { value, shown })
+    }
+
+    #[test]
+    fn numeros_seguem_a_medida_de_cada_propriedade() {
+        use Measure::*;
+        let minutes = |n: f64| n * 60.0 * SECOND as f64;
+        for (measure, text, value, wanted) in [
+            (Number, "1920", 1920.0, true),
+            (Number, "1920", 1921.0, false),
+            (Number, ">1920", 1920.0, false),
+            (Number, ">1920", 1921.0, true),
+            (Number, ">=1920", 1920.0, true),
+            (Number, "<1920", 1919.0, true),
+            (Number, "1000..2000", 2000.0, true),
+            (Number, "1000..2000", 2001.0, false),
+            (Number, "2,8", 2.799_999, true),
+            (Number, "f/2.8", 2.8, true),
+            (Number, "35mm", 35.0, true),
+            (Number, "1/125", 0.008, true),
+            (Number, "1/125", 0.016, false),
+            (Number, "2020", 2021.0, false),
+            (Duration, ">10min", minutes(10.0), false),
+            (Duration, ">10min", minutes(10.1), true),
+            (Duration, "3min", minutes(3.2), true),
+            (Duration, "3min", minutes(3.6), false),
+            (Duration, "3:12", minutes(3.2), true),
+            (Duration, "3:13", minutes(3.2), false),
+            (Duration, "1:00:00", minutes(60.0), true),
+            (Duration, "1h30", minutes(90.0), true),
+            (Duration, "1h30min..2h", minutes(100.0), true),
+            (Duration, "90", minutes(1.5), true),
+            (Duration, "<30s", minutes(0.4), true),
+            (Bitrate, "320", 320_000.0, true),
+            (Bitrate, ">=1mbps", 1_000_000.0, true),
+            (Bitrate, "128kbps", 192_000.0, false),
+            (Frames, "30", 29_970.0, true),
+            (Frames, "60", 29_970.0, false),
+            (Dimensions, "1920x1080", area(1920.0, 1080.0), true),
+            (Dimensions, "1920x1080", area(1080.0, 1920.0), false),
+            (Dimensions, ">1920x1080", area(3840.0, 2160.0), true),
+            (Dimensions, "*", 1.0, true),
+        ] {
+            let found = accepts(measure, text, Value::Number(value));
+            assert_eq!(found, wanted, "{measure:?} {text} {value}");
+        }
+    }
+
+    #[test]
+    fn textos_e_datas_sao_comparados_sem_ligar_para_o_acento() {
+        let text = |t: &str| Value::Text(t.to_owned());
+        assert!(accepts(Measure::Text, "JOAO", text("Quarteto de João")));
+        assert!(!accepts(Measure::Text, "=joão", text("Quarteto de João")));
+        assert!(accepts(Measure::Text, "=joão", text("João")));
+        assert!(!accepts(Measure::Text, "maria", Value::None));
+        assert!(!accepts(Measure::Text, "*", Value::None));
+        let june = day(2024, 6, 15).unwrap() as u64 * 86_400 + 7;
+        for (value, wanted) in [("2024", true), ("15/06/2024", true), (">2024", false)] {
+            assert_eq!(accepts(Measure::Date, value, Value::Date(june)), wanted);
+            assert_eq!(accepts(Measure::Any, value, Value::Date(june)), wanted);
+        }
+        // Sem saber o que é a propriedade, vale o tipo do valor que vier.
+        assert!(accepts(Measure::Any, ">5", Value::Number(6.0)));
+        assert!(!accepts(Measure::Any, ">5", Value::Number(4.0)));
+        assert!(accepts(Measure::Any, "5", text("faixa 5")));
+        let fact = Fact {
+            value: Value::Number(6.0),
+            shown: "Girar 90 graus".into(),
+        };
+        let test = Measure::Text.read("girar", &calendar()).flatten().unwrap();
+        assert!(test.accepts(&fact), "o número tem um nome na lista");
+    }
+
+    #[test]
+    fn valor_pela_metade_espera_e_o_sem_sentido_e_recusado() {
+        for (measure, text) in [
+            (Measure::Number, ""),
+            (Measure::Number, ">"),
+            (Measure::Duration, "<="),
+            (Measure::Text, ""),
+            (Measure::Text, "="),
+            (Measure::Date, ">"),
+            (Measure::Any, ""),
+        ] {
+            assert_eq!(measure.read(text, &calendar()), Some(None), "{text}");
+        }
+        for (measure, text) in [
+            (Measure::Number, "azul"),
+            (Measure::Number, "1/0"),
+            (Measure::Duration, "10min5h"),
+            (Measure::Duration, "1:2:3:4"),
+            (Measure::Duration, "10xx"),
+            (Measure::Dimensions, "1920"),
+            (Measure::Bitrate, "muito"),
+            (Measure::Date, "azul"),
+        ] {
+            assert_eq!(measure.read(text, &calendar()), None, "{text}");
+        }
+    }
+}

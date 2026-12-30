@@ -1,12 +1,33 @@
 //! Números e datas no formato que a pessoa escolheu no Windows.
 
-use snout::calendar::{Habits, local_time};
-use snout::pipe::wide;
+use crate::calendar::{Habits, local_time};
+use crate::pipe::wide;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 use windows_sys::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx, LOCALE_IFIRSTDAYOFWEEK,
     LOCALE_SDECIMAL, LOCALE_SLIST, LOCALE_SSHORTDATE, LOCALE_STHOUSAND, TIME_NOSECONDS,
 };
+
+/// Em que unidade a coluna do tamanho escreve. O rodapé, as dicas e os avisos ficam sempre na automática, porque ali o que importa é ler de relance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Units {
+    Automatic,
+    Bytes,
+    Kilo,
+    Mega,
+}
+
+impl Units {
+    pub const ALL: [Self; 4] = [Self::Automatic, Self::Bytes, Self::Kilo, Self::Mega];
+}
+
+/// A que vale agora, a mesma para todas as janelas do processo.
+static LISTED: AtomicU8 = AtomicU8::new(0);
+
+pub fn list_in(units: Units) {
+    LISTED.store(units as u8, Ordering::Relaxed);
+}
 
 pub struct Local {
     /// Nulo quer dizer a região configurada, com os ajustes que a pessoa tiver feito nela.
@@ -96,8 +117,41 @@ impl Local {
         }
     }
 
+    /// O tamanho como a coluna da lista o mostra.
+    pub fn listed(&self, bytes: u64) -> String {
+        self.size_in(
+            bytes,
+            Units::ALL[LISTED.load(Ordering::Relaxed) as usize % Units::ALL.len()],
+        )
+    }
+
+    /// Um arquivo que não está vazio nunca aparece com zero, por menor que seja perto da unidade.
+    pub fn size_in(&self, bytes: u64, units: Units) -> String {
+        match units {
+            Units::Automatic => self.size(bytes),
+            Units::Bytes => format!("{} B", self.count(bytes)),
+            // Para cima, como no Explorer.
+            Units::Kilo => format!("{} KB", self.count(bytes.div_ceil(1024))),
+            Units::Mega => {
+                let tenths = (bytes as f64 / 1024.0 / 1024.0 * 10.0).round() as u64;
+                let tenths = tenths.max(u64::from(bytes > 0));
+                let (whole, rest) = (self.count(tenths / 10), tenths % 10);
+                format!("{whole}{}{rest} MB", self.decimal)
+            }
+        }
+    }
+
     /// Data e hora deste computador. Zero quer dizer que o disco não tem essa data.
     pub fn date(&self, seconds: u32) -> String {
+        self.written(seconds, TIME_NOSECONDS)
+    }
+
+    /// A mesma, com os segundos.
+    pub fn exact(&self, seconds: u32) -> String {
+        self.written(seconds, 0)
+    }
+
+    fn written(&self, seconds: u32, how: u32) -> String {
         if seconds == 0 {
             return String::new();
         }
@@ -109,8 +163,7 @@ impl Local {
         unsafe {
             let day =
                 read(|out, len| GetDateFormatEx(region, DATE_SHORTDATE, &at, none, out, len, none));
-            let hour =
-                read(|out, len| GetTimeFormatEx(region, TIME_NOSECONDS, &at, none, out, len));
+            let hour = read(|out, len| GetTimeFormatEx(region, how, &at, none, out, len));
             format!("{day} {hour}")
         }
     }
@@ -119,8 +172,8 @@ impl Local {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snout::calendar::Calendar;
-    use snout::terms::dates;
+    use crate::calendar::{Calendar, read_clock, ticks_of};
+    use crate::terms::dates;
 
     #[test]
     fn separa_os_milhares() {
@@ -152,6 +205,44 @@ mod tests {
             assert_eq!(brazil.size(bytes), text, "{bytes}");
         }
         assert_eq!(Local::new(Some("en-US")).size(1536), "1.5 KB");
+    }
+
+    #[test]
+    fn data_escrita_na_regiao_e_lida_de_volta() {
+        let ticks = |s: u32| (s as u64 + crate::build::EPOCH) * 10_000_000;
+        for name in ["pt-BR", "en-US", "de-DE", "sv-SE", "es-MX", "en-GB"] {
+            let local = Local::new(Some(name));
+            for seconds in [1_718_452_805, 1_700_000_000, 951_825_600, 4_000_000_000] {
+                let text = local.exact(seconds);
+                let clock = read_clock(&text, local.habits);
+                assert_eq!(
+                    clock.and_then(ticks_of),
+                    Some(ticks(seconds)),
+                    "{name}: {text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tamanho_numa_unidade_so_nunca_zera_o_que_nao_esta_vazio() {
+        let brazil = Local::new(Some("pt-BR"));
+        let cases = [
+            (0, ["0 B", "0 B", "0 KB", "0,0 MB"]),
+            (1, ["1 B", "1 B", "1 KB", "0,1 MB"]),
+            (1024, ["1,0 KB", "1.024 B", "1 KB", "0,1 MB"]),
+            (1025, ["1,0 KB", "1.025 B", "2 KB", "0,1 MB"]),
+            (
+                9_663_676_416,
+                ["9,0 GB", "9.663.676.416 B", "9.437.184 KB", "9.216,0 MB"],
+            ),
+        ];
+        for (bytes, texts) in cases {
+            let got = Units::ALL.map(|units| brazil.size_in(bytes, units));
+            assert_eq!(got, texts, "{bytes}");
+        }
+        let us = Local::new(Some("en-US"));
+        assert_eq!(us.size_in(1_572_864, Units::Mega), "1.5 MB");
     }
 
     #[test]

@@ -2,13 +2,15 @@
 //!
 //! O índice é um só para o computador inteiro, então isto não muda o índice: a lista vai junto com cada busca, e só vale para quem a fez.
 
-use crate::{lists, network};
+use crate::lists::{self, EXCLUDED as NAME};
+use crate::network;
 use snout::protocol::{MAX_WITHOUT, MAX_WITHOUT_TEXT};
 use std::io;
 use std::path::Path;
 
+pub use crate::lists::excluded as load;
+
 pub const MOST: usize = MAX_WITHOUT;
-const NAME: &str = "Excluded";
 
 #[derive(Debug, PartialEq)]
 pub enum Added {
@@ -20,16 +22,6 @@ pub enum Added {
     Full,
     /// Fica na rede e não está entre as pastas de rede da busca, então já não aparecia.
     Far,
-}
-
-/// Na ordem em que foram tiradas da busca. O serviço recusa uma lista maior que o limite, e aí nenhuma busca funcionaria.
-pub fn load(key: &str) -> io::Result<Vec<String>> {
-    let mut folders = lists::load(key, NAME)?;
-    folders.truncate(MOST);
-    while size(&folders) > MAX_WITHOUT_TEXT {
-        folders.pop();
-    }
-    Ok(folders)
 }
 
 fn size(folders: &[String]) -> usize {

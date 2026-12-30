@@ -278,15 +278,15 @@ fn drop_loose_end(text: &mut String) {
     }
 }
 /// Um valor escrito, como `10mb` ou `06/2024`.
-struct Point {
+pub struct Point {
     /// Para comparar com `>` e `<` e para as pontas de uma faixa.
-    exact: Range<u64>,
+    pub exact: Range<u64>,
     /// Para o valor sozinho.
-    shown: Range<u64>,
+    pub shown: Range<u64>,
 }
 
 /// O que `value` aceita, do primeiro número até antes do segundo. O primeiro `None` quer dizer que não deu para entender, e o de dentro que a pessoa ainda não escreveu o valor.
-fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Option<Range<u64>>> {
+pub fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Option<Range<u64>>> {
     if let Some((from, to)) = value.split_once("..") {
         let read = |text: &str| match text {
             "" => Some(None),
@@ -319,7 +319,7 @@ fn between(value: &str, point: impl Fn(&str) -> Option<Point>) -> Option<Option<
 }
 
 /// Os algarismos, e quantos deles vêm depois da vírgula. Um separador seguido de três algarismos é de milhar, como a lista mostra.
-fn number(text: &str) -> Option<(u64, u32)> {
+pub fn number(text: &str) -> Option<(u64, u32)> {
     let groups: Vec<&str> = text
         .trim_end_matches(['.', ','])
         .split(['.', ','])
