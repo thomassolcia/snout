@@ -10,17 +10,25 @@ use crate::listing::Listing;
 use crate::pipe::wide;
 use crate::server::{Reading, Source, Turn};
 use crate::volume::{Volume, index_volumes};
+use std::fs::File;
 use std::io;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::{ERROR_NO_MEDIA_IN_DRIVE, ERROR_NOT_READY};
 use windows_sys::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode};
+use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::Ioctl::IOCTL_STORAGE_CHECK_VERIFY2;
 
 /// De quanto em quanto tempo olhar de novo cada letra. Uma letra que aparece ou some é notada na hora; isto é para o cartão trocado dentro do mesmo leitor.
 const LOOK_AROUND: Duration = Duration::from_secs(30);
+/// De quanto em quanto tempo perguntar a um pendrive ou leitor se ainda há mídia nele.
+const MEDIA_REST: Duration = Duration::from_secs(2);
 /// Descanso de um disco sem diário quando nada indica que ele mudou.
 const WALK_REST: Duration = Duration::from_secs(15);
 /// Quanto esperar para tentar de novo um disco que não deu para ler, como um bloqueado pelo BitLocker.
@@ -121,39 +129,92 @@ fn letters() -> u32 {
     unsafe { GetLogicalDrives() }
 }
 
+fn each(letters: u32) -> impl Iterator<Item = (u32, char)> {
+    let all = ('A'..='Z')
+        .enumerate()
+        .map(|(at, letter)| (1 << at, letter));
+    all.filter(move |(bit, _)| letters & bit != 0)
+}
+
+fn kind_of(letter: char) -> u32 {
+    // SAFETY: o caminho termina em zero.
+    unsafe { GetDriveTypeW(wide(&format!("{letter}:\\")).as_ptr()) }
+}
+
+fn removable(letters: u32) -> u32 {
+    let ours = each(letters).filter(|(_, letter)| kind_of(*letter) == DRIVE_REMOVABLE);
+    ours.fold(0, |all, (bit, _)| all | bit)
+}
+
+/// Quais destas letras estão sem mídia.
+///
+/// Um pendrive ejetado e ainda encaixado mantém a letra, e o Windows continua respondendo de memória o número do volume, o espaço livre e até o que há nas pastas. Esta pergunta vai até o aparelho.
+fn without_media(letters: u32) -> u32 {
+    let empty = each(letters).filter(|(_, letter)| is_empty(*letter));
+    empty.fold(0, |all, (bit, _)| all | bit)
+}
+
+fn is_empty(letter: char) -> bool {
+    // Sem pedir acesso nenhum, o Windows não tenta montar o disco.
+    let path = format!(r"\\.\{letter}:");
+    let asked = File::options().access_mode(0).share_mode(7).open(path);
+    let answer = asked.and_then(|file| {
+        let (none, mut returned) = (std::ptr::null_mut(), 0);
+        // SAFETY: o identificador é válido, e a chamada não recebe nem devolve dados.
+        let ok = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle(),
+                IOCTL_STORAGE_CHECK_VERIFY2,
+                none,
+                0,
+                none,
+                0,
+                &mut returned,
+                none.cast(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    });
+    // Nem todo disco conhece a pergunta, e um que não a entende não está vazio.
+    let code = answer.err().and_then(|e| e.raw_os_error());
+    code.is_some_and(|code| [ERROR_NOT_READY, ERROR_NO_MEDIA_IN_DRIVE].contains(&(code as u32)))
+}
+
 /// Os discos em `letters`, um bit para cada letra. `before` são os que já se conheciam.
 fn look(letters: u32, before: &[Disk]) -> Vec<Disk> {
-    let all = ('A'..='Z').enumerate();
-    let here = all.filter(|(at, _)| letters >> at & 1 == 1);
-    here.filter_map(|(_, letter)| {
-        // SAFETY: o caminho termina em zero.
-        let kind = unsafe { GetDriveTypeW(wide(&format!("{letter}:\\")).as_ptr()) };
-        if ![DRIVE_FIXED, DRIVE_REMOVABLE].contains(&kind) {
-            return None;
-        }
-        let old = before.iter().find(|disk| disk.letter == letter);
-        let Some((serial, system)) = look_at(letter) else {
-            // Um leitor de cartão sem cartão não tem disco. Um disco fixo que não respondeu continua lá, só está ocupado.
-            return old.filter(|_| kind == DRIVE_FIXED).copied();
-        };
-        let known = old.filter(|old| old.serial == serial);
-        let way = match (system.as_str(), kind, known) {
-            ("NTFS", _, Some(old)) => old.way,
-            ("NTFS", DRIVE_FIXED, None) => Way::Journal,
-            // Num pendrive em NTFS o diário só é usado se já existir. Criar um gravaria no pendrive de alguém sem ninguém ter pedido.
-            ("NTFS", _, None) => match Volume::open(letter).and_then(|volume| volume.journal()) {
-                Ok(_) => Way::Journal,
-                Err(_) => Way::Walk,
-            },
-            _ => Way::Walk,
-        };
-        Some(Disk {
-            letter,
-            serial,
-            way,
+    each(letters)
+        .filter_map(|(_, letter)| {
+            let kind = kind_of(letter);
+            if ![DRIVE_FIXED, DRIVE_REMOVABLE].contains(&kind) {
+                return None;
+            }
+            let old = before.iter().find(|disk| disk.letter == letter);
+            let Some((serial, system)) = look_at(letter) else {
+                // Um leitor de cartão sem cartão não tem disco. Um disco fixo que não respondeu continua lá, só está ocupado.
+                return old.filter(|_| kind == DRIVE_FIXED).copied();
+            };
+            let known = old.filter(|old| old.serial == serial);
+            let way = match (system.as_str(), kind, known) {
+                ("NTFS", _, Some(old)) => old.way,
+                ("NTFS", DRIVE_FIXED, None) => Way::Journal,
+                // Num pendrive em NTFS o diário só é usado se já existir. Criar um gravaria no pendrive de alguém sem ninguém ter pedido.
+                ("NTFS", _, None) => match Volume::open(letter).and_then(|volume| volume.journal())
+                {
+                    Ok(_) => Way::Journal,
+                    Err(_) => Way::Walk,
+                },
+                _ => Way::Walk,
+            };
+            Some(Disk {
+                letter,
+                serial,
+                way,
+            })
         })
-    })
-    .collect()
+        .collect()
 }
 
 /// O que uma leitura em andamento vai trazer.
@@ -181,6 +242,14 @@ pub struct Disks {
     apart: PathBuf,
     letters: u32,
     looked: Instant,
+    /// As letras de pendrives e leitores, e quais delas estavam sem mídia na última resposta.
+    removable: u32,
+    empty: u32,
+    /// A pergunta em andamento. No meio de uma cópia o aparelho demora a responder, e as buscas não podem esperar por ele.
+    asking: Option<JoinHandle<u32>>,
+    asked: Instant,
+    /// Quem responde. Nos testes, um aparelho de mentira.
+    media: fn(u32) -> u32,
     here: Vec<Disk>,
     /// A leitura em andamento. Uma de cada vez, e nunca segurando as buscas.
     job: Option<Job>,
@@ -200,11 +269,18 @@ impl Disks {
         // SAFETY: a chamada só muda como o Windows avisa este processo. Sem ela, um leitor vazio abriria uma pergunta na tela.
         unsafe { SetErrorMode(SEM_FAILCRITICALERRORS) };
         let letters = letters();
+        let removable = removable(letters);
+        let empty = without_media(removable);
         Self {
             apart: folder.join("disk.snout"),
             letters,
             looked: Instant::now(),
-            here: look(letters, &[]),
+            removable,
+            empty,
+            asking: None,
+            asked: Instant::now(),
+            media: without_media,
+            here: look(letters & !empty, &[]),
             job: None,
             ready: None,
             walked: Vec::new(),
@@ -215,12 +291,18 @@ impl Disks {
     }
 
     fn look(&mut self, is_forced: bool) {
+        let is_news = self.check_media();
         let letters = letters();
-        if letters == self.letters && !is_forced && self.looked.elapsed() < LOOK_AROUND {
+        let is_same = letters == self.letters && !is_news;
+        if is_same && !is_forced && self.looked.elapsed() < LOOK_AROUND {
             return;
         }
+        if letters != self.letters {
+            self.removable = removable(letters);
+        }
         (self.letters, self.looked) = (letters, Instant::now());
-        self.here = look(letters, &self.here);
+        self.empty &= letters;
+        self.here = look(letters & !self.empty, &self.here);
         let here = &self.here;
         self.stale.retain(|disk| here.contains(disk));
         self.hurried.retain(|disk| here.contains(disk));
@@ -228,6 +310,22 @@ impl Disks {
         // Um disco que saiu e voltou merece outra chance.
         self.refused
             .retain(|(disk, at)| here.contains(disk) && at.elapsed() < REFUSED_REST);
+    }
+
+    /// Pergunta aos aparelhos se ainda há mídia neles e guarda a resposta anterior. Devolve se ela mudou.
+    fn check_media(&mut self) -> bool {
+        let before = self.empty;
+        if let Some(asking) = self.asking.take_if(|asking| asking.is_finished()) {
+            self.asked = Instant::now();
+            self.empty = asking.join().unwrap_or(before);
+        }
+        let is_due = self.removable != 0 && self.asked.elapsed() >= MEDIA_REST;
+        if self.asking.is_none() && is_due {
+            let (media, removable) = (self.media, self.removable);
+            let ask = move || media(removable);
+            self.asking = std::thread::Builder::new().spawn(ask).ok();
+        }
+        self.empty != before
     }
 
     fn disk_of(&self, info: &VolumeInfo) -> Option<Disk> {
@@ -400,6 +498,60 @@ impl Source for Disks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::listing::Item;
+
+    /// O disco do sistema faz o papel do pendrive: a letra fica, o Windows ainda responde por ele, e só o aparelho diz que não há mídia.
+    #[test]
+    fn pendrive_ejetado_sai_mesmo_com_a_letra_no_lugar() {
+        let folder = std::env::temp_dir().join(format!("snout-ejetado-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut disks = Disks::new(&folder);
+        let system = std::env::var("SystemDrive").unwrap();
+        let letter = system.chars().next().unwrap();
+        let disk = *disks
+            .here
+            .iter()
+            .find(|disk| disk.letter == letter)
+            .unwrap();
+        let mut list = Listing::default();
+        list.push(Item {
+            parent: 0,
+            is_dir: true,
+            size: 0,
+            modified: 5,
+            name: system.as_bytes(),
+        });
+        let info = VolumeInfo {
+            journal: 9,
+            ..disk.info()
+        };
+        let index = Fresh::of(&list, folder.join("index.snout"), info).unwrap();
+        let catalog = index.catalog().unwrap();
+        assert!(disks.turn(catalog).is_none());
+
+        disks.removable = 1 << (letter as u32 - 'A' as u32);
+        let mut until = |media: fn(u32) -> u32, is_here: bool| {
+            disks.media = media;
+            let start = Instant::now();
+            while disks.here.contains(&disk) != is_here {
+                assert!(start.elapsed() < MEDIA_REST * 4, "esperava {is_here}");
+                std::thread::sleep(Duration::from_millis(50));
+                disks.look(false);
+            }
+            disks.turn(catalog).map(|turn| turn.gone)
+        };
+        assert_eq!(until(|asked| asked, false), Some(vec![0]));
+        // A mídia voltou, como um cartão posto de novo no leitor.
+        assert_eq!(until(|_| 0, true), None);
+        drop(index);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn disco_do_sistema_tem_midia() {
+        let system = std::env::var("SystemDrive").unwrap();
+        assert!(!is_empty(system.chars().next().unwrap()));
+    }
 
     #[test]
     fn reconhece_o_disco_do_sistema() {
