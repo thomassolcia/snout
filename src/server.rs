@@ -30,6 +30,8 @@ use std::time::{Duration, Instant, SystemTime};
 const MERGE_AT: usize = 20_000;
 /// Gravar o índice troca a numeração dos itens, e com ela se perde o que estiver escolhido nas janelas. Com vários itens escolhidos a gravação espera até este múltiplo.
 const WAIT_FOR_CHOICE: usize = 4;
+/// O mesmo com uma leitura do disco no meio, que teria de recomeçar.
+const WAIT_FOR_READING: usize = 8;
 /// Intervalo entre as consultas ao diário com alguma janela aberta e sem nenhuma. Cada pedido também consulta, então isto só impede que o atraso se acumule.
 const BUSY_TICK: Duration = Duration::from_secs(1);
 const IDLE_TICK: Duration = Duration::from_secs(15);
@@ -78,6 +80,22 @@ pub trait Source: Send {
     fn recent(&mut self, _: &VolumeInfo, _: &mut dyn FnMut(&[Change])) -> io::Result<()> {
         Ok(())
     }
+
+    /// Quanto esperar até a próxima consulta. `is_idle` quer dizer que não há nenhuma janela aberta.
+    fn pause(&self, is_idle: bool) -> Duration {
+        if is_idle { IDLE_TICK } else { BUSY_TICK }
+    }
+
+    /// Se há uma leitura no meio, que se perderia com a troca da numeração.
+    fn is_reading(&self) -> bool {
+        false
+    }
+
+    /// O índice vai ser gravado, e a numeração deste catálogo deixa de valer.
+    fn leave(&mut self, _: &Catalog) {}
+
+    /// A gravação não deu certo, e o catálogo voltou a ser o do último índice.
+    fn lose(&mut self) {}
 
     /// Que horas são para os discos, em segundos desde 1970.
     fn now(&self) -> u32 {
@@ -239,6 +257,9 @@ impl<S: Source> State<S> {
         let Some(catalog) = self.catalog.take() else {
             return false;
         };
+        if let Some(source) = &mut self.source {
+            source.leave(&catalog);
+        }
         self.epoch += 1;
         match with(catalog, &engine.path) {
             Ok(catalog) => {
@@ -248,6 +269,9 @@ impl<S: Source> State<S> {
             Err(e) => {
                 (engine.log)(&format!("could not write the index: {e}"));
                 self.catalog = Catalog::open(&engine.path).ok();
+                if let Some(source) = &mut self.source {
+                    source.lose();
+                }
                 false
             }
         }
@@ -293,6 +317,38 @@ impl<S: Source> Engine<S> {
         self.lock().merge_at = changes;
     }
 
+    /// Se a fonte ainda tem o que fazer.
+    #[cfg(test)]
+    pub(crate) fn is_behind(&self) -> bool {
+        self.pause(false) < BUSY_TICK
+    }
+
+    #[cfg(test)]
+    pub(crate) fn follow_as(&self, is_watched: bool) {
+        self.lock().follow(self, is_watched);
+    }
+
+    /// O que acontece quando não há espaço no disco para um índice novo.
+    #[cfg(test)]
+    pub(crate) fn fail_to_write(&self) {
+        let full = |_, _: &Path| Err(io::ErrorKind::StorageFull.into());
+        assert!(!self.lock().rewrite(self, full));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn epoch(&self) -> u64 {
+        self.lock().epoch
+    }
+
+    #[cfg(test)]
+    pub(crate) fn look<R>(&self, at: impl FnOnce(&Catalog, &mut S) -> R) -> R {
+        let state = &mut *self.lock();
+        at(
+            state.catalog.as_ref().unwrap(),
+            state.source.as_mut().unwrap(),
+        )
+    }
+
     /// O número de uma lista nova.
     fn number(&self) -> u64 {
         self.lists.fetch_add(1, Ordering::Relaxed)
@@ -307,7 +363,9 @@ impl<S: Source> Engine<S> {
         let mut state = self.lock();
         state.follow(self, false);
         if let Some(catalog) = &state.catalog {
+            let is_reading = state.source.as_ref().is_some_and(Source::is_reading);
             let patience = match self.choosing.load(Ordering::Relaxed) {
+                _ if is_reading => WAIT_FOR_READING,
                 0 => 1,
                 _ => WAIT_FOR_CHOICE,
             };
@@ -349,6 +407,13 @@ impl<S: Source> Engine<S> {
         }
     }
 
+    /// Quanto esperar até o próximo [`Engine::tick`].
+    fn pause(&self, is_idle: bool) -> Duration {
+        let state = self.lock();
+        let source = state.source.as_ref();
+        source.map_or(BUSY_TICK, |source| source.pause(is_idle))
+    }
+
     /// Faz a manutenção até alguém chamar [`Engine::stop`].
     pub fn run(&self) {
         while !self.stopping.load(Ordering::Acquire) {
@@ -358,8 +423,11 @@ impl<S: Source> Engine<S> {
             if is_idle {
                 self.has_leftover.store(true, Ordering::Relaxed);
             }
-            self.give_back();
-            let pause = if is_idle { IDLE_TICK } else { BUSY_TICK };
+            let pause = self.pause(is_idle);
+            // No meio de um trabalho o que sobrou vai ser usado de novo daqui a pouco.
+            if pause >= BUSY_TICK {
+                self.give_back();
+            }
             let hurry = self.hurry.lock().unwrap();
             let (mut hurry, _) = self
                 .wake
@@ -377,7 +445,6 @@ impl<S: Source> Engine<S> {
     /// Uma busca grande é dividida entre todos os núcleos, e cada pedaço deixa espaço reservado para trás.
     fn give_back(&self) {
         if self.has_leftover.swap(false, Ordering::Relaxed) {
-            #[cfg(windows)]
             crate::memory::give_back();
         }
     }
@@ -803,6 +870,8 @@ impl Session {
 
     fn answer<S: Source>(&mut self, engine: &Engine<S>, request: Request) -> Reply {
         match (request.ask, self.owner) {
+            // No Linux o índice é uma árvore só, e uma pasta de rede de alguém não caberia nela.
+            (Ask::Shared { .. } | Ask::Share { .. }, _) if cfg!(unix) => Reply::Gone,
             (Ask::Shared { .. } | Ask::Share { .. }, None) => Reply::Gone,
             (
                 Ask::Shared {

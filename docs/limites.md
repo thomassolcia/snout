@@ -15,6 +15,7 @@
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - As expressões regulares não têm `\1`, `(?=`, `(?<=` nem `\p{}`. Uma busca aceita até 16 delas, contando os termos com `maiusculas:`, `palavra:` e parecidos.
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`.
+- Uma lista muito grande pedida pelo terminal enquanto milhares de arquivos mudam pode sair com linhas repetidas ou faltando, se o índice for regravado no meio dela.
 - No terminal, `-sort` por uma propriedade e as colunas dela abrem os arquivos um a um, e numa lista grande isso demora.
 - Uma lista guardada não leva as colunas de "Mais colunas", nem a data de acesso, porque o formato do Everything não tem onde pôr.
 - A busca pelo navegador não tem HTTPS nem usuários diferentes, e um programa de outro aparelho precisa entrar pela página da senha antes de pedir o JSON. Os servidores FTP e ETP do Everything não foram feitos.

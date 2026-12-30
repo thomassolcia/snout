@@ -13,10 +13,16 @@ use crate::property::{self, Fact, Value};
 use crate::protocol::Row;
 use crate::search::Order;
 use crate::sheet::{json, quoted};
+use crate::slash::{IS_UNIX, SLASH};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use windows_sys::Win32::Globalization::WideCharToMultiByte;
+#[cfg(windows)]
 use windows_sys::Win32::System::Environment::GetCommandLineW;
+
+/// Como cada linha termina na saída.
+pub const END: &str = if IS_UNIX { "\n" } else { "\r\n" };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Format {
@@ -117,6 +123,7 @@ struct Word {
 }
 
 /// A linha inteira, como o Windows a recebeu.
+#[cfg(windows)]
 pub fn line() -> String {
     // SAFETY: o texto termina em zero e vive enquanto o processo viver.
     unsafe {
@@ -170,10 +177,22 @@ fn words(line: &str) -> Vec<Word> {
 }
 
 impl Word {
-    /// O nome da opção, em minúsculas. As que começam por `/` são as do `dir`, que o `es` também aceita.
+    /// Uma palavra que já veio separada, como o terminal do Linux as entrega. Ele tira as aspas, e só o espaço no meio diz que elas estavam ali.
+    fn whole(text: String) -> Self {
+        Self {
+            is_quoted: text.contains(char::is_whitespace),
+            raw: text.clone(),
+            plain: text,
+        }
+    }
+
+    /// O nome da opção, em minúsculas. As que começam por `/` são as do `dir`, que o `es` também aceita. No Linux a barra é o começo de um caminho.
     fn option(&self) -> Option<String> {
         let name = self.raw.strip_prefix("--").or(self.raw.strip_prefix('-'));
         let name = name.filter(|name| !name.is_empty()).map(str::to_lowercase);
+        if IS_UNIX {
+            return name;
+        }
         name.or_else(|| match &*self.raw.to_lowercase() {
             "/ad" => Some("ad".to_owned()),
             "/a-d" => Some("a-d".to_owned()),
@@ -327,13 +346,16 @@ fn sort(word: &str) -> Option<(Sort, bool)> {
 fn inside(folder: &str) -> Option<String> {
     let folder = folder.trim_matches('"');
     // Um `C:` sozinho seria a pasta em que o disco está, e não a raiz dele.
-    let is_disk = folder.len() == 2 && folder.ends_with(':');
+    let is_disk = !IS_UNIX && folder.len() == 2 && folder.ends_with(':');
     let folder = if is_disk {
         format!("{folder}\\")
     } else {
-        std::path::absolute(folder).ok()?.to_str()?.to_owned()
+        let whole = std::path::absolute(folder).ok()?;
+        // No índice do Linux nenhum caminho passa por um atalho, e a pasta de um `..` depende de para onde eles levam.
+        let real = std::fs::canonicalize(&whole).ok().filter(|_| cfg!(unix));
+        real.unwrap_or(whole).to_str()?.to_owned()
     };
-    Some(format!("\"{}\\\"", folder.trim_end_matches('\\')))
+    Some(format!("\"{}{SLASH}\"", folder.trim_end_matches(SLASH)))
 }
 
 /// As letras do `dir`, como em `/ah-s`: oculto e que não é do sistema.
@@ -343,9 +365,18 @@ fn attributes_of(letters: &str) -> String {
 
 /// Lê a linha inteira, com o nome do programa no começo.
 pub fn read(line: &str) -> Result<Wish, Wrong> {
+    read_words(words(line))
+}
+
+/// O mesmo com as palavras já separadas, sem o nome do programa.
+pub fn read_args(args: impl IntoIterator<Item = String>) -> Result<Wish, Wrong> {
+    read_words(args.into_iter().map(Word::whole).collect())
+}
+
+fn read_words(words: Vec<Word>) -> Result<Wish, Wrong> {
     let mut wish = Wish::default();
     let (mut text, mut way, mut flags) = (Vec::new(), None, Vec::new());
-    let mut words = words(line).into_iter();
+    let mut words = words.into_iter();
     while let Some(word) = words.next() {
         let Some(name) = word.option() else {
             text.push(word.term());
@@ -407,7 +438,8 @@ pub fn read(line: &str) -> Result<Wish, Wrong> {
             "tsv" => wish.format = Format::Tsv,
             "json" => wish.format = Format::Json,
             "efu" => wish.format = Format::Efu,
-            "filelist" | "f" => wish.list = Some(value()?.plain.into()),
+            // As listas do Everything são de caminhos do Windows.
+            "filelist" | "f" if !IS_UNIX => wish.list = Some(value()?.plain.into()),
             "export-txt" | "export-csv" | "export-tsv" | "export-json" | "export-efu" => {
                 wish.format = match &*name {
                     "export-txt" => Format::Text,
@@ -509,8 +541,9 @@ impl Column {
     }
 }
 
-fn is_far(row: &Row) -> bool {
-    row.name.is_empty()
+/// Sumiu do disco depois da busca. A raiz do Linux também não tem nome, mas é uma pasta.
+fn is_gone(row: &Row) -> bool {
+    row.name.is_empty() && !row.is_dir
 }
 
 /// A lista sendo escrita.
@@ -559,18 +592,30 @@ impl<W: Write> Sheet<W> {
             let cells = cells.iter().map(|c| quoted(c, ","));
             cells.collect::<Vec<_>>().join(",")
         };
-        self.write(&format!("{line}\r\n"))
+        self.write(&format!("{line}{END}"))
     }
 
     /// Mais um item. `facts` traz as propriedades pedidas, na ordem das colunas.
     pub fn put(&mut self, row: &Row, facts: &[Fact]) -> io::Result<()> {
-        // Sumiu do disco depois da busca.
-        if is_far(row) {
+        if is_gone(row) {
             return Ok(());
         }
         self.count += 1;
         if self.format == Format::Efu {
             return self.write(&efu::line(row));
+        }
+        // No Linux um nome são bytes, que podem não formar texto. Sozinho na linha ele sai como é, para o programa seguinte achar o arquivo.
+        if let ([column], Format::Text, true) = (&self.columns[..], self.format, IS_UNIX) {
+            let raw = match column {
+                Column::Path => Some(row.path()),
+                Column::Name => Some(row.name.clone()),
+                Column::Folder => Some(row.folder.clone()),
+                _ => None,
+            };
+            if let Some(mut raw) = raw {
+                raw.extend(END.as_bytes());
+                return self.out.write_all(&raw);
+            }
         }
         let mut facts = facts.iter();
         let nothing = Fact::default();
@@ -591,7 +636,7 @@ impl<W: Write> Sheet<W> {
                 };
                 let line: Vec<String> = columns.iter().zip(&cells).map(one).collect();
                 let comma = if self.count > 1 { "," } else { "" };
-                self.write(&format!("{comma}\r\n{{{}}}", line.join(",")))
+                self.write(&format!("{comma}{END}{{{}}}", line.join(",")))
             }
             _ => {
                 let mut line = String::new();
@@ -610,15 +655,15 @@ impl<W: Write> Sheet<W> {
                         line += "  ";
                     }
                 }
-                self.write(&format!("{line}\r\n"))
+                self.write(&format!("{line}{END}"))
             }
         }
     }
 
     pub fn end(mut self) -> io::Result<()> {
         if self.format == Format::Json {
-            let end = if self.count > 0 { "\r\n]\r\n" } else { "]\r\n" };
-            self.write(end)?;
+            let start = if self.count > 0 { END } else { "" };
+            self.write(&format!("{start}]{END}"))?;
         }
         self.out.flush()
     }
@@ -721,6 +766,23 @@ impl<W: Write> Write for Coded<W> {
             self.out.write_all(text)?;
             return Ok(text.len());
         }
+        self.translate(text)?;
+        Ok(text.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
+
+impl<W: Write> Coded<W> {
+    #[cfg(not(windows))]
+    fn translate(&mut self, _: &[u8]) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    #[cfg(windows)]
+    fn translate(&mut self, text: &[u8]) -> io::Result<()> {
         let units: Vec<u16> = String::from_utf8_lossy(text).encode_utf16().collect();
         // Nenhuma página gasta mais de três bytes por unidade.
         let mut out = vec![0u8; units.len() * 3];
@@ -740,12 +802,7 @@ impl<W: Write> Write for Coded<W> {
         if len <= 0 {
             return Err(io::Error::last_os_error());
         }
-        self.out.write_all(&out[..len as usize])?;
-        Ok(text.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.out.flush()
+        self.out.write_all(&out[..len as usize])
     }
 }
 
@@ -768,7 +825,101 @@ pub fn save(path: &Path, write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -
     result
 }
 
-#[cfg(test)]
+/// O mesmo com os caminhos do Linux e com as palavras separadas pelo terminal dele.
+#[cfg(all(test, any(unix, snout_unix)))]
+mod slash_tests {
+    use super::*;
+
+    fn asked(words: &[&str]) -> Wish {
+        let words = words.iter().map(|word| word.to_string());
+        read_args(words).unwrap_or_else(|wrong| panic!("{wrong:?}"))
+    }
+
+    #[test]
+    fn palavras_chegam_sem_as_aspas() {
+        for (words, wanted) in [
+            (&["foto", "praia"][..], "foto praia"),
+            (&["nota fiscal", "ext:pdf"], r#""nota fiscal" ext:pdf"#),
+            (&["!nota fiscal"], r#"!"nota fiscal""#),
+            (&["conteúdo:nota fiscal"], r#"conteúdo:"nota fiscal""#),
+            (&["foto|vídeo"], "foto|vídeo"),
+            (&["tamanho:>1gb foto"], "tamanho:>1gb foto"),
+            (&[r#"ext:pdf "nota fiscal""#], r#"ext:pdf "nota fiscal""#),
+            (&["/home/ana/", "praia"], "/home/ana/ praia"),
+            (&["/home/ana/Meus dados/"], r#""/home/ana/Meus dados/""#),
+            (&["-search", "ext:pdf contrato"], "ext:pdf contrato"),
+            (&["-r", "^a b"], r#"regex:"^a b""#),
+            (&["foto", "-ad"], "foto pasta:"),
+            // O que é opção do `dir` no Windows aqui é um caminho.
+            (&["/ad", "/o-s"], "/ad /o-s"),
+        ] {
+            assert_eq!(asked(words).text, wanted, "{words:?}");
+        }
+        assert_eq!(asked(&[]), Wish::default());
+        let wrong = read_args(["-filelist", "x.efu"].map(String::from));
+        assert_eq!(wrong, Err(Wrong::Option("-filelist".into())));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pasta_vira_uma_exigencia_da_busca() {
+        assert_eq!(
+            asked(&["praia", "-path", "/nada/aqui"]).text,
+            r#""/nada/aqui/" praia"#
+        );
+        assert_eq!(asked(&["-path", "/"]).text, r#""/""#);
+        assert_eq!(asked(&["-parent", "/nada/"]).text, r#"parent:"/nada/""#);
+        let folder = std::env::temp_dir().join(format!("snout-linha-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("de verdade/dentro")).unwrap();
+        std::os::unix::fs::symlink("de verdade", folder.join("atalho")).unwrap();
+        let real = std::fs::canonicalize(&folder).unwrap();
+        let link = folder.join("atalho/dentro/..");
+        let wanted = format!("\"{}/de verdade/\"", real.display());
+        let text = asked(&["-path", link.to_str().unwrap()]).text;
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(text, wanted);
+    }
+
+    fn written(words: &[&str]) -> Vec<u8> {
+        let row = |name: &[u8], folder: &str, is_dir| Row {
+            name: name.into(),
+            folder: folder.into(),
+            is_dir,
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        let mut sheet = Sheet::new(&mut out, &asked(words), true).unwrap();
+        for row in [
+            row(b"", "", true),
+            // Sumiu do disco depois da busca.
+            Row::default(),
+            row(b"etc", "", true),
+            row(b"a\xE7\xE3o.txt", "/home/ana", false),
+        ] {
+            sheet.put(&row, &[]).unwrap();
+        }
+        assert_eq!(sheet.count, 3);
+        sheet.end().unwrap();
+        out
+    }
+
+    #[test]
+    fn nome_que_nao_e_texto_sai_como_e() {
+        assert_eq!(written(&[]), b"/\n/etc\n/home/ana/a\xE7\xE3o.txt\n");
+        assert_eq!(written(&["-name"]), b"\netc\na\xE7\xE3o.txt\n");
+        let sheet = "path,type\n/,folder\n/etc,folder\n/home/ana/a\u{FFFD}\u{FFFD}o.txt,document\n";
+        assert_eq!(
+            written(&["-csv", "-columns", "path,type"]),
+            sheet.as_bytes()
+        );
+        let json =
+            "[\n{\"name\":\"\"},\n{\"name\":\"etc\"},\n{\"name\":\"a\u{FFFD}\u{FFFD}o.txt\"}\n]\n";
+        assert_eq!(written(&["-json", "-name"]), json.as_bytes());
+    }
+}
+
+/// As linhas e os caminhos daqui são os do Windows.
+#[cfg(all(test, not(any(unix, snout_unix))))]
 mod tests {
     use super::*;
 

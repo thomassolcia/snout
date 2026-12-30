@@ -78,38 +78,50 @@ impl Drop for Map {
     }
 }
 
-// SAFETY: a memória é somente leitura.
-#[cfg(windows)]
-unsafe impl Send for Map {}
-#[cfg(windows)]
-unsafe impl Sync for Map {}
-
-/// Fora do Windows só os testes usam o índice, então basta ler tudo.
-#[cfg(not(windows))]
+#[cfg(unix)]
 pub struct Map {
-    words: Vec<u64>,
+    ptr: *const u8,
     len: usize,
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 impl Map {
     pub fn open(path: &Path) -> io::Result<Self> {
-        use std::io::Read;
-        let mut bytes = Vec::new();
-        File::open(path)?.read_to_end(&mut bytes)?;
-        let len = bytes.len();
-        bytes.resize(len.next_multiple_of(8), 0);
-        let words = bytes
-            .chunks_exact(8)
-            .map(|c| u64::from_ne_bytes(c.try_into().unwrap()));
+        use std::os::fd::AsRawFd;
+        let file = File::open(path)?;
+        let len = file.metadata()?.len() as usize;
+        if len == 0 {
+            let error = "empty index file";
+            return Err(io::Error::new(io::ErrorKind::InvalidData, error));
+        }
+        // SAFETY: o arquivo está aberto durante a chamada, e o mapa continua valendo depois que ele é fechado.
+        let view = unsafe {
+            let how = (libc::PROT_READ, libc::MAP_SHARED);
+            libc::mmap(std::ptr::null_mut(), len, how.0, how.1, file.as_raw_fd(), 0)
+        };
+        if view == libc::MAP_FAILED {
+            return Err(io::Error::last_os_error());
+        }
         Ok(Self {
-            words: words.collect(),
+            ptr: view.cast_const().cast(),
             len,
         })
     }
 
     pub fn bytes(&self) -> &[u8] {
-        // SAFETY: `words` tem ao menos `len` bytes inicializados.
-        unsafe { std::slice::from_raw_parts(self.words.as_ptr().cast(), self.len) }
+        // SAFETY: o mapa cobre `len` bytes e vive até o `Drop`.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 }
+
+#[cfg(unix)]
+impl Drop for Map {
+    fn drop(&mut self) {
+        // SAFETY: o endereço e o tamanho vieram de `mmap`, e não são usados depois daqui.
+        unsafe { libc::munmap(self.ptr.cast_mut().cast(), self.len) };
+    }
+}
+
+// SAFETY: a memória é somente leitura.
+unsafe impl Send for Map {}
+unsafe impl Sync for Map {}

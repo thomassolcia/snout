@@ -447,7 +447,8 @@ pub fn line(row: &Row) -> String {
     format!("{path},{},{modified},{created},{attributes}\r\n", row.size)
 }
 
-#[cfg(test)]
+/// As listas do Everything são de caminhos do Windows, e é só lá que elas são lidas.
+#[cfg(all(test, not(any(unix, snout_unix))))]
 mod tests {
     use super::*;
     use crate::catalog::Catalog;

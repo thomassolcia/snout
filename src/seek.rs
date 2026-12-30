@@ -4,13 +4,17 @@
 
 use crate::calendar::Calendar;
 use crate::chosen::Chosen;
-use crate::client::{begin, pieces, talk};
+#[cfg(windows)]
+use crate::client::pieces;
+use crate::client::{begin, talk};
 use crate::local::divide;
-use crate::pipe::connect;
-use crate::protocol::{Ask, Keep, MAX_ROWS, Reply, Request, Results, Row, Search};
+use crate::pipe::{Stream, connect};
+#[cfg(windows)]
+use crate::protocol::Keep;
+use crate::protocol::{Ask, MAX_ROWS, Reply, Request, Results, Row, Search};
 use crate::search::Query;
+#[cfg(windows)]
 use crate::sieve::{self, Job};
-use std::fs::File;
 use std::io;
 use std::path::Path;
 
@@ -24,6 +28,7 @@ pub enum Trouble {
     Offline,
     /// O trecho da busca que não deu para entender, e se foi por misturar num `|` o que cada lado responde.
     Unclear(String, bool),
+
     Broken(io::Error),
 }
 
@@ -35,7 +40,7 @@ impl From<io::Error> for Trouble {
 
 /// O que a busca achou. As linhas ficam com o serviço, e vêm aos pedaços.
 pub struct Found {
-    stream: File,
+    stream: Stream,
     search: Search,
     list: u64,
     pub total: u32,
@@ -61,16 +66,19 @@ pub fn seek(
     if let Some(term) = Query::read_as(&parts.rest, search.manners, &calendar).unclear() {
         return Err(Trouble::Unclear(term.to_owned(), false));
     }
-    let job = Job {
-        text: std::mem::replace(&mut search.text, parts.rest),
-        manners: search.manners,
-        habits: search.habits,
-        order,
-    };
+    let has_wants = parts.wants.is_some();
+    let text = std::mem::replace(&mut search.text, parts.rest);
+    // Quem abre os arquivos, e os processos presos em que isso roda, ainda são só do Windows.
+    #[cfg(not(windows))]
+    if has_wants || order.is_some() {
+        _ = (text, program);
+        return Err(io::Error::from(io::ErrorKind::Unsupported).into());
+    }
     let mut stream = connect(pipe).map_err(|_| Trouble::Offline)?;
     let Results {
         list, total, space, ..
     } = begin(&mut stream, search.clone())?;
+    #[cfg_attr(not(windows), expect(unused_mut))]
     let mut found = Found {
         stream,
         search,
@@ -80,8 +88,14 @@ pub fn seek(
         unread: 0,
         is_sifted: false,
     };
-    let has_wants = parts.wants.is_some();
-    if total > 0 && (has_wants || job.order.is_some()) {
+    #[cfg(windows)]
+    if total > 0 && (has_wants || order.is_some()) {
+        let job = Job {
+            text,
+            manners: found.search.manners,
+            habits: found.search.habits,
+            order,
+        };
         found.sift(&job, has_wants, program)?;
     }
     Ok(found)
@@ -99,6 +113,7 @@ impl Found {
     }
 
     /// Dita ao serviço quais ficam, e a lista passa a ser a deles.
+    #[cfg(windows)]
     fn keep(&mut self, keep: &Keep) -> io::Result<()> {
         let mut kept = None;
         for piece in pieces(keep) {
@@ -115,6 +130,7 @@ impl Found {
         Ok(())
     }
 
+    #[cfg(windows)]
     fn sift(&mut self, job: &Job, has_wants: bool, program: &Path) -> io::Result<()> {
         let nothing = Keep {
             is_last: true,

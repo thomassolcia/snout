@@ -4,18 +4,16 @@
 
 use crate::changes::News;
 use crate::chosen::{Chosen, Selection};
-use crate::listing::Listing;
-use crate::pipe::connect;
+use crate::pipe::{Stream, connect};
 use crate::protocol::{
-    Alter, Ask, DiskInfo, Keep, MAX_NEWS, MAX_PLACES, MAX_REPLY, MAX_ROWS, MAX_TEXT, PIECE, Reply,
+    Alter, Ask, DiskInfo, Keep, MAX_NEWS, MAX_PLACES, MAX_REPLY, MAX_ROWS, MAX_TEXT, Reply,
     Request, Results, Row, Search, read_message, write_message,
 };
 use std::collections::VecDeque;
-use std::fs::File;
 use std::io;
 use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Intervalo entre as perguntas "mudou alguma coisa?", e entre tentativas com o serviço fora do ar ou ainda lendo os discos.
 const REFRESH: Duration = Duration::from_secs(1);
@@ -373,7 +371,7 @@ impl Helper {
 
 impl Shared {
     fn work(&self, pipe: &str, notify: impl Fn()) {
-        let mut stream: Option<File> = None;
+        let mut stream: Option<Stream> = None;
         // A busca que o serviço já conhece nesta conexão.
         let mut sent = 0;
         while let Some(task) = self.next(&mut sent, stream.is_some()) {
@@ -588,7 +586,7 @@ pub(crate) fn pieces(keep: &Keep) -> impl Iterator<Item = Keep> {
 }
 
 /// Junta os escolhidos, um pedaço de cada vez.
-fn collect(stream: &mut File, list: u64, chosen: Chosen) -> io::Result<Option<Vec<Row>>> {
+fn collect(stream: &mut Stream, list: u64, chosen: Chosen) -> io::Result<Option<Vec<Row>>> {
     let len = chosen.len();
     let mut request = Request {
         ask: Ask::Take(chosen),
@@ -609,7 +607,7 @@ fn collect(stream: &mut File, list: u64, chosen: Chosen) -> io::Result<Option<Ve
 
 /// Passa por todos os achados de uma busca, um pedaço de cada vez, sem juntar a lista na memória. `see` devolve se é para continuar. Se a lista deixar de existir no meio do caminho vem um erro, e só resta começar de novo.
 pub fn each_piece(
-    stream: &mut File,
+    stream: &mut Stream,
     search: Search,
     mut see: impl FnMut(&[Row]) -> bool,
 ) -> io::Result<()> {
@@ -632,7 +630,7 @@ pub fn each_piece(
 }
 
 /// Faz a busca e devolve o que se sabe da lista, sem nenhuma linha dela. Com o serviço ainda lendo os discos, espera.
-pub(crate) fn begin(stream: &mut File, search: Search) -> io::Result<Results> {
+pub(crate) fn begin(stream: &mut Stream, search: Search) -> io::Result<Results> {
     match persist(stream, Ask::Search(search), 0)? {
         Reply::Results(results) => Ok(results),
         _ => Err(io::ErrorKind::TimedOut.into()),
@@ -660,7 +658,7 @@ fn once(pipe: &str, ask: Ask) -> io::Result<Reply> {
     persist(&mut connect(pipe)?, ask, MAX_NEWS)
 }
 
-fn persist(stream: &mut File, ask: Ask, count: u32) -> io::Result<Reply> {
+fn persist(stream: &mut Stream, ask: Ask, count: u32) -> io::Result<Reply> {
     let request = Request {
         ask,
         list: 0,
@@ -695,7 +693,11 @@ pub fn alter(pipe: &str, alter: Alter) -> io::Result<()> {
 /// Acerta com o serviço as pastas de rede desta pessoa e lê as que já estão na hora. O serviço não alcança essas pastas, porque a permissão de entrar nelas é da conta de quem está usando o computador.
 ///
 /// Uma que não abriu, com o servidor desligado por exemplo, fica como estava na última leitura. O erro dela volta no fim, depois de todas as outras.
-pub fn share(stream: &mut File, folders: &[String], is_hurried: bool) -> io::Result<()> {
+#[cfg(windows)]
+pub fn share(stream: &mut Stream, folders: &[String], is_hurried: bool) -> io::Result<()> {
+    use crate::listing::Listing;
+    use crate::protocol::PIECE;
+    use std::time::Instant;
     let mut ask = |ask| persist(stream, ask, 0);
     let all = Ask::Shared {
         folders: folders.to_vec(),
@@ -732,7 +734,7 @@ pub fn share(stream: &mut File, folders: &[String], is_hurried: bool) -> io::Res
     problem
 }
 
-pub(crate) fn talk(stream: &mut File, request: &Request) -> io::Result<Reply> {
+pub(crate) fn talk(stream: &mut Stream, request: &Request) -> io::Result<Reply> {
     write_message(stream, &request.encode())?;
     read_message(stream, MAX_REPLY)?
         .and_then(|raw| Reply::decode(&raw))

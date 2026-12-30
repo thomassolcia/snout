@@ -4,12 +4,16 @@
 //!
 //! Uma mudança do diário nunca é aplicada pelo que ela diz, e sim consultando como o arquivo está agora. Isso dispensa simular renomeações e hard links passo a passo, e repetir uma mudança não faz mal. Se a consulta enxergar um estado mais novo que a mudança, as próximas linhas do diário acertam o que faltar.
 
+mod named;
+
+pub use self::named::{Children, Fact};
 use crate::build::{Builder, Data, Entry, Moment, NONE, hash};
 use crate::fold::folded;
 use crate::index::{Index, View, VolumeInfo};
 use crate::journal::{Change, ENTRY_CHANGE};
 use crate::listing::{self, Listing};
 use crate::mft::{ROOT, Record, is_internal};
+use crate::slash::{self, SLASH};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::ops::Range;
@@ -101,6 +105,8 @@ pub struct Catalog {
     reborn: HashMap<u32, u32>,
     /// Número da pasta no arquivo de índice → posição dela entre os recentes.
     moved: HashMap<u32, u32>,
+    /// O contrário de `moved`, só nos discos em que as mudanças chegam pelo nome.
+    was: HashMap<u32, u32>,
     pub(crate) recent: Vec<Recent>,
     free: Vec<u32>,
     by_record: BTreeSet<(u8, u32, u32)>,
@@ -140,6 +146,7 @@ impl Catalog {
             changed: HashMap::new(),
             reborn: HashMap::new(),
             moved: HashMap::new(),
+            was: HashMap::new(),
             recent: Vec::new(),
             free: Vec::new(),
             by_record: BTreeSet::new(),
@@ -390,7 +397,7 @@ impl Catalog {
         self.slot_ref(self.parent_slot(item))
     }
 
-    /// Caminho completo, como `C:\Pasta\arquivo.txt`.
+    /// Caminho completo, como `C:\Pasta\arquivo.txt` ou `/pasta/arquivo.txt`. O da raiz do Linux fica vazio.
     pub fn path(&self, mut item: u32) -> Vec<u8> {
         let mut parts = Vec::new();
         loop {
@@ -404,7 +411,7 @@ impl Catalog {
             item = up;
         }
         parts.reverse();
-        parts.join(&b'\\')
+        parts.join(&slash::BYTE)
     }
 
     /// As pastas que estão nestes caminhos, na numeração de [`Catalog::slot`]. Como no Windows, maiúsculas não importam e acentos sim. O que não existir é pulado.
@@ -418,7 +425,7 @@ impl Catalog {
             .map(|(at, _)| at)
             .collect();
         let find = |path: &String| {
-            let mut parts = listing::parts(path.trim_end_matches('\\'));
+            let mut parts = listing::parts(path.trim_end_matches(SLASH));
             let disk = parts.next().unwrap_or_default();
             let names: Vec<&str> = parts.collect();
             let down = |root: usize| {
@@ -1039,19 +1046,7 @@ impl Catalog {
             let this = match old.filter(|old| self.is_dir(*old) == item.is_dir) {
                 Some(old) => {
                     known.remove(&key);
-                    let before = self.facts(old);
-                    let mut data = item.data();
-                    let mut is_new =
-                        (data.created, data.attributes) != (before.created, before.attributes);
-                    if item.is_dir {
-                        // A data dela muda com o que entra e sai, e isso não é uma mudança dela.
-                        data.size = before.size;
-                    } else {
-                        is_new |= (data.size, data.modified) != (before.size, before.modified);
-                    }
-                    data.seen = if is_new { now } else { before.seen };
-                    self.store(old, data);
-                    self.grow(parent, data.size as i64 - before.size as i64);
+                    self.renew(old, item.data(), now);
                     old
                 }
                 None => self.insert(Recent {
@@ -1073,6 +1068,21 @@ impl Catalog {
         for item in known.into_values() {
             self.remove(item);
         }
+    }
+
+    /// Põe em dia um item que continua com o mesmo nome no mesmo lugar.
+    fn renew(&mut self, item: u32, mut data: Data, now: u32) {
+        let before = self.facts(item);
+        let mut is_new = (data.created, data.attributes) != (before.created, before.attributes);
+        if self.is_dir(item) {
+            // A data dela muda com o que entra e sai, e isso não é uma mudança dela.
+            data.size = before.size;
+        } else {
+            is_new |= (data.size, data.modified) != (before.size, before.modified);
+        }
+        data.seen = if is_new { now } else { before.seen };
+        self.store(item, data);
+        self.grow(self.parent(item), data.size as i64 - before.size as i64);
     }
 
     /// Tudo o que há num volume além da raiz, pela pasta e pelo nome. O nome inteiro não é guardado, porque um número de 64 bits já separa os que estão numa pasta.

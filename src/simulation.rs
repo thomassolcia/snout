@@ -6,7 +6,6 @@ use crate::build::{Builder, Data, EPOCH, Entry, Moment};
 use crate::calendar::{self, Calendar, Day, Habits};
 use crate::catalog::{Catalog, Fresh, State};
 use crate::changes::News;
-#[cfg(windows)]
 use crate::chosen::{Chosen, Selection};
 use crate::fold::{cmp_names, folded};
 use crate::how::{Manner, Manners};
@@ -24,16 +23,34 @@ use crate::protocol::{
     Search, Standing, read_message, write_message,
 };
 use crate::scan::Scanner;
-use crate::search::{Hits, Order, Query};
+use crate::search::{Hits, Order};
 use crate::server::{Caller, Engine, Sight, Source, Turn};
+use crate::slash;
+use crate::slash::test::{ask, back, way, ways};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as Atomic};
 use std::sync::{Arc, Mutex};
-#[cfg(windows)]
 use std::time::{Duration, Instant};
+
+/// A busca de verdade, com o texto dela passado para o sistema em que o teste roda.
+struct Query;
+
+impl Query {
+    fn parse(text: &str) -> crate::search::Query {
+        crate::search::Query::parse(&ask(text))
+    }
+
+    fn read(text: &str, calendar: &Calendar) -> crate::search::Query {
+        crate::search::Query::read(&ask(text), calendar)
+    }
+
+    fn read_as(text: &str, manners: Manners, calendar: &Calendar) -> crate::search::Query {
+        crate::search::Query::read_as(&ask(text), manners, calendar)
+    }
+}
 
 const ROOT: u32 = 5;
 /// 31/12/2023. Cada mudança no disco anda quase três horas, para a busca por data ter dias e meses diferentes.
@@ -600,7 +617,7 @@ fn about(size: u64, modified: u32) -> Data {
     }
 }
 
-fn temp_index() -> PathBuf {
+pub(crate) fn temp_index() -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Atomic::Relaxed);
     let path = std::env::temp_dir().join(format!("snout-teste-{}-{n}.snout", std::process::id()));
@@ -621,7 +638,7 @@ fn row(catalog: &Catalog, item: u32) -> Row {
         assert_eq!(catalog.moment(item, moment), data.at(moment));
     }
     assert_eq!(catalog.attributes(item), data.attributes);
-    let path = String::from_utf8(catalog.path(item)).unwrap();
+    let path = back(catalog.path(item));
     let rest = rest(&path, &data);
     (path, catalog.is_dir(item), data.size, data.modified, rest)
 }
@@ -1049,7 +1066,7 @@ fn check_divided(catalog: &Catalog, context: &str) {
         ("contém:conteúdo:a", "contém:nopath:a"),
         ("<conteúdo:>", "<tipo:>"),
     ];
-    let page = |query: &Query| {
+    let page = |query: &crate::search::Query| {
         let hits = catalog.search(query);
         hits.page(0..hits.len())
     };
@@ -1254,7 +1271,7 @@ fn check_manners(catalog: &Catalog, expected: &[Row], context: &str) {
         "^É$|日",
         "ext:jpg",
     ];
-    let found = |query: &Query| {
+    let found = |query: &crate::search::Query| {
         let hits = catalog.search(query);
         hits.page(0..hits.len())
     };
@@ -1322,7 +1339,7 @@ fn check_without(catalog: &Catalog, expected: &[Row], context: &str) {
                 .map(|i| row(catalog, i))
                 .filter(|r| !folders.iter().any(|folder| is_under(&r.0, folder)))
                 .collect();
-            let some = catalog.search(&Query::parse(text).without(&without));
+            let some = catalog.search(&Query::parse(text).without(&ways(&without)));
             let found: Vec<Row> = some
                 .page(0..some.len())
                 .into_iter()
@@ -1401,7 +1418,8 @@ fn check_repeated(catalog: &Catalog, expected: &[Row], context: &str) -> usize {
             Vec::new()
         };
         let search = |text: &str| {
-            let query = Query::read(text, &thursday()).only(kind).without(&without);
+            let query = Query::read(text, &thursday()).only(kind);
+            let query = query.without(&ways(&without));
             let hits = catalog.search(&query);
             assert_eq!(catalog.space(&hits), space_by_hand(catalog, &hits));
             let items = hits.page(0..hits.len()).into_iter();
@@ -1539,7 +1557,7 @@ fn check_groups(catalog: &Catalog, expected: &[Row], context: &str) {
                     &|r| size(r) == 2 && has_copy(r),
                 ),
             ];
-            for (text, rule) in rules {
+            for (text, rule) in rules.iter().filter(|(text, _)| !needs_disk(text)) {
                 let wanted: Vec<&Row> = among.iter().filter(|r| rule(r)).collect();
                 let found = search(&format!("{rest} {text}"));
                 assert!(found.iter().eq(wanted), "{context}, {text} {rest}");
@@ -2119,14 +2137,12 @@ fn busca_dividida_entre_threads() {
         }
         // Uma pasta perto da raiz, com bastante coisa dentro, e outra dentro dela.
         let without = [
-            String::from_utf8(catalog.path(catalog.parent(all_items[all_items.len() / 2])))
-                .unwrap(),
-            String::from_utf8(catalog.path(catalog.parent(all_items[all_items.len() / 3])))
-                .unwrap(),
+            back(catalog.path(catalog.parent(all_items[all_items.len() / 2]))),
+            back(catalog.path(catalog.parent(all_items[all_items.len() / 3]))),
         ];
-        let some = catalog.search(&Query::parse(text).without(&without));
+        let some = catalog.search(&Query::parse(text).without(&ways(&without)));
         let kept = hits.page(0..hits.len()).into_iter().filter(|i| {
-            let path = String::from_utf8(catalog.path(*i)).unwrap();
+            let path = back(catalog.path(*i));
             !without.iter().any(|folder| is_under(&path, folder))
         });
         assert!(kept.eq(some.page(0..some.len())), "{text} sem {without:?}");
@@ -2147,7 +2163,10 @@ fn busca_dividida_entre_threads() {
             let some = catalog.search(&Query::parse(&format!("{text} {more}")));
             let all = hits.page(0..hits.len()).into_iter();
             let wanted: Vec<u32> = all
-                .filter(|i| rule(&folded(&catalog.path(*i)), catalog.is_dir(*i)))
+                .filter(|i| {
+                    let path = back(catalog.path(*i));
+                    rule(&folded(path.as_bytes()), catalog.is_dir(*i))
+                })
                 .collect();
             assert_eq!(some.page(0..some.len()), wanted, "{text} {more}");
         }
@@ -2164,8 +2183,7 @@ fn busca_dividida_entre_threads() {
         }
         let by_path = catalog.sorted(&hits, Order::Path);
         assert!(by_path.is_sorted_by(|a, b| {
-            let (a, b) = (catalog.path(*a), catalog.path(*b));
-            let (a, b) = (String::from_utf8(a).unwrap(), String::from_utf8(b).unwrap());
+            let (a, b) = (back(catalog.path(*a)), back(catalog.path(*b)));
             let ((a, x), (b, y)) = (split(&a), split(&b));
             cmp_folders(&a, &b)
                 .then_with(|| cmp_names(x.as_bytes(), y.as_bytes()))
@@ -2222,7 +2240,7 @@ fn pasta_de_fora_e_achada_como_o_windows_acharia() {
         (r"C:\nota", None),
         (r"C:\Ação\dentro de Ação", None),
     ] {
-        let hits = catalog.search(&Query::parse("").without(&[folder.to_owned()]));
+        let hits = catalog.search(&Query::parse("").without(&[way(folder)]));
         let left: Vec<Row> = hits
             .page(0..all)
             .into_iter()
@@ -2395,7 +2413,7 @@ fn pasta_de_fora_segue_a_troca_de_maiusculas() {
     builder.finish(&path).unwrap();
     let mut catalog = Catalog::open(&path).unwrap();
     let left = |catalog: &Catalog, folder: &str| {
-        let hits = catalog.search(&Query::parse("").without(&[folder.to_owned()]));
+        let hits = catalog.search(&Query::parse("").without(&[way(folder)]));
         let items = hits.page(0..hits.len()).into_iter();
         items.map(|i| row(catalog, i).0).collect::<Vec<_>>()
     };
@@ -2693,7 +2711,7 @@ fn told(disk: &Disk) -> Vec<(u32, String)> {
 }
 
 fn shown(news: &News) -> (u32, String) {
-    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+    let text = |bytes: &[u8]| back(bytes.to_vec());
     let mut line = format!(
         "{:?} {}|{}",
         news.event,
@@ -2716,7 +2734,7 @@ fn lista_do_que_mudou_conta_o_que_houve_em_cada_pasta() {
         let ask = |owner, words: &str, without: &[&str]| {
             let ask = Ask::Latest {
                 words: words.into(),
-                without: without.iter().map(|f| f.to_string()).collect(),
+                without: ways(without),
             };
             talk(&engine, owner, vec![ask]).pop().unwrap()
         };
@@ -2942,6 +2960,10 @@ fn disco_de_fora_volta_mesmo_sem_nenhum_outro_ligado() {
 
 /// As pastas de rede são de quem as pôs na busca: foi com a permissão dela que elas foram lidas.
 #[test]
+#[cfg_attr(
+    any(unix, snout_unix),
+    ignore = "no Linux ela fica dentro de outra pasta"
+)]
 fn pasta_de_rede_so_aparece_para_quem_a_pos() {
     let disks = Disks::new(86);
     let path = temp_index();
@@ -3102,6 +3124,10 @@ fn pasta_de_rede_so_aparece_para_quem_a_pos() {
 
 /// Uma pasta de rede com uma cópia de cada arquivo do computador muda o que `repetidos:` e os parentes dele respondem a quem a pôs. Aos outros, e a quem só pergunta deste computador, a resposta é a de antes dela.
 #[test]
+#[cfg_attr(
+    any(unix, snout_unix),
+    ignore = "no Linux ela fica dentro de outra pasta"
+)]
 fn rede_dos_outros_nao_aparece_pelo_que_ha_em_volta() {
     let disks = Disks::new(87);
     let path = temp_index();
@@ -3199,8 +3225,11 @@ fn escondido_nao_aparece_nem_pelo_que_ha_em_volta() {
     };
     let ((alone, first), (both, second)) = (open(1), open(2));
     let root = both.volumes()[1].root as usize;
-    for (text, tells) in LOOKING_AROUND {
-        let rows = |catalog: &Catalog, query: Query| -> Vec<Row> {
+    for (text, tells) in LOOKING_AROUND
+        .into_iter()
+        .filter(|(text, _)| !needs_disk(text))
+    {
+        let rows = |catalog: &Catalog, query: crate::search::Query| -> Vec<Row> {
             assert_eq!(query.unclear(), None, "{text}");
             let hits = catalog.search(&query);
             let items = hits.page(0..hits.len()).into_iter();
@@ -3222,6 +3251,12 @@ fn escondido_nao_aparece_nem_pelo_que_ha_em_volta() {
     drop((alone, both));
     std::fs::remove_file(first).unwrap();
     std::fs::remove_file(second).unwrap();
+}
+
+/// Se a busca pede uma pasta pelo caminho inteiro, que no Linux começa sempre na raiz sem nome. Os discos daqui têm um, e quem confere isso lá é [`raiz_do_linux_e_uma_pasta_como_as_outras`].
+fn needs_disk(text: &str) -> bool {
+    let words = ["cópia-em:", "dupe-from:"];
+    slash::IS_UNIX && words.iter().any(|word| text.contains(word))
 }
 
 /// Cada busca, e se o que há num disco muda o que ela acha no outro.
@@ -3251,23 +3286,24 @@ const LOOKING_AROUND: [(&str, bool); 22] = [
 ];
 
 /// Uma janela ligada ao serviço por um canal de verdade.
-#[cfg(windows)]
 struct Window {
-    stream: std::fs::File,
+    stream: crate::pipe::Stream,
     /// A lista da última resposta.
     list: u64,
 }
 
-#[cfg(windows)]
 fn refresh() -> Ask {
     Ask::Refresh(Selection::default())
 }
 
 /// O caminho e o resto, no formato da listagem direta do disco.
-#[cfg(windows)]
 fn plain(r: &crate::protocol::Row) -> Row {
-    let path = String::from_utf8(r.path()).unwrap();
-    let path = path.trim_end_matches('\\').to_owned();
+    let path = back(r.path());
+    // Estes discos têm um nome, e a raiz do Linux não.
+    let path = path
+        .trim_start_matches('\\')
+        .trim_end_matches('\\')
+        .to_owned();
     let data = Data {
         size: r.size,
         modified: r.modified,
@@ -3280,7 +3316,6 @@ fn plain(r: &crate::protocol::Row) -> Row {
     (path, r.is_dir, r.size, r.modified, rest)
 }
 
-#[cfg(windows)]
 impl Window {
     fn ask(&mut self, ask: Ask, first: u32, count: u32) -> Reply {
         let reply = self.ask_in(self.list, ask, first, count);
@@ -3358,11 +3393,20 @@ impl Window {
     }
 }
 
-#[cfg(windows)]
+/// O nome de um canal só deste teste.
+fn channel(index: &Path) -> String {
+    let name = index.file_name().unwrap().to_str().unwrap();
+    if cfg!(windows) {
+        format!(r"\\.\pipe\{name}")
+    } else {
+        index.with_extension("sock").to_str().unwrap().to_owned()
+    }
+}
+
 fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -> Window)) {
     let disks = Disks::new(seed);
     let path = temp_index();
-    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let name = channel(&path);
     let engine: &'static Engine<Disks> =
         Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
@@ -3380,7 +3424,6 @@ fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -
     std::fs::remove_file(path).ok();
 }
 
-#[cfg(windows)]
 #[test]
 fn janela_ve_o_disco_pelo_servico() {
     with_service(77, |engine, disks, open| {
@@ -3447,7 +3490,7 @@ fn janela_ve_o_disco_pelo_servico() {
 
         // Quem deixa pastas de fora é a janela, e a de outra pessoa continua vendo tudo.
         let mut found = window.all(Ask::Search(Search {
-            without: vec!["c:\\".into()],
+            without: vec![way("c:\\")],
             ..Default::default()
         }));
         found.sort();
@@ -3475,7 +3518,6 @@ fn janela_ve_o_disco_pelo_servico() {
 }
 
 /// Quem exporta passa pela lista inteira, na ordem da tela, sem repetir nem pular ninguém.
-#[cfg(windows)]
 #[test]
 fn lista_inteira_sai_em_pedacos() {
     use crate::client::each_piece;
@@ -3516,7 +3558,6 @@ fn lista_inteira_sai_em_pedacos() {
 }
 
 /// Com a numeração trocada no meio do caminho, continuar poria no arquivo itens que não são os da lista.
-#[cfg(windows)]
 #[test]
 fn lista_que_deixa_de_existir_no_meio_e_um_erro() {
     use crate::client::each_piece;
@@ -3537,7 +3578,6 @@ fn lista_que_deixa_de_existir_no_meio_e_um_erro() {
     });
 }
 
-#[cfg(windows)]
 #[test]
 fn mudanca_no_disco_chega_a_janela_parada() {
     with_service(78, |engine, disks, open| {
@@ -3558,7 +3598,6 @@ fn mudanca_no_disco_chega_a_janela_parada() {
 }
 
 /// O pior defeito possível aqui seria a escolha passar para outro arquivo sem ninguém ver, e o "Excluir" apagar o errado.
-#[cfg(windows)]
 #[test]
 fn escolha_segue_os_itens_com_o_disco_mudando() {
     let count = std::env::var("SNOUT_SEMENTES").map_or(6, |n| n.parse().unwrap());
@@ -3573,7 +3612,6 @@ fn escolha_segue_os_itens_com_o_disco_mudando() {
     assert!(renamed > 100, "só {renamed} escolhidos trocaram de nome");
 }
 
-#[cfg(windows)]
 fn follow_choice(seed: u64, renamed: &AtomicU32) {
     with_service(seed, |engine, disks, open| {
         engine.tick();
@@ -3728,7 +3766,6 @@ fn follow_choice(seed: u64, renamed: &AtomicU32) {
 }
 
 /// Renomear pelo F2 tirava o item da escolha, porque para o serviço o nome novo era outro item.
-#[cfg(windows)]
 #[test]
 fn renomear_mantem_a_escolha() {
     with_service(85, |engine, disks, open| {
@@ -3795,7 +3832,6 @@ fn renomear_mantem_a_escolha() {
 }
 
 /// O NTFS dá à pasta nova o registro da que acabou de ser apagada. Um arquivo de mesmo nome dentro dela tomava o lugar do escolhido, e o "Excluir" apagaria o errado.
-#[cfg(windows)]
 #[test]
 fn escolha_nao_passa_para_a_pasta_que_herdou_o_registro() {
     with_service(89, |engine, disks, open| {
@@ -3851,7 +3887,6 @@ fn escolha_nao_passa_para_a_pasta_que_herdou_o_registro() {
 }
 
 /// Gravar o índice troca a numeração dos itens, então espera um pouco por quem está escolhendo.
-#[cfg(windows)]
 #[test]
 fn gravacao_do_indice_espera_a_escolha() {
     with_service(83, |engine, disks, open| {
@@ -3883,6 +3918,7 @@ fn gravacao_do_indice_espera_a_escolha() {
 /// A janela lê a pasta com a permissão de quem a abriu e manda a lista pelo canal de verdade.
 #[cfg(windows)]
 #[test]
+#[cfg_attr(snout_unix, ignore = "lê pastas pelo Windows")]
 fn pasta_de_rede_vai_da_janela_para_o_servico() {
     use crate::client::share;
     let name = format!("snout-rede-{}", std::process::id());
@@ -3925,7 +3961,6 @@ fn pasta_de_rede_vai_da_janela_para_o_servico() {
 }
 
 /// Quem escolhe os arquivos e só então encaixa o pendrive não pode perder a escolha.
-#[cfg(windows)]
 #[test]
 fn disco_que_chega_espera_a_escolha() {
     with_service(87, |engine, disks, open| {
@@ -3973,7 +4008,6 @@ fn disco_que_chega_espera_a_escolha() {
     });
 }
 
-#[cfg(windows)]
 #[test]
 fn servico_se_recupera_sozinho() {
     with_service(79, |engine, disks, open| {
@@ -4064,7 +4098,6 @@ fn ler_de_novo_nao_espera_o_descanso_da_falha() {
 }
 
 /// Espera a tela chegar ao estado pedido, contando com os avisos da thread do cliente.
-#[cfg(windows)]
 fn wait(
     client: &crate::client::Client,
     what: &str,
@@ -4081,14 +4114,13 @@ fn wait(
     }
 }
 
-#[cfg(windows)]
 #[test]
 fn escolha_da_tela_vai_e_volta_do_servico() {
     use crate::client::{Client, Status};
 
     let disks = Disks::new(84);
     let path = temp_index();
-    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let name = channel(&path);
     let engine = Engine::new(path.clone(), disks.clone(), |_| {});
     engine.tick();
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
@@ -4143,7 +4175,6 @@ fn escolha_da_tela_vai_e_volta_do_servico() {
     std::fs::remove_file(path).ok();
 }
 
-#[cfg(windows)]
 #[test]
 fn janela_aguenta_o_servico_cair_e_voltar() {
     use crate::client::{Client, Status};
@@ -4151,7 +4182,7 @@ fn janela_aguenta_o_servico_cair_e_voltar() {
 
     let disks = Disks::new(82);
     let path = temp_index();
-    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let name = channel(&path);
     let engine = Engine::new(path.clone(), disks.clone(), |_| {});
     let notices = Arc::new(AtomicU32::new(0));
     let count = notices.clone();
@@ -4215,18 +4246,15 @@ fn janela_aguenta_o_servico_cair_e_voltar() {
 }
 
 /// O que a janela diria de um arquivo depois de olhar dentro dele.
-#[cfg(windows)]
 fn is_wanted(path: &str) -> bool {
     path.bytes().map(u32::from).sum::<u32>() % 3 != 0
 }
 
-#[cfg(windows)]
 fn places_of(rows: &[Row], from: impl IntoIterator<Item = u32>) -> Vec<u32> {
     let is_in = |at: &u32| is_wanted(&rows[*at as usize].0);
     from.into_iter().filter(is_in).collect()
 }
 
-#[cfg(windows)]
 impl Window {
     /// Dita uma lista em pedaços de cinco posições.
     fn keep(&mut self, list: u64, places: &[u32], how: &Keep) -> Reply {
@@ -4267,7 +4295,6 @@ impl Window {
     }
 }
 
-#[cfg(windows)]
 #[test]
 fn lista_ditada_e_uma_lista_como_as_outras() {
     with_service(91, |engine, disks, open| {
@@ -4351,7 +4378,6 @@ fn lista_ditada_e_uma_lista_como_as_outras() {
 }
 
 /// Qualquer programa pode falar com o serviço, e o serviço é de todos.
-#[cfg(windows)]
 #[test]
 fn posicoes_sem_sentido_nao_mudam_a_lista() {
     with_service(92, |engine, _, open| {
@@ -4395,7 +4421,6 @@ fn posicoes_sem_sentido_nao_mudam_a_lista() {
 }
 
 /// Depois de cada mudança no disco, olhar só o que o serviço manda precisa dar no mesmo que olhar tudo de novo.
-#[cfg(windows)]
 #[test]
 fn lista_ditada_acompanha_o_disco() {
     with_service(93, |engine, disks, open| {
@@ -4468,7 +4493,6 @@ fn lista_ditada_acompanha_o_disco() {
 }
 
 /// Numa lista só ordenada pela janela, quem chega depois aparece no fim, sem ninguém precisar olhar.
-#[cfg(windows)]
 #[test]
 fn lista_ordenada_pela_janela_acompanha_o_disco() {
     with_service(95, |engine, disks, open| {
@@ -4521,7 +4545,7 @@ fn ajudante_filtra_a_lista_da_janela() {
 
     let disks = Disks::new(94);
     let path = temp_index();
-    let name = format!(r"\\.\pipe\{}", path.file_name().unwrap().to_str().unwrap());
+    let name = channel(&path);
     let engine: &'static Engine<Disks> =
         Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
     engine.tick();
@@ -4586,4 +4610,87 @@ fn ajudante_filtra_a_lista_da_janela() {
     engine.stop();
     drop(client);
     std::fs::remove_file(path).ok();
+}
+
+/// A raiz do Linux não tem nome, e é dela que todo caminho inteiro começa.
+#[cfg(any(unix, snout_unix))]
+#[test]
+fn raiz_do_linux_e_uma_pasta_como_as_outras() {
+    use crate::search::Query;
+    let entry = |parent, is_dir, size| Entry {
+        parent,
+        is_dir,
+        data: about(size, 1_704_000_000),
+        volume: 0,
+        record: 0,
+    };
+    let mut builder = Builder::default();
+    let root = builder.push(b"", entry(0, true, 0));
+    let mut push =
+        |parent, is_dir, size, name: &[u8]| builder.push(name, entry(parent, is_dir, size));
+    let home = push(root, true, 0, b"home");
+    let copy = push(root, true, 0, b"bk");
+    let inner = push(copy, true, 0, b"home");
+    push(root, false, 5, b"solto.txt");
+    push(home, false, 7, b"Carta.txt");
+    push(home, false, 7, b"carta.txt");
+    push(home, false, 1, b"hora 10:30.txt");
+    push(home, false, 2, b"c\\d.txt");
+    // Nem todo nome é um texto.
+    push(home, false, 3, b"velho-\xE7\xE3o.txt");
+    push(inner, false, 7, b"carta.txt");
+    builder.volume(VolumeInfo {
+        root,
+        ..Default::default()
+    });
+    let path = temp_index();
+    builder.finish(&path).unwrap();
+    let catalog = Catalog::open(&path).unwrap();
+    let find = |query: crate::search::Query| {
+        assert_eq!(query.unclear(), None);
+        let hits = catalog.search(&query);
+        let mut found: Vec<String> = hits
+            .page(0..hits.len())
+            .into_iter()
+            .map(|i| String::from_utf8_lossy(&catalog.path(i)).into_owned())
+            .collect();
+        found.sort();
+        found
+    };
+    let of = |text: &str| find(Query::parse(text));
+    let all = of("");
+    assert_eq!(all.len(), 11);
+    assert_eq!(all[0], "", "a raiz");
+    assert_eq!(of("raiz:"), [""]);
+    assert_eq!(
+        of("/home/carta"),
+        ["/bk/home/carta.txt", "/home/Carta.txt", "/home/carta.txt"]
+    );
+    // Com um curinga a barra do começo é a raiz. Sem ela, vale uma pasta em qualquer lugar.
+    assert_eq!(of("/home/c*a.txt"), ["/home/Carta.txt", "/home/carta.txt"]);
+    assert_eq!(of("home/c*a.txt").len(), 3);
+    assert_eq!(of("case:/home/c*a.txt"), ["/home/carta.txt"]);
+    assert_eq!(of("/*.txt"), ["/solto.txt"]);
+    assert_eq!(of("/**.txt").len(), 7);
+    assert_eq!(of("regex:^/home/[^/]*$").len(), 5);
+    assert_eq!(of("dentro:/"), ["/bk", "/home", "/solto.txt"]);
+    assert_eq!(of("dentro:/home").len(), 5);
+    assert_eq!(of("dentro:/home/ carta").len(), 2);
+    assert_eq!(of("parent:/bk"), ["/bk/home"]);
+    // Aqui `:` e `\` são letras.
+    assert_eq!(of("\"10:30\""), ["/home/hora 10:30.txt"]);
+    assert_eq!(of(r"c\d"), [r"/home/c\d.txt"]);
+    assert_eq!(of("velho-"), ["/home/velho-\u{FFFD}\u{FFFD}o.txt"]);
+    assert_eq!(of("repetidos:tamanho cópia-em:/bk/home").len(), 3);
+    assert_eq!(of("repetidos:tamanho cópia-em:/bk/nada"), [""; 0]);
+    assert!(Query::parse("repetidos: cópia-em:home").unclear().is_some());
+
+    let without = |folder: &str| find(Query::parse("").without(&[folder.to_owned()]));
+    assert_eq!(without("/home").len(), 5);
+    assert_eq!(without("/home/").len(), 5);
+    assert_eq!(without("/"), [""; 0]);
+    assert_eq!(without("home").len(), 11);
+    assert_eq!(catalog.folders_at(&["/bk/home".into()]).len(), 1);
+    drop(catalog);
+    std::fs::remove_file(path).unwrap();
 }

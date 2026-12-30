@@ -7,6 +7,7 @@
 use crate::com::{Object, This, check};
 use crate::fold::{push_code, utf16_into};
 use crate::kind::extension;
+use crate::local::Coding;
 use crate::needle::{Hunt, Needle, cut_letter};
 use crate::pipe::wide;
 use crate::zip;
@@ -30,19 +31,6 @@ const PIECE: usize = 256 << 10;
 const HEAD: usize = 64 << 10;
 /// O texto que um leitor do Windows pode devolver de um arquivo só, em letras.
 const MOST: usize = 256 << 20;
-
-/// Como ler as letras do arquivo.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Coding {
-    /// Descobrir pelo próprio arquivo, pular o que não é texto e abrir os documentos.
-    #[default]
-    Any,
-    Ansi,
-    Utf8,
-    Utf16,
-    /// Com os dois bytes de cada letra ao contrário.
-    Utf16Big,
-}
 
 /// Se o conteúdo está só na nuvem, e ler seria baixar.
 pub fn is_away(attributes: u32) -> bool {

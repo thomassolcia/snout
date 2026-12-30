@@ -3,9 +3,9 @@
 //! São dois papéis, os dois feitos pelo mesmo programa. O primeiro recebe as linhas pela entrada, lê os arquivos em várias threads e conta o que achou pela saída. O que depende de um leitor que não é nosso, como o texto de um PDF ou o artista de uma música, ele passa a ajudantes presos, um por thread: um arquivo estragado derruba só o ajudante, e o que demora demais é encerrado. Quando a leitura acaba os dois terminam, e nada do que ela usou fica com a janela.
 
 use crate::calendar::{Calendar, Habits};
-use crate::content::{Coding, Sight, find, find_inside};
+use crate::content::{Sight, find, find_inside};
 use crate::how::Manners;
-use crate::local::{Expr, Known, Want, divide};
+use crate::local::{Coding, Expr, Known, Want, divide};
 use crate::needle::Needle;
 use crate::process::{Process, Talk};
 use crate::property::{self, Fact, Value};

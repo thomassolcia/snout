@@ -1,4 +1,4 @@
-//! O serviço do Windows e a linha de comando do motor.
+//! O serviço e a linha de comando do motor.
 
 #[cfg(windows)]
 use snout::{
@@ -38,9 +38,51 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(not(windows))]
-fn main() {
-    eprintln!("snout reads the NTFS MFT and only runs on Windows");
+#[cfg(unix)]
+fn main() -> std::process::ExitCode {
+    use std::io::ErrorKind;
+    use std::process::ExitCode;
+
+    const USAGE: &str = "usage:
+  snout-service serve <folder>   keep the index in this folder and answer searches (administrator)
+  snout-service disks            list the mounted disks that take part in the search";
+
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let words: Vec<_> = args.iter().map(|word| word.to_str()).collect();
+    let result = match words[..] {
+        [Some("serve"), _] => {
+            snout::linux::service::attend(std::path::Path::new(&args[1]), snout::protocol::PIPE)
+        }
+        [Some("disks")] => disks(),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let Err(e) = result else {
+        return ExitCode::SUCCESS;
+    };
+    eprintln!("error: {e}");
+    match e.kind() {
+        ErrorKind::PermissionDenied => eprintln!("only the administrator can do this: try sudo"),
+        ErrorKind::InvalidInput => eprintln!("this kernel is too old: it has to be at least 5.9"),
+        ErrorKind::AddrInUse => eprintln!("another Snout service is already answering"),
+        _ => {}
+    }
+    ExitCode::FAILURE
+}
+
+#[cfg(unix)]
+fn disks() -> std::io::Result<()> {
+    use std::io::Write;
+    let mounts = snout::linux::mounts::Mounts::read(&std::fs::read("/proc/self/mountinfo")?);
+    let mut out = std::io::stdout().lock();
+    for mount in mounts.used {
+        write!(out, "{:<8} ", mount.kind)?;
+        out.write_all(&mount.point)?;
+        writeln!(out)?;
+    }
+    Ok(())
 }
 
 #[cfg(windows)]

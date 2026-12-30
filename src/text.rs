@@ -1,6 +1,8 @@
 //! Os textos que a pessoa vê, em português quando o Windows está em português e em inglês nos demais.
 
+use crate::slash::IS_UNIX;
 use std::sync::OnceLock;
+#[cfg(windows)]
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 
 /// Nos menus, o `&` vem antes da letra que escolhe a linha pelo teclado. O `*` guarda o lugar de um pedaço que muda, e o `#` o de um segundo.
@@ -78,6 +80,8 @@ pub struct Text {
     pub cli_value: &'static str,
     pub cli_unclear: &'static str,
     pub cli_failed: &'static str,
+    /// A busca depende de abrir os arquivos num sistema em que isso ainda não existe.
+    pub cli_inside: &'static str,
 
     /// Arquivo, Editar, Exibir, Pesquisar, Favoritos e Ajuda.
     pub bar: [&'static str; 6],
@@ -549,7 +553,10 @@ static PORTUGUESE: Text = Text {
     rename_taken_body: "O nome que “*” teria já é de outro item da pasta, que ficou como estava.\n\nTodos continuam com o nome que tinham.",
     rename_broken: "Alguns itens ficaram com o nome novo",
     rename_broken_body: "O Windows não conseguiu mudar o nome de “*”, nem devolver o nome antigo a todos os que já tinham mudado.\n\nCtrl+Z numa janela do Explorer desfaz o que mudou.",
-    cli_help: "\
+    cli_help: if IS_UNIX {
+        include_str!("linux/ajuda-pt.txt")
+    } else {
+        "\
 Uso: snout-cli [opções] [busca]
 
 A busca é a mesma da janela: snout-cli ext:pdf \"nota fiscal\" data:hoje
@@ -596,11 +603,13 @@ O que mostrar
 
 Termina com 0 se deu certo, 1 se falhou, 6 se não entendeu o pedido e 8 se o
 serviço do Snout não está rodando.
-",
+"
+    },
     cli_option: "Não conheço a opção *. Veja as que existem com -help.",
     cli_value: "Falta um valor que sirva para *. Veja um exemplo com -help.",
     cli_unclear: "Não entendi “*”.",
     cli_failed: "Não deu certo: *",
+    cli_inside: "No Linux o Snout ainda não procura pelo que há dentro dos arquivos, nem pelas propriedades deles.",
 
     bar: [
         "&Arquivo",
@@ -1228,7 +1237,10 @@ static ENGLISH: Text = Text {
     rename_taken_body: "The name “*” would get already belongs to another item in the folder, which was left as it was.\n\nThey all still have the names they had.",
     rename_broken: "Some items were left with the new name",
     rename_broken_body: "Windows couldn't rename “*”, nor give their old names back to all the ones already renamed.\n\nCtrl+Z in an Explorer window undoes the changes.",
-    cli_help: "\
+    cli_help: if IS_UNIX {
+        include_str!("linux/ajuda-en.txt")
+    } else {
+        "\
 Usage: snout-cli [options] [search]
 
 The search is the same as in the window: snout-cli ext:pdf \"tax return\"
@@ -1276,11 +1288,13 @@ What to show
 
 Ends with 0 if it worked, 1 if it failed, 6 if it didn't understand the
 request and 8 if the Snout service is not running.
-",
+"
+    },
     cli_option: "I don't know the option *. See the ones there are with -help.",
     cli_value: "* needs a value that makes sense. See an example with -help.",
     cli_unclear: "I don't understand “*”.",
     cli_failed: "It didn't work: *",
+    cli_inside: "On Linux, Snout doesn't look inside files or at their properties yet.",
 
     bar: ["&File", "&Edit", "&View", "&Search", "F&avorites", "&Help"],
     open: "&Open",
@@ -1815,6 +1829,7 @@ pub fn plain(label: &str) -> String {
 /// Os dois idiomas, para os testes conferirem um e outro.
 pub const BOTH: [&Text; 2] = [&PORTUGUESE, &ENGLISH];
 
+#[cfg(windows)]
 fn pick(language: u16) -> &'static Text {
     /// Os dez primeiros bits são o idioma. O resto diz de que país.
     const PORTUGUESE_ID: u16 = 0x16;
@@ -1825,7 +1840,28 @@ fn pick(language: u16) -> &'static Text {
     }
 }
 
-/// Os textos no idioma em que o Windows aparece para esta pessoa.
+/// O idioma de um valor como `pt_BR.UTF-8`, que é como o Linux o guarda.
+#[cfg(any(unix, test))]
+fn pick_named(language: &str) -> &'static Text {
+    let is_portuguese = language.split(['_', '.', '@']).next() == Some("pt");
+    if is_portuguese { &PORTUGUESE } else { &ENGLISH }
+}
+
+#[cfg(windows)]
+fn chosen() -> &'static Text {
+    // SAFETY: a chamada não recebe nada.
+    pick(unsafe { GetUserDefaultUILanguage() })
+}
+
+/// A primeira destas variáveis que tiver um valor é a que vale para os textos, como em qualquer programa de lá.
+#[cfg(unix)]
+fn chosen() -> &'static Text {
+    let mut all = ["LC_ALL", "LC_MESSAGES", "LANG"].iter();
+    let value = all.find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()));
+    pick_named(&value.unwrap_or_default())
+}
+
+/// Os textos no idioma em que o sistema aparece para esta pessoa.
 pub fn text() -> &'static Text {
     static CHOSEN: OnceLock<&'static Text> = OnceLock::new();
     // Para ver o outro idioma sem mexer no Windows. Não existe na versão final.
@@ -1833,8 +1869,7 @@ pub fn text() -> &'static Text {
     if std::env::var("SNOUT_IDIOMA").is_ok_and(|v| v == "ingles") {
         return &ENGLISH;
     }
-    // SAFETY: a chamada não recebe nada.
-    CHOSEN.get_or_init(|| pick(unsafe { GetUserDefaultUILanguage() }))
+    CHOSEN.get_or_init(chosen)
 }
 
 #[cfg(test)]
@@ -1846,6 +1881,16 @@ mod tests {
     use crate::phrase::terms as split;
     use crate::search::Query;
     use crate::terms::{Same, What};
+
+    #[test]
+    fn idioma_do_linux_vem_pelo_nome() {
+        for name in ["pt_BR.UTF-8", "pt_PT", "pt", "pt@euro"] {
+            assert!(std::ptr::eq(pick_named(name), &PORTUGUESE), "{name}");
+        }
+        for name in ["en_US.UTF-8", "C.UTF-8", "POSIX", "", "pts_XX"] {
+            assert!(std::ptr::eq(pick_named(name), &ENGLISH), "{name}");
+        }
+    }
 
     /// Um exemplo que o próprio Snout não entendesse seria pior do que exemplo nenhum.
     #[test]
@@ -1899,6 +1944,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn portugues_de_qualquer_pais_e_ingles_para_o_resto() {
         for (language, open) in [
