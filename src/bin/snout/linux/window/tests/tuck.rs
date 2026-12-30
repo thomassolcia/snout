@@ -8,6 +8,7 @@ use super::super::super::{HAS_ICON, TUCKED};
 use super::super::saved::Listed;
 use super::super::tuck::Tuck;
 use super::*;
+use crate::shelf::Tabbing;
 use crate::tastes::{Taste, Tastes};
 use snout::kind::Kind as Only;
 
@@ -124,6 +125,22 @@ fn sem_onde_guardar_ela_fecha() {
         stage.window.is_over,
         "o ícone não sabe trazer de volta uma lista"
     );
+}
+
+/// Com a busca vazia o Esc é o X da aba, e o da única aba é o da janela. O Sair fecha de verdade.
+#[test]
+fn esc_fecha_a_aba_e_depois_guarda_a_janela() {
+    let (mut stage, mut system) = stage("icone-esc", ALL);
+    stage.window.run(Command::Tab(Tabbing::New));
+    assert_eq!(stage.window.shelf.count(), 2);
+    stage.key(key::ESC);
+    assert_eq!(stage.window.shelf.count(), 1);
+    assert!(!stage.window.is_over);
+    stage.key(key::ESC);
+    assert!(!stage.window.is_over);
+    assert_eq!(asked(&mut system, HAS_ICON).member, HAS_ICON);
+    stage.window.run(Command::Exit);
+    assert!(stage.window.is_over);
 }
 
 #[test]

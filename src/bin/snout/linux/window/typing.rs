@@ -364,14 +364,14 @@ impl Window {
         self.only_kind(to.checked_sub(1).map(|at| Kind::ALL[at]));
     }
 
-    /// Limpa a busca, depois o filtro, e por fim fecha a janela.
+    /// Limpa a busca, depois o filtro, e por fim fecha a aba, que pode ser a última.
     pub(super) fn escape(&mut self) {
         if !self.field.text.is_empty() {
             self.write("");
         } else if self.kind.is_some() {
             self.only_kind(None);
         } else {
-            self.is_over = true;
+            self.close_tab(self.shelf.at);
         }
     }
 }
