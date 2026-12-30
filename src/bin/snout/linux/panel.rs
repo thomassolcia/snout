@@ -429,6 +429,18 @@ impl Panel {
                 Part::Pair(one, two) => {
                     let half = (wide - s(MARGIN)) / 2;
                     let beside = left + wide - half;
+                    let mut fits = |at: usize| {
+                        let run = letters.measure_as(form.inputs[at].title, size, Style::Strong);
+                        run.wide() <= half as f32
+                    };
+                    // Com a janela estreita ou outra fonte, um fica embaixo do outro.
+                    if !(fits(*one) && fits(*two)) {
+                        for at in [*one, *two] {
+                            self.lay_input(&form, at, Area::new(left, y, wide, 0), letters, zoom);
+                            y += s(TITLE + BUTTON + SMALL);
+                        }
+                        continue;
+                    }
                     self.lay_input(&form, *one, Area::new(left, y, half, 0), letters, zoom);
                     self.lay_input(&form, *two, Area::new(beside, y, half, 0), letters, zoom);
                     y += s(TITLE + BUTTON + SMALL);
@@ -1054,11 +1066,13 @@ fn draw_example(
 
 #[cfg(test)]
 mod tests {
+    use super::super::form::{Input, Purpose};
     use super::*;
     use snout::calendar::{Calendar, Habits};
     use snout::how::Manners;
     use snout::local::divide;
     use snout::search::Query;
+    use snout::text::BOTH;
 
     fn letters() -> Letters {
         Letters::open("sans").unwrap()
@@ -1103,6 +1117,53 @@ mod tests {
                         assert!(spot.area.x >= 0 && spot.area.right() <= area.w);
                     }
                 }
+            }
+        }
+    }
+
+    /// Dois campos lado a lado dividem a largura, e o nome de cada um tem de caber na metade dele.
+    #[test]
+    fn nome_de_campo_nunca_e_cortado() {
+        let mut letters = letters();
+        for (names, zoom) in BOTH
+            .map(|t| t.dates_names)
+            .into_iter()
+            .flat_map(|names| [120, 180, 240].map(|zoom| (names, zoom)))
+        {
+            for (wide, high) in [LEAST_SIZE, FIRST_SIZE] {
+                let mut panel = Panel::form(Form {
+                    purpose: Purpose::Without(Vec::new()),
+                    title: String::new(),
+                    wide: DATES_PAIR,
+                    parts: vec![Part::Pair(0, 1), Part::News],
+                    inputs: vec![
+                        Input::new(names[0], String::new()),
+                        Input::new(names[2], String::new()),
+                    ],
+                    checks: Vec::new(),
+                    list: List::default(),
+                    news: (String::new(), false),
+                    can: false,
+                    buttons: Vec::new(),
+                });
+                panel.lay((px(zoom, wide), px(zoom, high)), &mut letters, zoom);
+                let named: Vec<_> = panel
+                    .lines
+                    .iter()
+                    .filter(|line| !line.text.is_empty())
+                    .collect();
+                assert_eq!(named.len(), 2);
+                for line in &named {
+                    let run = letters.measure_as(&line.text, letter(zoom, line.size), line.style);
+                    assert!(run.wide() <= line.area.w as f32, "{} em {zoom}", line.text);
+                }
+                let fields = panel
+                    .spots
+                    .iter()
+                    .filter(|spot| matches!(spot.kind, Place::Input(_)));
+                let fields: Vec<_> = fields.map(|spot| spot.area).collect();
+                let is_apart = fields[0].right() < fields[1].x || fields[0].below() < fields[1].y;
+                assert!(is_apart, "{fields:?}");
             }
         }
     }

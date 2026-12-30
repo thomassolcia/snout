@@ -83,7 +83,7 @@ pub const MORE_WIDE: i32 = 620;
 pub const RENAME_WIDE: i32 = 720;
 pub const DATES_WIDE: i32 = 460;
 /// No Linux as duas datas ficam lado a lado, e o nome da segunda precisa de mais lugar.
-pub const DATES_PAIR: i32 = 500;
+pub const DATES_PAIR: i32 = 560;
 pub const WEB_WIDE: i32 = 560;
 pub const HELP_WIDE: i32 = 880;
 pub const LATEST_WIDE: i32 = 880;
