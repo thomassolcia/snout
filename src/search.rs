@@ -1,0 +1,501 @@
+//! Busca e ordenação.
+//!
+//! Os nomes repetidos existem uma vez só, então procurar neles é percorrer menos da metade dos itens. O resultado é um mapa de bits sobre os itens, que ocupa o mesmo espaço com dez ou com meio milhão de achados e já sai em ordem alfabética.
+
+use crate::bits::BitVecBuf;
+use crate::build::{parallel_sort, threads};
+use crate::catalog::Catalog;
+use crate::fold::{cmp_names, fold_into, folded};
+use memchr::memmem::Finder;
+use std::ops::Range;
+
+/// Termos separados por espaço, todos obrigatórios. Aspas juntam palavras. Termo com `\` ou `:` vale para o caminho inteiro; os outros, só para o nome.
+#[derive(Default)]
+pub struct Query {
+    names: Vec<Finder<'static>>,
+    paths: Vec<PathTerm>,
+}
+
+/// Termo de caminho dividido nas barras. Para casar, a última parte precisa ser o começo de um nome, as do meio são pastas inteiras e a primeira é o final de uma pasta. Assim dá para decidir olhando um nome de cada vez, sem montar caminho nenhum.
+struct PathTerm {
+    parts: Vec<Vec<u8>>,
+    single: Option<Finder<'static>>,
+}
+
+/// O nome casa com a última parte do termo.
+const LAST: u64 = 1 << 63;
+/// O termo inteiro aparece no caminho desta pasta.
+const INSIDE: u64 = 1 << 62;
+const KNOWN: u64 = 1 << 61;
+/// Bits livres para as outras partes. Um caminho com mais níveis que isso não é encontrado por termo tão longo.
+const MAX_PARTS: usize = 60;
+
+impl PathTerm {
+    fn new(term: &[u8]) -> Self {
+        let parts: Vec<Vec<u8>> = term.split(|b| *b == b'\\').map(<[u8]>::to_vec).collect();
+        let single = (parts.len() == 1).then(|| Finder::new(term).into_owned());
+        Self { parts, single }
+    }
+
+    fn mask(&self, name: &[u8]) -> u64 {
+        if let Some(finder) = &self.single {
+            return if finder.find(name).is_some() { LAST } else { 0 };
+        }
+        let Some((last, rest)) = self.parts.split_last() else {
+            return 0;
+        };
+        if rest.len() > MAX_PARTS {
+            return 0;
+        }
+        let mut mask = if name.starts_with(last) { LAST } else { 0 };
+        for (i, part) in rest.iter().enumerate() {
+            let hit = if i == 0 {
+                name.ends_with(part)
+            } else {
+                name == &part[..]
+            };
+            mask |= (hit as u64) << i;
+        }
+        mask
+    }
+}
+
+impl Query {
+    pub fn parse(text: &str) -> Self {
+        let mut query = Self::default();
+        for (i, piece) in text.split('"').enumerate() {
+            let quoted = i % 2 == 1;
+            let words: Vec<&str> = if quoted {
+                vec![piece]
+            } else {
+                piece.split_whitespace().collect()
+            };
+            for word in words.into_iter().filter(|w| !w.is_empty()) {
+                let term = folded(word.as_bytes());
+                if term.is_empty() {
+                    continue;
+                }
+                if term.contains(&b'\\') || term.contains(&b':') {
+                    query.paths.push(PathTerm::new(&term));
+                } else {
+                    query.names.push(Finder::new(&term).into_owned());
+                }
+            }
+        }
+        query
+    }
+
+    fn is_empty(&self) -> bool {
+        self.names.is_empty() && self.paths.is_empty()
+    }
+}
+
+/// O que cada pasta casa em cada termo de caminho, na numeração única de pastas do catálogo.
+#[derive(Default)]
+struct Marks {
+    up: Vec<u32>,
+    terms: Vec<Vec<u64>>,
+}
+
+impl Marks {
+    /// As partes `0..=part` casam com esta pasta e as de cima, na ordem.
+    fn chain(&self, term: usize, mut slot: usize, mut part: usize) -> bool {
+        let masks = &self.terms[term];
+        loop {
+            if masks[slot] >> part & 1 == 0 {
+                return false;
+            }
+            let up = self.up[slot] as usize;
+            if part == 0 {
+                return true;
+            }
+            if up == slot {
+                return false;
+            }
+            slot = up;
+            part -= 1;
+        }
+    }
+
+    /// Um item com esta máscara, dentro desta pasta, casa com o termo.
+    fn matches(&self, term: usize, parts: usize, mask: u64, parent: usize) -> bool {
+        self.terms[term][parent] & INSIDE != 0
+            || (mask & LAST != 0 && (parts == 1 || self.chain(term, parent, parts - 2)))
+    }
+
+    /// Espalha para as pastas de dentro o que já casou nas de cima.
+    fn spread(&mut self, term: usize, parts: usize) {
+        let mut climb = Vec::new();
+        for start in 0..self.up.len() {
+            let mut slot = start;
+            while self.terms[term][slot] & KNOWN == 0 {
+                climb.push(slot);
+                let up = self.up[slot] as usize;
+                if up == slot {
+                    break;
+                }
+                slot = up;
+            }
+            let mut inside = self.terms[term][slot] & INSIDE != 0;
+            while let Some(slot) = climb.pop() {
+                let mask = self.terms[term][slot];
+                let up = self.up[slot] as usize;
+                inside = inside
+                    || (mask & LAST != 0
+                        && (parts == 1 || (up != slot && self.chain(term, up, parts - 2))));
+                self.terms[term][slot] |= KNOWN | if inside { INSIDE } else { 0 };
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Order {
+    Name,
+    Path,
+    Size,
+    Modified,
+}
+
+/// Resultado de uma busca, em ordem de nome.
+pub struct Hits {
+    base: BitVecBuf,
+    in_base: usize,
+    /// Achados recentes, com a posição de cada um no resultado final.
+    recent: Vec<(u32, u32)>,
+}
+
+impl Hits {
+    pub fn len(&self) -> usize {
+        self.in_base + self.recent.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Um pedaço do resultado, que é o que cabe na tela.
+    pub fn page(&self, range: Range<usize>) -> Vec<u32> {
+        let range = range.start.min(self.len())..range.end.min(self.len());
+        let base = self.base.view();
+        let bits = base.words.len() * 64;
+        let mut recent = self
+            .recent
+            .partition_point(|r| (r.0 as usize) < range.start);
+        let first = range.start - recent;
+        let mut item = if first < self.in_base {
+            base.select(first)
+        } else {
+            bits
+        };
+        let mut out = Vec::with_capacity(range.len());
+        for at in range {
+            if self.recent.get(recent).is_some_and(|r| r.0 as usize == at) {
+                out.push(self.recent[recent].1);
+                recent += 1;
+            } else {
+                out.push(item as u32);
+                item = base.next_one(item + 1, bits);
+            }
+        }
+        out
+    }
+}
+
+impl Catalog {
+    /// Divide os blocos de nomes entre as threads. Como nomes e itens têm a mesma ordem, cada uma cuida também de um trecho contínuo de itens.
+    fn in_parallel<T: Send>(&self, f: impl Fn(Range<usize>) -> T + Sync) -> Vec<T> {
+        let blocks = self.view().names.blocks.len();
+        let size = blocks.div_ceil(threads()).max(64);
+        if blocks <= size {
+            return vec![f(0..blocks)];
+        }
+        std::thread::scope(|s| {
+            let f = &f;
+            let workers: Vec<_> = (0..blocks)
+                .step_by(size)
+                .map(|first| s.spawn(move || f(first..(first + size).min(blocks))))
+                .collect();
+            workers.into_iter().map(|w| w.join().unwrap()).collect()
+        })
+    }
+
+    fn each_name(&self, blocks: Range<usize>, mut f: impl FnMut(&[u8], Range<usize>)) {
+        let mut folded = Vec::new();
+        // Enquanto o começo é ASCII, a forma comparável tem o mesmo comprimento do nome, e dá para aproveitar a parte repetida.
+        let mut plain = 0;
+        self.each_raw_name(blocks, |shared, name, items| {
+            let keep = shared.min(plain);
+            folded.truncate(keep);
+            fold_into(&name[keep..], &mut folded);
+            plain = keep + name[keep..].iter().take_while(|b| **b < 0x80).count();
+            f(&folded, items);
+        });
+    }
+
+    fn marks(&self, query: &Query) -> Marks {
+        let v = self.view();
+        let count = query.paths.len();
+        if count == 0 {
+            return Marks::default();
+        }
+        let pieces = self.in_parallel(|blocks| {
+            let mut piece = Marks {
+                up: Vec::new(),
+                terms: vec![Vec::new(); count],
+            };
+            self.each_name(blocks, |name, items| {
+                let mut item = v.folder.next_one(items.start, items.end);
+                if item == items.end {
+                    return;
+                }
+                let masks: Vec<u64> = query.paths.iter().map(|p| p.mask(name)).collect();
+                while item < items.end {
+                    piece.up.push(self.parent_slot(item as u32) as u32);
+                    for (term, mask) in piece.terms.iter_mut().zip(&masks) {
+                        term.push(*mask);
+                    }
+                    item = v.folder.next_one(item + 1, items.end);
+                }
+            });
+            piece
+        });
+        let slots = v.folders + self.recent.len();
+        let mut out = Marks {
+            up: Vec::with_capacity(slots),
+            terms: (0..count).map(|_| Vec::with_capacity(slots)).collect(),
+        };
+        for piece in pieces {
+            out.up.extend(piece.up);
+            for (term, more) in out.terms.iter_mut().zip(piece.terms) {
+                term.extend(more);
+            }
+        }
+        for (i, r) in self.recent.iter().enumerate() {
+            let is_folder = r.alive && r.is_dir;
+            let slot = v.folders + i;
+            let up = if is_folder {
+                self.parent_slot(Self::recent_ref(i))
+            } else {
+                slot
+            };
+            out.up.push(up as u32);
+            let name = folded(&r.name);
+            for (term, path) in out.terms.iter_mut().zip(&query.paths) {
+                term.push(if is_folder { path.mask(&name) } else { 0 });
+            }
+        }
+        for (term, path) in query.paths.iter().enumerate() {
+            out.spread(term, path.parts.len());
+        }
+        out
+    }
+
+    pub fn search(&self, query: &Query) -> Hits {
+        let v = self.view();
+        let mut words = vec![0u64; v.items / 64 + 1];
+        if query.is_empty() {
+            for (i, word) in words.iter_mut().enumerate() {
+                let left = v.items - i * 64;
+                *word = if left < 64 { (1 << left) - 1 } else { !0 };
+            }
+        }
+        let marks = self.marks(query);
+        let path_match = |masks: &[u64], parent: usize| {
+            let mut terms = query.paths.iter().zip(masks).enumerate();
+            terms.all(|(t, (path, mask))| marks.matches(t, path.parts.len(), *mask, parent))
+        };
+        let pieces = if query.is_empty() {
+            Vec::new()
+        } else {
+            self.in_parallel(|blocks| {
+                let mut first = None;
+                let mut found: Vec<u64> = Vec::new();
+                let mut masks = Vec::new();
+                self.each_name(blocks, |name, items| {
+                    let first = *first.get_or_insert(items.start / 64);
+                    if !query.names.iter().all(|f| f.find(name).is_some()) {
+                        return;
+                    }
+                    masks.clear();
+                    masks.extend(query.paths.iter().map(|p| p.mask(name)));
+                    for item in items {
+                        if masks.is_empty() || path_match(&masks, self.parent_slot(item as u32)) {
+                            let word = item / 64 - first;
+                            if found.len() <= word {
+                                found.resize(word + 1, 0);
+                            }
+                            found[word] |= 1 << (item & 63);
+                        }
+                    }
+                });
+                (first.unwrap_or(0), found)
+            })
+        };
+        for (first, found) in pieces {
+            for (word, more) in words[first..].iter_mut().zip(found) {
+                *word |= more;
+            }
+        }
+        // A raiz é pasta de si mesma e por isso passa como se fosse um item dentro dela. Para ela vale só o próprio nome.
+        for root in v.volumes.iter().map(|r| r.root as usize) {
+            if marks.terms.iter().any(|masks| masks[root] & INSIDE == 0) {
+                let item = v.folder_item(root);
+                words[item / 64] &= !(1 << (item & 63));
+            }
+        }
+        for (word, removed) in words.iter_mut().zip(&self.removed) {
+            *word &= !removed;
+        }
+        let in_base = words.iter().map(|w| w.count_ones() as usize).sum();
+        let base = BitVecBuf::from_words(words);
+
+        let mut recent: Vec<(u32, u32)> = self
+            .recent
+            .iter()
+            .enumerate()
+            .filter(|(i, r)| {
+                let name = folded(&r.name);
+                r.alive && query.names.iter().all(|f| f.find(&name).is_some()) && {
+                    let masks: Vec<u64> = query.paths.iter().map(|p| p.mask(&name)).collect();
+                    masks.is_empty() || path_match(&masks, self.parent_slot(Self::recent_ref(*i)))
+                }
+            })
+            .map(|(i, r)| (self.place(&r.name) as u32, Self::recent_ref(i)))
+            .collect();
+        recent.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| self.cmp_recent(a.1, b.1)));
+        for (i, r) in recent.iter_mut().enumerate() {
+            r.0 = base.view().rank(r.0 as usize) as u32 + i as u32;
+        }
+        Hits {
+            base,
+            in_base,
+            recent,
+        }
+    }
+
+    /// Quantos itens do arquivo de índice vêm antes deste nome.
+    fn place(&self, name: &[u8]) -> usize {
+        let v = self.view();
+        let upper = v.names.upper(name);
+        if upper < v.names.len {
+            v.name_start.select(upper)
+        } else {
+            v.items
+        }
+    }
+
+    fn cmp_recent(&self, a: u32, b: u32) -> std::cmp::Ordering {
+        let name = |item: u32| &self.recent[(item & (u32::MAX >> 1)) as usize].name;
+        cmp_names(name(a), name(b)).then(a.cmp(&b))
+    }
+
+    /// Todos os achados na ordem pedida, da menor para a maior.
+    pub fn sorted(&self, hits: &Hits, order: Order) -> Vec<u32> {
+        let mut out = hits.page(0..hits.len());
+        match order {
+            Order::Name => {}
+            Order::Size => {
+                parallel_sort(&mut out, |a, b| {
+                    self.data(*a).0.cmp(&self.data(*b).0).then(a.cmp(b))
+                });
+            }
+            Order::Modified => {
+                parallel_sort(&mut out, |a, b| {
+                    self.data(*a).1.cmp(&self.data(*b).1).then(a.cmp(b))
+                });
+            }
+            Order::Path => {
+                let places = self.recent_places();
+                let ranks = self.folder_ranks(&places);
+                let v = self.view();
+                let roots: Vec<u32> = v
+                    .volumes
+                    .iter()
+                    .map(|r| v.folder_item(r.root as usize) as u32)
+                    .collect();
+                // A raiz consta como estando nela mesma, mas vem antes do que tem dentro.
+                let rank =
+                    |item: u32| (!roots.contains(&item)).then(|| ranks[self.parent_slot(item)]);
+                parallel_sort(&mut out, |a, b| {
+                    rank(*a)
+                        .cmp(&rank(*b))
+                        .then_with(|| self.cmp_by_name(&places, *a, *b))
+                });
+            }
+        }
+        out
+    }
+
+    fn recent_places(&self) -> Vec<u32> {
+        self.recent
+            .iter()
+            .map(|r| self.place(&r.name) as u32)
+            .collect()
+    }
+
+    /// Ordem por nome sem ler o nome dos itens do arquivo de índice, porque a posição deles já é a resposta.
+    fn cmp_by_name(&self, places: &[u32], a: u32, b: u32) -> std::cmp::Ordering {
+        let key = |item: u32| match Self::as_recent(item) {
+            Some(at) => places[at] as u64 * 2,
+            None => item as u64 * 2 + 1,
+        };
+        key(a).cmp(&key(b)).then_with(|| {
+            if a == b {
+                std::cmp::Ordering::Equal
+            } else {
+                self.cmp_recent(a, b)
+            }
+        })
+    }
+
+    /// Posição de cada pasta na ordem de caminho.
+    fn folder_ranks(&self, places: &[u32]) -> Vec<u32> {
+        let v = self.view();
+        if !self.recent.iter().any(|r| r.alive && r.is_dir) {
+            return (0..v.folders).map(|f| v.path_order.get(f) as u32).collect();
+        }
+        // Alguma pasta nasceu ou mudou de lugar: a ordem gravada não vale mais, então refaz percorrendo a árvore.
+        let mut folders: Vec<(u32, u32)> = Vec::with_capacity(v.folders + places.len());
+        let mut item = v.folder.next_one(0, v.items);
+        while item < v.items {
+            folders.push((self.parent_slot(item as u32) as u32, item as u32));
+            item = v.folder.next_one(item + 1, v.items);
+        }
+        let slot_of = |item: u32| match Self::as_recent(item) {
+            Some(at) => v.folders + at,
+            None => v.folder.rank(item as usize),
+        };
+        for (i, _) in self
+            .recent
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.alive && r.is_dir)
+        {
+            let item = Self::recent_ref(i);
+            folders.push((self.parent_slot(item) as u32, item));
+        }
+        parallel_sort(&mut folders, |a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| self.cmp_by_name(places, a.1, b.1))
+        });
+        let is_root = |f: &(u32, u32)| slot_of(f.1) == f.0 as usize;
+        let mut stack: Vec<u32> = folders.iter().filter(|f| is_root(f)).map(|f| f.1).collect();
+        parallel_sort(&mut stack, |a, b| self.cmp_by_name(places, *b, *a));
+        let mut ranks = vec![u32::MAX; v.folders + self.recent.len()];
+        let mut next = 0;
+        while let Some(item) = stack.pop() {
+            let slot = slot_of(item);
+            ranks[slot] = next;
+            next += 1;
+            let first = folders.partition_point(|f| (f.0 as usize) < slot);
+            let count = folders[first..]
+                .iter()
+                .take_while(|f| f.0 as usize == slot)
+                .count();
+            let children = folders[first..first + count].iter().rev();
+            stack.extend(children.filter(|f| !is_root(f)).map(|f| f.1));
+        }
+        ranks
+    }
+}

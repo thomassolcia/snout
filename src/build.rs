@@ -1,0 +1,398 @@
+//! Montagem do índice: recebe os itens na ordem em que aparecem no disco e grava tudo ordenado e compacto.
+
+use crate::bits::{BitVecBuf, PackedBuf};
+use crate::fold::cmp_names;
+use crate::index::{Header, Section, VolumeInfo, write_file};
+use crate::names::NamesBuf;
+use std::io;
+use std::path::Path;
+
+pub const NONE: u32 = u32::MAX;
+
+/// Guarda cada nome uma vez só enquanto os itens chegam. É uma tabela de espalhamento simples sobre um único bloco de texto, porque um `HashMap` de `String` gastaria várias vezes mais.
+#[derive(Default)]
+struct Interner {
+    bytes: Vec<u8>,
+    ends: Vec<u32>,
+    slots: Vec<u32>,
+}
+
+fn hash(name: &[u8]) -> u64 {
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    let (chunks, rest) = name.as_chunks();
+    for c in chunks {
+        h = (h ^ u64::from_le_bytes(*c)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        h ^= h >> 29;
+    }
+    for b in rest {
+        h = (h ^ *b as u64).wrapping_mul(0x100_0000_01B3);
+    }
+    h ^ h >> 32
+}
+
+impl Interner {
+    fn get(&self, id: u32) -> &[u8] {
+        let start = if id == 0 {
+            0
+        } else {
+            self.ends[id as usize - 1] as usize
+        };
+        &self.bytes[start..self.ends[id as usize] as usize]
+    }
+
+    fn slot(&self, name: &[u8]) -> usize {
+        let mask = self.slots.len() - 1;
+        let mut at = hash(name) as usize & mask;
+        while self.slots[at] != NONE && self.get(self.slots[at]) != name {
+            at = (at + 1) & mask;
+        }
+        at
+    }
+
+    fn intern(&mut self, name: &[u8]) -> u32 {
+        if (self.ends.len() + 1) * 4 > self.slots.len() * 3 {
+            self.slots = vec![NONE; (self.slots.len() * 2).max(1024)];
+            for id in 0..self.ends.len() as u32 {
+                let at = self.slot(self.get(id));
+                self.slots[at] = id;
+            }
+        }
+        let at = self.slot(name);
+        if self.slots[at] == NONE {
+            self.slots[at] = self.ends.len() as u32;
+            self.bytes.extend_from_slice(name);
+            self.ends.push(self.bytes.len() as u32);
+        }
+        self.slots[at]
+    }
+}
+
+/// Um item como ele sai do disco. `parent` é a posição de outro item deste mesmo construtor.
+#[derive(Clone, Copy, Debug)]
+pub struct Entry {
+    pub parent: u32,
+    pub is_dir: bool,
+    pub size: u64,
+    /// Segundos desde 1601.
+    pub modified: u64,
+    /// Volume e registro na MFT. Só as pastas precisam disso depois.
+    pub volume: u8,
+    pub record: u32,
+}
+
+#[derive(Default)]
+pub struct Builder {
+    names: Interner,
+    name: Vec<u32>,
+    parent: Vec<u32>,
+    size: Vec<u64>,
+    modified: Vec<u32>,
+    /// Posição e registro das pastas, em ordem de posição.
+    dirs: Vec<(u32, u32, u8)>,
+    volumes: Vec<VolumeInfo>,
+}
+
+/// O índice guarda datas em 32 bits a partir daqui: 1º de janeiro de 1970. Data anterior vira zero.
+pub const EPOCH: u64 = 11_644_473_600;
+
+impl Builder {
+    pub fn len(&self) -> usize {
+        self.name.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.name.is_empty()
+    }
+
+    pub fn push(&mut self, name: &[u8], entry: Entry) -> u32 {
+        let at = self.name.len() as u32;
+        self.name.push(self.names.intern(name));
+        self.parent.push(entry.parent);
+        self.size.push(entry.size);
+        self.modified.push(short_time(entry.modified));
+        if entry.is_dir {
+            self.dirs.push((at, entry.record, entry.volume));
+        }
+        at
+    }
+
+    pub fn set_parent(&mut self, item: u32, parent: u32) {
+        self.parent[item as usize] = parent;
+    }
+
+    pub fn parent(&self, item: u32) -> u32 {
+        self.parent[item as usize]
+    }
+
+    pub fn set_data(&mut self, item: u32, size: u64, modified: u64) {
+        self.size[item as usize] = size;
+        self.modified[item as usize] = short_time(modified);
+    }
+
+    /// Registra um volume cuja raiz já foi inserida com `parent` igual a ela mesma.
+    pub fn volume(&mut self, info: VolumeInfo) {
+        self.volumes.push(info);
+    }
+
+    /// Ordena, compacta e grava. Itens cuja cadeia de pastas não chega a uma raiz ficam de fora.
+    pub fn finish(self, path: &Path) -> io::Result<()> {
+        let Self {
+            names,
+            name,
+            parent,
+            mut size,
+            modified,
+            dirs,
+            mut volumes,
+        } = self;
+        let n = name.len();
+
+        let mut is_dir = vec![0u64; n / 64 + 1];
+        for (at, ..) in &dirs {
+            is_dir[*at as usize >> 6] |= 1 << (at & 63);
+        }
+        let dir = |i: u32| is_dir[i as usize >> 6] >> (i & 63) & 1 == 1;
+
+        // Posição alfabética de cada nome.
+        let mut order: Vec<u32> = (0..names.ends.len() as u32).collect();
+        parallel_sort(&mut order, |a, b| cmp_names(names.get(*a), names.get(*b)));
+        let mut name_rank = vec![0u32; order.len()];
+        for (rank, id) in order.iter().enumerate() {
+            name_rank[*id as usize] = rank as u32;
+        }
+
+        // Pastas em ordem de caminho. Quem não é alcançado a partir de uma raiz continua com NONE.
+        let mut children: Vec<(u32, u32, u32)> = dirs
+            .iter()
+            .map(|(at, ..)| {
+                (
+                    parent[*at as usize],
+                    name_rank[name[*at as usize] as usize],
+                    *at,
+                )
+            })
+            .filter(|(p, _, at)| p == at || (*p != NONE && dir(*p)))
+            .collect();
+        children.sort_unstable();
+        let mut path_rank = vec![NONE; n];
+        let mut stack: Vec<u32> = children
+            .iter()
+            .filter(|(p, _, at)| p == at)
+            .map(|c| c.2)
+            .collect();
+        stack.sort_unstable_by_key(|at| std::cmp::Reverse(name_rank[name[*at as usize] as usize]));
+        let mut by_path = Vec::with_capacity(children.len());
+        while let Some(at) = stack.pop() {
+            path_rank[at as usize] = by_path.len() as u32;
+            by_path.push(at);
+            let first = children.partition_point(|c| c.0 < at);
+            let count = children[first..].iter().take_while(|c| c.0 == at).count();
+            stack.extend(
+                children[first..first + count]
+                    .iter()
+                    .rev()
+                    .map(|c| c.2)
+                    .filter(|c| *c != at),
+            );
+        }
+        drop(children);
+
+        // O tamanho de uma pasta é a soma do que está dentro. De trás para a frente na ordem de caminho, os filhos sempre vêm antes do pai.
+        for i in 0..n {
+            let p = parent[i];
+            if !dir(i as u32) && p != NONE && path_rank[p as usize] != NONE {
+                size[p as usize] += size[i];
+            }
+        }
+        for at in by_path.iter().rev() {
+            let p = parent[*at as usize];
+            if p != *at {
+                size[p as usize] += size[*at as usize];
+            }
+        }
+
+        // Ordem final: nome e, entre nomes iguais, caminho da pasta. A raiz vem antes de tudo que tem o mesmo nome.
+        let mut keyed: Vec<(u64, u32)> = Vec::with_capacity(n);
+        for i in 0..n as u32 {
+            let p = parent[i as usize];
+            if p == NONE || path_rank[p as usize] == NONE {
+                continue;
+            }
+            let folder = if p == i {
+                0
+            } else {
+                path_rank[p as usize] as u64 + 1
+            };
+            keyed.push((
+                (name_rank[name[i as usize] as usize] as u64) << 32 | folder,
+                i,
+            ));
+        }
+        parallel_sort(&mut keyed, |a, b| a.cmp(b));
+        let items: Vec<u32> = keyed.iter().map(|k| k.1).collect();
+        drop(keyed);
+        drop(name_rank);
+        let n = items.len();
+
+        // Número de cada pasta: a posição dela entre as pastas, na ordem final. Reaproveita a coluna de caminho, que já cumpriu o papel.
+        let folder_flag = BitVecBuf::new(n, |i| dir(items[i]));
+        let mut path_of_folder = Vec::with_capacity(by_path.len());
+        for item in items.iter().filter(|i| dir(**i)) {
+            path_of_folder.push(path_rank[*item as usize]);
+            path_rank[*item as usize] = path_of_folder.len() as u32 - 1;
+        }
+        let folder_number = path_rank;
+
+        let mut new_names = NamesBuf::default();
+        let mut last = NONE;
+        let name_start = BitVecBuf::new(n, |i| {
+            let id = name[items[i] as usize];
+            let starts = id != last;
+            if starts {
+                new_names.push(names.get(id));
+                last = id;
+            }
+            starts
+        });
+        drop(names);
+        drop(name);
+        drop(order);
+
+        let parents = PackedBuf::new(n, |i| {
+            folder_number[parent[items[i] as usize] as usize] as u64
+        });
+        drop(parent);
+        let sizes = PackedBuf::new(n, |i| size[items[i] as usize]);
+        drop(size);
+        let times = PackedBuf::new(n, |i| modified[items[i] as usize] as u64);
+        drop(modified);
+        drop(items);
+
+        // Registro na MFT → pasta, para achar a pasta citada no diário de mudanças.
+        let mut records: Vec<(u8, u32, u32)> = dirs
+            .iter()
+            .filter(|(at, ..)| folder_number[*at as usize] != NONE)
+            .map(|(at, record, volume)| (*volume, *record, folder_number[*at as usize]))
+            .collect();
+        records.sort_unstable();
+        for (v, info) in volumes.iter_mut().enumerate() {
+            info.first_record = records.partition_point(|r| (r.0 as usize) < v) as u32;
+            info.records =
+                records.partition_point(|r| r.0 as usize <= v) as u32 - info.first_record;
+            info.root = folder_number[info.root as usize];
+        }
+        let record: Vec<u32> = records.iter().map(|r| r.1).collect();
+        let record_folder = PackedBuf::new(records.len(), |i| records[i].2 as u64);
+        let path_order = PackedBuf::new(path_of_folder.len(), |i| path_of_folder[i] as u64);
+
+        write_file(
+            path,
+            Header {
+                items: n as u64,
+                names: new_names.len as u64,
+                folders: path_of_folder.len() as u64,
+            },
+            &volumes,
+            &[
+                Section::Bytes(&new_names.bytes),
+                Section::U32(&new_names.blocks),
+                Section::Bits(&name_start),
+                Section::Bits(&folder_flag),
+                Section::Packed(&parents),
+                Section::Packed(&sizes),
+                Section::Packed(&times),
+                Section::Packed(&path_order),
+                Section::U32(&record),
+                Section::Packed(&record_folder),
+            ],
+        )
+    }
+}
+
+pub fn short_time(seconds: u64) -> u32 {
+    u32::try_from(seconds.saturating_sub(EPOCH)).unwrap_or(u32::MAX)
+}
+
+pub fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// Ordena pedaços em paralelo e junta. `sort_unstable` em cada pedaço evita a memória extra da ordenação estável.
+pub fn parallel_sort<T: Copy + Send + Sync>(
+    items: &mut Vec<T>,
+    cmp: impl Fn(&T, &T) -> std::cmp::Ordering + Sync,
+) {
+    let size = items.len().div_ceil(threads()).max(4096);
+    if items.len() <= size {
+        return items.sort_unstable_by(cmp);
+    }
+    std::thread::scope(|s| {
+        for chunk in items.chunks_mut(size) {
+            s.spawn(|| chunk.sort_unstable_by(&cmp));
+        }
+    });
+    let mut size = size;
+    while size < items.len() {
+        let mut out: Vec<T> = Vec::with_capacity(items.len());
+        std::thread::scope(|s| {
+            let cmp = &cmp;
+            let mut spare = &mut out.spare_capacity_mut()[..items.len()];
+            for pair in items.chunks(size * 2) {
+                let (dest, rest) = spare.split_at_mut(pair.len());
+                spare = rest;
+                s.spawn(move || {
+                    let (a, b) = pair.split_at(size.min(pair.len()));
+                    let (mut i, mut j) = (0, 0);
+                    for slot in dest {
+                        let left = j == b.len() || (i < a.len() && cmp(&a[i], &b[j]).is_le());
+                        slot.write(if left { a[i] } else { b[j] });
+                        if left { i += 1 } else { j += 1 }
+                    }
+                });
+            }
+        });
+        // SAFETY: as threads acima escreveram todas as posições de `0..items.len()`.
+        unsafe { out.set_len(items.len()) };
+        *items = out;
+        size *= 2;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interner_nao_repete_e_devolve_o_original() {
+        let mut names = Interner::default();
+        let ids: Vec<u32> = (0..9000)
+            .map(|i| names.intern(format!("nome {}", i % 3000).as_bytes()))
+            .collect();
+        assert_eq!(names.ends.len(), 3000);
+        for (i, id) in ids.iter().enumerate() {
+            assert_eq!(names.get(*id), format!("nome {}", i % 3000).as_bytes());
+        }
+        assert_eq!(names.intern(b""), 3000);
+        assert_eq!(names.get(3000), b"");
+    }
+
+    #[test]
+    fn ordenacao_paralela_bate_com_a_comum() {
+        for n in [0usize, 1, 4096, 4097, 50_000] {
+            let mut items: Vec<u32> = (0..n as u32)
+                .map(|i| i.wrapping_mul(2_654_435_761) >> 4)
+                .collect();
+            let mut expected = items.clone();
+            expected.sort_unstable();
+            parallel_sort(&mut items, |a, b| a.cmp(b));
+            assert_eq!(items, expected);
+        }
+    }
+
+    #[test]
+    fn data_fora_do_intervalo_nao_estoura() {
+        assert_eq!(short_time(0), 0);
+        assert_eq!(short_time(EPOCH + 5), 5);
+        assert_eq!(short_time(u64::MAX), u32::MAX);
+    }
+}
