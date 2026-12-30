@@ -1,4 +1,4 @@
-<img src="assets/snout.png" width="128" alt="A logo do Snout, um focinho de gato laranja">
+<img src="assets/snout.png" width="128" alt="A logo do Snout, um focinho de gato âmbar com as bochechas claras">
 
 # Snout
 
@@ -80,7 +80,7 @@ As cores são grafite e âmbar, e o trecho buscado aparece grifado no nome e na 
 
 A lista continua sendo o controle do Windows, que cuida do teclado, da rolagem e dos leitores de tela. Só o desenho das linhas é nosso, porque o dele não tem tema escuro nem sabe grifar um pedaço do texto.
 
-A logo é um focinho de gato montado no PhotoCraft por um script, o `assets/logo.ps1`, com formas vetoriais em camadas. Mudar uma cor é mudar uma linha e rodar de novo, e ele refaz também o arquivo em camadas para abrir no editor. Os ícones de 16 a 24 pixels têm um desenho próprio, sem bigodes nem listras, que nesse tamanho virariam sujeira.
+A logo é um focinho de gato em quatro formas e três cores, sem degradê nem textura. A versão anterior tinha pelo, listras e sombra, e dizia coisa demais para um ícone. Quem desenha é o VectorCraft, comandado por um script, o `assets/logo.ps1`: mudar uma cor é mudar uma linha e rodar de novo. O original é o `assets/snout.svg`. De 16 a 32 pixels o desenho é refeito para cair em pixels inteiros, e em 16 e 20 ele perde os bigodes, que ali se embolariam com o nariz.
 
 ## Resultado
 
@@ -99,7 +99,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, filtrar por tipo leva cerca de 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 606 KB, o serviço 1 MB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 2 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, filtrar por tipo leva cerca de 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 479 KB, o serviço 830 KB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 1,6 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -137,7 +137,7 @@ powershell -ExecutionPolicy Bypass -File empacotar.ps1
 
 O `snout-setup.exe` que sai daí é um arquivo só. Ele copia os programas para `C:\Program Files\Snout`, registra e liga o serviço, cria o atalho no menu Iniciar e entra na lista de aplicativos do Windows, por onde também se remove. Abrir de novo com uma versão mais nova atualiza e aproveita o índice.
 
-![A primeira página do instalador](docs/instalador.png)
+![O instalador, aqui atualizando um Snout que já estava no computador](docs/instalador.png)
 
 A janela do instalador roda como a pessoa que a abriu, e só a cópia pede administrador. Assim o Snout que abre no fim não herda o privilégio. Para instalar sem janela, `snout-setup.exe --apply` num terminal de administrador.
 
