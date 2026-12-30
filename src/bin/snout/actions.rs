@@ -4,6 +4,7 @@ use crate::shell::{self, Bin};
 use snout::fold::to_utf16;
 use snout::pipe::wide;
 use snout::protocol::Row;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
@@ -18,8 +19,8 @@ use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_MOVE};
 use windows_sys::Win32::UI::Shell::{
-    CFSTR_PREFERREDDROPEFFECT, DROPFILES, ILFree, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
-    SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW,
+    CFSTR_PREFERREDDROPEFFECT, DROPFILES, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
+    SHELLEXECUTEINFOW, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, SW_SHOWNORMAL};
 use windows_sys::core::{PCWSTR, w};
@@ -53,47 +54,113 @@ pub fn with_zero(raw: &[u8]) -> Vec<u16> {
     out
 }
 
-pub fn run(action: Action, row: &Row, window: HWND) -> io::Result<()> {
-    let path = with_zero(&row.path());
+pub fn paths<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Vec<Vec<u16>> {
+    let path = |row: &Row| with_zero(&row.path());
+    rows.into_iter().map(path).collect()
+}
+
+pub fn run(action: Action, rows: &[Row], window: HWND) -> io::Result<()> {
     match action {
         Action::Open => {
-            let folder = with_zero(if row.folder.is_empty() {
-                &[]
-            } else {
-                &row.folder
+            let folders: Vec<_> = rows.iter().map(|r| with_zero(&r.folder)).collect();
+            let paths = paths(rows);
+            in_background(move || {
+                for (path, folder) in paths.iter().zip(&folders) {
+                    open(path, folder);
+                }
             });
-            in_background(move || open(&path, &folder));
             Ok(())
         }
         Action::Reveal => {
-            in_background(move || reveal(&path));
+            let groups: Vec<_> = by_folder(rows).into_iter().map(paths).collect();
+            in_background(move || {
+                for group in groups {
+                    if shell::reveal(&group).is_err() {
+                        // O arquivo sumiu entre a busca e o clique. Abrir o caminho faz o Windows explicar isso.
+                        open(&group[0], &[]);
+                    }
+                }
+            });
             Ok(())
         }
         Action::OpenWith => {
+            let path = with_zero(&rows[0].path());
             in_background(move || launch(&path, &[], w!("openas"), SEE_MASK_INVOKEIDLIST));
             Ok(())
         }
         // A janela de propriedades vive na thread que a pediu, então precisa ser a principal.
-        Action::Properties => {
-            launch(&path, &[], w!("properties"), SEE_MASK_INVOKEIDLIST);
-            Ok(())
-        }
-        Action::Cut => copy(window, &path, Some(DROPEFFECT_MOVE)),
-        Action::Copy => copy(window, &path, Some(DROPEFFECT_COPY)),
-        Action::CopyPath => copy(window, &path, None),
-        Action::CopyName => copy(window, &with_zero(&row.name), None),
+        Action::Properties => match &paths(rows)[..] {
+            [path] => {
+                launch(path, &[], w!("properties"), SEE_MASK_INVOKEIDLIST);
+                Ok(())
+            }
+            paths => shell::properties(paths),
+        },
+        Action::Cut => copy_files(window, &outermost(rows), DROPEFFECT_MOVE),
+        Action::Copy => copy_files(window, &rows.iter().collect::<Vec<_>>(), DROPEFFECT_COPY),
+        Action::CopyPath => copy(window, &lines(rows.iter().map(Row::path)), None),
+        Action::CopyName => copy(window, &lines(rows.iter().map(|r| r.name.clone())), None),
         Action::Delete | Action::Erase => {
             let bin = if action == Action::Delete {
                 Bin::Recycle
             } else {
                 Bin::Forever
             };
-            change(window, move |window| shell::delete(window, &path, bin));
+            let paths = paths(outermost(rows));
+            change(window, move |window| shell::delete(window, &paths, bin));
             Ok(())
         }
         // Precisa do nome novo, que vem da edição na lista.
         Action::Rename => Err(io::ErrorKind::InvalidInput.into()),
     }
+}
+
+/// Os itens juntos por pasta, na ordem em que aparecem. Cada disco fica sozinho: a pasta dele é o computador.
+pub fn by_folder(rows: &[Row]) -> Vec<Vec<&Row>> {
+    let mut out: Vec<Vec<&Row>> = Vec::new();
+    let mut places = HashMap::new();
+    for row in rows {
+        let next = out.len();
+        let at = if row.folder.is_empty() {
+            next
+        } else {
+            *places.entry(&row.folder).or_insert(next)
+        };
+        if at == next {
+            out.push(Vec::new());
+        }
+        out[at].push(row);
+    }
+    out
+}
+
+/// Os itens sem os que estão dentro de uma pasta também escolhida, que vão junto com ela. Pedir os dois daria erro no segundo.
+pub fn outermost(rows: &[Row]) -> Vec<&Row> {
+    // O caminho de um disco termina em barra, e a pasta de quem está nele, não.
+    let full = |row: &Row| {
+        row.path()
+            .strip_suffix(b"\\")
+            .map_or_else(|| row.path(), Vec::from)
+    };
+    let folders: HashSet<Vec<u8>> = rows.iter().filter(|r| r.is_dir).map(full).collect();
+    let is_inside = |row: &Row| {
+        let mut above = &row.folder[..];
+        loop {
+            if folders.contains(above) {
+                return true;
+            }
+            match above.iter().rposition(|b| *b == b'\\') {
+                Some(end) => above = &above[..end],
+                None => return false,
+            }
+        }
+    };
+    rows.iter().filter(|row| !is_inside(row)).collect()
+}
+
+/// Um item por linha, no formato da área de transferência.
+fn lines(items: impl Iterator<Item = Vec<u8>>) -> Vec<u16> {
+    with_zero(&items.collect::<Vec<_>>().join(&b"\r\n"[..]))
 }
 
 pub fn rename(row: &Row, name: &str, window: HWND) {
@@ -161,45 +228,33 @@ fn launch(path: &[u16], folder: &[u16], verb: PCWSTR, mask: u32) {
     unsafe { ShellExecuteExW(&mut info) };
 }
 
-fn reveal(path: &[u16]) {
-    let mut item = std::ptr::null_mut();
-    // SAFETY: o caminho termina em zero, e `item` só é usado se foi preenchido.
-    unsafe {
-        let found = SHParseDisplayName(
-            path.as_ptr(),
-            std::ptr::null_mut(),
-            &mut item,
-            0,
-            std::ptr::null_mut(),
-        );
-        if found >= 0 {
-            SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0);
-            ILFree(item);
-        } else {
-            // O arquivo sumiu entre a busca e o clique. Abrir o caminho faz o Windows explicar isso.
-            open(path, &[]);
-        }
-    }
-}
-
 fn bytes_of(units: &[u16]) -> Vec<u8> {
     units.iter().flat_map(|u| u.to_le_bytes()).collect()
 }
 
-/// A lista de arquivos no formato que o Explorer cola. `path` já vem com o zero do fim.
-fn drop_list(path: &[u16]) -> Vec<u8> {
+/// A lista de arquivos no formato que o Explorer cola. Cada caminho já vem com o zero do fim.
+fn drop_list(paths: &[Vec<u16>]) -> Vec<u8> {
     let start = size_of::<DROPFILES>();
     let mut out = vec![0; start];
     out[..4].copy_from_slice(&(start as u32).to_le_bytes());
     // O último campo diz que os nomes estão em UTF-16.
     out[start - 4..].copy_from_slice(&1u32.to_le_bytes());
-    out.extend(bytes_of(path));
+    for path in paths {
+        out.extend(bytes_of(path));
+    }
     out.extend([0, 0]);
     out
 }
 
-/// Põe um texto na área de transferência e, com `file`, também o arquivo de que ele é o caminho, dizendo se colar é copiar ou mover. Os dois convivem: o Explorer cola o arquivo e um editor de texto cola o caminho.
-fn copy(window: HWND, text: &[u16], file: Option<u32>) -> io::Result<()> {
+/// Copia ou recorta os arquivos. O caminho deles vai junto, em texto: o Explorer cola o arquivo e um editor cola o caminho.
+fn copy_files(window: HWND, rows: &[&Row], effect: u32) -> io::Result<()> {
+    let list = drop_list(&paths(rows.iter().copied()));
+    let text = lines(rows.iter().map(|r| r.path()));
+    copy(window, &text, Some((list, effect)))
+}
+
+/// Põe um texto na área de transferência e, com `files`, também a lista de arquivos e se colar é copiar ou mover.
+fn copy(window: HWND, text: &[u16], files: Option<(Vec<u8>, u32)>) -> io::Result<()> {
     // SAFETY: a área de transferência fica aberta só dentro deste bloco.
     unsafe {
         if OpenClipboard(window) == 0 {
@@ -207,10 +262,10 @@ fn copy(window: HWND, text: &[u16], file: Option<u32>) -> io::Result<()> {
         }
         EmptyClipboard();
         let mut result = put(CF_UNICODETEXT as u32, &bytes_of(text));
-        if let Some(effect) = file {
+        if let Some((list, effect)) = files {
             let format = RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
             result = result
-                .and_then(|()| put(CF_HDROP as u32, &drop_list(text)))
+                .and_then(|()| put(CF_HDROP as u32, &list))
                 .and_then(|()| put(format, &effect.to_le_bytes()));
         }
         CloseClipboard();
@@ -257,15 +312,78 @@ mod tests {
 
     #[test]
     fn lista_de_arquivos_no_formato_do_explorer() {
-        let list = drop_list(&with_zero(r"C:\ação.txt".as_bytes()));
-        assert_eq!(list[..4], 20u32.to_le_bytes());
-        assert_eq!(list[16..20], 1u32.to_le_bytes());
-        let units: Vec<u16> = list[20..]
-            .as_chunks()
-            .0
-            .iter()
-            .map(|c| u16::from_le_bytes(*c))
-            .collect();
-        assert_eq!(String::from_utf16(&units).unwrap(), "C:\\ação.txt\0\0");
+        let two = [r"C:\ação.txt", r"D:\b"].map(|p| with_zero(p.as_bytes()));
+        for (paths, wanted) in [
+            (&two[..1], "C:\\ação.txt\0\0"),
+            (&two[..], "C:\\ação.txt\0D:\\b\0\0"),
+        ] {
+            let list = drop_list(paths);
+            assert_eq!(list[..4], 20u32.to_le_bytes());
+            assert_eq!(list[16..20], 1u32.to_le_bytes());
+            let units: Vec<u16> = list[20..]
+                .as_chunks()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect();
+            assert_eq!(String::from_utf16(&units).unwrap(), wanted);
+        }
+    }
+
+    fn row(folder: &str, name: &str, is_dir: bool) -> Row {
+        Row {
+            is_dir,
+            name: name.into(),
+            folder: folder.into(),
+            ..Default::default()
+        }
+    }
+
+    fn names(rows: &[&Row]) -> Vec<String> {
+        let name = |r: &&Row| String::from_utf8(r.name.clone()).unwrap();
+        rows.iter().map(name).collect()
+    }
+
+    #[test]
+    fn varios_itens_viram_uma_linha_cada_um() {
+        let rows = [row(r"C:\a", "ação.txt", false), row("", "D:", true)];
+        let text = |units: Vec<u16>| String::from_utf16(&units).unwrap();
+        let of_paths = text(lines(rows.iter().map(Row::path)));
+        assert_eq!(of_paths, "C:\\a\\ação.txt\r\nD:\\\0");
+        assert_eq!(
+            text(lines(rows[..1].iter().map(Row::path))),
+            "C:\\a\\ação.txt\0"
+        );
+    }
+
+    #[test]
+    fn o_que_esta_dentro_de_uma_pasta_escolhida_vai_com_ela() {
+        let rows = [
+            row(r"C:\fotos\praia", "1.jpg", false),
+            row(r"C:\fotos", "praia", true),
+            row(r"C:\fotos", "praia 2.jpg", false),
+            row(r"C:\fotos\praia 2", "2.jpg", false),
+            row(r"C:\fotos\praia\dia\tarde", "3.jpg", false),
+            row(r"D:\fotos\praia", "4.jpg", false),
+            // Um arquivo não leva nada com ele, mesmo que o nome pareça o de uma pasta.
+            row(r"D:\fotos", "praia", false),
+        ];
+        let left = names(&outermost(&rows));
+        assert_eq!(left, ["praia", "praia 2.jpg", "2.jpg", "4.jpg", "praia"]);
+        let disk = [row("", "C:", true), row(r"C:\fotos", "1.jpg", false)];
+        assert_eq!(names(&outermost(&disk)), ["C:"]);
+    }
+
+    #[test]
+    fn itens_da_mesma_pasta_se_juntam() {
+        let rows = [
+            row(r"C:\a", "1", false),
+            row("", "C:", true),
+            row(r"C:\b", "2", false),
+            row(r"C:\a", "3", false),
+            row("", "D:", true),
+        ];
+        let groups: Vec<_> = by_folder(&rows).iter().map(|g| names(g)).collect();
+        assert_eq!(groups, [vec!["1", "3"], vec!["C:"], vec!["2"], vec!["D:"]]);
     }
 }

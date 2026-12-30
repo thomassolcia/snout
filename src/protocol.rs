@@ -1,7 +1,10 @@
 //! A conversa entre a janela e o serviço.
 //!
 //! A janela pergunta e o serviço responde, uma mensagem de cada vez. Quem guarda a busca em andamento é o serviço: a janela só pede o pedaço da lista que está na tela, então meio milhão de achados não atravessam de um processo para o outro.
+//!
+//! O disco muda sozinho, e com ele a posição dos itens. Por isso cada lista tem um número, e quem fala de posições diz também de que lista elas são.
 
+use crate::chosen::{Chosen, MAX_RANGES, Selection};
 use crate::kind::Kind;
 use crate::search::Order;
 use std::io::{self, Read, Write};
@@ -11,7 +14,8 @@ pub const PIPE: &str = r"\\.\pipe\snout";
 pub const MAX_TEXT: usize = 4096;
 /// Linhas em uma resposta.
 pub const MAX_ROWS: u32 = 256;
-pub const MAX_REQUEST: usize = MAX_TEXT + 12;
+pub const MAX_REQUEST: usize = 20 + 12 + MAX_RANGES * 8;
+const _: () = assert!(MAX_TEXT < MAX_RANGES * 8);
 /// Um caminho do Windows tem até 32 mil letras, e a resposta precisa caber mesmo que todas as linhas sejam assim.
 pub const MAX_REPLY: usize = 64 << 20;
 
@@ -38,15 +42,19 @@ impl Default for Search {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     Search(Search),
-    /// Outro pedaço da mesma busca.
+    /// Outro pedaço da mesma lista.
     Rows,
-    /// O mesmo pedaço, só se alguma coisa mudou no disco.
-    Refresh,
+    /// O mesmo pedaço, só se alguma coisa mudou no disco ou na escolha.
+    Refresh(Selection),
+    /// Os itens escolhidos, em pedaços. Aqui `first` e `count` contam só entre eles.
+    Take(Chosen),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Request {
     pub ask: Ask,
+    /// A lista que está na tela, ou zero se não houver.
+    pub list: u64,
     pub first: u32,
     pub count: u32,
 }
@@ -83,16 +91,27 @@ pub enum Reply {
     Busy,
     /// Nada mudou desde a última resposta.
     Same,
-    Results {
-        total: u32,
-        /// Espaço ocupado por tudo o que foi achado, e não só por estas linhas.
-        space: u64,
-        first: u32,
-        rows: Vec<Row>,
-    },
+    Results(Results),
+    /// Os itens escolhidos que ainda existem.
+    Taken(Vec<Row>),
+    /// A lista pedida não existe mais.
+    Gone,
 }
 
-/// A posição de cada ordem é o número dela na mensagem.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Results {
+    pub list: u64,
+    pub total: u32,
+    /// Espaço ocupado por tudo o que foi achado, e não só por estas linhas.
+    pub space: u64,
+    /// O que a janela disse que estava escolhido, já nas posições desta lista.
+    pub selection: Selection,
+    /// Espaço ocupado pelos escolhidos. Só é calculado quando há mais de um.
+    pub chosen_space: u64,
+    pub first: u32,
+    pub rows: Vec<Row>,
+}
+
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -118,21 +137,92 @@ impl<'a> Reader<'a> {
         let len = self.u32()? as usize;
         self.bytes(len).map(<[u8]>::to_vec)
     }
+
+    fn chosen(&mut self) -> Option<Chosen> {
+        let count = self.u32()? as usize;
+        if count > MAX_RANGES {
+            return None;
+        }
+        let range = |_| Some(self.u32()?..self.u32()?);
+        Chosen::new((0..count).map(range).collect::<Option<_>>()?)
+    }
+
+    fn selection(&mut self) -> Option<Selection> {
+        let place = |at: u32| (at != u32::MAX).then_some(at);
+        Some(Selection {
+            focus: place(self.u32()?),
+            anchor: place(self.u32()?),
+            items: self.chosen()?,
+        })
+    }
+
+    fn rows(&mut self) -> Option<Vec<Row>> {
+        let count = self.u32()?;
+        if count > MAX_ROWS {
+            return None;
+        }
+        let row = |_| {
+            Some(Row {
+                is_dir: self.u8()? != 0,
+                size: self.u64()?,
+                modified: self.u32()?,
+                name: self.text()?,
+                folder: self.text()?,
+            })
+        };
+        (0..count).map(row).collect()
+    }
+}
+
+fn put_chosen(out: &mut Vec<u8>, chosen: &Chosen) {
+    out.extend((chosen.ranges().len() as u32).to_le_bytes());
+    for range in chosen.ranges() {
+        out.extend(range.start.to_le_bytes());
+        out.extend(range.end.to_le_bytes());
+    }
+}
+
+fn put_selection(out: &mut Vec<u8>, selection: &Selection) {
+    for place in [selection.focus, selection.anchor] {
+        out.extend(place.unwrap_or(u32::MAX).to_le_bytes());
+    }
+    put_chosen(out, &selection.items);
+}
+
+fn put_rows(out: &mut Vec<u8>, rows: &[Row]) {
+    out.extend((rows.len() as u32).to_le_bytes());
+    for row in rows {
+        out.push(row.is_dir as u8);
+        out.extend(row.size.to_le_bytes());
+        out.extend(row.modified.to_le_bytes());
+        for text in [&row.name, &row.folder] {
+            out.extend((text.len() as u32).to_le_bytes());
+            out.extend(text);
+        }
+    }
 }
 
 impl Request {
     pub fn encode(&self) -> Vec<u8> {
-        let (kind, search) = match &self.ask {
-            Ask::Search(search) => (0, search.clone()),
-            Ask::Rows => (1, Search::default()),
-            Ask::Refresh => (2, Search::default()),
+        let mut out = match &self.ask {
+            Ask::Search(search) => {
+                // Zero quer dizer todos os tipos.
+                let only = search.kind.map_or(0, |kind| kind as u8 + 1);
+                vec![0, search.order as u8, search.descending as u8, only]
+            }
+            Ask::Rows => vec![1, 0, 0, 0],
+            Ask::Refresh(_) => vec![2, 0, 0, 0],
+            Ask::Take(_) => vec![3, 0, 0, 0],
         };
-        // Zero quer dizer todos os tipos.
-        let only = search.kind.map_or(0, |kind| kind as u8 + 1);
-        let mut out = vec![kind, search.order as u8, search.descending as u8, only];
+        out.extend(self.list.to_le_bytes());
         out.extend(self.first.to_le_bytes());
         out.extend(self.count.to_le_bytes());
-        out.extend(search.text.as_bytes());
+        match &self.ask {
+            Ask::Search(search) => out.extend(search.text.as_bytes()),
+            Ask::Rows => {}
+            Ask::Refresh(selection) => put_selection(&mut out, selection),
+            Ask::Take(chosen) => put_chosen(&mut out, chosen),
+        }
         out
     }
 
@@ -140,8 +230,10 @@ impl Request {
     pub fn decode(raw: &[u8]) -> Option<Self> {
         let mut from = Reader(raw);
         let (kind, order, descending, only) = (from.u8()?, from.u8()?, from.u8()?, from.u8()?);
+        let list = from.u64()?;
         let (first, count) = (from.u32()?, from.u32()?);
         let ask = match kind {
+            0 if from.0.len() > MAX_TEXT => return None,
             0 => Ask::Search(Search {
                 text: std::str::from_utf8(from.0).ok()?.to_owned(),
                 kind: match only {
@@ -152,71 +244,61 @@ impl Request {
                 descending: descending != 0,
             }),
             1 => Ask::Rows,
-            2 => Ask::Refresh,
+            2 => Ask::Refresh(from.selection()?),
+            3 => Ask::Take(from.chosen()?),
             _ => return None,
         };
-        Some(Self { ask, first, count })
+        Some(Self {
+            ask,
+            list,
+            first,
+            count,
+        })
     }
 }
 
 impl Reply {
     pub fn encode(&self) -> Vec<u8> {
-        let (total, space, first, rows) = match self {
-            Self::Busy => return vec![0],
-            Self::Same => return vec![1],
-            Self::Results {
-                total,
-                space,
-                first,
-                rows,
-            } => (total, space, first, rows),
-        };
-        let mut out = vec![2];
-        out.extend(total.to_le_bytes());
-        out.extend(space.to_le_bytes());
-        out.extend(first.to_le_bytes());
-        out.extend((rows.len() as u32).to_le_bytes());
-        for row in rows {
-            out.push(row.is_dir as u8);
-            out.extend(row.size.to_le_bytes());
-            out.extend(row.modified.to_le_bytes());
-            for text in [&row.name, &row.folder] {
-                out.extend((text.len() as u32).to_le_bytes());
-                out.extend(text);
+        match self {
+            Self::Busy => vec![0],
+            Self::Same => vec![1],
+            Self::Results(results) => {
+                let mut out = vec![2];
+                out.extend(results.list.to_le_bytes());
+                out.extend(results.total.to_le_bytes());
+                out.extend(results.space.to_le_bytes());
+                put_selection(&mut out, &results.selection);
+                out.extend(results.chosen_space.to_le_bytes());
+                out.extend(results.first.to_le_bytes());
+                put_rows(&mut out, &results.rows);
+                out
             }
+            Self::Taken(rows) => {
+                let mut out = vec![3];
+                put_rows(&mut out, rows);
+                out
+            }
+            Self::Gone => vec![4],
         }
-        out
     }
 
     pub fn decode(raw: &[u8]) -> Option<Self> {
         let mut from = Reader(raw);
-        match from.u8()? {
-            0 => return Some(Self::Busy),
-            1 => return Some(Self::Same),
-            2 => {}
+        Some(match from.u8()? {
+            0 => Self::Busy,
+            1 => Self::Same,
+            2 => Self::Results(Results {
+                list: from.u64()?,
+                total: from.u32()?,
+                space: from.u64()?,
+                selection: from.selection()?,
+                chosen_space: from.u64()?,
+                first: from.u32()?,
+                rows: from.rows()?,
+            }),
+            3 => Self::Taken(from.rows()?),
+            4 => Self::Gone,
             _ => return None,
-        }
-        let (total, space) = (from.u32()?, from.u64()?);
-        let (first, count) = (from.u32()?, from.u32()?);
-        if count > MAX_ROWS {
-            return None;
-        }
-        let rows = (0..count)
-            .map(|_| {
-                Some(Row {
-                    is_dir: from.u8()? != 0,
-                    size: from.u64()?,
-                    modified: from.u32()?,
-                    name: from.text()?,
-                    folder: from.text()?,
-                })
-            })
-            .collect::<Option<_>>()?;
-        Some(Self::Results {
-            total,
-            space,
-            first,
-            rows,
         })
     }
 }
@@ -265,6 +347,7 @@ mod tests {
             })
         };
         let kinds = Kind::ALL.map(|kind| search("tipo", Some(kind), Order::Name, false));
+        let items = Chosen::new(vec![0..1, 5..700_000]).unwrap();
         [
             search("", None, Order::Name, false),
             search("relatório 日 \"x y\"", None, Order::Path, true),
@@ -273,13 +356,20 @@ mod tests {
             search("c", None, Order::Extension, false),
             search("d", None, Order::Kind, true),
             Ask::Rows,
-            Ask::Refresh,
+            Ask::Refresh(Selection::default()),
+            Ask::Refresh(Selection {
+                items: items.clone(),
+                focus: Some(9),
+                anchor: None,
+            }),
+            Ask::Take(items),
         ]
         .into_iter()
         .chain(kinds)
         .enumerate()
         .map(|(i, ask)| Request {
             ask,
+            list: i as u64 * 5_000_000_000,
             first: i as u32 * 1000,
             count: 50,
         })
@@ -294,25 +384,49 @@ mod tests {
             name: name.into(),
             folder: folder.into(),
         };
+        let rows = vec![
+            row("C:", "", true),
+            row("ação.txt", r"C:\Meus dados", false),
+        ];
         vec![
             Reply::Busy,
             Reply::Same,
-            Reply::Results {
-                total: 0,
-                space: 0,
-                first: 0,
-                rows: Vec::new(),
-            },
-            Reply::Results {
+            Reply::Results(Results::default()),
+            Reply::Results(Results {
+                list: 90_000_000_000,
                 total: 700_000,
                 space: 12_000_000_000_000,
+                selection: Selection {
+                    items: Chosen::new(vec![3..4, 9..12]).unwrap(),
+                    focus: None,
+                    anchor: Some(3),
+                },
+                chosen_space: 77,
                 first: 12,
-                rows: vec![
-                    row("C:", "", true),
-                    row("ação.txt", r"C:\Meus dados", false),
-                ],
-            },
+                rows: rows.clone(),
+            }),
+            Reply::Taken(rows),
+            Reply::Gone,
         ]
+    }
+
+    #[test]
+    fn pedido_grande_demais_e_recusado() {
+        let mut long = requests().remove(0);
+        long.ask = Ask::Search(Search {
+            text: "a".repeat(MAX_TEXT + 1),
+            ..Default::default()
+        });
+        assert_eq!(Request::decode(&long.encode()), None);
+        let apart = |count: u32| Chosen::new((0..count).map(|i| i * 2..i * 2 + 1).collect());
+        long.ask = Ask::Refresh(Selection {
+            items: apart(MAX_RANGES as u32).unwrap(),
+            ..Default::default()
+        });
+        assert_eq!(long.encode().len(), MAX_REQUEST);
+        assert_eq!(Request::decode(&long.encode()), Some(long.clone()));
+        long.ask = Ask::Take(apart(MAX_RANGES as u32 + 1).unwrap());
+        assert_eq!(Request::decode(&long.encode()), None);
     }
 
     #[test]
@@ -361,7 +475,7 @@ mod tests {
 
     #[test]
     fn caminho_da_raiz_leva_barra() {
-        let Reply::Results { rows, .. } = replies().remove(3) else {
+        let Reply::Taken(rows) = replies().remove(4) else {
             unreachable!()
         };
         assert_eq!(rows[0].path(), b"C:\\");

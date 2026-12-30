@@ -68,6 +68,8 @@ pub(crate) struct Recent {
     volume: u8,
     pub is_dir: bool,
     pub alive: bool,
+    /// A versão do catálogo em que o item chegou aqui ou trocou de nome. O lugar de um arquivo apagado é reaproveitado, e só isto diz que quem está nele agora é outro.
+    born: u64,
 }
 
 pub struct Catalog {
@@ -143,6 +145,21 @@ impl Catalog {
     fn is_alive(&self, item: u32) -> bool {
         self.recent_at(item)
             .map_or_else(|| !bit(&self.removed, item), |r| r.alive)
+    }
+
+    /// Se a referência tirada de uma lista feita em `version` ainda é do mesmo item.
+    pub fn is_same(&self, item: u32, version: u64) -> bool {
+        self.is_alive(item) && self.recent_at(item).is_none_or(|r| r.born <= version)
+    }
+
+    /// Posição do item numa numeração única: primeiro os do arquivo de índice, depois os recentes.
+    pub(crate) fn number(&self, item: u32) -> usize {
+        Self::as_recent(item).map_or(item as usize, |at| self.view().items + at)
+    }
+
+    /// Quantos números [`Catalog::number`] pode dar.
+    pub(crate) fn numbers(&self) -> usize {
+        self.view().items + self.recent.len()
     }
 
     pub fn is_dir(&self, item: u32) -> bool {
@@ -340,8 +357,9 @@ impl Catalog {
         }
     }
 
-    fn insert(&mut self, new: Recent) -> u32 {
+    fn insert(&mut self, mut new: Recent) -> u32 {
         self.version += 1;
+        new.born = self.version;
         let (parent, size) = (new.parent, new.size as i64);
         let key = (new.volume, new.record);
         let at = match self.free.pop() {
@@ -485,6 +503,7 @@ impl Catalog {
                         volume,
                         is_dir: false,
                         alive: true,
+                        born: 0,
                     });
                 }
             }
@@ -554,6 +573,7 @@ impl Catalog {
                 r.modified = modified;
                 r.alive = true;
                 self.version += 1;
+                r.born = self.version;
                 self.by_record.insert((volume, record, item & !RECENT));
                 self.grow(parent, size as i64);
             }
@@ -570,6 +590,7 @@ impl Catalog {
                     volume,
                     is_dir: true,
                     alive: true,
+                    born: 0,
                 });
                 if let Some(folder) = indexed {
                     self.moved.insert(folder as u32, item & !RECENT);

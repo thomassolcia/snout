@@ -52,6 +52,16 @@ O botão direito traz as ações do dia a dia. Renomear acontece na própria lis
 
 A janela lembra tamanho, posição, colunas e ordem. O filtro não: abrir já escondendo arquivos seria um jeito fácil de achar que alguma coisa sumiu.
 
+### Vários itens de uma vez
+
+![Três arquivos selecionados na lista, com a soma deles no rodapé](docs/janela-selecao.png)
+
+A seleção funciona como no Explorer: Ctrl e Shift com o clique ou com as setas, um retângulo arrastado, Ctrl+A e inverter seleção. O rodapé passa a mostrar quantos itens estão selecionados e quanto ocupam, e copiar, recortar, excluir, propriedades e o menu do Windows valem para todos, mesmo em pastas diferentes.
+
+A lista muda sozinha quando o disco muda, e a seleção não pode escorregar para o vizinho. A janela guarda só as posições, em trechos, então selecionar setecentos mil itens pesa quase o mesmo que selecionar um. Quem sabe qual arquivo está em cada posição é o serviço, e é ele que leva a seleção de uma lista para a seguinte. Um arquivo apagado sai da seleção em vez de dar o lugar a outro.
+
+Mandar mais de um item para a Lixeira pergunta antes, com os nomes e o tamanho, e abrir muitos de uma vez também. Cada ação aceita até 50 mil itens, e o menu do Windows até mil, porque ele examina um por um.
+
 ### O visual
 
 As cores são grafite e âmbar, e o trecho buscado aparece grifado no nome e na pasta, como se tivesse passado um marca-texto. O tema acompanha o do Windows, e no alto contraste valem as cores que a pessoa escolheu lá. Os textos ficam em português quando o Windows está em português e em inglês nos demais.
@@ -64,17 +74,19 @@ A logo é um focinho de gato montado no PhotoCraft por um script, o `assets/logo
 
 ## Resultado
 
-Medido em 28/12/2026, com C: e D: em NTFS e cerca de 725 mil itens, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela.
+Medido em 28/12/2026, com C: e D: em NTFS, ao lado do Everything 1.5.0.1427b (Ryzen 7 9800X3D, 32 GB). Nos dois casos a conta junta serviço e janela. Na tabela, os números do Snout são da versão atual, com 740 mil itens, e os do Everything são de algumas horas antes, com 725 mil.
 
 | Memória | Snout | Everything |
 |---|---|---|
-| Privada, com a janela aberta | 7,1 MB | 90,4 MB |
-| Privada, com a janela fechada | 2,1 MB | não medi |
-| Conjunto de trabalho, com a janela aberta | 49,3 MB | 132,2 MB |
+| Privada, com a janela aberta | 6,7 MB | 90,4 MB |
+| Privada, com a janela fechada | 1,7 a 2,1 MB | não medi |
+| Conjunto de trabalho, com a janela aberta | 38 a 50 MB | 132,2 MB |
 
-Duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. E abrir "Mais opções do Windows" soma uns 5 MB à janela, dos quais 3 continuam lá até ela fechar.
+O conjunto de trabalho varia porque inclui as páginas do índice que o Windows deixou na memória, e ele as retira quando precisa.
 
-Do texto digitado até a lista mudar na tela foram de 7 a 15 ms. Dentro do serviço, filtrar por tipo leva cerca de 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout não gasta processador que dê para medir. A janela tem 517 KB, o serviço 0,9 MB e o índice 15,9 MB. O instalador, com os dois dentro, tem 1,9 MB.
+Duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar.
+
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, filtrar por tipo leva cerca de 5 ms, ordenar tudo por tipo ou extensão 17 ms, e por pasta, tamanho ou data de 55 a 65 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 568 KB, o serviço 1 MB e o índice cerca de 16 MB. O instalador, com os dois dentro, tem 2 MB.
 
 O motor sozinho, comparado item por item com o Everything numa medição anterior do mesmo dia:
 
@@ -95,7 +107,8 @@ Durante a leitura completa ou a gravação de um índice novo, a memória do ser
 - Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - A busca aceita termos separados por espaço, aspas e caminhos com `\`. Ainda não há curingas, `|`, `!` nem filtros como `ext:`.
-- A janela escolhe um item por vez. Não dá para marcar vários e copiar ou excluir todos juntos.
+- Renomear e "Abrir com" valem para um item por vez.
+- Copiar ou mover para outra pasta é feito colando no Explorer. Ainda não há um "copiar para" na própria janela.
 - Ainda não há miniaturas, histórico, favoritos nem busca por tamanho ou data.
 - O instalador não tem assinatura digital. Quem baixar pela internet vai ver o aviso do SmartScreen.
 - Num volume sem diário, o serviço liga um de até 32 MB. Esse caso não foi testado, porque os dois discos daqui já tinham.
@@ -121,6 +134,9 @@ Remover apaga o programa, o serviço e o índice. O Windows não deixa apagar um
 | Tecla | O que faz |
 |---|---|
 | Setas, Page Up e Page Down | anda na lista sem sair do campo de busca |
+| Shift com as setas ou o clique | seleciona do último item até este |
+| Ctrl com o clique | põe ou tira um item da seleção |
+| Ctrl+A, com a lista em foco | seleciona tudo |
 | Enter ou duplo clique | abre |
 | Ctrl+Enter | mostra na pasta |
 | Ctrl+C | copia o arquivo e o caminho: o Explorer cola um, um editor de texto cola o outro |
@@ -136,7 +152,7 @@ Remover apaga o programa, o serviço e o índice. O Windows não deixa apagar um
 | F1 | mostra a ajuda |
 | Esc | limpa a busca, depois o filtro, e por fim fecha |
 
-No campo de busca, Del apaga letras e nunca arquivos. Para excluir pelo teclado, a lista precisa estar em foco e com um item escolhido.
+No campo de busca, Del apaga letras e nunca arquivos, e Ctrl+A seleciona o texto. Para excluir pelo teclado, a lista precisa estar em foco e com algum item selecionado.
 
 ## Para desenvolver
 
@@ -159,11 +175,11 @@ cargo test
 
 O principal é uma simulação: um disco falso muda ao acaso (cria, move, faz hard link, apaga com o arquivo em uso, reaproveita registros) e o motor acompanha pelo diário, sempre atrasado como na vida real. No fim, a lista, os tamanhos, as datas, as buscas, os filtros, a soma do rodapé e as seis ordens têm de bater com uma conferência direta. `SNOUT_SEMENTES=1000` com `cargo test --release` faz uma varredura longa.
 
-O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta.
+O mesmo disco falso testa o serviço, com a conversa passando por um pipe de verdade: várias janelas ao mesmo tempo, disco com defeito, diário perdido, índice estragado e o serviço caindo e voltando com a janela aberta. Também é nele que a seleção é cobrada: depois de cada mudança, todo item selecionado tem de ser o mesmo arquivo de antes. Do lado da janela, milhares de teclas e cliques ao acaso num controle de lista de verdade conferem se ela sabe o que está marcado.
 
 Os menus, os atalhos, as colunas, as preferências e o menu do Explorer têm testes próprios. Outro confere que a memória usada por uma busca grande volta para o Windows. Os programas compilados também são conferidos, porque o ícone e a ficha de versão são montados byte a byte no `build.rs` e um erro ali não quebra a compilação.
 
-Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho das janelas. Os menus, os filtros, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, e o visual nos dois temas e nos dois idiomas. A caixa do "Abrir com" e um leitor de tela não foram testados.
+Ficam fora da suíte o acesso ao volume e o registro do serviço, que precisam de administrador, e o desenho das janelas. Os menus, os filtros, renomear, excluir, recortar e as propriedades foram conferidos à mão numa pasta de demonstração, com um e com vários itens, e o visual nos dois temas e nos dois idiomas. A caixa do "Abrir com" e um leitor de tela não foram testados.
 
 A instalação foi conferida à mão em 28/12/2026, pela janela e em silêncio: instalar, atualizar com o serviço no ar, remover com a busca aberta sem deixar pasta, atalho nem registro, e derrubar o serviço para ver o Windows religá-lo em 5 segundos. Não foi testado responder "Não" ao pedido de administrador, que o Windows daqui está configurado para não fazer, nem o alto contraste ou um monitor com outra escala. O acesso ao volume é conferido por um comparador, com o Everything aberto. Num terminal de administrador:
 

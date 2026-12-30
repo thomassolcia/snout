@@ -611,6 +611,24 @@ impl Catalog {
         }
     }
 
+    /// Quanto estes itens ocupam juntos, com a mesma regra de [`Catalog::space`].
+    pub fn space_of(&self, items: &[u32]) -> u64 {
+        let mut words = vec![0u64; self.view().items / 64 + 1];
+        let mut recent = Vec::new();
+        for item in items {
+            match Self::as_recent(*item) {
+                // A posição no resultado só importa para mostrar a lista, e aqui só se soma.
+                Some(_) => recent.push((0, *item)),
+                None => words[*item as usize / 64] |= 1 << (item & 63),
+            }
+        }
+        self.space(&Hits {
+            in_base: items.len() - recent.len(),
+            base: BitVecBuf::from_words(words),
+            recent,
+        })
+    }
+
     /// Quanto os achados ocupam. O que está dentro de uma pasta também achada já entrou no tamanho dela e não conta de novo.
     pub fn space(&self, hits: &Hits) -> u64 {
         let v = self.view();

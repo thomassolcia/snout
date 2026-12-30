@@ -79,11 +79,11 @@ impl App {
 
     /// A lista avisa que vai abrir a edição. Devolve se é para impedir.
     pub fn rename_opening(&self, at: i32) -> bool {
-        let chosen = self.chosen.borrow().clone();
-        let Some((place, row)) = chosen.filter(|c| c.0 as i32 == at) else {
+        let only = self.only.borrow().clone();
+        let Some((place, row)) = only.filter(|c| c.0 as i32 == at) else {
             return true;
         };
-        if !actions::Action::Rename.suits(&row) {
+        if !actions::Action::Rename.suits(std::slice::from_ref(&row)) {
             return true;
         }
         let field = send(self.list, LVM_GETEDITCONTROL, 0, 0) as HWND;

@@ -2,13 +2,24 @@
 //!
 //! Fazer isso pelo Explorer, e não com as funções de arquivo, traz junto a Lixeira, o Ctrl+Z, o pedido de administrador quando a pasta exige e as mensagens que todo mundo já conhece.
 
+use crate::actions::paths;
 use snout::com::{Object, This, check};
+use snout::pipe::wide;
+use snout::protocol::Row;
 use std::io;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::Ole::{OleFlushClipboard, OleInitialize};
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegCloseKey, RegOpenKeyExW,
+};
+use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows_sys::Win32::UI::Shell::{
-    CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX,
-    FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
-    FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE, SEE_MASK_UNICODE, SHCreateItemFromParsingName,
+    BHID_DataObject, BHID_SFUIObject, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE,
+    CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DEFCONTEXTMENU, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+    FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE,
+    ILClone, ILFindLastID, ILFree, ILRemoveLastID, SEE_MASK_UNICODE, SHCreateDefaultContextMenu,
+    SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHGetDesktopFolder,
+    SHMultiFileProperties, SHOpenFolderAndSelectItems, SHParseDisplayName,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     HMENU, MF_BYPOSITION, RemoveMenu, SW_SHOWNORMAL,
@@ -19,12 +30,24 @@ const SHELL_ITEM: GUID = GUID::from_u128(0x43826d1e_e718_42ee_bc55_a1e261c37bfe)
 const CONTEXT_MENU: GUID = GUID::from_u128(0x000214e4_0000_0000_c000_000000000046);
 const CONTEXT_MENU_2: GUID = GUID::from_u128(0x000214f4_0000_0000_c000_000000000046);
 const CONTEXT_MENU_3: GUID = GUID::from_u128(0xbcfce0a0_ec17_11d0_8d10_00a0c90f2719);
-/// Pede ao item os objetos que o Explorer usa na tela, e não os do arquivo em si.
-const FOR_SCREEN: GUID = GUID::from_u128(0x3981e225_f559_11d3_8e3a_00c04f6837d5);
+const DATA_OBJECT: GUID = GUID::from_u128(0x0000010e_0000_0000_c000_000000000046);
 const FILE_OPERATION: GUID = GUID::from_u128(0x3ad05575_8857_4850_9277_11b85bdb8e09);
 const IFILE_OPERATION: GUID = GUID::from_u128(0x947aab5f_0a5c_4c13_b4d6_4bf7836fc9f8);
 /// A pessoa desistiu numa das perguntas do Explorer.
 const GAVE_UP: HRESULT = 0x8027_0000_u32 as HRESULT;
+
+/// Prepara a thread da janela para conversar com o Explorer.
+pub fn start() {
+    // Só o COM não basta: sem o OLE, copiar e recortar pelo menu do Explorer não fazem nada.
+    // SAFETY: a chamada não recebe nada, e a thread da janela dura até o fim do programa.
+    unsafe { OleInitialize(std::ptr::null()) };
+}
+
+/// O Explorer só entrega o que foi copiado pelo menu dele na hora de colar, e aí esta janela pode já ter fechado. Aqui a cópia passa a ser do Windows.
+pub fn stop() {
+    // SAFETY: a chamada não recebe nada, e não faz nada se a cópia for de outro programa.
+    unsafe { OleFlushClipboard() };
+}
 
 /// `path` termina em zero.
 fn item(path: &[u16]) -> io::Result<Object> {
@@ -37,7 +60,130 @@ fn item(path: &[u16]) -> io::Result<Object> {
     }
 }
 
-/// O menu que o Explorer mostraria para um arquivo, com o que os outros programas acrescentam nele.
+/// O endereço de um item na árvore do Explorer.
+struct Place(*mut ITEMIDLIST);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        // SAFETY: o endereço é nosso e não é usado depois daqui.
+        unsafe { ILFree(self.0) };
+    }
+}
+
+/// Os endereços dos que ainda existem. Só dá erro se não sobrar nenhum.
+fn places(paths: &[Vec<u16>]) -> io::Result<Vec<Place>> {
+    let place = |path: &Vec<u16>| {
+        debug_assert_eq!(path.last(), Some(&0));
+        let mut out = std::ptr::null_mut();
+        let none = std::ptr::null_mut();
+        // SAFETY: o caminho termina em zero, e o endereço só é usado se foi preenchido.
+        let found = unsafe { SHParseDisplayName(path.as_ptr(), none, &mut out, 0, none.cast()) };
+        (found >= 0 && !out.is_null()).then(|| Place(out))
+    };
+    let out: Vec<Place> = paths.iter().filter_map(place).collect();
+    if out.is_empty() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(out)
+}
+
+/// Vários itens num objeto só, mesmo que cada um esteja numa pasta.
+fn together(paths: &[Vec<u16>]) -> io::Result<Object> {
+    let places = places(paths)?;
+    let raw: Vec<_> = places.iter().map(|p| p.0.cast_const()).collect();
+    // SAFETY: os endereços vivem durante a chamada, que guarda uma cópia deles.
+    unsafe {
+        Object::from(|out| SHCreateShellItemArrayFromIDLists(raw.len() as u32, raw.as_ptr(), out))
+    }
+}
+
+/// Pede a um item, ou a vários juntos, um dos objetos que o Explorer usaria com eles.
+fn bind(source: &Object, what: &GUID, interface: &GUID) -> io::Result<Object> {
+    type Bind =
+        unsafe extern "system" fn(This, This, *const GUID, *const GUID, *mut This) -> HRESULT;
+    let none = std::ptr::null_mut();
+    // SAFETY: `BindToHandler` é o método 3 tanto de IShellItem quanto de IShellItemArray no shobjidl_core.h, e o contexto pode ser nulo.
+    unsafe {
+        let bind: Bind = source.method(3);
+        Object::from(|out| bind(source.raw(), none, what, interface, out))
+    }
+}
+
+/// Abre a pasta dos itens com eles selecionados. Todos precisam ser da mesma pasta.
+pub fn reveal(paths: &[Vec<u16>]) -> io::Result<()> {
+    let places = places(paths)?;
+    // SAFETY: os endereços vivem durante as chamadas, e o último pedaço de cada um é o item visto da pasta dele.
+    unsafe {
+        if let [one] = &places[..] {
+            return check(SHOpenFolderAndSelectItems(one.0, 0, std::ptr::null(), 0));
+        }
+        let folder = Place(ILClone(places[0].0));
+        ILRemoveLastID(folder.0);
+        let items: Vec<_> = places
+            .iter()
+            .map(|p| ILFindLastID(p.0).cast_const())
+            .collect();
+        let count = items.len() as u32;
+        check(SHOpenFolderAndSelectItems(
+            folder.0,
+            count,
+            items.as_ptr(),
+            0,
+        ))
+    }
+}
+
+/// A janela de propriedades de vários itens juntos.
+pub fn properties(paths: &[Vec<u16>]) -> io::Result<()> {
+    let data = bind(&together(paths)?, &BHID_DataObject, &DATA_OBJECT)?;
+    // SAFETY: o objeto vive durante a chamada, que guarda a própria referência.
+    check(unsafe { SHMultiFileProperties(data.raw(), 0) })
+}
+
+/// Os lugares do Registro em que os programas penduram comandos para itens deste tipo.
+fn classes(rows: &[Row]) -> &'static [&'static str] {
+    const EVERY: &str = "AllFilesystemObjects";
+    let folders = rows.iter().filter(|r| r.is_dir).count();
+    if folders == 0 {
+        &["*", EVERY]
+    } else if folders == rows.len() {
+        &["Directory", "Folder", EVERY]
+    } else {
+        &[EVERY]
+    }
+}
+
+/// O Explorer só monta o menu de itens da mesma pasta. Para os outros há um menu padrão, que parte da área de trabalho, de onde se chega a qualquer lugar, e não sabe sozinho onde procurar os comandos dos outros programas.
+fn menu_across_folders(paths: &[Vec<u16>], classes: &[&str]) -> io::Result<Object> {
+    let places = places(paths)?;
+    let raw: Vec<_> = places.iter().map(|p| p.0.cast_const()).collect();
+    // SAFETY: os endereços e as chaves vivem até o menu estar criado, e ele guarda cópias.
+    unsafe {
+        let desktop = Object::from(|out| SHGetDesktopFolder(out))?;
+        let open = |class: &&str| {
+            let mut key: HKEY = std::ptr::null_mut();
+            let name = wide(class);
+            let result = RegOpenKeyExW(HKEY_CLASSES_ROOT, name.as_ptr(), 0, KEY_READ, &mut key);
+            (result == 0).then_some(key)
+        };
+        let keys: Vec<HKEY> = classes.iter().filter_map(open).collect();
+        let info = DEFCONTEXTMENU {
+            psf: desktop.raw(),
+            cidl: raw.len() as u32,
+            apidl: raw.as_ptr().cast_mut().cast(),
+            cKeys: keys.len() as u32,
+            aKeys: keys.as_ptr(),
+            ..Default::default()
+        };
+        let menu = Object::from(|out| SHCreateDefaultContextMenu(&info, &CONTEXT_MENU, out));
+        for key in keys {
+            RegCloseKey(key);
+        }
+        menu
+    }
+}
+
+/// O menu que o Explorer mostraria para os arquivos, com o que os outros programas acrescentam nele.
 pub struct ShellMenu {
     menu: Object,
     /// A versão do menu que cuida dos próprios submenus e desenhos, e a posição do método dela.
@@ -49,22 +195,15 @@ pub const FIRST: u32 = 1000;
 const LAST: u32 = 0x7FFF;
 
 impl ShellMenu {
-    pub fn of(path: &[u16]) -> io::Result<Self> {
-        type Bind =
-            unsafe extern "system" fn(This, This, *const GUID, *const GUID, *mut This) -> HRESULT;
-        let item = item(path)?;
-        // SAFETY: `BindToHandler` é o método 3 de IShellItem no shobjidl_core.h, e o contexto pode ser nulo.
-        let menu = unsafe {
-            let bind: Bind = item.method(3);
-            Object::from(|out| {
-                bind(
-                    item.raw(),
-                    std::ptr::null_mut(),
-                    &FOR_SCREEN,
-                    &CONTEXT_MENU,
-                    out,
-                )
-            })?
+    pub fn of(rows: &[Row]) -> io::Result<Self> {
+        let paths = paths(rows);
+        // `BHID_SFUIObject` pede os objetos que o Explorer usa na tela, e não os dos arquivos em si.
+        let menu = match &paths[..] {
+            [path] => bind(&item(path)?, &BHID_SFUIObject, &CONTEXT_MENU)?,
+            _ if rows.iter().all(|r| r.folder == rows[0].folder) => {
+                bind(&together(&paths)?, &BHID_SFUIObject, &CONTEXT_MENU)?
+            }
+            _ => menu_across_folders(&paths, classes(rows))?,
         };
         let newest = menu.query(&CONTEXT_MENU_3).map(|m| (m, true));
         let drawn = newest.or_else(|_| menu.query(&CONTEXT_MENU_2).map(|m| (m, false)));
@@ -167,7 +306,8 @@ pub enum Bin {
     Quiet,
 }
 
-pub fn delete(window: HWND, path: &[u16], bin: Bin) -> io::Result<()> {
+/// Tudo numa operação só, para haver uma pergunta, um andamento e um Ctrl+Z. O que já não existe é pulado.
+pub fn delete(window: HWND, paths: &[Vec<u16>], bin: Bin) -> io::Result<()> {
     type Delete = unsafe extern "system" fn(This, This, This) -> HRESULT;
     let flags = match bin {
         // O aviso aparece quando o arquivo não cabe na Lixeira, ou o disco não tem uma, e ele sumiria de vez.
@@ -177,11 +317,19 @@ pub fn delete(window: HWND, path: &[u16], bin: Bin) -> io::Result<()> {
         Bin::Forever => 0,
         Bin::Quiet => FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI,
     };
-    let item = item(path)?;
+    let items: Vec<Object> = paths.iter().filter_map(|p| item(p).ok()).collect();
+    if items.is_empty() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
     // SAFETY: `DeleteItem` é o método 18 de IFileOperation, e o acompanhamento pode ser nulo.
     operate(window, flags, |operation| unsafe {
         let delete: Delete = operation.method(18);
-        delete(operation.raw(), item.raw(), std::ptr::null_mut())
+        let add = |item: &Object| delete(operation.raw(), item.raw(), std::ptr::null_mut());
+        items
+            .iter()
+            .map(add)
+            .find(|result| *result < 0)
+            .unwrap_or(0)
     })
 }
 
@@ -206,16 +354,17 @@ pub fn rename(window: HWND, path: &[u16], name: &[u16]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snout::pipe::wide;
     use std::path::{Path, PathBuf};
-    use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    use windows_sys::Win32::System::Ole::{RegisterDragDrop, RevokeDragDrop};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetMenuStringW, MF_SEPARATOR,
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow,
+        GetMenuItemCount, GetMenuStringW, MF_SEPARATOR,
     };
+    use windows_sys::core::w;
 
     fn scratch(name: &str) -> PathBuf {
-        // SAFETY: cada teste roda numa thread própria, que termina com ele.
-        unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+        // Cada teste roda numa thread própria, que termina com ele.
+        start();
         let folder = std::env::temp_dir().join(format!("snout-{name}-{}", std::process::id()));
         // Pode haver resto de uma rodada que falhou com o mesmo número de processo.
         _ = std::fs::remove_dir_all(&folder);
@@ -236,8 +385,76 @@ mod tests {
         rename(none, &units(&old), &wide("depois ção.txt")).unwrap();
         assert!(!old.exists());
         assert_eq!(std::fs::read(&new).unwrap(), b"conteudo");
-        delete(none, &units(&new), Bin::Quiet).unwrap();
+        delete(none, &[units(&new)], Bin::Quiet).unwrap();
         assert!(!new.exists());
+        std::fs::remove_dir(&folder).unwrap();
+    }
+
+    /// Dois arquivos e uma pasta com coisas dentro, cada um num lugar.
+    fn spread(folder: &Path) -> Vec<PathBuf> {
+        for name in ["a", "b", r"b\cheia"] {
+            std::fs::create_dir(folder.join(name)).unwrap();
+        }
+        let files = [r"a\um.txt", r"b\dois.txt", r"b\cheia\tres.txt"];
+        for name in files {
+            std::fs::write(folder.join(name), name).unwrap();
+        }
+        [r"a\um.txt", r"b\dois.txt", r"b\cheia"]
+            .map(|n| folder.join(n))
+            .into()
+    }
+
+    #[test]
+    fn apaga_varios_de_pastas_diferentes_e_so_eles() {
+        let folder = scratch("varios");
+        let mut chosen = spread(&folder);
+        let stays = folder.join(r"a\fica.txt");
+        std::fs::write(&stays, b"").unwrap();
+        // Um que alguém apagou nesse meio tempo não pode impedir os outros.
+        chosen.insert(1, folder.join(r"a\sumiu.txt"));
+        let paths: Vec<_> = chosen.iter().map(|p| units(p)).collect();
+        delete(std::ptr::null_mut(), &paths, Bin::Quiet).unwrap();
+        assert!(chosen.iter().all(|p| !p.exists()));
+        assert!(stays.exists() && folder.join("b").exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// O "Copiar" e o "Recortar" do menu do Explorer não faziam nada, sem erro nenhum, porque a área de transferência dele depende do OLE. Arrastar e soltar depende da mesma coisa, e testar por aí não apaga o que a pessoa tinha copiado.
+    #[test]
+    fn a_thread_da_janela_serve_para_a_area_de_transferencia_do_explorer() {
+        const DROP_TARGET: GUID = GUID::from_u128(0x00000122_0000_0000_c000_000000000046);
+        let folder = scratch("ole");
+        let target = bind(
+            &item(&units(&folder)).unwrap(),
+            &BHID_SFUIObject,
+            &DROP_TARGET,
+        );
+        let target = target.unwrap();
+        let none = std::ptr::null_mut();
+        // SAFETY: a janela é criada, usada e destruída aqui.
+        let result = unsafe {
+            let class = w!("STATIC");
+            let name = std::ptr::null();
+            let window = CreateWindowExW(
+                0,
+                class,
+                name,
+                0,
+                0,
+                0,
+                9,
+                9,
+                none,
+                none,
+                none,
+                std::ptr::null(),
+            );
+            let result = RegisterDragDrop(window, target.raw());
+            RevokeDragDrop(window);
+            DestroyWindow(window);
+            result
+        };
+        check(result).unwrap();
         std::fs::remove_dir(&folder).unwrap();
     }
 
@@ -247,19 +464,31 @@ mod tests {
         let path = units(&folder.join("não existe.txt"));
         let none = std::ptr::null_mut();
         assert!(rename(none, &path, &wide("x.txt")).is_err());
-        assert!(delete(none, &path, Bin::Quiet).is_err());
-        assert!(ShellMenu::of(&path).is_err());
+        let paths = [path];
+        assert!(delete(none, &paths, Bin::Quiet).is_err());
+        let gone = row(&folder.join("não existe.txt"));
+        assert!(ShellMenu::of(std::slice::from_ref(&gone)).is_err());
+        assert!(ShellMenu::of(&[gone.clone(), gone]).is_err());
+        assert!(reveal(&paths).is_err() && properties(&paths).is_err());
         std::fs::remove_dir(&folder).unwrap();
     }
 
-    #[test]
-    fn menu_do_explorer_ocupa_o_lugar_guardado_e_vai_ate_propriedades() {
-        let folder = scratch("menu");
+    fn row(path: &Path) -> Row {
+        let text = |part: &std::ffi::OsStr| part.to_str().unwrap().as_bytes().to_vec();
+        Row {
+            is_dir: path.is_dir(),
+            name: text(path.file_name().unwrap()),
+            folder: text(path.parent().unwrap().as_os_str()),
+            ..Default::default()
+        }
+    }
+
+    fn menu_titles(rows: &[Row]) -> Vec<String> {
         // SAFETY: o menu é criado, usado e destruído aqui, e o buffer tem o tamanho informado.
-        let titles: Vec<String> = unsafe {
+        unsafe {
             let menu = CreatePopupMenu();
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            let shell = ShellMenu::of(&units(&folder)).unwrap();
+            let shell = ShellMenu::of(rows).unwrap();
             shell.replace(menu, false).unwrap();
             let title = |at| {
                 let mut out = [0; 200];
@@ -269,13 +498,38 @@ mod tests {
             let titles = (0..GetMenuItemCount(menu) as u32).map(title).collect();
             DestroyMenu(menu);
             titles
-        };
+        }
+    }
+
+    fn check_menu(titles: &[String]) {
         assert!(titles.len() >= 3, "{titles:?}");
         for edge in [titles.first(), titles.last()] {
             assert!(edge.is_some_and(|t| !t.is_empty()), "{titles:?}");
         }
         let last = titles.last().unwrap().replace('&', "");
-        assert!(last.starts_with("Prop"), "{last}");
+        assert!(last.starts_with("Prop"), "{titles:?}");
+    }
+
+    #[test]
+    fn menu_do_explorer_ocupa_o_lugar_guardado_e_vai_ate_propriedades() {
+        let folder = scratch("menu");
+        check_menu(&menu_titles(&[row(&folder)]));
         std::fs::remove_dir(&folder).unwrap();
+    }
+
+    #[test]
+    fn menu_do_explorer_vale_para_varios_de_pastas_diferentes() {
+        let folder = scratch("menu-varios");
+        let rows: Vec<Row> = spread(&folder).iter().map(|p| row(p)).collect();
+        // Dois arquivos, um arquivo e uma pasta, e duas pastas.
+        let folders = [row(&folder.join("a")), row(&folder.join(r"b\cheia"))];
+        for some in [&rows[..2], &rows[1..], &folders] {
+            let titles = menu_titles(some);
+            check_menu(&titles);
+            // O básico tem só abrir, recortar, copiar, atalho, excluir e propriedades. O resto é de quem se pendurou nele.
+            let count = titles.iter().filter(|t| !t.is_empty()).count();
+            assert!(count > 6, "{titles:?}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

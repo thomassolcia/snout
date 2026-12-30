@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 
-/// Nos menus, o `&` vem antes da letra que escolhe a linha pelo teclado. O `*` guarda o lugar de um pedaço que muda.
+/// Nos menus, o `&` vem antes da letra que escolhe a linha pelo teclado. O `*` guarda o lugar de um pedaço que muda, e o `#` o de um segundo.
 pub struct Text {
     pub hint: &'static str,
     pub offline: &'static str,
@@ -26,6 +26,9 @@ pub struct Text {
     pub properties: &'static str,
     pub more: &'static str,
     pub gone: &'static str,
+    pub too_many_here: &'static str,
+    pub select_all: &'static str,
+    pub invert: &'static str,
     pub exit: &'static str,
     pub filter_bar: &'static str,
     pub on_top: &'static str,
@@ -53,6 +56,18 @@ pub struct Text {
 
     pub item: &'static str,
     pub items: &'static str,
+    /// Quantos estão escolhidos e quantos a busca achou.
+    pub chosen: &'static str,
+    pub open_many: &'static str,
+    pub open_many_body: &'static str,
+    pub reveal_many: &'static str,
+    pub reveal_many_body: &'static str,
+    pub delete_many: &'static str,
+    /// O espaço que eles ocupam e os nomes.
+    pub delete_many_body: &'static str,
+    pub and_more: &'static str,
+    pub too_many: &'static str,
+    pub too_many_body: &'static str,
 
     pub setup: &'static str,
     pub tagline: &'static str,
@@ -105,6 +120,9 @@ static PORTUGUESE: Text = Text {
     properties: "&Propriedades",
     more: "Mais opções do &Windows",
     gone: "O item não está mais no lugar",
+    too_many_here: "Itens demais para este menu",
+    select_all: "Selecionar &tudo",
+    invert: "&Inverter seleção",
     exit: "&Sair",
     filter_bar: "Barra de &filtros",
     on_top: "&Sempre à frente",
@@ -155,6 +173,16 @@ static PORTUGUESE: Text = Text {
 
     item: "item",
     items: "itens",
+    chosen: "* de # itens selecionados",
+    open_many: "Abrir * itens?",
+    open_many_body: "Cada um abre no próprio programa, todos de uma vez.",
+    reveal_many: "Abrir * pastas?",
+    reveal_many_body: "Os itens estão em pastas diferentes, e cada uma abre numa janela.",
+    delete_many: "Excluir * itens?",
+    delete_many_body: "Eles vão para a Lixeira e ocupam *.\n\n#",
+    and_more: "e mais *",
+    too_many: "São itens demais",
+    too_many_body: "Dá para usar até * de uma vez. Selecione menos e tente de novo.",
 
     setup: "Instalar o Snout",
     tagline: "Encontra qualquer arquivo enquanto você digita.",
@@ -206,6 +234,9 @@ static ENGLISH: Text = Text {
     properties: "P&roperties",
     more: "More W&indows options",
     gone: "This item is no longer there",
+    too_many_here: "Too many items for this menu",
+    select_all: "Select &all",
+    invert: "&Invert selection",
     exit: "E&xit",
     filter_bar: "&Filter bar",
     on_top: "&Always on top",
@@ -256,6 +287,16 @@ static ENGLISH: Text = Text {
 
     item: "item",
     items: "items",
+    chosen: "* of # items selected",
+    open_many: "Open * items?",
+    open_many_body: "Each one opens in its own program, all at once.",
+    reveal_many: "Open * folders?",
+    reveal_many_body: "The items are in different folders, and each one opens in a window.",
+    delete_many: "Delete * items?",
+    delete_many_body: "They go to the Recycle Bin and take up *.\n\n#",
+    and_more: "and * more",
+    too_many: "That's too many items",
+    too_many_body: "You can use up to * at a time. Select fewer and try again.",
 
     setup: "Install Snout",
     tagline: "Finds any file as you type.",

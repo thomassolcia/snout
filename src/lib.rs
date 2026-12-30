@@ -3,6 +3,7 @@
 pub mod bits;
 pub mod build;
 pub mod catalog;
+pub mod chosen;
 #[cfg(windows)]
 pub mod client;
 #[cfg(windows)]

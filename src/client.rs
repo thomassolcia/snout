@@ -2,9 +2,11 @@
 //!
 //! Assim a janela nunca trava esperando, nem com o serviço parado ou lendo os discos. Se a pessoa digita mais rápido do que as respostas chegam, só a última busca é enviada.
 
+use crate::chosen::{Chosen, Selection};
 use crate::pipe::connect;
 use crate::protocol::{
-    Ask, MAX_REPLY, MAX_ROWS, MAX_TEXT, Reply, Request, Row, Search, read_message, write_message,
+    Ask, MAX_REPLY, MAX_ROWS, MAX_TEXT, Reply, Request, Results, Row, Search, read_message,
+    write_message,
 };
 use std::fs::File;
 use std::io;
@@ -32,15 +34,37 @@ pub struct View {
     pub status: Status,
     /// Número da busca que deu este resultado.
     pub serial: u64,
+    /// Número da lista, que muda quando a posição dos itens pode ter mudado.
+    pub list: u64,
     pub total: u32,
     /// Espaço ocupado por todos os achados.
     pub space: u64,
     pub first: u32,
     pub rows: Vec<Row>,
+    /// A escolha que o serviço já conhece: o número que [`Client::choose`] deu a ela, onde ela está nesta lista e quanto ocupa.
+    pub revision: u64,
+    pub selection: Selection,
+    pub chosen_space: u64,
     asked: Range<u32>,
 }
 
 impl View {
+    fn of(results: Results, serial: u64, request: &Request) -> Self {
+        Self {
+            status: Status::Ready,
+            serial,
+            list: results.list,
+            total: results.total,
+            space: results.space,
+            first: results.first,
+            rows: results.rows,
+            revision: 0,
+            selection: results.selection,
+            chosen_space: results.chosen_space,
+            asked: request.first..request.first + request.count,
+        }
+    }
+
     pub fn row(&self, at: u32) -> Option<&Row> {
         self.rows.get(at.checked_sub(self.first)? as usize)
     }
@@ -71,6 +95,29 @@ struct Wish {
     paused: bool,
     closed: bool,
     view: Arc<View>,
+    /// O que está escolhido na tela, nas posições da lista `chosen_in`. Revisão zero quer dizer que ninguém escolheu nada nesta busca.
+    selection: Selection,
+    chosen_in: u64,
+    revision: u64,
+    last_revision: u64,
+    /// O pedido dos itens escolhidos inteiros, e a resposta dele. O número separa a resposta de um pedido que a janela já desistiu de esperar.
+    errand: Option<(u64, u64, Chosen)>,
+    taken: Option<(u64, Option<Vec<Row>>)>,
+    last_errand: u64,
+}
+
+/// O próximo trabalho da thread.
+enum Task {
+    Ask {
+        serial: u64,
+        revision: u64,
+        request: Request,
+    },
+    Take {
+        errand: u64,
+        list: u64,
+        chosen: Chosen,
+    },
 }
 
 struct Shared {
@@ -92,6 +139,13 @@ impl Client {
                 paused: false,
                 closed: false,
                 view: Arc::default(),
+                selection: Selection::default(),
+                chosen_in: 0,
+                revision: 0,
+                last_revision: 0,
+                errand: None,
+                taken: None,
+                last_errand: 0,
             }),
             changed: Condvar::new(),
             arrived: Condvar::new(),
@@ -116,8 +170,46 @@ impl Client {
         wish.search = search;
         wish.serial += 1;
         wish.range = 0..MAX_ROWS / 2;
+        (wish.selection, wish.revision) = (Selection::default(), 0);
         self.0.changed.notify_all();
         wish.serial
+    }
+
+    /// Conta o que a pessoa escolheu na lista `list` da busca `serial`. Devolve o número desta escolha, que volta na [`View`] quando o serviço souber dela.
+    pub fn choose(&self, serial: u64, list: u64, selection: Selection) -> u64 {
+        let mut wish = self.0.wish.lock().unwrap();
+        // Com outra busca a caminho, o que está na tela já não vale.
+        if serial == wish.serial {
+            wish.last_revision += 1;
+            wish.revision = wish.last_revision;
+            (wish.selection, wish.chosen_in) = (selection, list);
+            self.0.changed.notify_all();
+        }
+        wish.revision
+    }
+
+    /// A janela passou a mostrar a lista `list`, com a mesma escolha de antes nas posições novas.
+    pub fn moved(&self, list: u64, selection: Selection) {
+        let mut wish = self.0.wish.lock().unwrap();
+        (wish.selection, wish.chosen_in) = (selection, list);
+    }
+
+    /// Os itens escolhidos que ainda existem. `None` se a lista não existe mais ou se o serviço demorar mais que `patience`.
+    pub fn take(&self, list: u64, chosen: &Chosen, patience: Duration) -> Option<Vec<Row>> {
+        let mut wish = self.0.wish.lock().unwrap();
+        wish.last_errand += 1;
+        let errand = wish.last_errand;
+        wish.errand = Some((errand, list, chosen.clone()));
+        self.0.changed.notify_all();
+        let is_waiting = |w: &mut Wish| w.taken.as_ref().is_none_or(|t| t.0 != errand);
+        let (mut wish, _) = self
+            .0
+            .arrived
+            .wait_timeout_while(wish, patience, is_waiting)
+            .unwrap();
+        wish.errand = None;
+        let taken = wish.taken.take()?;
+        (taken.0 == errand).then_some(taken.1)?
     }
 
     /// Pede as linhas que vão aparecer e espera um pouco por elas, o bastante para a rolagem não piscar em branco.
@@ -157,7 +249,30 @@ impl Shared {
         let mut stream: Option<File> = None;
         // A busca que o serviço já conhece nesta conexão.
         let mut sent = 0;
-        while let Some((serial, request)) = self.next(&mut sent, stream.is_some()) {
+        while let Some(task) = self.next(&mut sent, stream.is_some()) {
+            let (serial, revision, request) = match task {
+                Task::Ask {
+                    serial,
+                    revision,
+                    request,
+                } => (serial, revision, request),
+                Task::Take {
+                    errand,
+                    list,
+                    chosen,
+                } => {
+                    let rows = match &mut stream {
+                        Some(stream) => collect(stream, list, chosen),
+                        None => Ok(None),
+                    };
+                    if rows.is_err() {
+                        stream = None;
+                    }
+                    self.wish.lock().unwrap().taken = Some((errand, rows.ok().flatten()));
+                    self.arrived.notify_all();
+                    continue;
+                }
+            };
             let reply = match &mut stream {
                 Some(stream) => talk(stream, &request),
                 None => connect(pipe).and_then(|mut new| {
@@ -169,14 +284,14 @@ impl Shared {
             if reply.is_err() {
                 stream = None;
             }
-            if self.show(serial, &request, reply) {
+            if self.show(serial, revision, &request, reply) {
                 notify();
             }
         }
     }
 
     /// Espera até haver o que perguntar. `None` quando a janela fecha.
-    fn next(&self, sent: &mut u64, connected: bool) -> Option<(u64, Request)> {
+    fn next(&self, sent: &mut u64, connected: bool) -> Option<Task> {
         let mut wish = self.wish.lock().unwrap();
         let mut waited = false;
         let ask = loop {
@@ -188,12 +303,20 @@ impl Shared {
                 *sent = wish.serial;
                 break Ask::Search(wish.search.clone());
             }
+            if let Some((errand, list, chosen)) = wish.errand.take() {
+                return Some(Task::Take {
+                    errand,
+                    list,
+                    chosen,
+                });
+            }
             let is_ready = wish.view.status == Status::Ready;
             if is_ready && !wish.view.covers(&wish.range) {
                 break Ask::Rows;
             }
-            if waited && !wish.paused {
-                break Ask::Refresh;
+            let is_told = !is_ready || wish.view.revision == wish.revision;
+            if !is_told || (waited && !wish.paused) {
+                break Ask::Refresh(wish.selection.clone());
             }
             if wish.paused {
                 wish = self.changed.wait(wish).unwrap();
@@ -204,46 +327,88 @@ impl Shared {
             wish = next;
             waited = result.timed_out();
         };
+        let is_about_choice = matches!(ask, Ask::Refresh(_)) && wish.revision > 0;
         let request = Request {
             ask,
+            list: if is_about_choice {
+                wish.chosen_in
+            } else {
+                wish.view.list
+            },
             first: wish.range.start,
             count: wish.range.end - wish.range.start,
         };
-        Some((wish.serial, request))
+        Some(Task::Ask {
+            serial: wish.serial,
+            revision: wish.revision,
+            request,
+        })
     }
 
     /// Guarda a resposta. Devolve se há algo diferente para mostrar.
-    fn show(&self, serial: u64, request: &Request, reply: io::Result<Reply>) -> bool {
+    fn show(
+        &self,
+        serial: u64,
+        revision: u64,
+        request: &Request,
+        reply: io::Result<Reply>,
+    ) -> bool {
         let empty = |status| View {
             status,
             serial,
             ..Default::default()
         };
-        let view = match reply {
-            Ok(Reply::Same) => return false,
-            Ok(Reply::Busy) => empty(Status::Busy),
-            Ok(Reply::Results {
-                total,
-                space,
-                first,
-                rows,
-            }) => View {
-                status: Status::Ready,
-                serial,
-                total,
-                space,
-                first,
-                rows,
-                asked: request.first..request.first + request.count,
-            },
-            Err(_) => empty(Status::Offline),
-        };
         let mut wish = self.wish.lock().unwrap();
+        let old = &wish.view;
+        let view = match reply {
+            Ok(Reply::Same) if old.revision == revision => return false,
+            // A pessoa mudou a escolha e voltou atrás antes de o serviço saber.
+            Ok(Reply::Same) => View {
+                revision,
+                ..View::clone(old)
+            },
+            Ok(Reply::Busy) => empty(Status::Busy),
+            Ok(Reply::Results(results)) => {
+                let mut view = View::of(results, serial, request);
+                match request.ask {
+                    Ask::Refresh(_) => view.revision = revision,
+                    // Rolar a lista não muda o que está escolhido nela.
+                    Ask::Rows if old.list == view.list => {
+                        view.revision = old.revision;
+                        view.selection = old.selection.clone();
+                        view.chosen_space = old.chosen_space;
+                    }
+                    _ => {}
+                }
+                view
+            }
+            Ok(Reply::Taken(_) | Reply::Gone) | Err(_) => empty(Status::Offline),
+        };
         let is_new = *wish.view != view;
         wish.view = Arc::new(view);
         self.arrived.notify_all();
         is_new
     }
+}
+
+/// Junta os escolhidos, um pedaço de cada vez.
+fn collect(stream: &mut File, list: u64, chosen: Chosen) -> io::Result<Option<Vec<Row>>> {
+    let len = chosen.len();
+    let mut request = Request {
+        ask: Ask::Take(chosen),
+        list,
+        first: 0,
+        count: MAX_ROWS,
+    };
+    let mut out = Vec::new();
+    while request.first < len {
+        match talk(stream, &request)? {
+            Reply::Taken(rows) => out.extend(rows),
+            _ => return Ok(None),
+        }
+        request.first += MAX_ROWS;
+    }
+    Ok(Some(out))
 }
 
 fn talk(stream: &mut File, request: &Request) -> io::Result<Reply> {
