@@ -247,6 +247,7 @@ impl App {
             return self.select(None);
         }
         self.only.replace(self.only_in(&selection));
+        self.follow_pane();
         let view = self.view.borrow().clone();
         self.selection.replace(selection.clone());
         if !selection.items.is_empty() {

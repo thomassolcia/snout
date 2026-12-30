@@ -57,6 +57,11 @@ pub const BADGE: i32 = 80;
 /// A janela na primeira vez, e o menor tamanho em que ela ainda serve.
 pub const FIRST_SIZE: (i32, i32) = (1100, 660);
 pub const LEAST_SIZE: (i32, i32) = (560, 380);
+/// O painel ao lado da lista na primeira vez, o mais estreito que ele e a lista podem ficar, e o ícone de quem não aparece por dentro.
+pub const PANE: i32 = 320;
+pub const PANE_LEAST: i32 = 200;
+pub const LIST_LEAST: i32 = 320;
+pub const PANE_ICON: i32 = 96;
 /// Um aviso, que só cresce se o texto precisar, e a largura das outras telas, que têm a altura do que há nelas.
 pub const PANEL_SIZE: (i32, i32) = (500, 264);
 pub const OPTIONS_WIDE: i32 = 560;
@@ -108,6 +113,7 @@ pub mod sign {
     pub const HUGE: u16 = 0xE91B;
     pub const FILTER: u16 = 0xE71C;
     pub const SORT: u16 = 0xE8CB;
+    pub const PANE: u16 = 0xE90D;
     pub const PIN: u16 = 0xE718;
 
     pub const EVERYTHING: u16 = 0xE71D;
@@ -249,7 +255,7 @@ mod tests {
     use super::*;
 
     /// Tudo o que desenha alguma coisa. Arquivo novo que desenhe entra aqui.
-    const FOLLOWERS: [&str; 15] = [
+    const FOLLOWERS: [&str; 16] = [
         "paint.rs",
         "panel.rs",
         "bin/snout-setup.rs",
@@ -264,6 +270,7 @@ mod tests {
         "bin/snout/window/options.rs",
         "bin/snout/window/organize.rs",
         "bin/snout/window/popup.rs",
+        "bin/snout/window/preview.rs",
         "bin/snout/window/rename.rs",
     ];
     /// As linhas de código com uma medida ou uma cor escrita ali mesmo, em vez de vir daqui ou do tema.

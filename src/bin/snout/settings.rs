@@ -2,6 +2,7 @@
 //!
 //! Fica no registro, na parte de quem usa. O filtro por tipo não entra: abrir o Snout com metade dos arquivos escondida pareceria defeito.
 
+use snout::design::{PANE, PANE_LEAST};
 use snout::pipe::wide;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::System::Registry::{
@@ -11,9 +12,9 @@ use windows_sys::Win32::System::Registry::{
 pub const COLUMNS: usize = 5;
 /// Muda quando o significado de algum campo mudar, para uma versão não ler errado o que outra gravou.
 const VERSION: u32 = 1;
-const FIELDS: usize = 13 + COLUMNS;
-/// As versões de antes da grade gravavam tudo menos os dois últimos campos, e as de antes do histórico, tudo menos o último.
-const OLD_FIELDS: usize = FIELDS - 2;
+const FIELDS: usize = 15 + COLUMNS;
+/// O que as versões de antes da grade gravavam. De lá para cá cada novidade pôs o que é dela no fim.
+const OLD_FIELDS: usize = 11 + COLUMNS;
 const NAME: &str = "Window";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +34,9 @@ pub struct Settings {
     pub look: u32,
     /// Se as buscas feitas são guardadas.
     pub keeps_history: bool,
+    /// Se o painel de visualização está aberto, e a largura dele numa tela a 100%.
+    pub has_preview: bool,
+    pub preview: i32,
 }
 
 impl Settings {
@@ -49,6 +53,7 @@ impl Settings {
         out.extend(place.map(|n| n as u32));
         out.extend(self.widths.map(|n| n as u32));
         out.extend([self.look, self.keeps_history as u32]);
+        out.extend([self.has_preview as u32, self.preview as u32]);
         out.into_iter().flat_map(u32::to_le_bytes).collect()
     }
 
@@ -78,6 +83,10 @@ impl Settings {
             widths,
             look: words.get(OLD_FIELDS).copied().unwrap_or(0),
             keeps_history: words.get(OLD_FIELDS + 1).is_none_or(|word| *word != 0),
+            has_preview: words.get(OLD_FIELDS + 2).is_some_and(|word| *word != 0),
+            preview: words
+                .get(OLD_FIELDS + 3)
+                .map_or(PANE, |word| (*word as i32).clamp(PANE_LEAST, 4000)),
         })
     }
 
@@ -146,6 +155,8 @@ mod tests {
             place: Some([-1200, 40, -100, 700]),
             look: 2,
             keeps_history: false,
+            has_preview: true,
+            preview: 412,
         }
     }
 
@@ -174,6 +185,8 @@ mod tests {
         let expected = Settings {
             look: 0,
             keeps_history: true,
+            has_preview: false,
+            preview: PANE,
             ..some()
         };
         assert_eq!(Settings::decode(&old), Some(expected));
@@ -184,9 +197,23 @@ mod tests {
     #[test]
     fn preferencias_de_antes_do_historico_continuam_valendo() {
         let mut old = some().encode();
-        old.truncate((FIELDS - 1) * 4);
+        old.truncate((OLD_FIELDS + 1) * 4);
         let expected = Settings {
             keeps_history: true,
+            has_preview: false,
+            preview: PANE,
+            ..some()
+        };
+        assert_eq!(Settings::decode(&old), Some(expected));
+    }
+
+    #[test]
+    fn preferencias_de_antes_do_painel_continuam_valendo() {
+        let mut old = some().encode();
+        old.truncate((OLD_FIELDS + 2) * 4);
+        let expected = Settings {
+            has_preview: false,
+            preview: PANE,
             ..some()
         };
         assert_eq!(Settings::decode(&old), Some(expected));
@@ -206,5 +233,6 @@ mod tests {
         let read = Settings::decode(&wild).unwrap();
         assert_eq!(read.place, None);
         assert_eq!(read.widths, [40; COLUMNS]);
+        assert_eq!(read.preview, PANE_LEAST);
     }
 }

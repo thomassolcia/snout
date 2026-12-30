@@ -1,4 +1,4 @@
-//! A janela do Snout. Ela pergunta tudo ao serviço, e por isso roda sem administrador. Arquivo mesmo ela só abre para fazer as miniaturas da grade, com as permissões de quem está usando.
+//! A janela do Snout. Ela pergunta tudo ao serviço, e por isso roda sem administrador. Arquivo mesmo ela só abre para as miniaturas da grade e para o painel de visualização, com as permissões de quem está usando.
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
@@ -21,7 +21,11 @@ mod image;
 #[cfg(windows)]
 mod lists;
 #[cfg(windows)]
+mod pdf;
+#[cfg(windows)]
 mod picker;
+#[cfg(windows)]
+mod preview;
 #[cfg(windows)]
 mod settings;
 #[cfg(windows)]
@@ -45,6 +49,7 @@ fn main() -> std::process::ExitCode {
             // Um ExitCode só vai até 255, e os erros do Windows passam disso.
             std::process::exit(picker::ask(args).map_or_else(|e| setup::code(&e), |()| 0))
         }
+        Some(pdf::ARGUMENT) => pdf::answer(args),
         Some(hotkey::ARGUMENT) => hotkey::wait(&args.next().unwrap_or_default()),
         _ => window::run(),
     };

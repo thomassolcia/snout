@@ -3,7 +3,7 @@
 //! Quem as faz é o Windows, que já guarda num cache as que o Explorer mostrou. Aqui ficam só as da tela e algumas vizinhas: cada uma ocupa de 40 a 260 KB, e guardar todas as que já passaram encheria a memória em uma rolagem.
 
 use crate::icons;
-use crate::image::{FROM_CACHE, Image, Picture, THUMBNAIL};
+use crate::image::{FROM_CACHE, Image, Picture, THUMBNAIL, square};
 use snout::kind::extension;
 use snout::memory::give_back;
 use snout::protocol::Row;
@@ -34,6 +34,14 @@ pub struct Sides {
     pub icon: i32,
 }
 
+/// Se abrir um arquivo com estes atributos faria o Windows baixá-lo.
+pub fn is_away(attributes: u32) -> bool {
+    let away = FILE_ATTRIBUTE_OFFLINE
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    attributes & away != 0
+}
+
 /// A imagem de um arquivo, ou `None` se ele não tiver uma. Pode demorar.
 fn load(row: &Key, sides: Sides) -> Option<Image> {
     let path = crate::actions::with_zero(&row.0);
@@ -42,11 +50,8 @@ fn load(row: &Key, sides: Sides) -> Option<Image> {
     if attributes == INVALID_FILE_ATTRIBUTES {
         return None;
     }
-    let away = FILE_ATTRIBUTE_OFFLINE
-        | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
     // Um arquivo que está só na nuvem não é aberto: rolar a lista não pode baixar uma pasta inteira.
-    let is_away = attributes & away != 0;
+    let is_away = is_away(attributes);
     let ending = extension(&row.0).to_ascii_lowercase();
     if icons::is_own(&ending) {
         let icon = (!is_away).then(|| icons::of_file(&path, &ending, sides.icon));
@@ -57,7 +62,7 @@ fn load(row: &Key, sides: Sides) -> Option<Image> {
     } else {
         THUMBNAIL
     };
-    let picture = Picture::of_file(&path, sides.picture, how);
+    let picture = Picture::of_file(&path, square(sides.picture), how);
     picture.ok().map(Image::Picture)
 }
 /// O que a janela e as threads dividem.
