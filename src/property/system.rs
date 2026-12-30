@@ -1,21 +1,20 @@
-//! As propriedades lidas pelo Windows, e as somas de verificação, que ele também sabe calcular.
+//! As propriedades lidas pelo Windows, e a conta das somas de verificação, que ele também sabe fazer.
 
+use super::sums::Sums;
 use super::*;
 use crate::build::EPOCH;
 use crate::com::{Object, This, check};
 use crate::content::is_away;
 use crate::pipe::wide;
 use crate::runs::Run;
-use std::fs::File;
-use std::io::{self, Read};
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::io;
+use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{FILETIME, PROPERTYKEY};
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_HASH_HANDLE, BCRYPT_MD5_ALG_HANDLE, BCRYPT_SHA1_ALG_HANDLE, BCRYPT_SHA256_ALG_HANDLE,
     BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptHashData,
 };
-use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_SEQUENTIAL_SCAN;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PropVariantClear, PropVariantToDouble, PropVariantToFileTime,
@@ -95,28 +94,7 @@ fn open(path: &Path) -> io::Result<Object> {
 }
 
 fn fact(store: &Object, field: &str) -> Fact {
-    let first = |fields: [&str; 2]| {
-        let mut all = fields.into_iter().map(|field| one(store, field));
-        all.find(|fact| fact.value != Value::None)
-            .unwrap_or_default()
-    };
-    match field {
-        WIDTH => first(["System.Image.HorizontalSize", "System.Video.FrameWidth"]),
-        HEIGHT => first(["System.Image.VerticalSize", "System.Video.FrameHeight"]),
-        BITRATE => first(["System.Video.TotalBitrate", "System.Audio.EncodingBitrate"]),
-        DIMENSIONS => {
-            let side = |field| match fact(store, field).value {
-                Value::Number(side) => Some(side),
-                _ => None,
-            };
-            let sides = side(WIDTH).zip(side(HEIGHT));
-            sides.map_or_else(Fact::default, |(wide, tall)| Fact {
-                value: Value::Number(area(wide, tall)),
-                shown: format!("{wide} x {tall}"),
-            })
-        }
-        field => one(store, field),
-    }
+    joined(field, &|field| one(store, field))
 }
 
 /// Um texto que o Windows alocou, sem as marcas invisíveis de direção que ele põe nas datas e nas medidas.
@@ -252,73 +230,17 @@ pub fn all() -> io::Result<Vec<(String, String)>> {
     Ok(out)
 }
 
-/// As somas de um arquivo, todas numa leitura só.
-#[derive(Default)]
-struct Sums {
-    crc: Option<u32>,
-    others: Vec<(&'static str, Hash)>,
-    is_done: bool,
-}
-
-impl Sums {
-    fn of(path: &Path, fields: &[String], is_dir: bool) -> io::Result<Self> {
-        let mut sums = Self::default();
-        let wants = |field| fields.iter().any(|f| f == field);
-        if is_dir || !fields.iter().any(|field| is_sum(field)) {
-            return Ok(sums);
-        }
-        sums.crc = wants(CRC32).then_some(!0);
-        for (field, kind) in [
-            (MD5, BCRYPT_MD5_ALG_HANDLE),
-            (SHA1, BCRYPT_SHA1_ALG_HANDLE),
-            (SHA256, BCRYPT_SHA256_ALG_HANDLE),
-        ] {
-            if wants(field) {
-                sums.others.push((field, Hash::new(kind)?));
-            }
-        }
-        let mut how = File::options();
-        how.read(true).custom_flags(FILE_FLAG_SEQUENTIAL_SCAN);
-        let mut file = how.open(path)?;
-        let mut piece = vec![0; 1 << 20];
-        loop {
-            let len = file.read(&mut piece)?;
-            if len == 0 {
-                break;
-            }
-            let piece = &piece[..len];
-            sums.crc = sums.crc.map(|crc| crc32(crc, piece));
-            for (_, hash) in &sums.others {
-                hash.add(piece)?;
-            }
-        }
-        sums.is_done = true;
-        Ok(sums)
-    }
-
-    fn get(&self, field: &str) -> Option<String> {
-        if !self.is_done {
-            return None;
-        }
-        if field == CRC32 {
-            return self.crc.map(|crc| format!("{:08x}", !crc));
-        }
-        let hash = self.others.iter().find(|other| other.0 == field)?;
-        hash.1.end()
-    }
-}
-
-struct Hash {
+pub struct Hash {
     raw: BCRYPT_HASH_HANDLE,
     size: usize,
 }
 
 impl Hash {
-    fn new(kind: *mut std::ffi::c_void) -> io::Result<Self> {
-        let size = match kind {
-            BCRYPT_MD5_ALG_HANDLE => 16,
-            BCRYPT_SHA1_ALG_HANDLE => 20,
-            _ => 32,
+    pub fn new(field: &str) -> io::Result<Self> {
+        let (kind, size) = match field {
+            MD5 => (BCRYPT_MD5_ALG_HANDLE, 16),
+            SHA1 => (BCRYPT_SHA1_ALG_HANDLE, 20),
+            _ => (BCRYPT_SHA256_ALG_HANDLE, 32),
         };
         let mut raw = std::ptr::null_mut();
         let none = std::ptr::null_mut();
@@ -327,12 +249,12 @@ impl Hash {
         Ok(Self { raw, size })
     }
 
-    fn add(&self, piece: &[u8]) -> io::Result<()> {
+    pub fn add(&mut self, piece: &[u8]) -> io::Result<()> {
         // SAFETY: o pedaço tem o tamanho informado.
         check(unsafe { BCryptHashData(self.raw, piece.as_ptr(), piece.len() as u32, 0) })
     }
 
-    fn end(&self) -> Option<String> {
+    pub fn end(&self) -> Option<String> {
         let mut out = [0u8; 32];
         let out = &mut out[..self.size];
         // SAFETY: o buffer tem o tamanho que esta soma ocupa.
@@ -346,45 +268,6 @@ impl Drop for Hash {
         // SAFETY: o identificador é nosso e não é usado depois daqui.
         unsafe { BCryptDestroyHash(self.raw) };
     }
-}
-
-/// Oito tabelas, para andar oito bytes por vez.
-const TABLES: [[u32; 256]; 8] = {
-    let mut out = [[0; 256]; 8];
-    let mut n = 0;
-    while n < 256 {
-        let (mut crc, mut bit) = (n as u32, 0);
-        while bit < 8 {
-            crc = crc >> 1 ^ if crc & 1 == 1 { 0xEDB8_8320 } else { 0 };
-            bit += 1;
-        }
-        out[0][n] = crc;
-        n += 1;
-    }
-    let mut table = 1;
-    while table < 8 {
-        let mut n = 0;
-        while n < 256 {
-            let before = out[table - 1][n];
-            out[table][n] = before >> 8 ^ out[0][(before & 0xFF) as usize];
-            n += 1;
-        }
-        table += 1;
-    }
-    out
-};
-
-fn crc32(mut crc: u32, data: &[u8]) -> u32 {
-    let (eights, rest) = data.as_chunks::<8>();
-    for eight in eights {
-        let mixed = u64::from_le_bytes(*eight) ^ crc as u64;
-        let bytes = mixed.to_le_bytes();
-        crc = (0..8).fold(0, |sum, at| sum ^ TABLES[7 - at][bytes[at] as usize]);
-    }
-    for byte in rest {
-        crc = crc >> 8 ^ TABLES[0][(crc as u8 ^ byte) as usize];
-    }
-    crc
 }
 
 #[cfg(test)]
@@ -457,41 +340,6 @@ mod tests {
         // De uma pasta não há soma.
         let folder = std::env::temp_dir();
         assert_eq!(read(&folder, &sum).unwrap(), [Fact::default()]);
-    }
-
-    #[test]
-    fn somas_batem_com_as_conhecidas() {
-        let folder = std::env::temp_dir().join(format!("snout-somas-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let file = folder.join("a.txt");
-        let fields = [CRC32, MD5, SHA1, SHA256].map(str::to_owned);
-        let sums = |data: &[u8]| {
-            std::fs::write(&file, data).unwrap();
-            let facts = read(&file, &fields).unwrap();
-            facts.into_iter().map(|f| f.shown).collect::<Vec<_>>()
-        };
-        assert_eq!(
-            sums(b"The quick brown fox jumps over the lazy dog"),
-            [
-                "414fa339",
-                "9e107d9d372bb6826bd81d3542a419d6",
-                "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12",
-                "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592",
-            ]
-        );
-        let empty = sums(b"");
-        assert_eq!(empty[..2], ["00000000", "d41d8cd98f00b204e9800998ecf8427e"]);
-        // Num arquivo maior do que um pedaço, a conta tem de ser a mesma feita de uma vez.
-        let big: Vec<u8> = (0..3_000_001u32).map(|n| ((n * 7) >> 3) as u8).collect();
-        let slow = big.iter().fold(!0u32, |mut crc, byte| {
-            crc ^= *byte as u32;
-            for _ in 0..8 {
-                crc = crc >> 1 ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
-            }
-            crc
-        });
-        assert_eq!(sums(&big)[0], format!("{:08x}", !slow));
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

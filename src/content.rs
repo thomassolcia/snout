@@ -16,7 +16,10 @@ mod system;
 
 #[cfg(windows)]
 pub use self::system::is_away;
-use self::system::{FOREIGN, filtered, has_inside, is_here, open, widen};
+pub(crate) use self::system::open;
+#[cfg(all(unix, test))]
+pub(crate) use self::system::tests::has_reader;
+use self::system::{FOREIGN, filtered, has_inside, is_here, widen};
 use crate::fold::{push_code, utf16_into};
 use crate::kind::extension;
 use crate::local::Coding;
@@ -528,7 +531,7 @@ mod tests {
         let found = folder.has("a.rtf", rich, &wanted, Coding::Any);
         assert_eq!(found, [true, false]);
         #[cfg(unix)]
-        if !system::tests::has_reader() {
+        if !has_reader() {
             return;
         }
         let page = include_bytes!("../tests/texto.pdf");

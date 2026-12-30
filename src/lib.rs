@@ -37,6 +37,8 @@ pub mod lists;
 pub mod local;
 pub mod map;
 pub mod measure;
+#[cfg(any(unix, test))]
+pub mod media;
 pub mod memory;
 pub mod mft;
 pub mod names;
