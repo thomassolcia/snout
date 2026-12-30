@@ -5,7 +5,7 @@ use super::super::super::panel::Place;
 use super::super::super::strokes::Strokes;
 use super::*;
 
-const W: u32 = 17;
+const Q: u32 = 16;
 const G: u32 = 34;
 
 fn form(stage: &Stage) -> &Form {
@@ -52,16 +52,16 @@ fn tecla_escolhida_vale_na_hora_e_aparece_no_menu() {
     let mut stage = open("atalho-novo", Command::Invert);
     assert_eq!(board(&stage).key, t.shortcuts_unset);
     assert_eq!(news(&stage), t.shortcuts_hint);
-    stage.with(key::CTRL, W);
-    assert_eq!(board(&stage).key, "Ctrl + W");
+    stage.with(key::CTRL, Q);
+    assert_eq!(board(&stage).key, "Ctrl + Q");
     assert_eq!(news(&stage), t.shortcuts_factory_none);
     let at = form(&stage).list.at.unwrap();
     let line = &form(&stage).list.items[at];
-    assert_eq!((line.key.as_deref(), line.is_own), (Some("Ctrl+W"), true));
+    assert_eq!((line.key.as_deref(), line.is_own), (Some("Ctrl+Q"), true));
     stage.key(key::ESC);
     assert!(stage.window.panel.is_none());
-    assert_eq!(stage.window.keys(Command::Invert), "Ctrl+W");
-    stage.with(key::CTRL, W);
+    assert_eq!(stage.window.keys(Command::Invert), "Ctrl+Q");
+    stage.with(key::CTRL, Q);
     assert_eq!(stage.window.choice.now.items.len(), 5);
     // Está guardada para a próxima janela.
     let kept = Strokes::load(&stage.window.home).unwrap();
@@ -112,7 +112,7 @@ fn tecla_que_nao_serve_diz_por_que_e_o_backspace_tira() {
 fn restaurar_todos_pergunta_e_volta_para_a_tela() {
     let mut stage = open("atalho-todos", Command::Invert);
     assert!(form(&stage).is_off(&Answer::RestoreAll(false)));
-    stage.with(key::CTRL, W);
+    stage.with(key::CTRL, Q);
     let ask = |stage: &mut Stage| {
         answer(stage, Answer::RestoreAll(false));
         let (title, _) = stage.window.panel.as_ref().unwrap().words();
@@ -120,7 +120,7 @@ fn restaurar_todos_pergunta_e_volta_para_a_tela() {
     };
     ask(&mut stage);
     stage.key(key::ESC);
-    assert_eq!(board(&stage).key, "Ctrl + W");
+    assert_eq!(board(&stage).key, "Ctrl + Q");
     ask(&mut stage);
     stage.key(key::ENTER);
     assert_eq!(board(&stage).key, text().shortcuts_unset);

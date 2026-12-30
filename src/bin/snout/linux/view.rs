@@ -25,6 +25,9 @@ pub struct Places {
     /// A moldura, quando é nossa.
     pub frame: Area,
     pub bar: Vec<Area>,
+    /// As abas e o botão que abre outra, enquanto há mais de uma.
+    pub tabs: Vec<Area>,
+    pub plus: Area,
     pub field: Area,
     /// O pedaço do campo em que se escreve.
     pub typed: Area,
@@ -205,6 +208,10 @@ impl Window {
             }
         }
         y += if has_bar { s(TIGHT) } else { s(SMALL) };
+        if self.has_strip() {
+            (p.tabs, p.plus) = self.strip(y, w);
+            y += s(ROW + TIGHT);
+        }
         p.field = Area::new(s(MARGIN), y, w - s(MARGIN) * 2, s(FIELD));
         let button = |from_end: i32| {
             let right = p.field.right() - s(TIGHT) - from_end * s(FIELD_BUTTON);
@@ -352,6 +359,7 @@ impl Window {
         self.draw_list(b);
         self.draw_head(b);
         self.draw_bar(b);
+        self.draw_strip(b);
         self.draw_field(b);
         self.draw_filters(b);
         self.draw_pane(b);

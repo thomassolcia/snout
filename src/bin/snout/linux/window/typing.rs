@@ -202,6 +202,9 @@ impl Window {
                 return self.pass(key.shift || key.sym == sym::BACK_TAB);
             }
             sym::ESC => return self.escape(),
+            sym::LEFT | sym::RIGHT if self.focus == Focus::Tabs => {
+                return self.step_tab(key.sym == sym::RIGHT);
+            }
             sym::LEFT | sym::RIGHT if self.focus == Focus::Filters => {
                 return self.next_filter(key.sym == sym::RIGHT);
             }
@@ -296,6 +299,10 @@ impl Window {
                 self.open_beside(menu::ITEM, Some(from));
             }
             Focus::List => self.open_beside(menu::BACKGROUND, Some(self.row_area())),
+            Focus::Tabs => {
+                let from = self.places.tabs.get(self.shelf.at).copied();
+                self.open_beside(menu::WINDOWS, from);
+            }
             Focus::Filters => {}
             Focus::Pane => {
                 let from = self.page_menu_area();
@@ -317,6 +324,9 @@ impl Window {
         let mut all = vec![Focus::Field, Focus::List];
         if self.settings.has_filters {
             all.insert(1, Focus::Filters);
+        }
+        if self.shelf.count() > 1 {
+            all.insert(0, Focus::Tabs);
         }
         if self.pane.page.is_some() {
             all.push(Focus::Pane);

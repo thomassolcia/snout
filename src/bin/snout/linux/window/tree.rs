@@ -3,6 +3,7 @@
 use super::super::form::{Purpose, State};
 use super::super::panel::Place;
 use super::*;
+use crate::shelf::Tabbing;
 
 /// O que cada coisa é, com o número que o AT-SPI dá a ela.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -236,6 +237,7 @@ impl Window {
             title.states |= on(self.open_title() == Some(at), is::EXPANDED | is::SELECTED);
             title.touch = Some(Touch::Press(super::Spot::Bar(at)));
         }
+        self.tree_of_tabs(&mut tree);
         let area = self.real(p.field);
         let field = tree.put(WINDOW, FIELD, Role::Field, t.hint, area);
         field.states |= is::FOCUSABLE | is::EDITABLE | is::SINGLE_LINE;
@@ -271,6 +273,25 @@ impl Window {
             node.place = Some((at as u32 + 1, count));
             node.touch = Some(Touch::Press(super::Spot::Hint(at)));
         }
+    }
+
+    fn tree_of_tabs(&self, tree: &mut Tree) {
+        let p = &self.places;
+        if p.tabs.is_empty() {
+            return;
+        }
+        let (t, tabs, count) = (text(), tree.nodes.len(), p.tabs.len() as u32);
+        tree.put(WINDOW, "tabs", Role::Tabs, t.tabs_title, Area::default());
+        for (at, area) in p.tabs.iter().enumerate() {
+            let (name, area) = (self.tab_name(at), self.real(*area));
+            let tab = tree.put(tabs, &format!("tabs/{at}"), Role::Tab, &name, area);
+            tab.states |= is::FOCUSABLE | is::SELECTABLE | on(at == self.shelf.at, is::SELECTED);
+            tab.place = Some((at as u32 + 1, count));
+            tab.touch = Some(Touch::Press(super::Spot::Tab(at)));
+        }
+        let name = plain(t.tabs[Tabbing::New as usize]);
+        let plus = tree.put(WINDOW, "plus", Role::Button, &name, self.real(p.plus));
+        plus.touch = Some(Touch::Press(super::Spot::Plus));
     }
 
     fn tree_of_buttons(&self, tree: &mut Tree) {
@@ -609,6 +630,7 @@ impl Window {
             "list/name".to_owned()
         } else {
             match self.focus {
+                Focus::Tabs => format!("tabs/{}", self.shelf.at),
                 // O teclado não sai do campo, mas quem ouve precisa saber em qual linha as setas estão.
                 Focus::Field => match self.hints.at.filter(|_| self.hints.by_keys) {
                     Some(at) => format!("hints/{at}"),
@@ -694,6 +716,7 @@ impl Window {
             Touch::Press(_) if self.panel.is_some() => {}
             Touch::Press(super::Spot::Field | super::Spot::Page) => self.point_at(touch),
             Touch::Press(super::Spot::Star) => self.star(),
+            Touch::Press(super::Spot::Plus) => self.tab(Tabbing::New),
             Touch::Press(super::Spot::Hint(at)) => self.take_hint(at),
             Touch::Press(super::Spot::Row(at)) => {
                 self.point_at(touch);

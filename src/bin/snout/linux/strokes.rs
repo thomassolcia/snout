@@ -11,6 +11,7 @@ use super::menu::{
 };
 use crate::cells::Look;
 use crate::keymap::{Keyed, Keymap, Refusal};
+use crate::shelf::Tabbing;
 use snout::how::Manner;
 use snout::kind::Kind;
 use snout::text::{Text, text};
@@ -300,6 +301,12 @@ impl Keyed for Command {
         (Help, on(NONE, sym::F1)),
         (Exit, on(ALT, sym::F4)),
         (NewWindow, at(CTRL, 'N')),
+        (Tab(Tabbing::New), at(CTRL, 'T')),
+        (Tab(Tabbing::Close), at(CTRL, 'W')),
+        (Tab(Tabbing::Close), on(CTRL, sym::F4)),
+        (Tab(Tabbing::Reopen), at(CTRL | SHIFT, 'T')),
+        (Tab(Tabbing::Next), on(CTRL, sym::TAB)),
+        (Tab(Tabbing::Previous), on(CTRL | SHIFT, sym::TAB)),
         (Export, at(CTRL, 'S')),
     ];
 
@@ -349,7 +356,7 @@ mod tests {
 
     /// Os nomes ficam guardados no arquivo de quem mudou um atalho. Trocar um deles no código faria a pessoa perder o que escolheu, então um que está aqui não sai nem muda.
     const SAVED: &str = "Act(Open); Act(OpenWith); Act(Reveal); Act(Terminal); Act(Link); Act(Rename); \
-        Act(Dates); Act(Delete); Act(Erase); Act(Properties); Halt; NewWindow; Export; StopExport; Exit; Act(Cut); Act(Copy); \
+        Act(Dates); Act(Delete); Act(Erase); Act(Properties); Halt; NewWindow; Tab(New); Tab(Close); Tab(Reopen); Tab(Next); Tab(Previous); Export; StopExport; Exit; Act(Cut); Act(Copy); \
         Act(CopyTo); Act(MoveTo); Act(CopyName); Act(CopyPath); Act(CopyFolder); Act(CopyStem); \
         Act(CopyTable); SelectAll; Invert; As(Details); As(Medium); As(Large); As(Huge); Preview; FilterBar; \
         Show(1); Show(2); Show(3); Show(4); Show(5); Show(6); Show(7); Show(8); Units(Automatic); \

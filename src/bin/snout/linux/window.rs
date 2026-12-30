@@ -17,6 +17,7 @@ mod options;
 pub mod pane;
 mod pull;
 mod shortcuts;
+mod tabs;
 #[cfg(test)]
 pub mod tests;
 pub mod tree;
@@ -45,6 +46,7 @@ use super::view::{Places, caption};
 use super::wait::Called;
 use crate::favorites::{self, Change, Favorite, Lost};
 use crate::history::{self, Trail};
+use crate::shelf::Shelf;
 use crate::tastes::{NORMAL, Taste, Tastes, next_size};
 use crate::thumbs::Thumbs;
 use export::Leaving;
@@ -127,6 +129,8 @@ pub enum Wish {
 /// Quem recebe as teclas.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Focus {
+    /// A tira das abas.
+    Tabs,
     Field,
     Filters,
     List,
@@ -146,6 +150,10 @@ pub enum Spot {
     Most,
     Close,
     Bar(usize),
+    /// Uma aba, o botão que a fecha e o que abre outra.
+    Tab(usize),
+    TabClose(usize),
+    Plus,
     Field,
     Star,
     Past,
@@ -240,6 +248,7 @@ pub struct Window {
     trail: Trail,
     lost: Option<Lost>,
     pub is_starred: bool,
+    shelf: Shelf,
 
     pub view: Arc<View>,
     serial: u64,
@@ -326,6 +335,7 @@ impl State for Window {
                 let can = self.leaving.as_ref().is_some_and(|now| now.can_stop());
                 (can, false)
             }
+            Command::Tab(how) => (self.shelf.can(how), false),
             Command::Only(kind) => (true, self.kind == kind),
             Command::Limit(what, at) => {
                 let term = menu::limit(text(), what, at).1;
@@ -442,6 +452,7 @@ impl Window {
             trail: Trail::default(),
             lost: None,
             is_starred: false,
+            shelf: Shelf::default(),
             view: Arc::default(),
             serial: 0,
             unseen: 0,
@@ -641,6 +652,7 @@ impl Window {
             }
             self.choice.forget();
             self.top = 0.0;
+            self.restore_tab();
         } else if old.list != self.view.list {
             self.pull.take_if(|pull| pull.has_places());
             let view = self.view.clone();
@@ -1135,6 +1147,7 @@ impl Window {
             Command::Options => self.show_options(),
             Command::About => self.show_panel(Panel::about()),
             Command::NewWindow => actions::another(&self.post),
+            Command::Tab(how) => self.tab(how),
             Command::Exit => self.is_over = true,
             Command::Type(typing) => self.edit(typing),
             Command::Colors(theme) => {
@@ -1157,6 +1170,12 @@ impl Window {
             Command::Without => self.show_without(None, None),
             Command::Latest => self.show_latest(),
         }
+    }
+
+    /// O que fechar a janela faz.
+    fn shut(&mut self) {
+        self.end_naming(true);
+        self.is_over = true;
     }
 
     fn go_to_field(&mut self) {
@@ -1255,10 +1274,7 @@ impl Window {
                 self.settings.is_on_top = is_on;
                 self.fill_options();
             }
-            News::Close => {
-                self.end_naming(true);
-                self.is_over = true;
-            }
+            News::Close => self.shut(),
             News::Outside(swap, report) => self.swapped(swap, report),
             News::Lost(0) => self.is_dirty = true,
             News::Lost(layer) => {

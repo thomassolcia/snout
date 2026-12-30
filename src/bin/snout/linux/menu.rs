@@ -9,6 +9,7 @@ use super::signs::WITHOUT;
 use crate::cells::Look;
 use crate::favorites::{self, Favorite};
 use crate::keymap::Place;
+use crate::shelf::Tabbing;
 use crate::tastes::Taste;
 use snout::design::{SEARCH as LENS, STAR, sign};
 use snout::how::Manner;
@@ -103,6 +104,7 @@ pub enum Command {
     Shortcuts,
     About,
     NewWindow,
+    Tab(Tabbing),
     /// Guarda a lista num arquivo, e larga no meio a que está lendo colunas.
     Export,
     StopExport,
@@ -154,6 +156,8 @@ pub enum Sub {
     List,
     Frame,
     Units,
+    /// As janelas e as abas.
+    Windows,
 }
 
 use Command::*;
@@ -173,13 +177,22 @@ const FILE: &[Entry] = &[
     Item(Act(Action::Properties)),
     Line,
     Item(Halt),
-    Item(NewWindow),
-    Line,
+    Sub(Sub::Windows),
     Item(Export),
     Item(StopExport),
     Line,
     Item(Options),
     Item(Exit),
+];
+pub const WINDOWS: &[Entry] = &[
+    Item(NewWindow),
+    Item(Tab(Tabbing::New)),
+    Line,
+    Item(Tab(Tabbing::Close)),
+    Item(Tab(Tabbing::Reopen)),
+    Line,
+    Item(Tab(Tabbing::Next)),
+    Item(Tab(Tabbing::Previous)),
 ];
 const EDIT: &[Entry] = &[
     Item(Act(Action::Cut)),
@@ -466,7 +479,8 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Options => t.options,
         Shortcuts => t.shortcuts,
         About => t.about,
-        NewWindow => t.another_window,
+        NewWindow => t.new_window,
+        Tab(how) => t.tabs[how as usize],
         Export => t.export,
         StopExport => t.stop_export,
         Exit => t.exit,
@@ -617,6 +631,11 @@ fn symbol(command: Command) -> u16 {
         Shortcuts => sign::KEYBOARD,
         About => sign::ABOUT,
         NewWindow => sign::NEW_WINDOW,
+        Tab(Tabbing::New) => sign::NEW_TAB,
+        Tab(Tabbing::Close) => sign::CLOSE,
+        Tab(Tabbing::Reopen) => sign::REOPEN,
+        Tab(Tabbing::Next) => sign::FORTH,
+        Tab(Tabbing::Previous) => sign::BACK,
         Export => sign::EXPORT,
         StopExport => sign::STOP,
         Exit => sign::EXIT,
@@ -673,6 +692,7 @@ fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
         Sub::Text => (t.text_size, sign::TEXT_SIZE, TEXTS),
         Sub::List => (t.list, sign::LIST, LIST),
         Sub::Frame => (t.frame, sign::FRAME, FRAME),
+        Sub::Windows => (t.windows, sign::TABS, WINDOWS),
         // Fica no menu das colunas, que não tem símbolos.
         Sub::Units => (t.unit, 0, UNITS),
     }

@@ -2,7 +2,9 @@
 
 use super::super::panel::Place;
 use super::super::view::gives;
+use super::tabs::tab_of;
 use super::*;
+use crate::shelf::Tabbing;
 
 impl Window {
     /// A coluna que está sendo puxada.
@@ -52,6 +54,9 @@ impl Window {
         }
         if let Some(at) = find(&p.bar) {
             return Spot::Bar(at);
+        }
+        if let Some(spot) = self.strip_spot(x, y) {
+            return spot;
         }
         if let Some(at) = find(&p.filters) {
             return Spot::Filter(at);
@@ -279,6 +284,8 @@ impl Window {
         match button {
             Button::Left => self.press_left(spot),
             Button::Right => self.press_right(spot),
+            // O do meio fecha a aba, se for solto em cima dela.
+            Button::Middle if tab_of(spot).is_some() => self.pressed = spot,
             Button::Middle => {}
         }
     }
@@ -319,6 +326,7 @@ impl Window {
                 }
                 self.wrote();
             }
+            Spot::Tab(at) => self.go_to_tab(at),
             Spot::Filter(at) => {
                 let kind = at.checked_sub(1).map(|at| Kind::ALL[at]);
                 self.only_kind(kind);
@@ -414,6 +422,11 @@ impl Window {
                 self.open_beside(menu::BACKGROUND, None);
             }
             Spot::Column(_) | Spot::Split(_) => self.open_beside(menu::SHOWN, None),
+            Spot::Tab(at) | Spot::TabClose(at) => {
+                // Os comandos do menu falam da aba da frente, então a do clique vem para ela.
+                self.go_to_tab(at);
+                self.open_beside(menu::WINDOWS, None);
+            }
             Spot::Field => {
                 self.focus = Focus::Field;
                 self.open_beside(menu::WRITING, None);
@@ -432,6 +445,13 @@ impl Window {
     }
 
     pub(super) fn release(&mut self, button: Button) {
+        if let (Button::Middle, Some(at)) = (button, tab_of(self.pressed)) {
+            self.pressed = Spot::Nothing;
+            if tab_of(self.spot()) == Some(at) {
+                self.close_tab(at);
+            }
+            return self.look();
+        }
         if button != Button::Left {
             return;
         }
@@ -460,7 +480,9 @@ impl Window {
         let spot = self.spot();
         if pressed == spot {
             match pressed {
-                Spot::Close => self.is_over = true,
+                Spot::Close => self.shut(),
+                Spot::TabClose(at) => self.close_tab(at),
+                Spot::Plus => self.tab(Tabbing::New),
                 Spot::Most => self.toggle_wide(),
                 Spot::Least => self.wishes.push_back(Wish::Act(Deed::Least)),
                 Spot::Row(_) if is_click && self.opens(false) => self.open_clicked(),

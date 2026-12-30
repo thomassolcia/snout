@@ -147,8 +147,6 @@ pub struct Text {
     pub unlinked: &'static str,
     /// Abrir com um programa escolhido na hora.
     pub with_find: &'static str,
-    /// O mesmo que `new_window`, com outra letra, porque aqui ela divide o menu com o Abrir com.
-    pub another_window: &'static str,
     pub with_none: &'static str,
     pub with_usual: &'static str,
     pub with_known: &'static str,
@@ -783,7 +781,6 @@ serviço do Snout não está rodando.
     folder_wrong: "Esta pasta não existe.",
     unlinked: "O atalho não foi criado",
     with_find: "Procurar um programa",
-    another_window: "Nova &janela",
     with_none: "Nenhum programa com esse nome",
     with_usual: "O de sempre para este tipo",
     with_known: "Conhece este tipo",
@@ -1593,7 +1590,6 @@ request and 8 if the Snout service is not running.
     folder_wrong: "This folder doesn't exist.",
     unlinked: "The shortcut wasn't created",
     with_find: "Find a program",
-    another_window: "&New window",
     with_none: "No program with that name",
     with_usual: "Usual one for this type",
     with_known: "Knows this type",
