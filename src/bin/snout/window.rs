@@ -5,6 +5,7 @@
 //! Os controles cuidam do teclado, da rolagem e dos leitores de tela. O desenho é nosso, porque o deles não tem tema escuro nem sabe grifar um pedaço do nome.
 
 mod bar;
+mod branches;
 mod choice;
 mod columns;
 mod dates;

@@ -7,7 +7,6 @@ mod actions;
 #[cfg(windows)]
 mod asked;
 mod batch;
-#[cfg(windows)]
 mod branches;
 mod captures;
 mod cells;
@@ -67,7 +66,6 @@ mod tray;
 mod uninstall;
 #[cfg(windows)]
 mod window;
-#[cfg(windows)]
 mod within;
 
 use snout::lists;
