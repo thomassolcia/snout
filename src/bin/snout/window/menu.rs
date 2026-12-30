@@ -401,7 +401,7 @@ fn kind_symbol(kind: Option<Kind>) -> u16 {
     }
 }
 
-/// O símbolo de um comando, ou zero para os que ficam melhor só com o texto.
+/// O símbolo de um comando, ou zero para os dos menus que não têm nenhum.
 fn symbol(command: Command) -> u16 {
     match command {
         Act(action) => match action {
@@ -412,7 +412,8 @@ fn symbol(command: Command) -> u16 {
             Action::Copy => sign::COPY,
             Action::CopyTo => sign::COPY_TO,
             Action::MoveTo => sign::MOVE_TO,
-            Action::CopyName | Action::CopyPath => 0,
+            Action::CopyName => sign::COPY_NAME,
+            Action::CopyPath => sign::COPY_PATH,
             Action::Link => sign::LINK,
             Action::Rename => sign::RENAME,
             Action::Delete => sign::DELETE,
@@ -420,6 +421,7 @@ fn symbol(command: Command) -> u16 {
             Action::Properties => sign::PROPERTIES,
         },
         SelectAll => sign::SELECT_ALL,
+        Invert => sign::INVERT,
         Only(kind) => kind_symbol(kind),
         AddFavorite => STAR,
         RemoveFavorite => sign::STAR_OFF,
@@ -438,9 +440,8 @@ fn symbol(command: Command) -> u16 {
         Options => sign::OPTIONS,
         Export => sign::EXPORT,
         Exit => sign::EXIT,
-        // O do favorito depende do filtro que ele guarda.
-        Invert
-        | Limit(..)
+        // O do favorito depende do filtro que ele guarda. Os outros estão em menus só de escolhas, onde já há a marca do que está valendo.
+        Limit(..)
         | Again(_)
         | KeepHistory
         | ClearHistory
@@ -448,6 +449,24 @@ fn symbol(command: Command) -> u16 {
         | Sort(_)
         | Descending(_)
         | Show(_) => 0,
+    }
+}
+
+/// O símbolo de um aviso no lugar das linhas que um menu com ícones teria.
+const NOTE: u16 = sign::ABOUT;
+
+/// O título de um submenu, o símbolo dele e o que há dentro.
+fn about(t: &Text, sub: Sub) -> (&'static str, u16, &'static [Entry]) {
+    match sub {
+        Sub::Sort => (t.sort, sign::SORT, SORT),
+        Sub::Filter => (t.filter, sign::FILTER, filters()),
+        Sub::Size => (t.by_size, sign::SIZE, SIZES),
+        Sub::Date => (t.by_date, sign::DATE, DATES),
+        // Um submenu sem nada dentro o Windows nem abre.
+        Sub::History => (t.history, sign::HISTORY, &[Line]),
+        Sub::Columns => (t.show_columns, sign::COLUMNS, COLUMNS),
+        Sub::Looks => (t.show_as, sign::VIEW, looks()),
+        Sub::Windows => (t.more, sign::MORE, &[Line]),
     }
 }
 
@@ -553,9 +572,10 @@ impl App {
     }
 
     /// Uma linha apagada, no lugar das que o menu teria.
-    fn put_note(&self, menu: HMENU, note: &str) {
+    fn put_note(&self, menu: HMENU, note: &str, symbol: u16) {
         let note = Piece {
             label: note,
+            symbol,
             is_off: true,
             ..Piece::default()
         };
@@ -582,17 +602,7 @@ impl App {
                     self.put(menu, piece);
                 }
                 Sub(sub) => {
-                    let (title, symbol, inside) = match sub {
-                        Sub::Sort => (t.sort, sign::SORT, SORT),
-                        Sub::Filter => (t.filter, sign::FILTER, filters()),
-                        Sub::Size => (t.by_size, sign::SIZE, SIZES),
-                        Sub::Date => (t.by_date, sign::DATE, DATES),
-                        // Um submenu sem nada dentro o Windows nem abre.
-                        Sub::History => (t.history, sign::HISTORY, &[Line][..]),
-                        Sub::Columns => (t.show_columns, 0, COLUMNS),
-                        Sub::Looks => (t.show_as, sign::VIEW, looks()),
-                        Sub::Windows => (t.more, sign::MORE, &[Line][..]),
-                    };
+                    let (title, symbol, inside) = about(t, *sub);
                     let inside = if *sub == Sub::Windows {
                         // O que entra aqui é de outros programas, e continua com o desenho do Windows.
                         self.bare(inside)
@@ -628,7 +638,7 @@ impl App {
             self.put(menu, piece);
         }
         if searches.is_empty() {
-            self.put_note(menu, text().no_history);
+            self.put_note(menu, text().no_history, 0);
         }
         self.fill_menu(menu, &HISTORY[history::MOST..]);
     }
@@ -642,9 +652,9 @@ impl App {
         };
         self.fill_menu(menu, &[Item(change), Item(Organize), Line]);
         let all = match favorites::load(SETTINGS) {
-            Ok(all) if all.is_empty() => return self.put_note(menu, text().no_favorites),
+            Ok(all) if all.is_empty() => return self.put_note(menu, text().no_favorites, NOTE),
             Ok(all) => all,
-            Err(_) => return self.put_note(menu, text().failed),
+            Err(_) => return self.put_note(menu, text().failed, NOTE),
         };
         for (at, this) in all.iter().take(favorites::MOST).enumerate() {
             let command = Command::Favorite(at);
@@ -793,7 +803,7 @@ impl App {
                     // O motivo, em uma linha apagada, no lugar dos comandos.
                     clear(menu);
                     self.paper(menu);
-                    self.put_note(menu, why);
+                    self.put_note(menu, why, 0);
                 }
             }
             SetCursor(arrow);
@@ -1042,14 +1052,7 @@ mod tests {
         let title = |entry: &Entry| match entry {
             Line => None,
             Item(command) => Some(label(t, *command)),
-            Sub(Sub::Sort) => Some(t.sort),
-            Sub(Sub::Filter) => Some(t.filter),
-            Sub(Sub::Size) => Some(t.by_size),
-            Sub(Sub::Date) => Some(t.by_date),
-            Sub(Sub::History) => Some(t.history),
-            Sub(Sub::Columns) => Some(t.show_columns),
-            Sub(Sub::Looks) => Some(t.show_as),
-            Sub(Sub::Windows) => Some(t.more),
+            Sub(sub) => Some(about(t, *sub).0),
         };
         entries.iter().filter_map(title).collect()
     }
@@ -1108,41 +1111,48 @@ mod tests {
         }
     }
 
+    /// Os símbolos de cada menu, linha por linha. Os favoritos ficam de fora, porque o deles depende do filtro.
+    fn signs() -> Vec<Vec<(Entry, u16)>> {
+        let rest = [ITEM, BACKGROUND, filters(), looks()];
+        let menus = ALL.iter().copied().chain(rest).map(|menu| {
+            let signs = menu.iter().filter_map(|entry| match entry {
+                Line | Item(Command::Favorite(_)) => None,
+                Item(command) => Some((*entry, symbol(*command))),
+                Sub(sub) => Some((*entry, about(text(), *sub).1)),
+            });
+            signs.collect()
+        });
+        menus.collect()
+    }
+
     /// Dois comandos com o mesmo desenho, um perto do outro, atrapalham mais do que ajudam.
     #[test]
     fn simbolos_de_um_menu_nao_se_repetem() {
-        for menu in ALL.iter().copied().chain([ITEM, filters(), looks()]) {
+        for menu in signs() {
             let mut seen = HashSet::new();
-            for entry in menu {
-                if let Item(command) = entry
-                    && symbol(*command) != 0
-                {
-                    assert!(
-                        seen.insert(symbol(*command)),
-                        "{command:?} repete o símbolo"
-                    );
-                }
+            for (entry, sign) in menu {
+                assert!(sign == 0 || seen.insert(sign), "{entry:?} repete o símbolo");
             }
         }
+    }
+
+    /// Uma linha sem ícone no meio de outras com ele parece um defeito, e não uma escolha.
+    #[test]
+    fn menu_com_icones_tem_um_em_cada_linha() {
+        for menu in signs() {
+            let has_signs = menu.iter().any(|(_, sign)| *sign != 0);
+            for (entry, sign) in menu {
+                assert_eq!(sign != 0, has_signs, "{entry:?} está sem ícone");
+            }
+        }
+        assert_ne!(NOTE, 0);
     }
 
     /// O Windows 10 só tem a letra mais antiga, e um símbolo que falte nela aparece como um quadrado vazio.
     #[test]
     fn simbolos_existem_nas_duas_letras_do_windows() {
-        let subs = [
-            sign::SORT,
-            sign::FILTER,
-            sign::SIZE,
-            sign::DATE,
-            sign::HISTORY,
-            sign::VIEW,
-            sign::MORE,
-        ];
-        let units: Vec<u16> = commands()
-            .map(symbol)
-            .chain(subs)
-            .filter(|s| *s != 0)
-            .collect();
+        let all = signs().concat().into_iter().map(|(_, sign)| sign);
+        let units: Vec<u16> = all.chain([NOTE]).filter(|sign| *sign != 0).collect();
         for name in SYMBOLS {
             let missing = snout::design::missing(name, &units);
             assert!(missing.is_empty(), "{name}: {missing:X?}");

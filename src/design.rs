@@ -83,7 +83,7 @@ pub const DOT: u16 = 0xE915;
 /// A seta de uma linha que abre outro menu.
 pub const NEXT: u16 = 0xE76C;
 
-/// Os símbolos dos comandos. Um comando sem um que o diga com clareza fica sem.
+/// Os símbolos dos comandos. Num menu, ou todas as linhas têm um, ou nenhuma tem.
 pub mod sign {
     pub const OPEN: u16 = 0xE8E5;
     pub const OPEN_WITH: u16 = 0xE7AC;
@@ -98,8 +98,12 @@ pub mod sign {
     pub const COPY: u16 = 0xE8C8;
     pub const COPY_TO: u16 = 0xF413;
     pub const MOVE_TO: u16 = 0xE8DE;
+    /// Uma etiqueta para o nome, e um `C:\` para o caminho.
+    pub const COPY_NAME: u16 = 0xE8EC;
+    pub const COPY_PATH: u16 = 0xE756;
     pub const EXPORT: u16 = 0xEDE1;
     pub const SELECT_ALL: u16 = 0xE8B3;
+    pub const INVERT: u16 = 0xE746;
     pub const OPTIONS: u16 = 0xE713;
     pub const EXIT: u16 = 0xF3B1;
     pub const HELP: u16 = 0xE897;
@@ -113,6 +117,7 @@ pub mod sign {
     pub const HUGE: u16 = 0xE91B;
     pub const FILTER: u16 = 0xE71C;
     pub const SORT: u16 = 0xE8CB;
+    pub const COLUMNS: u16 = 0xE8C0;
     pub const PANE: u16 = 0xE90D;
     pub const PIN: u16 = 0xE718;
 
