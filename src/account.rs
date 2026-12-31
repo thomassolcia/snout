@@ -17,7 +17,7 @@ use std::fs::File;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use windows_sys::Win32::Foundation::{GENERIC_ALL, GENERIC_READ};
+use windows_sys::Win32::Foundation::{GENERIC_ALL, GENERIC_READ, HANDLE};
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, AccessCheck, CheckTokenMembership, CreateWellKnownSid,
     DACL_SECURITY_INFORMATION, EqualSid, GENERIC_MAPPING, GROUP_SECURITY_INFORMATION, GetAce,
@@ -35,7 +35,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::ImpersonateNamedPipeClient;
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
-use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken, OpenThreadToken,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 /// With which account and which rights the other end was opened. Windows itself says it, not that end.
 fn token(pipe: &File) -> Option<OwnedHandle> {
@@ -126,14 +129,41 @@ fn is_manager(token: &OwnedHandle) -> bool {
     all.iter().any(|one| group.is(one.Sid))
 }
 
-pub fn owner(pipe: &File) -> Option<u64> {
-    let user = about(&token(pipe)?, TokenUser)?;
+/// The number of the account, as Windows writes it.
+fn user(token: &OwnedHandle) -> Option<Vec<u8>> {
+    let user = about(token, TokenUser)?;
     // SAFETY: Windows filled the buffer with this structure, and the pointer it carries points inside it.
     let sid = unsafe {
         let sid = (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid;
         std::slice::from_raw_parts(sid.cast::<u8>(), GetLengthSid(sid) as usize)
     };
-    Some(hash(sid))
+    Some(sid.to_vec())
+}
+
+pub fn owner(pipe: &File) -> Option<u64> {
+    Some(hash(&user(&token(pipe)?)?))
+}
+
+/// Whether this process belongs to the same account as this program. What Windows doesn't let us ask about is of another one.
+pub fn is_ours(process: u32) -> bool {
+    let of = |process: HANDLE| {
+        let mut token = std::ptr::null_mut();
+        // SAFETY: the process is open during the call, and the handle that comes out gets a single owner.
+        let token = unsafe {
+            let ok = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+            (ok != 0).then(|| OwnedHandle::from_raw_handle(token))
+        };
+        user(&token?)
+    };
+    // SAFETY: the calls only open the process, and what they open gets a single owner.
+    let (own, other) = unsafe {
+        let other = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if other.is_null() {
+            return false;
+        }
+        (GetCurrentProcess(), OwnedHandle::from_raw_handle(other))
+    };
+    of(own).is_some_and(|own| of(other.as_raw_handle()) == Some(own))
 }
 
 pub fn is_admin(pipe: &File) -> bool {
@@ -395,7 +425,6 @@ mod tests {
         DuplicateTokenEx, SecurityImpersonation, TOKEN_DUPLICATE, TokenImpersonation,
     };
     use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     /// Only the system gets in, and whoever is here can still delete it.
     const CLOSED: &str = "D:P(A;;GA;;;SY)(A;;0x130000;;;AU)";

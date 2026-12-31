@@ -1,17 +1,22 @@
 //! What serving the browser needs from Windows: the registry, the password and the window that says someone is serving.
 
 use super::{ARGUMENT, Secret};
+use crate::account;
 use crate::pipe::wide;
 use crate::prefs;
 use crate::process::Process;
 use crate::protocol::PIPE;
 use crate::setup;
+use std::ffi::c_void;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HWND, NTSTATUS};
-use windows_sys::Win32::Networking::WinSock::WSAEADDRINUSE;
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HWND, NO_ERROR, NTSTATUS};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_CONNECTIONS,
+};
+use windows_sys::Win32::Networking::WinSock::{AF_INET, WSAEADDRINUSE};
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_HMAC_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptDeriveKeyPBKDF2,
     BCryptGenRandom,
@@ -181,7 +186,133 @@ pub fn stretch(password: &str, salt: &[u8], rounds: u32) -> io::Result<[u8; 32]>
     Ok(out)
 }
 
-/// Whether whoever asked can't see what this user sees. The service here shows the same to all accounts, except the network folders, and without a password those already don't go out.
-pub fn is_stranger(_: &TcpStream) -> bool {
-    false
+/// The connections of this computer, each with the process that opened its end.
+fn connections() -> Option<Vec<MIB_TCPROW_OWNER_PID>> {
+    // Others may open between asking for the size and asking for the table.
+    const SPARE: u32 = 64;
+    let row = size_of::<MIB_TCPROW_OWNER_PID>();
+    let mut size = 0;
+    let ask = |table: *mut c_void, size: &mut u32| {
+        let what = TCP_TABLE_OWNER_PID_CONNECTIONS;
+        // SAFETY: the space has the size that goes with it, and with none Windows only says how much it needs.
+        unsafe { GetExtendedTcpTable(table, size, 0, AF_INET.into(), what, 0) }
+    };
+    ask(std::ptr::null_mut(), &mut size);
+    size += SPARE * row as u32;
+    // The table starts with the count, and everything in it is made of numbers of this size.
+    let mut table = vec![0u32; size as usize / 4];
+    if ask(table.as_mut_ptr().cast(), &mut size) != NO_ERROR {
+        return None;
+    }
+    let (count, rows) = table.split_first()?;
+    let rows = rows.chunks_exact(row / 4).take(*count as usize);
+    // SAFETY: each piece has the size of a row, which accepts any numbers.
+    let read = |raw: &[u32]| unsafe { raw.as_ptr().cast::<MIB_TCPROW_OWNER_PID>().read() };
+    Some(rows.map(read).collect())
+}
+
+/// The process that has the `from` end of a connection to `to`.
+fn holder(rows: &[MIB_TCPROW_OWNER_PID], from: SocketAddrV4, to: SocketAddrV4) -> Option<u32> {
+    // Address and port come in the order they go over the network.
+    let end = |address: u32, port: u32| {
+        SocketAddrV4::new(address.to_ne_bytes().into(), u16::from_be(port as u16))
+    };
+    let is_it = |row: &&MIB_TCPROW_OWNER_PID| {
+        let ends = [
+            (row.dwLocalAddr, row.dwLocalPort),
+            (row.dwRemoteAddr, row.dwRemotePort),
+        ];
+        ends.map(|(address, port)| end(address, port)) == [from, to]
+    };
+    rows.iter().find(is_it).map(|row| row.dwOwningPid)
+}
+
+/// Whether whoever asked is another account on this computer, or if it could not be found out.
+///
+/// The service shows each account only what it can open, and the one asking it here is this user. Answering someone else would show them this user's closed folders. Not even the administrator gets through: a program of theirs may just be passing on someone else's request.
+pub fn is_stranger(stream: &TcpStream) -> bool {
+    const TRIES: usize = 3;
+    let (Ok(SocketAddr::V4(from)), Ok(SocketAddr::V4(to))) =
+        (stream.peer_addr(), stream.local_addr())
+    else {
+        return true;
+    };
+    let look = |_| holder(&connections()?, from, to);
+    !(0..TRIES).find_map(look).is_some_and(account::is_ours)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::io::{FromRawSocket, OwnedSocket};
+    use windows_sys::Win32::Networking::WinSock::{
+        AF_INET6, IN6_ADDR, IPPROTO_IPV6, IPV6_V6ONLY, SOCK_STREAM, SOCKADDR_IN6, connect,
+        setsockopt, socket,
+    };
+
+    #[test]
+    fn connection_is_found_by_its_two_ends() {
+        let here = Ipv4Addr::LOCALHOST;
+        let row = |from: u16, to: u16, process| MIB_TCPROW_OWNER_PID {
+            dwLocalAddr: u32::from_ne_bytes(here.octets()),
+            dwLocalPort: from.to_be().into(),
+            dwRemoteAddr: u32::from_ne_bytes(here.octets()),
+            dwRemotePort: to.to_be().into(),
+            dwOwningPid: process,
+            ..Default::default()
+        };
+        let rows = [row(8321, 45764, 10), row(45764, 8321, 20)];
+        let find = |from, to| {
+            let end = |port| SocketAddrV4::new(here, port);
+            holder(&rows, end(from), end(to))
+        };
+        // Our end is there too, with our number, and cannot answer for the other one.
+        assert_eq!(find(45764, 8321), Some(20));
+        assert_eq!(find(8321, 45764), Some(10));
+        assert_eq!(find(45765, 8321), None);
+    }
+
+    /// A program that speaks both protocols asks through the new one, with the old address written inside it.
+    fn connect_both(port: u16) -> OwnedSocket {
+        // SAFETY: each structure goes with its size, and the socket gets a single owner.
+        unsafe {
+            let raw = socket(AF_INET6.into(), SOCK_STREAM, 0);
+            let socket = OwnedSocket::from_raw_socket(raw as u64);
+            let off = 0u32.to_ne_bytes();
+            assert_eq!(
+                setsockopt(raw, IPPROTO_IPV6, IPV6_V6ONLY, off.as_ptr(), 4),
+                0
+            );
+            let mut place = SOCKADDR_IN6 {
+                sin6_family: AF_INET6,
+                sin6_port: port.to_be(),
+                ..Default::default()
+            };
+            let mut address = IN6_ADDR::default();
+            address.u.Byte = Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets();
+            place.sin6_addr = address;
+            let size = size_of_val(&place) as i32;
+            assert_eq!(connect(raw, (&raw const place).cast(), size), 0);
+            socket
+        }
+    }
+
+    #[test]
+    fn own_account_is_not_a_stranger() {
+        let listener = listen(Ipv4Addr::LOCALHOST, 0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _old = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        assert!(!is_stranger(&listener.accept().unwrap().0));
+        let _new = connect_both(port);
+        assert!(!is_stranger(&listener.accept().unwrap().0));
+    }
+
+    /// The system's own processes are always there, and are nobody's.
+    #[test]
+    fn process_of_another_account_is_not_ours() {
+        assert!(account::is_ours(std::process::id()));
+        for other in [0, 4] {
+            assert!(!account::is_ours(other));
+        }
+    }
 }

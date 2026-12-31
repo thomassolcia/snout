@@ -48,7 +48,7 @@ fn main() {
 /// The libraries that only some features of the window use: the hashes and the password, reading documents, and the network. They are loaded into memory on first use, which is almost always in a separate process.
 ///
 /// The rule of searching only the system folder does not apply to these. In the window this opens no hole, because it runs from a folder only the administrator can write to. In the installer it would, so the installer is left out.
-const LATE: [&str; 3] = ["bcrypt.dll", "query.dll", "ws2_32.dll"];
+const LATE: [&str; 4] = ["bcrypt.dll", "iphlpapi.dll", "query.dll", "ws2_32.dll"];
 
 /// Brings the already compiled programs into the installer.
 fn pack(out: &Path) {
