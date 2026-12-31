@@ -1281,6 +1281,73 @@ fn check_inside(catalog: &Catalog, expected: &[Row], context: &str) {
 }
 
 /// What is turned on in the menu applies to the whole search, and finds the same as the words written around it.
+/// Each search made only among what another one found, whenever the engine says that it can.
+fn check_typed(catalog: &Catalog, context: &str) {
+    let texts = [
+        "",
+        "f",
+        "fo",
+        "foto",
+        "oto",
+        "foto j",
+        "j foto",
+        "FOTO ext:jpg",
+        "foto !a",
+        "foto|a",
+        "!foto",
+        "fot*",
+        "\"x y\"",
+        "x",
+        "x y",
+        "é",
+        "e",
+        "file:foto",
+        "foto\\",
+        "a\\ foto",
+        "foto dupe:",
+        "foto count:2",
+        "foto size:>1",
+        "foto size:x",
+        "regex:foto",
+        "case:foto",
+    ];
+    let all: Vec<_> = texts
+        .iter()
+        .map(|text| {
+            (
+                text,
+                Query::parse(text),
+                catalog.search(&Query::parse(text)),
+            )
+        })
+        .collect();
+    let mut narrowed = Vec::new();
+    for (before, old, among) in &all {
+        for (text, query, hits) in all.iter().filter(|(_, query, _)| query.narrows(old)) {
+            let found = catalog.search_among(query, Some(among));
+            assert_eq!(
+                found.page(0..usize::MAX),
+                hits.page(0..usize::MAX),
+                "{context}, search {text} after {before}"
+            );
+            narrowed.push((**before, **text));
+        }
+    }
+    for pair in [
+        ("f", "fo"),
+        ("foto", "foto j"),
+        ("oto", "foto"),
+        ("foto", "FOTO ext:jpg"),
+    ] {
+        assert!(narrowed.contains(&pair), "{pair:?} reads everything again");
+    }
+    let is_plain = |old: &str| !["foto|a", "!foto", "fot*", "file:foto"].contains(&old);
+    assert!(
+        narrowed.iter().all(|(old, _)| is_plain(old)),
+        "{narrowed:?}"
+    );
+}
+
 fn check_manners(catalog: &Catalog, expected: &[Row], context: &str) {
     let texts = [
         "Foto",
@@ -1382,7 +1449,7 @@ fn check_without(catalog: &Catalog, expected: &[Row], context: &str) {
     }
 }
 
-/// The space of the hits the slow way: goes up folder by folder and skips the item if any of them was also found.
+/// The space of the hits the slow way: goes up folder by folder and skips the item if any of them was also found. The catalog has a way for few hits and another for many, and here both have to agree with it, because no simulated disk is large enough to need the second.
 fn space_by_hand(catalog: &Catalog, hits: &Hits) -> u64 {
     let items = hits.page(0..hits.len());
     let found: HashSet<u32> = items.iter().copied().collect();
@@ -1397,7 +1464,11 @@ fn space_by_hand(catalog: &Catalog, hits: &Hits) -> u64 {
         item = up;
     };
     let alone = items.iter().filter(|item| !is_inside(**item));
-    alone.map(|item| catalog.data(*item).0).sum()
+    let space = alone.map(|item| catalog.data(*item).0).sum();
+    let roots = catalog.roots();
+    assert_eq!(catalog.space_of_few(hits), space, "few hits");
+    assert_eq!(catalog.space_of_many(hits, &roots), space, "many hits");
+    space
 }
 
 /// Kind and extension of a row, which is where the two group orders start.
@@ -1623,11 +1694,15 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
         "{context}: extra {extra:?}, missing {missing:?}"
     );
     assert_eq!(found.len(), expected.len(), "{context}: repeated item");
+    for r in catalog.recent.iter().filter(|r| r.alive) {
+        assert_eq!(r.place, catalog.place(&r.name), "{context}: old place");
+    }
     check_limits(catalog, &expected, context);
     check_mixed(catalog, &expected, context);
     check_divided(catalog, context);
     check_inside(catalog, &expected, context);
     check_manners(catalog, &expected, context);
+    check_typed(catalog, context);
     check_without(catalog, &expected, context);
     check_alike(catalog, context);
     check_groups(catalog, &expected, context);
@@ -3521,6 +3596,83 @@ fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -
     engine.stop();
     engine.run();
     std::fs::remove_file(path).ok();
+}
+
+/// The service makes use of the previous letter, and by the answer nobody can tell, not even with the disk changing between one letter and the next.
+#[test]
+fn typing_letter_by_letter_finds_the_same_as_at_once() {
+    with_service(91, |engine, disks, open| {
+        let mut window = open();
+        window.ask(refresh(), 0, 7);
+        engine.tick();
+        let pictures = Some(Kind::Picture);
+        let folder = vec![way("c:\\")];
+        for round in 0..24 {
+            for (text, kind, without) in [
+                ("o", None, &[][..]),
+                ("ot", None, &[]),
+                ("oto", None, &[]),
+                ("foto", None, &[]),
+                ("foto", pictures, &[]),
+                ("foto .", pictures, &[]),
+                ("foto .", None, &[]),
+                ("foto .", None, &folder),
+                ("foto .", None, &[]),
+                ("foto . a", None, &[]),
+            ] {
+                if round % 3 == 2 {
+                    disks.change(4);
+                }
+                let ask = || {
+                    Ask::Search(Search {
+                        text: text.into(),
+                        kind,
+                        without: without.to_vec(),
+                        ..Default::default()
+                    })
+                };
+                let typed = window.all(ask());
+                assert_eq!(typed, open().all(ask()), "round {round}, {text}");
+            }
+        }
+    });
+}
+
+/// A file that was away during one letter comes back to its place in the index, where the search for that letter did not see it.
+#[test]
+fn file_that_returns_between_two_letters_is_found() {
+    with_service(92, |engine, disks, open| {
+        let mut window = open();
+        window.ask(refresh(), 0, 7);
+        engine.tick();
+        let is_photo = |node: &&Node| {
+            !node.is_dir
+                && node.links.len() == 1
+                && folded(node.links[0].1.as_bytes()).starts_with(b"foto")
+        };
+        let record = {
+            let disks = disks.disks.lock().unwrap();
+            let mut nodes = disks[0].nodes.iter();
+            *nodes
+                .find(|(_, node)| is_photo(node))
+                .expect("some photo")
+                .0
+        };
+        let rename = |name: &str| {
+            let disk = &mut disks.disks.lock().unwrap()[0];
+            let (parent, old) = disk.nodes[&record].links[0].clone();
+            disk.log(record, parent, &old, RENAME_OLD_NAME);
+            disk.nodes.get_mut(&record).unwrap().links[0] = (parent, name.to_owned());
+            disk.log(record, parent, name, RENAME_NEW_NAME);
+            old
+        };
+        let name = rename("zzz");
+        let before = window.search("fot", Order::Name, false);
+        rename(&name);
+        let after = window.search("foto", Order::Name, false);
+        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(after, open().search("foto", Order::Name, false));
+    });
 }
 
 #[test]

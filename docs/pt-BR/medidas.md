@@ -17,7 +17,7 @@ A grade custa um pouco mais. Num monitor de 1920x1080, com a janela maximizada e
 
 Outras duas situações gastam mais. Ordenar tudo por qualquer coisa que não seja o nome precisa de uma lista à parte, de uns 3 MB, que some ao voltar para o nome ou fechar a janela. Com tudo selecionado nessa ordem e o disco mudando, o total chegou a 10,7 MB. E abrir "Mais opções do Windows" soma uns 5 MB à janela, ou 8 com 900 arquivos selecionados. Uma parte disso, até 3 MB, continua lá até ela fechar. O histórico e os favoritos quase não pesam, porque são lidos do registro na hora: abrir mais de mil vezes o menu de um ou do outro, cheio, somou no máximo 0,2 MB à janela.
 
-Do texto digitado até a lista mudar na tela foram de 6 a 18 ms. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms, com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, por atributos 41 ms, e por pasta, tamanho ou data de 59 a 71 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 1,9 MB, o serviço 1,4, o `snout-cli` 1,5 e o índice cerca de 25, dos quais 7 são das datas de criação e de acesso, dos atributos e da última mudança. Ele é um arquivo mapeado, então o que não está sendo lido não precisa ficar na memória, e a privada do serviço não mudou. O instalador, com os três programas dentro, tem 5,1 MB.
+Do texto digitado até a lista mudar na tela foram de 6 a 18 ms com essa quantidade de itens, e há uma medida mais nova abaixo. Inverter a seleção na lista inteira e ver a soma no rodapé levou de 2 a 20 ms. Dentro do serviço, buscar por tamanho ou data leva cerca de 3 ms (5,6 com 1,2 milhão de itens), com curingas de 2 a 10 ms, filtrar por tipo 5 ms, ordenar tudo por tipo ou extensão 17 ms, por atributos 41 ms, e por pasta, tamanho ou data de 59 a 71 ms. Uma mudança no disco aparece sozinha em cerca de um segundo. Parado, o Snout quase não gasta processador. A janela tem 1,9 MB, o serviço 1,4, o `snout-cli` 1,5 e o índice cerca de 25, dos quais 7 são das datas de criação e de acesso, dos atributos e da última mudança. Ele é um arquivo mapeado, então o que não está sendo lido não precisa ficar na memória, e a privada do serviço não mudou. O instalador, com os três programas dentro, tem 5,1 MB.
 
 O motor sozinho, comparado com o Everything em 29/12:
 
@@ -44,6 +44,16 @@ A busca por caminho mudou depois disso e foi medida em 30/12, com 1,2 milhão de
 
 Antes, o Snout levava de 8 a 12 ms em todas elas, porque lia os nomes duas vezes: uma para saber quais pastas serviam e outra para os itens. Agora lê uma vez só, sem gastar mais memória. O Everything sobe de pasta em pasta a partir de cada item, então vai melhor quando acha logo e pior quando precisa comparar muitos nomes. Um caminho dentro de uma escolha, como `src\|foto`, ainda é conferido item por item e leva uns 12 ms.
 
+A digitação foi medida em 31/12, com 1,2 milhão de itens, da tecla até a lista desenhada na tela. Os tempos são as medianas de cada letra em cinco palavras, digitadas sete vezes:
+
+| Letra | Antes | Agora |
+|---|---|---|
+| A primeira | 18 a 24 ms | 12 a 15 ms |
+| As seguintes | 10 a 17 ms | 9 a 12 ms |
+| As seguintes, com poucos milhares de itens restando | 14 ms | 4 a 6 ms |
+
+O Everything leva de 2 a 3 ms. Antes, o serviço gastava quase tanto tempo somando o espaço ocupado pelos resultados quanto buscando, e a cada letra lia todos os nomes de novo. Agora a soma passa pelas pastas uma vez só e, quando a letra anterior deixou poucos itens, a seguinte olha só para eles.
+
 Nas buscas por tamanho e data o Everything é mais rápido, de 0,4 a 2,6 ms, porque mantém listas prontas nessas ordens e o Snout não. Em 14 buscas desse tipo, as quantidades diferentes vinham de arquivos que já não existiam ou de tamanhos e datas que o Everything ainda não tinha atualizado. A única exceção foi um arquivo com data de 1601, que é como o Windows mostra um arquivo sem data. O Snout deixa esses fora de qualquer busca por data.
 
-Durante a leitura completa ou a gravação de um índice novo, que também acontece quando um disco chega ou sai, a memória do serviço sobe para 75 a 100 MB por cerca de um segundo e volta.
+Durante a leitura completa ou a gravação de um índice novo, que também acontece quando um disco chega ou sai, a memória do serviço sobe para 75 a 100 MB por cerca de um segundo e volta. Com 1,2 milhão de itens chegou a 152 MB.

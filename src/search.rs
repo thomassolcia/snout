@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
 /// What the user typed. Each space-separated term is a requirement, and a `|` puts more than one option in the same one: `praia foto|vídeo` asks for praia, plus foto or vídeo. `<` and `>` make several terms into one. Quotes join words. A term with `\` or `:` applies to the whole path; the others, only to the name. The ones about size, date, extension and being a file or a folder are in [`terms`].
 #[derive(Default)]
@@ -1284,6 +1284,30 @@ impl Query {
         out
     }
 
+    /// Whether everything this search finds was already in what `old` finds, as when someone types one more letter. It is only sure of what is simple: in `old`, only pieces of names, and here each of them inside a longer one, with whatever else there is.
+    pub(crate) fn narrows(&self, old: &Self) -> bool {
+        let piece = |need: &Need| match need {
+            Need::One(Clause {
+                is_not: false,
+                sides: BOTH,
+                test: Test::Piece(finder),
+            }) => Some(finder.needle().to_vec()),
+            _ => None,
+        };
+        let mine: Vec<Vec<u8>> = self.needs.iter().filter_map(piece).collect();
+        let goes_on = |need: &Need| {
+            let old = piece(need);
+            old.is_some_and(|old| mine.iter().any(|new| Finder::new(&old).find(new).is_some()))
+        };
+        let is_simple = old.late.is_empty() && old.unclear.is_none();
+        is_simple
+            && old.needs.iter().all(goes_on)
+            && self.kind == old.kind
+            && self.without == old.without
+            && self.hidden == old.hidden
+            && self.shut == old.shut
+    }
+
     /// On which sides an item with this name can still qualify, and on which it already does for sure.
     fn glance(&self, needs: &[Need], name: &Name) -> (Sides, Sides) {
         self.glance_at(needs.iter(), name)
@@ -1660,19 +1684,42 @@ impl Groups {
     }
 }
 
-/// What is known about each folder while [`Catalog::spread`] works.
+/// What is known about each folder in [`Inside`].
 const UNKNOWN: u8 = 0;
 const OUT: u8 = 1;
 const IN: u8 = 2;
 
+/// Some folders and everything inside them. Whether a folder is one of them is only found out when someone asks, by going up from it, and the answer stays noted for all the threads: whoever writes at the same time writes the same thing.
+struct Inside {
+    state: Vec<AtomicU8>,
+    up: Vec<u32>,
+}
+
+impl Inside {
+    fn has(&self, start: usize) -> bool {
+        let look = |slot: usize| self.state[slot].load(Relaxed);
+        let up = |slot: usize| Some(self.up[slot] as usize).filter(|up| *up != slot);
+        let climb = || std::iter::successors(Some(start), |slot| up(*slot));
+        let known = climb().map(look).find(|state| *state != UNKNOWN);
+        let found = known.unwrap_or(OUT);
+        for slot in climb().take_while(|slot| look(*slot) == UNKNOWN) {
+            self.state[slot].store(found, Relaxed);
+        }
+        found == IN
+    }
+}
+
 /// A yes or no for each folder. `None` when it would be no for all of them.
-struct Covered(Option<Vec<bool>>);
+struct Covered(Option<Inside>);
 
 impl Covered {
     fn has(&self, slot: usize) -> bool {
-        self.0.as_ref().is_some_and(|c| c[slot])
+        self.0.as_ref().is_some_and(|inside| inside.has(slot))
     }
 }
+
+/// With up to this many hits, going up from each one costs less than preparing the answer for every folder.
+const FEW: usize = 1000;
 
 /// Result of a search, in name order.
 pub struct Hits {
@@ -1866,6 +1913,17 @@ impl Catalog {
     }
 
     pub fn search(&self, query: &Query) -> Hits {
+        self.search_among(query, None)
+    }
+
+    /// The same, making use of the search that came right before, with the catalog still as it was. With many hits, going through all the names in order costs less than reading each of theirs.
+    pub fn search_after(&self, query: &Query, old: &Query, hits: &Hits) -> Hits {
+        let is_worth = hits.in_base <= FEW.max(self.view().items / 32) && query.narrows(old);
+        self.search_among(query, is_worth.then_some(hits))
+    }
+
+    /// Only looks at the items of `among`, if there is one.
+    pub(crate) fn search_among(&self, query: &Query, among: Option<&Hits>) -> Hits {
         let clauses = query.clauses();
         let has = |is_it: fn(&Test) -> bool| clauses.iter().any(|clause| is_it(&clause.test));
         let relatives = query.relatives.iter();
@@ -1885,7 +1943,11 @@ impl Catalog {
             }
             None => {
                 let marks = self.marks(query);
-                let found = self.pass(query, &query.needs, &marks, &tree, &[]);
+                let words = match among {
+                    Some(hits) => self.pass_among(query, &marks, &tree, hits),
+                    None => self.pass_index(query, &query.needs, &marks, &tree, &[]),
+                };
+                let found = self.pass_loose(query, &query.needs, &marks, &tree, &[], words);
                 (marks, found)
             }
         };
@@ -1936,7 +1998,7 @@ impl Catalog {
             .iter()
             .enumerate()
             .filter(|(i, _)| recent[*i])
-            .map(|(i, r)| (self.place(&r.name) as u32, Self::recent_ref(i)))
+            .map(|(i, r)| (r.place, Self::recent_ref(i)))
             .collect();
         recent.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| self.cmp_recent(a.1, b.1)));
         for (i, r) in recent.iter_mut().enumerate() {
@@ -2151,60 +2213,118 @@ impl Catalog {
         }
         let pieces = self.in_parallel(|blocks| {
             let mut found = Bits::default();
-            let mut masks = Vec::new();
-            let desk = Desk::new(query);
+            let mut check = self.checker(query, needs, marks, tree, repeated);
             self.each_both(blocks, |fold, raw, items| {
-                let name = Name {
-                    fold,
-                    raw,
-                    desk: &desk,
-                };
-                let (could, sure) = query.glance(needs, &name);
-                if could == 0 {
-                    return;
-                }
-                masks.clear();
-                if could != sure {
-                    masks.extend(query.paths.iter().map(|p| p.mask(fold)));
-                }
-                let scene = Scene {
-                    catalog: self,
-                    query,
-                    marks,
-                    masks: &masks,
-                    is_root: false,
-                    tree,
-                    repeated,
-                };
-                if could == sure {
-                    items
-                        .filter(|item| sure & side(v.folder.get(*item)) != 0)
-                        .for_each(|item| found.add(item));
-                    return;
-                }
-                for item in items {
-                    let is_dir = v.folder.get(item);
-                    let this = Item {
-                        name: &name,
-                        is_dir,
-                        facts: Known {
-                            scene: &scene,
-                            item: item as u32,
-                        },
-                    };
-                    let is_in = sure & side(is_dir) != 0
-                        || (could & side(is_dir) != 0
-                            && needs.iter().all(|need| need.holds(&this)));
-                    if is_in {
-                        found.add(item);
-                    }
-                }
+                check(fold, raw, items, &mut found);
             });
             found
         });
         let mut words = vec![0; v.items / 64 + 1];
         pieces.into_iter().for_each(|found| found.join(&mut words));
         words
+    }
+
+    /// The part of [`Catalog::pass_index`] about the items of `among`, reading only their names.
+    fn pass_among(&self, query: &Query, marks: &Marks, tree: &Tree, among: &Hits) -> Vec<u64> {
+        let v = self.view();
+        let base = among.base.view();
+        // A few names are read before another thread even starts.
+        let share = match among.in_base {
+            0..=FEW => base.words.len(),
+            _ => base.words.len().div_ceil(threads()),
+        };
+        let read = |(part, words): (usize, &[u64])| {
+            let mut found = Bits::default();
+            let mut check = self.checker(query, &query.needs, marks, tree, &[]);
+            let (mut raw, mut fold) = (Vec::new(), Vec::new());
+            for (i, word) in words.iter().enumerate() {
+                let mut left = *word;
+                while left != 0 {
+                    let item = (part * share + i) * 64 + left.trailing_zeros() as usize;
+                    v.read_name(item, &mut raw);
+                    fold.clear();
+                    fold_into(&raw, &mut fold);
+                    check(&fold, &raw, item..item + 1, &mut found);
+                    left &= left - 1;
+                }
+            }
+            found
+        };
+        let mut words = vec![0; v.items / 64 + 1];
+        let mut parts = base.words.chunks(share).enumerate();
+        std::thread::scope(|s| {
+            let read = &read;
+            let first = parts.next();
+            let workers: Vec<_> = parts.map(|part| s.spawn(move || read(part))).collect();
+            first
+                .map(read)
+                .into_iter()
+                .for_each(|found| found.join(&mut words));
+            for worker in workers {
+                worker.join().unwrap().join(&mut words);
+            }
+        });
+        words
+    }
+
+    /// What says which of the items with a name meet all of `needs`, for one thread to use from one name to the next.
+    fn checker<'a>(
+        &'a self,
+        query: &'a Query,
+        needs: &'a [Need],
+        marks: &'a Marks,
+        tree: &'a Tree,
+        repeated: &'a [Found],
+    ) -> impl FnMut(&[u8], &[u8], Range<usize>, &mut Bits) + 'a {
+        let v = self.view();
+        let mut masks = Vec::new();
+        let desk = Desk::new(query);
+        move |fold, raw, items, found| {
+            let name = Name {
+                fold,
+                raw,
+                desk: &desk,
+            };
+            let (could, sure) = query.glance(needs, &name);
+            if could == 0 {
+                return;
+            }
+            masks.clear();
+            if could != sure {
+                masks.extend(query.paths.iter().map(|p| p.mask(fold)));
+            }
+            let scene = Scene {
+                catalog: self,
+                query,
+                marks,
+                masks: &masks,
+                is_root: false,
+                tree,
+                repeated,
+            };
+            if could == sure {
+                items
+                    .filter(|item| sure & side(v.folder.get(*item)) != 0)
+                    .for_each(|item| found.add(item));
+                return;
+            }
+            for item in items {
+                let is_dir = v.folder.get(item);
+                let this = Item {
+                    name: &name,
+                    is_dir,
+                    facts: Known {
+                        scene: &scene,
+                        item: item as u32,
+                    },
+                };
+                let is_in = sure & side(is_dir) != 0
+                    || (could & side(is_dir) != 0 && needs.iter().all(|need| need.holds(&this)));
+                if is_in {
+                    found.add(item);
+                }
+            }
+        }
     }
 
     /// The part of [`Catalog::pass`] about the roots and what changed after the index file.
@@ -2464,9 +2584,11 @@ impl Catalog {
         if found.is_empty() {
             return Covered(None);
         }
-        let mut state = vec![UNKNOWN; self.view().folders + self.recent.len()];
-        found.into_iter().for_each(|slot| state[slot] = IN);
-        self.spread(state)
+        let slots = self.view().folders + self.recent.len();
+        let mut state: Vec<AtomicU8> = (0..slots).map(|_| AtomicU8::new(UNKNOWN)).collect();
+        found.into_iter().for_each(|slot| state[slot] = IN.into());
+        let up = self.ups();
+        Covered(Some(Inside { state, up }))
     }
 
     /// Erases from a map of hits the ones inside these folders.
@@ -2483,7 +2605,7 @@ impl Catalog {
                         while left != 0 {
                             let bit = left.isolate_lowest_one();
                             let item = (part * size + i) * 64 + left.trailing_zeros() as usize;
-                            if inside[self.parent_slot(item as u32)] {
+                            if inside.has(self.parent_slot(item as u32)) {
                                 *word ^= bit;
                             }
                             left ^= bit;
@@ -2495,14 +2617,15 @@ impl Catalog {
     }
 
     /// How many items of the index file come before this name.
-    fn place(&self, name: &[u8]) -> usize {
+    pub(crate) fn place(&self, name: &[u8]) -> u32 {
         let v = self.view();
         let upper = v.names.upper(name);
-        if upper < v.names.len {
+        let place = if upper < v.names.len {
             v.name_start.select(upper)
         } else {
             v.items
-        }
+        };
+        place as u32
     }
 
     fn cmp_recent(&self, a: u32, b: u32) -> std::cmp::Ordering {
@@ -2534,7 +2657,7 @@ impl Catalog {
                 out = share_out(&out, all.len(), |item| place[&shown(&item)]);
             }
             Order::Path => {
-                let places = self.recent_places();
+                let places: Vec<u32> = self.recent.iter().map(|r| r.place).collect();
                 let ranks = self.folder_ranks(&places);
                 let v = self.view();
                 let roots: Vec<u32> = v
@@ -2635,17 +2758,29 @@ impl Catalog {
 
     /// How much the hits take. What is inside a folder that is also a hit is already in its size and isn't counted again.
     pub fn space(&self, hits: &Hits) -> u64 {
-        let v = self.view();
         let base = hits.base.view();
-        let roots = || v.volumes.iter().map(|r| v.folder_item(r.root as usize));
-        if roots().all(|item| base.get(item)) {
-            return roots().map(|item| self.data(item as u32).0).sum();
+        let roots = self.roots();
+        if roots.iter().all(|item| base.get(*item as usize)) {
+            return roots.iter().map(|item| self.size(*item)).sum();
         }
+        if hits.len() <= FEW {
+            self.space_of_few(hits)
+        } else {
+            self.space_of_many(hits, &roots)
+        }
+    }
+
+    pub(crate) fn roots(&self) -> Vec<u32> {
+        let v = self.view();
+        let roots = v.volumes.iter().map(|r| v.folder_item(r.root as usize));
+        roots.map(|item| item as u32).collect()
+    }
+
+    /// The same as [`Catalog::space`], noting for each folder whether it is inside a hit.
+    pub(crate) fn space_of_many(&self, hits: &Hits, roots: &[u32]) -> u64 {
+        let base = hits.base.view();
         let covered = self.covered(hits);
-        let counts = |item: u32| {
-            let up = self.parent_slot(item);
-            !covered.has(up) || self.is_root(item)
-        };
+        let counts = |item: u32| !covered.has(self.parent_slot(item)) || roots.contains(&item);
         let words = base.words;
         let size = words.len().div_ceil(threads()).max(64);
         let sum = |first: usize, words: &[u64]| -> u64 {
@@ -2655,7 +2790,7 @@ impl Catalog {
                 while left != 0 {
                     let item = ((first + i) * 64) as u32 + left.trailing_zeros();
                     if counts(item) {
-                        total += self.data(item).0;
+                        total += self.size(item);
                     }
                     left &= left - 1;
                 }
@@ -2676,51 +2811,84 @@ impl Catalog {
             })
         };
         let recent = hits.recent.iter().map(|r| r.1).filter(|i| counts(*i));
-        in_base + recent.map(|item| self.data(item).0).sum::<u64>()
+        in_base + recent.map(|item| self.size(item)).sum::<u64>()
     }
 
-    fn is_root(&self, item: u32) -> bool {
-        let v = self.view();
-        let mut roots = v.volumes.iter().map(|r| v.folder_item(r.root as usize));
-        roots.any(|root| root as u32 == item)
+    /// The same as [`Catalog::space`], going up from each hit until another one shows up.
+    pub(crate) fn space_of_few(&self, hits: &Hits) -> u64 {
+        let base = hits.base.view();
+        let recent: HashSet<u32> = hits.recent.iter().map(|r| r.1).collect();
+        let is_hit = |item: u32| match Self::as_recent(item) {
+            Some(_) => recent.contains(&item),
+            None => base.get(item as usize),
+        };
+        let above = |item: &u32| Some(self.parent(*item)).filter(|up| up != item);
+        let counts = |item: &u32| !std::iter::successors(above(item), above).any(is_hit);
+        // Not every list that arrives here knows the position of each hit, so they are not asked for in order.
+        let len = self.view().items;
+        let next = |from: usize| Some(base.next_one(from, len)).filter(|item| *item < len);
+        let indexed = std::iter::successors(next(0), |item| next(item + 1)).map(|item| item as u32);
+        let items = indexed.chain(recent.iter().copied());
+        items.filter(counts).map(|item| self.size(item)).sum()
     }
 
     /// The folders found and everything inside them, in the single folder numbering.
     fn covered(&self, hits: &Hits) -> Covered {
         let v = self.view();
         let base = hits.base.view();
-        let mut state = vec![UNKNOWN; v.folders + self.recent.len()];
-        let mut any = false;
-        let mut item = v.folder.next_one(0, v.items);
-        for state in &mut state[..v.folders] {
-            if base.get(item) {
-                *state = IN;
-                any = true;
+        let recent = hits.recent.iter().filter_map(|r| Self::as_recent(r.1));
+        let recent: Vec<usize> = recent.filter(|at| self.recent[*at].is_dir).collect();
+        let mut folders = v.folder.words.iter().zip(base.words);
+        if recent.is_empty() && folders.all(|(folder, hit)| folder & hit == 0) {
+            return Covered(None);
+        }
+        let mut state = self.each_folder(|item| {
+            let is_hit = base.get(item as usize);
+            AtomicU8::new(if is_hit { IN } else { UNKNOWN })
+        });
+        state.extend(self.recent.iter().map(|_| AtomicU8::new(UNKNOWN)));
+        for at in recent {
+            state[v.folders + at] = IN.into();
+        }
+        let up = self.ups();
+        Covered(Some(Inside { state, up }))
+    }
+
+    /// Something about each folder of the index file, in the order of their numbers.
+    fn each_folder<T: Send>(&self, about: impl Fn(u32) -> T + Sync) -> Vec<T> {
+        let v = self.view();
+        let words = v.folder.words;
+        let size = words.len().div_ceil(threads()).max(256);
+        let read = |(part, words): (usize, &[u64])| {
+            let mut out = Vec::with_capacity(words.iter().map(|w| w.count_ones() as usize).sum());
+            for (i, word) in words.iter().enumerate() {
+                let mut left = *word;
+                while left != 0 {
+                    let item = ((part * size + i) * 64) as u32 + left.trailing_zeros();
+                    out.push(about(item));
+                    left &= left - 1;
+                }
             }
-            item = v.folder.next_one(item + 1, v.items);
-        }
-        for at in hits.recent.iter().filter_map(|r| Self::as_recent(r.1)) {
-            if self.recent[at].is_dir {
-                state[v.folders + at] = IN;
-                any = true;
+            out
+        };
+        let mut out = Vec::with_capacity(v.folders + self.recent.len());
+        std::thread::scope(|s| {
+            let read = &read;
+            let mut parts = words.chunks(size).enumerate();
+            let first = parts.next();
+            let workers: Vec<_> = parts.map(|part| s.spawn(move || read(part))).collect();
+            out.extend(first.into_iter().flat_map(read));
+            for worker in workers {
+                out.append(&mut worker.join().unwrap());
             }
-        }
-        if any {
-            self.spread(state)
-        } else {
-            Covered(None)
-        }
+        });
+        out
     }
 
     /// The folder each folder is in, in the single numbering. The root and whatever is not a folder are in themselves.
     pub(crate) fn ups(&self) -> Vec<u32> {
         let v = self.view();
-        let mut up = Vec::with_capacity(v.folders + self.recent.len());
-        let mut item = v.folder.next_one(0, v.items);
-        while item < v.items {
-            up.push(self.parent_slot(item as u32) as u32);
-            item = v.folder.next_one(item + 1, v.items);
-        }
+        let mut up = self.each_folder(|item| self.parent_slot(item) as u32);
         for (i, r) in self.recent.iter().enumerate() {
             let is_folder = r.alive && r.is_dir;
             up.push(if is_folder {
@@ -2730,34 +2898,6 @@ impl Catalog {
             });
         }
         up
-    }
-
-    /// Takes the `IN` of each folder to the ones inside it.
-    fn spread(&self, mut state: Vec<u8>) -> Covered {
-        let slots = state.len();
-        let up = self.ups();
-        let mut climb = Vec::new();
-        for start in 0..slots {
-            let mut slot = start;
-            while state[slot] == UNKNOWN {
-                climb.push(slot);
-                let next = up[slot] as usize;
-                if next == slot {
-                    break;
-                }
-                slot = next;
-            }
-            let found = if state[slot] == IN { IN } else { OUT };
-            climb.drain(..).for_each(|slot| state[slot] = found);
-        }
-        Covered(Some(state.into_iter().map(|s| s == IN).collect()))
-    }
-
-    fn recent_places(&self) -> Vec<u32> {
-        self.recent
-            .iter()
-            .map(|r| self.place(&r.name) as u32)
-            .collect()
     }
 
     /// Order by name without reading the names of the index file items, because their position is already the answer.
