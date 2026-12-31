@@ -3079,6 +3079,39 @@ fn gate_of(disks: &Disks, closed: &[u32], misses: Arc<AtomicU32>) -> Gate {
 }
 
 /// The other connection of the same window, which only listens.
+/// A window that comes through the real channel. The disks here are those of a made-up Windows, and no account of this computer would manage to open their folders.
+struct Local(crate::pipe::Stream);
+
+impl Read for Local {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for Local {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Caller for Local {
+    fn owner(&self) -> Option<u64> {
+        self.0.owner()
+    }
+
+    fn is_admin(&self) -> bool {
+        self.0.is_admin()
+    }
+
+    fn sight(&self) -> Option<Sight> {
+        self.0.sight()
+    }
+}
+
 struct Listening {
     asked: io::Cursor<Vec<u8>>,
     heard: Arc<Mutex<Vec<u8>>>,
@@ -4154,8 +4187,8 @@ fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -
         Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
     std::thread::spawn(move || {
-        while let Ok(mut stream) = listener.accept() {
-            std::thread::spawn(move || engine.serve(&mut stream));
+        while let Ok(stream) = listener.accept() {
+            std::thread::spawn(move || engine.serve(&mut Local(stream)));
         }
     });
     test(engine, &disks, &|| Window {
@@ -4951,7 +4984,7 @@ fn screen_selection_round_trips_through_the_service() {
     engine.tick();
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
     std::thread::scope(|s| {
-        s.spawn(|| _ = engine.serve(&mut listener.accept().unwrap()));
+        s.spawn(|| _ = engine.serve(&mut Local(listener.accept().unwrap())));
         let client = Client::start(name.clone(), || {});
         let patience = Duration::from_secs(20);
         let view = wait(&client, "resultado", |v| v.status == Status::Ready);
@@ -5015,8 +5048,8 @@ fn change_shows_up_in_the_window_at_once() {
     let service = std::thread::spawn(|| engine.run());
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
     std::thread::spawn(move || {
-        while let Ok(mut stream) = listener.accept() {
-            std::thread::spawn(move || engine.serve(&mut stream));
+        while let Ok(stream) = listener.accept() {
+            std::thread::spawn(move || engine.serve(&mut Local(stream)));
         }
     });
     let until = |what: &str, is_it: &dyn Fn() -> bool| {
@@ -5113,8 +5146,8 @@ fn window_survives_the_service_going_down_and_back() {
                 write_message(&mut stream, &Reply::Busy.encode()).unwrap();
             }
             drop(stream);
-            let mut stream = listener.accept().unwrap();
-            _ = engine.serve(&mut stream);
+            let stream = listener.accept().unwrap();
+            _ = engine.serve(&mut Local(stream));
         });
         wait(&client, "ocupado", |v| v.status == Status::Busy);
         let serial = client.search(Search {
@@ -5458,8 +5491,8 @@ fn helper_filters_the_window_list() {
     engine.tick();
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
     std::thread::spawn(move || {
-        while let Ok(mut stream) = listener.accept() {
-            std::thread::spawn(move || engine.serve(&mut stream));
+        while let Ok(stream) = listener.accept() {
+            std::thread::spawn(move || engine.serve(&mut Local(stream)));
         }
     });
     let client = Client::start(name, || {});
