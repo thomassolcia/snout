@@ -33,7 +33,7 @@ put 644 "assets/linux/$app.desktop" "share/applications/$app.desktop"
 put 644 "assets/linux/$app.policy" "share/polkit-1/actions/$app.policy"
 put 644 assets/snout.svg "share/icons/hicolor/scalable/apps/$app.svg"
 put 644 assets/snout.png "share/icons/hicolor/512x512/apps/$app.png"
-put 644 assets/linux/copyright share/doc/snout/copyright
+put 644 assets/copyright share/doc/snout/copyright
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
