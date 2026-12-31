@@ -44,6 +44,15 @@ pub const CALLED: u32 = WM_APP + 2;
 /// Folder in Program Files.
 const FOLDER: &str = "Snout";
 const PROGRAMS: [&str; 3] = ["snout.exe", "snout-service.exe", "snout-cli.exe"];
+/// The license and the notices of the libraries, which have to go along with every copy.
+const LICENSE: (&str, &str) = (
+    "license.txt",
+    concat!(
+        include_str!("../assets/copyright"),
+        "\n",
+        include_str!("../LICENSE")
+    ),
+);
 /// Where Windows keeps the list of installed apps.
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Snout";
 /// Where the window keeps what it remembers, in the current user's part of the registry.
@@ -184,20 +193,44 @@ fn create_data_folder(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Copies the programs, in the order of `PROGRAMS`, and the license.
+fn place(programs: [&[u8]; 3], folder: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    for (name, bytes) in PROGRAMS.iter().zip(programs) {
+        replace(bytes, &folder.join(name))
+            .map_err(during(format_args!("could not write {name}")))?;
+    }
+    let (name, license) = LICENSE;
+    std::fs::write(folder.join(name), license)
+        .map_err(during(format_args!("could not write {name}")))
+}
+
+/// Deletes what [`place`] and the service left in the folder, and the folder.
+fn clear(folder: &Path, aside: &Path) -> io::Result<()> {
+    let data = folder.join(DATA);
+    for name in [INDEX, "index.new", "index.merge", LOG] {
+        let path = data.join(name);
+        remove(&path, std::fs::remove_file(&path))?;
+    }
+    for name in PROGRAMS {
+        for extension in ["exe", "new"].into_iter().chain(OLD) {
+            discard(&folder.join(name).with_extension(extension), aside)?;
+        }
+    }
+    let license = folder.join(LICENSE.0);
+    remove(&license, std::fs::remove_file(&license))?;
+    for path in [&data, folder] {
+        remove(path, std::fs::remove_dir(path))?;
+    }
+    Ok(())
+}
+
 /// Puts the programs in Program Files, in the order of `PROGRAMS`, registers the service and shows up in the Start menu and in the app list. Running it again updates.
 pub fn install(programs: [&[u8]; 3]) -> io::Result<PathBuf> {
     service::halt().map_err(during("could not stop the service"))?;
     let folder = install_folder()?;
-    let copy = || {
-        std::fs::create_dir_all(&folder)?;
-        create_data_folder(&folder.join(DATA))?;
-        for (name, bytes) in PROGRAMS.iter().zip(programs) {
-            replace(bytes, &folder.join(name))
-                .map_err(during(format_args!("could not write {name}")))?;
-        }
-        Ok(())
-    };
-    if let Err(e) = copy() {
+    let placed = place(programs, &folder).and_then(|()| create_data_folder(&folder.join(DATA)));
+    if let Err(e) = placed {
         // The update failed, but the version that was here keeps serving.
         _ = service::resume();
         return Err(e);
@@ -227,21 +260,10 @@ pub fn install_from_here() -> io::Result<PathBuf> {
 pub fn uninstall() -> io::Result<()> {
     service::unregister().map_err(during("could not remove the service"))?;
     close_all();
-    let folder = install_folder()?;
-    let data = folder.join(DATA);
-    for name in [INDEX, "index.new", "index.merge", LOG] {
-        let path = data.join(name);
-        remove(&path, std::fs::remove_file(&path))?;
-    }
-    let aside = known_folder(&FOLDERID_Windows)?.join("Temp");
-    for name in PROGRAMS {
-        for extension in ["exe", "new"].into_iter().chain(OLD) {
-            discard(&folder.join(name).with_extension(extension), &aside)?;
-        }
-    }
-    for path in [data, folder] {
-        remove(&path, std::fs::remove_dir(&path))?;
-    }
+    clear(
+        &install_folder()?,
+        &known_folder(&FOLDERID_Windows)?.join("Temp"),
+    )?;
     let shortcut = shortcut()?;
     remove(&shortcut, std::fs::remove_file(&shortcut))?;
     _ = forget_settings();
@@ -561,6 +583,25 @@ mod tests {
         assert!(replace(b"novo", &to).is_err());
         assert_eq!(std::fs::read(&to).unwrap(), b"antigo");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn license_goes_along_and_leaves_on_uninstall() {
+        let (folder, aside) = (scratch("licenca"), scratch("licenca-fora"));
+        place([b"janela", b"servico", b"terminal"], &folder).unwrap();
+        let license = std::fs::read_to_string(folder.join("license.txt")).unwrap();
+        for part in [
+            "Copyright 2026 Thomas Solcia",
+            "memchr, Copyright",
+            "windows-sys, Copyright",
+            "GNU GENERAL PUBLIC LICENSE",
+            "END OF TERMS AND CONDITIONS",
+        ] {
+            assert!(license.contains(part), "{part}");
+        }
+        clear(&folder, &aside).unwrap();
+        assert!(!folder.exists());
+        std::fs::remove_dir(&aside).unwrap();
     }
 
     #[test]

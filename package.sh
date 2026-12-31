@@ -6,8 +6,13 @@ cd "$(dirname "$0")"
 
 programs=${1:-}
 if [ -z "$programs" ]; then
-    cargo build --release --bin snout --bin snout-service --bin snout-cli
+    # Without this the programs carry the path of the libraries, with the name of whoever builds.
+    CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --release --bin snout --bin snout-service --bin snout-cli
     programs=${CARGO_TARGET_DIR:-target}/release
+    if grep -lF "$HOME/" "$programs/snout" "$programs/snout-service" "$programs/snout-cli"; then
+        echo "These programs carry the path of your home folder." >&2
+        exit 1
+    fi
 fi
 out=${2:-$programs}
 app=io.github.thomassolcia.Snout
@@ -28,7 +33,7 @@ put 644 "assets/linux/$app.desktop" "share/applications/$app.desktop"
 put 644 "assets/linux/$app.policy" "share/polkit-1/actions/$app.policy"
 put 644 assets/snout.svg "share/icons/hicolor/scalable/apps/$app.svg"
 put 644 assets/snout.png "share/icons/hicolor/512x512/apps/$app.png"
-put 644 assets/linux/copyright share/doc/snout/copyright
+put 644 assets/copyright share/doc/snout/copyright
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
