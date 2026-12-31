@@ -31,7 +31,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ALL_ACCESS, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
     FILE_LIST_DIRECTORY, FILE_NAME_OPENED, GetFileInformationByHandle, GetFinalPathNameByHandleW,
-    QueryDosDeviceW, READ_CONTROL, VOLUME_NAME_NT,
+    QueryDosDeviceW, READ_CONTROL, SYNCHRONIZE, VOLUME_NAME_NT,
 };
 use windows_sys::Win32::System::Pipes::ImpersonateNamedPipeClient;
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
@@ -170,6 +170,8 @@ pub fn is_admin(pipe: &File) -> bool {
     token(pipe).is_some_and(|token| is_elevated(Some(&token)))
 }
 
+/// What it takes to see what is in a folder. The first right would be enough, but every program asks for the two together, and with only one the folder doesn't open in any of them.
+const LIST: u32 = FILE_LIST_DIRECTORY | SYNCHRONIZE;
 /// With this prefix Windows takes the path as it is written.
 const LITERAL: &str = r"\\?\";
 const SLASH: u16 = b'\\' as u16;
@@ -290,7 +292,7 @@ fn lets_in(security: &[u64], token: &OwnedHandle) -> bool {
         AccessCheck(
             security.as_ptr().cast_mut().cast(),
             token.as_raw_handle(),
-            FILE_LIST_DIRECTORY,
+            LIST,
             &rights,
             used.as_mut_ptr().cast(),
             &mut used_len,
@@ -409,7 +411,7 @@ fn is_for_all(security: &[u64]) -> bool {
                 (&raw const (*allowed).SidStart).cast_mut().cast(),
             )
         };
-        let is_enough = mask & (FILE_LIST_DIRECTORY | GENERIC_READ | GENERIC_ALL) != 0;
+        let is_enough = mask & LIST == LIST || mask & (GENERIC_READ | GENERIC_ALL) != 0;
         is_open |= is_enough && everyone.iter().flatten().any(|group| group.is(sid));
     }
     is_open
@@ -468,7 +470,12 @@ mod tests {
     impl Drop for Base {
         fn drop(&mut self) {
             for folder in self.made.iter().rev() {
-                _ = std::fs::remove_dir(folder);
+                if std::fs::remove_dir(folder).is_err() {
+                    // Its owner can always give the permissions back.
+                    let mut icacls = std::process::Command::new("icacls");
+                    _ = icacls.arg(folder).arg("/reset").output();
+                    _ = std::fs::remove_dir(folder);
+                }
             }
             _ = std::fs::remove_dir(&self.base);
         }
@@ -612,8 +619,11 @@ mod tests {
             ("D:P(D;;0x1;;;BG)(A;;GA;;;AU)", true),
             // Only for what is going to be inside.
             ("D:P(A;;GA;;;SY)(A;OICIIO;GA;;;AU)(A;;0x130000;;;AU)", true),
-            // Nobody has anything, and it can still be deleted through the folder above.
+            // The list alone, which no program asks for on its own.
+            ("D:P(A;;GA;;;SY)(A;;0x30001;;;AU)", true),
+            // A list with nobody in it closes the folder, and no list at all opens it.
             ("D:P", true),
+            ("D:NO_ACCESS_CONTROL", false),
         ]
         .into_iter()
         .enumerate()
