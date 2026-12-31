@@ -42,6 +42,7 @@ O serviço fica num terminal e a janela vai em outro.
 ## Limites
 
 - Pastas de rede não entram na busca.
+- O aviso de versão nova precisa do `curl` ou do `wget`.
 - Num disco exFAT, uma mudança pode levar 45 segundos para aparecer.
 - Não há "Pesquisar aqui" no gerenciador de arquivos.
 - No Wayland, um programa não consegue se manter à frente dos outros.

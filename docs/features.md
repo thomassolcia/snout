@@ -41,6 +41,10 @@ Everything here is off until you turn it on in Options.
 - "Search here" in the right-click menu of Explorer.
 - A search page at `http://127.0.0.1:8321`. Other devices can use it only with a password.
 
+## Updates
+
+When a new version is out, a notice appears at the end of the menu bar. On Windows it downloads and opens the installer, and on Linux it opens the download page. To check at any time, use Help › Check for updates.
+
 ## Command line
 
 ```powershell

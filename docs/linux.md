@@ -42,6 +42,7 @@ The service stays in one terminal and the window goes in another.
 ## Limits
 
 - Network folders are not searched.
+- The notice of a new version needs `curl` or `wget`.
 - On an exFAT disk, a change can take 45 seconds to appear.
 - There is no "Search here" in the file manager.
 - On Wayland, a program can't keep itself in front of the others.
