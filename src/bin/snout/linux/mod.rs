@@ -1,4 +1,4 @@
-//! The Linux window, with its own drawing: it talks directly to the window manager and paints each pixel, as Snout does on Windows. The reasoning that led to this is in `docs/linux.md`.
+//! The Linux window, with its own drawing: it talks directly to the window manager and paints each pixel, as Snout does on Windows. The reasoning that led to this is in `docs/how-it-works.md`.
 
 mod actions;
 mod arrow;

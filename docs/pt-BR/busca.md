@@ -1,197 +1,215 @@
-# A linguagem de busca
+# Guia de busca
 
-Tudo o que o campo de busca entende. Os exemplos mais comuns estão no F1, e o porquê das escolhas, em [O que o Snout faz](recursos.md).
+Digite qualquer parte de um nome. A ordem das palavras, as maiúsculas e os acentos não importam, e tudo aqui pode ser misturado. O F1 mostra exemplos dentro do app.
 
-As palavras com `:` são as do Everything, e cada uma tem também um nome em português. As duas valem com o Windows em qualquer idioma, com ou sem acento, em maiúsculas ou não, e com um hífen no meio se a pessoa preferir: `child-count:` é o mesmo que `childcount:`. Se um termo não fizer sentido, a lista fica vazia e diz qual foi.
+No Linux, escreva os caminhos com `/` no lugar de `\`.
 
-## Juntar termos
+## Nomes e pastas
 
-| Escrevendo | Acha |
+| Digite | Para achar |
 |---|---|
-| `foto praia` | o que atende aos dois, em qualquer ordem |
-| `foto\|vídeo` | um ou outro. Ele junta antes do espaço: `praia foto\|vídeo` pede praia, e mais um dos dois |
-| `!backup` | o que não tem isso. Só vale no começo do termo ou de um grupo |
-| `<foto praia>\|vídeo` | vários termos no lugar de um. Um grupo pode ter outros dentro |
-| `(foto praia)\|vídeo` | o mesmo, quando os parênteses não podem ser do nome: com um `\|` dentro, ou com mais de uma palavra e um `!` ou `\|` fora |
-| `"nota fiscal"` | o trecho como está. Entre aspas nenhum sinal vale |
+| `foto praia` | as duas palavras |
+| `foto\|vídeo` | uma ou outra |
+| `!backup` | sem essa palavra |
+| `"nota fiscal"` | o texto exato |
+| `<foto praia>\|vídeo` | um grupo no lugar de uma palavra |
+| `*.jpg` | o nome inteiro. `*` é qualquer coisa e `?` é uma letra |
+| `ext:pdf;docx` | pela extensão |
+| `fotos\praia` | parte do caminho |
+| `c:\projetos\*.toml` | direto na pasta |
+| `c:\projetos\**\*.toml` | em qualquer nível abaixo dela |
+| `regex:^img_\d+` | uma expressão regular |
 
-## Nomes e caminhos
+## Tipo, tamanho e data
 
-| Escrevendo | Acha |
+| Digite | Para achar |
 |---|---|
-| `*.jpg` | o nome inteiro, com `*` no lugar de qualquer coisa e `?` no de uma letra |
-| `fotos\praia` | um pedaço do caminho. Um termo com `\` ou `:` olha as pastas também |
-| `c:\projetos\*.toml` | só o que está direto na pasta, porque o `*` não passa de uma barra |
-| `c:\projetos\**\*.toml` | o que está em qualquer nível abaixo dela |
-| `d: contrato`, `\\servidor\ contrato` | só nesse disco, ou só nas pastas de rede desse servidor |
-| `ext:pdf;docx`, `extensão:doc*` | arquivos com uma dessas extensões. Também `extension:` |
-| `nomes:"notas.txt\|tarefas.txt"` | o nome inteiro, entre vários. Também `lista:` e `filelist:` |
-| `comprimento:>100` | quantas letras o nome tem, contando a extensão. Também `len:`, `namelen:`, `namelength:`, `filenamelen:` e `filenamelength:` |
-| `regex:^img_\d+` | uma expressão regular, até o próximo espaço. Também `expressão:` |
+| `imagem:`, `vídeo:`, `áudio:`, `documento:` | só esse tipo |
+| `compactado:`, `programa:`, `código:` | os outros tipos |
+| `arquivo:`, `pasta:` | só arquivos, ou só pastas |
+| `tamanho:>1gb`, `tamanho:1mb..5mb` | pelo tamanho |
+| `data:hoje`, `data:2024`, `data:15/06/2024` | pela data de modificação |
+| `data:7dias`, `data:semanapassada`, `data:2horas` | por há quanto tempo |
+| `criação:ontem`, `acesso:>2024` | pelas outras datas |
+| `mudou:1hora` | criado, renomeado, movido ou alterado |
+| `atributos:oculto` | pelo atributo, também pela letra, como em `atributos:h` |
 
-## Como um termo é comparado
+O tipo pode grudar numa palavra, como em `imagem:praia`.
 
-Estas palavras vêm antes do que se procura, se juntam (`arquivo:maiusculas:Foto`) e valem para um grupo inteiro (`palavra:<rio mar>`). Com `no` ou `sem` na frente, desligam o que estiver ligado no menu "Comparar os nomes".
+## Dentro dos arquivos
 
-| Escrevendo | Compara |
+Estas abrem cada arquivo, então estreite a busca antes: `ext:pdf conteúdo:contrato`.
+
+| Digite | Para achar |
 |---|---|
-| `maiúsculas:Foto` | com as maiúsculas como estão. Também `case:` e `matchcase:` |
-| `acentos:avó` | com os acentos como estão. Também `diacritics:` e `matchdiacritics:` |
-| `ascii:É` | cada letra como está, menos as maiúsculas de A a Z |
-| `palavra:rio` | só palavras inteiras. Também `ww:`, `wholeword:` e `wholewords:` |
-| `prefixo:foto`, `sufixo:foto` | com o começo ou o fim de uma palavra. Também `prefix:` e `suffix:` |
-| `começa:nota`, `termina:.txt` | com o começo ou o fim do nome. Também `comecacom:`, `startwith:`, `startswith:`, `terminacom:`, `endwith:` e `endswith:` |
-| `exato:notas.txt` | com o nome inteiro. Também `nomeinteiro:`, `wfn:`, `wholefilename:` e `exact:` |
-| `caminho:fotos` | com o caminho inteiro. Também `path:` e `matchpath:`; `nopath:` olha só o nome |
+| `conteúdo:"nota fiscal"` | pelo texto de dentro |
+| `largura:>1920`, `dimensões:1920x1080` | imagens e vídeos pelo tamanho |
+| `duração:>10min`, `artista:jobim` | sons e vídeos |
+| `câmera:canon`, `tirada:2024` | fotos |
+| `autor:ana`, `páginas:>100` | documentos |
+| `md5:9e107d9d372bb6826bd81d3542a419d6` | pela soma de verificação. Também `crc32:`, `sha1:` e `sha256:` |
+| `prop:System.Author:ana` | qualquer outra propriedade do Windows |
 
-## Tipo
+## Pastas e o que há nelas
 
-Sozinhas elas deixam só os itens daquele tipo, e grudadas num termo valem para ele: `imagem:praia`, `pasta:tamanho:>1gb`.
-
-| Escrevendo | Acha |
+| Digite | Para achar |
 |---|---|
-| `arquivo:`, `pasta:` | só um dos dois. Também `arquivos:`, `file:`, `files:`, `pastas:`, `folder:` e `folders:` |
-| `imagem:`, `foto:` | imagens. Também `pic:` e `picture:` |
-| `vídeo:`, `áudio:` | vídeos e sons. São as mesmas palavras em inglês |
-| `documento:` | documentos. Também `doc:` e `document:` |
-| `compactado:` | arquivos compactados. Também `zip:` e `compressed:` |
-| `programa:` | programas. Também `exe:` e `program:` |
-| `código:` | código. Também `code:` |
-| `tipo:"imagem jpg"` | o que a coluna Tipo mostra, em qualquer um dos dois idiomas. Também `type:` |
+| `dentro:c:\fotos` | o que está direto na pasta |
+| `abaixo:c:\fotos` | o que está em qualquer nível abaixo dela |
+| `contém:*.rs` | pastas que têm isso direto nelas |
+| `descendente:*.rs` | pastas que têm isso em qualquer nível |
+| `irmão:package.json` | o que tem isso ao lado |
+| `quantositens:>100` | pastas pela quantidade de itens |
+| `vazia:` | pastas vazias |
 
-## Tamanho e atributos
-
-Um tamanho pode vir com `>`, `>=`, `<`, `<=`, `=` ou `!=`, ser uma faixa (`1mb..5mb`, com um dos lados vazio se for o caso) ou uma lista em que basta um servir (`tamanho:0;>1gb`).
-
-| Escrevendo | Acha |
-|---|---|
-| `tamanho:>1gb` | pelo tamanho, em `b`, `kb`, `mb`, `gb` ou `tb`. Uma pasta tem o do que há dentro dela. Também `size:` |
-| `tamanho:grande` | as faixas do Explorer: `vazio`, `minúsculo` até 10 KB, `pequeno` até 100 KB, `médio` até 1 MB, `grande` até 16 MB, `enorme` até 128 MB e `gigantesco`. Em inglês, `empty`, `tiny`, `small`, `medium`, `large`, `huge` e `gigantic` |
-| `atributos:h` | pelas letras que o Explorer mostra: `r` somente leitura, `h` oculto, `s` do sistema, `a` a copiar, `c` comprimido, `e` criptografado, `l` link, `t` temporário, `o` offline, `i` fora da busca do Windows, `p` esparso ou sempre neste dispositivo, `u` só na nuvem quando não estiver em uso, `m` a baixar da nuvem, `v` e `x` do ReFS, `d` pasta e `n` nenhum. Também `atributo:`, `attrib:`, `attribs:`, `attr:`, `attribute:` e `attributes:` |
-| `atributos:rh`, `atributos:r!h`, `atributos:r;h` | as duas, uma sem a outra ou qualquer uma delas |
-| `atributos:oculto`, `atributos:0x22` | o mesmo por extenso, em português ou em inglês, ou com o número do Windows |
-
-## Datas
-
-Aceitam `>`, `<`, faixas e listas como o tamanho. A data de criação e a do último acesso são as do disco. A da última mudança é de quando o Snout viu o item ser criado, renomeado, movido ou alterado, e quem não mudou desde que o índice foi feito não tem nenhuma.
-
-| Escrevendo | Acha |
-|---|---|
-| `data:hoje` | pela data de modificação. Também `date:`, `dm:`, `datemodified:`, `modificado:` e `modificação:` |
-| `criação:ontem` | pela de criação. Também `criado:`, `created:`, `dc:` e `datecreated:` |
-| `acesso:>2024` | pela do último acesso. Também `acessado:`, `accessed:`, `da:` e `dateaccessed:` |
-| `mudou:1hora` | pela última mudança vista. Também `mudança:`, `changed:`, `rc:`, `recentchange:`, `recentlychanged:` e `daterecentlychanged:` |
-
-O que pode vir depois delas:
-
-| Escrevendo | Quer dizer |
-|---|---|
-| `data:2024`, `data:06/2024`, `data:15/06/2024`, `data:15/06` | um ano, um mês ou um dia, na ordem da região. Também `2024-06-15`, `20240615`, `junho/2024` e `jun2024` |
-| `data:2026-12-28T14:30`, `data:ontemT9` | uma hora, um minuto ou um segundo de um dia. Sem o dia, como em `data:9:00..10:30`, é o de hoje |
-| `data:hoje`, `data:ontem`, `data:segunda`, `data:dezembro` | o dia, o dia da semana ou o mês mais recente com esse nome |
-| `data:semana`, `data:estemês`, `data:thisyear` | a semana, o mês ou o ano em que se está |
-| `data:semanapassada`, `data:anopassado`, `data:prev2months` | os que vieram antes deste |
-| `data:mtd`, `data:ytd` | do começo do mês, ou do ano, até hoje |
-| `data:7dias`, `data:2semanas`, `data:3meses` | dias inteiros, contando com o de hoje |
-| `data:2horas`, `data:30min`, `data:45seg` | contando de agora para trás, e a lista se refaz conforme o tempo passa |
-| `data:last7days`, `data:últimas2horas`, `data:últimasemana` | também de agora para trás, até o segundo, como no Everything. Com `next` ou `próximas`, para a frente |
-| `mudou:desconhecida`, `mudou:!desconhecida` | os que não têm data e os que têm. Em inglês é `unknown` |
-
-## Lugar
-
-| Escrevendo | Acha |
-|---|---|
-| `dentro:c:\fotos` | o que está direto na pasta, sem o que há nas de dentro. Também `napasta:`, `semsubpastas:`, `pai:`, `parent:`, `parentfullpath:`, `infolder:` e `nosubfolders:` |
-| `abaixo:c:\fotos`, `abaixo:fotos` | tudo o que há abaixo da pasta, em qualquer nível. Sem o caminho, vale para toda pasta com esse nome inteiro. Também `ancestral:` e `ancestor:` |
-| `comprimento-do-caminho:>259` | quantas letras o caminho inteiro tem, com o nome. Os que passam de 259 são os que muitos programas não conseguem abrir. Também `full-path-len:`, `full-path-length:`, `path-and-name-len:`, `path-and-name-length:`, `path-name-len:` e `path-name-length:` |
-| `profundidade:1` | quantas pastas há acima do item: 0 é o próprio disco. Também `nivel:`, `depth:`, `parents:` e `parentcount:` |
-| `raiz:` | os discos. Também `root:` |
-
-## O que há em volta de um item
-
-Estas palavras olham os parentes de um item: os filhos e os descendentes de uma pasta, o pai e os ancestrais de qualquer coisa e os irmãos, que são o que está na mesma pasta. O termo ou o grupo que vem depois diz o que o parente precisa ser. Cabem quatro numa busca.
-
-| Escrevendo | Acha |
-|---|---|
-| `contém:*.rs` | as pastas que têm, direto nelas, algo que atenda ao termo ou ao grupo seguinte, como em `contém:<foto !*.tmp>`. Também `filho:`, `child:` e `childname:` |
-| `descendente:*.rs` | as que têm isso em qualquer nível. Também `descendant:` |
-| `irmão:package.json` | o que tem isso ao lado, na mesma pasta. O próprio item não conta. Também `sibling:` |
-| `pai:<tamanho:>1gb>` | o que está direto numa pasta que atenda ao grupo. Também `parent:<…>` e `dentro:<…>`. Sem o grupo, elas esperam o nome inteiro ou o caminho |
-| `ancestral:<data:hoje>` | o que está em qualquer nível abaixo de uma dessas. Também `ancestor:<…>` e `abaixo:<…>` |
-
-Grudada numa delas, outra palavra diz o que olhar no parente, com ou sem hífen: `pai-tamanho:>1gb`, `filho-data:hoje`, `irmão-arquivo:foto`, `pai-nome:foto`. É assim que valem as do Everything, como `parent-size:`, `child-dm:`, `child-file-size:`, `sibling-folder:`, `descendant-file:`, `ancestor-name:`, `parent-sibling:` e `ancestor-child:`.
-
-| Escrevendo | Acha |
-|---|---|
-| `quantositens:>100` | pastas pela quantidade de itens direto nelas. Também `itens:` e `childcount:` |
-| `quantosarquivos:0` | só pela de arquivos. Também `childfilecount:` |
-| `quantaspastas:>10` | só pela de pastas. Também `childfoldercount:` |
-| `quantosabaixo:>10000` | contando todos os níveis. Também `descendantcount:`. Só os arquivos com `arquivosabaixo:` ou `descendantfilecount:`, e só as pastas com `pastasabaixo:` ou `descendantfoldercount:` |
-| `quantosirmãos:0` | pela quantidade do que há ao lado, sem contar o próprio item. Também `siblingcount:`, e `arquivosirmãos:`, `siblingfilecount:`, `pastasirmãs:` e `siblingfoldercount:` |
-| `vazia:` | as pastas que não têm nada. Também `empty:` |
+Uma segunda palavra diz o que olhar: `pai-tamanho:>1gb`, `filho-data:hoje`.
 
 ## Repetidos
 
-Valem dentro do resto da busca, e só para arquivos: `repetidos: ext:jpg` compara só as fotos.
-
-| Escrevendo | Acha |
+| Digite | Para achar |
 |---|---|
-| `repetidos:` | os que têm outro com o mesmo nome e tamanho. Também `duplicados:` e `repeated:` |
-| `dupe:` | o mesmo, só pelo nome, como no Everything. Também `find-dupes:`, `duplicated:` e `duplicates:` |
-| `repetidos:tamanho;ext` | iguais em cada coisa da lista: `nome`, `parte` (o nome sem a extensão), `ext`, `tamanho`, `data`, `criação`, `acesso`, `atributos` e `pasta` (estão na mesma). Em inglês, `name`, `namepart`, `ext`, `size`, `dm`, `dc`, `da`, `attrib` e `path` |
-| `sizedupe:`, `namepartdupe:`, `dmdupe:`, `dcdupe:`, `dadupe:`, `attribdupe:`, `pathdupe:` | o mesmo com uma coisa só, como no Everything |
-| `únicos:tamanho` | os que não têm outro igual. Também `unique:`, que sem mais nada olha só o nome |
-| `distintos:tamanho` | um de cada, tirando as cópias. Também `distinct:`, do mesmo jeito |
-| `cópias:>2` | só os grupos com essa quantidade de iguais. Também `dupemin:3` e `dupemax:5` |
-| `cópia-em:d:\backup` | só os que têm um dos iguais nesta pasta ou abaixo dela. Também `dupefrom:` |
-| `porgrupo:1` | quantos aparecem de cada grupo. Também `dupecount:` |
+| `repetidos:` | arquivos com o mesmo nome e tamanho de outro |
+| `repetidos:tamanho;ext` | o mesmo, comparando o que você escolher |
+| `únicos:tamanho` | arquivos sem outro igual |
+| `distintos:tamanho` | um de cada |
+| `cópia-em:d:\backup` | arquivos com uma cópia nessa pasta |
 
-As três últimas mudam os `repetidos:` ou o `dupe:` que estiver na mesma busca, como em `repetidos:tamanho cópia-em:d:\backup`. Sozinhas, valem para os de mesmo nome e tamanho.
+Dá para comparar `nome`, `parte`, `ext`, `tamanho`, `data`, `criação`, `acesso`, `atributos` e `pasta`.
 
-## O que há dentro dos arquivos
+## Comparação exata
 
-Estas palavras não têm índice: cada arquivo que o resto da busca achou é aberto e lido na hora, então vale juntar com um tipo ou uma pasta. Pelo navegador elas não são respondidas.
-
-| Escrevendo | Acha |
+| Digite | Para diferenciar |
 |---|---|
-| `conteúdo:"nota fiscal"` | arquivos com este texto dentro. Também `content:` |
-| `utf8content:ação`, `ansicontent:ação` | o mesmo, lendo o arquivo sempre nesta codificação. Também `asciicontent:`, `utf16content:`, `unicodecontent:` e `utf16becontent:` |
-| `largura:>1920`, `altura:>1080` | imagens e vídeos pelo tamanho em pixels. Também `width:` e `height:` |
-| `dimensões:1920x1080` | as duas de uma vez, e `>` ou `<` comparam a área. Também `dimensions:` |
-| `profundidade-de-cor:32` | bits por pixel. Também `bitdepth:` |
-| `orientação:normal` | como a câmera estava, com a palavra que o Windows usa. Também `orientation:` |
-| `câmera:canon`, `fabricante:sony`, `lente:50mm` | com que a foto foi feita. Também `camera:`, `cameramodel:`, `cameramaker:` e `lens:` |
-| `iso:>800`, `abertura:2,8`, `exposição:1/125`, `distância-focal:35mm` | como ela foi feita. Também `aperture:`, `fnumber:`, `exposure:` e `focallength:` |
-| `tirada:2024` | quando ela foi feita, com os mesmos valores das outras datas. Também `datetaken:` e `dt:` |
-| `duração:>10min` | sons e vídeos, em `1h30min`, `2:30` ou segundos. Também `duration:` e `length:` |
-| `taxa-de-bits:>192kbps`, `amostragem:44100`, `canais:2`, `fps:60` | como foram gravados. Também `bitrate:`, `samplerate:`, `channels:`, `framerate:` e `quadros:` |
-| `artista:caetano`, `álbum:cinema`, `título:sampa` | músicas. Também `artist:`, `album:`, `title:`, `artista-do-álbum:` e `albumartist:` |
-| `compositor:jobim`, `gênero:samba`, `faixa:3`, `ano:1978` | o resto da etiqueta delas. Também `composer:`, `genre:`, `track:` e `year:` |
-| `diretor:varda` | vídeos. Também `director:` |
-| `autor:ana`, `assunto:contrato`, `empresa:padaria`, `categoria:fiscal` | documentos. Também `author:`, `subject:`, `company:` e `category:` |
-| `páginas:>100`, `palavras:<500`, `slides:>20` | documentos pelo tamanho do texto. Também `pages:` e `words:` |
-| `tag:praia`, `comentário:revisar`, `estrelas:5` | o que alguém anotou no arquivo. Também `tags:`, `keywords:`, `marcas:`, `comment:`, `rating:` |
-| `descrição:instalador`, `produto:snout`, `copyright:2024` | programas. Também `description:` e `product:` |
-| `versão:1.2`, `versão-do-produto:1.2` | a versão deles. Também `version:`, `fileversion:` e `productversion:` |
-| `crc32:cbf43926`, `md5:9e107d9d372bb6826bd81d3542a419d6` | o arquivo com esta soma. Também `crc:`, `sha1:` e `sha256:` |
-| `prop:System.Author:ana` | qualquer outra propriedade do Windows, pelo nome que aparece em "Mais colunas…". Também `propriedade:` e `property:` |
-| `prop:System.Author:*` | os que têm essa propriedade, seja qual for o valor. Vale também nas outras: `artista:*` |
+| `maiúsculas:Foto` | maiúsculas |
+| `acentos:avó` | acentos |
+| `palavra:rio` | palavras inteiras |
+| `começa:nota`, `termina:.txt` | o começo ou o fim do nome |
+| `exato:notas.txt` | o nome inteiro |
+| `caminho:fotos` | o caminho inteiro |
 
-Duas perguntam ao próprio Snout, e não ao arquivo:
+Com `sem` na frente, como em `semacentos:`, elas desligam a opção.
 
-| Escrevendo | Acha |
+## Todas as palavras
+
+Cada palavra tem um nome em português e outro em inglês. Os dois sempre valem, com ou sem acento e hífen.
+
+<details>
+<summary>Mostrar a lista completa</summary>
+
+| Significado | Palavras |
 |---|---|
-| `aberturas:>3` | o que foi aberto pelo Snout mais de três vezes. Também `runcount:` |
-| `aberto:hoje` | o que foi aberto por ele neste dia. Também `daterun:` e `dr:` |
+| extensão | `ext:`, `extensão:`, `extension:` |
+| qualquer nome de uma lista | `nomes:`, `lista:`, `filelist:` |
+| letras no nome | `comprimento:`, `len:`, `namelen:`, `namelength:`, `filenamelen:`, `filenamelength:` |
+| letras no caminho inteiro | `comprimento-do-caminho:`, `full-path-len:`, `full-path-length:`, `path-and-name-len:`, `path-and-name-length:`, `path-name-len:`, `path-name-length:` |
+| expressão regular | `regex:`, `expressão:` |
+| arquivos | `arquivo:`, `arquivos:`, `file:`, `files:` |
+| pastas | `pasta:`, `pastas:`, `folder:`, `folders:` |
+| imagens | `imagem:`, `foto:`, `pic:`, `picture:` |
+| vídeos | `vídeo:` |
+| sons | `áudio:` |
+| documentos | `documento:`, `doc:`, `document:` |
+| compactados | `compactado:`, `zip:`, `compressed:` |
+| programas | `programa:`, `exe:`, `program:` |
+| código | `código:`, `code:` |
+| texto da coluna Tipo | `tipo:`, `type:` |
+| tamanho | `tamanho:`, `size:` |
+| atributos | `atributos:`, `atributo:`, `attrib:`, `attribs:`, `attr:`, `attribute:`, `attributes:` |
+| data de modificação | `data:`, `date:`, `dm:`, `datemodified:`, `modificado:`, `modificação:` |
+| data de criação | `criação:`, `criado:`, `created:`, `dc:`, `datecreated:` |
+| último acesso | `acesso:`, `acessado:`, `accessed:`, `da:`, `dateaccessed:` |
+| última mudança | `mudou:`, `mudança:`, `changed:`, `rc:`, `recentchange:`, `recentlychanged:`, `daterecentlychanged:` |
+| só os primeiros | `máximo:`, `limite:`, `count:`, `maxcount:` |
+| direto nesta pasta | `dentro:`, `napasta:`, `semsubpastas:`, `pai:`, `parent:`, `parentfullpath:`, `infolder:`, `nosubfolders:` |
+| abaixo desta pasta | `abaixo:`, `ancestral:`, `ancestor:` |
+| pastas acima | `profundidade:`, `nível:`, `depth:`, `parents:`, `parentcount:` |
+| discos | `raiz:`, `root:` |
+| tem isso dentro | `contém:`, `filho:`, `child:` |
+| tem isso em qualquer nível | `descendente:`, `descendant:` |
+| tem isso ao lado | `irmão:`, `sibling:` |
+| itens dentro | `child-count:`, `quantositens:`, `itens:` |
+| arquivos dentro | `quantosarquivos:`, `childfilecount:` |
+| pastas dentro | `quantaspastas:`, `childfoldercount:` |
+| itens em qualquer nível | `quantosabaixo:`, `descendantcount:` |
+| arquivos em qualquer nível | `arquivosabaixo:`, `descendantfilecount:` |
+| pastas em qualquer nível | `pastasabaixo:`, `descendantfoldercount:` |
+| itens ao lado | `quantosirmãos:`, `siblingcount:` |
+| arquivos ao lado | `arquivosirmãos:`, `siblingfilecount:` |
+| pastas ao lado | `pastasirmãs:`, `siblingfoldercount:` |
+| pastas vazias | `vazia:`, `empty:` |
+| repetidos, por nome e tamanho | `repetidos:`, `duplicados:`, `repeated:` |
+| repetidos, só por nome | `dupe:`, `find-dupes:`, `duplicated:`, `duplicates:` |
+| sem outro igual | `únicos:`, `unique:` |
+| um de cada | `distintos:`, `distinct:` |
+| quantas cópias | `cópias:` |
+| pelo menos tantas cópias | `dupemin:` |
+| no máximo tantas cópias | `dupemax:` |
+| uma cópia nesta pasta | `cópia-em:`, `dupefrom:` |
+| quantos de cada grupo | `porgrupo:`, `dupecount:` |
+| diferencia maiúsculas | `maiúsculas:`, `case:`, `matchcase:` |
+| diferencia acentos | `acentos:`, `diacritics:`, `matchdiacritics:` |
+| diferencia tudo, menos maiúsculas de A a Z | `ascii:` |
+| palavras inteiras | `palavra:`, `ww:`, `wholeword:`, `wholewords:` |
+| começo de uma palavra | `prefixo:`, `prefix:` |
+| fim de uma palavra | `sufixo:`, `suffix:` |
+| começo do nome | `começa:`, `comecacom:`, `startwith:`, `startswith:` |
+| fim do nome | `termina:`, `terminacom:`, `endwith:`, `endswith:` |
+| nome inteiro | `exato:`, `nomeinteiro:`, `wfn:`, `wholefilename:`, `exact:` |
+| caminho inteiro | `caminho:`, `path:`, `matchpath:` |
+| texto de dentro | `conteúdo:`, `content:` |
+| texto em UTF-8 | `utf8content:` |
+| texto em UTF-16 | `utf16content:`, `unicodecontent:` |
+| texto em UTF-16 BE | `utf16becontent:` |
+| texto na codificação do Windows | `ansicontent:`, `asciicontent:` |
+| largura | `largura:`, `width:` |
+| altura | `altura:`, `height:` |
+| largura e altura | `dimensões:`, `dimensions:` |
+| bits por pixel | `profundidade-de-cor:`, `bitdepth:` |
+| orientação | `orientação:`, `orientation:` |
+| data da foto | `tirada:`, `datetaken:`, `dt:` |
+| câmera | `câmera:`, `cameramodel:` |
+| fabricante da câmera | `fabricante:`, `cameramaker:` |
+| lente | `lente:`, `lens:` |
+| ISO | `iso:` |
+| abertura | `abertura:`, `aperture:`, `fnumber:` |
+| exposição | `exposição:`, `exposure:` |
+| distância focal | `distância-focal:`, `focallength:` |
+| duração | `duração:`, `duration:`, `length:` |
+| taxa de bits | `taxa-de-bits:`, `bitrate:` |
+| amostragem | `amostragem:`, `samplerate:` |
+| canais | `canais:`, `channels:` |
+| quadros por segundo | `fps:`, `framerate:`, `quadros:` |
+| título | `título:`, `title:` |
+| artista | `artista:`, `artist:` |
+| artista do álbum | `artista-do-álbum:`, `albumartist:` |
+| álbum | `álbum:` |
+| compositor | `compositor:`, `composer:` |
+| gênero | `gênero:`, `genre:` |
+| faixa | `faixa:`, `track:` |
+| ano | `ano:`, `year:` |
+| diretor | `diretor:`, `director:` |
+| autor | `autor:`, `author:` |
+| assunto | `assunto:`, `subject:` |
+| categoria | `categoria:`, `category:` |
+| empresa | `empresa:`, `company:` |
+| páginas | `páginas:`, `pages:` |
+| palavras | `palavras:`, `words:` |
+| slides | `slides:` |
+| marcas | `tag:`, `tags:`, `keywords:`, `marcas:` |
+| comentário | `comentário:`, `comment:` |
+| estrelas | `estrelas:`, `rating:` |
+| descrição do programa | `descrição:`, `description:` |
+| produto | `produto:`, `product:` |
+| versão do arquivo | `versão:`, `version:`, `fileversion:` |
+| versão do produto | `versão-do-produto:`, `productversion:` |
+| copyright | `copyright:` |
+| soma CRC-32 | `crc32:`, `crc:` |
+| soma MD5 | `md5:` |
+| soma SHA-1 | `sha1:` |
+| soma SHA-256 | `sha256:` |
+| qualquer propriedade do Windows | `prop:`, `propriedade:`, `property:` |
+| vezes aberto pelo Snout | `aberturas:`, `runcount:` |
+| última vez aberto pelo Snout | `aberto:`, `daterun:`, `dr:` |
 
-Os [jeitos de comparar](#como-um-termo-é-comparado) valem nelas: `maiúsculas:conteúdo:Rio`, `palavra:artista:rio` e `regex:conteúdo:"^total: \d+"`. No conteúdo, o começo e o fim são os de cada linha. Nas somas eles não mudam nada.
 
-Elas se juntam com o resto da busca por espaços, também dentro de um grupo: `<contrato conteúdo:multa> ext:pdf`. O `|` e o `!` valem entre elas, como em `conteúdo:multa|conteúdo:juros` e `!artista:*`, e o tipo pode vir grudado: `imagem:<largura:>4000|altura:>4000>`. O que não tem resposta é um `|` entre um nome e uma delas, um `!` num grupo com os dois, uma delas depois de `contém:` ou de outro parentesco e uma delas junto de `repetidos:`, `máximo:` e das outras que olham a lista inteira, porque quem conta essa lista é o serviço, antes de os arquivos serem lidos. A janela diz isso em vez de mostrar uma lista errada.
-
-## Quantos aparecem
-
-| Escrevendo | Acha |
-|---|---|
-| `máximo:50` | só os primeiros da lista, na ordem em que ela está. Também `limite:`, `count:` e `maxcount:` |
-
-Com a lista ordenada por uma coluna de "Mais colunas…", que só é lida depois de a busca acabar, os 50 são os primeiros pelo nome.
+</details>

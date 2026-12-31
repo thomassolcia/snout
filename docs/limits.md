@@ -1,39 +1,30 @@
 # Known limits
 
-- On a disk without a change journal, a change can take 15 seconds to appear, and longer on a large, slow disk. In a network folder, a minute. With the window closed none of this is reread, and when it opens the list starts from the last reading.
-- An item renamed on a disk without a journal, or in a network folder, leaves the selection: without the journal there is no way to know it is the same one.
-- CDs and ISO images are left out. A ReFS disk is read folder by folder, like an exFAT one: it has a journal, but with file numbers of another size and without the MFT to tell whose they are.
-- Two folders on the same server show its name twice in the list.
-- The content search doesn't read text in pictures or in scanned PDFs. `content:` and the properties can't be mixed with a piece of the name in a `|` or in a group with `!`, and don't work after `child:` or together with `repeated:` and `count:`. When the disk changes, what changed is read again every 5 seconds or more, and a list sorted by a property is read all over again.
-- The open count goes by the path. An item that was moved, or renamed outside Snout, starts again from zero.
-- The columns from "More columns" always come after the others, in the order in which they were checked, and exporting them takes as long as it takes to open each file.
-- The folder pane shows up to 5,000 folders per level and doesn't keep up with the ones created while the level is open. It limits the search to one folder at a time, and has no right-click menu.
-- Empty files and hard links also count as duplicates, and folders never do.
-- With the list sorted by a column from "More columns", `count:50` keeps the first 50 by name, because the column is only read afterwards.
-- Of what Everything asks about the relatives of an item, what depends on things the index doesn't keep was left out, such as how many times one of them was opened (`child-run-count:`) and the folder's internal number (`parent-frn:`). So were the numbered lists (`child-file-list-0:`): `child:<filelist:"a|b">` does the same. A search looks at up to four relatives.
-- On Windows, whoever belongs to the administrators group sees, through the search, the names of the files of every account. The other accounts only see [what they can open](how-it-works.md#what-each-account-sees), but the size of a closed folder stays in the list and tells how much there is inside it. A folder whose permissions not even the system can look at is closed to those accounts, its owner included. The contents of the files are always protected by Windows itself.
-- The size of a file that is open and growing, such as a log, is only updated when the program closes it, because that is when the journal says so.
-- Regular expressions have no `\1`, `(?=`, `(?<=` or `\p{}`. A search takes up to 16 of them, counting the terms with `case:`, `wholeword:` and the like.
-- `ext:` only looks at what comes after the last dot. For `.tar.gz`, use `*.tar.gz`.
-- A very large list requested from the terminal while thousands of files are changing can come out with repeated or missing lines, if the index is rewritten in the middle of it.
-- In the terminal, `-sort` by a property and the property columns open the files one by one, and in a large list that takes a while.
-- A saved list doesn't take the columns from "More columns", nor the access date, because Everything's format has nowhere to put them.
-- The search from a browser has no HTTPS and no separate users, and a program on another device has to go through the password page before asking for the JSON. Everything's FTP and ETP servers were not made.
-- "Open with" works on one item at a time.
-- "Row, with the columns in the list", in "Copy other details", only takes a column from "More columns…" when it has already been read in all the chosen rows, which is the case for the ones that have been on screen. Copying half of it would make it look as if the file didn't have that information.
-- When renaming several items in a network folder, a name that already exists only turns up at the moment of the change, which then changes none of them, because asking the server at every letter would freeze the screen. The regular expressions on that screen can't look ahead or behind, name a group or repeat what a group found within the expression itself.
-- Copying a folder together with a file from inside it creates both at the destination: the complete folder and the loose file next to it. When moving, the file only goes with the folder.
-- "Copy to" and "Move to" don't work on a whole disk and come without a keyboard shortcut.
-- The shortcut to a file always goes to the desktop. To create one next to the file, there is Explorer's "Create shortcut", under "More Windows options".
-- An item renamed more than once while Snout is minimized leaves the selection.
-- The last access date is only updated in the index when the file changes or the disk is read again, and the last change starts out almost empty: it only exists for what changed after the index was made, or a little before.
-- With the status bar hidden, nothing says that there are folders left out of searches or a comparison setting turned on.
-- "Clear the search on close or minimize" clears the tab in front, and the others stay as they were.
-- The history can only be cleared all at once.
-- The sort order of the list isn't saved with the favorite. Their own order is changed with buttons or the keyboard, not by dragging, and a folder can't have another inside. To change the search of a favorite, you have to remove it and save another.
-- Up to 30 folders can be left out of searches, and they are remembered by their path: one that changes its name or place shows up again. The size shown for the folders that contain them doesn't change.
-- You can't take the only remaining disk out of the search. If it is the others that leave the computer afterwards, the list is empty, says why, and the disk that was left out can still come back. A disk that is left out and not plugged in doesn't appear on the disks screen: to put it back, you have to plug it in.
-- If another program takes the shortcut before Snout does, only the options screen says so.
-- Each command has only one shortcut among the ones you choose, with a single press, and it doesn't work while another Snout screen is open. The arrow keys, Tab, Esc and the keys for editing text don't change.
-- The installer isn't digitally signed. Anyone who downloads it from the internet will see the SmartScreen warning.
-- On a volume without a journal, the service turns on one of up to 32 MB. This case wasn't tested, because both disks here already had one.
+**Disks**
+
+- On Windows, FAT32, exFAT and network folders don't report changes. A new file can take 15 seconds to appear, or a minute on the network.
+- CDs and ISO images are not indexed.
+- A file that a program keeps open, such as a log, only gets its new size when it is closed.
+
+**Search**
+
+- `content:` doesn't read text in pictures or scanned PDFs.
+- `content:` and the properties can't be joined to part of a name with `|`.
+- Regular expressions have no backreferences and no lookaround.
+- Duplicates are compared by name and size, not by content.
+
+**Window**
+
+- Up to 30 favorites, 30 folders left out of the search and 5,000 items renamed at a time.
+- The web page has no HTTPS and no separate users.
+
+**Privacy**
+
+- The total size of a closed folder is visible to accounts that can't open it.
+
+**Windows**
+
+- Tested only on Windows 11.
+- The installer isn't signed, so Windows shows a warning when it comes from the internet.
+
+The Linux ones are on [its page](linux.md#limits).
