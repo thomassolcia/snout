@@ -44,7 +44,7 @@ The service starts reading the disks right away, and in a few seconds Snout is i
 
 The index, the search and the conversation with whoever is asking are the same code as on Windows, explained in [How it works](how-it-works.md). What changes is where the files come from.
 
-Linux has no single table like the one in NTFS, so the service opens folder after folder, with several readings at the same time. There is also no journal that survives turning the computer off. The system reports what changes on a whole disk, through a feature called `fanotify`, but only while someone is listening. So when the computer is turned on the service already answers with the old index, and meanwhile compares everything with the disk.
+Linux has no single table like the one in NTFS, so the service opens folder after folder, with several readings at the same time. There is also no journal that survives turning the computer off. The system reports what changes on a whole disk, through a feature called `fanotify`, but only while someone is listening. So when the computer is turned on the service already answers with the old index, and meanwhile compares everything with the disk. This same notice is what makes a new file show up at once in the open window. An ordinary account only gets what is in a folder it can open.
 
 As on Windows, a notice only says where to look, and what goes into the index is what the disk answers at that moment. On a FAT32 USB stick that isn't enough: to the stick, `photo` and `Photo` are the same name, and the notice brings the name the way someone typed it. On disks like that the service checks in the folder how the name is written.
 
@@ -194,11 +194,11 @@ On December 30, 2026, on Ubuntu 26.04 inside Windows (WSL 2, on a Ryzen 7 9800X3
 | Search, inside the service | 3 to 6 ms |
 | Search, from the command to the answer | 7 to 10 ms |
 | From a letter typed to the service's answer | 5 to 7 ms, or 1 to 4 with a few thousand items left |
-| A new file appearing in the list | about half a second, 1 s at most |
+| A new file appearing in the list | 2 ms, or up to 1 s on a disk that gives no notices |
 | The same search by name with `find` | 1.6 s |
 | Size of the programs | 1.7 MB for the service, 2.0 MB for `snout-cli` and 2.9 MB for the window |
 
-The two lines about typing and new files are from December 31, with 893,996 items on a disk made the same way, and don't include drawing the list. The version from the day before took 6 to 8 ms per letter, however many items were left. The immediate warning of a new file only exists on Windows so far: here the window still asks once a second.
+The line about typing is from December 31, with 893,996 items on a disk made the same way. The one about new files is from the same day, with 141 thousand items: the median of 36 files created and deleted, and none took more than 3.1 ms. Neither includes drawing the list. The version from the day before took 6 to 8 ms per letter, however many items were left. Before the immediate warning, the window only asked once a second, and a new file took half a second on average. With a program creating and deleting files nonstop and the window open, the service and the window went from 1.4 to 1.8% of a core to 3.7 to 5.0%. With the disk quiet it stayed at zero.
 
 During the full reading, the service and the system together reached 124 MB for a few seconds.
 
@@ -255,7 +255,7 @@ target/release/snout
 cargo test
 ```
 
-The main one is still the simulation: a fake disk changes in the middle of the reading and the comparisons, and at the end the index has to be equal to it. `SEEDS=1-5000 cargo test --release linux::` makes a long run. `snout-cli` is tested from the outside, on real files. The tests with the system's notices and with several accounts need an administrator, so they run separately:
+The main one is still the simulation: a fake disk changes in the middle of the reading and the comparisons, and at the end the index has to be equal to it. `SEEDS=1-5000 cargo test --release linux::` makes a long run. `snout-cli` is tested from the outside, on real files. The tests with the system's notices and with several accounts need an administrator, so they run separately, one at a time:
 
 ```bash
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=sudo cargo test --test linux -- --ignored

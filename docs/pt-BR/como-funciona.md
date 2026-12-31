@@ -29,7 +29,7 @@ Uma linha do diário nunca é aplicada pelo que ela diz: o motor pergunta ao NTF
 
 Os dois conversam por um pipe com nome. Quem guarda o resultado da busca é o serviço, e a janela pede só o pedaço da lista que está na tela. Por isso ela gasta a mesma coisa com dez ou com setecentos mil achados.
 
-Uma vez por segundo a janela pergunta o que mudou. Para um arquivo novo não depender disso, o serviço também espera pela próxima linha do diário de cada disco de dentro do computador. Se o nome que mudou pode estar na lista de alguma janela, ela é avisada por uma segunda conexão e pergunta na hora. Um programa que não para de gravar num arquivo da lista faria a busca recomeçar o tempo todo, então depois de alguns avisos seguidos a janela recebe no máximo quatro por segundo. Discos externos ficam de fora, e o Linux também.
+Uma vez por segundo a janela pergunta o que mudou. Para um arquivo novo não depender disso, o serviço também espera pela próxima linha do diário de cada disco de dentro do computador. Se o nome que mudou pode estar na lista de alguma janela, ela é avisada por uma segunda conexão e pergunta na hora. Um programa que não para de gravar num arquivo da lista faria a busca recomeçar o tempo todo, então depois de alguns avisos seguidos a janela recebe no máximo quatro por segundo. Discos externos ficam de fora no Windows. [No Linux](linux.md) quem conta é o aviso do próprio sistema, que vale também para eles.
 
 Ler um volume direto exige privilégio, e o serviço roda como SYSTEM. Isso pesou em algumas decisões:
 

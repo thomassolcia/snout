@@ -24,7 +24,7 @@ use crate::protocol::{
 };
 use crate::scan::Scanner;
 use crate::search::{Hits, Order};
-use crate::server::{Caller, DENIED, Engine, Gate, Hear, Place, Sight, Source, Turn};
+use crate::server::{Caller, DENIED, Engine, Gate, Hear, Place, Sight, Sound, Source, Turn};
 use crate::slash;
 use crate::slash::test::{ask, back, way, ways};
 use std::cmp::Ordering;
@@ -2750,9 +2750,14 @@ struct Ear(Arc<Heard>);
 
 impl Hear for Ear {
     /// Nothing can take a thread out of here, so it comes back from time to time with nothing.
-    fn hear(&mut self) -> io::Result<Vec<Change>> {
+    fn hear(&mut self) -> io::Result<Sound> {
         std::thread::sleep(Duration::from_millis(1));
-        Ok(std::mem::take(&mut *self.0.lock().unwrap()))
+        let changes = std::mem::take(&mut *self.0.lock().unwrap());
+        Ok(if changes.is_empty() {
+            Sound::Silence
+        } else {
+            Sound::Changes(changes)
+        })
     }
 }
 

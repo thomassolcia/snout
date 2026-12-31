@@ -6,7 +6,7 @@ use crate::index::VolumeInfo;
 use crate::journal::{Change, RELEVANT, changes};
 use crate::mft::{List, Record, Run, data_runs, listed_records};
 use crate::scan::Scanner;
-use crate::server::Hear;
+use crate::server::{Hear, Sound};
 use std::fs::File;
 use std::io;
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
@@ -362,7 +362,7 @@ impl Ear {
 }
 
 impl Hear for Ear {
-    fn hear(&mut self) -> io::Result<Vec<Change>> {
+    fn hear(&mut self) -> io::Result<Sound> {
         let mut out = [0u64; EARFUL / 8];
         loop {
             if !self.is_behind {
@@ -377,7 +377,7 @@ impl Hear for Ear {
             self.from = next;
             self.is_behind = next - from > EARFUL as i64 / 2;
             if !changes.is_empty() {
-                return Ok(changes);
+                return Ok(Sound::Changes(changes));
             }
         }
     }

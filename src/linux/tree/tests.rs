@@ -153,6 +153,45 @@ impl Service {
         })
     }
 
+    /// Whether the window of this account, searching for `text`, is warned of what happens to the disk. The warning comes on a second conversation, as in the real window.
+    fn is_warned(
+        &self,
+        who: Option<u32>,
+        text: &str,
+        patience: Duration,
+        change: impl FnOnce(&mut World),
+    ) -> bool {
+        let ((ask, asked), (tell, told)) = (channel(), channel());
+        let line = |to, from| Line {
+            to,
+            from,
+            left: Vec::new(),
+        };
+        let mut server = Counter {
+            line: line(tell, asked),
+            who,
+            fake: self.fake.clone(),
+        };
+        std::thread::scope(|s| {
+            self.open(who, |window| {
+                let search = Search {
+                    text: text.into(),
+                    ..Search::default()
+                };
+                let (list, _) = window.ask(Ask::Search(search), 0).unwrap();
+                s.spawn(move || self.engine.serve(&mut server).unwrap());
+                let mut listener = line(ask, told);
+                assert!(matches!(
+                    listener.talk(Ask::Listen, list),
+                    Some(Reply::Done)
+                ));
+                change(&mut self.fake.world());
+                self.settle();
+                listener.from.recv_timeout(patience).is_ok()
+            })
+        })
+    }
+
     /// Waits for the service to catch up with the disk.
     fn settle(&self) {
         self.engine.tick();
@@ -345,6 +384,55 @@ fn busy_world(seed: u64) -> World {
     }
     world.restless = [0, 20, 200][seed as usize % 3];
     world
+}
+
+/// The warning says that the name exists, so whoever can't look in the folder can't get it either.
+#[test]
+fn window_is_warned_only_of_what_it_can_show() {
+    let mut world = World::new(5);
+    world.restless = 0;
+    let shut = world.make(ROOT, "da ana", true);
+    let inner = world.make(shut, "dentro", true);
+    let open = world.make(ROOT, "de todos", true);
+    world.shut(shut, Some(1));
+    let service = Service::new(world);
+    service.settle();
+    let check = |text: &str, wanted: [bool; 3], change: &dyn Fn(&mut World)| {
+        for (who, wanted) in [None, Some(1), Some(2)].into_iter().zip(wanted) {
+            // On a busy computer the warning takes longer, and silence can't wait as much.
+            let patience = Duration::from_millis(if wanted { 10_000 } else { 100 });
+            let is_warned = service.is_warned(who, text, patience, change);
+            assert_eq!(is_warned, wanted, "{text}, account {who:?}");
+        }
+    };
+    let make = |folder: Key, name: &'static str| {
+        move |world: &mut World| {
+            world.make(folder, name, false);
+        }
+    };
+    check("praia", [true; 3], &make(open, "praia.jpg"));
+    check("praia", [false; 3], &make(open, "serra.jpg"));
+    let hers = [true, true, false];
+    check("praia", hers, &make(shut, "praia.jpg"));
+    check("praia", hers, &make(inner, "praia.jpg"));
+    // The folder and what is in it arrive together.
+    let both = |world: &mut World| {
+        let folder = world.make(open, "nova", true);
+        world.make(folder, "praia.jpg", false);
+    };
+    check("praia", [true; 3], &both);
+    let leave = |world: &mut World| {
+        let file = world.make(open, "praia.jpg", false);
+        world.notes.clear();
+        world.delete(file);
+    };
+    check("serra", [false; 3], &leave);
+    // What leaves a closed folder shows up in the open one.
+    let out = |world: &mut World| {
+        let file = world.make(inner, "praia.jpg", false);
+        world.rename(file, open, "praia ao sol.jpg", None);
+    };
+    check("praia", [true; 3], &out);
 }
 
 /// The disk is read on other threads, and no two runs are alike.

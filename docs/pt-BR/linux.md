@@ -44,7 +44,7 @@ O serviço já começa a ler os discos, e em alguns segundos o Snout está no me
 
 O índice, a busca e a conversa com quem pergunta são o mesmo código do Windows, explicado em [Como funciona](como-funciona.md). Muda de onde os arquivos vêm.
 
-O Linux não tem uma tabela única como a do NTFS, então o serviço abre pasta por pasta, com várias leituras ao mesmo tempo. Também não há um diário que sobreviva a desligar o computador. O sistema avisa o que muda num disco inteiro, por um recurso chamado `fanotify`, mas só enquanto alguém está ouvindo. Por isso, ao ligar, o serviço já responde com o índice antigo e enquanto isso compara tudo com o disco.
+O Linux não tem uma tabela única como a do NTFS, então o serviço abre pasta por pasta, com várias leituras ao mesmo tempo. Também não há um diário que sobreviva a desligar o computador. O sistema avisa o que muda num disco inteiro, por um recurso chamado `fanotify`, mas só enquanto alguém está ouvindo. Por isso, ao ligar, o serviço já responde com o índice antigo e enquanto isso compara tudo com o disco. É também esse aviso que faz um arquivo novo aparecer na hora na janela aberta. Uma conta comum só recebe o que é de pasta que ela pode abrir.
 
 Como no Windows, um aviso só diz para onde olhar, e o que vai para o índice é o que o disco responde na hora. Num pendrive em FAT32 isso não basta: para ele `foto` e `Foto` são o mesmo nome, e o aviso traz o nome como alguém o digitou. Nesses discos o serviço confere na pasta como o nome está escrito.
 
@@ -194,11 +194,11 @@ Em 30/12/2026, num Ubuntu 26.04 dentro do Windows (WSL 2, num Ryzen 7 9800X3D), 
 | Busca, dentro do serviço | 3 a 6 ms |
 | Busca, do comando até a resposta | 7 a 10 ms |
 | Da letra digitada até a resposta do serviço | 5 a 7 ms, ou 1 a 4 com poucos milhares de itens restando |
-| Arquivo novo aparecer na lista | cerca de meio segundo, 1 s no máximo |
+| Arquivo novo aparecer na lista | 2 ms, ou até 1 s num disco que não dá avisos |
 | A mesma busca pelo nome com o `find` | 1,6 s |
 | Tamanho dos programas | 1,7 MB o serviço, 2,0 MB o `snout-cli` e 2,9 MB a janela |
 
-As duas linhas sobre digitação e arquivo novo são de 31/12, com 893.996 itens num disco feito do mesmo jeito, e não contam o desenho da lista. A versão da véspera levava de 6 a 8 ms por letra, restassem quantos itens fossem. O aviso na hora de um arquivo novo por enquanto só existe no Windows: aqui a janela ainda pergunta de um em um segundo.
+A linha sobre digitação é de 31/12, com 893.996 itens num disco feito do mesmo jeito. A do arquivo novo é do mesmo dia, com 141 mil itens: a mediana de 36 arquivos criados e apagados, e nenhum passou de 3,1 ms. As duas não contam o desenho da lista. A versão da véspera levava de 6 a 8 ms por letra, restassem quantos itens fossem. Antes do aviso na hora, a janela só perguntava de um em um segundo, e o arquivo novo levava em média meio segundo. Com um programa criando e apagando arquivos sem parar e a janela aberta, o serviço e ela passaram de 1,4 a 1,8% de um núcleo para 3,7 a 5,0%. Com o disco quieto ficou em zero.
 
 Durante a leitura completa, serviço e sistema juntos chegaram a 124 MB por alguns segundos.
 
@@ -255,7 +255,7 @@ target/release/snout
 cargo test
 ```
 
-O principal continua sendo a simulação: um disco falso muda no meio da leitura e das comparações, e no fim o índice tem de ser igual a ele. `SEEDS=1-5000 cargo test --release linux::` faz uma varredura longa. O `snout-cli` é testado de fora, sobre arquivos de verdade. Os testes com os avisos do sistema e com várias contas precisam de administrador, e por isso rodam à parte:
+O principal continua sendo a simulação: um disco falso muda no meio da leitura e das comparações, e no fim o índice tem de ser igual a ele. `SEEDS=1-5000 cargo test --release linux::` faz uma varredura longa. O `snout-cli` é testado de fora, sobre arquivos de verdade. Os testes com os avisos do sistema e com várias contas precisam de administrador, e por isso rodam à parte, um de cada vez:
 
 ```bash
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=sudo cargo test --test linux -- --ignored

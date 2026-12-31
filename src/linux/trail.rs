@@ -18,6 +18,8 @@ use std::time::Instant;
 
 /// The name the system uses for the folder itself.
 const ITSELF: &[u8] = b".";
+/// How many names are kept for whoever is waiting for one. Past this it is a flood, and the window finds out on its own a second later.
+const MOST_TOLD: usize = 1000;
 /// How many times to look again for a folder that moves while it is being looked at.
 const TRIES: usize = 4;
 
@@ -151,6 +153,8 @@ pub struct Trail {
     wanted: Vec<u32>,
     /// What changed last. It only speaks of paths, and stays valid when the numbering changes.
     pub diary: Diary,
+    /// The names that changed since someone took them from here, each with its folder.
+    pub told: Vec<(u32, Vec<u8>)>,
 }
 
 pub fn join(folder: &[u8], name: &[u8]) -> Vec<u8> {
@@ -195,6 +199,7 @@ struct Batch<'a, D> {
     spelled: HashMap<u32, Option<HashSet<Vec<u8>>>>,
     is_auditing: bool,
     diary: &'a mut Diary,
+    told: &'a mut Vec<(u32, Vec<u8>)>,
     /// Whatever is found now changed at an unknown time, or came with a disk that has just been mounted. The catalog needs to know, and the diary does not.
     is_quiet: bool,
 }
@@ -240,6 +245,13 @@ impl<D: Disk> Batch<'_, D> {
         item
     }
 
+    /// Whoever has a window open may be waiting for this name.
+    fn tell(&mut self, folder: u32, name: &[u8]) {
+        if !self.is_quiet && self.told.len() < MOST_TOLD {
+            self.told.push((folder, name.to_vec()));
+        }
+    }
+
     /// Leaves a name the way the disk says it is. Returns who ended up with it.
     fn settle(
         &mut self,
@@ -249,6 +261,9 @@ impl<D: Disk> Batch<'_, D> {
         is_other: bool,
     ) -> Option<u32> {
         let old = self.catalog.child(folder, name);
+        if old.is_some() || now.is_some() {
+            self.tell(folder, name);
+        }
         let Some(fact) = now else {
             let old = old?;
             self.changed.insert(folder);
@@ -494,6 +509,8 @@ impl<D: Disk> Batch<'_, D> {
         };
         let after = self.catalog.path(new);
         self.diary.moved(&before, &after, fact.is_dir, self.now);
+        self.tell(from_folder, &from.name);
+        self.tell(to_folder, &to.name);
         self.changed.extend([from_folder, to_folder]);
         if self.changed.remove(&item) {
             self.changed.insert(new);
@@ -727,6 +744,7 @@ impl Trail {
             changed: HashSet::new(),
             todo: &mut self.todo,
             diary: &mut self.diary,
+            told: &mut self.told,
             is_quiet: false,
             doubtful: &mut self.doubtful,
             wanted: &mut self.wanted,

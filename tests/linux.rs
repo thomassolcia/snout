@@ -15,7 +15,9 @@ use snout::linux::tree::{Mail, System, Tree};
 use snout::linux::walk::Walk;
 use snout::listing::Listing;
 use snout::pipe::{Listener, connect};
-use snout::protocol::{Alter, MAX_ROWS, Search, Standing};
+use snout::protocol::{
+    Alter, Ask, MAX_REPLY, MAX_ROWS, Reply, Request, Search, Standing, read_message, write_message,
+};
 use snout::saved::Lent;
 use snout::seek::seek;
 use snout::server::Engine;
@@ -29,7 +31,8 @@ use std::os::unix::fs::{PermissionsExt, chown, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::Arc;
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_snout-cli");
@@ -308,6 +311,22 @@ impl Drop for Place {
     }
 }
 
+/// The real service reads the whole computer: it would hold the disk another test takes out, and fill the list of changes another test looks at. That is why each one has its turn, in a process of its own that takes the service away when it ends. Returns whether this is that process.
+fn is_alone(test: &str) -> bool {
+    const ALONE: &str = "SNOUT_TEST_ALONE";
+    static TURN: Mutex<()> = Mutex::new(());
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let done = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "--nocapture", test])
+        .env(ALONE, "1")
+        .status();
+    assert!(done.unwrap().success(), "{test}");
+    false
+}
+
 fn wait_for(socket: &str) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while connect(socket).is_err() {
@@ -578,6 +597,9 @@ fn terminal_searches_inside_the_files() {
 #[test]
 #[ignore = "needs an administrator"]
 fn real_service_follows_the_disk() {
+    if !is_alone("real_service_follows_the_disk") {
+        return;
+    }
     let place = Place::new("servico");
     fs::create_dir_all(place.at("antes/dentro")).unwrap();
     fs::write(place.at("antes/dentro/1.txt"), "um").unwrap();
@@ -658,9 +680,112 @@ impl Drop for Image {
 }
 
 /// Taking out and putting back a real disk, and the computer's root, with the real service.
+/// A list on screen with this search, which passes on each warning that something may have changed in it. The first one only says that it is listening.
+fn listen(socket: &str, text: &str, mut warned: impl FnMut()) {
+    let talk = |stream: &mut snout::pipe::Stream, ask: Ask, list: u64| {
+        let request = Request {
+            ask,
+            list,
+            first: 0,
+            count: 10,
+        };
+        write_message(stream, &request.encode()).unwrap();
+        Reply::decode(&read_message(stream, MAX_REPLY).unwrap().unwrap()).unwrap()
+    };
+    let (mut window, mut ear) = (connect(socket).unwrap(), connect(socket).unwrap());
+    let search = Search {
+        text: text.into(),
+        ..Search::default()
+    };
+    let Reply::Results(found) = talk(&mut window, Ask::Search(search), 0) else {
+        panic!("expected results");
+    };
+    assert_eq!(talk(&mut ear, Ask::Listen, found.list), Reply::Done);
+    warned();
+    while let Ok(Some(_)) = read_message(&mut ear, MAX_REPLY) {
+        warned();
+        let again = talk(&mut window, Ask::Refresh(Default::default()), found.list);
+        assert!(
+            matches!(again, Reply::Results(_) | Reply::Same),
+            "{again:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs an administrator"]
+fn window_shows_a_new_file_at_once() {
+    if !is_alone("window_shows_a_new_file_at_once") {
+        return;
+    }
+    let place = Place::new("aviso");
+    let (open, shut) = (place.at("aberta"), place.at("fechada"));
+    for (folder, mode) in [(&open, 0o755), (&shut, 0o700)] {
+        fs::create_dir(folder).unwrap();
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let (own, socket) = (place.own.clone(), place.socket());
+    std::thread::spawn(move || service::attend(&own, &socket).unwrap());
+    wait_for(&place.socket());
+    place.agree("first read");
+
+    let window = client::Client::start(place.socket(), || ());
+    let search = |text: &str| Search {
+        text: text.into(),
+        ..Search::default()
+    };
+    window.search(search("snout-aviso"));
+    let took = |total: u32| {
+        let began = Instant::now();
+        while window.view().total != total {
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "{total} never came"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        began.elapsed()
+    };
+    let mut times = Vec::new();
+    for at in 1..=6 {
+        std::thread::sleep(Duration::from_millis(330));
+        fs::write(shut.join(format!("snout-aviso-{at}.txt")), "").unwrap();
+        times.push(took(at));
+    }
+    for at in (0..6).rev() {
+        std::thread::sleep(Duration::from_millis(330));
+        fs::remove_file(shut.join(format!("snout-aviso-{}.txt", at + 1))).unwrap();
+        times.push(took(at));
+    }
+    println!("{times:?}");
+    times.sort();
+    // Asking once a second, as before, takes half a second on average.
+    assert!(times[8] < Duration::from_millis(150), "{times:?}");
+
+    // Another account, with its own list on screen.
+    let ((tell, told), socket) = (channel(), place.socket());
+    let other = Some((61_002, vec![61_002]));
+    std::thread::spawn(move || {
+        acting_as(other, move || {
+            listen(&socket, "praia", || tell.send(()).unwrap())
+        })
+    });
+    let is_warned = |patience| told.recv_timeout(Duration::from_millis(patience)).is_ok();
+    assert!(is_warned(10_000), "it is not listening");
+    fs::write(shut.join("praia.txt"), "").unwrap();
+    assert!(!is_warned(700), "it was told of a file it can't see");
+    fs::write(open.join("praia.txt"), "").unwrap();
+    assert!(is_warned(10_000), "it was not told");
+    fs::remove_file(shut.join("praia.txt")).unwrap();
+    assert!(!is_warned(700), "it was told of a file it couldn't see");
+}
+
 #[test]
 #[ignore = "needs an administrator"]
 fn real_disk_leaves_and_returns() {
+    if !is_alone("real_disk_leaves_and_returns") {
+        return;
+    }
     let place = Place::new("discos");
     let (file, point) = (place.own.join("disco.img"), place.at("disco"));
     let disk = Image::mount(&file, &point);
@@ -714,7 +839,10 @@ fn real_disk_leaves_and_returns() {
 
     client::alter(&pipe, Alter::TakeIn(this)).unwrap();
     until("the disk comes back", &|| find(&inside).len() == 4);
-    assert_eq!(standing(this), Some((Standing::Ready, true)));
+    // The files show up a little before the reading is over.
+    until("it is ready", &|| {
+        standing(this) == Some((Standing::Ready, true))
+    });
     fs::remove_file(point.join("snout-novo.txt")).unwrap();
     until("its notices too", &|| find(&inside).len() == 3);
 
@@ -786,6 +914,9 @@ fn allow(folder: &Path, user: u32, can: u16, group: u16, others: u16) {
 #[test]
 #[ignore = "needs an administrator"]
 fn each_account_only_finds_what_it_can_open() {
+    if !is_alone("each_account_only_finds_what_it_can_open") {
+        return;
+    }
     const ANA: u32 = 61_001;
     const BIA: u32 = 61_002;
     const FAMILY: u32 = 61_500;
@@ -907,6 +1038,9 @@ impl Drop for Server {
 #[test]
 #[ignore = "needs an administrator"]
 fn browser_only_shows_closed_folders_to_their_owner() {
+    if !is_alone("browser_only_shows_closed_folders_to_their_owner") {
+        return;
+    }
     const ANA: u32 = 61_001;
     const BIA: u32 = 61_002;
     let place = Place::new("navegador");

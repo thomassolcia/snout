@@ -151,7 +151,7 @@ impl Catalog {
     }
 
     /// The folder with this record on this disk.
-    pub(crate) fn folder_on(&self, (disk, record): (u32, u32)) -> Option<u32> {
+    pub(crate) fn folder_on(&self, disk: u32, record: u32) -> Option<u32> {
         let is_it = |info: &VolumeInfo| info.sharing().is_none() && info.serial as u32 == disk;
         let volume = self.volumes.iter().position(is_it)?;
         self.folder(volume as u8, record)

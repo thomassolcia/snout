@@ -15,13 +15,28 @@ use std::time::{Duration, Instant};
 const BURST: f32 = 5.0;
 const PACE: Duration = Duration::from_millis(250);
 
-/// Where something changed: the disk and the record of the folder in it.
-pub type Spot = (u32, u32);
+/// The folder in which something changed.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Spot {
+    /// The number of the disk, and the record of the folder in it.
+    Record(u32, u32),
+    /// Which catalog it is, and the folder in it.
+    Folder(u64, u32),
+}
+
+/// What whoever waits for a disk comes back with.
+pub enum Sound {
+    Changes(Vec<Change>),
+    /// Something changed, and only [`super::Source::follow`] can say what.
+    Stir,
+    /// Nothing so far. It gives whoever is waiting a chance to stop.
+    Silence,
+}
 
 /// Whoever waits for what changes on one disk.
 pub trait Hear: Send {
     /// Comes back when something changes.
-    fn hear(&mut self) -> io::Result<Vec<Change>>;
+    fn hear(&mut self) -> io::Result<Sound>;
 }
 
 /// One for each conversation with a window.
@@ -98,7 +113,7 @@ impl Bell {
         }
     }
 
-    fn ring(&self, disk: u32, changes: &[Change]) {
+    fn ring(&self, told: &[(Spot, &[u8])]) {
         let mut cord = self.cord.lock().unwrap();
         // The warning may still turn out to be about what this account can't see, and then this one has to be there to take its place.
         let is_pending = cord.is_fenced && (cord.is_checking || cord.due.is_some());
@@ -108,13 +123,13 @@ impl Bell {
         let Some(query) = &cord.query else {
             return;
         };
-        if !query.could_have(changes.iter().map(|change| &change.name[..])) {
+        if !query.could_have(told.iter().map(|(_, name)| *name)) {
             return;
         }
         let mut doubts = Vec::new();
         if cord.is_fenced {
-            let is_it = |c: &&Change| query.could_have(std::iter::once(&c.name[..]));
-            doubts.extend(changes.iter().filter(is_it).map(|c| (disk, c.parent)));
+            let is_it = |(_, name): &&(Spot, &[u8])| query.could_have(std::iter::once(*name));
+            doubts.extend(told.iter().filter(is_it).map(|(spot, _)| *spot));
             doubts.append(&mut cord.doubts);
             doubts.sort_unstable();
             doubts.dedup();
@@ -223,9 +238,16 @@ impl Bells {
         self.heard.load(Ordering::Relaxed) > 0
     }
 
-    pub fn ring(&self, disk: u32, changes: &[Change]) {
+    pub fn ring(&self, told: &[(Spot, &[u8])]) {
         let all = self.all.lock().unwrap();
-        all.iter().for_each(|bell| bell.ring(disk, changes));
+        all.iter().for_each(|bell| bell.ring(told));
+    }
+
+    /// The same, with the lines of the journal of a disk.
+    pub fn tell(&self, disk: u32, changes: &[Change]) {
+        let told = changes.iter();
+        let told = told.map(|c| (Spot::Record(disk, c.parent), &c.name[..]));
+        self.ring(&told.collect::<Vec<_>>());
     }
 }
 
@@ -244,6 +266,11 @@ mod tests {
             is_dir: false,
             name: name.into(),
         }
+    }
+
+    fn spots(parents: &[u32]) -> Vec<Spot> {
+        let spot = |parent: &u32| Spot::Record(3, *parent);
+        parents.iter().map(spot).collect()
     }
 
     fn is_due(bell: &Bell) -> bool {
@@ -266,12 +293,12 @@ mod tests {
         let photo = bell(&bells, 1, "foto ext:jpg");
         let other = bell(&bells, 2, "relatorio");
         let place = bell(&bells, 3, &way("c:\\"));
-        bells.ring(0, &[change("nada.txt"), change("Foto da praia.JPG")]);
+        bells.tell(0, &[change("nada.txt"), change("Foto da praia.JPG")]);
         assert!(is_due(&photo) && photo.wait().is_some());
         assert!(!is_due(&other));
         // The name alone does not say in which folder it is, and it may well be there.
         assert!(is_due(&place));
-        bells.ring(0, &[change("foto.png")]);
+        bells.tell(0, &[change("foto.png")]);
         assert!(!is_due(&photo));
     }
 
@@ -279,7 +306,7 @@ mod tests {
     fn next_warning_waits_for_the_window_to_ask() {
         let bells = Bells::default();
         let bell = bell(&bells, 1, "foto");
-        let ring = || bells.ring(0, &[change("foto.jpg")]);
+        let ring = || bells.tell(0, &[change("foto.jpg")]);
         ring();
         assert!(bell.wait().is_some());
         ring();
@@ -306,12 +333,12 @@ mod tests {
                 at(42, "Foto"),
                 at(40, "foto"),
             ];
-            bells.ring(3, &changes);
+            bells.tell(3, &changes);
         };
         // As many as there may be, those it can't know about don't take the place of the others.
         for _ in 0..BURST as usize * 3 {
             ring();
-            assert_eq!(bell.wait(), Some(vec![(3, 40), (3, 42)]));
+            assert_eq!(bell.wait(), Some(spots(&[40, 42])));
             bell.take_back();
         }
         ring();
@@ -331,19 +358,19 @@ mod tests {
                 parent,
                 ..change("foto.jpg")
             };
-            bells.ring(3, &[change]);
+            bells.tell(3, &[change]);
         };
         // One more before anyone has even started checking.
         ring(40);
         ring(39);
-        assert_eq!(bell.wait(), Some(vec![(3, 39), (3, 40)]));
+        assert_eq!(bell.wait(), Some(spots(&[39, 40])));
         ring(41);
         ring(42);
         ring(41);
         assert!(!is_due(&bell));
         bell.take_back();
         assert!(is_due(&bell));
-        assert_eq!(bell.wait(), Some(vec![(3, 41), (3, 42)]));
+        assert_eq!(bell.wait(), Some(spots(&[41, 42])));
         bell.take_back();
         assert!(!is_due(&bell));
         // The window asked in the meantime, and already has what happened before that.
@@ -363,12 +390,12 @@ mod tests {
         let mut count = 0;
         for _ in 0..50 {
             bell.arm();
-            bells.ring(0, &[change("app.log")]);
+            bells.tell(0, &[change("app.log")]);
             count += (is_due(&bell) && bell.wait().is_some()) as usize;
         }
         assert_eq!(count, BURST as usize);
         bell.cord.lock().unwrap().counted -= PACE * 2;
-        bells.ring(0, &[change("app.log")]);
+        bells.tell(0, &[change("app.log")]);
         assert!(is_due(&bell));
     }
 
@@ -380,7 +407,7 @@ mod tests {
         for second in 0..60 {
             for line in 0..2 {
                 bell.arm();
-                bells.ring(0, &[change("foto.jpg")]);
+                bells.tell(0, &[change("foto.jpg")]);
                 assert!(is_due(&bell), "second {second}, line {line}");
                 assert!(bell.wait().is_some());
             }
@@ -396,7 +423,7 @@ mod tests {
         let rest = Duration::from_millis(60);
         let start = Instant::now();
         bell.show(2, None, start + rest);
-        bells.ring(0, &[change("foto.jpg")]);
+        bells.tell(0, &[change("foto.jpg")]);
         assert!(bell.wait().is_some());
         assert!(start.elapsed() >= rest);
     }

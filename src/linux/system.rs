@@ -8,6 +8,7 @@ use super::tree::{Mail, System};
 use super::walk::Walk;
 use crate::catalog::Fact;
 use crate::listing::Listing;
+use crate::server::Hear;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io;
@@ -168,6 +169,10 @@ impl System for Linux {
             let mut reader = Reader::new(mounts.clone());
             move |path: &[u8]| reader.list(path)
         })
+    }
+
+    fn ear(&self) -> Option<Box<dyn Hear>> {
+        Some(Box::new(self.watch.ear().ok()?))
     }
 
     fn let_go(&mut self) {
