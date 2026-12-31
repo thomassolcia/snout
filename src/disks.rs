@@ -2,7 +2,7 @@
 //!
 //! An NTFS disk is read through the MFT and followed through the change journal. The others, such as a USB stick in FAT32 or a hard disk in exFAT, have neither of the two: they are read folder by folder, and again from time to time while there is a window open.
 //!
-//! No disk stays open between one query and another. An external hard disk usually presents itself as a fixed disk, and with it open all the time Windows would not let it be removed safely.
+//! No external disk stays open between one query and another. It usually presents itself as a fixed disk, and with it open all the time Windows would not let it be removed safely. The ones inside the computer are open while there is some window, waiting for the next change.
 
 use crate::build::Builder;
 use crate::catalog::{Catalog, Fresh};
@@ -12,8 +12,8 @@ use crate::journal::Change;
 use crate::listing::Listing;
 use crate::pipe::wide;
 use crate::protocol::{Alter, DiskInfo, Standing};
-use crate::server::{Reading, Source, Turn};
-use crate::volume::{Volume, index_volumes};
+use crate::server::{Hear, Reading, Source, Turn};
+use crate::volume::{Ear, Volume, index_volumes, is_built_in};
 use std::fs::File;
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
@@ -58,6 +58,8 @@ struct Disk {
     /// The number the disk gets when it is formatted. NTFS uses a larger one, and this is its lower half.
     serial: u32,
     way: Way,
+    /// It never leaves the computer, so it can stay open.
+    is_built_in: bool,
 }
 
 impl Disk {
@@ -79,6 +81,10 @@ impl Disk {
         self.letter as u32 == info.letter
             && self.serial == info.serial as u32
             && has_journal == (self.way == Way::Journal)
+    }
+
+    fn can_be_heard(&self) -> bool {
+        self.way == Way::Journal && self.is_built_in
     }
 
     fn free(self) -> Option<u64> {
@@ -226,6 +232,7 @@ fn look(letters: u32, before: &[Disk]) -> Vec<Disk> {
                 letter,
                 serial,
                 way,
+                is_built_in: known.map_or_else(|| is_built_in(letter), |old| old.is_built_in),
             })
         })
         .collect()
@@ -533,6 +540,19 @@ impl Source for Disks {
         }
     }
 
+    fn can_hear(&self) -> bool {
+        self.here.iter().any(Disk::can_be_heard)
+    }
+
+    fn ears(&self, heard: &[u32]) -> Vec<(u32, Box<dyn Hear>)> {
+        let here = self.here.iter().filter(|disk| disk.can_be_heard());
+        let new = here.filter(|disk| !heard.contains(&disk.serial));
+        // One that does not open now is tried again on the next round.
+        let open = new.filter_map(|disk| Some((disk.serial, Ear::open(disk.letter).ok()?)));
+        open.map(|(serial, ear)| (serial, Box::new(ear) as Box<dyn Hear>))
+            .collect()
+    }
+
     fn disks(&self, catalog: Option<&Catalog>) -> Vec<DiskInfo> {
         let has = |disk: &Disk| {
             let volumes = catalog.map_or(&[][..], Catalog::volumes);
@@ -663,6 +683,7 @@ mod tests {
             letter: '?',
             serial: !disk.serial,
             way: Way::Walk,
+            is_built_in: false,
         };
         let state = |disks: &Disks, catalog| {
             let all = disks.disks(Some(catalog));
@@ -763,9 +784,29 @@ mod tests {
         let disk = here.iter().find(|disk| disk.letter == letter).unwrap();
         assert_eq!(look_at(letter).unwrap().1, "NTFS");
         assert_eq!(disk.way, Way::Journal);
+        assert!(disk.is_built_in && disk.can_be_heard());
+        assert!(!is_built_in('?'));
         assert!(disk.free().unwrap() > 0);
         assert!(here.is_sorted_by_key(|disk| disk.letter));
         assert_eq!(look(0, &here), []);
+    }
+
+    /// One that can be unplugged must not stay open, even when it has a journal to hear.
+    #[test]
+    fn only_a_built_in_disk_with_a_journal_is_heard() {
+        for (way, is_built_in, wanted) in [
+            (Way::Journal, true, true),
+            (Way::Journal, false, false),
+            (Way::Walk, true, false),
+        ] {
+            let disk = Disk {
+                letter: 'E',
+                serial: 1,
+                way,
+                is_built_in,
+            };
+            assert_eq!(disk.can_be_heard(), wanted);
+        }
     }
 
     #[test]
@@ -774,6 +815,7 @@ mod tests {
             letter: 'E',
             serial: 0x1234_5678,
             way: Way::Walk,
+            is_built_in: false,
         };
         assert!(disk.is(&disk.info()));
         // Another USB stick at the same letter, or the same one at another.

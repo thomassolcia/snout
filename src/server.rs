@@ -2,8 +2,11 @@
 //!
 //! Where the items come from is a detail of [`Source`]. In the service they are the real disks; in the tests, the simulated ones.
 
+mod bell;
 mod kept;
 
+pub use self::bell::Hear;
+use self::bell::{Bell, Bells};
 use self::kept::{Draft, Kept};
 use crate::attributes::KEPT;
 use crate::build::hash;
@@ -26,6 +29,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 /// Above this the changes in memory weigh more than the cost of writing a new index.
@@ -39,8 +43,8 @@ const BUSY_TICK: Duration = Duration::from_secs(1);
 const IDLE_TICK: Duration = Duration::from_secs(15);
 /// Rest after a full scan that failed.
 const SCAN_REST: Duration = Duration::from_secs(10);
-/// Windows served at the same time.
-const MAX_CLIENTS: usize = 32;
+/// Connections served at the same time. Each window has two: one to ask and one to be warned.
+const MAX_CLIENTS: usize = 64;
 /// How often a search like `data:last2hours`, which changes with the clock, is run again.
 const CLOCK_REST: Duration = Duration::from_secs(10);
 /// A search is only run again on its own after this multiple of the time it cost has passed.
@@ -86,6 +90,16 @@ pub trait Source: Send {
     /// What changed last on all disks.
     fn latest(&mut self, catalog: &Catalog) -> Latest {
         Latest::read(catalog, |volume, read| self.recent(volume, read))
+    }
+
+    /// Whether [`Source::ears`] is worth anything here.
+    fn can_hear(&self) -> bool {
+        false
+    }
+
+    /// Whoever waits for the changes of each disk, by its number, besides the ones someone already hears. They only bring the warning forward: what changed still comes in through [`Source::follow`].
+    fn ears(&self, _heard: &[u32]) -> Vec<(u32, Box<dyn Hear>)> {
+        Vec::new()
     }
 
     /// The service is going to stop.
@@ -204,6 +218,7 @@ pub struct Engine<S> {
     has_leftover: AtomicBool,
     /// There is a network folder list coming in. Only one fits at a time, because it stays whole in memory.
     receiving: Arc<AtomicBool>,
+    bells: Arc<Bells>,
     log: fn(&str),
 }
 
@@ -321,6 +336,7 @@ impl<S: Source> Engine<S> {
             wake: Condvar::new(),
             has_leftover: AtomicBool::new(false),
             receiving: Arc::default(),
+            bells: Arc::default(),
             log,
         }
     }
@@ -434,8 +450,10 @@ impl<S: Source> Engine<S> {
 
     /// Does the maintenance until someone calls [`Engine::stop`].
     pub fn run(&self) {
+        let mut ears = Vec::new();
         while !self.stopping.load(Ordering::Acquire) {
             self.tick();
+            self.hear(&mut ears);
             // Following the journal also leaves reserved space behind, and with no window there is no search to remember to give it back.
             let is_idle = self.clients.load(Ordering::Relaxed) == 0;
             if is_idle {
@@ -453,6 +471,7 @@ impl<S: Source> Engine<S> {
                 .unwrap();
             *hurry = false;
         }
+        hush(&mut ears);
         // What changed since the last write would come back through the journal, but writing now makes the next start faster.
         let mut state = self.lock();
         if state.catalog.as_ref().is_some_and(|c| c.pending() > 0) {
@@ -463,6 +482,60 @@ impl<S: Source> Engine<S> {
         }
     }
 
+    /// Keeps each disk with someone hearing it while there is a window to warn.
+    fn hear(&self, ears: &mut Vec<(u32, JoinHandle<()>)>) {
+        if !self.bells.are_heard() {
+            return hush(ears);
+        }
+        ears.retain(|(_, thread)| !thread.is_finished());
+        let heard: Vec<u32> = ears.iter().map(|(disk, _)| *disk).collect();
+        let new = self
+            .lock()
+            .source
+            .as_ref()
+            .map(|source| source.ears(&heard));
+        for (disk, mut ear) in new.into_iter().flatten() {
+            let bells = self.bells.clone();
+            let hear = move || {
+                while let Ok(changes) = ear.hear() {
+                    if !bells.are_heard() {
+                        break;
+                    }
+                    bells.ring(&changes);
+                }
+            };
+            let thread = std::thread::Builder::new()
+                .stack_size(128 << 10)
+                .spawn(hear);
+            ears.extend(thread.ok().map(|thread| (disk, thread)));
+        }
+    }
+
+    /// Warns a window until it closes.
+    fn warn(&self, stream: &mut impl Caller, list: u64) -> io::Result<()> {
+        if self
+            .lock()
+            .source
+            .as_ref()
+            .is_some_and(|source| !source.can_hear())
+        {
+            return write_message(stream, &Reply::Gone.encode());
+        }
+        let Some(bell) = self.bells.listen(stream.owner(), list) else {
+            return write_message(stream, &Reply::Busy.encode());
+        };
+        self.hurry();
+        let mut result = Ok(());
+        while result.is_ok() {
+            result = write_message(stream, &Reply::Done.encode());
+            if !bell.wait() {
+                break;
+            }
+        }
+        self.bells.leave(&bell);
+        result
+    }
+
     /// A big search is split among all cores, and each piece leaves reserved space behind.
     fn give_back(&self) {
         if self.has_leftover.swap(false, Ordering::Relaxed) {
@@ -470,7 +543,7 @@ impl<S: Source> Engine<S> {
         }
     }
 
-    fn hurry(&self) {
+    pub(crate) fn hurry(&self) {
         *self.hurry.lock().unwrap() = true;
         self.wake.notify_all();
     }
@@ -502,7 +575,10 @@ impl<S: Source> Engine<S> {
     }
 
     fn converse(&self, stream: &mut impl Caller) -> io::Result<()> {
-        let mut session = Session::default();
+        let mut session = Session {
+            bell: self.bells.add(),
+            ..Session::default()
+        };
         let mut is_known = false;
         let result = loop {
             let raw = match read_message(stream, MAX_REQUEST) {
@@ -517,7 +593,11 @@ impl<S: Source> Engine<S> {
             if !is_known {
                 session.owner = stream.owner();
                 session.gate = stream.gate();
+                session.bell.belongs_to(session.owner);
                 is_known = true;
+            }
+            if request.ask == Ask::Listen {
+                break self.warn(stream, request.list);
             }
             let reply = match &request.ask {
                 Ask::Latest { words, without } => self.news(stream, words, without, request.count),
@@ -532,6 +612,7 @@ impl<S: Source> Engine<S> {
         };
         session.found = None;
         session.choose(self, Selection::default());
+        self.bells.remove(&session.bell);
         result
     }
 
@@ -916,6 +997,7 @@ struct Session {
     draft: Draft,
     /// Whether this window counts in `Engine::choosing`.
     is_choosing: bool,
+    bell: Arc<Bell>,
 }
 
 impl Session {
@@ -1000,6 +1082,7 @@ impl Session {
         let count = request.count.min(MAX_ROWS) as usize;
         let range = first..first.saturating_add(count);
 
+        self.bell.arm();
         let mut state = engine.lock();
         state.follow(engine, true);
         let epoch = state.epoch;
@@ -1017,7 +1100,7 @@ impl Session {
         };
 
         let is_refresh = matches!(request.ask, Ask::Refresh(_));
-        let mut before = None;
+        let (mut before, mut asked) = (None, None);
         let mut selection = Selection::default();
         match request.ask {
             Ask::Search(search) => {
@@ -1046,7 +1129,8 @@ impl Session {
             | Ask::Disks
             | Ask::Alter(_)
             | Ask::Keep(_)
-            | Ask::News => return Reply::Gone,
+            | Ask::News
+            | Ask::Listen => return Reply::Gone,
         }
 
         let is_other = self.shut.update(catalog, epoch, self.gate.as_ref());
@@ -1065,7 +1149,8 @@ impl Session {
         }
         if !is_current {
             let before = before.filter(|_| !is_other);
-            let mut new = self.run(catalog, epoch, engine.number(), before);
+            let (mut new, query) = self.run(catalog, epoch, engine.number(), before);
+            asked = Some(query);
             if let Some(old) = &self.found {
                 new.repeats(old);
                 let now = state.source.as_ref().map_or(0, Source::now);
@@ -1080,6 +1165,7 @@ impl Session {
         let Some(found) = &self.found else {
             return Reply::Busy;
         };
+        self.bell.show(found.number, asked, found.at + found.rest());
         let had_choice = !selection.items.is_empty();
         if found.number != request.list {
             selection = match self.held(request.list) {
@@ -1170,7 +1256,7 @@ impl Session {
         epoch: u64,
         number: u64,
         before: Option<(Search, Found)>,
-    ) -> Found {
+    ) -> (Found, Query) {
         let start = Instant::now();
         let calendar = Calendar::now(self.search.habits);
         let query = self.query(catalog, &self.search, &calendar);
@@ -1216,7 +1302,7 @@ impl Session {
         {
             space = catalog.space_of(items);
         }
-        Found {
+        let found = Found {
             number,
             list,
             space,
@@ -1228,7 +1314,22 @@ impl Session {
             is_rolling: query.is_rolling(),
             day: query.has_date().then_some(calendar.today),
             kept: None,
+        };
+        (found, query)
+    }
+}
+
+/// Makes whoever is hearing the disks stop, and lets go of them. One that is between hearing and hearing again only notices on the next try.
+fn hush(ears: &mut Vec<(u32, JoinHandle<()>)>) {
+    for _ in 0..50 {
+        ears.retain(|(_, thread)| !thread.is_finished());
+        if ears.is_empty() {
+            break;
         }
+        #[cfg(windows)]
+        ears.iter()
+            .for_each(|(_, thread)| crate::volume::interrupt(thread));
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 

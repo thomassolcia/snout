@@ -21,6 +21,8 @@ const RETRY: Duration = Duration::from_millis(300);
 /// When the window itself changed a file, the service takes a few milliseconds to notice. For a moment it asks more often, so the list doesn't show for a second what no longer exists.
 const SOON: Duration = Duration::from_millis(50);
 const LOOKS: u32 = 6;
+/// How many times to try to be warned of changes on each connection. A service older than the window does not know how to, and then asking from time to time is all there is.
+const LISTENS: u32 = 3;
 /// How many times someone who wants the whole list asks again while the service is still reading the disks.
 const TRIES: u32 = 100;
 
@@ -135,6 +137,10 @@ struct Wish {
     closed: bool,
     /// How many questions are still to be asked in a hurry.
     hurry: u32,
+    /// The service said that something in this list may have changed.
+    is_warned: bool,
+    is_listening: bool,
+    listens: u32,
     view: Arc<View>,
     /// What is selected on screen, in the positions of list `chosen_in`. Revision zero means nobody has selected anything in this search.
     selection: Selection,
@@ -189,7 +195,7 @@ impl Client {
     pub fn start(pipe: String, notify: impl Fn() + Send + 'static) -> Self {
         let shared = Arc::new(Shared::new());
         let worker = shared.clone();
-        std::thread::spawn(move || worker.work(&pipe, notify));
+        std::thread::spawn(move || Shared::work(&worker, &pipe, notify));
         Self(shared)
     }
 
@@ -382,6 +388,9 @@ impl Shared {
                 paused: false,
                 closed: false,
                 hurry: 0,
+                is_warned: false,
+                is_listening: false,
+                listens: 0,
                 view: Arc::default(),
                 selection: Selection::default(),
                 chosen_in: 0,
@@ -398,7 +407,7 @@ impl Shared {
         }
     }
 
-    fn work(&self, pipe: &str, notify: impl Fn()) {
+    fn work(self: &Arc<Self>, pipe: &str, notify: impl Fn()) {
         let mut stream: Option<Stream> = None;
         // The search the service already knows on this connection.
         let mut sent = 0;
@@ -456,6 +465,7 @@ impl Shared {
                 None => connect(pipe).and_then(|mut new| {
                     let reply = talk(&mut new, &request)?;
                     stream = Some(new);
+                    self.wish.lock().unwrap().listens = 0;
                     Ok(reply)
                 }),
             };
@@ -465,7 +475,60 @@ impl Shared {
             if self.show(serial, revision, is_partial, &request, reply) {
                 notify();
             }
+            self.keep_listening(pipe);
         }
+    }
+
+    /// Opens the connection where the service says that something changed, if there is not one yet.
+    fn keep_listening(self: &Arc<Self>, pipe: &str) {
+        let mut wish = self.wish.lock().unwrap();
+        let is_ready = wish.view.status == Status::Ready && wish.view.list != 0;
+        if !is_ready || wish.is_listening || wish.listens >= LISTENS {
+            return;
+        }
+        wish.listens += 1;
+        let (this, pipe, list) = (self.clone(), pipe.to_owned(), wish.view.list);
+        let listen = move || {
+            let end = this.listen(&pipe, list);
+            let mut wish = this.wish.lock().unwrap();
+            wish.is_listening = false;
+            match end {
+                // Another search came in the middle, and the next one may do.
+                Ok(Reply::Busy) => wish.listens = 0,
+                // There is nothing to listen to there.
+                Ok(Reply::Gone) => wish.listens = LISTENS,
+                _ => {}
+            }
+        };
+        let thread = std::thread::Builder::new()
+            .stack_size(128 << 10)
+            .spawn(listen);
+        wish.is_listening = thread.is_ok();
+    }
+
+    /// Passes on each warning until the service or the window goes away, or the service answers that it is not going to warn.
+    fn listen(&self, pipe: &str, list: u64) -> io::Result<Reply> {
+        let mut stream = connect(pipe)?;
+        let request = Request {
+            ask: Ask::Listen,
+            list,
+            first: 0,
+            count: 0,
+        };
+        let mut reply = talk(&mut stream, &request)?;
+        while reply == Reply::Done {
+            // The first one only says that it is listening, and what changed before it is worth a look too.
+            let mut wish = self.wish.lock().unwrap();
+            if wish.closed {
+                break;
+            }
+            wish.is_warned = true;
+            wish.listens = 0;
+            self.changed.notify_all();
+            drop(wish);
+            reply = read_reply(&mut stream)?;
+        }
+        Ok(reply)
     }
 
     /// Waits until there is something to ask. `None` when the window closes.
@@ -493,7 +556,7 @@ impl Shared {
                 break Ask::Rows;
             }
             let is_told = !is_ready || wish.view.revision == wish.revision;
-            if !is_told || (waited && !wish.paused) {
+            if !is_told || ((waited || wish.is_warned) && !wish.paused) {
                 break Ask::Refresh(wish.selection.clone());
             }
             if let Some((number, mut request)) = wish.chores.pop_front() {
@@ -524,6 +587,9 @@ impl Shared {
                 wish.hurry = wish.hurry.saturating_sub(1);
             }
         };
+        if matches!(ask, Ask::Search(_) | Ask::Refresh(_)) {
+            wish.is_warned = false;
+        }
         let is_about_choice = matches!(ask, Ask::Refresh(_)) && wish.revision > 0;
         let request = Request {
             ask,
@@ -767,6 +833,10 @@ pub fn share(stream: &mut Stream, folders: &[String], is_hurried: bool) -> io::R
 
 pub(crate) fn talk(stream: &mut Stream, request: &Request) -> io::Result<Reply> {
     write_message(stream, &request.encode())?;
+    read_reply(stream)
+}
+
+fn read_reply(stream: &mut Stream) -> io::Result<Reply> {
     read_message(stream, MAX_REPLY)?
         .and_then(|raw| Reply::decode(&raw))
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid reply"))

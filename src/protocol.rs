@@ -113,6 +113,8 @@ pub enum Ask {
     Keep(Keep),
     /// The items that entered the list the dictation came from, or that changed, and that the window has not looked at yet.
     News,
+    /// Turns this connection into one that only listens: a [`Reply::Done`] right away, and another each time something in the window with this list may have changed. [`Reply::Busy`] if no window has this list now, and [`Reply::Gone`] if no disk here can be heard.
+    Listen,
 }
 
 /// A change to the index's disks. A disk is named by the number it got when formatted, because the letter may move to another.
@@ -472,6 +474,7 @@ impl Request {
                 vec![20, keep.is_last as u8, order, keep.is_over as u8]
             }
             Ask::News => vec![21, 0, 0, 0],
+            Ask::Listen => vec![23, 0, 0, 0],
         };
         out.extend(self.list.to_le_bytes());
         out.extend(self.first.to_le_bytes());
@@ -505,7 +508,7 @@ impl Request {
             }
             Ask::Disks | Ask::Alter(Alter::Again) => {}
             Ask::Keep(keep) => out.extend(keep.places.iter().flat_map(|at| at.to_le_bytes())),
-            Ask::News => {}
+            Ask::News | Ask::Listen => {}
         }
         out
     }
@@ -563,6 +566,7 @@ impl Request {
                 is_over: only != 0,
             }),
             21 => Ask::News,
+            23 => Ask::Listen,
             _ => return None,
         };
         Some(Self {
@@ -787,6 +791,7 @@ mod tests {
                 is_over: true,
             }),
             Ask::News,
+            Ask::Listen,
         ]
         .into_iter()
         .chain(kinds)
@@ -940,6 +945,7 @@ mod tests {
                 Ask::Alter(_) => 12,
                 Ask::Keep(_) => 20,
                 Ask::News => 21,
+                Ask::Listen => 23,
             };
             assert_eq!(request.encode()[0], number, "{request:?}");
         }
