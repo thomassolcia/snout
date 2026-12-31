@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// How many warnings in a row a window gets, and how long each one takes to be earned back. A program that keeps writing to a file of the list would make the search start over all the time, and past this it goes back to once a second.
+/// How many warnings in a row a window gets, and how long each one takes to be earned back. Creating, saving or deleting a file takes one or two of them. A program that keeps writing to a file of the list would make the search start over all the time, and past this it is limited to that pace.
 const BURST: f32 = 5.0;
-const PACE: Duration = Duration::from_secs(1);
+const PACE: Duration = Duration::from_millis(250);
 
 /// Whoever waits for what changes on one disk.
 pub trait Hear: Send {
@@ -251,6 +251,22 @@ mod tests {
         bell.cord.lock().unwrap().counted -= PACE * 2;
         bells.ring(&[change("app.log")]);
         assert!(is_due(&bell));
+    }
+
+    /// A file comes in more than one line of the journal, and each may be a warning. Someone who saves or deletes one a second must not run out of them.
+    #[test]
+    fn one_file_a_second_never_runs_out_of_warnings() {
+        let bells = Bells::default();
+        let bell = bell(&bells, 1, "foto");
+        for second in 0..60 {
+            for line in 0..2 {
+                bell.arm();
+                bells.ring(&[change("foto.jpg")]);
+                assert!(is_due(&bell), "second {second}, line {line}");
+                assert!(bell.wait());
+            }
+            bell.cord.lock().unwrap().counted -= Duration::from_secs(1);
+        }
     }
 
     /// The list of a heavy search would come back the same if it were asked for before its rest.
