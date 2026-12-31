@@ -25,11 +25,24 @@ O motor sozinho, comparado com o Everything em 29/12:
 |---|---|---|
 | Itens | 817.218 | 933.197 |
 | Busca por nome | 2,5 a 2,8 ms | 1,7 a 3,1 ms |
-| Busca por caminho | 7,4 a 7,9 ms | 1,3 a 3,0 ms |
 | Expressão regular | 7,1 a 8,0 ms | 13 a 42 ms |
 | Ordenar todos os itens | 61 a 75 ms | listas prontas |
 
 Os itens a mais do Everything não existem mais no disco: em cada busca, o Windows não achou nenhum dos que só ele listava. São pastas de compilação que foram apagadas inteiras e que ele ainda mostra. Na primeira comparação, item por item e com 710 mil deles, a diferença era de 3.007, pelo mesmo motivo. Fora isso as duas listas eram iguais, e nas datas de pasta em que os dois discordavam o Windows confirmou o Snout em 118 de 120.
+
+A busca por caminho mudou depois disso e foi medida em 30/12, com 1,2 milhão de itens nos dois programas. As quantidades encontradas bateram, fora uns poucos arquivos que mudaram durante a medida. Os tempos são medianas:
+
+| Busca | Snout | Everything |
+|---|---|---|
+| `src\` | 4,4 ms | 4,0 ms |
+| `c:\users\` | 4,5 ms | 2,7 ms |
+| `windows\system32\` | 4,3 ms | 8,0 a 8,4 ms |
+| `src\main` | 5,5 ms | 5,0 a 5,3 ms |
+| `path:node` | 5,9 ms | 11,3 ms |
+| `path:system32 dll` | 6,1 ms | 4,2 ms |
+| `src\*.rs` | 7,4 ms | 20,8 ms |
+
+Antes, o Snout levava de 8 a 12 ms em todas elas, porque lia os nomes duas vezes: uma para saber quais pastas serviam e outra para os itens. Agora lê uma vez só, sem gastar mais memória. O Everything sobe de pasta em pasta a partir de cada item, então vai melhor quando acha logo e pior quando precisa comparar muitos nomes. Um caminho dentro de uma escolha, como `src\|foto`, ainda é conferido item por item e leva uns 12 ms.
 
 Nas buscas por tamanho e data o Everything é mais rápido, de 0,4 a 2,6 ms, porque mantém listas prontas nessas ordens e o Snout não. Em 14 buscas desse tipo, as quantidades diferentes vinham de arquivos que já não existiam ou de tamanhos e datas que o Everything ainda não tinha atualizado. A única exceção foi um arquivo com data de 1601, que é como o Windows mostra um arquivo sem data. O Snout deixa esses fora de qualquer busca por data.
 

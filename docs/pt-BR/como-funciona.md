@@ -13,6 +13,8 @@ O índice foi desenhado em volta da memória:
 - Pasta, tamanho e datas usam só os bits necessários. Os poucos valores grandes demais vão para uma lista separada em vez de alargar a coluna toda. Os atributos se repetem tanto que cada combinação é guardada uma vez, e o item leva só o número dela.
 - O arquivo de índice é mapeado, não carregado. Se outro programa precisar de memória, o Windows descarta essas páginas e lê de novo quando fizer falta.
 
+O caminho completo não é guardado em lugar nenhum. Numa busca como `src\*.rs` os nomes são lidos uma vez só: nessa leitura se anota o que o nome de cada pasta responde, e no fim cada item só precisa consultar a pasta em que está.
+
 O arquivo de índice não é alterado. O que muda depois fica numa lista pequena em memória, e de tempos em tempos tudo é gravado num índice novo.
 
 Pendrives e HDs em FAT32 ou exFAT não têm nem a tabela nem o diário, e um disco em ReFS não tem a tabela. Neles só resta abrir pasta por pasta. O serviço relê um disco desses enquanto houver uma janela aberta, no máximo a cada 15 segundos, ou logo em seguida se o espaço livre mudou ou se foi o próprio Snout que mexeu num arquivo, e acerta no índice só o que está diferente. Uma leitura demorada descansa mais, para não ocupar o disco. Com a janela fechada ou minimizada ninguém relê nada.

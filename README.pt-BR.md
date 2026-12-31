@@ -56,10 +56,10 @@ Medi os dois no meu computador, com cerca de 800 mil arquivos no Snout e 930 mil
 |---|---|---|
 | Memória privada | 6,3 a 8,1 MB | 90,4 a 168,6 MB |
 | Busca por nome | 2,5 a 2,8 ms | 1,7 a 3,1 ms |
-| Busca por caminho | 7,4 a 7,9 ms | 1,3 a 3,0 ms |
+| Busca por caminho | 4,4 a 7,4 ms | 2,7 a 20,8 ms |
 | Expressão regular | 7,1 a 8,0 ms | 13 a 42 ms |
 
-O Everything ganha nas buscas por caminho, tamanho e data. O Snout abre mão de alguns milissegundos para não guardar mais listas na memória. As condições e os outros números estão em [docs/pt-BR/medidas.md](docs/pt-BR/medidas.md).
+A busca por caminho foi medida depois, com 1,2 milhão de itens nos dois, e conforme o que se procura um ou outro sai na frente. Nas buscas por tamanho e data ganha o Everything: o Snout abre mão de alguns milissegundos para não guardar mais listas na memória. As condições e os outros números estão em [docs/pt-BR/medidas.md](docs/pt-BR/medidas.md).
 
 ## Instalar
 
