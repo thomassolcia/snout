@@ -1382,7 +1382,7 @@ fn check_without(catalog: &Catalog, expected: &[Row], context: &str) {
     }
 }
 
-/// The space of the hits the slow way: goes up folder by folder and skips the item if any of them was also found.
+/// The space of the hits the slow way: goes up folder by folder and skips the item if any of them was also found. The catalog has a way for few hits and another for many, and here both have to agree with it, because no simulated disk is large enough to need the second.
 fn space_by_hand(catalog: &Catalog, hits: &Hits) -> u64 {
     let items = hits.page(0..hits.len());
     let found: HashSet<u32> = items.iter().copied().collect();
@@ -1397,7 +1397,11 @@ fn space_by_hand(catalog: &Catalog, hits: &Hits) -> u64 {
         item = up;
     };
     let alone = items.iter().filter(|item| !is_inside(**item));
-    alone.map(|item| catalog.data(*item).0).sum()
+    let space = alone.map(|item| catalog.data(*item).0).sum();
+    let roots = catalog.roots();
+    assert_eq!(catalog.space_of_few(hits), space, "few hits");
+    assert_eq!(catalog.space_of_many(hits, &roots), space, "many hits");
+    space
 }
 
 /// Kind and extension of a row, which is where the two group orders start.
@@ -1623,6 +1627,9 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
         "{context}: extra {extra:?}, missing {missing:?}"
     );
     assert_eq!(found.len(), expected.len(), "{context}: repeated item");
+    for r in catalog.recent.iter().filter(|r| r.alive) {
+        assert_eq!(r.place, catalog.place(&r.name), "{context}: old place");
+    }
     check_limits(catalog, &expected, context);
     check_mixed(catalog, &expected, context);
     check_divided(catalog, context);

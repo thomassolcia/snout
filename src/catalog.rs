@@ -72,6 +72,8 @@ pub(crate) struct Recent {
     volume: u8,
     pub is_dir: bool,
     pub alive: bool,
+    /// How many items of the index file come before this name. It only changes with the name, and finding it out for each item in every search cost more than the search itself.
+    pub place: u32,
     /// The catalog version in which the item arrived here or changed names. The slot of a deleted file is reused, and only this says that whoever is in it now is another.
     born: u64,
 }
@@ -683,6 +685,7 @@ impl Catalog {
         self.version += 1;
         self.fences += new.is_dir as u64;
         new.born = self.version;
+        new.place = self.place(&new.name);
         let (parent, size) = (new.parent, new.data.size as i64);
         let key = (new.volume, new.record);
         let at = match self.free.pop() {
@@ -857,6 +860,7 @@ impl Catalog {
                         volume,
                         is_dir: false,
                         alive: true,
+                        place: 0,
                         born: 0,
                     });
                     new.push(item);
@@ -921,12 +925,14 @@ impl Catalog {
         let data = Data { size, ..s.data };
         match current {
             Some(item) if item & RECENT != 0 => {
+                let place = self.place(name);
                 if self.is_alive(item) {
                     self.grow(self.parent(item), -(size as i64));
                 }
                 let r = &mut self.recent[(item & !RECENT) as usize];
                 r.parent = parent;
                 r.name = name.as_slice().into();
+                r.place = place;
                 r.data = data;
                 r.alive = true;
                 self.version += 1;
@@ -947,6 +953,7 @@ impl Catalog {
                     volume,
                     is_dir: true,
                     alive: true,
+                    place: 0,
                     born: 0,
                 });
                 if let Some(folder) = indexed {
@@ -1108,6 +1115,7 @@ impl Catalog {
                     volume,
                     is_dir: item.is_dir,
                     alive: true,
+                    place: 0,
                     born: 0,
                 }),
             };

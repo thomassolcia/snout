@@ -156,6 +156,7 @@ impl Catalog {
             volume: 0,
             is_dir: fact.is_dir,
             alive: true,
+            place: 0,
             born: 0,
         });
         self.renamed.remove(&item);
