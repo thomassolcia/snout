@@ -1004,11 +1004,13 @@ impl Session {
         };
 
         let is_refresh = matches!(request.ask, Ask::Refresh(_));
+        let mut before = None;
         let mut selection = Selection::default();
         match request.ask {
             Ask::Search(search) => {
-                self.search = search;
-                (self.found, self.older) = (None, None);
+                let last = std::mem::replace(&mut self.search, search);
+                before = self.found.take().map(|found| (last, found));
+                self.older = None;
                 self.draft = Draft::default();
             }
             Ask::Refresh(given) => selection = given,
@@ -1049,7 +1051,8 @@ impl Session {
             return Reply::Same;
         }
         if !is_current {
-            let mut new = self.run(catalog, epoch, engine.number());
+            let before = before.filter(|_| !is_other);
+            let mut new = self.run(catalog, epoch, engine.number(), before);
             if let Some(old) = &self.found {
                 let now = state.source.as_ref().map_or(0, Source::now);
                 new = old.again(catalog, new, engine.number(), now, descending);
@@ -1131,22 +1134,48 @@ impl Session {
     }
 
     /// Other people's network folders, or all of them if the search is only on this computer. They were the ones who read them, with their own permission.
-    fn not_mine(&self, catalog: &Catalog) -> Vec<usize> {
-        let is_mine = |owner| Some(owner) == self.owner && !self.search.is_local;
+    fn not_mine(&self, catalog: &Catalog, search: &Search) -> Vec<usize> {
+        let is_mine = |owner| Some(owner) == self.owner && !search.is_local;
         let volumes = catalog.volumes().iter();
         let others = volumes.filter(|v| v.sharing().is_some_and(|s| !is_mine(s.0)));
         others.map(|v| v.root as usize).collect()
     }
 
-    fn run(&self, catalog: &Catalog, epoch: u64, number: u64) -> Found {
+    fn query(&self, catalog: &Catalog, search: &Search, calendar: &Calendar) -> Query {
+        Query::read_as(&search.text, search.manners, calendar)
+            .only(search.kind)
+            .without(&search.without)
+            .hiding(self.not_mine(catalog, search))
+            .shutting(&self.shut.folders)
+    }
+
+    /// `before` is the search that was in the window until now, which almost always is this one without the last letter.
+    fn run(
+        &self,
+        catalog: &Catalog,
+        epoch: u64,
+        number: u64,
+        before: Option<(Search, Found)>,
+    ) -> Found {
         let start = Instant::now();
         let calendar = Calendar::now(self.search.habits);
-        let query = Query::read_as(&self.search.text, self.search.manners, &calendar)
-            .only(self.search.kind)
-            .without(&self.search.without)
-            .hiding(self.not_mine(catalog))
-            .shutting(&self.shut.folders);
-        let hits = catalog.search(&query);
+        let query = self.query(catalog, &self.search, &calendar);
+        let before = before.filter(|(_, found)| found.version == catalog.version());
+        let hits = match &before {
+            Some((
+                search,
+                Found {
+                    list: List::Named(hits),
+                    kept: None,
+                    ..
+                },
+            )) => {
+                let old = self.query(catalog, search, &calendar);
+                catalog.search_after(&query, &old, hits)
+            }
+            _ => catalog.search(&query),
+        };
+        drop(before);
         let (len, most) = (hits.len(), query.most().unwrap_or(usize::MAX));
         // The ones that stay are the first the user would see, and in reverse order they are at the end.
         let kept = if self.search.descending {

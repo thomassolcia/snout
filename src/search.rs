@@ -1284,6 +1284,30 @@ impl Query {
         out
     }
 
+    /// Whether everything this search finds was already in what `old` finds, as when someone types one more letter. It is only sure of what is simple: in `old`, only pieces of names, and here each of them inside a longer one, with whatever else there is.
+    pub(crate) fn narrows(&self, old: &Self) -> bool {
+        let piece = |need: &Need| match need {
+            Need::One(Clause {
+                is_not: false,
+                sides: BOTH,
+                test: Test::Piece(finder),
+            }) => Some(finder.needle().to_vec()),
+            _ => None,
+        };
+        let mine: Vec<Vec<u8>> = self.needs.iter().filter_map(piece).collect();
+        let goes_on = |need: &Need| {
+            let old = piece(need);
+            old.is_some_and(|old| mine.iter().any(|new| Finder::new(&old).find(new).is_some()))
+        };
+        let is_simple = old.late.is_empty() && old.unclear.is_none();
+        is_simple
+            && old.needs.iter().all(goes_on)
+            && self.kind == old.kind
+            && self.without == old.without
+            && self.hidden == old.hidden
+            && self.shut == old.shut
+    }
+
     /// On which sides an item with this name can still qualify, and on which it already does for sure.
     fn glance(&self, needs: &[Need], name: &Name) -> (Sides, Sides) {
         self.glance_at(needs.iter(), name)
@@ -1889,6 +1913,17 @@ impl Catalog {
     }
 
     pub fn search(&self, query: &Query) -> Hits {
+        self.search_among(query, None)
+    }
+
+    /// The same, making use of the search that came right before, with the catalog still as it was. With many hits, going through all the names in order costs less than reading each of theirs.
+    pub fn search_after(&self, query: &Query, old: &Query, hits: &Hits) -> Hits {
+        let is_worth = hits.in_base <= FEW.max(self.view().items / 32) && query.narrows(old);
+        self.search_among(query, is_worth.then_some(hits))
+    }
+
+    /// Only looks at the items of `among`, if there is one.
+    pub(crate) fn search_among(&self, query: &Query, among: Option<&Hits>) -> Hits {
         let clauses = query.clauses();
         let has = |is_it: fn(&Test) -> bool| clauses.iter().any(|clause| is_it(&clause.test));
         let relatives = query.relatives.iter();
@@ -1908,7 +1943,11 @@ impl Catalog {
             }
             None => {
                 let marks = self.marks(query);
-                let found = self.pass(query, &query.needs, &marks, &tree, &[]);
+                let words = match among {
+                    Some(hits) => self.pass_among(query, &marks, &tree, hits),
+                    None => self.pass_index(query, &query.needs, &marks, &tree, &[]),
+                };
+                let found = self.pass_loose(query, &query.needs, &marks, &tree, &[], words);
                 (marks, found)
             }
         };
@@ -2174,60 +2213,118 @@ impl Catalog {
         }
         let pieces = self.in_parallel(|blocks| {
             let mut found = Bits::default();
-            let mut masks = Vec::new();
-            let desk = Desk::new(query);
+            let mut check = self.checker(query, needs, marks, tree, repeated);
             self.each_both(blocks, |fold, raw, items| {
-                let name = Name {
-                    fold,
-                    raw,
-                    desk: &desk,
-                };
-                let (could, sure) = query.glance(needs, &name);
-                if could == 0 {
-                    return;
-                }
-                masks.clear();
-                if could != sure {
-                    masks.extend(query.paths.iter().map(|p| p.mask(fold)));
-                }
-                let scene = Scene {
-                    catalog: self,
-                    query,
-                    marks,
-                    masks: &masks,
-                    is_root: false,
-                    tree,
-                    repeated,
-                };
-                if could == sure {
-                    items
-                        .filter(|item| sure & side(v.folder.get(*item)) != 0)
-                        .for_each(|item| found.add(item));
-                    return;
-                }
-                for item in items {
-                    let is_dir = v.folder.get(item);
-                    let this = Item {
-                        name: &name,
-                        is_dir,
-                        facts: Known {
-                            scene: &scene,
-                            item: item as u32,
-                        },
-                    };
-                    let is_in = sure & side(is_dir) != 0
-                        || (could & side(is_dir) != 0
-                            && needs.iter().all(|need| need.holds(&this)));
-                    if is_in {
-                        found.add(item);
-                    }
-                }
+                check(fold, raw, items, &mut found);
             });
             found
         });
         let mut words = vec![0; v.items / 64 + 1];
         pieces.into_iter().for_each(|found| found.join(&mut words));
         words
+    }
+
+    /// The part of [`Catalog::pass_index`] about the items of `among`, reading only their names.
+    fn pass_among(&self, query: &Query, marks: &Marks, tree: &Tree, among: &Hits) -> Vec<u64> {
+        let v = self.view();
+        let base = among.base.view();
+        // A few names are read before another thread even starts.
+        let share = match among.in_base {
+            0..=FEW => base.words.len(),
+            _ => base.words.len().div_ceil(threads()),
+        };
+        let read = |(part, words): (usize, &[u64])| {
+            let mut found = Bits::default();
+            let mut check = self.checker(query, &query.needs, marks, tree, &[]);
+            let (mut raw, mut fold) = (Vec::new(), Vec::new());
+            for (i, word) in words.iter().enumerate() {
+                let mut left = *word;
+                while left != 0 {
+                    let item = (part * share + i) * 64 + left.trailing_zeros() as usize;
+                    v.read_name(item, &mut raw);
+                    fold.clear();
+                    fold_into(&raw, &mut fold);
+                    check(&fold, &raw, item..item + 1, &mut found);
+                    left &= left - 1;
+                }
+            }
+            found
+        };
+        let mut words = vec![0; v.items / 64 + 1];
+        let mut parts = base.words.chunks(share).enumerate();
+        std::thread::scope(|s| {
+            let read = &read;
+            let first = parts.next();
+            let workers: Vec<_> = parts.map(|part| s.spawn(move || read(part))).collect();
+            first
+                .map(read)
+                .into_iter()
+                .for_each(|found| found.join(&mut words));
+            for worker in workers {
+                worker.join().unwrap().join(&mut words);
+            }
+        });
+        words
+    }
+
+    /// What says which of the items with a name meet all of `needs`, for one thread to use from one name to the next.
+    fn checker<'a>(
+        &'a self,
+        query: &'a Query,
+        needs: &'a [Need],
+        marks: &'a Marks,
+        tree: &'a Tree,
+        repeated: &'a [Found],
+    ) -> impl FnMut(&[u8], &[u8], Range<usize>, &mut Bits) + 'a {
+        let v = self.view();
+        let mut masks = Vec::new();
+        let desk = Desk::new(query);
+        move |fold, raw, items, found| {
+            let name = Name {
+                fold,
+                raw,
+                desk: &desk,
+            };
+            let (could, sure) = query.glance(needs, &name);
+            if could == 0 {
+                return;
+            }
+            masks.clear();
+            if could != sure {
+                masks.extend(query.paths.iter().map(|p| p.mask(fold)));
+            }
+            let scene = Scene {
+                catalog: self,
+                query,
+                marks,
+                masks: &masks,
+                is_root: false,
+                tree,
+                repeated,
+            };
+            if could == sure {
+                items
+                    .filter(|item| sure & side(v.folder.get(*item)) != 0)
+                    .for_each(|item| found.add(item));
+                return;
+            }
+            for item in items {
+                let is_dir = v.folder.get(item);
+                let this = Item {
+                    name: &name,
+                    is_dir,
+                    facts: Known {
+                        scene: &scene,
+                        item: item as u32,
+                    },
+                };
+                let is_in = sure & side(is_dir) != 0
+                    || (could & side(is_dir) != 0 && needs.iter().all(|need| need.holds(&this)));
+                if is_in {
+                    found.add(item);
+                }
+            }
+        }
     }
 
     /// The part of [`Catalog::pass`] about the roots and what changed after the index file.
