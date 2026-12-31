@@ -6,8 +6,13 @@ cd "$(dirname "$0")"
 
 programs=${1:-}
 if [ -z "$programs" ]; then
-    cargo build --release --bin snout --bin snout-service --bin snout-cli
+    # Without this the programs carry the path of the libraries, with the name of whoever builds.
+    CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --release --bin snout --bin snout-service --bin snout-cli
     programs=${CARGO_TARGET_DIR:-target}/release
+    if grep -lF "$HOME/" "$programs/snout" "$programs/snout-service" "$programs/snout-cli"; then
+        echo "These programs carry the path of your home folder." >&2
+        exit 1
+    fi
 fi
 out=${2:-$programs}
 app=io.github.thomassolcia.Snout
