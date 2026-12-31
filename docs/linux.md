@@ -193,8 +193,12 @@ On December 30, 2026, on Ubuntu 26.04 inside Windows (WSL 2, on a Ryzen 7 9800X3
 | Comparing everything on startup | about 2 s |
 | Search, inside the service | 3 to 6 ms |
 | Search, from the command to the answer | 7 to 10 ms |
+| From a letter typed to the service's answer | 5 to 7 ms, or 1 to 4 with a few thousand items left |
+| A new file appearing in the list | about half a second, 1 s at most |
 | The same search by name with `find` | 1.6 s |
 | Size of the programs | 1.7 MB for the service, 2.0 MB for `snout-cli` and 2.9 MB for the window |
+
+The two lines about typing and new files are from December 31, with 893,996 items on a disk made the same way, and don't include drawing the list. The version from the day before took 6 to 8 ms per letter, however many items were left. The immediate warning of a new file only exists on Windows so far: here the window still asks once a second.
 
 During the full reading, the service and the system together reached 124 MB for a few seconds.
 

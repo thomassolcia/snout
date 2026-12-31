@@ -193,8 +193,12 @@ Em 30/12/2026, num Ubuntu 26.04 dentro do Windows (WSL 2, num Ryzen 7 9800X3D), 
 | Comparar tudo ao ligar | cerca de 2 s |
 | Busca, dentro do serviço | 3 a 6 ms |
 | Busca, do comando até a resposta | 7 a 10 ms |
+| Da letra digitada até a resposta do serviço | 5 a 7 ms, ou 1 a 4 com poucos milhares de itens restando |
+| Arquivo novo aparecer na lista | cerca de meio segundo, 1 s no máximo |
 | A mesma busca pelo nome com o `find` | 1,6 s |
 | Tamanho dos programas | 1,7 MB o serviço, 2,0 MB o `snout-cli` e 2,9 MB a janela |
+
+As duas linhas sobre digitação e arquivo novo são de 31/12, com 893.996 itens num disco feito do mesmo jeito, e não contam o desenho da lista. A versão da véspera levava de 6 a 8 ms por letra, restassem quantos itens fossem. O aviso na hora de um arquivo novo por enquanto só existe no Windows: aqui a janela ainda pergunta de um em um segundo.
 
 Durante a leitura completa, serviço e sistema juntos chegaram a 124 MB por alguns segundos.
 
