@@ -22,7 +22,8 @@ Changes go to a short list in memory, which is written to a new index from time 
 
 ## Privacy
 
-- Nothing leaves your computer.
+- Your files and searches never leave your computer.
+- Once a day Snout asks GitHub for the number of the latest version. You can turn this off in Options.
 - Administrators see the names of every file. Other accounts only find what they could reach by opening folders. On Linux, only root sees everything.
 - The service never opens your files. Searches inside them run with your own permissions.
 - On Windows, the service runs as SYSTEM, gives up the privileges it doesn't need and accepts no connection from other computers.

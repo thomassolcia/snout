@@ -22,7 +22,8 @@ As mudanças vão para uma lista curta na memória, que de tempos em tempos vira
 
 ## Privacidade
 
-- Nada sai do seu computador.
+- Seus arquivos e suas buscas nunca saem do seu computador.
+- Uma vez por dia o Snout pergunta ao GitHub o número da versão mais nova. Dá para desligar nas Opções.
 - Administradores veem o nome de todos os arquivos. As outras contas só acham o que alcançariam abrindo as pastas. No Linux, só o root vê tudo.
 - O serviço nunca abre os seus arquivos. A busca dentro deles usa as suas próprias permissões.
 - No Windows, o serviço roda como SYSTEM, abre mão dos privilégios que não usa e não aceita conexão de outro computador.

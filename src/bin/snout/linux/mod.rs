@@ -128,6 +128,11 @@ fn grant(wish: Wish, screen: &mut dyn Screen, post: &Post) -> io::Result<()> {
             let post = post.clone();
             std::thread::spawn(move || post.send(News::Altered(drives::alter(what))));
         }
+        Wish::Update => {
+            let post = post.clone();
+            let ask = || snout::update::check(&shelf::home()).is_ok();
+            std::thread::spawn(move || post.send(News::Updated(ask())));
+        }
         Wish::List(path) => actions::show_list(&path, post),
         Wish::Serve(config, password) => {
             let post = post.clone();
@@ -262,6 +267,7 @@ pub fn run() -> io::Result<()> {
     if let (Some(path), Some(error)) = (&path, &trouble) {
         window.tell_unlisted(path, error);
     }
+    window.watch_updates();
     let mut watch = Watch::default();
     if needs_waiter && let Some(desk) = &mut window.desk {
         desk.seek_waiter();

@@ -58,7 +58,7 @@ mod within;
 
 use snout::lists;
 #[cfg(windows)]
-use snout::{command, format, hotkey, process, setup, sieve, web};
+use snout::{command, format, hotkey, process, setup, sieve, update, web};
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -76,6 +76,9 @@ fn main() -> std::process::ExitCode {
         // Whoever opened it is waiting to know why it didn't work, and it is almost always the port.
         Some(web::ARGUMENT) => {
             std::process::exit(web::run().map_or_else(|e| setup::code(&e), |()| 0))
+        }
+        Some(update::ARGUMENT) => {
+            std::process::exit(update::answer(args).map_or_else(|e| setup::code(&e), |()| 0))
         }
         Some(hotkey::ARGUMENT) => tray::wait(args),
         Some("--new") => window::run(start::Start::window()),

@@ -24,7 +24,7 @@
 
 **Windows**
 
-- Testado só no Windows 11.
+- Testado só no Windows 11, com processadores Intel e AMD de 64 bits. Não há versão para ARM.
 - O instalador não é assinado, então o Windows mostra um aviso quando ele vem da internet.
 
 Os do Linux estão na [página dele](linux.md#limites).

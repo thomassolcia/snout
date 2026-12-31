@@ -55,6 +55,9 @@ impl Window {
         if let Some(at) = find(&p.bar) {
             return Spot::Bar(at);
         }
+        if p.update.has(x, y) {
+            return Spot::Update;
+        }
         if let Some(spot) = self.strip_spot(x, y) {
             return spot;
         }
@@ -514,6 +517,7 @@ impl Window {
                 }
                 Spot::Row(_) if is_click && self.opens(false) => self.open_clicked(),
                 Spot::Star => self.star(),
+                Spot::Update => self.run(Command::Update),
                 Spot::Hint(at) => self.take_hint(at),
                 Spot::Behind => self.leave_panel(),
                 Spot::Panel(at) => {
@@ -565,6 +569,10 @@ impl Window {
         match answer {
             Answer::Carry(job) => self.carry(job),
             Answer::Go(action, rows) => self.go(action, rows),
+            Answer::Versions => {
+                actions::open(snout::update::page().into_bytes(), &self.post);
+            }
+            Answer::PassUpdate => self.pass_update(),
             _ => {}
         }
     }

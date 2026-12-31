@@ -54,6 +54,7 @@ const PARTS: [&[Kit]; 6] = [
             |t| t.window_title,
             &[Command::OnTop, Command::Taste(Taste::Clear)],
         ),
+        Kit::Boxes(|t| t.updates_title, &[Command::Taste(Taste::Updates)]),
     ],
     &[
         Kit::Choice(

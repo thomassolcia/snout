@@ -24,7 +24,7 @@
 
 **Windows**
 
-- Tested only on Windows 11.
+- Tested only on Windows 11, with 64-bit Intel and AMD processors. There is no ARM version.
 - The installer isn't signed, so Windows shows a warning when it comes from the internet.
 
 The Linux ones are on [its page](linux.md#limits).

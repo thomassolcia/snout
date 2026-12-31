@@ -41,10 +41,12 @@ pub enum Taste {
     Clear,
     MenuBar,
     Foot,
+    /// Asking GitHub once a day whether there is a new version, and saying so.
+    Updates,
 }
 
 impl Taste {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Suggest,
         Self::Icon,
         Self::CloseToIcon,
@@ -56,6 +58,7 @@ impl Taste {
         Self::Clear,
         Self::MenuBar,
         Self::Foot,
+        Self::Updates,
     ];
 
     /// The name in the preferences, and how it comes from the factory.
@@ -72,6 +75,7 @@ impl Taste {
             Self::Clear => ("ClearOnClose", false),
             Self::MenuBar => ("MenuBar", true),
             Self::Foot => ("StatusBar", true),
+            Self::Updates => ("AskForUpdates", true),
         }
     }
 }

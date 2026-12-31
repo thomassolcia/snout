@@ -38,6 +38,7 @@ mod table;
 mod tabs;
 mod tree;
 mod typing;
+mod update;
 mod web;
 mod zoom;
 
@@ -90,6 +91,7 @@ use snout::sieve::Job;
 use snout::terms::{self, What};
 use snout::text::{Text, plain, text};
 use snout::theme::{self, Palette};
+use snout::update::Version;
 use snout::web as site;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -260,6 +262,8 @@ struct App {
     past: Cell<HMENU>,
     /// Whether the current search is in the favorites. `None` when there is neither search nor filter.
     star: Cell<Option<bool>>,
+    /// The new version the menu bar tells about.
+    update: Cell<Option<Version>>,
     /// The favorites menu, which is also only filled when it opens.
     stars: Cell<HMENU>,
     /// The last favorite that left.
@@ -626,6 +630,7 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
             keeps_history: Cell::new(saved.keeps_history),
             past: Cell::new(std::ptr::null_mut()),
             star: Cell::new(None),
+            update: Cell::new(None),
             stars: Cell::new(std::ptr::null_mut()),
             lost: RefCell::default(),
             without: RefCell::new(without),
@@ -681,6 +686,8 @@ fn open(start: Start, shelf: Option<Shown>) -> io::Result<()> {
         // Even without any folder, because the service may have kept one that left the list while it was stopped.
         app.rounds.start(false);
         app.watch_network(false);
+        app.follow_update();
+        app.watch_updates(true);
         SetFocus(edit);
         if start.options {
             app.options_soon();
@@ -1113,6 +1120,7 @@ impl App {
         let old = self.tastes.replace(Tastes::load(SETTINGS));
         self.follow_tastes(old);
         self.follow_keys();
+        self.follow_update();
         self.show_tree();
     }
 
@@ -1760,6 +1768,7 @@ impl App {
             WM_TIMER if w == FRESH => self.sift_again(),
             WM_TIMER if w == PAUSE => self.show_hints(),
             WM_TIMER if w == AGAIN => self.rounds.start(false),
+            WM_TIMER if w == update::UPDATE => self.seek_update(),
             CHANGED => self.rounds.start(true),
             RELOAD => self.reload(),
             GROWN => self.grown(),

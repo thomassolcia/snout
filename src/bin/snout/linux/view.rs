@@ -25,6 +25,8 @@ pub struct Places {
     /// The frame, when it is ours.
     pub frame: Area,
     pub bar: Vec<Area>,
+    /// The new version, at the other end of the bar.
+    pub update: Area,
     /// The tabs and the button that opens another, while there is more than one.
     pub tabs: Vec<Area>,
     pub plus: Area,
@@ -208,6 +210,16 @@ impl Window {
                 let area = Area::new(x, 0, wide + s(SMALL) * 2, y);
                 x = area.right();
                 p.bar.push(area);
+            }
+            if let Some(line) = self.update_line() {
+                let wide = letters.measure(&line, listed).wide().ceil() as i32 + s(SMALL) * 2;
+                let right = match p.frame.h {
+                    0 => w - s(TIGHT),
+                    _ => w - s(TITLE_BUTTON) * 3 - s(SMALL),
+                };
+                if right - wide >= x + s(SMALL) {
+                    p.update = Area::new(right - wide, 0, wide, y);
+                }
             }
         }
         y += if has_bar { s(TIGHT) } else { s(SMALL) };
@@ -393,7 +405,10 @@ impl Window {
             let place = (b.px(MARGIN), (frame.h - side) / 2);
             signs::icon(&mut b.canvas, place, side, None);
             let left = self.places.bar.last().map_or(0, Area::right) + b.px(SMALL);
-            let right = frame.w - b.px(TITLE_BUTTON) * 3 - b.px(SMALL);
+            let right = match self.places.update {
+                Area { w: 0, .. } => frame.w - b.px(TITLE_BUTTON) * 3,
+                notice => notice.x,
+            } - b.px(SMALL);
             // In the middle of the window, if the menus allow it.
             let run = b
                 .letters
@@ -440,6 +455,17 @@ impl Window {
                 let y = b.letters.base(*area, size) + b.hair();
                 let line = Area::new(from as i32, y, (to - from) as i32, b.hair());
                 b.canvas.fill(line, ink);
+            }
+        }
+        if let Some(line) = self.update_line() {
+            let area = self.places.update;
+            if self.hover == Spot::Update {
+                let high = b.px(ROW - TIGHT);
+                let body = Area::new(area.x, area.y + (area.h - high) / 2, area.w, high);
+                b.round(body, ROUND_SMALL, p.hover);
+            }
+            if area.w > 0 {
+                b.line(&line, area, Ink::new(LIST_TEXT, ink).lean(Lean::Middle));
             }
         }
     }

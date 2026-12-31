@@ -104,6 +104,7 @@ pub mod text;
 pub mod theme;
 mod tree;
 pub mod units;
+pub mod update;
 #[cfg(windows)]
 pub mod volume;
 pub mod web;

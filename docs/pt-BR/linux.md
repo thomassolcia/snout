@@ -42,9 +42,11 @@ O serviço fica num terminal e a janela vai em outro.
 ## Limites
 
 - Pastas de rede não entram na busca.
+- O aviso de versão nova precisa do `curl` ou do `wget`.
 - Num disco exFAT, uma mudança pode levar 45 segundos para aparecer.
 - Não há "Pesquisar aqui" no gerenciador de arquivos.
 - No Wayland, um programa não consegue se manter à frente dos outros.
 - O ícone na barra depende da área de trabalho. O GNOME precisa da extensão AppIndicator.
 - Ainda não dá para digitar em chinês, japonês e outras línguas que usam um método de entrada.
 - Só foi testado em telas virtuais, não num computador só com Linux.
+- Não há pacote pronto para ARM.

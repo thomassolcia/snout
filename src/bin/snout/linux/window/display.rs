@@ -11,6 +11,7 @@ impl Window {
     /// Rereads what another window may have changed.
     pub(super) fn follow(&mut self) {
         self.follow_tastes();
+        self.follow_update();
         self.strokes = Strokes::load(&self.home).unwrap_or_default();
         self.theme = Theme::read(&self.home);
         self.fill_options();
@@ -38,6 +39,9 @@ impl Window {
             self.fit_units();
         }
         self.show_folders();
+        if self.tastes.has(Taste::Updates) != old.has(Taste::Updates) {
+            self.follow_update();
+        }
         if self.tastes.has(Taste::HideAll) != old.has(Taste::HideAll) {
             self.search();
         }

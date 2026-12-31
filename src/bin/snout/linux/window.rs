@@ -27,6 +27,7 @@ pub mod tests;
 pub mod tree;
 mod tuck;
 mod typing;
+mod update;
 mod web;
 mod without;
 
@@ -87,6 +88,7 @@ use snout::search::{Order, Query};
 use snout::terms::{self, What};
 use snout::text::{plain, text};
 use snout::units;
+use snout::update::Version;
 use snout::web::Config;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -148,6 +150,8 @@ pub enum Wish {
     Serve(Config, String),
     /// Open this saved list in another window.
     List(PathBuf),
+    /// Asks GitHub which is the latest version.
+    Update,
 }
 
 /// Who gets the keys.
@@ -176,6 +180,8 @@ pub enum Spot {
     Most,
     Close,
     Bar(usize),
+    /// The new version, at the other end of the menu bar.
+    Update,
     /// A tab, the button that closes it and the one that opens another.
     Tab(usize),
     TabClose(usize),
@@ -339,6 +345,9 @@ pub struct Window {
     linger: Option<(Instant, Layer)>,
     /// When to redo a large list, after the last letter.
     recheck: Option<Instant>,
+    /// When to look whether it is time to ask for a new version, and the one the menu bar tells about.
+    seek: Option<Instant>,
+    update: Option<Version>,
     pub panel: Option<Panel>,
     /// The dialogs waiting for the front one to close.
     under: Vec<Panel>,
@@ -539,6 +548,8 @@ impl Window {
             has_menu_keys: false,
             linger: None,
             recheck: None,
+            seek: None,
+            update: None,
             panel: None,
             under: Vec::new(),
             hints: Hints::default(),
@@ -1211,6 +1222,7 @@ impl Window {
             Command::Drives => self.show_drives(),
             Command::Web => self.show_web(),
             Command::About => self.show_panel(Panel::about()),
+            Command::Update => self.show_update(),
             Command::NewWindow => actions::another(&self.post),
             Command::Tab(how) => self.tab(how),
             Command::Exit => self.is_over = true,
@@ -1389,6 +1401,7 @@ impl Window {
             News::Carried(reply) => self.carried(reply),
             News::Renamed(reply) => self.renamed(reply),
             News::Exported(done) => self.exported(done),
+            News::Updated(has_answer) => self.updated(has_answer),
             News::Latest(serial, told) => self.told_latest(serial, told),
             News::Drives(told) => self.told_drives(told),
             News::Served(port, done) => self.served(port, done),
@@ -1419,6 +1432,7 @@ impl Window {
             self.tuck_due().map(until),
             self.linger.map(|(at, _)| until(at)),
             self.recheck.map(until),
+            self.seek.map(until),
             self.hints.due.map(until),
             self.said.as_ref().map(|(_, at)| until(*at + SAID_FOR)),
             self.tip.and_then(|tip| tip.due()).map(until),
@@ -1448,6 +1462,9 @@ impl Window {
         }
         if self.recheck.is_some_and(|at| at <= now) {
             self.check_form();
+        }
+        if self.seek.is_some_and(|at| at <= now) {
+            self.seek_update();
         }
         if self.hints.due.is_some_and(|at| at <= now) {
             self.show_hints();

@@ -41,6 +41,10 @@ Tudo aqui vem desligado, e você liga nas Opções.
 - "Pesquisar aqui" no botão direito do Explorer.
 - Uma página de busca em `http://127.0.0.1:8321`. Outros aparelhos só entram com senha.
 
+## Atualizações
+
+Quando sai uma versão nova, um aviso aparece no fim da barra de menus. No Windows ele baixa e abre o instalador, e no Linux abre a página para baixar. Para conferir na hora, use Ajuda › Procurar atualizações.
+
 ## Linha de comando
 
 ```powershell

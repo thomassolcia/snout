@@ -59,7 +59,7 @@ Architecture: $arch
 Maintainer: Thomas Solcia <thomassolcia.contato@gmail.com>
 Installed-Size: $(du -sk "$tree/usr" | cut -f 1)
 Depends: $needs
-Recommends: bubblewrap, pkexec | policykit-1, poppler-utils, xdg-utils
+Recommends: bubblewrap, curl | wget, pkexec | policykit-1, poppler-utils, xdg-utils
 Section: utils
 Priority: optional
 Homepage: https://github.com/thomassolcia/snout
