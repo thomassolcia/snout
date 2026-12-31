@@ -49,3 +49,4 @@ The service stays in one terminal and the window goes in another.
 - The tray icon needs a desktop that shows them. GNOME needs the AppIndicator extension.
 - Typing in Chinese, Japanese and other languages that use an input method doesn't work yet.
 - It was only tested on virtual screens, not on a computer with only Linux.
+- There is no ready package for ARM.

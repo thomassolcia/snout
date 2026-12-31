@@ -49,3 +49,4 @@ O serviço fica num terminal e a janela vai em outro.
 - O ícone na barra depende da área de trabalho. O GNOME precisa da extensão AppIndicator.
 - Ainda não dá para digitar em chinês, japonês e outras línguas que usam um método de entrada.
 - Só foi testado em telas virtuais, não num computador só com Linux.
+- Não há pacote pronto para ARM.
