@@ -10,7 +10,7 @@ use crate::listing::Listing;
 use crate::protocol::{
     Ask, MAX_REPLY, MAX_REQUEST, Reply, Request, Search, read_message, write_message,
 };
-use crate::server::{Caller, Engine, Gate, Sight};
+use crate::server::{Caller, Engine, Gate, Place, Sight};
 use crate::simulation::temp_index;
 use crate::slash::{IS_UNIX, SLASH};
 use std::collections::HashSet;
@@ -322,7 +322,7 @@ impl Caller for Counter {
         let (who, fake) = (self.who?, self.fake.clone());
         Some(Box::new(move |folders| {
             let world = fake.world();
-            let is_open = |folder: &Vec<u8>| world.can_open(folder, who);
+            let is_open = |place: &Place| Some(world.can_open(&place.path, who));
             folders.iter().map(is_open).collect()
         }))
     }

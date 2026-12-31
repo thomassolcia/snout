@@ -368,7 +368,7 @@ impl Site {
             descending: wish.is_descending,
             habits,
             without: lists::excluded(&self.key).map_err(broken)?,
-            // Without a password, whoever asks may be another account of this computer, and what is on the network only this user is allowed to see.
+            // Without a password only the programs of this account are answered, but not all of them have to know what is on the network.
             is_local: !self.door.has_lock(),
         };
         let program = process::own().map_err(broken)?;

@@ -56,7 +56,7 @@ impl<'b> Scanner<'b> {
 
     /// Change journal lines that will be reread after the scan, from oldest to newest. Without their date already in the index, each file cited would stay in memory as a change.
     pub fn note(&mut self, changes: &[Change]) {
-        for change in changes {
+        for change in changes.iter().filter(|change| !change.is_guard()) {
             let last = (change.sequence, change.time);
             self.seen.insert(change.record, last);
         }

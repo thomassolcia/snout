@@ -3,7 +3,7 @@
 //! The service belongs to the administrator and reads everything. It is not the service that decides what an account sees, it is the system: a thread starts acting with the account and its groups, tries each folder and ends. That way groups and permissions given to a single user also count, without the service needing to understand any rule.
 
 use super::files::open;
-use crate::server::{Gate, Sight};
+use crate::server::{Gate, Place, Sight};
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -180,8 +180,11 @@ pub fn sight(account: Account) -> Sight {
 pub fn gate(stream: &UnixStream) -> Option<Gate> {
     match Account::of(stream) {
         Ok(account) if account.user == 0 => None,
-        Ok(account) => Some(Box::new(move |folders| account.can_open(folders))),
+        Ok(account) => Some(Box::new(move |places| {
+            let paths: Vec<Vec<u8>> = places.iter().map(|place| place.path.clone()).collect();
+            account.can_open(&paths).into_iter().map(Some).collect()
+        })),
         // Without knowing who it is, it can only see what everyone can.
-        Err(_) => Some(Box::new(|folders| vec![false; folders.len()])),
+        Err(_) => Some(Box::new(|places: &[Place]| vec![Some(false); places.len()])),
     }
 }

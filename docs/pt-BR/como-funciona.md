@@ -41,6 +41,14 @@ Ler um volume direto exige privilégio, e o serviço roda como SYSTEM. Isso peso
 
 A janela usa os controles do próprio Windows, sem navegador embutido nem biblioteca de interface.
 
+### O que cada conta vê
+
+O serviço lê o disco inteiro, então cabe a ele não contar a uma pessoa o que é de outra. Quem é do grupo de administradores vê os nomes de tudo, mesmo com a janela aberta sem esse direito, porque para abrir qualquer pasta do computador só lhe falta um clique. As outras contas veem o que achariam abrindo as pastas uma por uma. Numa delas, `C:\Users\maria` continua na lista, porque quem abre `C:\Users` já vê esse nome, mas nada do que há lá dentro aparece: nem pelo nome, nem com `contém:`, nem entre os `repetidos:`. O aviso de arquivo novo passa pela mesma conferência, senão bastaria buscar um nome para saber quando outra pessoa mexe num arquivo com ele.
+
+Quem decide é o Windows, com os grupos da conta e tudo o mais que as regras dele levam em conta. O NTFS guarda cada conjunto de permissões uma vez só e dá a ele um número, e o índice anota o número de cada pasta, o que ocupa uns 0,2 MB. Aqui, 177 mil pastas usam menos de mil conjuntos. Então o serviço pergunta uma vez por conjunto, o que leva cerca de 30 ms quando a janela abre, e uma permissão que muda chega pelo diário como qualquer outra mudança. Num disco em ReFS, ou num NTFS sem diário, esse número não existe, e as pastas que não são abertas a todos são perguntadas uma a uma. FAT32 e exFAT não têm permissões, e o que está neles aparece para todos.
+
+Como a resposta de uma pasta vale para as outras do mesmo número, o serviço confere se abriu a pasta certa, e não um atalho posto no lugar dela, e se o número ainda é aquele. Sem uma resposta, a pasta conta como fechada.
+
 ## Instalar e remover
 
 Precisa do Rust estável com as ferramentas de compilação da Microsoft. Para gerar o instalador:

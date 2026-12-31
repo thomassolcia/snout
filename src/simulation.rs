@@ -12,7 +12,7 @@ use crate::how::{Manner, Manners};
 use crate::index::VolumeInfo;
 use crate::journal::{
     BASIC_INFO_CHANGE, Change, DATA_EXTEND, FILE_CREATE, FILE_DELETE, HARD_LINK_CHANGE,
-    RENAME_NEW_NAME, RENAME_OLD_NAME,
+    RENAME_NEW_NAME, RENAME_OLD_NAME, SECURITY_CHANGE,
 };
 use crate::kind::{Kind, extension};
 use crate::listing::{self, Listing};
@@ -24,7 +24,7 @@ use crate::protocol::{
 };
 use crate::scan::Scanner;
 use crate::search::{Hits, Order};
-use crate::server::{Caller, DENIED, Engine, Hear, Sight, Source, Turn};
+use crate::server::{Caller, DENIED, Engine, Gate, Hear, Place, Sight, Source, Turn};
 use crate::slash;
 use crate::slash::test::{ask, back, way, ways};
 use std::cmp::Ordering;
@@ -88,6 +88,8 @@ struct Node {
     created: u64,
     accessed: u64,
     attributes: u32,
+    /// The number of its permissions on this disk.
+    guard: u32,
     links: Vec<(u32, String)>,
 }
 
@@ -101,8 +103,20 @@ impl Node {
             accessed: time(self.accessed),
             seen: 0,
             attributes: self.attributes,
+            guard: if self.is_dir { self.guard } else { 0 },
         }
     }
+}
+
+/// The permissions of the roots. The other folders have these or one of the next ones.
+const OPEN: u32 = 256;
+const GUARDS: usize = 6;
+
+fn roll(seed: &mut u64, limit: usize) -> usize {
+    *seed = seed
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    ((*seed >> 33) % limit as u64) as usize
 }
 
 struct Disk {
@@ -115,6 +129,8 @@ struct Disk {
     /// The date of the last journal line already delivered about each record and sequence.
     seen: HashMap<(u32, u16), u32>,
     seed: u64,
+    /// Apart, so the permissions don't change what each seed does with the files.
+    guard_seed: u64,
     clock: u64,
 }
 
@@ -143,6 +159,7 @@ impl Disk {
             created: EPOCH + 1,
             accessed: EPOCH + 1,
             attributes: 0x6,
+            guard: OPEN,
             links: vec![(ROOT, ".".into())],
         };
         let mut disk = Self {
@@ -153,6 +170,7 @@ impl Disk {
             past: Vec::new(),
             seen: HashMap::new(),
             seed: seed * 2 + 1,
+            guard_seed: seed * 2 + 1,
             clock: START,
         };
         for _ in 0..60 {
@@ -162,16 +180,12 @@ impl Disk {
     }
 
     fn random(&mut self, limit: usize) -> usize {
-        self.seed = self
-            .seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((self.seed >> 33) % limit as u64) as usize
+        roll(&mut self.seed, limit)
     }
 
     /// Creating, renaming or deleting changes the folder's date, but the journal brings no line about it.
     fn log(&mut self, record: u32, parent: u32, name: &str, reason: u32) {
-        if ![DATA_EXTEND, BASIC_INFO_CHANGE].contains(&reason) {
+        if ![DATA_EXTEND, BASIC_INFO_CHANGE, SECURITY_CHANGE].contains(&reason) {
             self.clock += TICK;
             let clock = self.clock;
             if let Some(folder) = self.nodes.get_mut(&parent) {
@@ -196,7 +210,7 @@ impl Disk {
     /// The next journal lines.
     fn take(&mut self, count: usize) -> Vec<Change> {
         let out: Vec<Change> = self.journal.drain(..count).collect();
-        for c in &out {
+        for c in out.iter().filter(|c| !c.is_guard()) {
             self.seen.insert((c.record, c.sequence), c.time);
         }
         out
@@ -248,6 +262,7 @@ impl Disk {
         };
         self.clock += TICK;
         let attributes = self.some_attributes();
+        let guard = self.some_guard(parent);
         let links = vec![(parent, name.clone())];
         self.nodes.insert(
             record,
@@ -259,6 +274,7 @@ impl Disk {
                 created: self.clock,
                 accessed: self.clock,
                 attributes,
+                guard,
                 links,
             },
         );
@@ -267,6 +283,34 @@ impl Disk {
 
     fn some_attributes(&mut self) -> u32 {
         [0x20, 0x20, 0x20, 0, 0x22, 0x21, 0x27, 0x2020][self.random(8)]
+    }
+
+    /// Almost always the ones of the folder it is in.
+    fn some_guard(&mut self, parent: u32) -> u32 {
+        match roll(&mut self.guard_seed, 3) {
+            0 => OPEN + roll(&mut self.guard_seed, GUARDS) as u32,
+            _ => self.nodes[&parent].guard,
+        }
+    }
+
+    /// Changing who can open it.
+    fn guard(&mut self) {
+        let is_dir = roll(&mut self.guard_seed, 4) != 0;
+        let shown = self.nodes.iter().filter(|(record, node)| {
+            **record != ROOT && node.is_dir == is_dir && node.links[0].0 != HIDDEN
+        });
+        let all: Vec<u32> = shown.map(|(record, _)| *record).collect();
+        if !all.is_empty() {
+            let record = all[roll(&mut self.guard_seed, all.len())];
+            let guard = OPEN + roll(&mut self.guard_seed, GUARDS) as u32;
+            self.guard_with(record, guard);
+        }
+    }
+
+    fn guard_with(&mut self, record: u32, guard: u32) {
+        self.nodes.get_mut(&record).unwrap().guard = guard;
+        let (parent, name) = self.nodes[&record].links[0].clone();
+        self.log(record, parent, &name, SECURITY_CHANGE);
     }
 
     /// Changing a date or an attribute, without touching the contents.
@@ -450,6 +494,9 @@ impl Disk {
     }
 
     fn step(&mut self) {
+        if roll(&mut self.guard_seed, 12) == 0 {
+            self.guard();
+        }
         match self.random(13) {
             0..3 => self.create(),
             3 => self.write(),
@@ -520,6 +567,23 @@ impl Disk {
         rows
     }
 
+    /// The path of each item and the number of its permissions, which a disk without a journal doesn't have.
+    fn guards(&self) -> Vec<(String, u32)> {
+        let has_guards = self.label != WALKED;
+        let shown = self.nodes.iter().filter(|(_, n)| n.links[0].0 != HIDDEN);
+        let each = shown.flat_map(|(record, node)| {
+            let links = node.links.iter();
+            links.map(move |(parent, name)| {
+                let path = match *record {
+                    ROOT => self.label.to_owned(),
+                    _ => self.path(*parent, name),
+                };
+                (path, if has_guards { node.data().guard } else { 0 })
+            })
+        });
+        each.collect()
+    }
+
     /// What a folder by folder read would bring.
     fn listing(&self) -> Listing {
         let mut out = Listing::default();
@@ -554,7 +618,7 @@ impl Disk {
         let mut scanner = Scanner::new(builder, volume, self.label, 100);
         // What is still in the journal comes back through it after the scan.
         scanner.note(&self.journal);
-        let lines = self.journal.iter();
+        let lines = self.journal.iter().filter(|c| !c.is_guard());
         self.seen = lines.map(|c| ((c.record, c.sequence), c.time)).collect();
         // The internal NTFS files are in the MFT like the others and must not show up.
         for (record, name, is_dir) in [
@@ -575,7 +639,7 @@ impl Disk {
             let times = [node.created, node.modified, node.accessed].map(|t| t * 10_000_000);
             let mut main = fake::Builder::new(node.is_dir, 0)
                 .sequence(node.sequence)
-                .about(times, node.attributes)
+                .guarded(times, node.attributes, Some(node.guard))
                 .link(node.links[0].0 as u64, &node.links[0].1, 1);
             let extra = 100_000 + record;
             if node.links.len() > 1 {
@@ -1711,6 +1775,15 @@ fn check(catalog: &Catalog, disks: &[Disk], context: &str) -> usize {
         "{context}: extra {extra:?}, missing {missing:?}"
     );
     assert_eq!(found.len(), expected.len(), "{context}: repeated item");
+    let mut guards: Vec<(String, u32)> = everything
+        .page(0..usize::MAX)
+        .into_iter()
+        .map(|item| (row(catalog, item).0, catalog.facts(item).guard))
+        .collect();
+    guards.sort();
+    let mut wanted: Vec<(String, u32)> = disks.iter().flat_map(Disk::guards).collect();
+    wanted.sort();
+    assert_eq!(guards, wanted, "{context}: permissions");
     for r in catalog.recent.iter().filter(|r| r.alive) {
         assert_eq!(r.place, catalog.place(&r.name), "{context}: old place");
     }
@@ -2595,6 +2668,7 @@ fn excluded_folder_follows_a_change_of_case() {
             created: START,
             accessed: START,
             attributes: 0,
+            guard: OPEN,
             links: vec![(parent, name.to_owned())],
         };
         disk.nodes.insert(record, node);
@@ -2707,8 +2781,8 @@ impl Disks {
 
     /// Puts what is in the journals in the ears, as Windows would.
     fn tell(&self) {
-        let disks = self.disks.lock().unwrap();
-        let all: Vec<Change> = disks.iter().flat_map(|disk| disk.journal.clone()).collect();
+        // Only the first is heard.
+        let all = self.disks.lock().unwrap()[0].journal.clone();
         for ear in self.heard() {
             ear.lock().unwrap().extend(all.iter().cloned());
         }
@@ -2763,6 +2837,11 @@ impl Disks {
         out
     }
 
+    fn guards(&self) -> HashMap<String, u32> {
+        let disks = self.disks.lock().unwrap();
+        disks.iter().flat_map(Disk::guards).collect()
+    }
+
     fn rows(&self) -> Vec<Row> {
         let mut rows: Vec<Row> = self
             .disks
@@ -2815,13 +2894,13 @@ impl Source for Disks {
     }
 
     fn ears(&self, heard: &[u32]) -> Vec<(u32, Box<dyn Hear>)> {
-        if heard.contains(&7) {
+        if heard.contains(&0) {
             return Vec::new();
         }
         let ear = Arc::<Heard>::default();
         let mut ears = self.ears.lock().unwrap();
         ears.as_mut().unwrap().push(Arc::downgrade(&ear));
-        vec![(7, Box::new(Ear(ear)))]
+        vec![(0, Box::new(Ear(ear)))]
     }
 
     fn alter(&mut self, alter: Alter) -> io::Result<()> {
@@ -2914,6 +2993,466 @@ fn talk(engine: &Engine<impl Source>, owner: Option<u64>, asks: Vec<Ask>) -> Vec
     let next = || read_message(&mut heard, MAX_REPLY).unwrap();
     let replies = std::iter::from_fn(next);
     replies.map(|raw| Reply::decode(&raw).unwrap()).collect()
+}
+
+/// A window of an account that can't open every folder, with the disks changing between one question and the next.
+struct Visit<'a> {
+    asked: io::Cursor<Vec<u8>>,
+    heard: Vec<u8>,
+    disks: &'a Disks,
+    /// The permissions that don't let it in.
+    closed: &'a [u32],
+    /// How many times the folder asked about has just changed.
+    misses: Arc<AtomicU32>,
+    /// What to ask after each answer, about which list, until there is nothing more.
+    next: &'a mut dyn FnMut(Option<Reply>) -> Option<(Ask, u64)>,
+}
+
+impl Read for Visit<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.asked.position() as usize == self.asked.get_ref().len() {
+            let mut heard = &std::mem::take(&mut self.heard)[..];
+            let raw = read_message(&mut heard, MAX_REPLY)?;
+            let Some((ask, list)) = (self.next)(raw.map(|raw| Reply::decode(&raw).unwrap())) else {
+                return Ok(0);
+            };
+            let request = Request {
+                ask,
+                list,
+                first: 0,
+                count: MAX_ROWS,
+            };
+            let mut asked = Vec::new();
+            write_message(&mut asked, &request.encode())?;
+            self.asked = io::Cursor::new(asked);
+        }
+        self.asked.read(buf)
+    }
+}
+
+impl Write for Visit<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.heard.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Caller for Visit<'_> {
+    fn owner(&self) -> Option<u64> {
+        Some(1)
+    }
+
+    fn is_admin(&self) -> bool {
+        false
+    }
+
+    fn sight(&self) -> Option<Sight> {
+        None
+    }
+
+    /// As on Windows: the answer is about the permissions, and only counts if the folder still has them.
+    fn gate(&self) -> Option<Gate> {
+        Some(gate_of(self.disks, self.closed, self.misses.clone()))
+    }
+}
+
+fn gate_of(disks: &Disks, closed: &[u32], misses: Arc<AtomicU32>) -> Gate {
+    let (disks, closed) = (disks.clone(), closed.to_vec());
+    Box::new(move |places| {
+        let guards = disks.guards();
+        let answer = |place: &Place| {
+            let has_changed = |left: u32| left.checked_sub(1);
+            if misses
+                .try_update(Atomic::Relaxed, Atomic::Relaxed, has_changed)
+                .is_ok()
+            {
+                return None;
+            }
+            let guard = guards.get(&back(place.path.clone()))?;
+            (*guard == place.guard).then(|| !closed.contains(guard))
+        };
+        places.iter().map(answer).collect()
+    })
+}
+
+/// The other connection of the same window, which only listens.
+/// A window that comes through the real channel. The disks here are those of a made-up Windows, and no account of this computer would manage to open their folders.
+struct Local(crate::pipe::Stream);
+
+impl Read for Local {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for Local {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Caller for Local {
+    fn owner(&self) -> Option<u64> {
+        self.0.owner()
+    }
+
+    fn is_admin(&self) -> bool {
+        self.0.is_admin()
+    }
+
+    fn sight(&self) -> Option<Sight> {
+        self.0.sight()
+    }
+}
+
+struct Listening {
+    asked: io::Cursor<Vec<u8>>,
+    heard: Arc<Mutex<Vec<u8>>>,
+    disks: Disks,
+    closed: Vec<u32>,
+}
+
+impl Read for Listening {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.asked.read(buf)
+    }
+}
+
+impl Write for Listening {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.heard.lock().unwrap().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Caller for Listening {
+    fn owner(&self) -> Option<u64> {
+        Some(1)
+    }
+
+    fn is_admin(&self) -> bool {
+        false
+    }
+
+    fn sight(&self) -> Option<Sight> {
+        None
+    }
+
+    fn gate(&self) -> Option<Gate> {
+        Some(gate_of(&self.disks, &self.closed, Arc::default()))
+    }
+}
+
+/// Searching for a name and waiting for the warning would tell when someone else touches a file called that.
+#[test]
+fn warning_says_nothing_of_what_is_closed() {
+    let (disks, path) = (Disks::new(6), temp_index());
+    *disks.ears.lock().unwrap() = Some(Vec::new());
+    let closed = [OPEN + 1];
+    let put = |record: u32, parent: u32, name: &str, guard: Option<u32>| {
+        let disk = &mut disks.disks.lock().unwrap()[0];
+        let mut node = disk.nodes[&ROOT].clone();
+        (node.is_dir, node.guard) = (guard.is_some(), guard.unwrap_or(0));
+        node.links = vec![(parent, name.to_owned())];
+        disk.nodes.insert(record, node);
+        disk.log(record, parent, name, FILE_CREATE);
+    };
+    put(9000, ROOT, "ana", Some(closed[0]));
+    put(9001, 9000, "aberta por dentro", Some(OPEN));
+    put(9002, ROOT, "todos", Some(OPEN));
+    // Whoever is waiting for a warning would hold the test when something here fails.
+    let engine: &'static Engine<Disks> =
+        Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
+    let heard = Arc::<Mutex<Vec<u8>>>::default();
+    let times = || {
+        let heard = heard.lock().unwrap();
+        let mut rest = &heard[..];
+        let next = || read_message(&mut rest, MAX_REPLY).ok().flatten();
+        std::iter::from_fn(next).count()
+    };
+    let until = |what: &str, is_it: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !is_it() {
+            assert!(Instant::now() < deadline, "never happened: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    engine.tick();
+    let service = std::thread::spawn(|| engine.run());
+    let mut is_over = false;
+    visit(engine, &disks, &closed, &mut |reply| {
+        if is_over {
+            return None;
+        }
+        let Some(reply) = reply else {
+            return Some((search_for("praia"), 0));
+        };
+        let Reply::Results(found) = reply else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(found.total, 0);
+        let mut asked = Vec::new();
+        let listen = Request {
+            ask: Ask::Listen,
+            list: found.list,
+            first: 0,
+            count: 0,
+        };
+        write_message(&mut asked, &listen.encode()).unwrap();
+        let mut listening = Listening {
+            asked: io::Cursor::new(asked),
+            heard: heard.clone(),
+            disks: disks.clone(),
+            closed: closed.to_vec(),
+        };
+        std::thread::spawn(move || engine.serve(&mut listening));
+        until("the disk is heard", &|| {
+            times() == 1 && disks.heard().len() == 1
+        });
+        // More than the warnings that fit in a row.
+        for at in 0..12 {
+            put(9100 + at, 9000 + at % 2, "praia.txt", None);
+            disks.tell();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(times(), 1);
+        put(9200, 9002, "praia.txt", None);
+        disks.tell();
+        until("the warning", &|| times() == 2);
+        is_over = true;
+        Some((refresh(), found.list))
+    });
+    engine.stop();
+    service.join().unwrap();
+    engine.close();
+    std::fs::remove_file(path).ok();
+}
+
+fn visit(
+    engine: &Engine<Disks>,
+    disks: &Disks,
+    closed: &[u32],
+    next: &mut dyn FnMut(Option<Reply>) -> Option<(Ask, u64)>,
+) {
+    let mut visit = Visit {
+        asked: io::Cursor::default(),
+        heard: Vec::new(),
+        disks,
+        closed,
+        misses: Arc::default(),
+        next,
+    };
+    engine.serve(&mut visit).unwrap();
+}
+
+fn search_for(text: &str) -> Ask {
+    Ask::Search(Search {
+        text: ask(text),
+        ..Search::default()
+    })
+}
+
+/// Whoever can't open a folder only finds its name, with the folders coming, going and changing permissions all the time.
+#[test]
+fn account_finds_only_what_its_folders_let() {
+    let (mut hidden, mut shown) = (0, 0);
+    for seed in 1..=12 {
+        let (disks, path) = (Disks::new(seed), temp_index());
+        let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+        engine.tick();
+        let mut dice = Disk::new("X:", seed);
+        let all = (1..GUARDS as u32).map(|at| OPEN + at);
+        let closed: Vec<u32> = all.filter(|_| dice.random(2) == 0).collect();
+        let (mut steps, mut asked) = (0, "");
+        visit(&engine, &disks, &closed, &mut |reply| {
+            let context = format!("seed {seed}, step {steps}, \"{asked}\"");
+            if let Some(reply) = reply {
+                let Reply::Results(found) = reply else {
+                    panic!("{context}: {reply:?}");
+                };
+                let is_named = |row: &Row| {
+                    let name = folded(split(&row.0).1.as_bytes());
+                    String::from_utf8(name).unwrap().contains(asked)
+                };
+                let mut wanted = disks.rows();
+                wanted.retain(is_named);
+                let count = wanted.len();
+                let guards = disks.guards();
+                let is_open = |folder: &str| !closed.contains(&guards[folder]);
+                wanted.retain(|row| {
+                    let mut above = row.0.match_indices('\\').map(|(at, _)| &row.0[..at]);
+                    above.all(is_open)
+                });
+                (hidden, shown) = (hidden + count - wanted.len(), shown + wanted.len());
+                assert!(wanted.len() < MAX_ROWS as usize, "{context}");
+                assert_eq!(found.total as usize, wanted.len(), "{context}");
+                let mut rows: Vec<Row> = found.rows.iter().map(plain).collect();
+                rows.sort();
+                assert_eq!(rows, wanted, "{context}");
+            }
+            steps += 1;
+            match dice.random(4) {
+                0 => {
+                    let mut all = disks.disks.lock().unwrap();
+                    all[dice.random(2)].guard();
+                }
+                _ => disks.change(dice.random(5)),
+            }
+            if dice.random(12) == 0 {
+                engine.merge_after(0);
+                engine.tick();
+            }
+            asked = ["", "a", "foto"][dice.random(3)];
+            (steps < 80).then(|| (search_for(asked), 0))
+        });
+        engine.close();
+        std::fs::remove_file(path).unwrap();
+    }
+    assert!(
+        hidden > 1000 && shown > 1000,
+        "{hidden} hidden, {shown} shown"
+    );
+}
+
+/// The list on screen follows the permissions even when nothing else changes, and one folder that vanished doesn't close the others like it.
+#[test]
+fn list_on_screen_follows_the_permissions() {
+    let (disks, path) = (Disks::new(3), temp_index());
+    let secret = OPEN + 1;
+    let put = |disk: &mut Disk, record: u32, parent: u32, name: &str, guard: Option<u32>| {
+        let mut node = disk.nodes[&ROOT].clone();
+        (node.is_dir, node.guard) = (guard.is_some(), guard.unwrap_or(0));
+        node.links = vec![(parent, name.to_owned())];
+        disk.nodes.insert(record, node);
+        disk.log(record, parent, name, FILE_CREATE);
+    };
+    let on_disk = |change: &dyn Fn(&mut Disk)| change(&mut disks.disks.lock().unwrap()[0]);
+    on_disk(&|disk| {
+        put(disk, 9000, ROOT, "ana", Some(OPEN));
+        put(disk, 9001, 9000, "viagem", Some(OPEN));
+        put(disk, 9002, 9001, "praia-1.txt", None);
+    });
+    let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+    engine.tick();
+    let (inside, outside) = (
+        &["C:\\ana\\viagem\\praia-1.txt"][..],
+        &["C:\\viagem\\praia-1.txt"][..],
+    );
+    type Step<'a> = (&'a str, &'a dyn Fn(&mut Disk), &'a [&'a str]);
+    let steps: [Step; 10] = [
+        ("open", &|_| (), inside),
+        ("closed", &|disk| disk.guard_with(9000, secret), &[]),
+        ("open again", &|disk| disk.guard_with(9000, OPEN), inside),
+        (
+            "only the inner one",
+            &|disk| disk.guard_with(9001, secret),
+            &[],
+        ),
+        ("both", &|disk| disk.guard_with(9000, secret), &[]),
+        // It leaves the closed one and is closed itself.
+        (
+            "moved",
+            &|disk| disk.rename_to(9001, 0, ROOT, "viagem"),
+            &[],
+        ),
+        (
+            "moved and open",
+            &|disk| disk.guard_with(9001, OPEN),
+            outside,
+        ),
+        (
+            "back in",
+            &|disk| disk.rename_to(9001, 0, 9000, "viagem"),
+            &[],
+        ),
+        ("closed inside", &|disk| disk.guard_with(9001, secret), &[]),
+        (
+            "out once more",
+            &|disk| disk.rename_to(9001, 0, ROOT, "viagem"),
+            &[],
+        ),
+    ];
+    let mut list = 0;
+    let mut left = steps.iter();
+    let mut now: Option<&Step> = None;
+    let mut asked = Instant::now();
+    visit(&engine, &disks, &[secret], &mut |reply| {
+        // A search that took long on a busy computer rests before the next one, and that is not what is being tested.
+        if matches!(reply, Some(Reply::Same)) && asked.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+            return Some((refresh(), list));
+        }
+        if let (Some(reply), Some((context, _, wanted))) = (reply, now) {
+            let Reply::Results(found) = reply else {
+                panic!("{context}: {reply:?}");
+            };
+            list = found.list;
+            let rows: Vec<String> = found.rows.iter().map(|r| plain(r).0).collect();
+            assert_eq!(rows, *wanted, "{context}");
+        }
+        let is_first = now.is_none();
+        now = left.next();
+        on_disk(now?.1);
+        asked = Instant::now();
+        Some(match is_first {
+            true => (search_for("praia"), 0),
+            false => (refresh(), list),
+        })
+    });
+    engine.close();
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Asked about a folder that has just vanished, Windows says nothing of the others with the same permissions.
+#[test]
+fn folder_that_vanished_does_not_answer_for_the_others() {
+    let (disks, path) = (Disks::new(4), temp_index());
+    let guard = OPEN + 40;
+    {
+        let disk = &mut disks.disks.lock().unwrap()[0];
+        for at in 0..3 {
+            let mut folder = disk.nodes[&ROOT].clone();
+            (folder.guard, folder.links) = (guard, vec![(ROOT, format!("pasta {at}"))]);
+            disk.nodes.insert(9000 + at, folder);
+            let mut file = disk.nodes[&ROOT].clone();
+            (file.is_dir, file.links) = (false, vec![(9000 + at, "praia.txt".into())]);
+            disk.nodes.insert(9100 + at, file);
+        }
+    }
+    let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+    engine.tick();
+    // The root has the permissions of others and is asked about in the same trip.
+    for (misses, wanted) in [(0, 3), (2 * GUARDS as u32, 3), (100, 0)] {
+        let (mut total, mut is_asked) = (None, false);
+        let mut next = |reply: Option<Reply>| {
+            if let Some(Reply::Results(found)) = reply {
+                total = Some(found.total);
+            }
+            (!std::mem::replace(&mut is_asked, true)).then(|| (search_for("praia"), 0))
+        };
+        let mut visit = Visit {
+            asked: io::Cursor::default(),
+            heard: Vec::new(),
+            disks: &disks,
+            closed: &[],
+            misses: Arc::new(misses.into()),
+            next: &mut next,
+        };
+        engine.serve(&mut visit).unwrap();
+        assert_eq!(total, Some(wanted), "{misses}");
+    }
+    engine.close();
+    std::fs::remove_file(path).unwrap();
 }
 
 /// What the list of what changed last should say, taken from who knows which folder each one was. Everything here takes hours, so nothing looks like a temporary file or a file just saved.
@@ -3552,6 +4091,7 @@ fn plain(r: &crate::protocol::Row) -> Row {
         accessed: r.accessed,
         seen: r.seen,
         attributes: r.attributes,
+        guard: 0,
     };
     let rest = rest(&path, &data);
     (path, r.is_dir, r.size, r.modified, rest)
@@ -3652,8 +4192,8 @@ fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -
         Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
     std::thread::spawn(move || {
-        while let Ok(mut stream) = listener.accept() {
-            std::thread::spawn(move || engine.serve(&mut stream));
+        while let Ok(stream) = listener.accept() {
+            std::thread::spawn(move || engine.serve(&mut Local(stream)));
         }
     });
     test(engine, &disks, &|| Window {
@@ -4165,6 +4705,7 @@ fn selection_does_not_pass_to_the_folder_that_got_the_record() {
                 created: time,
                 accessed: time,
                 attributes: 0x20,
+                guard: OPEN,
                 links: vec![(parent, name.to_owned())],
             };
             disk.nodes.insert(record, node);
@@ -4448,7 +4989,7 @@ fn screen_selection_round_trips_through_the_service() {
     engine.tick();
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
     std::thread::scope(|s| {
-        s.spawn(|| _ = engine.serve(&mut listener.accept().unwrap()));
+        s.spawn(|| _ = engine.serve(&mut Local(listener.accept().unwrap())));
         let client = Client::start(name.clone(), || {});
         let patience = Duration::from_secs(20);
         let view = wait(&client, "resultado", |v| v.status == Status::Ready);
@@ -4512,8 +5053,8 @@ fn change_shows_up_in_the_window_at_once() {
     let service = std::thread::spawn(|| engine.run());
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
     std::thread::spawn(move || {
-        while let Ok(mut stream) = listener.accept() {
-            std::thread::spawn(move || engine.serve(&mut stream));
+        while let Ok(stream) = listener.accept() {
+            std::thread::spawn(move || engine.serve(&mut Local(stream)));
         }
     });
     let until = |what: &str, is_it: &dyn Fn() -> bool| {
@@ -4610,8 +5151,8 @@ fn window_survives_the_service_going_down_and_back() {
                 write_message(&mut stream, &Reply::Busy.encode()).unwrap();
             }
             drop(stream);
-            let mut stream = listener.accept().unwrap();
-            _ = engine.serve(&mut stream);
+            let stream = listener.accept().unwrap();
+            _ = engine.serve(&mut Local(stream));
         });
         wait(&client, "ocupado", |v| v.status == Status::Busy);
         let serial = client.search(Search {
@@ -4955,8 +5496,8 @@ fn helper_filters_the_window_list() {
     engine.tick();
     let mut listener = crate::pipe::Listener::new(&name).unwrap();
     std::thread::spawn(move || {
-        while let Ok(mut stream) = listener.accept() {
-            std::thread::spawn(move || engine.serve(&mut stream));
+        while let Ok(stream) = listener.accept() {
+            std::thread::spawn(move || engine.serve(&mut Local(stream)));
         }
     });
     let client = Client::start(name, || {});

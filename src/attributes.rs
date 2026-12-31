@@ -36,7 +36,7 @@ pub const KEPT: u32 = {
     out & !(DIRECTORY | NORMAL)
 };
 
-/// A folder that not everyone on the computer can open. It is a note that only the Linux index has, and it does not leave the service.
+/// A folder that not everyone on the computer can open. It is a note that only the index has, and it does not leave the service. The ones with a [`guard`](crate::build::Data::guard) don't need it.
 pub const SHUT: u32 = 1 << 31;
 const _: () = assert!(SHUT & (KEPT | DIRECTORY | NORMAL) == 0);
 

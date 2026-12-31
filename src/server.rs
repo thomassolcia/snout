@@ -6,7 +6,7 @@ mod bell;
 mod kept;
 
 pub use self::bell::Hear;
-use self::bell::{Bell, Bells};
+use self::bell::{Bell, Bells, Spot};
 use self::kept::{Draft, Kept};
 use crate::attributes::KEPT;
 use crate::build::hash;
@@ -166,8 +166,15 @@ impl Reading {
 /// Says whether a user can see what is in this folder.
 pub type Sight = Box<dyn Fn(&str) -> bool>;
 
-/// Says, for each of these folders, whether a user can see what is inside it.
-pub type Gate = Box<dyn Fn(&[Vec<u8>]) -> Vec<bool>>;
+/// A folder, for whoever decides what a user can see.
+pub struct Place {
+    pub path: Vec<u8>,
+    /// The number of the permissions it has to have, or zero if any will do. The answer counts for all the folders of the disk with this number.
+    pub guard: u32,
+}
+
+/// Says, for each of these folders, whether a user can see what is inside it. What it doesn't know counts as no, and is asked again.
+pub type Gate = Box<dyn Fn(&[Place]) -> Vec<Option<bool>>>;
 
 /// Who is on the other side of the channel.
 pub trait Caller: Read + Write {
@@ -501,7 +508,7 @@ impl<S: Source> Engine<S> {
                     if !bells.are_heard() {
                         break;
                     }
-                    bells.ring(&changes);
+                    bells.ring(disk, &changes);
                 }
             };
             let thread = std::thread::Builder::new()
@@ -525,15 +532,41 @@ impl<S: Source> Engine<S> {
             return write_message(stream, &Reply::Busy.encode());
         };
         self.hurry();
+        let (gate, mut shut) = (stream.gate(), Shut::default());
+        let mut is_told = || {
+            loop {
+                let Some(doubts) = bell.wait() else {
+                    return false;
+                };
+                let is_free = |gate| self.is_in_sight(&doubts, &mut shut, gate);
+                if gate.as_ref().is_none_or(is_free) {
+                    return true;
+                }
+                bell.take_back();
+            }
+        };
         let mut result = Ok(());
         while result.is_ok() {
             result = write_message(stream, &Reply::Done.encode());
-            if !bell.wait() {
+            if !is_told() {
                 break;
             }
         }
         self.bells.leave(&bell);
         result
+    }
+
+    /// Whether this user can see what is in one of these folders. One that isn't known yet may be anything.
+    fn is_in_sight(&self, spots: &[Spot], shut: &mut Shut, gate: &Gate) -> bool {
+        let mut state = self.lock();
+        state.follow(self, true);
+        let epoch = state.epoch;
+        state.catalog.as_ref().is_some_and(|catalog| {
+            shut.update(catalog, epoch, Some(gate));
+            let folders = spots.iter().filter_map(|spot| catalog.folder_on(*spot));
+            let mut folders = folders.map(|folder| catalog.is_behind(folder, &shut.folders));
+            folders.any(|is_behind| !is_behind)
+        })
     }
 
     /// A big search is split among all cores, and each piece leaves reserved space behind.
@@ -593,7 +626,8 @@ impl<S: Source> Engine<S> {
             if !is_known {
                 session.owner = stream.owner();
                 session.gate = stream.gate();
-                session.bell.belongs_to(session.owner);
+                let is_fenced = session.gate.is_some();
+                session.bell.belongs_to(session.owner, is_fenced);
                 is_known = true;
             }
             if request.ask == Ask::Listen {
@@ -949,6 +983,8 @@ struct Shut {
     /// Which catalog this answer is from, and from when in it.
     at: Option<(u64, u64)>,
     folders: Vec<usize>,
+    /// Whether the permissions with each number, by volume, let this user see what is in a folder. What a number means never changes.
+    known: HashMap<(u8, u32), bool>,
 }
 
 /// How many folders are asked about at a time, so their paths don't fill the memory.
@@ -961,20 +997,60 @@ impl Shut {
         if self.at == now {
             return false;
         }
+        if self.at.is_none_or(|(old, _)| old != epoch) {
+            // The volumes may be others.
+            self.known.clear();
+        }
         let mut out = catalog.trashes();
         if let Some(gate) = gate {
+            let place = |folder: u32, guard| Place {
+                path: catalog.path(folder),
+                guard,
+            };
             for some in catalog.shut_folders().chunks(ASKED) {
-                let paths: Vec<Vec<u8>> = some.iter().map(|folder| catalog.path(*folder)).collect();
-                let all = some.iter().zip(gate(&paths));
-                out.extend(
-                    all.filter(|(_, is_open)| !is_open)
-                        .map(|(folder, _)| *folder),
-                );
+                let places: Vec<Place> = some.iter().map(|folder| place(*folder, 0)).collect();
+                let all = some.iter().zip(gate(&places));
+                let closed = all.filter(|(_, is_open)| *is_open != Some(true));
+                out.extend(closed.map(|(folder, _)| *folder));
             }
+            out.extend(self.behind_guards(catalog, gate, place));
         }
-        let folders = out.into_iter().map(|folder| catalog.slot(folder)).collect();
+        let folders = catalog.outermost(&out);
         self.at = now;
         std::mem::replace(&mut self.folders, folders) != self.folders
+    }
+
+    /// The folders whose permissions keep this user out.
+    fn behind_guards(
+        &mut self,
+        catalog: &Catalog,
+        gate: &Gate,
+        place: impl Fn(u32, u32) -> Place,
+    ) -> Vec<u32> {
+        let known = &self.known;
+        let (closed, mut unknown) =
+            catalog.guarded(|volume, guard| known.get(&(volume, guard)).copied());
+        if unknown.is_empty() {
+            return closed;
+        }
+        // One of the folders is enough to know, and the others are there for when it vanished or changed in the meantime.
+        while !unknown.is_empty() {
+            unknown.retain_mut(|these| !these.some.is_empty());
+            let next = unknown
+                .iter_mut()
+                .map(|these| (these.some.remove(0), these.guard));
+            let places: Vec<Place> = next.map(|(folder, guard)| place(folder, guard)).collect();
+            let mut answers = gate(&places).into_iter();
+            unknown.retain(|these| match answers.next().flatten() {
+                Some(is_open) => {
+                    self.known.insert((these.volume, these.guard), is_open);
+                    false
+                }
+                None => true,
+            });
+        }
+        let is_open = |volume, guard| Some(self.known.get(&(volume, guard)) == Some(&true));
+        catalog.guarded(is_open).0
     }
 }
 

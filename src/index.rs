@@ -6,20 +6,15 @@ use crate::bits::{BitVec, BitVecBuf, Packed, PackedBuf};
 use crate::build::{Data, Moment};
 use crate::map::Map;
 use crate::names::{BLOCK, Names};
-use crate::slash::IS_UNIX;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::ops::Range;
 use std::path::Path;
 
-/// The number at the end changes with the format. The Linux one is different because there the folders say whether they are open to everyone, and an index from before that would show everything to any account.
-const MAGIC: [u8; 8] = if IS_UNIX {
-    *b"SNOUT\0\0\x03"
-} else {
-    *b"SNOUT\0\0\x02"
-};
+/// The number at the end changes with the format. An index from before the folders said who can open them would show everything to any account.
+const MAGIC: [u8; 8] = *b"SNOUT\0\0\x04";
 /// Number of raw blocks in the file, counting the list of volumes.
-const RAWS: usize = 36;
+const RAWS: usize = 40;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -146,6 +141,10 @@ pub struct View<'a> {
     pub attributes: Packed<'a>,
     pub kinds: &'a [u32],
     pub seen: Packed<'a>,
+    /// The position of each folder's pair in `guards`.
+    pub guard: Packed<'a>,
+    /// Volume and guard, one after the other.
+    pub guards: &'a [u32],
     pub volumes: &'a [VolumeInfo],
 }
 
@@ -237,8 +236,10 @@ impl<'a> Raws<'a> {
             attributes: self.packed(28, items)?,
             kinds: self.slice(31, 0)?,
             seen: self.packed(32, items)?,
+            guard: self.packed(35, folders)?,
+            guards: self.slice(38, 0)?,
             // With no disk at all in the search the index is empty, and is still valid.
-            volumes: self.slice(35, (items > 0) as usize)?,
+            volumes: self.slice(39, (items > 0) as usize)?,
         })
     }
 }
@@ -275,7 +276,17 @@ impl View<'_> {
             accessed: self.accessed.get(item) as u32,
             seen: self.seen.get(item) as u32,
             attributes: self.attributes(item),
+            guard: self
+                .folder_number(item)
+                .map_or(0, |folder| self.guarded(folder).1),
         }
+    }
+
+    /// The volume of a folder and the number of its permissions there.
+    pub fn guarded(&self, folder: usize) -> (u8, u32) {
+        let at = self.guard.get(folder) as usize * 2;
+        let pair = self.guards.get(at..at + 2);
+        pair.map_or((0, 0), |pair| (pair[0] as u8, pair[1]))
     }
 
     pub fn attributes(&self, item: usize) -> u32 {

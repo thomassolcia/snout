@@ -11,7 +11,7 @@
 - Arquivos vazios e hard links também contam como repetidos, e pastas nunca.
 - Com a lista ordenada por uma coluna de "Mais colunas", `máximo:50` fica com os 50 primeiros pelo nome, porque a coluna só é lida depois.
 - Do que o Everything pergunta sobre os parentes de um item, ficou de fora o que depende do que o índice não guarda, como quantas vezes um deles foi aberto (`child-run-count:`) e o número interno da pasta (`parent-frn:`). As listas numeradas (`child-file-list-0:`) também: `contém:<nomes:"a|b">` faz o mesmo. Uma busca olha até quatro parentes.
-- Qualquer usuário do computador vê, pela busca, os nomes dos arquivos dos outros usuários. O conteúdo continua protegido pelo Windows.
+- No Windows, quem é do grupo de administradores vê pela busca os nomes dos arquivos de todas as contas. As outras só veem [o que podem abrir](como-funciona.md#o-que-cada-conta-vê), mas o tamanho de uma pasta fechada continua na lista e diz quanto há dentro dela. Uma pasta em que nem o sistema pode olhar as permissões fica fechada para essas contas, inclusive para a dona. O conteúdo dos arquivos é sempre o Windows que protege.
 - O tamanho de um arquivo que está aberto e crescendo, como um log, só é atualizado quando o programa o fecha, porque é aí que o diário avisa.
 - As expressões regulares não têm `\1`, `(?=`, `(?<=` nem `\p{}`. Uma busca aceita até 16 delas, contando os termos com `maiusculas:`, `palavra:` e parecidos.
 - `ext:` olha só o que vem depois do último ponto. Para `.tar.gz`, use `*.tar.gz`.

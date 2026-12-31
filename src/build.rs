@@ -87,8 +87,10 @@ pub struct Data {
     pub accessed: u32,
     /// Zero also for those that haven't changed since the index was built.
     pub seen: u32,
-    /// Only those of [`attributes::KEPT`](crate::attributes::KEPT) and, on Linux, [`attributes::SHUT`](crate::attributes::SHUT).
+    /// Only those of [`attributes::KEPT`](crate::attributes::KEPT) and, in a folder, [`attributes::SHUT`](crate::attributes::SHUT).
     pub attributes: u32,
+    /// The number NTFS gives to the permissions of a folder. All those of the disk with the same number can be opened by the same people. Zero for files and where there is no such number.
+    pub guard: u32,
 }
 
 impl Data {
@@ -128,8 +130,8 @@ pub struct Builder {
     known_kinds: HashMap<u32, u16>,
     /// Item and date, only for those that have one.
     seen: Vec<(u32, u32)>,
-    /// Position and record of the folders, in position order.
-    dirs: Vec<(u32, u32, u8)>,
+    /// Position, record, volume and guard of the folders, in position order.
+    dirs: Vec<(u32, u32, u8, u32)>,
     volumes: Vec<VolumeInfo>,
 }
 
@@ -159,7 +161,8 @@ impl Builder {
             self.seen.push((at, entry.data.seen));
         }
         if entry.is_dir {
-            self.dirs.push((at, entry.record, entry.volume));
+            let guard = entry.data.guard;
+            self.dirs.push((at, entry.record, entry.volume, guard));
         }
         at
     }
@@ -360,9 +363,24 @@ impl Builder {
         let mut records: Vec<(u8, u32, u32)> = dirs
             .iter()
             .filter(|(at, ..)| folder_number[*at as usize] != NONE)
-            .map(|(at, record, volume)| (*volume, *record, folder_number[*at as usize]))
+            .map(|(at, record, volume, _)| (*volume, *record, folder_number[*at as usize]))
             .collect();
         records.sort_unstable();
+        let mut guards: Vec<u32> = Vec::new();
+        let mut known_guards: HashMap<(u8, u32), u32> = HashMap::new();
+        let mut guard_of_folder = vec![0u32; path_of_folder.len()];
+        for (at, _, volume, guard) in &dirs {
+            let folder = folder_number[*at as usize];
+            if folder != NONE {
+                let next = known_guards.len() as u32;
+                guard_of_folder[folder as usize] =
+                    *known_guards.entry((*volume, *guard)).or_insert_with(|| {
+                        guards.extend([*volume as u32, *guard]);
+                        next
+                    });
+            }
+        }
+        let guard_numbers = PackedBuf::new(guard_of_folder.len(), |i| guard_of_folder[i] as u64);
         for (v, info) in volumes.iter_mut().enumerate() {
             info.first_record = records.partition_point(|r| (r.0 as usize) < v) as u32;
             info.records =
@@ -397,6 +415,8 @@ impl Builder {
                 Section::Packed(&flags),
                 Section::U32(&kinds),
                 Section::Packed(&changes),
+                Section::Packed(&guard_numbers),
+                Section::U32(&guards),
             ],
         )
     }
