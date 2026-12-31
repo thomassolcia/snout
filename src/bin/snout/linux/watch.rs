@@ -1,4 +1,4 @@
-//! Writes to standard error how long it took for the window to show up with the list, and between each key and its drawing, when `SNOUT_TIMING` says the time the program was launched, in nanoseconds. That is where the numbers in `docs/linux.md` come from.
+//! Writes to standard error how long it took for the window to show up with the list, and between each key and its drawing, when `SNOUT_TIMING` says the time the program was launched, in nanoseconds. That is where the numbers in `docs/measurements.md` come from.
 
 use super::screen::News;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};

@@ -5,11 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const READMES: [&str; 2] = ["README.md", "README.pt-BR.md"];
+const GUIDES: [&str; 2] = ["CONTRIBUTING.md", "CONTRIBUTING.pt-BR.md"];
 
 /// Each page of `docs` and the one that says the same in `docs/pt-BR`.
-const PAIRS: [(&str, &str); 9] = [
+const PAIRS: [(&str, &str); 8] = [
     ("design.md", "design.md"),
-    ("development.md", "desenvolver.md"),
     ("features.md", "recursos.md"),
     ("how-it-works.md", "como-funciona.md"),
     ("limits.md", "limites.md"),
@@ -40,7 +40,7 @@ fn pages() -> HashMap<PathBuf, String> {
     files()
         .filter(|path| is_page(path))
         .chain(READMES.map(|name| root().join(name)))
-        .chain([root().join("CONTRIBUTING.md")])
+        .chain(GUIDES.map(|name| root().join(name)))
         .map(|path| {
             let text = fs::read_to_string(&path).unwrap();
             (path.canonicalize().unwrap(), text)
@@ -48,14 +48,19 @@ fn pages() -> HashMap<PathBuf, String> {
         .collect()
 }
 
-/// What comes after `](`, `src="` and `href="`, not counting the code blocks.
+/// What comes after `](`, `src="`, `srcset="` and `href="`, not counting the code blocks.
 fn targets(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     for (at, block) in text.split("```").enumerate() {
         if at % 2 == 1 {
             continue;
         }
-        for (open, close) in [("](", ')'), ("src=\"", '"'), ("href=\"", '"')] {
+        for (open, close) in [
+            ("](", ')'),
+            ("src=\"", '"'),
+            ("srcset=\"", '"'),
+            ("href=\"", '"'),
+        ] {
             let found = block.split(open).skip(1);
             out.extend(found.filter_map(|rest| rest.split_once(close)).map(|p| p.0));
         }
@@ -123,8 +128,10 @@ fn both_languages_have_the_same_pages() {
         let other = read(docs.join("pt-BR").join(portuguese));
         assert_eq!(shape(&read(docs.join(english))), shape(&other), "{english}");
     }
-    let [english, portuguese] = READMES.map(|name| shape(&read(root().join(name))));
-    assert_eq!(english, portuguese);
+    for pair in [READMES, GUIDES] {
+        let [english, portuguese] = pair.map(|name| shape(&read(root().join(name))));
+        assert_eq!(english, portuguese, "{}", pair[0]);
+    }
     assert_eq!(
         files().filter(|path| is_page(path)).count(),
         PAIRS.len() * 2
