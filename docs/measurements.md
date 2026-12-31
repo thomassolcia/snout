@@ -25,11 +25,24 @@ The engine alone, compared with Everything on December 29:
 |---|---|---|
 | Items | 817,218 | 933,197 |
 | Search by name | 2.5 to 2.8 ms | 1.7 to 3.1 ms |
-| Search by path | 7.4 to 7.9 ms | 1.3 to 3.0 ms |
 | Regular expression | 7.1 to 8.0 ms | 13 to 42 ms |
 | Sorting all the items | 61 to 75 ms | lists kept ready |
 
 Everything's extra items no longer exist on disk: in each search, Windows found none of the ones only it listed. They are build folders that were deleted whole and that it still shows. In the first comparison, item by item and with 710,000 of them, the difference was 3,007, for the same reason. Apart from that the two lists were the same, and in the folder dates on which the two disagreed Windows confirmed Snout in 118 out of 120.
+
+Search by path changed after that and was measured on December 30, with 1.2 million items in both programs. The counts matched, apart from a few files that changed during the measuring. The times are medians:
+
+| Search | Snout | Everything |
+|---|---|---|
+| `src\` | 4.4 ms | 4.0 ms |
+| `c:\users\` | 4.5 ms | 2.7 ms |
+| `windows\system32\` | 4.3 ms | 8.0 to 8.4 ms |
+| `src\main` | 5.5 ms | 5.0 to 5.3 ms |
+| `path:node` | 5.9 ms | 11.3 ms |
+| `path:system32 dll` | 6.1 ms | 4.2 ms |
+| `src\*.rs` | 7.4 ms | 20.8 ms |
+
+Before, Snout took 8 to 12 ms in all of them, because it read the names twice: once to know which folders would do and again for the items. Now it reads them only once, without using more memory. Everything climbs from folder to folder starting at each item, so it does better when it finds a match early and worse when it has to compare many names. A path inside a choice, such as `src\|photo`, is still checked item by item and takes about 12 ms.
 
 In searches by size and date Everything is faster, at 0.4 to 2.6 ms, because it keeps lists ready in those orders and Snout doesn't. In 14 searches of that kind, the counts that differed came from files that no longer existed or from sizes and dates Everything hadn't updated yet. The only exception was a file dated 1601, which is how Windows shows a file without a date. Snout leaves those out of any search by date.
 

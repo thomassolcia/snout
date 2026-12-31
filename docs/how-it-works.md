@@ -13,6 +13,8 @@ The index was designed around memory:
 - Folder, size and dates use only the bits they need. The few values that are too large go to a separate list instead of widening the whole column. Attributes repeat so much that each combination is stored once, and the item carries only its number.
 - The index file is mapped, not loaded. If another program needs memory, Windows drops those pages and reads them again when they are missed.
 
+The full path isn't stored anywhere. In a search such as `src\*.rs` the names are read only once: that reading notes down what the name of each folder answers, and in the end each item only has to look at the folder it is in.
+
 The index file is never modified. What changes afterwards goes into a small list in memory, and from time to time everything is written to a new index.
 
 USB sticks and external drives in FAT32 or exFAT have neither the table nor the journal, and a ReFS disk doesn't have the table. With those, all that is left is opening folder after folder. The service rereads a disk like that while there is a window open, every 15 seconds at most, or right away if the free space changed or if Snout itself did something with a file, and corrects in the index only what is different. A slow reading rests longer, so as not to keep the disk busy. With the window closed or minimized, nobody rereads anything.

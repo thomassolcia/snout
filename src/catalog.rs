@@ -525,6 +525,38 @@ impl Catalog {
         }
     }
 
+    /// The same, only with the names of some folder. The blocks without any are not even read.
+    pub(crate) fn each_folder_name(
+        &self,
+        blocks: Range<usize>,
+        mut f: impl FnMut(&[u8], Range<usize>),
+    ) {
+        let v = self.view();
+        let mut buf = Vec::new();
+        for block in blocks {
+            let from = v.name_start.select(block * crate::names::BLOCK);
+            let folder = v.folder.next_one(from, v.items);
+            let next = (block + 1) * crate::names::BLOCK;
+            let end = if next < v.names.len {
+                v.name_start.select(next)
+            } else {
+                v.items
+            };
+            if folder >= end {
+                continue;
+            }
+            let mut start = from;
+            v.names.each_in_block(block, &mut buf, |_, _, name| {
+                let end = v.name_start.next_one(start + 1, v.items);
+                if v.folder.next_one(start, end) < end {
+                    f(name, start..end);
+                }
+                start = end;
+                true
+            });
+        }
+    }
+
     fn recents(&self, volume: u8, record: u32) -> Vec<u32> {
         self.by_record
             .range((volume, record, 0)..=(volume, record, u32::MAX))

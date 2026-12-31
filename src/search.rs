@@ -183,7 +183,7 @@ impl Need {
 }
 
 /// Same as [`Need::glance`], with all these requirements.
-fn all_glance(needs: &[Need], name: &Name) -> (Sides, Sides) {
+fn all_glance<'a>(needs: impl IntoIterator<Item = &'a Need>, name: &Name) -> (Sides, Sides) {
     let (mut could, mut sure) = (BOTH, BOTH);
     for need in needs {
         let (yes, maybe) = need.glance(name);
@@ -745,6 +745,11 @@ const KNOWN: u64 = 1 << 61;
 const MAX_PARTS: usize = 60;
 
 impl PathTerm {
+    /// It ends in a slash, so any name will do and only the folder matters.
+    fn ends_open(&self) -> bool {
+        self.whole.is_none() && self.parts.len() > 1 && self.parts.last().is_some_and(Vec::is_empty)
+    }
+
     fn new(term: &str) -> Self {
         let is_whole = Pattern::is_in(term);
         // `\src\*` is the same as `src\*`, because the first part already has to be a whole folder.
@@ -773,22 +778,30 @@ impl PathTerm {
         }
     }
 
-    fn mask(&self, name: &[u8]) -> u64 {
-        if let Some(finder) = &self.single {
-            return if finder.find(name).is_some() { LAST } else { 0 };
-        }
+    /// Only [`LAST`], when the name matches the last part.
+    fn last(&self, name: &[u8]) -> u64 {
         let last = self.parts.len() - 1;
-        if last > MAX_PARTS {
-            return 0;
+        let fits = match (&self.single, &self.whole) {
+            (Some(finder), _) => finder.find(name).is_some(),
+            _ if last > MAX_PARTS => false,
+            (None, Some(whole)) => whole[last].matches(name),
+            (None, None) => name.starts_with(&self.parts[last]),
+        };
+        if fits { LAST } else { 0 }
+    }
+
+    fn mask(&self, name: &[u8]) -> u64 {
+        let last = self.parts.len() - 1;
+        let mask = self.last(name);
+        if last == 0 || last > MAX_PARTS {
+            return mask;
         }
         let has = |i: usize| match &self.whole {
             Some(whole) => whole[i].matches(name),
-            None if i == last => name.starts_with(&self.parts[i]),
             // The part before the first slash is empty, and only the root is named that.
             None if i == 0 && !self.is_rooted => name.ends_with(&self.parts[i]),
             None => name == &self.parts[i][..],
         };
-        let mask = if has(last) { LAST } else { 0 };
         (0..last).fold(mask, |mask, i| mask | (has(i) as u64) << i)
     }
 
@@ -1273,6 +1286,34 @@ impl Query {
 
     /// On which sides an item with this name can still qualify, and on which it already does for sure.
     fn glance(&self, needs: &[Need], name: &Name) -> (Sides, Sides) {
+        self.glance_at(needs.iter(), name)
+    }
+
+    /// The search split in two, when each term about the path is a requirement of its own. Inside a group with `|` they depend on one another, and then each item is checked whole.
+    fn by_folder(&self) -> Option<ByFolder<'_>> {
+        let is_alone = self.unclear.is_none() && !self.texts.iter().any(|text| text.is_path);
+        if self.paths.is_empty() || !is_alone {
+            return None;
+        }
+        let mut plan = ByFolder::default();
+        for need in &self.needs {
+            if let Need::One(clause) = need
+                && let Test::Path(at) = clause.test
+            {
+                plan.paths.push((clause, at));
+                continue;
+            }
+            let mut clauses = Vec::new();
+            need.clauses(&mut clauses);
+            if clauses.iter().any(|c| matches!(c.test, Test::Path(_))) {
+                return None;
+            }
+            plan.rest.push(need);
+        }
+        (!plan.paths.is_empty()).then_some(plan)
+    }
+
+    fn glance_at<'a>(&self, needs: impl Iterator<Item = &'a Need>, name: &Name) -> (Sides, Sides) {
         if self.unclear.is_some() {
             return (0, 0);
         }
@@ -1419,6 +1460,58 @@ impl Keeper<'_> {
     }
 }
 
+/// The requirements about the path, with the position of each in [`Query::paths`], and the others.
+#[derive(Default)]
+struct ByFolder<'a> {
+    paths: Vec<(&'a Clause, usize)>,
+    rest: Vec<&'a Need>,
+}
+
+/// Items chosen by one thread, which sees them in order. The words before the first one are left out.
+#[derive(Clone, Default)]
+struct Bits {
+    first: usize,
+    words: Vec<u64>,
+}
+
+impl Bits {
+    fn add(&mut self, item: usize) {
+        if self.words.is_empty() {
+            self.first = item / 64;
+        }
+        let at = item / 64 - self.first;
+        if self.words.len() <= at {
+            self.words.resize(at + 1, 0);
+        }
+        self.words[at] |= 1 << (item & 63);
+    }
+
+    fn join(self, words: &mut [u64]) {
+        for (word, more) in words[self.first..].iter_mut().zip(self.words) {
+            *word |= more;
+        }
+    }
+}
+
+/// All of these items, each with its bit.
+fn all_of(items: usize) -> Vec<u64> {
+    let word = |i| match items - i * 64 {
+        left if left < 64 => (1u64 << left) - 1,
+        _ => !0,
+    };
+    (0..items / 64 + 1).map(word).collect()
+}
+
+/// What one thread read in [`Catalog::pass_by_folder`].
+#[derive(Default)]
+struct Share {
+    folders: Marks,
+    /// The items that meet [`ByFolder::rest`].
+    rest: Bits,
+    /// For each path term, the items with the name its last part asks for.
+    named: Vec<Bits>,
+}
+
 /// What each folder matches in each path term, in the catalog's single folder numbering.
 #[derive(Default)]
 struct Marks {
@@ -1431,6 +1524,13 @@ struct Marks {
 }
 
 impl Marks {
+    fn with(terms: usize) -> Self {
+        Self {
+            terms: vec![Vec::new(); terms],
+            ..Default::default()
+        }
+    }
+
     /// Parts `0..=part` match this folder and the ones above, in order.
     fn chain(&self, term: usize, mut slot: usize, mut part: usize) -> bool {
         let masks = &self.terms[term];
@@ -1455,6 +1555,21 @@ impl Marks {
         let parts = path.parts.len();
         (path.goes_in && self.terms[term][parent] & INSIDE != 0)
             || (mask & LAST != 0 && (parts == 1 || self.chain(term, parent, parts - 2)))
+    }
+
+    /// What each folder already settles about what is directly in it: 1 when everything matches, 2 when what has the right name does.
+    fn below(&self, term: usize, path: &PathTerm) -> Vec<u8> {
+        let parts = path.parts.len();
+        // Nothing matches a term with more folders than there are bits for them.
+        if parts - 1 > MAX_PARTS {
+            return vec![0; self.up.len()];
+        }
+        let settle = |slot: usize| {
+            let all = path.goes_in && self.terms[term][slot] & INSIDE != 0;
+            let named = !all && (parts == 1 || self.chain(term, slot, parts - 2));
+            all as u8 | (named as u8) << 1
+        };
+        (0..self.up.len()).map(settle).collect()
     }
 
     /// Marks the folders where the term matched and, if it applies to what is inside, spreads to the ones below.
@@ -1668,30 +1783,43 @@ impl Catalog {
         }
         let pieces = self.in_parallel(|blocks| {
             let mut names = Names::default();
-            let mut piece = Marks {
-                up: Vec::new(),
-                terms: vec![Vec::new(); count],
-                ..Default::default()
-            };
+            let mut piece = Marks::with(count);
+            let mut masks = Vec::new();
             self.each_both(blocks, |name, raw, items| {
-                let mut item = v.folder.next_one(items.start, items.end);
-                if item == items.end {
+                if v.folder.next_one(items.start, items.end) == items.end {
                     return;
                 }
-                let masks: Vec<u64> = query.paths.iter().map(|p| p.mask(name)).collect();
-                while item < items.end {
-                    piece.up.push(self.parent_slot(item as u32) as u32);
-                    for (term, mask) in piece.terms.iter_mut().zip(&masks) {
-                        term.push(*mask);
-                    }
-                    if has_trail {
-                        names.push(raw);
-                    }
-                    item = v.folder.next_one(item + 1, items.end);
+                masks.clear();
+                masks.extend(query.paths.iter().map(|p| p.mask(name)));
+                let folders = self.note_folders(&mut piece, &masks, items);
+                if has_trail {
+                    (0..folders).for_each(|_| names.push(raw));
                 }
             });
             (piece, names)
         });
+        self.join_marks(query, pieces)
+    }
+
+    /// Takes note of the folders among these items, which all have the same name.
+    fn note_folders(&self, piece: &mut Marks, masks: &[u64], items: Range<usize>) -> usize {
+        let v = self.view();
+        let before = piece.up.len();
+        let mut item = v.folder.next_one(items.start, items.end);
+        while item < items.end {
+            piece.up.push(self.parent_slot(item as u32) as u32);
+            for (term, mask) in piece.terms.iter_mut().zip(masks) {
+                term.push(*mask);
+            }
+            item = v.folder.next_one(item + 1, items.end);
+        }
+        piece.up.len() - before
+    }
+
+    fn join_marks(&self, query: &Query, pieces: Vec<(Marks, Names)>) -> Marks {
+        let v = self.view();
+        let count = query.paths.len();
+        let has_trail = query.texts.iter().any(|text| text.is_path);
         let slots = v.folders + self.recent.len();
         let mut names = Names::default();
         let mut out = Marks {
@@ -1738,7 +1866,6 @@ impl Catalog {
     }
 
     pub fn search(&self, query: &Query) -> Hits {
-        let marks = self.marks(query);
         let clauses = query.clauses();
         let has = |is_it: fn(&Test) -> bool| clauses.iter().any(|clause| is_it(&clause.test));
         let relatives = query.relatives.iter();
@@ -1750,12 +1877,24 @@ impl Catalog {
             below: has(|test| matches!(test, Test::Among(Kin::Descendant, ..))),
         };
         let tree = self.tree(needs, &inside);
+        let (marks, found) = match query.by_folder() {
+            Some(plan) => {
+                let (marks, words) = self.pass_by_folder(query, &plan, &tree);
+                let found = self.pass_loose(query, &query.needs, &marks, &tree, &[], words);
+                (marks, found)
+            }
+            None => {
+                let marks = self.marks(query);
+                let found = self.pass(query, &query.needs, &marks, &tree, &[]);
+                (marks, found)
+            }
+        };
         let is_lost = marks.is_lost || inside.iter().any(|(_, hits)| hits.is_lost);
         drop(inside);
         let Found {
             mut words,
             mut recent,
-        } = self.pass(query, &query.needs, &marks, &tree, &[]);
+        } = found;
         for (word, removed) in words.iter_mut().zip(&self.removed) {
             *word &= !removed;
         }
@@ -1811,6 +1950,179 @@ impl Catalog {
         }
     }
 
+    /// The same as [`Catalog::marks`] and [`Catalog::pass_index`], reading each name only once: while the folders are being noted, the names answer what they can, and then each item only has to look at its folder.
+    fn pass_by_folder(&self, query: &Query, plan: &ByFolder, tree: &Tree) -> (Marks, Vec<u64>) {
+        let v = self.view();
+        let takes_all = plan.rest.is_empty() && query.kind.is_none();
+        let only_folders = takes_all && query.paths.iter().all(PathTerm::ends_open);
+        let shares = self.in_parallel(|blocks| {
+            if only_folders {
+                self.read_folders(query, blocks)
+            } else {
+                self.read_by_folder(query, plan, tree, blocks)
+            }
+        });
+        let mut words = if takes_all {
+            all_of(v.items)
+        } else {
+            vec![0; v.items / 64 + 1]
+        };
+        // Where any name will do, there is nothing to keep about them.
+        let mut named: Vec<Vec<u64>> = (query.paths.iter())
+            .map(|path| vec![0; if path.ends_open() { 0 } else { words.len() }])
+            .collect();
+        let mut folders = Vec::new();
+        for share in shares {
+            folders.push((share.folders, Names::default()));
+            share.rest.join(&mut words);
+            for (named, more) in named.iter_mut().zip(share.named) {
+                more.join(named);
+            }
+        }
+        let marks = self.join_marks(query, folders);
+        self.keep_by_folder(query, plan, &marks, &named, &mut words);
+        (marks, words)
+    }
+
+    fn read_folders(&self, query: &Query, blocks: Range<usize>) -> Share {
+        let mut folders = Marks::with(query.paths.len());
+        let (mut fold, mut masks) = (Vec::new(), Vec::new());
+        self.each_folder_name(blocks, |raw, items| {
+            fold.clear();
+            fold_into(raw, &mut fold);
+            masks.clear();
+            masks.extend(query.paths.iter().map(|p| p.mask(&fold)));
+            self.note_folders(&mut folders, &masks, items);
+        });
+        Share {
+            folders,
+            ..Default::default()
+        }
+    }
+
+    fn read_by_folder(
+        &self,
+        query: &Query,
+        plan: &ByFolder,
+        tree: &Tree,
+        blocks: Range<usize>,
+    ) -> Share {
+        let v = self.view();
+        let count = query.paths.len();
+        let takes_all = plan.rest.is_empty() && query.kind.is_none();
+        let mut share = Share {
+            folders: Marks::with(count),
+            named: vec![Bits::default(); count],
+            ..Default::default()
+        };
+        let mut masks = Vec::new();
+        let desk = Desk::new(query);
+        // What is left to ask has nothing to do with the path.
+        let scene = Scene {
+            catalog: self,
+            query,
+            marks: &Marks::default(),
+            masks: &[],
+            is_root: false,
+            tree,
+            repeated: &[],
+        };
+        self.each_both(blocks, |fold, raw, items| {
+            masks.clear();
+            if v.folder.next_one(items.start, items.end) < items.end {
+                masks.extend(query.paths.iter().map(|p| p.mask(fold)));
+                self.note_folders(&mut share.folders, &masks, items.clone());
+            } else {
+                // The other parts are only looked for in folders.
+                masks.extend(query.paths.iter().map(|p| p.last(fold)));
+            }
+            let name = Name {
+                fold,
+                raw,
+                desk: &desk,
+            };
+            if !takes_all {
+                let (could, sure) = query.glance_at(plan.rest.iter().copied(), &name);
+                if could == 0 {
+                    return;
+                }
+                for item in items.clone() {
+                    let is_dir = v.folder.get(item);
+                    let this = Item {
+                        name: &name,
+                        is_dir,
+                        facts: Known {
+                            scene: &scene,
+                            item: item as u32,
+                        },
+                    };
+                    let is_in = sure & side(is_dir) != 0
+                        || (could & side(is_dir) != 0
+                            && plan.rest.iter().all(|need| need.holds(&this)));
+                    if is_in {
+                        share.rest.add(item);
+                    }
+                }
+            }
+            for ((named, mask), path) in share.named.iter_mut().zip(&masks).zip(&query.paths) {
+                if mask & LAST != 0 && !path.ends_open() {
+                    items.clone().for_each(|item| named.add(item));
+                }
+            }
+        });
+        share
+    }
+
+    /// Of these items, only the ones whose folder and name match what is asked about the path.
+    fn keep_by_folder(
+        &self,
+        query: &Query,
+        plan: &ByFolder,
+        marks: &Marks,
+        named: &[Vec<u64>],
+        words: &mut [u64],
+    ) {
+        let v = self.view();
+        let below: Vec<Vec<u8>> = (query.paths.iter().enumerate())
+            .map(|(term, path)| marks.below(term, path))
+            .collect();
+        let hits = |at: usize, term: usize, mut left: u64| {
+            let named = named[term].get(at).copied().unwrap_or(!0);
+            let mut hits = 0;
+            while left != 0 {
+                let bit = left.trailing_zeros();
+                left &= left - 1;
+                let up = below[term][self.parent_slot(at as u32 * 64 + bit)] as u64;
+                hits |= (up & 1 | (up >> 1 & (named >> bit) & 1)) << bit;
+            }
+            hits
+        };
+        let keep = |at: usize, word: &mut u64| {
+            let dirs = v.folder.words[at];
+            for (clause, term) in &plan.paths {
+                let sides = match clause.sides {
+                    FILE => !dirs,
+                    FOLDER => dirs,
+                    BOTH => !0,
+                    _ => 0,
+                };
+                let hits = hits(at, *term, *word) & sides;
+                *word &= if clause.is_not { !hits } else { hits };
+            }
+        };
+        let size = words.len().div_ceil(threads()).max(64);
+        std::thread::scope(|s| {
+            for (i, words) in words.chunks_mut(size).enumerate() {
+                let keep = &keep;
+                s.spawn(move || {
+                    for (at, word) in words.iter_mut().enumerate() {
+                        keep(i * size + at, word);
+                    }
+                });
+            }
+        });
+    }
+
     /// The items that meet these requirements and the kind. Deleted ones may still be among them.
     fn pass(
         &self,
@@ -1820,86 +2132,93 @@ impl Catalog {
         tree: &Tree,
         repeated: &[Found],
     ) -> Found {
+        let words = self.pass_index(query, needs, marks, tree, repeated);
+        self.pass_loose(query, needs, marks, tree, repeated, words)
+    }
+
+    /// The part of [`Catalog::pass`] about what is in the index file, without the roots.
+    fn pass_index(
+        &self,
+        query: &Query,
+        needs: &[Need],
+        marks: &Marks,
+        tree: &Tree,
+        repeated: &[Found],
+    ) -> Vec<u64> {
         let v = self.view();
-        let mut words = vec![0u64; v.items / 64 + 1];
+        if needs.is_empty() && query.kind.is_none() && query.unclear.is_none() {
+            return all_of(v.items);
+        }
+        let pieces = self.in_parallel(|blocks| {
+            let mut found = Bits::default();
+            let mut masks = Vec::new();
+            let desk = Desk::new(query);
+            self.each_both(blocks, |fold, raw, items| {
+                let name = Name {
+                    fold,
+                    raw,
+                    desk: &desk,
+                };
+                let (could, sure) = query.glance(needs, &name);
+                if could == 0 {
+                    return;
+                }
+                masks.clear();
+                if could != sure {
+                    masks.extend(query.paths.iter().map(|p| p.mask(fold)));
+                }
+                let scene = Scene {
+                    catalog: self,
+                    query,
+                    marks,
+                    masks: &masks,
+                    is_root: false,
+                    tree,
+                    repeated,
+                };
+                if could == sure {
+                    items
+                        .filter(|item| sure & side(v.folder.get(*item)) != 0)
+                        .for_each(|item| found.add(item));
+                    return;
+                }
+                for item in items {
+                    let is_dir = v.folder.get(item);
+                    let this = Item {
+                        name: &name,
+                        is_dir,
+                        facts: Known {
+                            scene: &scene,
+                            item: item as u32,
+                        },
+                    };
+                    let is_in = sure & side(is_dir) != 0
+                        || (could & side(is_dir) != 0
+                            && needs.iter().all(|need| need.holds(&this)));
+                    if is_in {
+                        found.add(item);
+                    }
+                }
+            });
+            found
+        });
+        let mut words = vec![0; v.items / 64 + 1];
+        pieces.into_iter().for_each(|found| found.join(&mut words));
+        words
+    }
+
+    /// The part of [`Catalog::pass`] about the roots and what changed after the index file.
+    fn pass_loose(
+        &self,
+        query: &Query,
+        needs: &[Need],
+        marks: &Marks,
+        tree: &Tree,
+        repeated: &[Found],
+        mut words: Vec<u64>,
+    ) -> Found {
+        let v = self.view();
         let takes_all = needs.is_empty() && query.kind.is_none() && query.unclear.is_none();
-        if takes_all {
-            for (i, word) in words.iter_mut().enumerate() {
-                let left = v.items - i * 64;
-                *word = if left < 64 { (1 << left) - 1 } else { !0 };
-            }
-        }
-        let pieces = if takes_all {
-            Vec::new()
-        } else {
-            self.in_parallel(|blocks| {
-                let mut first = None;
-                let mut found: Vec<u64> = Vec::new();
-                let mut masks = Vec::new();
-                let desk = Desk::new(query);
-                self.each_both(blocks, |fold, raw, items| {
-                    let name = Name {
-                        fold,
-                        raw,
-                        desk: &desk,
-                    };
-                    let first = *first.get_or_insert(items.start / 64);
-                    let (could, sure) = query.glance(needs, &name);
-                    if could == 0 {
-                        return;
-                    }
-                    masks.clear();
-                    if could != sure {
-                        masks.extend(query.paths.iter().map(|p| p.mask(fold)));
-                    }
-                    let scene = Scene {
-                        catalog: self,
-                        query,
-                        marks,
-                        masks: &masks,
-                        is_root: false,
-                        tree,
-                        repeated,
-                    };
-                    let mut add = |item: usize| {
-                        let word = item / 64 - first;
-                        if found.len() <= word {
-                            found.resize(word + 1, 0);
-                        }
-                        found[word] |= 1 << (item & 63);
-                    };
-                    if could == sure {
-                        items
-                            .filter(|item| sure & side(v.folder.get(*item)) != 0)
-                            .for_each(add);
-                        return;
-                    }
-                    for item in items {
-                        let is_dir = v.folder.get(item);
-                        let this = Item {
-                            name: &name,
-                            is_dir,
-                            facts: Known {
-                                scene: &scene,
-                                item: item as u32,
-                            },
-                        };
-                        let is_in = sure & side(is_dir) != 0
-                            || (could & side(is_dir) != 0
-                                && needs.iter().all(|need| need.holds(&this)));
-                        if is_in {
-                            add(item);
-                        }
-                    }
-                });
-                (first.unwrap_or(0), found)
-            })
-        };
-        for (first, found) in pieces {
-            for (word, more) in words[first..].iter_mut().zip(found) {
-                *word |= more;
-            }
-        }
         let desk = Desk::new(query);
         // The root is its own folder, and above it was seen as an item inside it. In a path term only its own name counts.
         if !takes_all {
@@ -2328,7 +2647,7 @@ impl Catalog {
             !covered.has(up) || self.is_root(item)
         };
         let words = base.words;
-        let size = words.len().div_ceil(threads()).max(1024);
+        let size = words.len().div_ceil(threads()).max(64);
         let sum = |first: usize, words: &[u64]| -> u64 {
             let mut total = 0;
             for (i, word) in words.iter().enumerate() {
@@ -2704,6 +3023,32 @@ mod tests {
             "\"ext:a.b\"",
         ] {
             assert_eq!(unclear(text), None, "{text}");
+        }
+    }
+
+    /// With `|` in between, a path depends on what is next to it, and then the folder alone settles nothing.
+    #[test]
+    fn folders_answer_only_when_each_path_is_a_requirement() {
+        let is_split = |text: &str| Query::parse(&ask(text)).by_folder().is_some();
+        for text in [
+            r"src\",
+            r"!src\ rs",
+            r"arquivo:src\main tamanho:>2kb",
+            r"src\ foto|png",
+            r"caminho:foto *.jpg",
+            r"a\ b\*.rs !c:\d\",
+        ] {
+            assert!(is_split(text), "{text}");
+        }
+        for text in [
+            "",
+            "foto",
+            r"src\|foto",
+            r"src\ <a|b\>",
+            r"!<a b\>",
+            r"src\ regex:\\a\\",
+        ] {
+            assert!(!is_split(text), "{text}");
         }
     }
 }

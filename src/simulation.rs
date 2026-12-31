@@ -812,6 +812,19 @@ impl Wish {
         }
     }
 
+    /// Requirements with no options, one after the other, and at least one of these terms among them.
+    fn each_alone(dice: &mut Disk, terms: usize, of_these: &[usize]) -> Self {
+        let mut needs = vec![of_these[dice.random(of_these.len())]];
+        for _ in 0..dice.random(4) {
+            needs.push(match dice.random(2) {
+                0 => of_these[dice.random(of_these.len())],
+                _ => dice.random(terms),
+            });
+        }
+        let one = |at| vec![(dice.random(3) == 0, Self::Term(at))];
+        Self::Group(needs.into_iter().map(one).collect())
+    }
+
     /// The positions of the terms used.
     fn terms(&self) -> BTreeSet<usize> {
         match self {
@@ -1005,13 +1018,17 @@ fn check_mixed(catalog: &Catalog, expected: &[Row], context: &str) {
         .map(|r| (r, String::from_utf8(folded(r.0.as_bytes())).unwrap()))
         .collect();
     let mut dice = Disk::new("X:", expected.len() as u64 * 31 + catalog.pending() as u64);
-    for round in 0..terms.len() + 40 {
-        // Each term alone once, and then up to three requirements with up to three options, some of them a group.
+    let has_slash = |at: &usize| terms[*at].0.contains('\\') && !terms[*at].0.contains("regex:");
+    let paths: Vec<usize> = (0..terms.len()).filter(has_slash).collect();
+    for round in 0..terms.len() + 80 {
+        // Each term alone once, and then up to three requirements with up to three options, some of them a group. In the end, what the search answers folder by folder: each path a requirement of its own.
         let (text, wish) = loop {
             let wish = if round < terms.len() {
                 Wish::Term(round)
-            } else {
+            } else if round < terms.len() + 40 {
                 Wish::any(&mut dice, terms.len(), 2)
+            } else {
+                Wish::each_alone(&mut dice, terms.len(), &paths)
             };
             let text = wish.show(&|at| terms[at].0);
             if Query::read(&text, &thursday()).unclear().is_none() {
@@ -2202,6 +2219,84 @@ fn search_divided_between_threads() {
     }
     drop(catalog);
     std::fs::remove_file(path).unwrap();
+}
+
+/// Up to sixty folders a path term finds what it asks for. Past that it finds nothing, and negated it leaves everything.
+#[test]
+fn path_term_with_too_many_folders_finds_nothing() {
+    const DEPTH: u32 = 70;
+    let entry = |parent, is_dir, record| Entry {
+        parent,
+        is_dir,
+        data: about(0, 0),
+        volume: 0,
+        record,
+    };
+    let mut builder = Builder::default();
+    let root = builder.push(b"C:", entry(0, true, ROOT));
+    let mut parent = root;
+    for i in 0..DEPTH {
+        parent = builder.push(b"a", entry(parent, true, i + 100));
+    }
+    builder.volume(VolumeInfo {
+        root,
+        ..Default::default()
+    });
+    let path = temp_index();
+    builder.finish(&path).unwrap();
+    let catalog = Catalog::open(&path).unwrap();
+    let count = |text: &str| catalog.search(&Query::parse(text)).len();
+    for folders in 1..=DEPTH as usize {
+        let found = if folders <= 60 {
+            DEPTH as usize - folders
+        } else {
+            0
+        };
+        let open = "a\\".repeat(folders);
+        let all = DEPTH as usize + 1;
+        assert_eq!(count(&open), found, "{folders} folders");
+        assert_eq!(count(&format!("!{open}")), all - found, "not {folders}");
+        assert_eq!(count(&format!("{open}a")), found, "{folders} and a name");
+        assert_eq!(count(&format!("{open}*")), found, "{folders} and any name");
+        assert_eq!(count(&format!("{open} a")), found, "{folders} besides a");
+    }
+    drop(catalog);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// The items are looked at 64 at a time, and here they end right on the edge or next to it.
+#[test]
+fn path_search_reaches_the_last_item() {
+    for items in [63, 64, 65, 127, 128, 129, 192] {
+        let entry = |parent, is_dir, record| Entry {
+            parent,
+            is_dir,
+            data: about(0, 0),
+            volume: 0,
+            record,
+        };
+        let mut builder = Builder::default();
+        let root = builder.push(b"C:", entry(0, true, ROOT));
+        let folder = builder.push(b"a", entry(root, true, 100));
+        for i in 2..items {
+            builder.push(format!("z{i}").as_bytes(), entry(folder, false, i + 100));
+        }
+        builder.volume(VolumeInfo {
+            root,
+            ..Default::default()
+        });
+        let path = temp_index();
+        builder.finish(&path).unwrap();
+        let catalog = Catalog::open(&path).unwrap();
+        assert_eq!(catalog.view().items, items as usize);
+        let count = |text: &str| catalog.search(&Query::parse(text)).len() as u32;
+        for text in ["\\a\\", "a\\z", "\\a\\*", "arquivo:c:\\", "\\a\\ z"] {
+            assert_eq!(count(text), items - 2, "{text}, {items} items");
+        }
+        assert_eq!(count("!\\a\\"), 2, "{items} items");
+        drop(catalog);
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 /// Letter case doesn't separate two folders on Windows, but accents do. Only in a folder used by Linux can both spellings exist, and then the identical spelling wins.

@@ -56,10 +56,10 @@ I measured the two on my computer, with about 800,000 files in Snout and 930,000
 |---|---|---|
 | Private memory | 6.3 to 8.1 MB | 90.4 to 168.6 MB |
 | Search by name | 2.5 to 2.8 ms | 1.7 to 3.1 ms |
-| Search by path | 7.4 to 7.9 ms | 1.3 to 3.0 ms |
+| Search by path | 4.4 to 7.4 ms | 2.7 to 20.8 ms |
 | Regular expression | 7.1 to 8.0 ms | 13 to 42 ms |
 
-Everything wins in searches by path, size and date. Snout gives up a few milliseconds so as not to keep more lists in memory. The conditions and the other numbers are in [docs/measurements.md](docs/measurements.md).
+Search by path was measured later, with 1.2 million items in both, and which one comes out ahead depends on what is searched for. In searches by size and date Everything wins: Snout gives up a few milliseconds so as not to keep more lists in memory. The conditions and the other numbers are in [docs/measurements.md](docs/measurements.md).
 
 ## Install
 
