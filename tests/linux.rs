@@ -29,7 +29,7 @@ use std::os::unix::fs::{PermissionsExt, chown, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_snout-cli");
@@ -308,6 +308,22 @@ impl Drop for Place {
     }
 }
 
+/// The real service reads the whole computer: it would hold the disk another test takes out, and fill the list of changes another test looks at. That is why each one has its turn, in a process of its own that takes the service away when it ends. Returns whether this is that process.
+fn is_alone(test: &str) -> bool {
+    const ALONE: &str = "SNOUT_TEST_ALONE";
+    static TURN: Mutex<()> = Mutex::new(());
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let done = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "--nocapture", test])
+        .env(ALONE, "1")
+        .status();
+    assert!(done.unwrap().success(), "{test}");
+    false
+}
+
 fn wait_for(socket: &str) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while connect(socket).is_err() {
@@ -578,6 +594,9 @@ fn terminal_searches_inside_the_files() {
 #[test]
 #[ignore = "needs an administrator"]
 fn real_service_follows_the_disk() {
+    if !is_alone("real_service_follows_the_disk") {
+        return;
+    }
     let place = Place::new("servico");
     fs::create_dir_all(place.at("antes/dentro")).unwrap();
     fs::write(place.at("antes/dentro/1.txt"), "um").unwrap();
@@ -661,6 +680,9 @@ impl Drop for Image {
 #[test]
 #[ignore = "needs an administrator"]
 fn real_disk_leaves_and_returns() {
+    if !is_alone("real_disk_leaves_and_returns") {
+        return;
+    }
     let place = Place::new("discos");
     let (file, point) = (place.own.join("disco.img"), place.at("disco"));
     let disk = Image::mount(&file, &point);
@@ -714,7 +736,10 @@ fn real_disk_leaves_and_returns() {
 
     client::alter(&pipe, Alter::TakeIn(this)).unwrap();
     until("the disk comes back", &|| find(&inside).len() == 4);
-    assert_eq!(standing(this), Some((Standing::Ready, true)));
+    // The files show up a little before the reading is over.
+    until("it is ready", &|| {
+        standing(this) == Some((Standing::Ready, true))
+    });
     fs::remove_file(point.join("snout-novo.txt")).unwrap();
     until("its notices too", &|| find(&inside).len() == 3);
 
@@ -786,6 +811,9 @@ fn allow(folder: &Path, user: u32, can: u16, group: u16, others: u16) {
 #[test]
 #[ignore = "needs an administrator"]
 fn each_account_only_finds_what_it_can_open() {
+    if !is_alone("each_account_only_finds_what_it_can_open") {
+        return;
+    }
     const ANA: u32 = 61_001;
     const BIA: u32 = 61_002;
     const FAMILY: u32 = 61_500;
@@ -907,6 +935,9 @@ impl Drop for Server {
 #[test]
 #[ignore = "needs an administrator"]
 fn browser_only_shows_closed_folders_to_their_owner() {
+    if !is_alone("browser_only_shows_closed_folders_to_their_owner") {
+        return;
+    }
     const ANA: u32 = 61_001;
     const BIA: u32 = 61_002;
     let place = Place::new("navegador");
