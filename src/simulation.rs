@@ -3385,7 +3385,13 @@ fn list_on_screen_follows_the_permissions() {
     let mut list = 0;
     let mut left = steps.iter();
     let mut now: Option<&Step> = None;
+    let mut asked = Instant::now();
     visit(&engine, &disks, &[secret], &mut |reply| {
+        // A search that took long on a busy computer rests before the next one, and that is not what is being tested.
+        if matches!(reply, Some(Reply::Same)) && asked.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+            return Some((refresh(), list));
+        }
         if let (Some(reply), Some((context, _, wanted))) = (reply, now) {
             let Reply::Results(found) = reply else {
                 panic!("{context}: {reply:?}");
@@ -3397,8 +3403,7 @@ fn list_on_screen_follows_the_permissions() {
         let is_first = now.is_none();
         now = left.next();
         on_disk(now?.1);
-        // The rest of a search is not what is being tested.
-        std::thread::sleep(Duration::from_millis(20));
+        asked = Instant::now();
         Some(match is_first {
             true => (search_for("praia"), 0),
             false => (refresh(), list),
