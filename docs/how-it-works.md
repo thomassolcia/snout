@@ -29,13 +29,15 @@ A line of the journal is never applied for what it says: the engine asks NTFS ho
 
 The two talk through a named pipe. The service holds the result of the search, and the window asks only for the piece of the list that is on screen. That is why it uses the same with ten or with seven hundred thousand hits.
 
+Once a second the window asks what changed. So that a new file doesn't have to wait for that, the service also waits for the next line of the journal of each disk inside the computer. If the name that changed may be in the list of some window, it is told through a second connection and asks right away. A program that never stops writing to a file in the list would make the search start over all the time, so after a few warnings in a row the window goes back to once a second. External disks are left out of this, and so is Linux.
+
 Reading a volume directly requires privilege, and the service runs as SYSTEM. That weighed on some decisions:
 
 - The executable is in Program Files and the index in a folder beside it, closed to ordinary users.
 - The service gives up the privileges it doesn't use.
 - Any user of the computer can ask, but only the system and administrators can open the other end of the pipe. That way an ordinary program can't pass itself off as the service. The pipe doesn't accept connections from another machine.
 - The [network folders](features.md#options) are read by the window, with the permissions of whoever opened it, and the service only shows each one to that person. It is Windows that says who is on the other end of the pipe, not the window.
-- Each volume is opened only at the moment of the query. With it open all the time, Windows wouldn't let an external drive be removed safely.
+- An external disk is opened only at the moment of the query. With it open all the time, Windows wouldn't let it be removed safely. The ones inside the computer stay open only while there is a window.
 
 The window uses the controls of Windows itself, with no embedded browser and no interface library.
 
