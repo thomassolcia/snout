@@ -17,7 +17,7 @@ The grid costs a little more. On a 1920x1080 monitor, with the window maximized 
 
 Two other situations use more. Sorting everything by anything other than the name needs a separate list, of about 3 MB, which goes away when you return to the name or close the window. With everything selected in that order and the disk changing, the total reached 10.7 MB. And opening "More Windows options" adds about 5 MB to the window, or 8 with 900 files selected. Part of that, up to 3 MB, stays there until it closes. The history and the favorites weigh almost nothing, because they are read from the registry on the spot: opening the menu of either one, full, more than a thousand times added at most 0.2 MB to the window.
 
-From the typed text to the list changing on screen it took 6 to 18 ms. Inverting the selection over the whole list and seeing the total in the status bar took 2 to 20 ms. Inside the service, searching by size or date takes about 3 ms, with wildcards 2 to 10 ms, filtering by type 5 ms, sorting everything by type or extension 17 ms, by attributes 41 ms, and by folder, size or date 59 to 71 ms. A change on disk appears on its own in about a second. When idle, Snout uses almost no processor time. On disk, the window is 1.9 MB, the service 1.4, `snout-cli` 1.5 and the index about 25, of which 7 are the creation and access dates, the attributes and the last change. The index is a mapped file, so what isn't being read doesn't need to stay in memory, and the service's private memory didn't change. The installer, with all three programs inside, is 5.1 MB.
+From the typed text to the list changing on screen it took 6 to 18 ms with that number of items, and there is a newer measurement below. Inverting the selection over the whole list and seeing the total in the status bar took 2 to 20 ms. Inside the service, searching by size or date takes about 3 ms (5.6 with 1.2 million items), with wildcards 2 to 10 ms, filtering by type 5 ms, sorting everything by type or extension 17 ms, by attributes 41 ms, and by folder, size or date 59 to 71 ms. A change on disk appears on its own in about a second. When idle, Snout uses almost no processor time. On disk, the window is 1.9 MB, the service 1.4, `snout-cli` 1.5 and the index about 25, of which 7 are the creation and access dates, the attributes and the last change. The index is a mapped file, so what isn't being read doesn't need to stay in memory, and the service's private memory didn't change. The installer, with all three programs inside, is 5.1 MB.
 
 The engine alone, compared with Everything on December 29:
 
@@ -44,6 +44,16 @@ Search by path changed after that and was measured on December 30, with 1.2 mill
 
 Before, Snout took 8 to 12 ms in all of them, because it read the names twice: once to know which folders would do and again for the items. Now it reads them only once, without using more memory. Everything climbs from folder to folder starting at each item, so it does better when it finds a match early and worse when it has to compare many names. A path inside a choice, such as `src\|photo`, is still checked item by item and takes about 12 ms.
 
+Typing was measured on December 31, with 1.2 million items, from the key to the list drawn on screen. The times are the medians of each letter in five words, typed seven times:
+
+| Letter | Before | Now |
+|---|---|---|
+| The first | 18 to 24 ms | 12 to 15 ms |
+| The next ones | 10 to 17 ms | 9 to 12 ms |
+| The next ones, with a few thousand items left | 14 ms | 4 to 6 ms |
+
+Everything takes 2 to 3 ms. Before, the service spent almost as long adding up the space the results take as it did searching, and each letter read all the names again. Now the sum goes over the folders only once, and when the previous letter left few items, the next one looks only at them.
+
 In searches by size and date Everything is faster, at 0.4 to 2.6 ms, because it keeps lists ready in those orders and Snout doesn't. In 14 searches of that kind, the counts that differed came from files that no longer existed or from sizes and dates Everything hadn't updated yet. The only exception was a file dated 1601, which is how Windows shows a file without a date. Snout leaves those out of any search by date.
 
-During a full reading or while a new index is being written, which also happens when a disk arrives or leaves, the service's memory goes up to 75 to 100 MB for about a second and comes back down.
+During a full reading or while a new index is being written, which also happens when a disk arrives or leaves, the service's memory goes up to 75 to 100 MB for about a second and comes back down. With 1.2 million items it reached 152 MB.
