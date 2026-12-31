@@ -49,6 +49,8 @@ pub struct Piece<'a> {
     pub is_off: bool,
     /// Is already in effect. In the command menus the menu opening is what sets this.
     pub is_on: bool,
+    /// Goes to the other end of the menu bar.
+    pub is_apart: bool,
 }
 
 impl Piece<'_> {
@@ -71,6 +73,9 @@ impl Piece<'_> {
         }
         if self.mark == Mark::Dot {
             item.fType |= MFT_RADIOCHECK;
+        }
+        if self.is_apart {
+            item.fType |= MFT_RIGHTJUSTIFY;
         }
         if let Some(sub) = self.sub {
             item.fMask |= MIIM_SUBMENU;
@@ -631,6 +636,29 @@ mod tests {
                 assert!(state & MF_OWNERDRAW != 0 && state & (MF_GRAYED | MF_DISABLED) != 0);
             }
             assert_eq!(tag(menu, 3), None);
+        });
+    }
+
+    #[test]
+    fn notice_goes_to_the_other_end_of_the_bar() {
+        let line = |is_apart| Piece {
+            label: "Versão 0.2.0 disponível",
+            id: 9,
+            is_apart,
+            ..Piece::default()
+        };
+        with_menu(&[line(false), line(true)], |menu| {
+            let kind = |at| {
+                let mut item = MENUITEMINFOW {
+                    cbSize: size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_FTYPE,
+                    ..Default::default()
+                };
+                // SAFETY: the structure has the size it says.
+                unsafe { GetMenuItemInfoW(menu, at, 1, &mut item) };
+                item.fType & MFT_RIGHTJUSTIFY
+            };
+            assert_eq!([kind(0), kind(1)], [0, MFT_RIGHTJUSTIFY]);
         });
     }
 

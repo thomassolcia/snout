@@ -119,6 +119,7 @@ const PARTS: [&[Block]; 6] = [
             |t| t.window_title,
             &[Command::OnTop, Command::Taste(Taste::Clear)],
         ),
+        Block::Boxes(|t| t.updates_title, &[Command::Taste(Taste::Updates)]),
     ],
     &[
         Block::Choice(

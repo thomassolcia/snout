@@ -246,6 +246,11 @@ impl Window {
             title.states |= on(self.open_title() == Some(at), is::EXPANDED | is::SELECTED);
             title.touch = Some(Touch::Press(super::Spot::Bar(at)));
         }
+        if let Some(line) = self.update_line().filter(|_| p.update.w > 0) {
+            let area = self.real(p.update);
+            let notice = tree.put(WINDOW, "update", Role::Button, &line, area);
+            notice.touch = Some(Touch::Press(super::Spot::Update));
+        }
         self.tree_of_tabs(&mut tree);
         let area = self.real(p.field);
         let field = tree.put(WINDOW, FIELD, Role::Field, &self.hint(), area);
@@ -755,6 +760,7 @@ impl Window {
             Touch::Press(_) if self.panel.is_some() => {}
             Touch::Press(super::Spot::Field | super::Spot::Page) => self.point_at(touch),
             Touch::Press(super::Spot::Star) => self.star(),
+            Touch::Press(super::Spot::Update) => self.run(Command::Update),
             Touch::Press(super::Spot::Plus) => self.tab(Tabbing::New),
             Touch::Press(super::Spot::Hint(at)) => self.take_hint(at),
             Touch::Press(super::Spot::Row(at)) => {

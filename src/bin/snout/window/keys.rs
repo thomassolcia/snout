@@ -220,7 +220,8 @@ mod tests {
         Limit(Seen, 3); Limit(Seen, 4); Limit(Seen, 5); Limit(Seen, 6); Limit(Attributes, 0); \
         Limit(Attributes, 1); Limit(Attributes, 2); Limit(Attributes, 3); Limit(Attributes, 4); \
         Limit(Attributes, 5); Limit(Attributes, 6); Act(Terminal); Act(Dates); Act(CopyFolder); Act(CopyStem); Act(CopyTable); Inside; \
-        KeepRuns; ClearRuns; MoreColumns; InExplorer; InTerminal; OpenList; Web; StopExport";
+        KeepRuns; ClearRuns; MoreColumns; InExplorer; InTerminal; OpenList; Web; StopExport; Update; \
+        Taste(Updates)";
 
     #[test]
     fn each_key_has_one_command_and_all_are_in_the_menus() {

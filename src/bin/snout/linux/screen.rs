@@ -149,6 +149,8 @@ pub enum News {
     /// How the disks are, or nothing if the service didn't answer, and how what was asked of the administrator ended.
     Drives(Option<Vec<crate::drives::Drive>>),
     Altered(super::drives::Ended),
+    /// GitHub was asked which is the latest version, and this says whether it answered.
+    Updated(bool),
     /// What is now in effect for search through the browser, or why it didn't work, and the port asked for.
     Served(u16, io::Result<snout::web::Config>),
     /// How the change of the icon or of the key that opens Snout went.

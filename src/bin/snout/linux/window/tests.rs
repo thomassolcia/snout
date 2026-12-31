@@ -27,6 +27,7 @@ mod saved;
 mod shortcuts;
 mod tabs;
 mod tuck;
+mod update;
 mod web;
 mod without;
 

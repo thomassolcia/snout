@@ -16,6 +16,7 @@ use snout::design::*;
 use snout::palette::Palette;
 use snout::protocol::Row;
 use snout::text::{Lesson, Text, text};
+use snout::update::Version;
 
 /// What always stays at the bottom: the buttons and the space around them.
 const FOOT: i32 = BUTTON + LARGE + EDGE;
@@ -50,6 +51,9 @@ pub enum Answer {
     Again,
     /// Opens in the browser the search that the browser does.
     Browse,
+    /// Opens in the browser the page of the new version, and stops telling about it.
+    Versions,
+    PassUpdate,
     /// Shows another part of the Options, or opens the screen that does this on top of it.
     Section(usize),
     Open(Command),
@@ -275,6 +279,33 @@ impl Panel {
     pub fn about() -> Self {
         let body = text().about_body.replace('*', env!("CARGO_PKG_VERSION"));
         Self::tell("Snout", &body)
+    }
+
+    /// The new version. Installing it is up to the system the package came from.
+    pub fn update(version: Version) -> Self {
+        let t = text();
+        let this = Version::this().to_string();
+        Self::new(What::Words {
+            title: format!("Snout {version}"),
+            body: t.update_body.replace('#', &this),
+            buttons: vec![
+                (t.update_page.to_owned(), Answer::Versions),
+                (t.not_now.to_owned(), Answer::PassUpdate),
+            ],
+        })
+    }
+
+    /// The page still works when only Snout cannot get there, as behind some company networks.
+    pub fn no_update() -> Self {
+        let t = text();
+        Self::new(What::Words {
+            title: t.update_lost.to_owned(),
+            body: t.update_lost_body.to_owned(),
+            buttons: vec![
+                (t.update_page.to_owned(), Answer::Versions),
+                (t.close.to_owned(), Answer::Close),
+            ],
+        })
     }
 
     pub fn ask(words: [String; 3], action: Action, rows: Vec<Row>) -> Self {

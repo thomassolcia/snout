@@ -111,6 +111,8 @@ pub enum Command {
     /// The screen that changes the shortcuts.
     Shortcuts,
     About,
+    /// Whether there is a new version.
+    Update,
     NewWindow,
     Tab(Tabbing),
     /// Saves the list to a file, and drops midway the one that is reading columns.
@@ -247,6 +249,8 @@ const FRAME: &[Entry] = &[
     Item(Command::Taste(Taste::Icon)),
     Item(Command::Taste(Taste::CloseToIcon)),
     Item(HotKey),
+    Line,
+    Item(Command::Taste(Taste::Updates)),
 ];
 const LIST: &[Entry] = &[
     Item(Command::Taste(Taste::Stripes)),
@@ -285,7 +289,7 @@ const SEARCH: &[Entry] = &[
     Item(Latest),
     Item(Without),
 ];
-const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(About)];
+const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(Update), Item(About)];
 /// Favorites change, so their menu is built when it opens.
 pub const BAR: [&[Entry]; 6] = [FILE, EDIT, VIEW, SEARCH, &[], HELP];
 pub const FAVORITES_IN_BAR: usize = 4;
@@ -489,6 +493,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Web => t.web_line,
         Shortcuts => t.shortcuts,
         About => t.about,
+        Update => t.update_find,
         NewWindow => t.new_window,
         Tab(how) => t.tabs[how as usize],
         Export => t.export,
@@ -668,6 +673,7 @@ fn symbol(command: Command) -> u16 {
         Web => super::signs::WEB,
         Shortcuts => sign::KEYBOARD,
         About => sign::ABOUT,
+        Update => sign::UPDATE,
         NewWindow => sign::NEW_WINDOW,
         Tab(Tabbing::New) => sign::NEW_TAB,
         Tab(Tabbing::Close) => sign::CLOSE,

@@ -156,6 +156,7 @@ pub mod sign {
     pub const EXIT: u16 = 0xF3B1;
     pub const HELP: u16 = 0xE897;
     pub const ABOUT: u16 = 0xE946;
+    pub const UPDATE: u16 = 0xE896;
     pub const MORE: u16 = 0xE712;
 
     pub const VIEW: u16 = 0xE890;

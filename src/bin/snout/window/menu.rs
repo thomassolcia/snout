@@ -83,6 +83,8 @@ pub enum Command {
     Latest,
     Help,
     About,
+    /// Whether there is a new version, and installing it.
+    Update,
     Options,
     /// Which disks are in the index.
     Drives,
@@ -242,7 +244,7 @@ const SEARCH: &[Entry] = &[
     Sub(Sub::History),
     Item(Latest),
 ];
-const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(About)];
+const HELP: &[Entry] = &[Item(Help), Item(Shortcuts), Item(Update), Item(About)];
 /// The favorites change, so their menu is only filled on opening. With nothing inside Windows would not even open it.
 const BAR: [&[Entry]; 6] = [FILE, EDIT, VIEW, SEARCH, &[Line], HELP];
 const FAVORITES_IN_BAR: i32 = 4;
@@ -359,6 +361,8 @@ const FRAME: &[Entry] = &[
     Item(Command::Taste(Taste::Clear)),
     Item(Command::Taste(Taste::Icon)),
     Item(Command::Taste(Taste::CloseToIcon)),
+    Line,
+    Item(Command::Taste(Taste::Updates)),
 ];
 
 const LIST: &[Entry] = &[
@@ -593,6 +597,7 @@ pub fn label(t: &Text, command: Command) -> &'static str {
         Latest => t.latest,
         Help => t.help,
         About => t.about,
+        Update => t.update_find,
         Options => t.options,
         Drives => t.drives,
         Export => t.export,
@@ -706,6 +711,7 @@ fn symbol(command: Command) -> u16 {
         Latest => sign::LATEST,
         Help => sign::HELP,
         About => sign::ABOUT,
+        Update => sign::UPDATE,
         Options => sign::OPTIONS,
         Drives => sign::DRIVES,
         Export => sign::EXPORT,
@@ -827,6 +833,15 @@ impl App {
                     ..Piece::default()
                 };
                 title.add(bar, false);
+            }
+            if let Some(line) = self.update_line() {
+                let notice = Piece {
+                    label: &line,
+                    id: number(Update),
+                    is_apart: true,
+                    ..Piece::default()
+                };
+                notice.add(bar, false);
             }
             self.stars.set(GetSubMenu(bar, FAVORITES_IN_BAR));
             // Without the window frame Windows draws its own bar, light in any theme.
@@ -1302,6 +1317,7 @@ impl App {
                 let version = env!("CARGO_PKG_VERSION");
                 self.tell("Snout", &text().about_body.replace('*', version));
             }
+            Update => self.update(),
             Options => self.options(),
             Drives => self.drives(self.window),
             Export => self.export(),
