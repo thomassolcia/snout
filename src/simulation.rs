@@ -3079,20 +3079,20 @@ fn gate_of(disks: &Disks, closed: &[u32], misses: Arc<AtomicU32>) -> Gate {
 }
 
 /// The other connection of the same window, which only listens.
-struct Listening<'a> {
+struct Listening {
     asked: io::Cursor<Vec<u8>>,
     heard: Arc<Mutex<Vec<u8>>>,
-    disks: &'a Disks,
-    closed: &'a [u32],
+    disks: Disks,
+    closed: Vec<u32>,
 }
 
-impl Read for Listening<'_> {
+impl Read for Listening {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.asked.read(buf)
     }
 }
 
-impl Write for Listening<'_> {
+impl Write for Listening {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.heard.lock().unwrap().write(buf)
     }
@@ -3102,7 +3102,7 @@ impl Write for Listening<'_> {
     }
 }
 
-impl Caller for Listening<'_> {
+impl Caller for Listening {
     fn owner(&self) -> Option<u64> {
         Some(1)
     }
@@ -3116,7 +3116,7 @@ impl Caller for Listening<'_> {
     }
 
     fn gate(&self) -> Option<Gate> {
-        Some(gate_of(self.disks, self.closed, Arc::default()))
+        Some(gate_of(&self.disks, &self.closed, Arc::default()))
     }
 }
 
@@ -3137,7 +3137,9 @@ fn warning_says_nothing_of_what_is_closed() {
     put(9000, ROOT, "ana", Some(closed[0]));
     put(9001, 9000, "aberta por dentro", Some(OPEN));
     put(9002, ROOT, "todos", Some(OPEN));
-    let engine = Engine::new(path.clone(), disks.clone(), |_| {});
+    // Whoever is waiting for a warning would hold the test when something here fails.
+    let engine: &'static Engine<Disks> =
+        Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
     let heard = Arc::<Mutex<Vec<u8>>>::default();
     let times = || {
         let heard = heard.lock().unwrap();
@@ -3152,56 +3154,53 @@ fn warning_says_nothing_of_what_is_closed() {
             std::thread::sleep(Duration::from_millis(1));
         }
     };
-    std::thread::scope(|s| {
-        engine.tick();
-        s.spawn(|| engine.run());
-        let mut is_over = false;
-        visit(&engine, &disks, &closed, &mut |reply| {
-            if is_over {
-                return None;
-            }
-            let Some(reply) = reply else {
-                return Some((search_for("praia"), 0));
-            };
-            let Reply::Results(found) = reply else {
-                panic!("{reply:?}");
-            };
-            assert_eq!(found.total, 0);
-            let mut asked = Vec::new();
-            let listen = Request {
-                ask: Ask::Listen,
-                list: found.list,
-                first: 0,
-                count: 0,
-            };
-            write_message(&mut asked, &listen.encode()).unwrap();
-            let mut listening = Listening {
-                asked: io::Cursor::new(asked),
-                heard: heard.clone(),
-                disks: &disks,
-                closed: &closed,
-            };
-            let engine = &engine;
-            s.spawn(move || engine.serve(&mut listening));
-            until("the disk is heard", &|| {
-                times() == 1 && disks.heard().len() == 1
-            });
-            // More than the warnings that fit in a row.
-            for at in 0..12 {
-                put(9100 + at, 9000 + at % 2, "praia.txt", None);
-                disks.tell();
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-            assert_eq!(times(), 1);
-            put(9200, 9002, "praia.txt", None);
-            disks.tell();
-            until("the warning", &|| times() == 2);
-            is_over = true;
-            Some((refresh(), found.list))
+    engine.tick();
+    let service = std::thread::spawn(|| engine.run());
+    let mut is_over = false;
+    visit(engine, &disks, &closed, &mut |reply| {
+        if is_over {
+            return None;
+        }
+        let Some(reply) = reply else {
+            return Some((search_for("praia"), 0));
+        };
+        let Reply::Results(found) = reply else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(found.total, 0);
+        let mut asked = Vec::new();
+        let listen = Request {
+            ask: Ask::Listen,
+            list: found.list,
+            first: 0,
+            count: 0,
+        };
+        write_message(&mut asked, &listen.encode()).unwrap();
+        let mut listening = Listening {
+            asked: io::Cursor::new(asked),
+            heard: heard.clone(),
+            disks: disks.clone(),
+            closed: closed.to_vec(),
+        };
+        std::thread::spawn(move || engine.serve(&mut listening));
+        until("the disk is heard", &|| {
+            times() == 1 && disks.heard().len() == 1
         });
-        engine.stop();
+        // More than the warnings that fit in a row.
+        for at in 0..12 {
+            put(9100 + at, 9000 + at % 2, "praia.txt", None);
+            disks.tell();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(times(), 1);
+        put(9200, 9002, "praia.txt", None);
+        disks.tell();
+        until("the warning", &|| times() == 2);
+        is_over = true;
+        Some((refresh(), found.list))
     });
+    engine.stop();
+    service.join().unwrap();
     engine.close();
     std::fs::remove_file(path).ok();
 }

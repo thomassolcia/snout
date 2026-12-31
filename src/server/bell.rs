@@ -37,6 +37,8 @@ struct Cord {
     is_fenced: bool,
     /// Where what gave rise to the warning is, if it still has to be checked.
     doubts: Vec<Spot>,
+    /// Someone is checking the last ones, and those that come up in the meantime wait for the result.
+    is_checking: bool,
     /// The list the window has now. It is by its number that whoever comes to listen says which window it is from.
     list: u64,
     query: Option<Query>,
@@ -58,6 +60,7 @@ impl Default for Cord {
             owner: None,
             is_fenced: false,
             doubts: Vec::new(),
+            is_checking: false,
             list: 0,
             query: None,
             rest: now,
@@ -79,7 +82,11 @@ impl Bell {
 
     /// The window is asking, and what happens from now on may not be in the answer.
     pub fn arm(&self) {
-        self.cord.lock().unwrap().is_armed = true;
+        let mut cord = self.cord.lock().unwrap();
+        cord.is_armed = true;
+        if std::mem::take(&mut cord.is_checking) {
+            cord.doubts.clear();
+        }
     }
 
     /// What the window is going to have on screen. Without a `query`, the search is still the one from before.
@@ -93,7 +100,9 @@ impl Bell {
 
     fn ring(&self, disk: u32, changes: &[Change]) {
         let mut cord = self.cord.lock().unwrap();
-        if !cord.is_armed || !cord.is_heard {
+        // The warning may still turn out to be about what this account can't see, and then this one has to be there to take its place.
+        let is_pending = cord.is_fenced && (cord.is_checking || cord.due.is_some());
+        if !cord.is_heard || !(cord.is_armed || is_pending) {
             return;
         }
         let Some(query) = &cord.query else {
@@ -106,8 +115,13 @@ impl Bell {
         if cord.is_fenced {
             let is_it = |c: &&Change| query.could_have(std::iter::once(&c.name[..]));
             doubts.extend(changes.iter().filter(is_it).map(|c| (disk, c.parent)));
+            doubts.append(&mut cord.doubts);
             doubts.sort_unstable();
             doubts.dedup();
+        }
+        if is_pending {
+            cord.doubts = doubts;
+            return;
         }
         let now = Instant::now();
         let earned = (now - cord.counted).as_secs_f32() / PACE.as_secs_f32();
@@ -125,6 +139,11 @@ impl Bell {
     /// The last warning was about what this account can't see, and it is as if it had not happened.
     pub fn take_back(&self) {
         let mut cord = self.cord.lock().unwrap();
+        if std::mem::take(&mut cord.is_checking) && !cord.doubts.is_empty() {
+            cord.due = Some(cord.rest.max(Instant::now()));
+            self.pulled.notify_all();
+            return;
+        }
         cord.is_armed = true;
         cord.left = (cord.left + 1.0).min(BURST);
     }
@@ -132,6 +151,10 @@ impl Bell {
     /// Waits for the next warning, which brings what has to be checked before giving it. `None` when the window is gone.
     pub fn wait(&self) -> Option<Vec<Spot>> {
         let mut cord = self.cord.lock().unwrap();
+        if std::mem::take(&mut cord.is_checking) {
+            // The warning was given, and what came up in the meantime goes with it.
+            cord.doubts.clear();
+        }
         loop {
             if cord.is_over {
                 return None;
@@ -142,7 +165,9 @@ impl Bell {
             cord = match left {
                 Some(Duration::ZERO) => {
                     cord.due = None;
-                    return Some(std::mem::take(&mut cord.doubts));
+                    let doubts = std::mem::take(&mut cord.doubts);
+                    cord.is_checking = !doubts.is_empty();
+                    return Some(doubts);
                 }
                 Some(left) => self.pulled.wait_timeout(cord, left).unwrap().0,
                 None => self.pulled.wait(cord).unwrap(),
@@ -292,6 +317,41 @@ mod tests {
         ring();
         assert!(bell.wait().is_some());
         ring();
+        assert!(!is_due(&bell));
+    }
+
+    /// Something the account can see may change while something else it can't is being checked.
+    #[test]
+    fn change_during_the_check_is_not_lost() {
+        let bells = Bells::default();
+        let bell = bell(&bells, 1, "foto");
+        bell.belongs_to(Some(1), true);
+        let ring = |parent| {
+            let change = Change {
+                parent,
+                ..change("foto.jpg")
+            };
+            bells.ring(3, &[change]);
+        };
+        // One more before anyone has even started checking.
+        ring(40);
+        ring(39);
+        assert_eq!(bell.wait(), Some(vec![(3, 39), (3, 40)]));
+        ring(41);
+        ring(42);
+        ring(41);
+        assert!(!is_due(&bell));
+        bell.take_back();
+        assert!(is_due(&bell));
+        assert_eq!(bell.wait(), Some(vec![(3, 41), (3, 42)]));
+        bell.take_back();
+        assert!(!is_due(&bell));
+        // The window asked in the meantime, and already has what happened before that.
+        ring(43);
+        assert!(bell.wait().is_some());
+        ring(44);
+        bell.arm();
+        bell.take_back();
         assert!(!is_due(&bell));
     }
 
