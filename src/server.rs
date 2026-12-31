@@ -710,6 +710,8 @@ struct Found {
     version: u64,
     at: Instant,
     cost: Duration,
+    /// It only looked at what the previous letter had found, and cost less than the whole search.
+    is_short: bool,
     /// The day the search was made, if it mentions dates. The next day "today" is already something else.
     day: Option<Day>,
     /// It counts time back from now, and the answer gets old even with the disk still.
@@ -719,16 +721,27 @@ struct Found {
 }
 
 impl Found {
+    fn rest(&self) -> Duration {
+        self.cost * REST
+    }
+
+    /// The same search done again. The first one after a pause also pays for the memory that Windows had taken back, and resting for that would leave the next change waiting for nothing.
+    fn repeats(&mut self, old: &Found) {
+        if !old.is_short {
+            self.cost = self.cost.min(old.cost);
+        }
+    }
+
     /// Whether it still holds, with the disk at this version. A heavy search rests a little before repeating.
     fn is_current(&self, version: u64, today: Day) -> bool {
         if self.kept.as_ref().is_some_and(|kept| !kept.is_over) {
             return true;
         }
         let age = self.at.elapsed();
-        let is_old = self.is_rolling && age >= CLOCK_REST.max(self.cost * REST);
+        let is_old = self.is_rolling && age >= CLOCK_REST.max(self.rest());
         self.day.is_none_or(|day| day == today)
             && !is_old
-            && (self.version == version || age < self.cost * REST)
+            && (self.version == version || age < self.rest())
     }
 
     fn len(&self) -> usize {
@@ -1054,6 +1067,7 @@ impl Session {
             let before = before.filter(|_| !is_other);
             let mut new = self.run(catalog, epoch, engine.number(), before);
             if let Some(old) = &self.found {
+                new.repeats(old);
                 let now = state.source.as_ref().map_or(0, Source::now);
                 new = old.again(catalog, new, engine.number(), now, descending);
             }
@@ -1161,6 +1175,7 @@ impl Session {
         let calendar = Calendar::now(self.search.habits);
         let query = self.query(catalog, &self.search, &calendar);
         let before = before.filter(|(_, found)| found.version == catalog.version());
+        let is_short = before.is_some();
         let hits = match &before {
             Some((
                 search,
@@ -1209,6 +1224,7 @@ impl Session {
             version: catalog.version(),
             at: Instant::now(),
             cost: start.elapsed(),
+            is_short,
             is_rolling: query.is_rolling(),
             day: query.has_date().then_some(calendar.today),
             kept: None,
@@ -1252,6 +1268,7 @@ mod tests {
             version: 7,
             at: Instant::now(),
             cost: Duration::ZERO,
+            is_short: false,
             day,
             is_rolling: false,
             kept: None,
@@ -1272,5 +1289,34 @@ mod tests {
         assert!(last.is_current(7, 100));
         last.is_rolling = false;
         assert!(last.is_current(7, 100));
+    }
+
+    #[test]
+    fn slow_first_time_does_not_set_the_rest() {
+        let found = |cost, is_short| Found {
+            number: 1,
+            list: List::Sorted(Vec::new()),
+            space: 0,
+            epoch: 0,
+            version: 7,
+            at: Instant::now() - Duration::from_millis(300),
+            cost: Duration::from_millis(cost),
+            is_short,
+            day: None,
+            is_rolling: false,
+            kept: None,
+        };
+        let is_current = |cost, old| {
+            let mut new = found(cost, false);
+            new.repeats(&old);
+            new.is_current(8, 100)
+        };
+        // Alone it would rest for a second and a half.
+        assert!(found(75, false).is_current(8, 100));
+        assert!(!is_current(75, found(5, false)));
+        assert!(!is_current(5, found(75, false)));
+        assert!(is_current(75, found(40, false)));
+        // What the letter before had already found cost almost nothing, and says nothing of the whole search.
+        assert!(is_current(75, found(1, true)));
     }
 }
