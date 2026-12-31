@@ -41,6 +41,14 @@ Reading a volume directly requires privilege, and the service runs as SYSTEM. Th
 
 The window uses the controls of Windows itself, with no embedded browser and no interface library.
 
+### What each account sees
+
+The service reads the whole disk, so it is up to it not to tell one person what belongs to another. Whoever belongs to the administrators group sees the names of everything, even with the window opened without that right, because they are only a click away from opening any folder of the computer. The other accounts see what they would find by opening the folders one by one. In one of them, `C:\Users\maria` stays in the list, because whoever opens `C:\Users` already sees that name, but nothing in it appears: not by name, not with `child:`, not among the `repeated:`. The warning about a new file goes through the same check, otherwise searching for a name would be enough to know when someone else touches a file called that.
+
+Windows is the one that decides, with the groups of the account and everything else its rules take into account. NTFS stores each set of permissions only once and gives it a number, and the index notes the number of each folder, which takes about 0.2 MB. Here, 177,000 folders use fewer than a thousand sets. So the service asks once per set, which takes about 30 ms when the window opens, and a permission that changes comes through the journal like any other change. On a ReFS disk, or on an NTFS one with no journal, there is no such number, and the folders that aren't open to everyone are asked about one by one. FAT32 and exFAT have no permissions, and what is on them appears to everyone.
+
+Since the answer of one folder counts for the others with the same number, the service checks that it opened the right folder, and not a link put in its place, and that the number is still that one. Without an answer, the folder counts as closed.
+
 ## Installing and removing
 
 You need stable Rust with the Microsoft build tools. To make the installer:

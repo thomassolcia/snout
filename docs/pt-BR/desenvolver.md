@@ -53,6 +53,8 @@ A grade passa pelas mesmas teclas e cliques ao acaso, e as contas dela são comp
 
 A lista das mudanças recentes também sai do disco falso, e é comparada com o que alguém que soubesse de cor cada pasta contaria, inclusive depois de um registro apagado passar a ser de outra pasta. Duas pastas de verdade, uma aberta e uma que não deixa olhar dentro, conferem que a permissão perguntada é a da pessoa e não a do serviço.
 
+O que cada conta vê também passa pelo disco falso, que dá permissões às pastas, muda essas permissões no meio de tudo e compara cada resposta com a lista filtrada pasta por pasta. As regras do Windows são conferidas em pastas de verdade criadas pelo teste, inclusive uma junção no lugar da pasta certa. À mão, em 31/12/2026, um serviço que tratava a minha conta como uma comum mostrou a ela 1.168.878 itens dos 1.208.888 do computador, e um programa que abriu as pastas uma por uma, sem administrador, achou os mesmos, fora três arquivos criados durante a comparação. Faltou ver com uma segunda conta de verdade. A página do navegador recusou o pedido de um processo do sistema e respondeu ao de um programa da própria conta aberto como administrador.
+
 Tirar um disco, pôr de volta e ler tudo de novo também passam pelo disco falso, com alguém que é administrador e alguém que não é. Nos discos de verdade isso foi conferido à mão, com o serviço rodando num terminal: sem administrador o pedido voltou recusado, e com ele o D: saiu e voltou sem o C: ser relido.
 
 O começo dos dias é conferido no fuso deste computador, um a cada três de 1995 a 2038, contra a data que o Windows mostra, porque com horário de verão a meia-noite pode nem existir. E toda data que a lista mostra, em cinco regiões, tem de achar o próprio arquivo quando copiada para a busca.

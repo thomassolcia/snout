@@ -11,7 +11,7 @@
 - Empty files and hard links also count as duplicates, and folders never do.
 - With the list sorted by a column from "More columns", `count:50` keeps the first 50 by name, because the column is only read afterwards.
 - Of what Everything asks about the relatives of an item, what depends on things the index doesn't keep was left out, such as how many times one of them was opened (`child-run-count:`) and the folder's internal number (`parent-frn:`). So were the numbered lists (`child-file-list-0:`): `child:<filelist:"a|b">` does the same. A search looks at up to four relatives.
-- Any user of the computer can see, through the search, the names of other users' files. The contents remain protected by Windows.
+- On Windows, whoever belongs to the administrators group sees, through the search, the names of the files of every account. The other accounts only see [what they can open](how-it-works.md#what-each-account-sees), but the size of a closed folder stays in the list and tells how much there is inside it. A folder whose permissions not even the system can look at is closed to those accounts, its owner included. The contents of the files are always protected by Windows itself.
 - The size of a file that is open and growing, such as a log, is only updated when the program closes it, because that is when the journal says so.
 - Regular expressions have no `\1`, `(?=`, `(?<=` or `\p{}`. A search takes up to 16 of them, counting the terms with `case:`, `wholeword:` and the like.
 - `ext:` only looks at what comes after the last dot. For `.tar.gz`, use `*.tar.gz`.

@@ -100,7 +100,7 @@ The index stores each name only once, in a file that Windows can take out of mem
 
 - On Windows it was only tested on 11. On [Linux](docs/linux.md) it does almost everything it does on Windows ([what is left out](docs/linux.md#limits)), but it has only run on virtual screens.
 - FAT32 or exFAT USB sticks and network folders have no journal to follow. A change can take 15 seconds to show up on the stick, and a minute on the network.
-- On Windows, any user of the computer sees the names of the files of the others. The contents stay protected. On Linux each one only sees what they can open.
+- An administrator sees, through the search, the names of the files of every account of the computer. The other accounts only see what they can open. The contents are always protected by the system.
 - The installer has no digital signature. If it comes from the internet, Windows warns before opening it.
 
 The whole list is in [docs/limits.md](docs/limits.md).
