@@ -1,25 +1,36 @@
 # Contributing
 
-Problem reports and changes are welcome, in English or Portuguese.
+Thanks for helping! Issues and pull requests are welcome in English or Portuguese ([leia em português](CONTRIBUTING.pt-BR.md)).
 
-## Reporting a problem
+## Reporting a bug
 
-Say which system you use (the version of Windows, or the distribution, the desktop and whether it is Wayland or X11), what you typed or did, what you expected and what happened. If Snout took too long or used too much memory, the number of items in the status bar helps a lot. On Windows the service writes a log in `C:\Program Files\Snout\data\service.log`; on Linux, `journalctl -u snout` shows it. Both may have names of your files, so read them before sending.
+Open an [issue](https://github.com/thomassolcia/snout/issues/new/choose) with your system, the Snout version and the steps to see the problem.
 
-A security problem should not go in a public issue: [report it privately](https://github.com/thomassolcia/snout/security/advisories/new).
+Found a security problem? Please [report it privately](https://github.com/thomassolcia/snout/security/advisories/new).
 
-## Changing the code
+## Running the project
 
-[docs/development.md](docs/development.md) explains how to run the window without installing anything and what each test covers. Before opening a pull request, run the command that checks the style, the warnings and the tests, `check.ps1` on Windows or `check.sh` on Linux:
+You need stable [Rust](https://rustup.rs) and, on Windows, the Microsoft C++ build tools. On Linux, see [these steps](docs/linux.md#build).
+
+On Windows, you can open the window over a test folder, without an administrator:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File check.ps1
+cargo run --example folder -- C:\some\folder
+cargo run
 ```
 
-On Windows it also checks Linux, inside WSL. If you don't have it, use `-WindowsOnly`. To have Git do this before each push, run `git config core.hooksPath .githooks` once.
+Use one terminal for each. If Snout is installed, stop the `snout` service first.
 
-Every change comes with a test. For a bug, write first the test that fails because of it, and then the fix. If something can't be tested automatically, say so in the pull request, along with how you checked it.
+## Sending a change
 
-Memory is what decides in this project. A new dependency, a list kept ready or a library that draws the interface needs a good reason, and [docs/how-it-works.md](docs/how-it-works.md) tells the reasons behind the choices already made. The look has its own rules, in [docs/design.md](docs/design.md).
+1. Create a branch and make the change, with a test. For a bug, start with a test that fails.
+2. Run the checks: `powershell -ExecutionPolicy Bypass -File check.ps1` on Windows or `sh check.sh` on Linux. The first also tests Linux through WSL; `-WindowsOnly` skips that.
+3. Open a pull request saying what changed and why.
 
-Snout is under the [GPL 3.0 or later](LICENSE), and what you send goes in under the same license.
+Keep in mind:
+
+- Memory comes first. A new dependency needs a good reason.
+- Text in the app and in the docs goes in both languages.
+- Screens follow the [design rules](docs/design.md).
+
+By contributing, you agree to license your work under the [GPL 3.0 or later](LICENSE).
