@@ -107,6 +107,8 @@ pub struct Catalog {
     changed: HashMap<u32, Changed>,
     /// The creation date of those whose date changed from one to another. They are in `changed` too.
     reborn: HashMap<u32, u32>,
+    /// The same for the permissions of the folders.
+    reguarded: HashMap<u32, u32>,
     /// Number of the folder in the index file → its position among the recent ones.
     moved: HashMap<u32, u32>,
     /// The reverse of `moved`, only on disks where changes arrive by name.
@@ -151,6 +153,7 @@ impl Catalog {
             touched: vec![0; words],
             changed: HashMap::new(),
             reborn: HashMap::new(),
+            reguarded: HashMap::new(),
             moved: HashMap::new(),
             was: HashMap::new(),
             recent: Vec::new(),
@@ -309,6 +312,12 @@ impl Catalog {
             accessed: new.accessed,
             seen: new.seen,
             attributes: new.attributes,
+            guard: match self.reguarded.get(&item) {
+                Some(guard) => *guard,
+                None => v
+                    .folder_number(item as usize)
+                    .map_or(0, |folder| v.guarded(folder).1),
+            },
         }
     }
 
@@ -340,7 +349,8 @@ impl Catalog {
             return;
         }
         self.version += 1;
-        self.fences += ((before.attributes ^ data.attributes) & SHUT != 0) as u64;
+        let is_shut = |data: Data| (data.attributes & SHUT, data.guard);
+        self.fences += (is_shut(before) != is_shut(data)) as u64;
         if item & RECENT != 0 {
             self.recent[(item & !RECENT) as usize].data = data;
             return;
@@ -350,6 +360,7 @@ impl Catalog {
             self.touched[item as usize >> 6] &= !(1 << (item & 63));
             self.changed.remove(&item);
             self.reborn.remove(&item);
+            self.reguarded.remove(&item);
             return;
         }
         self.touched[item as usize >> 6] |= 1 << (item & 63);
@@ -365,6 +376,11 @@ impl Catalog {
             self.reborn.remove(&item);
         } else {
             self.reborn.insert(item, data.created);
+        }
+        if self.view().data(item as usize).guard == data.guard {
+            self.reguarded.remove(&item);
+        } else {
+            self.reguarded.insert(item, data.guard);
         }
     }
 
@@ -712,11 +728,12 @@ impl Catalog {
     ) -> io::Result<()> {
         // Writing a file produces several identical lines. Only the last one counts, because they all lead to the same state.
         let mut last = HashMap::new();
-        for (i, c) in changes.iter().enumerate() {
+        let whole = changes.iter().enumerate().filter(|(_, c)| !c.is_guard());
+        for (i, c) in whole.clone() {
             last.insert((c.record, c.sequence, c.parent, &c.name), i);
         }
         let mut leaving = HashMap::new();
-        for (i, c) in changes.iter().enumerate() {
+        for (i, c) in whole {
             let repeated = last[&(c.record, c.sequence, c.parent, &c.name)] != i;
             if repeated || is_internal(c.record as u64) {
                 continue;
@@ -764,6 +781,19 @@ impl Catalog {
                 && let Some(s) = state(parent)?
             {
                 // It was not the folder that changed, but what is in it.
+                let seen = self.moment(folder, Moment::Seen);
+                self.store_folder(folder, Data { seen, ..s.data });
+            }
+        }
+        // To whoever looks at the files, a change of permissions is not a change.
+        let guards = changes.iter().filter(|c| c.is_guard() && c.is_dir);
+        for (record, sequence) in guards
+            .map(|c| (c.record, c.sequence))
+            .collect::<BTreeSet<_>>()
+        {
+            if let Some(folder) = self.folder(volume, record)
+                && let Some(s) = state(record)?.filter(|s| s.sequence == sequence)
+            {
                 let seen = self.moment(folder, Moment::Seen);
                 self.store_folder(folder, Data { seen, ..s.data });
             }
@@ -936,6 +966,7 @@ impl Catalog {
                 r.data = data;
                 r.alive = true;
                 self.version += 1;
+                self.fences += 1;
                 r.born = self.version;
                 self.by_record.insert((volume, record, item & !RECENT));
                 self.grow(parent, size as i64);

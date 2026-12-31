@@ -58,6 +58,7 @@ impl Item<'_> {
             accessed: time(self.accessed),
             seen: 0,
             attributes: self.attributes.unwrap_or(0) & attributes::KEPT,
+            guard: 0,
         }
     }
 }

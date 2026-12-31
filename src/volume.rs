@@ -369,9 +369,11 @@ impl Hear for Ear {
                 std::thread::sleep(BREATH);
             }
             let from = self.from;
-            let (next, changes) =
+            let (next, mut changes) =
                 self.volume
                     .read_journal(self.journal, from, RELEVANT, 1, &mut out)?;
+            // The name of the folder says nothing of what is going to show up or vanish with it.
+            changes.retain(|change| !change.is_guard());
             self.from = next;
             self.is_behind = next - from > EARFUL as i64 / 2;
             if !changes.is_empty() {
@@ -434,7 +436,12 @@ fn bytes_mut(words: &mut [u64]) -> &mut [u8] {
     unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast(), size_of_val(words)) }
 }
 
-fn control(file: &File, code: u32, input: &[u8], output: &mut [u8]) -> io::Result<usize> {
+pub(crate) fn control(
+    file: &File,
+    code: u32,
+    input: &[u8],
+    output: &mut [u8],
+) -> io::Result<usize> {
     let mut returned = 0;
     // SAFETY: the pointers and sizes come from slices that are valid during the call, which is synchronous.
     let ok = unsafe {

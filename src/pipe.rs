@@ -1,7 +1,7 @@
 //! The pipe between the window and the service: a named pipe, which only exists inside this machine.
 
-use crate::build::hash;
-use crate::server::{Caller, Sight};
+use crate::account;
+use crate::server::{Caller, Gate, Sight};
 use std::fs::File;
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
@@ -14,25 +14,14 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
-use windows_sys::Win32::Security::{
-    AccessCheck, CheckTokenMembership, CreateWellKnownSid, DACL_SECURITY_INFORMATION,
-    GENERIC_MAPPING, GROUP_SECURITY_INFORMATION, GetKernelObjectSecurity, GetLengthSid,
-    GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, RevertToSelf,
-    SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
-    WinBuiltinAdministratorsSid,
-};
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ALL_ACCESS, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_FIRST_PIPE_INSTANCE,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-    FILE_LIST_DIRECTORY, FILE_WRITE_DATA, PIPE_ACCESS_DUPLEX, READ_CONTROL,
-    SECURITY_IDENTIFICATION,
+    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_WRITE_DATA, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
 };
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
-    PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 
 /// Whoever is using the computer can talk, but not create another end of the pipe: with that an ordinary program could pass itself off as the service. Only the system, administrators and whoever opened the pipe can.
 const ACCESS: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12008b;;;IU)";
@@ -158,119 +147,21 @@ fn create(name: &[u16], access: &Access, flags: u32) -> io::Result<File> {
     Ok(File::from(unsafe { OwnedHandle::from_raw_handle(handle) }))
 }
 
-/// With which account and which rights the other end was opened. Windows itself says it, not that end.
-fn token(pipe: &File) -> Option<OwnedHandle> {
-    let mut token = std::ptr::null_mut();
-    // SAFETY: the handle is valid. Between the two calls this thread impersonates the other end, only so Windows can say who it is.
-    let ok = unsafe {
-        if ImpersonateNamedPipeClient(pipe.as_raw_handle()) == 0 {
-            return None;
-        }
-        let ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token);
-        // Carrying on as someone else would be worse than stopping.
-        if RevertToSelf() == 0 {
-            std::process::abort();
-        }
-        ok
-    };
-    // SAFETY: the handle has just been created and no one else owns it.
-    (ok != 0).then(|| unsafe { OwnedHandle::from_raw_handle(token) })
-}
-
-/// Whether whoever has this `token` can see what is in this folder. The folder is opened only to read its permissions, and one that does not open even for that is shown to no one.
-fn can_list(token: &OwnedHandle, folder: &str) -> bool {
-    let far = folder
-        .strip_prefix(r"\\")
-        .map(|rest| format!(r"\\?\UNC\{rest}\"));
-    let path = far.unwrap_or_else(|| format!(r"\\?\{folder}\"));
-    let opened = File::options()
-        .access_mode(READ_CONTROL)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path);
-    let Ok(opened) = opened else {
-        return false;
-    };
-    let what = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
-    let (mut len, none) = (0, std::ptr::null_mut());
-    // SAFETY: the first call only says the size, and the second fills a buffer that has it.
-    let security = unsafe {
-        GetKernelObjectSecurity(opened.as_raw_handle(), what, none, 0, &mut len);
-        let mut security = vec![0u64; (len as usize).div_ceil(8)];
-        let to = security.as_mut_ptr().cast();
-        if GetKernelObjectSecurity(opened.as_raw_handle(), what, to, len, &mut len) == 0 {
-            return false;
-        }
-        security
-    };
-    let rights = GENERIC_MAPPING {
-        GenericRead: FILE_GENERIC_READ,
-        GenericWrite: FILE_GENERIC_WRITE,
-        GenericExecute: FILE_GENERIC_EXECUTE,
-        GenericAll: FILE_ALL_ACCESS,
-    };
-    let mut used = [0u64; 16];
-    let (mut used_len, mut granted, mut is_fine) = (size_of_val(&used) as u32, 0, 0);
-    // SAFETY: the permissions came from Windows, the token is an impersonation one, and the sizes are those of the buffers.
-    let ok = unsafe {
-        AccessCheck(
-            security.as_ptr().cast_mut().cast(),
-            token.as_raw_handle(),
-            FILE_LIST_DIRECTORY,
-            &rights,
-            used.as_mut_ptr().cast(),
-            &mut used_len,
-            &mut granted,
-            &mut is_fine,
-        )
-    };
-    ok != 0 && is_fine != 0
-}
-
-/// Whether this user opened the program as administrator. Belonging to the group is not enough: without the Windows confirmation, the program runs without that right.
-fn is_admin(token: Option<&OwnedHandle>) -> bool {
-    let mut group = [0u64; SECURITY_MAX_SID_SIZE.div_ceil(8) as usize];
-    let (mut size, mut is_member) = (size_of_val(&group) as u32, 0);
-    let token = token.map_or(std::ptr::null_mut(), AsRawHandle::as_raw_handle);
-    let (none, group) = (std::ptr::null_mut(), group.as_mut_ptr().cast());
-    // SAFETY: the buffer has the largest size a group's number can have. A null token means this program's.
-    let ok = unsafe {
-        CreateWellKnownSid(WinBuiltinAdministratorsSid, none, group, &mut size) != 0
-            && CheckTokenMembership(token, group, &mut is_member) != 0
-    };
-    ok && is_member != 0
-}
-
 impl Caller for File {
+    fn owner(&self) -> Option<u64> {
+        account::owner(self)
+    }
+
     fn is_admin(&self) -> bool {
-        token(self).is_some_and(|token| is_admin(Some(&token)))
+        account::is_admin(self)
     }
 
     fn sight(&self) -> Option<Sight> {
-        let token = token(self)?;
-        Some(Box::new(move |folder| can_list(&token, folder)))
+        account::sight(self)
     }
 
-    fn owner(&self) -> Option<u64> {
-        let token = token(self)?;
-        // The largest account there is, 68 bytes, fits after the structure.
-        let mut out = [0u64; 16];
-        let mut len = 0;
-        // SAFETY: the size passed is that of the buffer, which has the structure's alignment. The pointer it carries points inside it.
-        unsafe {
-            let ok = GetTokenInformation(
-                token.as_raw_handle(),
-                TokenUser,
-                out.as_mut_ptr().cast(),
-                size_of_val(&out) as u32,
-                &mut len,
-            );
-            if ok == 0 {
-                return None;
-            }
-            let sid = (*out.as_ptr().cast::<TOKEN_USER>()).User.Sid;
-            let sid = std::slice::from_raw_parts(sid.cast::<u8>(), GetLengthSid(sid) as usize);
-            Some(hash(sid))
-        }
+    fn gate(&self) -> Option<Gate> {
+        account::gate(self)
     }
 }
 
@@ -298,42 +189,6 @@ pub fn connect(name: &str) -> io::Result<File> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-
-    /// Whoever cannot open a folder cannot learn through us what happened in it, even if they own another one.
-    #[test]
-    fn closed_folder_is_not_seen_by_who_may_not() {
-        use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
-        let base = std::env::temp_dir().join(format!("snout-vista-{}", std::process::id()));
-        std::fs::create_dir_all(base.join("aberta")).unwrap();
-        let closed = base.join("fechada");
-        let access = Access::new("D:P(A;;GA;;;SY)(A;;0x130000;;;AU)").unwrap();
-        // SAFETY: the path ends in zero and the permissions live during the call.
-        let ok = unsafe {
-            CreateDirectoryW(
-                wide(closed.to_str().unwrap()).as_ptr(),
-                &access.attributes(),
-            )
-        };
-        assert_ne!(ok, 0);
-
-        let name = format!(r"\\.\pipe\snout-teste-vista-{}", std::process::id());
-        let mut listener = Listener::new(&name).unwrap();
-        let mut window = connect(&name).unwrap();
-        let mut stream = listener.accept().unwrap();
-        window.write_all(&[1]).unwrap();
-        stream.read_exact(&mut [0]).unwrap();
-        assert_eq!(stream.is_admin(), is_admin(None));
-        let sees = stream.sight().unwrap();
-        let path = |name: &str| base.join(name).to_str().unwrap().to_owned();
-        assert!(sees(&path("aberta")));
-        assert!(!sees(&path("fechada")));
-        assert!(!sees(&path("que não existe")));
-        assert!(sees(&std::env::var("SystemDrive").unwrap()));
-        // One at a time, because not even the test can look inside the closed one.
-        for folder in [base.join("aberta"), closed, base] {
-            std::fs::remove_dir(folder).unwrap();
-        }
-    }
 
     #[test]
     fn two_windows_at_once_and_a_single_owner() {

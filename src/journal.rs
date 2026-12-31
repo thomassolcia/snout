@@ -9,6 +9,7 @@ pub const DATA_EXTEND: u32 = 0x2;
 pub const DATA_TRUNCATION: u32 = 0x4;
 pub const FILE_CREATE: u32 = 0x100;
 pub const FILE_DELETE: u32 = 0x200;
+pub const SECURITY_CHANGE: u32 = 0x800;
 pub const RENAME_OLD_NAME: u32 = 0x1000;
 pub const RENAME_NEW_NAME: u32 = 0x2000;
 pub const BASIC_INFO_CHANGE: u32 = 0x8000;
@@ -20,12 +21,13 @@ const COMPRESSION_CHANGE: u32 = 0x2_0000;
 const ENCRYPTION_CHANGE: u32 = 0x4_0000;
 const REPARSE_POINT_CHANGE: u32 = 0x10_0000;
 
-/// Reasons that change something stored in the index. Permissions, extended attributes and the rest are of no interest.
+/// Reasons that change something stored in the index. Extended attributes and the rest are of no interest.
 pub const RELEVANT: u32 = DATA_OVERWRITE
     | DATA_EXTEND
     | DATA_TRUNCATION
     | FILE_CREATE
     | FILE_DELETE
+    | SECURITY_CHANGE
     | RENAME_OLD_NAME
     | RENAME_NEW_NAME
     | BASIC_INFO_CHANGE
@@ -50,6 +52,13 @@ pub struct Change {
     pub time: u32,
     pub is_dir: bool,
     pub name: Vec<u8>,
+}
+
+impl Change {
+    /// Only who can open it changed.
+    pub fn is_guard(&self) -> bool {
+        self.reason & SECURITY_CHANGE != 0 && self.reason & !(SECURITY_CHANGE | CLOSE) == 0
+    }
 }
 
 /// Parses the records of a block read from the journal, already without the USN that comes in front. Stops at the first malformed record.

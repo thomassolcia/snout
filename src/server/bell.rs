@@ -1,6 +1,8 @@
 //! The warning that something in a window's list has just changed.
 //!
 //! The window asks once a second what changed, and that is enough for the list to end up right. This only makes it ask sooner: whoever hears the disk says the names that changed, and the window whose search has one of them is told on a second connection. A warning that gets lost costs a second, never a wrong list, so when in doubt nobody is warned.
+//!
+//! The warning also tells something. An account that can't open every folder would only need to search for a name to know when someone else touches a file called that, and so its warnings first go through whoever knows in which folders it can look.
 
 use crate::journal::Change;
 use crate::search::Query;
@@ -12,6 +14,9 @@ use std::time::{Duration, Instant};
 /// How many warnings in a row a window gets, and how long each one takes to be earned back. Creating, saving or deleting a file takes one or two of them. A program that keeps writing to a file of the list would make the search start over all the time, and past this it is limited to that pace.
 const BURST: f32 = 5.0;
 const PACE: Duration = Duration::from_millis(250);
+
+/// Where something changed: the disk and the record of the folder in it.
+pub type Spot = (u32, u32);
 
 /// Whoever waits for what changes on one disk.
 pub trait Hear: Send {
@@ -28,6 +33,10 @@ pub struct Bell {
 
 struct Cord {
     owner: Option<u64>,
+    /// There are folders its account can't open.
+    is_fenced: bool,
+    /// Where what gave rise to the warning is, if it still has to be checked.
+    doubts: Vec<Spot>,
     /// The list the window has now. It is by its number that whoever comes to listen says which window it is from.
     list: u64,
     query: Option<Query>,
@@ -47,6 +56,8 @@ impl Default for Cord {
         let now = Instant::now();
         Self {
             owner: None,
+            is_fenced: false,
+            doubts: Vec::new(),
             list: 0,
             query: None,
             rest: now,
@@ -61,8 +72,9 @@ impl Default for Cord {
 }
 
 impl Bell {
-    pub fn belongs_to(&self, owner: Option<u64>) {
-        self.cord.lock().unwrap().owner = owner;
+    pub fn belongs_to(&self, owner: Option<u64>, is_fenced: bool) {
+        let mut cord = self.cord.lock().unwrap();
+        (cord.owner, cord.is_fenced) = (owner, is_fenced);
     }
 
     /// The window is asking, and what happens from now on may not be in the answer.
@@ -79,15 +91,23 @@ impl Bell {
         }
     }
 
-    fn ring(&self, changes: &[Change]) {
+    fn ring(&self, disk: u32, changes: &[Change]) {
         let mut cord = self.cord.lock().unwrap();
         if !cord.is_armed || !cord.is_heard {
             return;
         }
-        let could_be =
-            |query: &Query| query.could_have(changes.iter().map(|change| &change.name[..]));
-        if !cord.query.as_ref().is_some_and(could_be) {
+        let Some(query) = &cord.query else {
             return;
+        };
+        if !query.could_have(changes.iter().map(|change| &change.name[..])) {
+            return;
+        }
+        let mut doubts = Vec::new();
+        if cord.is_fenced {
+            let is_it = |c: &&Change| query.could_have(std::iter::once(&c.name[..]));
+            doubts.extend(changes.iter().filter(is_it).map(|c| (disk, c.parent)));
+            doubts.sort_unstable();
+            doubts.dedup();
         }
         let now = Instant::now();
         let earned = (now - cord.counted).as_secs_f32() / PACE.as_secs_f32();
@@ -97,16 +117,24 @@ impl Bell {
         }
         cord.left -= 1.0;
         cord.is_armed = false;
+        cord.doubts = doubts;
         cord.due = Some(cord.rest.max(now));
         self.pulled.notify_all();
     }
 
-    /// Waits for the next warning. `false` when the window is gone.
-    pub fn wait(&self) -> bool {
+    /// The last warning was about what this account can't see, and it is as if it had not happened.
+    pub fn take_back(&self) {
+        let mut cord = self.cord.lock().unwrap();
+        cord.is_armed = true;
+        cord.left = (cord.left + 1.0).min(BURST);
+    }
+
+    /// Waits for the next warning, which brings what has to be checked before giving it. `None` when the window is gone.
+    pub fn wait(&self) -> Option<Vec<Spot>> {
         let mut cord = self.cord.lock().unwrap();
         loop {
             if cord.is_over {
-                return false;
+                return None;
             }
             let left = cord
                 .due
@@ -114,7 +142,7 @@ impl Bell {
             cord = match left {
                 Some(Duration::ZERO) => {
                     cord.due = None;
-                    return true;
+                    return Some(std::mem::take(&mut cord.doubts));
                 }
                 Some(left) => self.pulled.wait_timeout(cord, left).unwrap().0,
                 None => self.pulled.wait(cord).unwrap(),
@@ -170,9 +198,9 @@ impl Bells {
         self.heard.load(Ordering::Relaxed) > 0
     }
 
-    pub fn ring(&self, changes: &[Change]) {
+    pub fn ring(&self, disk: u32, changes: &[Change]) {
         let all = self.all.lock().unwrap();
-        all.iter().for_each(|bell| bell.ring(changes));
+        all.iter().for_each(|bell| bell.ring(disk, changes));
     }
 }
 
@@ -200,7 +228,7 @@ mod tests {
     /// A bell someone listens to, with this search on screen.
     fn bell(bells: &Bells, list: u64, text: &str) -> Arc<Bell> {
         let bell = bells.add();
-        bell.belongs_to(Some(1));
+        bell.belongs_to(Some(1), false);
         bell.show(list, Some(Query::parse(text)), Instant::now());
         bells.listen(Some(1), list).unwrap();
         bell.arm();
@@ -213,12 +241,12 @@ mod tests {
         let photo = bell(&bells, 1, "foto ext:jpg");
         let other = bell(&bells, 2, "relatorio");
         let place = bell(&bells, 3, &way("c:\\"));
-        bells.ring(&[change("nada.txt"), change("Foto da praia.JPG")]);
-        assert!(is_due(&photo) && photo.wait());
+        bells.ring(0, &[change("nada.txt"), change("Foto da praia.JPG")]);
+        assert!(is_due(&photo) && photo.wait().is_some());
         assert!(!is_due(&other));
         // The name alone does not say in which folder it is, and it may well be there.
         assert!(is_due(&place));
-        bells.ring(&[change("foto.png")]);
+        bells.ring(0, &[change("foto.png")]);
         assert!(!is_due(&photo));
     }
 
@@ -226,14 +254,45 @@ mod tests {
     fn next_warning_waits_for_the_window_to_ask() {
         let bells = Bells::default();
         let bell = bell(&bells, 1, "foto");
-        let ring = || bells.ring(&[change("foto.jpg")]);
+        let ring = || bells.ring(0, &[change("foto.jpg")]);
         ring();
-        assert!(bell.wait());
+        assert!(bell.wait().is_some());
         ring();
         assert!(!is_due(&bell));
         bell.arm();
         ring();
-        assert!(bell.wait());
+        assert!(bell.wait().is_some());
+    }
+
+    /// The names say what someone else is doing, so the folder has to be looked at first.
+    #[test]
+    fn account_with_closed_folders_is_only_warned_after_the_check() {
+        let bells = Bells::default();
+        let bell = bell(&bells, 1, "foto");
+        bell.belongs_to(Some(1), true);
+        let at = |parent, name| Change {
+            parent,
+            ..change(name)
+        };
+        let ring = || {
+            let changes = [
+                at(40, "foto.jpg"),
+                at(41, "nada"),
+                at(42, "Foto"),
+                at(40, "foto"),
+            ];
+            bells.ring(3, &changes);
+        };
+        // As many as there may be, those it can't know about don't take the place of the others.
+        for _ in 0..BURST as usize * 3 {
+            ring();
+            assert_eq!(bell.wait(), Some(vec![(3, 40), (3, 42)]));
+            bell.take_back();
+        }
+        ring();
+        assert!(bell.wait().is_some());
+        ring();
+        assert!(!is_due(&bell));
     }
 
     /// With something writing all the time, the window goes back to asking on its own.
@@ -244,12 +303,12 @@ mod tests {
         let mut count = 0;
         for _ in 0..50 {
             bell.arm();
-            bells.ring(&[change("app.log")]);
-            count += (is_due(&bell) && bell.wait()) as usize;
+            bells.ring(0, &[change("app.log")]);
+            count += (is_due(&bell) && bell.wait().is_some()) as usize;
         }
         assert_eq!(count, BURST as usize);
         bell.cord.lock().unwrap().counted -= PACE * 2;
-        bells.ring(&[change("app.log")]);
+        bells.ring(0, &[change("app.log")]);
         assert!(is_due(&bell));
     }
 
@@ -261,9 +320,9 @@ mod tests {
         for second in 0..60 {
             for line in 0..2 {
                 bell.arm();
-                bells.ring(&[change("foto.jpg")]);
+                bells.ring(0, &[change("foto.jpg")]);
                 assert!(is_due(&bell), "second {second}, line {line}");
-                assert!(bell.wait());
+                assert!(bell.wait().is_some());
             }
             bell.cord.lock().unwrap().counted -= Duration::from_secs(1);
         }
@@ -277,8 +336,8 @@ mod tests {
         let rest = Duration::from_millis(60);
         let start = Instant::now();
         bell.show(2, None, start + rest);
-        bells.ring(&[change("foto.jpg")]);
-        assert!(bell.wait());
+        bells.ring(0, &[change("foto.jpg")]);
+        assert!(bell.wait().is_some());
         assert!(start.elapsed() >= rest);
     }
 
@@ -286,7 +345,7 @@ mod tests {
     fn whoever_listens_is_the_owner_and_only_one() {
         let bells = Bells::default();
         let bell = bells.add();
-        bell.belongs_to(Some(1));
+        bell.belongs_to(Some(1), false);
         bell.show(7, Some(Query::parse("")), Instant::now());
         assert!(bells.listen(Some(2), 7).is_none());
         assert!(bells.listen(Some(1), 8).is_none());
@@ -303,7 +362,7 @@ mod tests {
             move || bell.wait()
         });
         bells.remove(&bell);
-        assert!(!waiting.join().unwrap());
+        assert_eq!(waiting.join().unwrap(), None);
         assert!(!bells.are_heard());
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! There is only reading of bytes here: nothing opens a disk, which allows testing with hand-built records. The data comes from a volume that may be corrupted, so every access checks the bounds and returns `None` instead of failing.
 
-use crate::attributes::KEPT;
+use crate::attributes::{KEPT, SHUT};
 use crate::build::{Data, short_time};
 
 /// Record number of the volume's root folder.
@@ -129,6 +129,8 @@ pub struct Record<'a> {
     pub accessed: Option<u64>,
     /// Without the one that says it is a folder, which here is in `is_dir`.
     pub attributes: u32,
+    /// The number of its permissions on this volume. Zero if they are written in the record itself, as before Windows 2000.
+    pub guard: u32,
     pub size: Option<u64>,
     pub links: Vec<Link<'a>>,
     pub list: Option<List<'a>>,
@@ -225,6 +227,7 @@ impl<'a> Record<'a> {
                 self.modified = u64_at(value, 8);
                 self.accessed = u64_at(value, 24);
                 self.attributes = u32_at(value, 32)? & KEPT;
+                self.guard = u32_at(value, 0x34).unwrap_or(0);
             }
             ATTRIBUTE_LIST => {
                 self.list = Some(if attribute.on_disk() {
@@ -264,13 +267,17 @@ impl Record<'_> {
     /// What this record says about the file. The size may be in one of those that continue it.
     pub fn data(&self) -> Data {
         let time = |time: Option<u64>| short_time(seconds(time.unwrap_or(0)));
+        // Only what a folder lets be seen matters. Without the number, each one has to be asked about by itself.
+        let guard = if self.is_dir { self.guard } else { 0 };
+        let is_alone = self.is_dir && guard == 0;
         Data {
             size: self.size.unwrap_or(0),
             modified: time(self.modified),
             created: time(self.created),
             accessed: time(self.accessed),
             seen: 0,
-            attributes: self.attributes,
+            attributes: self.attributes | if is_alone { SHUT } else { 0 },
+            guard,
         }
     }
 }
@@ -351,11 +358,19 @@ pub mod fake {
 
         /// Creation, modification and last access, and the attributes.
         pub fn about(self, times: [u64; 3], attributes: u32) -> Self {
-            let mut value = [0u8; 0x30];
+            self.guarded(times, attributes, None)
+        }
+
+        /// The same with the number of the permissions, which only the longer form has.
+        pub fn guarded(self, times: [u64; 3], attributes: u32, guard: Option<u32>) -> Self {
+            let mut value = vec![0u8; if guard.is_some() { 0x48 } else { 0x30 }];
             for (at, time) in [0, 8, 24].into_iter().zip(times) {
                 value[at..at + 8].copy_from_slice(&time.to_le_bytes());
             }
             value[32..36].copy_from_slice(&attributes.to_le_bytes());
+            if let Some(guard) = guard {
+                value[0x34..0x38].copy_from_slice(&guard.to_le_bytes());
+            }
             self.resident(super::STANDARD_INFORMATION, &value)
         }
 
@@ -444,6 +459,25 @@ mod tests {
         );
     }
 
+    /// Only a folder keeps anyone from seeing something, and the one that doesn't have the number has to be asked about by itself.
+    #[test]
+    fn folder_says_which_permissions_it_has() {
+        for (is_dir, guard, wanted) in [
+            (true, Some(700), (0x2, 700)),
+            (true, Some(0), (0x2 | SHUT, 0)),
+            (true, None, (0x2 | SHUT, 0)),
+            (false, Some(700), (0x2, 0)),
+            (false, None, (0x2, 0)),
+        ] {
+            let mut raw = Builder::new(is_dir, 0)
+                .guarded([0; 3], 0x2, guard)
+                .on_disk();
+            restore_sectors(&mut raw);
+            let data = Record::parse(&raw).unwrap().data();
+            assert_eq!((data.attributes, data.guard), wanted, "{is_dir} {guard:?}");
+        }
+    }
+
     #[test]
     fn dates_and_attributes_come_from_the_record() {
         let at = |seconds: u64| (seconds + EPOCH) * 10_000_000 + 1;
@@ -460,6 +494,7 @@ mod tests {
             accessed: 9,
             seen: 0,
             attributes: 0x23,
+            guard: 0,
         };
         assert_eq!(Record::parse(&raw).unwrap().data(), wanted);
         let mut raw = Builder::new(false, 0).on_disk();

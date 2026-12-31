@@ -127,6 +127,7 @@ fn fact(name: &[u8], raw: &libc::statx, is_shut: bool) -> Fact {
             accessed: seconds(&raw.stx_atime),
             seen: 0,
             attributes,
+            guard: 0,
         },
     }
 }

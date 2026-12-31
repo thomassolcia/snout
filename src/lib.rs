@@ -1,5 +1,7 @@
 //! File search engine: reads the MFT, builds a compact index and searches in it.
 
+#[cfg(windows)]
+pub mod account;
 pub mod attributes;
 pub mod bits;
 pub mod build;

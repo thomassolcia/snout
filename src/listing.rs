@@ -14,6 +14,8 @@ use std::path::Path;
 
 /// Parent, type, size, the three dates, attributes and name length.
 const HEAD: usize = 4 + 1 + 8 + 4 * 4 + 2;
+/// Where the attributes start in it.
+const ATTRIBUTES: usize = 25;
 /// Over a million items. Any program can hand a list to the service.
 pub const LARGEST: usize = 64 << 20;
 
@@ -64,7 +66,8 @@ fn read_item(raw: &[u8]) -> Option<(Item<'_>, &[u8])> {
             created: word(17)?,
             accessed: word(21)?,
             seen: 0,
-            attributes: word(25)? & (KEPT | SHUT),
+            attributes: word(ATTRIBUTES)? & (KEPT | SHUT),
+            guard: 0,
         },
         name,
     };
@@ -130,7 +133,9 @@ impl Listing {
             } else {
                 is_dir.get(item.parent as usize) == Some(&true)
             };
-            if !has_place || !is_name(item.name, is_root) {
+            // On Windows this only arrives from whoever reads network folders, and the service would open them to ask who can.
+            let is_shut = !slash::IS_UNIX && item.data.attributes & SHUT != 0;
+            if !has_place || is_shut || !is_name(item.name, is_root) {
                 return None;
             }
             is_dir.push(item.is_dir);
@@ -261,6 +266,7 @@ mod walk {
                 accessed: time(data.last_access_time()),
                 seen: 0,
                 attributes: data.file_attributes() & KEPT,
+                guard: 0,
             }
         }
     }
@@ -270,9 +276,24 @@ mod walk {
         data.as_ref().map_or(Data::default(), Data::from)
     }
 
+    /// Says whether a folder has to be noted as not being open to everyone.
+    type IsShut = fn(&[u16]) -> bool;
+
     impl Listing {
         /// Reads the folder at this full path, such as `E:` or `\\servidor\fotos`. The folders above it go into the list, but not whatever else is in them.
         pub fn read(path: &str) -> io::Result<Self> {
+            Self::read_noting(path, |_| false)
+        }
+
+        /// The same for a disk with permissions, which other users of the computer will also search.
+        pub fn read_guarded(path: &str) -> io::Result<Self> {
+            let mut out = Self::read_noting(path, crate::account::is_shut)?;
+            // Of the ones without the note it is known that the users can open them, and asking about the first says whether whoever asks is one.
+            out.raw[ATTRIBUTES + 3] |= (SHUT >> 24) as u8;
+            Ok(out)
+        }
+
+        fn read_noting(path: &str, is_shut: IsShut) -> io::Result<Self> {
             let mut out = Self::default();
             let (mut here, mut at) = (String::new(), 0);
             for name in parts(path.trim_end_matches('\\')) {
@@ -289,19 +310,25 @@ mod walk {
             }
             let base = literal(&here);
             // The second question is there because a disk removed during the read may just answer that the folders do not exist.
-            let read = out.enter(base.clone(), at, true);
+            let read = out.enter(base.clone(), at, true, is_shut);
             match read.and_then(|()| Search::new(&base).map(drop)) {
                 Err(e) if !is_bare(&e, &base) => Err(e),
                 _ => Ok(out),
             }
         }
 
-        fn enter(&mut self, base: Vec<u16>, at: u32, is_strict: bool) -> io::Result<()> {
+        fn enter(
+            &mut self,
+            base: Vec<u16>,
+            at: u32,
+            is_strict: bool,
+            is_shut: IsShut,
+        ) -> io::Result<()> {
             let mut left = vec![(base, at)];
             let mut name = Vec::new();
             let mut is_strict = is_strict;
             while let Some((folder, at)) = left.pop() {
-                let read = self.one(&folder, at, &mut left, &mut name);
+                let read = self.one(&folder, at, &mut left, &mut name, is_shut);
                 match read {
                     Err(e) if is_strict || !is_local(&e) => return Err(e),
                     _ => {}
@@ -321,6 +348,7 @@ mod walk {
             at: u32,
             left: &mut Vec<(Vec<u16>, u32)>,
             name: &mut Vec<u8>,
+            is_shut: IsShut,
         ) -> io::Result<()> {
             let mut search = Search::new(folder)?;
             loop {
@@ -333,6 +361,8 @@ mod walk {
                     let is_dir = has(FILE_ATTRIBUTE_DIRECTORY);
                     name.clear();
                     utf16_into(units, name);
+                    let inside = [folder, &[b'\\' as u16], units].concat();
+                    let shut = if is_dir && is_shut(&inside) { SHUT } else { 0 };
                     let item = Item {
                         parent: at,
                         is_dir,
@@ -346,7 +376,8 @@ mod walk {
                             created: seconds(data.ftCreationTime),
                             accessed: seconds(data.ftLastAccessTime),
                             seen: 0,
-                            attributes: data.dwFileAttributes & KEPT,
+                            attributes: data.dwFileAttributes & KEPT | shut,
+                            guard: 0,
                         },
                         name,
                     };
@@ -355,9 +386,6 @@ mod walk {
                     let is_link =
                         has(FILE_ATTRIBUTE_REPARSE_POINT) && data.dwReserved0 & 0x2000_0000 != 0;
                     if is_dir && !is_link {
-                        let mut inside = folder.to_vec();
-                        inside.push(b'\\' as u16);
-                        inside.extend(units);
                         left.push((inside, this));
                     }
                 }

@@ -30,6 +30,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode};
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::IOCTL_STORAGE_CHECK_VERIFY2;
+use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
 
 /// Where what is left out of the search is stored, next to the index.
 const LEFT_OUT: &str = "left-out.txt";
@@ -108,7 +109,12 @@ impl Disk {
     }
 
     fn list(self) -> io::Result<Listing> {
-        Listing::read(&format!("{}:", self.letter))
+        let path = format!("{}:", self.letter);
+        if has_permissions(self.letter) {
+            Listing::read_guarded(&path)
+        } else {
+            Listing::read(&path)
+        }
     }
 
     fn explain(self, e: &io::Error) -> io::Error {
@@ -136,6 +142,26 @@ fn look_at(letter: char) -> Option<(u32, String)> {
     };
     let end = system.iter().position(|u| *u == 0)?;
     (ok != 0).then(|| (serial, String::from_utf16_lossy(&system[..end])))
+}
+
+/// Whether each folder of this disk can say who opens it. FAT32 and exFAT don't have where to write that. A disk that doesn't answer counts as having it.
+fn has_permissions(letter: char) -> bool {
+    let root = wide(&format!("{letter}:\\"));
+    let (mut flags, none) = (0, std::ptr::null_mut());
+    // SAFETY: the path ends in zero, and what is of no interest goes null.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            none,
+            0,
+            none.cast(),
+            none.cast(),
+            &mut flags,
+            none,
+            0,
+        )
+    };
+    ok == 0 || flags & FILE_PERSISTENT_ACLS != 0
 }
 
 /// The numbers of the disks that are left out, one per line.
