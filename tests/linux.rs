@@ -15,7 +15,9 @@ use snout::linux::tree::{Mail, System, Tree};
 use snout::linux::walk::Walk;
 use snout::listing::Listing;
 use snout::pipe::{Listener, connect};
-use snout::protocol::{Alter, MAX_ROWS, Search, Standing};
+use snout::protocol::{
+    Alter, Ask, MAX_REPLY, MAX_ROWS, Reply, Request, Search, Standing, read_message, write_message,
+};
 use snout::saved::Lent;
 use snout::seek::seek;
 use snout::server::Engine;
@@ -29,6 +31,7 @@ use std::os::unix::fs::{PermissionsExt, chown, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -677,6 +680,106 @@ impl Drop for Image {
 }
 
 /// Taking out and putting back a real disk, and the computer's root, with the real service.
+/// A list on screen with this search, which passes on each warning that something may have changed in it. The first one only says that it is listening.
+fn listen(socket: &str, text: &str, mut warned: impl FnMut()) {
+    let talk = |stream: &mut snout::pipe::Stream, ask: Ask, list: u64| {
+        let request = Request {
+            ask,
+            list,
+            first: 0,
+            count: 10,
+        };
+        write_message(stream, &request.encode()).unwrap();
+        Reply::decode(&read_message(stream, MAX_REPLY).unwrap().unwrap()).unwrap()
+    };
+    let (mut window, mut ear) = (connect(socket).unwrap(), connect(socket).unwrap());
+    let search = Search {
+        text: text.into(),
+        ..Search::default()
+    };
+    let Reply::Results(found) = talk(&mut window, Ask::Search(search), 0) else {
+        panic!("expected results");
+    };
+    assert_eq!(talk(&mut ear, Ask::Listen, found.list), Reply::Done);
+    warned();
+    while let Ok(Some(_)) = read_message(&mut ear, MAX_REPLY) {
+        warned();
+        let again = talk(&mut window, Ask::Refresh(Default::default()), found.list);
+        assert!(
+            matches!(again, Reply::Results(_) | Reply::Same),
+            "{again:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs an administrator"]
+fn window_shows_a_new_file_at_once() {
+    if !is_alone("window_shows_a_new_file_at_once") {
+        return;
+    }
+    let place = Place::new("aviso");
+    let (open, shut) = (place.at("aberta"), place.at("fechada"));
+    for (folder, mode) in [(&open, 0o755), (&shut, 0o700)] {
+        fs::create_dir(folder).unwrap();
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let (own, socket) = (place.own.clone(), place.socket());
+    std::thread::spawn(move || service::attend(&own, &socket).unwrap());
+    wait_for(&place.socket());
+    place.agree("first read");
+
+    let window = client::Client::start(place.socket(), || ());
+    let search = |text: &str| Search {
+        text: text.into(),
+        ..Search::default()
+    };
+    window.search(search("snout-aviso"));
+    let took = |total: u32| {
+        let began = Instant::now();
+        while window.view().total != total {
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "{total} never came"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        began.elapsed()
+    };
+    let mut times = Vec::new();
+    for at in 1..=6 {
+        std::thread::sleep(Duration::from_millis(330));
+        fs::write(shut.join(format!("snout-aviso-{at}.txt")), "").unwrap();
+        times.push(took(at));
+    }
+    for at in (0..6).rev() {
+        std::thread::sleep(Duration::from_millis(330));
+        fs::remove_file(shut.join(format!("snout-aviso-{}.txt", at + 1))).unwrap();
+        times.push(took(at));
+    }
+    println!("{times:?}");
+    times.sort();
+    // Asking once a second, as before, takes half a second on average.
+    assert!(times[8] < Duration::from_millis(150), "{times:?}");
+
+    // Another account, with its own list on screen.
+    let ((tell, told), socket) = (channel(), place.socket());
+    let other = Some((61_002, vec![61_002]));
+    std::thread::spawn(move || {
+        acting_as(other, move || {
+            listen(&socket, "praia", || tell.send(()).unwrap())
+        })
+    });
+    let is_warned = |patience| told.recv_timeout(Duration::from_millis(patience)).is_ok();
+    assert!(is_warned(10_000), "it is not listening");
+    fs::write(shut.join("praia.txt"), "").unwrap();
+    assert!(!is_warned(700), "it was told of a file it can't see");
+    fs::write(open.join("praia.txt"), "").unwrap();
+    assert!(is_warned(10_000), "it was not told");
+    fs::remove_file(shut.join("praia.txt")).unwrap();
+    assert!(!is_warned(700), "it was told of a file it couldn't see");
+}
+
 #[test]
 #[ignore = "needs an administrator"]
 fn real_disk_leaves_and_returns() {

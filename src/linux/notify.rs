@@ -107,15 +107,17 @@ pub fn read(raw: &[u8], handles: &mut Handles, notes: &mut Vec<Note>) -> bool {
 }
 
 #[cfg(unix)]
-pub use system::Watch;
+pub use system::{Ear, Watch};
 
 #[cfg(unix)]
 mod system {
     use super::*;
     use crate::linux::files::{identity, open, text};
+    use crate::server::{Hear, Sound};
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStringExt;
+    use std::time::Duration;
 
     /// `FAN_MODIFY` was left out: with it, every write by any program on the computer takes twice as long. Without it, the size of a file someone keeps open, such as a log, is only corrected when it is closed, and it is like that on Windows too.
     const ALWAYS: u64 = libc::FAN_ATTRIB
@@ -125,6 +127,50 @@ mod system {
         | libc::FAN_ONDIR;
     /// About five hundred notifications fit at a time.
     const BUFFER: usize = 64 << 10;
+
+    /// Rest between one notification and the next. The first one is passed on at once, and in the middle of many this gathers them instead of waking up for each one.
+    const BREATH: Duration = Duration::from_millis(20);
+    /// How long to wait before looking at whether there is still someone to warn.
+    const PATIENCE: i32 = 1000;
+
+    /// Waits for the queue to have something, and leaves it there. Whoever reads it is the one who applies it to the catalog, because the notifications come only once.
+    pub struct Ear {
+        queue: OwnedFd,
+        has_just_heard: bool,
+    }
+
+    impl Ear {
+        pub fn new(queue: OwnedFd) -> Self {
+            Self {
+                queue,
+                has_just_heard: false,
+            }
+        }
+    }
+
+    impl Hear for Ear {
+        fn hear(&mut self) -> io::Result<Sound> {
+            if self.has_just_heard {
+                std::thread::sleep(BREATH);
+            }
+            let mut wait = libc::pollfd {
+                fd: self.queue.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: there is only one structure, and the queue is open.
+            let count = match check(unsafe { libc::poll(&mut wait, 1, PATIENCE) }) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => 0,
+                other => other?,
+            };
+            self.has_just_heard = count > 0;
+            match wait.revents {
+                0 => Ok(Sound::Silence),
+                what if what & libc::POLLIN != 0 => Ok(Sound::Stir),
+                _ => Err(io::ErrorKind::BrokenPipe.into()),
+            }
+        }
+    }
 
     pub struct Watch {
         queue: OwnedFd,
@@ -166,6 +212,10 @@ mod system {
                 open: HashMap::new(),
                 buffer: vec![0; BUFFER / 8],
             })
+        }
+
+        pub fn ear(&self) -> io::Result<Ear> {
+            Ok(Ear::new(self.queue.try_clone()?))
         }
 
         fn mark(&self, folder: &OwnedFd, action: u32) -> io::Result<()> {
@@ -365,5 +415,24 @@ mod tests {
         }
         read(&[0; 64], &mut handles, &mut notes);
         assert!(notes.is_empty());
+    }
+
+    /// Any file that can be waited on plays the part of the queue, which only the administrator can have.
+    #[cfg(unix)]
+    #[test]
+    fn ear_warns_without_taking_the_notice() {
+        use crate::server::{Hear, Sound};
+        use std::io::{Read, Write};
+        let (mut queue, mut disk) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut ear = Ear::new(queue.try_clone().unwrap().into());
+        assert!(matches!(ear.hear(), Ok(Sound::Silence)));
+        disk.write_all(b"um").unwrap();
+        for _ in 0..2 {
+            assert!(matches!(ear.hear(), Ok(Sound::Stir)));
+        }
+        let mut read = [0; 2];
+        queue.read_exact(&mut read).unwrap();
+        assert_eq!(&read, b"um");
+        assert!(matches!(ear.hear(), Ok(Sound::Silence)));
     }
 }

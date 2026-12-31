@@ -11,7 +11,7 @@ use crate::catalog::Catalog;
 use crate::changes::Latest;
 use crate::index::VolumeInfo;
 use crate::protocol::{Alter, DiskInfo, Standing};
-use crate::server::{Reading, Source};
+use crate::server::{Hear, Reading, Source};
 use crate::slash::BYTE;
 use std::collections::HashMap;
 use std::io;
@@ -68,6 +68,11 @@ pub trait System: Disk + Send {
 
     /// Starts reading everything under a folder. With `is_quiet`, only when no one else needs the disk.
     fn walk(&mut self, path: Vec<u8>, is_quiet: bool) -> io::Result<Walk>;
+
+    /// Whoever waits for the next notification without taking it from [`System::mail`].
+    fn ear(&self) -> Option<Box<dyn Hear>> {
+        None
+    }
 
     /// Lets go of what was left open. A disk with any folder open cannot be ejected.
     fn let_go(&mut self) {}
@@ -383,6 +388,20 @@ impl<S: System> Source for Tree<S> {
 
     fn latest(&mut self, _: &Catalog) -> Latest {
         self.trail.diary.latest()
+    }
+
+    fn told(&mut self) -> Vec<(u32, Vec<u8>)> {
+        std::mem::take(&mut self.trail.told)
+    }
+
+    fn can_hear(&self) -> bool {
+        true
+    }
+
+    /// The queue is the same for all the disks.
+    fn ears(&self, heard: &[u32]) -> Vec<(u32, Box<dyn Hear>)> {
+        let ear = heard.is_empty().then(|| self.system.ear()).flatten();
+        ear.map(|ear| (0, ear)).into_iter().collect()
     }
 
     fn end(&mut self) {

@@ -5,8 +5,8 @@
 mod bell;
 mod kept;
 
-pub use self::bell::Hear;
 use self::bell::{Bell, Bells, Spot};
+pub use self::bell::{Hear, Sound};
 use self::kept::{Draft, Kept};
 use crate::attributes::KEPT;
 use crate::build::hash;
@@ -90,6 +90,11 @@ pub trait Source: Send {
     /// What changed last on all disks.
     fn latest(&mut self, catalog: &Catalog) -> Latest {
         Latest::read(catalog, |volume, read| self.recent(volume, read))
+    }
+
+    /// What the last [`Source::follow`] changed, by the folder in the catalog and the name in it, if [`Source::ears`] can't say it.
+    fn told(&mut self) -> Vec<(u32, Vec<u8>)> {
+        Vec::new()
     }
 
     /// Whether [`Source::ears`] is worth anything here.
@@ -210,6 +215,26 @@ struct State<S> {
     stuck: Option<Instant>,
 }
 
+/// Wakes up whoever does the maintenance before its time.
+#[derive(Default)]
+struct Alarm {
+    is_on: Mutex<bool>,
+    rung: Condvar,
+}
+
+impl Alarm {
+    fn ring(&self) {
+        *self.is_on.lock().unwrap() = true;
+        self.rung.notify_all();
+    }
+
+    fn sleep(&self, time: Duration) {
+        let is_on = self.is_on.lock().unwrap();
+        let asleep = self.rung.wait_timeout_while(is_on, time, |is_on| !*is_on);
+        *asleep.unwrap().0 = false;
+    }
+}
+
 pub struct Engine<S> {
     path: PathBuf,
     state: Mutex<State<S>>,
@@ -219,8 +244,7 @@ pub struct Engine<S> {
     /// Number of the next list.
     lists: AtomicU64,
     stopping: AtomicBool,
-    hurry: Mutex<bool>,
-    wake: Condvar,
+    alarm: Arc<Alarm>,
     /// There may be spare memory since the last time it was given back, because of a search or the reading of the journal.
     has_leftover: AtomicBool,
     /// There is a network folder list coming in. Only one fits at a time, because it stays whole in memory.
@@ -239,6 +263,12 @@ impl<S: Source> State<S> {
             Ok(true) => self.complaint.clear(),
             Ok(false) => return self.catalog = None,
             Err(e) => self.complain(engine.log, format!("could not follow the disks: {e}")),
+        }
+        if let Some(source) = &mut self.source {
+            let told = source.told();
+            let told = told.iter();
+            let told = told.map(|(folder, name)| (Spot::Folder(self.epoch, *folder), &name[..]));
+            engine.bells.ring(&told.collect::<Vec<_>>());
         }
         if engine.choosing.load(Ordering::Relaxed) == 0 {
             self.choosing_since = None;
@@ -339,8 +369,7 @@ impl<S: Source> Engine<S> {
             path,
             clients: AtomicUsize::new(0),
             stopping: AtomicBool::new(false),
-            hurry: Mutex::new(false),
-            wake: Condvar::new(),
+            alarm: Arc::default(),
             has_leftover: AtomicBool::new(false),
             receiving: Arc::default(),
             bells: Arc::default(),
@@ -471,12 +500,7 @@ impl<S: Source> Engine<S> {
             if pause >= BUSY_TICK {
                 self.give_back();
             }
-            let hurry = self.hurry.lock().unwrap();
-            let (mut hurry, _) = self
-                .wake
-                .wait_timeout_while(hurry, pause, |hurry| !*hurry)
-                .unwrap();
-            *hurry = false;
+            self.alarm.sleep(pause);
         }
         hush(&mut ears);
         // What changed since the last write would come back through the journal, but writing now makes the next start faster.
@@ -502,13 +526,17 @@ impl<S: Source> Engine<S> {
             .as_ref()
             .map(|source| source.ears(&heard));
         for (disk, mut ear) in new.into_iter().flatten() {
-            let bells = self.bells.clone();
+            let (bells, alarm) = (self.bells.clone(), self.alarm.clone());
             let hear = move || {
-                while let Ok(changes) = ear.hear() {
+                while let Ok(sound) = ear.hear() {
                     if !bells.are_heard() {
                         break;
                     }
-                    bells.ring(disk, &changes);
+                    match sound {
+                        Sound::Changes(changes) => bells.tell(disk, &changes),
+                        Sound::Stir => alarm.ring(),
+                        Sound::Silence => {}
+                    }
                 }
             };
             let thread = std::thread::Builder::new()
@@ -563,7 +591,12 @@ impl<S: Source> Engine<S> {
         let epoch = state.epoch;
         state.catalog.as_ref().is_some_and(|catalog| {
             shut.update(catalog, epoch, Some(gate));
-            let folders = spots.iter().filter_map(|spot| catalog.folder_on(*spot));
+            let folders = spots.iter().filter_map(|spot| match *spot {
+                Spot::Record(disk, record) => catalog.folder_on(disk, record),
+                Spot::Folder(from, folder) => {
+                    (from == epoch && catalog.is_here(folder)).then_some(folder)
+                }
+            });
             let mut folders = folders.map(|folder| catalog.is_behind(folder, &shut.folders));
             folders.any(|is_behind| !is_behind)
         })
@@ -577,8 +610,7 @@ impl<S: Source> Engine<S> {
     }
 
     pub(crate) fn hurry(&self) {
-        *self.hurry.lock().unwrap() = true;
-        self.wake.notify_all();
+        self.alarm.ring();
     }
 
     pub fn stop(&self) {
@@ -1396,17 +1428,23 @@ impl Session {
 }
 
 /// Makes whoever is hearing the disks stop, and lets go of them. One that is between hearing and hearing again only notices on the next try.
+#[cfg(windows)]
 fn hush(ears: &mut Vec<(u32, JoinHandle<()>)>) {
     for _ in 0..50 {
         ears.retain(|(_, thread)| !thread.is_finished());
         if ears.is_empty() {
             break;
         }
-        #[cfg(windows)]
         ears.iter()
             .for_each(|(_, thread)| crate::volume::interrupt(thread));
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// Whoever is hearing sees within a second that there is no window, and nothing depends on it stopping sooner: it holds no disk.
+#[cfg(unix)]
+fn hush(ears: &mut Vec<(u32, JoinHandle<()>)>) {
+    ears.retain(|(_, thread)| !thread.is_finished());
 }
 
 fn row(catalog: &Catalog, item: u32) -> Row {
