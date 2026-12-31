@@ -1,5 +1,6 @@
 //! Snout's colors, in the dark and light versions, following the Windows theme or what the user chose in Options.
 
+#[cfg(any(test, debug_assertions))]
 use crate::palette::rgb;
 pub use crate::palette::{DARK, LIGHT, Palette, Theme};
 use crate::setup::SETTINGS;
