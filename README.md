@@ -58,21 +58,13 @@ Everything still responds faster while you type, and by size and date. See [how 
 
 ## Install
 
-There is no release yet. To build it, you need stable [Rust](https://rustup.rs).
+Get the latest version from the [releases page](https://github.com/thomassolcia/snout/releases).
 
-**Windows**, with the Microsoft C++ build tools:
+- **Windows 11**: open `snout-setup.exe`. It isn't signed yet, so Windows may warn you. Choose "More info" and "Run anyway".
+- **Ubuntu, Debian and similar**: `sudo apt install ./snout_*.deb`
+- **Other Linux systems**: extract the `.tar.gz` and run `sudo sh install.sh` inside it.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File package.ps1
-```
-
-**Linux**, with [these libraries](docs/linux.md#build):
-
-```bash
-sh package.sh
-```
-
-You get `snout-setup.exe` on Windows, and a `.deb` and a `.tar.gz` on Linux.
+To build it yourself with stable [Rust](https://rustup.rs), run `package.ps1` on Windows, with the Microsoft C++ build tools, or [`package.sh`](docs/linux.md#build) on Linux.
 
 ## Search
 

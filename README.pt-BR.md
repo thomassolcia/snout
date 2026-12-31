@@ -58,21 +58,13 @@ O Everything ainda responde mais rápido durante a digitação, e por tamanho e 
 
 ## Instalar
 
-Ainda não há versão para baixar. Para compilar, você precisa do [Rust](https://rustup.rs) estável.
+Baixe a última versão na [página de versões](https://github.com/thomassolcia/snout/releases).
 
-**Windows**, com as ferramentas de compilação C++ da Microsoft:
+- **Windows 11**: abra o `snout-setup.exe`. Ele ainda não tem assinatura, então o Windows pode mostrar um aviso. Escolha "Mais informações" e "Executar assim mesmo".
+- **Ubuntu, Debian e parecidos**: `sudo apt install ./snout_*.deb`
+- **Outros sistemas Linux**: extraia o `.tar.gz` e rode `sudo sh install.sh` dentro dele.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File package.ps1
-```
-
-**Linux**, com [estas bibliotecas](docs/pt-BR/linux.md#compilar):
-
-```bash
-sh package.sh
-```
-
-Sai um `snout-setup.exe` no Windows, e um `.deb` e um `.tar.gz` no Linux.
+Para compilar com o [Rust](https://rustup.rs) estável, rode o `package.ps1` no Windows, com as ferramentas de compilação C++ da Microsoft, ou o [`package.sh`](docs/pt-BR/linux.md#compilar) no Linux.
 
 ## Buscar
 
