@@ -127,6 +127,7 @@ impl Found {
             version: base.version,
             at: base.at,
             cost: base.cost,
+            is_short: base.is_short,
             day: base.day,
             is_rolling: base.is_rolling,
             kept: Some(Kept { own, ..kept }),

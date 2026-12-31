@@ -24,7 +24,7 @@ use crate::protocol::{
 };
 use crate::scan::Scanner;
 use crate::search::{Hits, Order};
-use crate::server::{Caller, DENIED, Engine, Sight, Source, Turn};
+use crate::server::{Caller, DENIED, Engine, Hear, Sight, Source, Turn};
 use crate::slash;
 use crate::slash::test::{ask, back, way, ways};
 use std::cmp::Ordering;
@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering as Atomic};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 /// The real search, with its text converted to the system the test runs on.
@@ -1321,6 +1321,23 @@ fn check_typed(catalog: &Catalog, context: &str) {
             )
         })
         .collect();
+    // Whoever listens to the disk only has the name to know whether the list may have changed, and cannot let one of these go by.
+    let more = ["c:\\", "foto|c:\\", "!c:\\", "depth:2", "!e", "content:a"].map(|text| {
+        let query = Query::parse(&way(text));
+        (text, catalog.search(&query), query)
+    });
+    let known = all.iter().map(|(text, query, hits)| (**text, hits, query));
+    let more = more.iter().map(|(text, hits, query)| (*text, hits, query));
+    for (text, hits, query) in known.chain(more) {
+        for item in hits.page(0..usize::MAX) {
+            let path = back(catalog.path(item));
+            let name = split(&path).1.as_bytes();
+            assert!(
+                query.could_have([name].into_iter()),
+                "{context}, search {text} lets {path} go by"
+            );
+        }
+    }
     let mut narrowed = Vec::new();
     for (before, old, among) in &all {
         for (text, query, hits) in all.iter().filter(|(_, query, _)| query.narrows(old)) {
@@ -2647,6 +2664,22 @@ struct Disks {
     turns: Arc<Mutex<Vec<Turn>>>,
     /// The changes that have arrived here.
     altered: Arc<Mutex<Vec<Alter>>>,
+    /// What each open ear still has to hear. `None` for disks that cannot be heard.
+    ears: Arc<Mutex<Option<Vec<Weak<Heard>>>>>,
+    /// How many times someone wanted to know whether they can.
+    asked: Arc<AtomicU32>,
+}
+
+/// What an ear still has to tell.
+type Heard = Mutex<Vec<Change>>;
+struct Ear(Arc<Heard>);
+
+impl Hear for Ear {
+    /// Nothing can take a thread out of here, so it comes back from time to time with nothing.
+    fn hear(&mut self) -> io::Result<Vec<Change>> {
+        std::thread::sleep(Duration::from_millis(1));
+        Ok(std::mem::take(&mut *self.0.lock().unwrap()))
+    }
 }
 
 impl Disks {
@@ -2661,6 +2694,23 @@ impl Disks {
             broken: Arc::default(),
             turns: Arc::default(),
             altered: Arc::default(),
+            ears: Arc::default(),
+            asked: Arc::default(),
+        }
+    }
+
+    /// The ones someone has open now.
+    fn heard(&self) -> Vec<Arc<Heard>> {
+        let ears = self.ears.lock().unwrap();
+        ears.iter().flatten().filter_map(Weak::upgrade).collect()
+    }
+
+    /// Puts what is in the journals in the ears, as Windows would.
+    fn tell(&self) {
+        let disks = self.disks.lock().unwrap();
+        let all: Vec<Change> = disks.iter().flat_map(|disk| disk.journal.clone()).collect();
+        for ear in self.heard() {
+            ear.lock().unwrap().extend(all.iter().cloned());
         }
     }
 
@@ -2757,6 +2807,21 @@ impl Source for Disks {
 
     fn turn(&mut self, _: &Catalog) -> Option<Turn> {
         self.turns.lock().unwrap().pop()
+    }
+
+    fn can_hear(&self) -> bool {
+        self.asked.fetch_add(1, Atomic::Relaxed);
+        self.ears.lock().unwrap().is_some()
+    }
+
+    fn ears(&self, heard: &[u32]) -> Vec<(u32, Box<dyn Hear>)> {
+        if heard.contains(&7) {
+            return Vec::new();
+        }
+        let ear = Arc::<Heard>::default();
+        let mut ears = self.ears.lock().unwrap();
+        ears.as_mut().unwrap().push(Arc::downgrade(&ear));
+        vec![(7, Box::new(Ear(ear)))]
     }
 
     fn alter(&mut self, alter: Alter) -> io::Result<()> {
@@ -3462,6 +3527,8 @@ const LOOKING_AROUND: [(&str, bool); 22] = [
 /// A window connected to the service through a real channel.
 struct Window {
     stream: crate::pipe::Stream,
+    /// The channel it is on, for whoever wants another connection.
+    name: String,
     /// The list of the last answer.
     list: u64,
 }
@@ -3591,6 +3658,7 @@ fn with_service(seed: u64, test: impl FnOnce(&Engine<Disks>, &Disks, &dyn Fn() -
     });
     test(engine, &disks, &|| Window {
         stream: crate::pipe::connect(&name).unwrap(),
+        name: name.clone(),
         list: 0,
     });
     engine.stop();
@@ -4428,6 +4496,87 @@ fn screen_selection_round_trips_through_the_service() {
         drop(client);
     });
     std::fs::remove_file(path).ok();
+}
+
+/// Without the warning, each change would wait for the window to ask again, a second after the last time.
+#[test]
+fn change_shows_up_in_the_window_at_once() {
+    use crate::client::{Client, Status};
+
+    let disks = Disks::new(95);
+    *disks.ears.lock().unwrap() = Some(Vec::new());
+    let path = temp_index();
+    let name = channel(&path);
+    let engine: &'static Engine<Disks> =
+        Box::leak(Box::new(Engine::new(path.clone(), disks.clone(), |_| {})));
+    let service = std::thread::spawn(|| engine.run());
+    let mut listener = crate::pipe::Listener::new(&name).unwrap();
+    std::thread::spawn(move || {
+        while let Ok(mut stream) = listener.accept() {
+            std::thread::spawn(move || engine.serve(&mut stream));
+        }
+    });
+    let until = |what: &str, is_it: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !is_it() {
+            assert!(Instant::now() < deadline, "never happened: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let client = Client::start(name.clone(), || {});
+    wait(&client, "resultado", |v| v.status == Status::Ready);
+    until("the disk is heard", &|| disks.heard().len() == 1);
+
+    let mut times = Vec::new();
+    for _ in 0..4 {
+        disks.fill();
+        let total = disks.rows().len();
+        let start = Instant::now();
+        disks.tell();
+        wait(&client, "lista nova", |v| v.total as usize == total);
+        times.push(start.elapsed());
+    }
+    let whole: Duration = times.iter().sum();
+    assert!(whole < Duration::from_millis(1500), "{times:?}");
+
+    // Paused, the window is told once and stays quiet, and what it lost comes when it is back.
+    client.pause(true);
+    disks.fill();
+    disks.tell();
+    client.pause(false);
+    let total = disks.rows().len();
+    wait(&client, "lista de volta", |v| v.total as usize == total);
+
+    // With no window, no disk stays open.
+    drop(client);
+    until("the disk is let go", &|| disks.heard().is_empty());
+    let opened = || disks.ears.lock().unwrap().as_ref().unwrap().len();
+    let before = opened();
+    engine.hurry();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(opened(), before);
+    engine.stop();
+    service.join().unwrap();
+    std::fs::remove_file(path).ok();
+}
+
+/// It is how it goes on Linux, and with only external disks: the window asks once and does not insist.
+#[test]
+fn window_does_not_insist_on_what_cannot_be_heard() {
+    use crate::client::{Client, Status};
+
+    with_service(96, |engine, disks, open| {
+        engine.tick();
+        let client = Client::start(open().name.clone(), || {});
+        wait(&client, "resultado", |v| v.status == Status::Ready);
+        for _ in 0..3 {
+            disks.fill();
+            let total = disks.rows().len();
+            client.hurry();
+            wait(&client, "lista nova", |v| v.total as usize == total);
+        }
+        assert_eq!(disks.asked.load(Atomic::Relaxed), 1);
+    });
 }
 
 #[test]

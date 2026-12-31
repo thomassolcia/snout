@@ -1284,6 +1284,20 @@ impl Query {
         out
     }
 
+    /// Whether one of these names, as they are on disk, can be in the result. It only looks at the name, so a yes may still turn out to be a no.
+    pub(crate) fn could_have<'a>(&self, names: impl Iterator<Item = &'a [u8]>) -> bool {
+        let desk = Desk::new(self);
+        let mut names = names;
+        names.any(|raw| {
+            let name = Name {
+                fold: &folded(raw),
+                raw,
+                desk: &desk,
+            };
+            self.glance(&self.needs, &name).0 != 0
+        })
+    }
+
     /// Whether everything this search finds was already in what `old` finds, as when someone types one more letter. It is only sure of what is simple: in `old`, only pieces of names, and here each of them inside a longer one, with whatever else there is.
     pub(crate) fn narrows(&self, old: &Self) -> bool {
         let piece = |need: &Need| match need {

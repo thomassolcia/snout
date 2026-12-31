@@ -6,22 +6,26 @@ use crate::index::VolumeInfo;
 use crate::journal::{Change, RELEVANT, changes};
 use crate::mft::{List, Record, Run, data_runs, listed_records};
 use crate::scan::Scanner;
+use crate::server::Hear;
 use std::fs::File;
 use std::io;
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
+use std::thread::JoinHandle;
+use std::time::Duration;
 use windows_sys::Win32::Foundation::{
     ERROR_HANDLE_EOF, ERROR_INVALID_PARAMETER, ERROR_JOURNAL_NOT_ACTIVE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_NO_BUFFERING, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
-use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::IO::{CancelSynchronousIo, DeviceIoControl};
 use windows_sys::Win32::System::Ioctl::{
     CREATE_USN_JOURNAL_DATA, FSCTL_CREATE_USN_JOURNAL, FSCTL_GET_NTFS_FILE_RECORD,
     FSCTL_GET_NTFS_VOLUME_DATA, FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL,
-    NTFS_VOLUME_DATA_BUFFER, READ_USN_JOURNAL_DATA_V0, USN_JOURNAL_DATA_V0,
+    IOCTL_STORAGE_GET_HOTPLUG_INFO, NTFS_VOLUME_DATA_BUFFER, READ_USN_JOURNAL_DATA_V0,
+    USN_JOURNAL_DATA_V0,
 };
 
 const CHUNK: usize = 1 << 20;
@@ -291,19 +295,30 @@ impl Volume {
 
     /// Reads the changes starting at `from`. Also returns from where to continue.
     pub fn changes(&self, journal: u64, from: i64, mask: u32) -> io::Result<(i64, Vec<Change>)> {
+        self.read_journal(journal, from, mask, 0, &mut vec![0; 8192])
+    }
+
+    /// With `least` above zero, and nothing new since `from`, the call only comes back when the journal has grown that many bytes.
+    fn read_journal(
+        &self,
+        journal: u64,
+        from: i64,
+        mask: u32,
+        least: u64,
+        out: &mut [u64],
+    ) -> io::Result<(i64, Vec<Change>)> {
         let ask = READ_USN_JOURNAL_DATA_V0 {
             StartUsn: from,
             ReasonMask: mask,
             ReturnOnlyOnClose: 0,
             Timeout: 0,
-            BytesToWaitFor: 0,
+            BytesToWaitFor: least,
             UsnJournalID: journal,
         };
         // SAFETY: the structure has only integers, with no padding between them.
         let input =
             unsafe { std::slice::from_raw_parts((&raw const ask).cast::<u8>(), size_of_val(&ask)) };
-        let mut out = vec![0u64; 8192];
-        let bytes = bytes_mut(&mut out);
+        let bytes = bytes_mut(out);
         let len = match control(&self.file, FSCTL_READ_USN_JOURNAL, input, bytes) {
             Ok(len) => len,
             Err(e) if e.raw_os_error() == Some(ERROR_HANDLE_EOF as i32) => {
@@ -317,6 +332,71 @@ impl Volume {
         let next = i64::from_le_bytes(bytes[..8].try_into().unwrap());
         Ok((next, changes(&bytes[8..len])))
     }
+}
+
+/// How much of the journal an [`Ear`] takes at a time, in bytes.
+const EARFUL: usize = 8 << 10;
+/// Rest between hearing the disk and hearing it again. The first change is told at once, and in the middle of many this gathers them instead of waking up for each one.
+const BREATH: Duration = Duration::from_millis(20);
+
+/// Waits for what changes on a volume, instead of asking from time to time. The disk stays open all the while, and because of that it only serves one that never leaves the computer.
+pub struct Ear {
+    volume: Volume,
+    journal: u64,
+    from: i64,
+    /// The last read did not take everything there was.
+    is_behind: bool,
+}
+
+impl Ear {
+    pub fn open(letter: char) -> io::Result<Self> {
+        let volume = Volume::open(letter)?;
+        let journal = volume.journal()?;
+        Ok(Self {
+            volume,
+            journal: journal.id,
+            from: journal.next,
+            is_behind: true,
+        })
+    }
+}
+
+impl Hear for Ear {
+    fn hear(&mut self) -> io::Result<Vec<Change>> {
+        let mut out = [0u64; EARFUL / 8];
+        loop {
+            if !self.is_behind {
+                std::thread::sleep(BREATH);
+            }
+            let from = self.from;
+            let (next, changes) =
+                self.volume
+                    .read_journal(self.journal, from, RELEVANT, 1, &mut out)?;
+            self.from = next;
+            self.is_behind = next - from > EARFUL as i64 / 2;
+            if !changes.is_empty() {
+                return Ok(changes);
+            }
+        }
+    }
+}
+
+/// Takes a thread out of the call it is stuck in, such as that of [`Ear::hear`].
+pub fn interrupt<T>(thread: &JoinHandle<T>) {
+    // SAFETY: the handle is valid while the `JoinHandle` exists. If the thread is not waiting for anything, nothing happens.
+    unsafe { CancelSynchronousIo(thread.as_raw_handle()) };
+}
+
+/// Whether the disk of this letter is there to stay. An external one also presents itself as fixed, and the difference is that Windows lets it be unplugged with the computer on. If it does not say, better not to count on it.
+pub fn is_built_in(letter: char) -> bool {
+    // Without asking for any access, Windows does not even wake up the disk.
+    let path = format!(r"\\.\{letter}:");
+    let asked = File::options().access_mode(0).share_mode(7).open(path);
+    // The size, and then a yes or no in each byte: the media comes out, the media is swapped and the disk is unplugged with everything on.
+    let mut out = [0u8; 8];
+    let answer =
+        asked.and_then(|file| control(&file, IOCTL_STORAGE_GET_HOTPLUG_INFO, &[], &mut out));
+    answer.is_ok_and(|len| len >= 7) && out[4..7] == [0; 3]
 }
 
 /// Reads the whole volumes and writes their index to `path`.

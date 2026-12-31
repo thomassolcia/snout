@@ -29,13 +29,15 @@ Uma linha do diário nunca é aplicada pelo que ela diz: o motor pergunta ao NTF
 
 Os dois conversam por um pipe com nome. Quem guarda o resultado da busca é o serviço, e a janela pede só o pedaço da lista que está na tela. Por isso ela gasta a mesma coisa com dez ou com setecentos mil achados.
 
+Uma vez por segundo a janela pergunta o que mudou. Para um arquivo novo não depender disso, o serviço também espera pela próxima linha do diário de cada disco de dentro do computador. Se o nome que mudou pode estar na lista de alguma janela, ela é avisada por uma segunda conexão e pergunta na hora. Um programa que não para de gravar num arquivo da lista faria a busca recomeçar o tempo todo, então depois de alguns avisos seguidos a janela volta a perguntar de um em um segundo. Discos externos ficam de fora, e o Linux também.
+
 Ler um volume direto exige privilégio, e o serviço roda como SYSTEM. Isso pesou em algumas decisões:
 
 - O executável fica em Arquivos de Programas e o índice numa pasta ao lado, fechada para usuários comuns.
 - O serviço abre mão dos privilégios que não usa.
 - Qualquer usuário do computador pode perguntar, mas só o sistema e administradores podem abrir a outra ponta do canal. Assim um programa comum não se passa pelo serviço. O canal não aceita conexão de outra máquina.
 - As [pastas de rede](recursos.md#opções) quem lê é a janela, com a permissão de quem a abriu, e o serviço só mostra cada uma para essa pessoa. Quem diz quem está do outro lado do canal é o Windows, não a janela.
-- Cada volume é aberto só na hora da consulta. Com ele aberto o tempo todo, o Windows não deixaria remover um HD externo com segurança.
+- Um disco externo é aberto só na hora da consulta. Com ele aberto o tempo todo, o Windows não deixaria removê-lo com segurança. Os de dentro do computador ficam abertos só enquanto há uma janela.
 
 A janela usa os controles do próprio Windows, sem navegador embutido nem biblioteca de interface.
 
